@@ -98,3 +98,7 @@
   rule: records-to-get lets an unattended run add a line, and nothing else, without his yes
   phrase: "Stamping a line `REQUESTED` or `DONE`, removing a line, and anything that orders, pays for or sends still wait for his yes"
   files: [.claude/skills/records-to-get/SKILL.md]
+- id: RG-03a
+  rule: The contract, records-to-get and research-next all state the one unattended exception for the list of records to get
+  phrase: "an unattended run may add a new line"
+  files: [AGENTS.md, .claude/skills/records-to-get/SKILL.md, .claude/skills/research-next/SKILL.md]

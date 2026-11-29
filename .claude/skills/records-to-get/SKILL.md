@@ -20,7 +20,7 @@ Research keeps finding records the archive cannot get for free: a death certific
 ## The contract for this skill (state it before you start)
 
 - **Every write waits for his yes.** Show the exact line (or the exact change to a line) first; write it only when he agrees. Silence is not a yes.
-- **The one exception: an unattended run may add a line.** A capture batch, a processing sweep or a research run that finds a record to get adds its line without asking, after checking that no line for that record is already there (step 2), and lists what it added when the run reports back. Stamping a line `REQUESTED` or `DONE`, removing a line, and anything that orders, pays for or sends still wait for his yes.
+- **The one exception: an unattended run may add a new line.** A capture batch, a processing sweep or a research run that finds a record to get adds its line without asking, after checking that no line for that record is already there (step 2), and lists what it added when the run reports back. Stamping a line `REQUESTED` or `DONE`, removing a line, and anything that orders, pays for or sends still wait for his yes.
 - **It orders, pays for and sends nothing.** It never says a record was ordered or a letter sent until he says so.
 - **A line is never deleted.** A record that arrives, or that the office says it does not hold, is stamped `DONE`, so the list keeps what was tried and paid for.
 - **A record to get is not a question.** Something not known is a `## Q:` entry (SPEC §17b); a search already run is the research log (§17c). This list holds known records not yet in hand.
@@ -49,13 +49,13 @@ Whose record it is comes first, then a colon, then the record with its date and 
    ```
    fha report --section records-to-get
    ```
-   It lists the sources whose original is still to get (from `original:`), by repository, and counts the file's open, requested and arrived lines by heading. Then read `notes/research-log.md` for any `requested` entry about the record in hand. If the file does not exist, it is created on the first line he agrees to, with the same header `fha install` writes.
+   It lists the sources whose original is still to get (from `original:`), by repository, and counts the file's open, requested and arrived lines by heading. Then read `notes/research-log.md` for any `requested` entry about the record in hand. If the file does not exist, it is created with the first line he agrees to (or the first line an unattended run adds), with the same header `fha install` writes.
 
 2. **Adding a line.** Pin the person, the record, the event's date and place, and where it is held, asking one plain question at a time for what is missing. Find where it is held with `fha repositories --place <l-id> --year <year> --record <type>` and use the labels it prints; anything from general knowledge says so and carries "(check this)". Then:
    - **Check for one already there.** The same person, the same record and the same event (one death, one marriage) is the same line, however it is worded: a "death certificate" and a "death record" for one death are one line. If it is there, say so and show it; offer to add what is new (a cost, a ref) to that line instead of a second one. If it is `DONE`, say when it came.
    - **Check it is not a computed one.** If the record is the original of a source he holds as an index entry, offer to add `original:` to that source (`repository`, and `locator` and `cost` when known) instead of a line. That source then drops off the report once `obtained:` names the original's source.
    - **Pick the heading.** Use the heading already in the file for that office or place if there is one; otherwise propose a new one named as he would address the envelope ("Breton County clerk", "National Archives (military and pensions)", "FamilySearch Center", "Newspapers.com subscription").
-   - Show the line under its heading and write it on his yes. Keep every ID in `Refs:`; no `[[ ]]` links are needed on the line.
+   - Show the line under its heading and write it on his yes. In an unattended run, write it without asking once these checks are done, and list it when the run reports back; when a check needs him (a line that may already be there in other words, or a source that should get `original:` instead), write nothing and report the record as his to decide. Keep every ID in `Refs:`; no `[[ ]]` links are needed on the line.
 
 3. **When he says he sent for it.** Add ` REQUESTED yyyy-mm-dd` (today, or the day he says) at the end of the line, on his yes. A request by letter or form is also one `result: requested (note)` entry in the research log (SPEC §17c); `write-records-request` writes that entry when it drafted the letter, so do not write a second one.
 
@@ -73,7 +73,7 @@ Whose record it is comes first, then a colon, then the record with its date and 
 
 - Any record ID written into prose is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured fields and tool arguments (_STANDARD.md §11). A line's `Refs:` field is a structured field: bare IDs.
 - Prose and spoken lines follow _STANDARD.md §4: plain words, no dashes, no slogans, present tense, one paragraph per line.
-- Every write waits for his yes; the file is the only thing this skill writes, apart from an `original:` field he agreed to on a source.
+- Every write waits for his yes, except a new line added by an unattended run; the file is the only thing this skill writes, apart from an `original:` field he agreed to on a source.
 - One line per person, record and event; a second line for the same record is a duplicate.
 - A line is never deleted or rewritten into a different record; stamps are added at its end. A stamp edits only that one line: its words, its bullet (`-`, `*`, a number) and the file's line endings (Windows CRLF included) stay as he wrote them, and no other line is touched.
 - Nothing is ordered, paid for or sent, and no stamp says it was until he says so.
@@ -84,6 +84,7 @@ Whose record it is comes first, then a colon, then the record with its date and 
 
 - On `example-archive`, "add Ethel Hartley's death certificate to the list" shows one line under a heading for the office, with "(check this)" on any unchecked fee, and writes nothing until he says yes; afterwards `notes/records-to-get.md` holds exactly one new line and `fha lint` raises no W182.
 - Asking to add Thomas Edward Hartley's death certificate again points at the line already there instead of adding a second.
+- In an unattended run, a record not yet on the list lands as one new line without a yes, is named in the run's report, and no line is stamped.
 - "The death certificate came" hands off to `process-source` and then stamps the line `DONE` with the new source's id, on his yes, keeping the line.
 - "What should I order next?" proposes one office's batch with its costs and a reason, preferring a record that settles an open question or is on the direct line, and stamps nothing.
 - `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
