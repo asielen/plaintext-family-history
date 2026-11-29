@@ -1699,8 +1699,9 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # persons.surname stopped being read from file names - after this
         # class was written for the 6 -> 7 bump; see IndexSchemaVersionV8BumpTests
         # and IndexSchemaVersionV9BumpTests below. Plan 19 S3 bumped 14 -> 15 for
-        # source_files.is_primary; the research log's `years:` bumped 15 -> 16.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 16)
+        # source_files.is_primary; the research log's `years:` bumped 15 -> 16;
+        # event records (plan 20) bumped 16 -> 17.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 17)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(

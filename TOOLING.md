@@ -43,8 +43,8 @@ In the header and region markers the date is when the content last changed, not 
 **Parsing (`_lib.py`).**
 
 ```python
-ID_RE    = re.compile(r'\b([PSCLH])-([0-9a-hjkmnp-tv-z]{10})\b', re.I)  # Crockford Base32
-TOKEN_RE = re.compile(r'\[\[?([PSCLH]-[0-9a-hjkmnp-tv-z]{10})(?:#[^|\]]*)?(?:\|[^\]]*)?\]\]?', re.I)
+ID_RE    = re.compile(r'\b([PSCLHE])-([0-9a-hjkmnp-tv-z]{10})\b', re.I)  # Crockford Base32
+TOKEN_RE = re.compile(r'\[\[?([PSCLHE]-[0-9a-hjkmnp-tv-z]{10})(?:#[^|\]]*)?(?:\|[^\]]*)?\]\]?', re.I)
 FRONT_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---\r?\n', re.S)
 CLAIMS_RE = re.compile(r'^## Claims.*?```yaml\r?\n(.*?)```', re.S | re.M)
 ```
@@ -99,7 +99,7 @@ CLAIMS_RE = re.compile(r'^## Claims.*?```yaml\r?\n(.*?)```', re.S | re.M)
 Rebuilds `.cache/index.sqlite` from the tree: the query surface for every tool and for ad-hoc `sqlite3`. Never appended to, never authoritative.
 
 **Build.**
-1. Glob `sources/**/*.md`, `people/**/*.md`, `places/places.yaml`, `notes/**/*.md`; parse each (§1).
+1. Glob `sources/**/*.md`, `people/**/*.md`, `events/**/*.md`, `places/places.yaml`, `notes/**/*.md`; parse each (§1; an event through `_lib.read_event`, §3e).
 2. Insert in one transaction, building `aliases` from every `aliases:` plus person/place names and variants.
 3. Scan prose for `TOKEN_RE` → `citations`, storing the resolved canonical ID.
 4. Resolve frontmatter links (`people:`, `places:`, note `persons:`/`sources:`) → `source_people`, `source_places`. A source gets a `c-…` alias only when a `[[c-…]]` citation exists.
@@ -109,7 +109,7 @@ Rebuilds `.cache/index.sqlite` from the tree: the query surface for every tool a
 
 Target: ~5k sources / ~30k claims in under a minute; correctness first.
 
-**Incremental.** `fha index --source s-xxxx` upserts one source (run after review sessions). Delete children first: claim IDs → `claim_persons`, `claim_links`, then `claims`; `sources.path` → `citations`, `notes_fts` (no FTS cascade); then `sources`, `source_files`, `source_people`. Any incremental/full difference is an incremental bug.
+**Incremental.** `fha index --source s-xxxx` upserts one source (run after review sessions). Delete children first: claim IDs → `claim_persons`, `claim_links`, then `claims`; `sources.path` → `citations`, `notes_fts` (no FTS cascade); then `sources`, `source_files`, `source_people`. The event rows are then dropped and re-read (§3e), since they carry the people and source of each member claim. Any incremental/full difference is an incremental bug.
 
 **Unreadable input** (full and `--source` alike):
 - A record whose YAML fails: one warning per record, code **E010** (same as lint), naming the archive-relative path, what is lost (claims, or the whole record), the parser's line/column with a valid example, and the fix. Listed in `data['unreadable_records']`. Never guessed at.
@@ -160,6 +160,18 @@ CREATE TABLE search_log(date TEXT, person_id TEXT, question TEXT, repository TEX
 CREATE TABLE hypotheses(id TEXT PRIMARY KEY, person_id TEXT, question TEXT, guess TEXT,
   basis TEXT, verify TEXT, origin TEXT, status TEXT, path TEXT);
 CREATE TABLE hypothesis_persons(hypothesis_id TEXT, person_id TEXT);  -- the people in refs:
+CREATE TABLE events(id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT,
+  date_edtf TEXT, date_min TEXT, date_max TEXT, place_id TEXT,
+  subjects TEXT NOT NULL,  -- list|none|blank|bad (_lib.SUBJECTS_*), how subjects: is written
+  unresolved_subjects TEXT,  -- subjects: entries naming no person, as written, one per line
+  restricted INTEGER DEFAULT 0, restricted_marker TEXT,  -- the marker as written
+  created TEXT, story TEXT, path TEXT NOT NULL);  -- readable event files only (SPEC §15a)
+CREATE TABLE event_people(event_id TEXT, person_id TEXT,
+  role TEXT,  -- subject|attendee
+  derived INTEGER DEFAULT 0);  -- 1: named on a member claim, not in the file
+CREATE TABLE event_sources(event_id TEXT, source_id TEXT,
+  derived INTEGER DEFAULT 0);  -- 1: the source of a member claim, not in the file
+CREATE TABLE event_claims(event_id TEXT, claim_id TEXT);
 CREATE TABLE citations(token TEXT, kind TEXT, path TEXT, line INTEGER);
 CREATE TABLE aliases(alias TEXT, canonical_id TEXT, kind TEXT);  -- id|stem|name|variant|claim
 CREATE VIRTUAL TABLE notes_fts USING fts5(path, content);
@@ -304,6 +316,13 @@ Severity: E = error, W = warning. `--with-exif` marks the slower checks that rea
 | W172 | W | A claim (accepted or suggested, not negated) whose `date:` lies wholly inside a calendar change gap: 5 to 14 October 1582 or 3 to 13 September 1752 (`_lib.CALENDAR_GAPS`). A year, a month or a range reaching outside the gap is not read. `date:` is always today's calendar (SPEC §11), so a correctly converted old-style day can land in the gap too; a claim that shows the conversion is silent: an Old Style, `O.S.` or Julian marker or a double year (1751/52) in `value` or `notes`, or a `value` that writes the old-calendar day that converts to `date:` (`_lib.calendar_conversion_shown`; another day in `value`, such as a baptism after the birth, does not count). Any other note does not quiet it. The message points to `fha date convert "<date>" --from julian` and says how a converted date shows it. Filed on the source record. Report only. | §11 |
 | W173 | W | A person marked `living: unknown` (treated as living, so left out of the site and shared exports) whose accepted records say they would be over 110 today (`_lib.LIVING_CUTOFF_YEARS`, the age `fha gedcom import` uses for the same flag). The latest year they can have been born (`_lib.born_by_estimate`) comes from their own dated records (any type but `note`, in a role that puts them at the event, so not `informant` or a descriptive role such as `narrator`), their birth or baptism, their death or burial, a provisional `birth:` when no birth claim is accepted, a genetic child's own latest birth year less 12 (through grandchildren), or a genetic parent's death (a mother's, a father's plus a year); any of these earlier than their accepted birth is a conflict and does not count. A provisional `death:` that is a date fires it too. Someone W136 already names is skipped, and `living: true` is never questioned. The message gives the evidence and both answers: `fha person set-living <p-id> false`, or `true`. Report only; nothing writes the flag. | §9, §19 |
 | W174 | W | Two claims joined by `corroborates:` (either direction, through any number of links: one cluster) that are the same claim type with dates that cannot overlap (`_lib.claim_dates_rule_out`, `fha compare`'s rule, §7d): the link says two different events are one. Claims of different types (a birth and its baptism) are not compared, nor residence or occupation claims (a home or a job lasts years, so an 1870 and an 1880 census can both support one); an undated claim, or one whose date cannot be read (E014), never conflicts, and rejected and superseded claims are left out. One finding per cluster, for its first such pair by claim id, filed on that claim's source record; the message names both claims with their dates, the claims that carry the links, and `fha compare`. Report only. | §8.4 |
+| W175 | W | An event file (§3e) whose form is wrong: it cannot be read (not UTF-8 is W128 instead; frontmatter missing or YAML that will not parse); `id:`, `title:`, `kind:` or `created:` missing; `subjects:` blank or missing (it says nothing, so the event stays off shared output) or neither a list nor the word `none`; an `id:` that is not an e- code or differs from the one in the file name; a `date:` that is not EDTF; more than one `place:`; a `people:`, `sources:` or `claims:` that is not a list. Also one e-id on two files. Report only. | §15a |
+| W176 | W | An event link that names no record (`_lib.resolve_event_links`): a `subjects:` or `people:` entry that is not a person, a `sources:` entry that is not a source (a merged-away source id in the kept record's `aliases:` resolves), a `claims:` entry that is not a claim, a `place:` that is not a registered place, or a story link to nothing. A person in `subjects:` who cannot be found counts as living, and the message says the event stays off shared output. Report only. | §15a, §21a |
+| W177 | W | A claim listed on two or more events (a claim belongs to at most one; a source may be on several). Filed on the first event. Report only. | §15a |
+| W178 | W | An event's stored `date:` that cannot overlap the date of an accepted, non-negated member claim (`_lib.claim_dates_rule_out`, precision-aware: 1871-02 sits inside 1870/1872), or a stored `place:` that rules out the place of every accepted member claim that has one (`_lib.claim_places_rule_out`: the same place, or one within the other through `within`, agrees; a registered place is never compared with written-out text). The message names the claims; nothing rewrites the event. Report only. | §15a |
+| W179 | W | `subjects: none` on an event whose `kind:` always belongs to someone (`birthday`, `wedding`, `funeral`, `baptism`, `graduation`, `anniversary`, any case; `_lib.EVENT_SUBJECT_KINDS`). The event stays off shared output. Report only. | §15a, §21a |
+| W180 | W | The full `name:` (two words or more) of a living, unknown or restricted person in an event's `subjects:` or `people:` typed as plain words, outside any link, in its title or `## Story` (text inside a private fence is not read). A shared site anonymizes linked names only, so typed words print as written; nothing is held back. Report only. | §18, §21a |
+| W181 | W | An event's `## Story` links a person marked `restricted: by-request`. The site and packets show the link as `[Restricted Person]`; the message asks the owner to read the paragraph for anything else that identifies them. Report only. | §19, §21a |
 | PL001 | E | A claim's `place:` names an unknown place ID. | §15 |
 | PL002 | W | Two places share a name or alt name. | §15 |
 | PL003 | E | A `within:` link to an unknown place. | §15 |
@@ -662,7 +681,7 @@ Refuses, nothing written: `--file` matches none, several, or a non-photos-root e
 
 ## 3e. `fha event`: event records
 
-An owner can gather one wedding, funeral or reunion into one record (SPEC §15a) and tell its story once; the family site shows it only under SPEC §21a. This section is a design stub: the verbs are not built yet, and the details below are settled as each part is built, in this order: reading events (the `_lib` reader, the index, `fha find`, `fha id mint e`, lint), then the write verbs and report candidates, then the owner's views, then the shared privacy reader with the site, the packet, and Obsidian.
+An owner can gather one wedding, funeral or reunion into one record (SPEC §15a) and tell its story once; the family site shows it only under SPEC §21a. Reading events is built (the `_lib` reader, the index, `fha find`, `fha id mint e`, lint, below). The rest of this section is a design stub, settled as each part is built, in this order: the write verbs and report candidates, then the owner's views, then the shared privacy reader with the site, the packet, and Obsidian.
 
 ```
 fha event new --title TEXT --kind TEXT (--subjects P-IDS | --subjects none) [--date EDTF] [--place L-ID] [--claim C-ID ...] [--source S-ID ...] [--dry-run] [--root PATH]
@@ -672,12 +691,14 @@ fha event edit|note <e-id> --section Story|Notes --text TEXT [--dry-run] [--root
 fha confirm event <candidate> [--title TEXT] [--kind TEXT] [--subjects ...] [--dry-run] [--root PATH]
 ```
 
-- **Reading.** One `_lib` reader parses an event file (frontmatter, `## Story`, `## Notes`) and resolves its links through `merged_into` and `aliases:`. The index gains `events`, `event_people`, `event_sources` and `event_claims`, and event stories join full-text search. `fha find <e-id>` and `fha find --related <e-id>` work as for any other ID.
+- **Reading (built).** `_lib.read_event(path)` parses one file into an `EventRecord`: the frontmatter fields, the `>` purpose block, `## Story` and `## Notes`, and `subjects_form`, one of `list`, `none`, `blank` (missing or empty) or `bad` (any other shape). It never raises: a file that is not UTF-8, has no frontmatter or whose YAML will not parse comes back in state `unreadable` with a plain `reason`, and every surface that publishes withholds such an event whole. `_lib.read_events(root)` reads every `events/**/*.md` but `_TEMPLATE` copies. `_lib.resolve_event_links(event, known_ids, alias_map, survivors)` resolves each link to its record type only (people to persons, `sources:` to sources, `claims:` to claims, `place:` to a place, and the story's links by their prefix, with a story name link that names a person joining `story_people`): a merged person reads as the survivor, an ID kept in another record's `aliases:` (a source merged away) as that record, and every link that names no record is listed in `unresolved` with its field. `_lib.event_schema_problems(event)` says what is wrong with the file's form.
+- **Index.** `events`, `event_people` (role `subject` or `attendee`), `event_sources` and `event_claims` (§2). The people named on each member claim, and the source holding it, are added as `derived` rows; the event file is never written. An unreadable file gets no row and is named in the build's warnings (code W175, exit 1). Each event's title and body join `notes_fts`, so `fha find --text` finds an event by its title or story, and its id and `aliases:` join `aliases`. `fha index --source` drops and re-reads every event row, so a member claim's new people show at once. The `events/` folder counts toward index freshness.
+- **`fha find <e-id>`** prints the title, kind, date, place, record path, subjects (or that it is a group event, or that `subjects:` is blank) and any subject that names no person, the others there, the sources and claims, marking each row the index added from a member claim, and every file that links the event. **`--related <e-id>`** prints the same members, the place, and the other events that share a person with it, most shared first. `--json <e-id>` gives one hit of type `event`. `fha id mint e` mints event codes.
 - **`new`.** Mints the `e-` id, writes `events/{slug}_{e-id}.md` with the purpose block, `## Story` and `## Notes`, and adds the people and source of each `--claim` to `people:` and `sources:`. `--dry-run` prints the path and text.
 - **`add` / `remove`.** Edit one membership list. Adding a claim adds its people and source; adding a claim that is already on another event is refused, naming that event. Removing never takes away a person or source a human added; it removes only the one entry named.
 - **`edit` / `note`.** The bounded prose verbs of §3c for `## Story` and `## Notes`, with the same AI-DRAFT and private-fence rules.
 - **Candidates and promotion.** `fha report` lists candidates: an accepted `event` claim naming three or more people, and a day on which two or more sources name three or more of the same people. `fha confirm event` promotes one through the same engine as `fha event new`; nothing is written without that yes.
-- **Lint.** Required fields and the `subjects:` form; links that do not resolve; a claim on two events; a stored date or place that disagrees with the member claims (SPEC §15a); `subjects: none` on a kind that always has a subject; a story linking a `restricted: by-request` person; the full name of a living or restricted person on the event typed unlinked in its title or story. All are warnings, and none blocks a build. Codes are assigned when the checks are built.
+- **Lint (built).** W175 the file's form; W176 links that do not resolve; W177 a claim on two events; W178 a stored date or place that disagrees with the accepted member claims (SPEC §15a); W179 `subjects: none` on a kind that always has a subject; W180 the full name of a living or restricted person on the event typed unlinked in its title or story; W181 a story linking a `restricted: by-request` person (§3 table). All are warnings, and none blocks a build. A link to an event from any other record is a known ID, so it is never an E004 orphan.
 - **Privacy.** One `_lib` function decides whether an event is public and returns its public view (SPEC §21a). The site's event page, person timelines, search file, what's-new page, calendar panel, place pages and source pages all call it, and the packet calls it in packet mode. No surface decides for itself.
 - **Obsidian.** `Events.base` joins the three Bases of §7. Those are written only when `notes/obsidian/` does not exist, which would leave an archive already in Obsidian mode without it; the Obsidian step settles how such an archive gets it once (for example, a note in `.fha/` that it was written), so a copy the owner deleted is never put back.
 
@@ -703,6 +724,7 @@ fha confirm event <candidate> [--title TEXT] [--kind TEXT] [--subjects ...] [--d
 | p-id | person file, couple folder, claims naming them, photo count (§9), citation sites |
 | c-id | source record and line, status, links in and out |
 | l-id / h-id | record and every reference |
+| e-id | event record: title, kind, date, place, subjects, the others there, sources and claims (rows added from member claims marked), every reference (§3e) |
 
 `fha find <text>` is a text search (`--text`).
 

@@ -100,7 +100,7 @@ CODE MAP
                                  a [..YYYY] "before" bracket (or a two-sided
                                  [..YYYY]/YYYY interval) or a standalone
                                  [YYYY..] "after" bracket / redact a bare
-                                 [PSCLH]-xxxxxxxxxx citation id (`_BARE_ID_RE`,
+                                 [PSCLHE]-xxxxxxxxxx citation id (`_BARE_ID_RE`,
                                  a defense-in-depth backstop for a citation
                                  that leaked past `_INLINE_RE` unmatched) in
                                  free-text claim values, wherever one reaches
@@ -1055,7 +1055,7 @@ _INLINE_RE = re.compile(
     r'\[\[(?P<wtarget>[^\[\]|#]+)(?:#[^\[\]|]*)?'
     r'(?:\|(?P<wdisp>(?:[^\[\]]|\[[^\[\]]*\])*))?\]\]'            # [[target|disp]]
     r'|\[(?P<ltext>(?:[^\[\]]|\[[^\[\]]*\])+)\]\((?P<lurl>(?:[^()\s]|\([^()\s]*\))+)\)'  # [text](url)
-    r'|\[(?P<token>[PSCLH]-[0-9a-hjkmnp-tv-z]{10})\]'            # legacy [ID] token
+    r'|\[(?P<token>[PSCLHE]-[0-9a-hjkmnp-tv-z]{10})\]'           # legacy [ID] token
     r'|\*\*(?P<bold>.+?)\*\*',                                    # **bold**
     re.I,
 )
@@ -1204,7 +1204,7 @@ _EMBED_RE = re.compile(r'^!\[\[\s*([^\]|]+?)\s*(?:\|\s*([^\]]*?)\s*)?\]\]\s*$')
 # id-char class `_INLINE_RE`'s legacy token uses (Crockford Base32, SPEC §10).
 _CLAIM_ID_PAREN_RE = re.compile(r'\s?\(C-[0-9a-hjkmnp-tv-z]{10}\)', re.I)
 
-# A bare `[PSCLH]-xxxxxxxxxx`-shaped citation id sitting in literal prose
+# A bare `[PSCLHE]-xxxxxxxxxx`-shaped citation id sitting in literal prose
 # text, NOT wrapped in a construct `_INLINE_RE` actually matched (#167
 # finding 2 continued, adversarial review of PR #158's fix - privacy-
 # critical). `_INLINE_RE`'s `wdisp`/`ltext` label groups now tolerate one
@@ -1245,15 +1245,15 @@ _CLAIM_ID_PAREN_RE = re.compile(r'\s?\(C-[0-9a-hjkmnp-tv-z]{10}\)', re.I)
 # no warning. Each boundary is therefore widened to accept not just "not
 # alphanumeric" but also "immediately preceded/followed by another
 # complete id-shaped token" (a second, fixed-width 12-character lookaround
-# alternative - `[PSCLH]-[0-9a-hjkmnp-tv-z]{10}` is always exactly 12
+# alternative - `[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}` is always exactly 12
 # characters, so this stays a legal fixed-width Python lookbehind) - so two
 # (or more) glued-together ids now redact individually in one left-to-right
 # sweep, while a bare id embedded inside an ordinary longer word (this
 # guard's original, still-intact purpose) is still correctly left alone.
 _BARE_ID_RE = re.compile(
-    r'(?:(?<![0-9A-Za-z])|(?<=[PSCLH]-[0-9a-hjkmnp-tv-z]{10}))'
-    r'[PSCLH]-[0-9a-hjkmnp-tv-z]{10}'
-    r'(?:(?![0-9A-Za-z])|(?=[PSCLH]-[0-9a-hjkmnp-tv-z]{10}))', re.I)
+    r'(?:(?<![0-9A-Za-z])|(?<=[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}))'
+    r'[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}'
+    r'(?:(?![0-9A-Za-z])|(?=[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}))', re.I)
 
 # Replacement text for a `_BARE_ID_RE` match (M8 UX bar, `_LIVING_LABEL`/
 # `_RESTRICTED_LABEL`'s own rule: redacted content is NAMED, never silently
@@ -1489,7 +1489,7 @@ def _strip_claim_id_paren(match: re.Match, boundary_next_char: str | None = None
 
 
 def _redact_bare_id(match: re.Match, boundary_next_char: str | None = None) -> str:
-    """One bare `[PSCLH]-xxxxxxxxxx` match -> `_BARE_ID_LABEL` (#167 finding
+    """One bare `[PSCLHE]-xxxxxxxxxx` match -> `_BARE_ID_LABEL` (#167 finding
     2 continued - see `_BARE_ID_RE`'s docstring for why this backstop
     exists).
 
@@ -1894,7 +1894,7 @@ def _scrub_internal_encoding(text: str, next_char: str | None = None) -> str:
     """Remove/translate internal-only encoding that must never reach reader-
     facing prose (#140): a bare claim-id parenthetical is dropped outright
     (spacing preserved, #144 finding 1; boundary-aware, #167 finding 1), a
-    bare `[PSCLH]-xxxxxxxxxx`-shaped citation id that reached here unlinked
+    bare `[PSCLHE]-xxxxxxxxxx`-shaped citation id that reached here unlinked
     is replaced with a generic placeholder (boundary-aware the same way -
     #167 finding 2 continued, see `_BARE_ID_RE`'s docstring), a raw
     `[..YYYY]`-shaped "before" date is translated to plain English when it
@@ -6915,6 +6915,12 @@ class _SiteBuilder:
             # the reading view). An unresolvable claim simply drops out.
             sid = self._claim_source(pid)
             return self._cite_source(sid, page_dir) if sid else ''
+        if kind == 'E':
+            # A link to an event record (SPEC §15a). Events have no page yet
+            # (plan 20 step 6 adds one, behind the shared privacy reader), so
+            # the link reads as its own words, the way an unresolved name
+            # link always has, and never as a raw code.
+            return _escape(in_display) if in_display else ''
         if kind == 'L' and pid in self.place_meta:
             name = _escape(in_display or self.place_names.get(pid) or display)
             if pid in self.place_pages:

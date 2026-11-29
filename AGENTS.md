@@ -138,7 +138,7 @@ The capture **browser extension** (`browser-companion/` in the project repo) run
 
 ## Format quick reference
 
-- **IDs:** `{p|s|c|l|h}-{10 Crockford Base32 chars}`, written lowercase (alphabet `0123456789abcdefghjkmnpqrstvwxyz`, letters `ilou` omitted; matched without regard to case, SPEC §10). `h` is a working answer on a question entry (SPEC §17a); it never converts to `c`. Settling it mints a new claim, which may point back with `hypothesis:`. The ID is the machine identity: mint with `fha id mint <TYPE>` (or, by hand, draw 10 chars from that alphabet and verify the string appears nowhere in the tree). A record a human created with no ID yet is valid: the linter mints one on contact and keeps the filename or name as an alias, so never block on a missing ID. IDs are immutable and never reused.
+- **IDs:** `{p|s|c|l|h|e}-{10 Crockford Base32 chars}`, written lowercase (alphabet `0123456789abcdefghjkmnpqrstvwxyz`, letters `ilou` omitted; matched without regard to case, SPEC §10). `h` is a working answer on a question entry (SPEC §17a); it never converts to `c`. `e` is an event record (SPEC §15a), never cited as evidence. Settling it mints a new claim, which may point back with `hypothesis:`. The ID is the machine identity: mint with `fha id mint <TYPE>` (or, by hand, draw 10 chars from that alphabet and verify the string appears nowhere in the tree). A record a human created with no ID yet is valid: the linter mints one on contact and keeps the filename or name as an alias, so never block on a missing ID. IDs are immutable and never reused.
 - **Filenames:** sources `{slug}_{s-id}.md`; documents-root source files `{slug}[-{copy}][-{role}]_{s-id}.{ext}` (photos-root files are NEVER renamed); person files `{primary_sort_name}__{given_names}[_{kind}]_{p-id}.md`. The sort name is the birth surname when there is one. Surname-less people (mononyms, enslaved ancestors known by given name, patronymics, foundlings) lead with the double underscore, e.g. `__caesar_p-….md`; the full cultural name lives in `name`/`name_variants`.
 - **Dates:** EDTF only (`1850`, `1850~`, `185X`, `1850-05`, `1871-02/1871-03`). A person record may carry an optional **provisional** `birth:` or `death:` estimate: the unsourced date you know before you have the record. That is a normal starting state, not an error. Record it, and the linter lists it as still needing a source until a `birth`/`death` claim supersedes it. **You** write the precise form; the human never has to learn the codes. Translate his plain words into the stored form for him, mapping the hedge to the right uncertainty:
   - "around / about / roughly / circa 1870" → `1870~` (approximate)
@@ -179,7 +179,7 @@ fha lint --changed           the quick check before a commit: report only on fil
                             edit reports everything (a full fha lint stays the check before a release or
                             after update-tools)
 fha index                    rebuild the SQLite query surface (.cache/index.sqlite)
-fha id mint p|s|c|l|h        mint verified IDs
+fha id mint p|s|c|l|h|e      mint verified IDs
 fha stubs                    create stubs for unresolved person references
 fha claim <c-id> [<c-id> …]  the review write-back: move claim status (one c-id, or a
                             status-only batch, every id checked before any write) and/or

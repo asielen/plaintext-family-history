@@ -90,7 +90,9 @@ from _lib import (
     role_meaning,
     parse_filename,
     person_file_kind,
+    read_events,
     read_record,
+    resolve_event_links,
     resolve_path,
     resolve_ref,
     resolve_root_arg,
@@ -149,6 +151,10 @@ configure_utf8_stdout()
 #    _index_source           - one source .md → sources + claims + claim_persons
 #                              + claim_links + source_files + source_people
 #                              (a merged person's refs land on the survivor)
+#    _index_events           - events/*.md → events, event_people, event_sources,
+#                              event_claims (+ notes_fts, aliases); member claims'
+#                              people and sources added as derived rows
+#    _clear_event_rows       - drop them all again (upsert re-reads the events)
 #    _index_notes            - notes/*.md → notes_fts
 #                              + search_log (notes/research-log.md)
 #    _index_citations        - all .md → citations (token → file + line)
@@ -413,6 +419,54 @@ CREATE TABLE IF NOT EXISTS aliases(
 -- (resolved to L-ids), the location half of the human graph surface.
 CREATE TABLE IF NOT EXISTS source_places(source_id TEXT, place_id TEXT);
 
+-- events: one row per readable event file (SPEC §15a) - a wedding, a funeral
+-- or a reunion gathered into one record. `subjects` is how the file states
+-- whose event it is: 'list', 'none' (a group event), 'blank' or 'bad'
+-- (`_lib.SUBJECTS_*`); only 'list' and 'none' can ever publish (SPEC §21a).
+-- `unresolved_subjects` holds each `subjects:` entry that names no person, as
+-- written, one per line (NULL when all resolve): such a subject counts as
+-- living, so the event stays off shared output.
+-- `restricted` is 1 for any `restricted:` marker, which `restricted_marker`
+-- keeps as written (`true`, `by-request`, ...). A file that will not read
+-- has no row: `fha index` names it, and nothing can show what it cannot read.
+CREATE TABLE IF NOT EXISTS events(
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  kind TEXT,
+  date_edtf TEXT,
+  date_min TEXT,
+  date_max TEXT,
+  place_id TEXT,
+  subjects TEXT NOT NULL,
+  unresolved_subjects TEXT,
+  restricted INTEGER DEFAULT 0,
+  restricted_marker TEXT,
+  created TEXT,
+  story TEXT,
+  path TEXT NOT NULL
+);
+-- event_people: who an event is about and who was there. role is 'subject'
+-- (in `subjects:`) or 'attendee' (everyone else). derived = 1 for a person
+-- the file does not list but a member claim names (the tools' addition,
+-- never written back to the file).
+CREATE TABLE IF NOT EXISTS event_people(
+  event_id TEXT,
+  person_id TEXT,
+  role TEXT,
+  derived INTEGER DEFAULT 0
+);
+-- event_sources: the sources that record an event; derived = 1 for the
+-- source of a member claim the file does not list.
+CREATE TABLE IF NOT EXISTS event_sources(
+  event_id TEXT,
+  source_id TEXT,
+  derived INTEGER DEFAULT 0
+);
+-- event_claims: the claims that are part of the happening (membership, not
+-- `corroborates:`). A claim belongs to at most one event; lint W177 names one
+-- on two, and both rows are kept here so the owner can see where.
+CREATE TABLE IF NOT EXISTS event_claims(event_id TEXT, claim_id TEXT);
+
 -- notes_fts: full-text search over notes and record prose.
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts
   USING fts5(path, content);
@@ -588,6 +642,7 @@ def _drop_tables(conn: sqlite3.Connection) -> None:
         'claim_links', 'source_people', 'source_places', 'relationships',
         'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
         'hypothesis_persons', 'citations', 'aliases', 'notes_fts', 'transcripts_fts',
+        'events', 'event_people', 'event_sources', 'event_claims',
     ]
     for t in tables:
         conn.execute(f'DROP TABLE IF EXISTS {t}')
@@ -1855,6 +1910,124 @@ def _index_capture_log(conn: sqlite3.Connection, archive_root: Path,
         )
 
 
+_LOST_EVENT = (
+    'this event could not be read, so it is not in the index - it will not '
+    'appear in `fha find`, and a shared site or packet leaves it out whole '
+    'until the file is fixed'
+)
+
+
+def _index_events(
+    conn: sqlite3.Connection,
+    archive_root: Path,
+    on_error=None,
+    on_parse_error=None,
+    on_decode_error=None,
+) -> int:
+    """events/*.md -> events, event_people, event_sources, event_claims (SPEC §15a).
+
+    So that `fha find` shows the Hartley-Cole wedding with everyone in it,
+    each event's links resolve through `_lib.resolve_event_links`, the reader
+    lint and every later surface share: a merged person lands on the
+    survivor, a source merged away on the kept record (SPEC §9), and a link
+    to nothing draws no row (lint W176 names it). The people named on each
+    member claim and the source holding it are added as `derived` rows; the
+    event file itself is never written.
+
+    Runs after sources, so the claims and the full alias map are in place.
+    Returns the number of event files read. A file that will not read is
+    reported through `on_parse_error` (or `on_decode_error`) and gets no row.
+    """
+    alias_map = _resolve_map_from_aliases(conn)
+    survivors = _merge_survivors(conn)
+    known: set[str] = set()
+    for table in ('persons', 'sources', 'claims', 'places'):
+        known |= {r[0] for r in conn.execute(f'SELECT id FROM {table}')}
+
+    count = 0
+    seen: set[str] = set()
+    for event in read_events(archive_root, on_error=on_error,
+                             on_decode_error=on_decode_error):
+        count += 1
+        if not event.readable:
+            if on_parse_error is not None and event.reason != 'the file is not saved as UTF-8 text':
+                on_parse_error(event.path, 'W175', event.reason, _LOST_EVENT)
+            continue
+        eid = event.id
+        if id_type_of(eid) != 'E' or eid in seen:
+            continue   # no usable e-id, or a second file with the same one: lint W175
+        seen.add(eid)
+        links = resolve_event_links(event, known, alias_map, survivors)
+        date_edtf = event.date
+        try:
+            dmin, dmax = edtf_bounds(date_edtf) if date_edtf else ('', '')
+        except ValueError:
+            dmin, dmax = '', ''
+        rel = str(event.path.relative_to(archive_root))
+        # A subject that names no person keeps the event off shared output
+        # (SPEC §21a); keep it, so `fha find` can say who is missing.
+        unresolved_subjects = '\n'.join(
+            raw for field, raw in links.unresolved if field == 'subjects') or None
+        conn.execute(
+            '''INSERT OR REPLACE INTO events
+               (id, title, kind, date_edtf, date_min, date_max, place_id,
+                subjects, unresolved_subjects, restricted, restricted_marker,
+                created, story, path)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (eid, event.title, event.kind or None, date_edtf, dmin, dmax, links.place,
+             event.subjects_form, unresolved_subjects,
+             1 if event.is_restricted else 0,
+             str(event.restricted) if event.is_restricted else None,
+             event.created, event.story or None, rel),
+        )
+        _insert_record_aliases(
+            conn, eid, stems=tuple(str(a) for a in (event.meta.get('aliases') or [])
+                                   if not isinstance(a, (list, dict))))
+
+        people: dict[str, tuple[str, int]] = {}
+        for pid in links.subjects:
+            people[pid] = ('subject', 0)
+        for pid in links.people:
+            people.setdefault(pid, ('attendee', 0))
+        sources: dict[str, int] = {sid: 0 for sid in links.sources}
+        for cid in links.claims:
+            conn.execute('INSERT INTO event_claims(event_id, claim_id) VALUES (?,?)',
+                         (eid, cid))
+            row = conn.execute('SELECT source_id FROM claims WHERE id = ?', (cid,)).fetchone()
+            if row and row[0]:
+                sources.setdefault(normalize_id(str(row[0])), 1)
+            for (pid,) in conn.execute(
+                    'SELECT person_id FROM claim_persons WHERE claim_id = ? ORDER BY position',
+                    (cid,)):
+                people.setdefault(pid, ('attendee', 1))
+        for pid, (role, derived) in people.items():
+            conn.execute(
+                'INSERT INTO event_people(event_id, person_id, role, derived) VALUES (?,?,?,?)',
+                (eid, pid, role, derived))
+        for sid, derived in sources.items():
+            conn.execute(
+                'INSERT INTO event_sources(event_id, source_id, derived) VALUES (?,?,?)',
+                (eid, sid, derived))
+        # The title, story and notes join `fha find --text`, like a source's
+        # title and body: an owner types "Hartley-Cole wedding" to find it.
+        search_text = '\n\n'.join(t for t in (event.title, event.body.strip()) if t)
+        if search_text:
+            conn.execute('INSERT INTO notes_fts(path, content) VALUES (?,?)',
+                         (rel, search_text))
+    return count
+
+
+def _clear_event_rows(conn: sqlite3.Connection) -> None:
+    """Drop every event row (and each event's search text and aliases), so
+    `upsert_source` can re-read the events after a source's claims change:
+    a member claim that now names another person must show on the event at
+    once, as it would after a full rebuild."""
+    conn.execute('DELETE FROM notes_fts WHERE path IN (SELECT path FROM events)')
+    conn.execute("DELETE FROM aliases WHERE canonical_id LIKE 'e-%'")
+    for table in ('events', 'event_people', 'event_sources', 'event_claims'):
+        conn.execute(f'DELETE FROM {table}')
+
+
 def _index_citations(
     conn: sqlite3.Connection,
     archive_root: Path,
@@ -2365,6 +2538,13 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False) -> 
             if verbose:
                 print(f'  indexed {source_count} source files')
 
+            # Events (SPEC §15a), after sources: their member claims and the
+            # full alias map must already be in the index.
+            event_count = _index_events(conn, archive_root, on_error,
+                                        on_parse_error, on_decode_error)
+            if verbose:
+                print(f'  indexed {event_count} event files')
+
             # Notes FTS
             _index_notes(conn, archive_root, on_error, on_decode_error)
 
@@ -2475,6 +2655,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False) -> 
             'schema_version': INDEX_SCHEMA_VERSION,
             'persons': person_count,
             'sources': source_count,
+            'events': event_count,
             'unreadable_dirs': [
                 _archive_relative(p, archive_root) for p in unreadable_dirs],
             # Records whose YAML the build could not read, so the index holds
@@ -2694,6 +2875,12 @@ def upsert_source(
                 row[0] for row in conn.execute("SELECT DISTINCT token FROM citations WHERE kind='C'")
             }
             _register_cited_claim_aliases(conn, cited_here & this_claims)
+
+            # Events carry the people and source of each member claim, so a
+            # claim this upsert changed must show on its event at once - the
+            # same rows a full rebuild would write.
+            _clear_event_rows(conn)
+            _index_events(conn, archive_root)
 
             _derive_relationships(conn)
     finally:

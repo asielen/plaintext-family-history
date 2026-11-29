@@ -25,9 +25,10 @@ import index as index_mod  # noqa: E402
 import lint  # noqa: E402
 from _lib import load_fha_yaml  # noqa: E402
 
-_ID = re.compile(r'(?<![0-9A-Za-z])([psclh])-([0-9a-hjkmnp-tv-z]{10})(?![0-9a-z])')
+_ID = re.compile(r'(?<![0-9A-Za-z])([psclhe])-([0-9a-hjkmnp-tv-z]{10})(?![0-9a-z])')
 _TABLES = ('persons', 'sources', 'claims', 'claim_persons', 'relationships',
-           'aliases', 'source_files', 'source_people', 'places')
+           'aliases', 'source_files', 'source_people', 'places',
+           'event_people', 'event_sources', 'event_claims')
 
 
 def _uppercase_ids(root: Path) -> None:

@@ -168,6 +168,13 @@ from _lib import (
     contradiction_question_heading,
     claim_death_reading,
     claim_dates_rule_out,           # W174: two dates that cannot be one event (fha compare's rule)
+    claim_places_rule_out,          # W178: an event's place against its claims' places
+    read_events,                    # W175-W181: event records (SPEC §15a), one shared reader
+    resolve_event_links, resolve_event_ref,
+    event_schema_problems,
+    EVENT_SUBJECT_KINDS,
+    SUBJECTS_NONE,
+    apply_private_fence,
     edtf_bounds,
     file_entry_is_searched_copy,
     file_entry_is_page_copy,
@@ -386,6 +393,10 @@ configure_utf8_stdout()
 #    _check_role_sex, _check_calendar_gaps - W171 a role against sex:, W172 a date in a calendar gap
 #    _check_corroboration_dates  - W174: claims linked by corroborates: whose dates
 #                                   cannot be one event
+#    _check_events               - W175-W181: event records (SPEC §15a): form, links
+#                                   to nothing, a claim on two events, stored date/
+#                                   place vs claims, subjects: none on a wedding,
+#                                   a private name typed unlinked, a by-request link
 #    _check_dates_that_cannot_be_true - W163-W170: one person's own dates, and a
 #                                   family's, that cannot all be true (_lib's
 #                                   plausibility engine)
@@ -467,7 +478,18 @@ class Registry:
         self.source_paths: dict[str, Path] = {}   # S-id → path
         self.claim_ids: dict[str, str] = {}        # C-id → source S-id
         self.place_ids: set[str] = set()           # L-ids
+        # L-id -> the place it sits `within` (places.yaml), for W178's
+        # "Fairview is in Kansas" reading of an event's stored place.
+        self.place_within: dict[str, str] = {}
+        # lowercased place name or alt_name -> the L-ids that carry it, so
+        # an event's `place: "[[Fairview]]"` resolves as the index reads it.
+        self.place_names: dict[str, set[str]] = {}
         self.hypothesis_ids: set[str] = set()      # H-ids
+        # Event records (SPEC §15a), every file under events/ as
+        # `_lib.read_event` read it, readable or not; and E-id -> the files
+        # that carry it (two files with one e-id is W175).
+        self.events: list = []
+        self.event_paths: dict[str, list[Path]] = {}
         # h-id -> every file that DEFINES it, once per definition (W146)
         self.hypothesis_def_paths: dict[str, list[Path]] = {}
 
@@ -621,6 +643,7 @@ class Registry:
         ids.update(self.claim_ids.keys())
         ids.update(self.place_ids)
         ids.update(self.hypothesis_ids)
+        ids.update(self.event_paths.keys())
         ids.update(self.unread_record_ids)
         return ids
 
@@ -665,7 +688,7 @@ _PERSON_FILENAME_RE = re.compile(
 # having NO id (auto-mintable, `--fix-ids` replaces the placeholder) - the
 # template's own comment promises "LINT WILL CREATE FOR YOU LATER IF MISSING",
 # so a hard E002 here would break the template's contract with the human.
-_PLACEHOLDER_ID_RE = re.compile(r'^[PSCLH]-_{4,}$', re.I)
+_PLACEHOLDER_ID_RE = re.compile(r'^[PSCLHE]-_{4,}$', re.I)
 
 
 def _is_placeholder_id(value: str) -> bool:
@@ -978,7 +1001,7 @@ def _claim_person_ids(claim: dict, alias_map: dict[str, str] | None = None) -> l
 # Plain nouns for the record-type prefixes, used when a near-miss code is
 # described to the human ("looks like a person code but ...").
 _TYPE_WORD = {'P': 'person', 'S': 'source', 'C': 'claim', 'L': 'place',
-              'H': 'hypothesis'}
+              'H': 'hypothesis', 'E': 'event'}
 
 
 def _id_near_miss(ref: str) -> tuple[str | None, str] | None:
@@ -992,7 +1015,7 @@ def _id_near_miss(ref: str) -> tuple[str | None, str] | None:
     index drops the row and `fha stubs` skips it, so nothing anywhere would
     ever mention the typo. Two shapes qualify:
 
-      - a type prefix (`P-`/`S-`/`C-`/`L-`/`H-`) whose body fails the ID
+      - a type prefix (`P-`/`S-`/`C-`/`L-`/`H-`/`E-`) whose body fails the ID
         grammar (wrong length, or letters outside 0-9 a-z minus i l o u) -
         the type letter is returned so the message can name the record kind;
       - a bare 8-12 character token that is mostly Crockford characters AND
@@ -1008,7 +1031,7 @@ def _id_near_miss(ref: str) -> tuple[str | None, str] | None:
     s = ref.strip()
     if not s or is_valid_id(s) or _is_placeholder_id(s):
         return None
-    pm = re.match(r'^([PSCLH])-(.*)$', s, re.I)
+    pm = re.match(r'^([PSCLHE])-(.*)$', s, re.I)
     if pm:
         letter, body = pm.group(1).upper(), pm.group(2)
         # Only a body that actually looks like a (mistyped) code is a near-miss:
@@ -1339,6 +1362,13 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
         if pid and pid.startswith('l-'):
             registry.place_ids.add(pid)
             registry.all_record_ids[pid] = places_path
+            within = normalize_id(strip_link_wrapper(str(place.get('within') or '')))
+            if within:
+                registry.place_within[pid] = within
+            alts = place.get('alt_names')
+            for name in [place.get('name')] + (alts if isinstance(alts, list) else []):
+                if isinstance(name, str) and name.strip():
+                    registry.place_names.setdefault(name.strip().lower(), set()).add(pid)
 
     # `walk_files`/read recorders, not rglob + bare read_text: lint's whole
     # product is the sentence "your archive matches the spec", and either
@@ -1396,6 +1426,22 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
     if sources_root.exists():
         for path in sorted(walk_files(sources_root, suffix='.md', on_error=on_error)):
             _process_source_file(path, registry, findings)
+
+    # Events (SPEC §15a): read through the one shared reader, which never
+    # raises. A file that will not read stays on the list, so W175 can say
+    # so; its e-id still counts as a record from its filename, so links to
+    # it elsewhere are not reported as broken.
+    for event in read_events(archive_root, on_error=on_error,
+                             on_decode_error=on_decode_error):
+        registry.events.append(event)
+        eid = event.id if id_type_of(event.id) == 'E' else ''
+        if not eid:
+            parsed = parse_filename(event.path)
+            if parsed and parsed.get('id_type') == 'E':
+                eid = normalize_id(parsed['id_str'])
+        if eid:
+            registry.event_paths.setdefault(eid, []).append(event.path)
+            registry.all_record_ids.setdefault(eid, event.path)
 
     # Notes FTS (for token refs)
     notes_root = archive_root / 'notes'
@@ -4698,6 +4744,10 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     _check_corroboration_dates(registry, findings, alias_map)
     registry.lap('dates that cannot all be true')
 
+    # W175-W181: event records (SPEC §15a)
+    _check_events(registry, findings, alias_map)
+    registry.lap('event records')
+
     # W107 (claims): a claim still naming a merged person. Once an error
     # (E016, retired): SPEC §9 has the tools count such a claim for the
     # survivor everywhere - timelines, the tree, pages, exports - so nothing
@@ -5153,6 +5203,229 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
             f'`fha compare <p-id> --fact {claims[a].get("type")}` shows the records '
             f'side by side.')
         findings.append(Finding('W', 'W174', Path(path), message))
+
+
+# ── Event records (SPEC §15a): W175-W181 ─────────────────────────────────────
+#
+# An owner who gathers a wedding into one record should hear, plainly, when
+# the file is missing what it needs, links to nobody, or would print a living
+# cousin's name on a shared site. Every check reads the file through the one
+# shared reader (`_lib.read_event`), and none of them blocks anything: they
+# are warnings, the owner decides.
+
+_LINKED_TEXT_RE = re.compile(
+    r'\[\[[^\[\]]*\]\]|\[[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}\]', re.I)
+
+
+def _event_title(event) -> str:
+    return f'"{event.title}"' if event.title else event.path.name
+
+
+def _event_person_privacy(meta: dict | None) -> str | None:
+    """'restricted' or 'living' for a person a shared site keeps private
+    (`living: true` or `unknown`, or no `living:` at all, counts as living,
+    SPEC §19), else None."""
+    if meta is None:
+        return None
+    if _is_restricted(meta.get('restricted')):
+        return 'restricted'
+    if normalize_living(meta.get('living')) in (None, 'true', 'unknown'):
+        return 'living'
+    return None
+
+
+def _full_name_typed(name: str, text: str) -> bool:
+    """Does a person's full name (two words or more) appear in `text` as
+    plain words, outside any link? Case and spacing aside."""
+    words = name.split()
+    if len(words) < 2 or not text:
+        return False
+    plain = _LINKED_TEXT_RE.sub(' ', text)
+    pattern = r'(?<!\w)' + r'\s+'.join(re.escape(w) for w in words) + r'(?!\w)'
+    return re.search(pattern, plain, re.I) is not None
+
+
+def _registry_places_conn(registry: Registry) -> sqlite3.Connection:
+    """The registered places and what each sits `within`, as the small table
+    `_lib.claim_places_rule_out` reads, so lint and `fha compare` judge
+    "Fairview is in Kansas" by one rule."""
+    conn = sqlite3.connect(':memory:')
+    conn.execute('CREATE TABLE places(id TEXT PRIMARY KEY, within TEXT)')
+    conn.executemany('INSERT INTO places(id, within) VALUES (?, ?)',
+                     [(p, registry.place_within.get(p)) for p in sorted(registry.place_ids)])
+    return conn
+
+
+def _check_events(registry: Registry, findings: list[Finding], alias_map=None) -> None:
+    """W175-W181 over every event file (SPEC §15a, TOOLING §3e). Report only.
+
+    W175 the file's form (unreadable, a required field missing, `subjects:`
+    blank or misshapen, a bad id or date, one e-id on two files); W176 links
+    that name no record; W177 a claim on two events; W178 a stored date or
+    place the accepted member claims rule out; W179 `subjects: none` on a
+    kind that always has a subject; W180 a living or restricted person's
+    full name typed unlinked in the title or story; W181 a story linking a
+    `restricted: by-request` person.
+    """
+    if not registry.events:
+        return
+    known = registry.all_known_ids()
+    survivors = _registry_merge_survivors(registry)
+    # Lint's alias map has no place names; the index's has. Add each name
+    # one place carries (not one two places share, nor one already taken),
+    # so `place: "[[Fairview]]"` reads here as `fha find` reads it.
+    alias_map = dict(alias_map or {})
+    for name, pids in registry.place_names.items():
+        if len(pids) == 1 and name not in alias_map:
+            alias_map[name] = next(iter(pids))
+    claims: dict[str, dict] = {}
+    for sid, rows in registry.source_claims.items():
+        for claim in rows:
+            if isinstance(claim, dict) and claim.get('id'):
+                claims[normalize_id(str(claim['id']))] = claim
+    undecodable = set(registry.undecodable_files)
+    places_conn = None
+    claim_events: dict[str, list] = {}
+
+    # W175: one e-id written on two files.
+    for eid, paths in sorted(registry.event_paths.items()):
+        if len(paths) > 1:
+            names = ', '.join(p.name for p in paths)
+            findings.append(Finding('W', 'W175', paths[0],
+                f'{fmt_id_display(eid)} is the code of {len(paths)} event files ({names}). '
+                'Each event needs its own code, or `fha find` shows only one of them. Keep '
+                'it on one file and give the other a new one (`fha id mint e`), in its '
+                '`id:`, its `aliases:` and its file name.'))
+
+    for event in registry.events:
+        path = event.path
+        if not event.readable:
+            if path not in undecodable:   # W128 already names a file that will not decode
+                findings.append(Finding('W', 'W175', path,
+                    f'This event file cannot be read: {event.reason}. Until it is fixed the '
+                    'event is missing from `fha find`, and a shared site or packet leaves it '
+                    'out whole.'))
+            continue
+        title = _event_title(event)
+        problems = event_schema_problems(event)
+        parsed = parse_filename(path)
+        if (parsed and parsed.get('id_type') == 'E' and id_type_of(event.id) == 'E'
+                and normalize_id(parsed['id_str']) != event.id):
+            problems.append(f'its file name ends in {fmt_id_display(parsed["id_str"])} but its '
+                            f'`id:` says {fmt_id_display(event.id)}; make them the same')
+        if problems:
+            findings.append(Finding('W', 'W175', path,
+                f'The event {title} needs fixing: ' + '; '.join(problems) + '.'))
+
+        links = resolve_event_links(event, known, alias_map, survivors)
+
+        # W176: links to nothing.
+        if links.unresolved:
+            listed = '; '.join(f'{field}: {raw}' for field, raw in links.unresolved)
+            tail = ''
+            if any(field == 'subjects' for field, _raw in links.unresolved):
+                tail = (' A person in subjects: who cannot be found counts as living, so a '
+                        'shared site leaves the whole event out until the link is fixed.')
+            findings.append(Finding('W', 'W176', path,
+                f'The event {title} links to records the archive does not have ({listed}). '
+                'Fix each code or name, or take the line out.' + tail))
+
+        for cid in links.claims:
+            claim_events.setdefault(cid, []).append(event)
+
+        # W178: the stored answer against the accepted member claims.
+        accepted = [claims[c] for c in links.claims
+                    if c in claims and claim_status(claims[c]) == 'accepted'
+                    and str(claims[c].get('negated') or '').lower() != 'true']
+        if event.date and is_valid_edtf(str(event.date)) and accepted:
+            ev_bounds = edtf_bounds(str(event.date))
+            clashing = []
+            for claim in accepted:
+                try:
+                    cb = edtf_bounds(optional_scalar(claim.get('date')))
+                except ValueError:
+                    continue
+                if claim_dates_rule_out(*ev_bounds, *cb):
+                    clashing.append(f'{fmt_id_display(str(claim["id"]))} '
+                                    f'({humanize_edtf(optional_scalar(claim.get("date")))})')
+            if clashing:
+                findings.append(Finding('W', 'W178', path,
+                    f'The event {title} is dated {humanize_edtf(str(event.date))}, but its '
+                    f'accepted claim(s) {", ".join(clashing)} cannot fall then. Correct the '
+                    'event\'s `date:` (it is the settled answer, which the tools never '
+                    'change), or the claim\'s date, or take the claim off the event if it '
+                    'records a different day.'))
+        if links.place and accepted:
+            placed = []
+            for claim in accepted:
+                raw = claim.get('place')
+                pid = resolve_event_ref(raw, 'L', known, alias_map) if raw else None
+                text = optional_scalar(claim.get('place_text'))
+                if pid or text:
+                    placed.append((claim, {'place_id': pid, 'place_text': text}))
+            if placed:
+                if places_conn is None:
+                    places_conn = _registry_places_conn(registry)
+                stored = {'place_id': links.place, 'place_text': None}
+                if all(claim_places_rule_out(places_conn, stored, cp) for _c, cp in placed):
+                    named = ', '.join(fmt_id_display(str(c['id'])) for c, _cp in placed)
+                    findings.append(Finding('W', 'W178', path,
+                        f'The event {title} is placed at {fmt_id_display(links.place)}, which '
+                        f'is not the place of its accepted claim(s) {named} nor a place that '
+                        'contains it. Correct the event\'s `place:` or the claim\'s place, '
+                        'or take the claim off the event if it records somewhere else.'))
+
+        # W179: a kind that always belongs to someone, written as a group event.
+        if (event.subjects_form == SUBJECTS_NONE
+                and event.kind.strip().casefold() in EVENT_SUBJECT_KINDS):
+            findings.append(Finding('W', 'W179', path,
+                f'The event {title} is a {event.kind.strip().lower()}, which always belongs '
+                'to someone, but its `subjects:` says none. A shared site leaves it out until '
+                'subjects: names whose it is.'))
+
+        # W180: a private person's full name typed as plain words.
+        private_text = apply_private_fence(event.story or '', drop=True)
+        named_here = []
+        for pid in dict.fromkeys(links.subjects + links.people):
+            meta = registry.person_meta.get(pid)
+            why = _event_person_privacy(meta)
+            name = str((meta or {}).get('name') or '').strip()
+            if why and name and (_full_name_typed(name, event.title)
+                                 or _full_name_typed(name, private_text)):
+                named_here.append(f'{name} ({why})')
+        if named_here:
+            findings.append(Finding('W', 'W180', path,
+                f'The event {title} has the full name of {", ".join(named_here)} typed as '
+                'plain words in its title or story. A shared site hides a linked name, but '
+                'prints typed words as written. Link the name (`[[p-…|name]]`), shorten it, '
+                'or put the sentence inside a private fence. Nothing is held back for this; '
+                'it is your call.'))
+
+        # W181: a story that links someone who asked to be left out.
+        asked = []
+        for pid in links.story_people:
+            meta = registry.person_meta.get(pid) or {}
+            if str(meta.get('restricted') or '').strip().lower() == 'by-request':
+                asked.append(str(meta.get('name') or fmt_id_display(pid)).strip())
+        if asked:
+            findings.append(Finding('W', 'W181', path,
+                f'The story of the event {title} links {", ".join(asked)}, who asked to be '
+                'left out of shared records. A shared site and packets show the link as '
+                '[Restricted Person]; read the paragraph to check nothing else in it says '
+                'who they are.'))
+
+    # W177: a claim on two events (a claim belongs to at most one).
+    for cid, events in sorted(claim_events.items()):
+        ids = list(dict.fromkeys(e.id for e in events))
+        if len(ids) < 2:
+            continue
+        titles = ', '.join(f'{_event_title(e)} ({fmt_id_display(e.id)})' for e in events)
+        findings.append(Finding('W', 'W177', events[0].path,
+            f'Claim {_claim_ref(registry, cid)} is on {len(ids)} events: {titles}. A claim is '
+            'part of one happening, so it belongs to one event; take it off the others. (A '
+            'source may be on several: an obituary records a death and a funeral.)'))
+    if places_conn is not None:
+        places_conn.close()
 
 
 def _this_year() -> int:

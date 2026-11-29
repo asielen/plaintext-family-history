@@ -2,7 +2,7 @@
 """
 id.py - fha id: mint and check archive IDs.
 
-  fha id mint P|S|C|L|H [-n N]      Print fresh IDs (checked for non-existence)
+  fha id mint P|S|C|L|H|E [-n N]    Print fresh IDs (checked for non-existence)
   fha id check <ID>                  Show where an ID appears in the tree
 
 Crockford Base32 alphabet: 0123456789abcdefghjkmnpqrstvwxyz (lowercase;
@@ -78,12 +78,16 @@ def check_id(id_str: str, archive_root: Path) -> list[tuple[Path, int]]:
 _CLI_DESCRIPTION = """\
 Mint and check the archive's ID codes.
 
-  fha id mint P|S|C|L|H [-n N]   Print fresh IDs (P=person, S=source, C=claim,
-                                 L=place, H=hypothesis)
+  fha id mint P|S|C|L|H|E [-n N] Print fresh IDs (P=person, S=source, C=claim,
+                                 L=place, H=hypothesis, E=event)
   fha id check <ID>              Show everywhere an ID appears in the archive
 
 You rarely need this by hand: `fha lint --fix-ids` assigns IDs to records you
 named in plain English."""
+
+
+# Either case is accepted (`fha id mint e` mints an event code, SPEC §15a).
+_TYPE_CHOICES = ['P', 'S', 'C', 'L', 'H', 'E', 'p', 's', 'c', 'l', 'h', 'e']
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -104,8 +108,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         description='Generate one or more fresh IDs of the specified type.',
     )
     mint_p.add_argument(
-        'prefix', metavar='TYPE', choices=['P', 'S', 'C', 'L', 'H', 'p', 's', 'c', 'l', 'h'],
-        help='ID type: P (person) S (source) C (claim) L (place) H (hypothesis)',
+        'prefix', metavar='TYPE', choices=_TYPE_CHOICES,
+        help='ID type: P (person) S (source) C (claim) L (place) H (hypothesis) E (event)',
     )
     mint_p.add_argument('-n', type=int, default=1, metavar='N', help='How many IDs to mint (default: 1, max 100)')
     # Accept --root after the nested subcommand too (TOOLING §1 dual-position root):
@@ -192,7 +196,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     subs = parser.add_subparsers(dest='id_command', metavar='SUBCOMMAND')
 
     mint_p = subs.add_parser('mint', help='Mint fresh IDs')
-    mint_p.add_argument('prefix', metavar='TYPE', choices=['P', 'S', 'C', 'L', 'H', 'p', 's', 'c', 'l', 'h'])
+    mint_p.add_argument('prefix', metavar='TYPE', choices=_TYPE_CHOICES)
     mint_p.add_argument('-n', type=int, default=1, metavar='N')
     mint_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS)
 
