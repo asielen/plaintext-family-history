@@ -98,6 +98,15 @@ class DateReadersTest(unittest.TestCase):
     def test_an_impossible_day_says_how_long_the_month_is(self) -> None:
         self.assertIn('February 0001 has 28 days', format_edtf_error('0001-02-29'))
         self.assertIn('no month 13', format_edtf_error('1880-13-01'))
+        # TOOLING §1's promise holds for a month alone and inside before/after.
+        self.assertIn('no month 13', format_edtf_error('1880-13'))
+        self.assertIn('February 1900 has 28 days', format_edtf_error('[..1900-02-31]'))
+        self.assertIn('February 1900 has 28 days', format_edtf_error('[1900-02-31..]'))
+
+    def test_a_hedged_season_keeps_its_hedge_on_the_span(self) -> None:
+        msg = format_edtf_error('1880-21~')
+        self.assertIn('1880-03~/1880-05~', msg)
+        self.assertTrue(is_valid_edtf('1880-03~/1880-05~'))
 
 
 class BadDateEntryPointsTest(unittest.TestCase):
@@ -200,6 +209,13 @@ class BadDateEntryPointsTest(unittest.TestCase):
     def test_site(self) -> None:
         out = self.assertRuns('site', '--standalone', '--out', str(self.tmp / 'site'))
         self.assertIn('Site built', out)
+        # The wedding's bad date files it with the undated rows of Fairview's
+        # history, not first, above the town's 1858 name.
+        page = (self.tmp / 'site' / 'places' / 'l-7c1a9f4e22.html').read_text(encoding='utf-8')
+        table = page.split('Through the years', 1)[1].split('</table>', 1)[0]
+        self.assertIn('1858', table)
+        self.assertIn('1871-22', table)
+        self.assertLess(table.index('1858'), table.index('1871-22'))
 
 
 if __name__ == '__main__':

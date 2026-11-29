@@ -7766,7 +7766,7 @@ class _SiteBuilder:
     def _work_out_event_date(self, view: PublicEvent) -> tuple[str | None, str | None, str | None]:
         if view.date:
             try:
-                lo, hi = edtf_bounds(view.date)
+                lo, hi = edtf_bounds_strict(view.date)
             except (ValueError, TypeError):
                 return view.date, None, None    # lint W175 names the bad date
             return view.date, lo, hi

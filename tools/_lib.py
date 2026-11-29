@@ -342,7 +342,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    normalize_date            - loose human date ("circa 1870", "1870s") → canonical EDTF
 #    edtf_bounds               - compute (date_min, date_max) ISO strings
 #    claim_date_order_sql      - ORDER BY terms: claims in date order by their known bound
-#    _pad_date, _last_day      - internal date-padding helpers
+#    _last_day                 - internal date-padding helper
 #    edtf_confidence           - sortable confidence score (components + marker rank)
 #    humanize_edtf             - EDTF -> plain-English reading date ('about 1912',
 #                                 '1916 (unconfirmed)', '3 May 1912', '1912 to 1915') -
@@ -3018,25 +3018,34 @@ def _season_code(value: object) -> tuple[str, str] | None:
     """(what the code means, the month span to write instead) for a date
     written with an EDTF season or part-of-year code (`1880-21` is
     ('spring 1880 (read as ...)', '1880-03/1880-05')), else None."""
-    m = re.fullmatch(r'(\d{4})-(\d{2})[~?%]?', str(value or '').strip())
+    m = re.fullmatch(r'(\d{4})-(\d{2})([~?%]?)', str(value or '').strip())
     if not m or int(m.group(2)) not in _EDTF_SEASON_CODES:
         return None
-    year = int(m.group(1))
+    year, hedge = int(m.group(1)), m.group(3)
     season, where, first, last = _EDTF_SEASON_CODES[int(m.group(2))]
     end_year = year + 1 if last < first else year
+    # "about spring 1880" stays "about" on both ends of the span.
     return (f'{season} {year}{where}',
-            f'{year:04d}-{first:02d}/{end_year:04d}-{last:02d}')
+            f'{year:04d}-{first:02d}{hedge}/{end_year:04d}-{last:02d}{hedge}')
 
 
 def _impossible_day(value: object) -> str | None:
-    """A plain reading of why a full date is not a real day ('February 0001
-    has 28 days'), or None when it is one or is not a full date."""
-    m = re.fullmatch(r'(\d{4})-~?(\d{2})-~?(\d{2})[~?%]?', str(value or '').strip())
+    """A plain reading of why a date is not a real day or month ('February
+    0001 has 28 days', 'there is no month 13'), also inside before/after
+    (`[..1900-02-31]`), or None when it is one or is not of that shape."""
+    text = str(value or '').strip()
+    bound = re.fullmatch(r'\[\.\.(.+)\]|\[(.+)\.\.\]', text)
+    if bound:
+        text = bound.group(1) or bound.group(2)
+    m = re.fullmatch(r'(\d{4})-~?(\d{2})(?:-~?(\d{2}))?[~?%]?', text)
     if not m:
         return None
-    year, month, day = (int(g) for g in m.groups())
+    year, month = int(m.group(1)), int(m.group(2))
     if not 1 <= month <= 12:
         return f'there is no month {month}'
+    if m.group(3) is None:
+        return None
+    day = int(m.group(3))
     days = calendar.monthrange(year, month)[1]
     if 1 <= day <= days:
         return None
