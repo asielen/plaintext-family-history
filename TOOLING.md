@@ -627,7 +627,7 @@ fha source merge <keeper> <retiree> [--dry-run] [--root PATH]
 - One dump per source; rerun is `already`, naming the PDF it came from; never overwrites.
 - `--pages 1-60,102` (1-based, checked against page count).
 - No text layer on a page: placeholder line. All-image PDF: warning refusal toward OCR, nothing written. Encrypted: refused, naming the unlock path.
-- pypdf is optional; absent, this verb alone refuses with `python -m pip install pypdf`.
+- pypdf is optional; absent, this verb alone refuses with `python -m pip install "pypdf>=4.0,<7.2"`. The cap is `PYPDF_REQUIREMENT` in `_lib.py`, the same line as `tools/requirements.txt`: pypdf 7.2.0 splits kerned words in OCR text layers apart, so searches miss pages. `fha doctor` warns when the installed pypdf is 7.2 or newer and prints the capped command.
 - Record-write failure removes the dump and restores the record (and says so plainly if that fails).
 
 **`extract`: lost word spaces.** OCR layers that squeeze or kern words make pypdf's default reading glue them ("ThomasHartley,sonofEdward"). Per page:
