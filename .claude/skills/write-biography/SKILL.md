@@ -39,7 +39,7 @@ Extending an existing biography keeps the register already on the page unless th
 
 - **Facts only from `accepted` claims.** A `suggested` claim is not yet a fact, so it never becomes a biographical sentence. If the queue is thin because claims are still unreviewed, say so and offer a `review-claims` session first.
 - **Cite every factual sentence.** Summary block: one citation per line. Body: all relevant citations. Anything uncited must read as *story or context*, not as asserted fact (AGENTS.md §"Write a biography").
-- **Link only verified IDs.** Check that every `[[p-…]]`/`[[s-…]]` exists before you write it (`fha find`), so there are no dangling links (lint E004).
+- **Link only verified IDs.** Check that every `[[p-…]]`/`[[s-…]]`/`[[e-…]]` exists before you write it (`fha find`), so there are no dangling links (lint E004).
 - **AI-DRAFT until accepted.** All new prose is wrapped in `<!-- AI-DRAFT … -->`; the human accepts via `fha confirm draft`, never a hand-edit.
 - **Never overwrite human text; never edit below a GENERATED header.** Draft *around* existing prose.
 - **Respect privacy** (AGENTS.md §"The contract" 6): don't surface a `living`/`restricted` person or detail into prose destined for export.
@@ -64,11 +64,13 @@ Extending an existing biography keeps the register already on the page unless th
    - **That is a citation rule, not a layout rule, so write paragraphs.** Flowing paragraphs, one paragraph per line in the file (the editor wraps it; never hard-wrap), with a blank line between them. Several cited sentences share a paragraph whenever they share a subject, era, or episode (typically 3-6 sentences); never write one sentence per line. The Biography section is already "chaptered by era/place" (SPEC §16), and the paragraph is that chaptering's working unit.
    - `fha views summary` writes the **summary lines** at the top (Born / Died / Married / Parents / Children) from accepted claims, so never draft them. Only where the human has taken them over by hand (no GENERATED markers) do they follow the citation rule: one citation per fact-line. The **body** takes all relevant citations.
    - Anything you can't cite to an accepted claim must read explicitly as context or story ("Family recollection holds that …"), never as a stated fact. When in doubt, cut it or move it to Stories.
+   - **Link the events the draft queue lists** (its `## Events` section: weddings, funerals and other days the person was at that have a record of their own, SPEC §15a). Where the biography tells of that day, link the event as a cross-link, the way you link a person: *"He married [[p-cd795c61e0|Margaret A. Cole]] at Fairview in early 1871 ([[e-5h4rq3mh5j|the wedding]]) [[s-ea61339378]]."* The event link is **never a citation** (SPEC §18): a sentence whose only link is the event is uncited, so every fact about the day still cites its `[[s-…]]`. The event holds the day's full story, so tell the day briefly and leave the rest to it. Give the link a short plain display that names no one ("the wedding", "his funeral"): a shared copy that leaves the event out still prints the words after the `|`.
 
 3. **Verify every link before writing it.**
    ```
    fha find <p-id>        # confirm each person link resolves
    fha find <s-id>        # confirm each source link resolves
+   fha find <e-id>        # confirm each event link resolves
    ```
    Prefer the `[[id|display]]` form (`[[p-cd795c61e0|Margaret A. Cole]]`). A name-link (`[[Margaret Cole]]`) resolves through the alias layer, but pin to the ID when the name could be shared. Never write an ID you haven't confirmed exists.
 
@@ -113,6 +115,7 @@ Extending an existing biography keeps the register already on the page unless th
 - A connected fact counted as living stays unnamed in the prose.
 - New prose stays AI-DRAFT until `fha confirm draft`; acceptance is the human's decision, not a hand-edit.
 - Uncited prose reads as context or story, never as fact.
+- An `[[e-…]]` event link is a cross-link, never a citation: a fact about the day still cites its `[[s-…]]`.
 - **AI-DRAFT prose never publishes until accepted.** `fha site` and `fha wikitree` both exclude a draft block (the prose back to the previous marker or section heading, plus the marker itself) until the human accepts it (`fha confirm draft` → AI-ACCEPTED, which makes the prose publishable). The exclusion fails closed: an unmarked paragraph directly above your draft is withheld with it until acceptance. Keep the end-of-block marker tight against the block you wrote, and draft around human text rather than in the middle of it.
 
 ## Done when
