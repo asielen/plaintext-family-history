@@ -144,6 +144,7 @@ from _lib import (
     strip_unfilled_person_sections,
     strip_generated_region,  # cut the profile's generated summary region (SPEC §16)
     SUMMARY_REGION,
+    strip_source_event_notes,  # cut the Sources list's event notes (SPEC §21a rule 4)
     undecodable_file_recorder,
     withhold_private_and_drafts,
     safe_load_yaml,
@@ -1367,6 +1368,10 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
         # The generated summary region (SPEC §16) restates claims the
         # infobox templates below already carry, unfiltered: never exported.
         body = strip_generated_region(rec['body'], SUMMARY_REGION)
+        # The Sources list names each source's event (`fha views
+        # sources-index`); WikiTree ignores events (SPEC §21a), and a
+        # restricted wedding's title must not reach the public page.
+        body = strip_source_event_notes(body)
         body = strip_unfilled_person_sections(body)
         body, draft_problem = withhold_private_and_drafts(body, drop_private=True)
         if draft_problem:

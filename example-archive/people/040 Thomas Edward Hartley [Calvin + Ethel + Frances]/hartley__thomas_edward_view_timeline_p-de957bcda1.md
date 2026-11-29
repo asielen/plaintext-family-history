@@ -17,7 +17,7 @@
 
 ### 1870s
 
-- 1871-02/1871-03 - marriage: Thomas Hartley married Margaret A. Cole, Fairview, Feb/Mar 1871 @ [[l-7c1a9f4e22|Fairview]] [[s-ea61339378]]
+- 1871-02/1871-03 - event: [[e-5h4rq3mh5j|Hartley-Cole wedding]] @ [[l-7c1a9f4e22|Fairview]] [[s-ea61339378]] [[s-fa1234567b]] (2 records)
 
 ### 1880s
 

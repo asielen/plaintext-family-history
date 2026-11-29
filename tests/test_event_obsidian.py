@@ -201,7 +201,9 @@ class LinkFormTests(_Base):
             encoding='utf-8')
         self.assertIn(WEDDING, profile.read_text(encoding='utf-8'))
         _quiet(normalize_links.run_normalize_links, root, load_fha_yaml(root), write=True)
-        self.assertNotIn('Hartley-Cole wedding', profile.read_text(encoding='utf-8'))
+        line = next(ln for ln in profile.read_text(encoding='utf-8').splitlines()
+                    if ln.startswith('The family later gathered for'))
+        self.assertEqual(line, f'The family later gathered for [[{WEDDING_STEM}|{WEDDING}]].')
         _index(root)
         out = self.tmp / 'site-out'
         _quiet(site_mod.run_site, root, out, linked=False)
