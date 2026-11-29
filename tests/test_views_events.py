@@ -246,7 +246,16 @@ class TimelineEventTests(_EventViewsBase):
         self.assertEqual(len(self._lines(after, '- attended:')), 1, after)
 
 
-    def _park(self, *cids, confidence=None):
+    def test_disputed_wedding_never_reads_settled(self):
+        # The owner turned down both records of the wedding: the event line
+        # must not read as a settled fact.
+        self._park('c-1000000001', 'c-1000000002', status='disputed')
+        self._wedding()
+        self._index()
+        line = self._lines(self._timeline(), EVENT)[0]
+        self.assertTrue(line.endswith('[unconfirmed]'), line)
+
+    def _park(self, *cids, confidence=None, status='suggested'):
         # The owner looked at these records but has not settled them yet.
         for path in (self.root / 'sources' / 'newspapers').glob('*.md'):
             text = path.read_text(encoding='utf-8')
@@ -257,7 +266,7 @@ class TimelineEventTests(_EventViewsBase):
                     if confidence:
                         block = block.replace('confidence: medium', f'confidence: {confidence}')
                     else:
-                        block = block.replace('status: accepted', 'status: suggested')
+                        block = block.replace('status: accepted', f'status: {status}')
                     text = head + f'id: {cid}\n' + block + sep + rest
             path.write_text(text, encoding='utf-8')
 

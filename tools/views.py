@@ -1416,20 +1416,25 @@ def _event_standing_tag(ev: dict, conn: sqlite3.Connection) -> str:
     """The tag an own line would carry, for the records the event gathers: a
     wedding whose records are all parked still reads '[unconfirmed - parked
     …]', and one whose settled records are all low confidence '[low
-    confidence]'. One settled record settles the line. An event with no
-    reviewed member claim gets no tag: it is the owner's own record."""
+    confidence]'. One settled record settles the line. Records none of
+    which is accepted or parked (never reviewed, or disputed) read
+    '[unconfirmed]', so a wedding whose records he turned down never looks
+    settled. An event with no member claim gets no tag: it is the owner's
+    own record of the day."""
     if not ev['claims']:
         return ''
     marks = ','.join('?' * len(ev['claims']))
     rows = conn.execute(
         f'SELECT status, confidence, reviewed FROM claims WHERE id IN ({marks})',
         ev['claims']).fetchall()
+    if not rows:
+        return ''
     settled = [r for r in rows if r['status'] == 'accepted']
     if settled:
         return ' [low confidence]' if all(r['confidence'] == 'low' for r in settled) else ''
     parked = sorted(r['reviewed'] for r in rows
                     if r['status'] == 'suggested' and r['reviewed'])
-    return f' [unconfirmed - parked {parked[-1]}]' if parked else ''
+    return f' [unconfirmed - parked {parked[-1]}]' if parked else ' [unconfirmed]'
 
 
 def _died_before_event(ev: dict, death: dict | None) -> bool:
