@@ -1090,7 +1090,9 @@ class CorroborationDatesW174Tests(_PlausibilityBase):
         self.assertEqual(self._codes('W174'), [])
 
     def test_a_year_apart_outside_the_old_style_window_still_fires(self) -> None:
-        for a, b in (('1800-02-24', '1801-02-26'), ('1724-06-24', '1725-06-26')):
+        # Review of PR #567: shifting both dates let two years apart pass.
+        for a, b in (('1800-02-24', '1801-02-26'), ('1724-06-24', '1725-06-26'),
+                     ('1724-02-24', '1726-02-24')):
             with self.subTest(a=a, b=b):
                 self._linked(a, b)
                 self.assertEqual(len(self._codes('W174')), 1)

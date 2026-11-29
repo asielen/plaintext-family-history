@@ -5192,11 +5192,16 @@ def _w174_dates_rule_out(a: tuple[str, str], b: tuple[str, str]) -> bool:
         return True
     # Differences of dates, never a date moved by the tolerance: an open end
     # ("on or before 1838") sits on the calendar's first or last day.
-    for alo, ahi in _w174_old_style_shifts(days[0], days[1]):
-        for blo, bhi in _w174_old_style_shifts(days[2], days[3]):
-            if ((alo - bhi).days <= _W174_TOLERANCE_DAYS
-                    and (blo - ahi).days <= _W174_TOLERANCE_DAYS):
-                return False
+    # At most one year between them: shift one side, never both, or 1724
+    # and 1726 would meet in 1725.
+    a_range, b_range = (days[0], days[1]), (days[2], days[3])
+    options = ([(a_range, b_range)]
+               + [(shifted, b_range) for shifted in _w174_old_style_shifts(*a_range)[1:]]
+               + [(a_range, shifted) for shifted in _w174_old_style_shifts(*b_range)[1:]])
+    for (alo, ahi), (blo, bhi) in options:
+        if ((alo - bhi).days <= _W174_TOLERANCE_DAYS
+                and (blo - ahi).days <= _W174_TOLERANCE_DAYS):
+            return False
     return True
 
 
