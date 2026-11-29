@@ -337,6 +337,8 @@ from _lib import (
     PARKED_CLAIM_SQL,
     CLAIM_UNWORDED,
     CLAIM_WITHHELD,
+    EventPrivacyRules,
+    event_privacy_rules,
     claim_people_verdict,
     claim_subjects,
     claim_role_pairs,
@@ -13478,6 +13480,42 @@ class _SiteBuilder:
         meta = self.person_meta.get(pid)
         return meta is not None and any(
             r['id'] in self.restricted_persons for r in self._merge_chain(meta))
+
+    def event_privacy_rules(self) -> EventPrivacyRules:
+        """This site's own rules, handed to the shared event reader
+        (`_lib.public_event_view`, SPEC §21a), so a funeral page can never
+        show a relative, photo, source or claim this site keeps off every
+        other page. Built here once, from the very checks the names, photos,
+        source pages and timelines use; no event surface builds its own.
+        Call after `prepare()`, which decides the source pages."""
+        conn = self.conn
+
+        def claim_public(cid: str) -> bool:
+            row = conn.execute('SELECT status, source_id FROM claims WHERE id = ?',
+                               (cid,)).fetchone()
+            if row is None or row['status'] != 'accepted':
+                return False
+            if self._claim_verdicts.get(cid) == CLAIM_WITHHELD:
+                return False
+            return self._claim_row_is_publishable(cid, row['source_id'], row['status'])
+
+        def source_photos(sid: str) -> list[str]:
+            if self.photos_conn is None:
+                return []
+            return [r[0] for r in self.photos_conn.execute(
+                'SELECT path FROM photos WHERE source_id = ?', (sid,))]
+
+        return event_privacy_rules(
+            conn,
+            person_living=self._pid_is_redacted,
+            person_restriction=lambda pid: True if self._pid_is_restricted(pid) else None,
+            claim_public=claim_public,
+            source_public=lambda sid: sid in self.source_pages,
+            source_photos=source_photos,
+            photo_public=self._photo_is_public,
+            alias_map=self.alias_map,
+            alias_candidates=self._alias_candidates,
+        )
 
     def _calendar_event_entry(self, ev: dict, page_dir: Path) -> dict:
         """One calendar line: the date in words, what happened, and who -
