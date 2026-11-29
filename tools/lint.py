@@ -5139,8 +5139,83 @@ def _check_calendar_gaps(registry: Registry, findings: list[Finding]) -> None:
 
 
 # A home or a job lasts years: an 1870 census and an 1880 one can both
-# support "he lived in Fairview", so W174 never holds their dates apart.
-_W174_STATE_TYPES = ('residence', 'occupation')
+# support "he lived in Fairview", so W174 never holds their dates apart. A
+# relationship is dated by the record that states it, not by when the tie
+# began ("son of Andrew" in the 1940 and the 1950 census), and a name form, a
+# veteran's or a student's status last the same way.
+_W174_STATE_TYPES = ('residence', 'occupation', 'relationship', 'name',
+                     'military', 'education')
+
+# Two records of one event often disagree by a few days (a birth and its
+# registration, a christening, a slip of the pen), and an Old Style date runs
+# 10 to 13 days off its New Style twin. Gaps this small are `fha compare`'s
+# to show, not a sign that the link joins two events.
+_W174_TOLERANCE_DAYS = 14
+
+# The vital types whose own person decides whose event it is (SPEC §8.3):
+# two of them about different people are two events whatever their dates.
+_W174_PERSONAL_TYPES = ('birth', 'baptism', 'death', 'burial', 'marriage', 'divorce')
+
+
+def _w174_day(iso: str) -> datetime.date | None:
+    """An ISO bound as a date; None for an open end or one out of range."""
+    try:
+        return datetime.date.fromisoformat(str(iso)[:10])
+    except ValueError:
+        return None
+
+
+def _w174_old_style_shifts(lo: datetime.date, hi: datetime.date
+                           ) -> list[tuple[datetime.date, datetime.date]]:
+    """The range as written, plus a year either way when it sits between
+    1 January and 24 March before 1753: an English year then began on
+    25 March, so "24 February 1724/5" is written 1724 in one record and 1725
+    in another (SPEC §11)."""
+    out = [(lo, hi)]
+    if (lo.year == hi.year and lo.year < 1753 and (hi.month, hi.day) <= (3, 24)):
+        for step in (-1, 1):
+            try:
+                out.append((lo.replace(year=lo.year + step), hi.replace(year=hi.year + step)))
+            except ValueError:   # 29 February in a year without one
+                pass
+    return out
+
+
+def _w174_dates_rule_out(a: tuple[str, str], b: tuple[str, str]) -> bool:
+    """Can two records' dates not be one event, allowing the tolerance and
+    an Old Style year? Starts from `fha compare`'s rule
+    (`claim_dates_rule_out`) and only ever answers no more often."""
+    if not claim_dates_rule_out(*a, *b):
+        return False
+    days = [_w174_day(x) for x in (*a, *b)]
+    if None in days:
+        return True
+    # Differences of dates, never a date moved by the tolerance: an open end
+    # ("on or before 1838") sits on the calendar's first or last day.
+    for alo, ahi in _w174_old_style_shifts(days[0], days[1]):
+        for blo, bhi in _w174_old_style_shifts(days[2], days[3]):
+            if ((alo - bhi).days <= _W174_TOLERANCE_DAYS
+                    and (blo - ahi).days <= _W174_TOLERANCE_DAYS):
+                return False
+    return True
+
+
+def _w174_subjects(claim: dict, alias_map: dict | None) -> set[str]:
+    """Whose own birth, death or marriage this is; empty when unsaid."""
+    subjects = _claim_vital_subjects(claim, alias_map)
+    if subjects is None:   # one person named and no roles: that person
+        subjects = [normalize_id(str(p)) for p, _ in
+                    resolve_claim_persons_with_roles(claim, alias_map)]
+    return {normalize_id(str(p)) for p in subjects}
+
+
+def _w174_different_people(a: dict, b: dict, alias_map: dict | None) -> bool:
+    """Two vital records whose own people share nobody (two burials in one
+    family plot) are two events, not one."""
+    if str(a.get('type') or '') not in _W174_PERSONAL_TYPES:
+        return False
+    sa, sb = _w174_subjects(a, alias_map), _w174_subjects(b, alias_map)
+    return bool(sa) and bool(sb) and not (sa & sb)
 
 
 def _check_corroboration_dates(registry: Registry, findings: list[Finding],
@@ -5156,10 +5231,16 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
     claim joined by `corroborates:` links, either direction, through any
     number of steps. Inside it, two claims of the same type whose date
     ranges cannot overlap (`_lib.claim_dates_rule_out`, the rule `fha
-    compare` uses) are reported. Claims of different types (a birth and its
-    baptism) are not compared, nor residence or occupation records, which
-    describe years rather than one day; an undated claim, or one whose date
-    cannot be read (E014 reports it), never conflicts.
+    compare` uses) are reported, unless they fall within
+    `_W174_TOLERANCE_DAYS` of each other or a year apart inside an Old Style
+    double-dated window (1 January to 24 March, before 1753). Two birth,
+    baptism, death, burial, marriage or divorce records whose own people
+    share nobody are reported whatever their dates. Claims of different types
+    (a birth and its baptism) are not compared, nor the lasting states in
+    `_W174_STATE_TYPES` (residence, occupation, relationship, name, military,
+    education), which hold for years rather than one day; an undated claim,
+    or one whose date cannot be read (E014 reports it), never conflicts on
+    its date.
     Rejected and superseded claims are left out. One finding per cluster,
     for its first such pair by claim id, filed on that claim's source
     record. Report only."""
@@ -5206,10 +5287,14 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
 
     for cluster in sorted(members.values()):
         bounds = {c: bounds_of(claims[c]) for c in cluster}
-        pair = next(((a, b) for i, a in enumerate(cluster) for b in cluster[i + 1:]
-                     if str(claims[a].get('type') or '') == str(claims[b].get('type') or '')
-                     and str(claims[a].get('type') or '') not in _W174_STATE_TYPES
-                     and claim_dates_rule_out(*bounds[a], *bounds[b])), None)
+        pairs = [(a, b) for i, a in enumerate(cluster) for b in cluster[i + 1:]
+                 if str(claims[a].get('type') or '') == str(claims[b].get('type') or '')
+                 and str(claims[a].get('type') or '') not in _W174_STATE_TYPES]
+        people = next(((a, b) for a, b in pairs
+                       if _w174_different_people(claims[a], claims[b], alias_map)), None)
+        dates = next(((a, b) for a, b in pairs
+                      if _w174_dates_rule_out(bounds[a], bounds[b])), None)
+        pair = people or dates
         if pair is None:
             continue
         a, b = pair
@@ -5217,16 +5302,22 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
         if path is None:
             continue
         linked = ', '.join(fmt_id_display(c) for c in cluster if c in carriers)
-        when_a = humanize_edtf(optional_scalar(claims[a].get('date')))
-        when_b = humanize_edtf(optional_scalar(claims[b].get('date')))
+        def when(c: str) -> str:
+            date = optional_scalar(claims[c].get('date'))
+            return f'dated {humanize_edtf(date)}' if date else 'no date'
+        if pair == people:
+            why = 'but they are about different people, so they cannot be one event'
+            fix = ('If one names the wrong person, correct its persons: or roles:. ')
+        else:
+            why = 'but those dates cannot both be right for one event'
+            fix = 'If one date is wrong, correct it with `fha claim <c-id> --date "<date>"`. '
         message = (
-            f'Claims {_claim_ref(registry, a)} (dated {when_a}) and '
-            f'{_claim_ref(registry, b)} (dated {when_b}) are both '
+            f'Claims {_claim_ref(registry, a)} ({when(a)}) and '
+            f'{_claim_ref(registry, b)} ({when(b)}) are both '
             f'{claims[a].get("type")} records linked by corroborates: as support for '
-            f'one event, but those dates cannot both be right for one event. If they '
+            f'one event, {why}. If they '
             f'are records of different events, delete the link from the corroborates: '
-            f'list of the claim that carries it (links are on {linked}). If one date '
-            f'is wrong, correct it with `fha claim <c-id> --date "<date>"`. '
+            f'list of the claim that carries it (links are on {linked}). {fix}'
             f'`fha compare <p-id> --fact {claims[a].get("type")}` shows the records '
             f'side by side.')
         findings.append(Finding('W', 'W174', Path(path), message))

@@ -1061,6 +1061,92 @@ class CorroborationDatesW174Tests(_PlausibilityBase):
                 self._linked('1870', '1880', type_a=ctype, type_b=ctype)
                 self.assertEqual(self._codes('W174'), [])
 
+    # ── Calibration against a real archive (W174 flagged 564 clusters, most
+    # of them right): lasting states, a few days' gap, Old Style dates. ──
+
+    def test_lasting_states_years_apart_are_silent(self) -> None:
+        # "Son of Andrew" in the 1940 and the 1950 census is one tie recorded
+        # twice; a name form, a veteran's status or a student's year last too.
+        for ctype, a, b in (('relationship', '1940', '1950'), ('name', '1912', '1961'),
+                            ('military', '1930', '1950'), ('education', '1940', '1941')):
+            with self.subTest(ctype=ctype):
+                self._linked(a, b, type_a=ctype, type_b=ctype)
+                self.assertEqual(self._codes('W174'), [])
+
+    def test_one_event_a_few_days_apart_is_silent(self) -> None:
+        # A birth against its registration, a christening a few days on, an
+        # Old Style date eleven days off its New Style twin, two year-only
+        # arrival dates a year apart that touch at New Year.
+        for ctype, a, b in (('birth', '1838-03-01', '1838-03-05'),
+                            ('death', '1700-05-01', '1700-05-12'),
+                            ('immigration', '1907', '1908')):
+            with self.subTest(ctype=ctype, a=a, b=b):
+                self._linked(a, b, type_a=ctype, type_b=ctype)
+                self.assertEqual(self._codes('W174'), [])
+
+    def test_an_old_style_double_date_is_silent(self) -> None:
+        # 24 February 1724/5 written as 1724 in one record and 1725 in another.
+        self._linked('1724-02-24', '1725-02-26')
+        self.assertEqual(self._codes('W174'), [])
+
+    def test_a_year_apart_outside_the_old_style_window_still_fires(self) -> None:
+        for a, b in (('1800-02-24', '1801-02-26'), ('1724-06-24', '1725-06-26')):
+            with self.subTest(a=a, b=b):
+                self._linked(a, b)
+                self.assertEqual(len(self._codes('W174')), 1)
+
+    def test_open_ended_dates_that_cannot_meet_still_fire(self) -> None:
+        # "On or before 1838" starts at the calendar's first day; widening it
+        # by the tolerance must not crash the lint run.
+        for a, b in (('[..1838]', '1845'), ('[1850..]', '1838')):
+            with self.subTest(a=a, b=b):
+                self._linked(a, b)
+                self.assertEqual(len(self._codes('W174')), 1)
+
+    def test_one_event_weeks_apart_still_fires(self) -> None:
+        self._linked('1838-03-01', '1838-04-15')
+        self.assertEqual(len(self._codes('W174')), 1)
+
+    def test_census_years_apart_still_fire(self) -> None:
+        # A 1900 and a 1910 census household are two counts, not one.
+        self._linked('1900', '1910', type_a='census', type_b='census')
+        self.assertEqual(len(self._codes('W174')), 1)
+
+    def test_events_years_apart_still_fire(self) -> None:
+        # An earthquake account joined to a bridal shower two years later.
+        self._linked('1906-04-18', '1908-06-01', type_a='event', type_b='event')
+        self.assertEqual(len(self._codes('W174')), 1)
+
+    def _two_burials(self, date_a: str, date_b: str) -> None:
+        self._person(self.ADA, 'Ada Hartley')
+        self._person(self.BEN, 'Ben Hartley')
+        self._source(self.S1, self._claim('C-1111111111', 'burial', [self.ADA], date=date_a,
+                                          extra='  corroborates: [C-2222222222]\n'))
+        self._source(self.S2, self._claim('C-2222222222', 'burial', [self.BEN], date=date_b))
+
+    def test_burials_of_two_different_people_fire_whatever_the_dates(self) -> None:
+        # Two burials in one family plot are two events, even days apart.
+        for a, b in (('1950-03-02', '1950-03-04'), ('1950-03-02', '1962-07-01'), (None, None)):
+            with self.subTest(a=a, b=b):
+                self._two_burials(a, b)
+                found = self._codes('W174')
+                self.assertEqual(len(found), 1)
+                self.assertIn('different people', found[0].message)
+                if a is None:
+                    self.assertIn('(no date)', found[0].message)
+
+    def test_one_burial_naming_the_family_on_both_records_is_silent(self) -> None:
+        # Both records name the widow too; whose burial it is decides.
+        self._person(self.ADA, 'Ada Hartley')
+        self._person(self.BEN, 'Ben Hartley')
+        roles = f'{{deceased: [{self.ADA}], informant: [{self.BEN}]}}'
+        self._source(self.S1, self._claim('C-1111111111', 'burial', [self.ADA, self.BEN],
+                                          date='1950-03-02', roles=roles,
+                                          extra='  corroborates: [C-2222222222]\n'))
+        self._source(self.S2, self._claim('C-2222222222', 'burial', [self.ADA, self.BEN],
+                                          date='1950-03-03', roles=roles))
+        self.assertEqual(self._codes('W174'), [])
+
 
 if __name__ == '__main__':
     unittest.main()
