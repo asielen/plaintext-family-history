@@ -153,6 +153,12 @@ class EventNewTests(_Archive):
         self.assertEqual(ev.subjects_form, SUBJECTS_NONE)
         self.assertEqual(ev.people, [ADA, DAN])
 
+    def test_title_with_no_latin_letters_names_the_file_event(self) -> None:
+        # A record titled in another alphabet must not be filed as a "source".
+        result = self.new(title='Свадьба')
+        self.assertEqual(result.data['status'], 'ok', [m.text for m in result.messages])
+        self.assertEqual(self.event_files()[0].name, f'event_{result.data["event_id"]}.md')
+
     def test_refusals_write_nothing(self) -> None:
         cases = {
             'wedding with none': dict(subjects='none'),
@@ -262,6 +268,23 @@ class EventMembershipTests(_Archive):
         self.assertIn('people:   # everyone at the church', self.path.read_text(encoding='utf-8'))
         self.assertEqual(read_event(self.path).people, [ADA, BEN, DAN, CARA])
 
+    def test_add_claim_naming_a_merged_persons_survivor_adds_no_twin(self) -> None:
+        # Dan's old duplicate record, merged into him, is the one the owner
+        # listed by hand. A claim naming Dan must not list him a second time.
+        old = 'p-eeeeeeeeee'
+        (self.root / 'people' / f'hartley__old_{old}.md').write_text(
+            f'---\nid: {old}\nname: Old Dan\nstatus: merged\nmerged_into: {DAN}\n'
+            'living: false\ntier: stub\n---\n', encoding='utf-8')
+        text = self.path.read_text(encoding='utf-8')
+        self.assertIn(f'"[[{DAN}|Dan Hartley]]"', text)
+        self.path.write_text(text.replace(f'"[[{DAN}|Dan Hartley]]"', f'"[[{old}|Old Dan]]"'),
+                             encoding='utf-8')
+        result = event.run_event_add(self.root, self.eid, claims=[REUNION])
+        self.assertEqual(result.data['status'], 'ok', [m.text for m in result.messages])
+        ev = read_event(self.path)
+        self.assertEqual(ev.claims, [REUNION])
+        self.assertEqual(ev.people, [ADA, BEN, old])
+
     def test_dry_run_add_writes_nothing(self) -> None:
         before = self.path.read_text(encoding='utf-8')
         result = event.run_event_add(self.root, self.eid, claims=[WED_NOTICE], dry_run=True)
@@ -296,6 +319,21 @@ class EventProseTests(_Archive):
         self.assertEqual(result.exit_code, 1)
         self.assertTrue(any(m.level == 'warning' for m in result.messages))
 
+    def test_edit_note_that_drops_a_private_fence_warns(self) -> None:
+        # `fha person edit-note`'s twin: rewording a private note so its
+        # markers fall out must say so, or the note could publish.
+        private = '<!-- private -->Cousin Mae was ill.<!-- /private -->'
+        event.run_event_note(self.root, self.eid, 'notes', private)
+        result = event.run_event_edit_note(self.root, self.eid, 'notes', private,
+                                           'Cousin Mae was ill.')
+        self.assertEqual(result.data['status'], 'ok', [m.text for m in result.messages])
+        self.assertEqual(result.exit_code, 1)
+        self.assertTrue(any(m.level == 'warning' and 'private' in m.text
+                            for m in result.messages))
+        unbalanced = event.run_event_edit_note(self.root, self.eid, 'notes',
+                                               'Cousin Mae was ill.', 'See [[s-1111111111.')
+        self.assertEqual(unbalanced.exit_code, 1)
+
     def test_accept_ai_draft_in_story(self) -> None:
         event.run_event_edit(self.root, self.eid, 'story',
                              text='They married. [[s-1111111111]]\n'
@@ -323,6 +361,29 @@ class EventCandidateTests(_Archive):
         self.other_event([WED_BIBLE])
         conn = self.build()
         self.assertEqual([c['key'] for c in event_candidates(conn, dismissed={REUNION})], [])
+
+    def test_two_unrelated_families_on_one_day_are_not_pooled(self) -> None:
+        # The Moss family married the same day as the Hartleys. Saying yes to
+        # one wedding must not file the other inside it, and once one has its
+        # record the other is still offered.
+        moss = ('p-ffffffffff', 'p-gggggggggg', 'p-hhhhhhhhhh')
+        for pid, first in zip(moss, ('xavier', 'yvonne', 'zeke')):
+            (self.root / 'people' / f'moss__{first}_{pid}.md').write_text(
+                f'---\nid: {pid}\nname: {first.title()} Moss\nliving: false\ntier: stub\n'
+                '---\n', encoding='utf-8')
+        self._write_source('s-4444444444', 'Moss notice',
+                           _claim('c-5555555555', 'event', list(moss), '1871-02-15',
+                                  subtype='wedding'))
+        self._write_source('s-5555555555', 'Moss bible',
+                           _claim('c-6666666666', 'marriage', list(moss), '1871-02-15'))
+        hartley = {ADA, BEN, CARA}
+        [day] = [c for c in event_candidates(self.build()) if c['basis'] == 'day']
+        self.assertIn(set(day['people']), (hartley, set(moss)))
+        first = set(day['people'])
+        self.other_event([WED_BIBLE] if first == hartley else ['c-6666666666'])
+        [day] = [c for c in event_candidates(self.build()) if c['basis'] == 'day']
+        self.assertEqual(set(day['people']), (set(moss) if first == hartley else hartley))
+        self.assertEqual(len(day['claims']), 2)
 
     def test_report_section_lists_candidates_with_commands(self) -> None:
         conn = self.build()

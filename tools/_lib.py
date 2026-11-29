@@ -5065,7 +5065,8 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
 
     Two kinds, read from accepted, non-negated claims in the index:
       - a day: an exact date on which two or more sources name three or more
-        of the same people (states such as a census or a residence left out);
+        of the same people (states such as a census or a residence left out),
+        one group of people a source names together at a time, largest first;
       - a claim: one accepted `event` claim naming three or more people, when
         no day candidate already holds it.
     A day any of whose claims is already on an event is skipped whole (the
@@ -5128,18 +5129,45 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
         for people in src_people.values():
             for pid in people:
                 counts[pid] = counts.get(pid, 0) + 1
-        shared = {pid for pid, n in counts.items() if n >= EVENT_CANDIDATE_MIN_SOURCES}
-        if len(shared) < EVENT_CANDIDATE_MIN_PEOPLE:
+        shared_all = {pid for pid, n in counts.items() if n >= EVENT_CANDIDATE_MIN_SOURCES}
+        if len(shared_all) < EVENT_CANDIDATE_MIN_PEOPLE:
             continue
-        members = [c for c in day_claims if shared & set(persons.get(c['id'], ()))]
-        if len({c['source_id'] for c in members}) < EVENT_CANDIDATE_MIN_SOURCES:
-            continue
-        held.update(c['id'] for c in members)
-        if day in dismissed or any(c['id'] in in_event for c in members):
-            continue
-        order = sorted(shared, key=lambda p: (-counts[p], p))
-        order += sorted({p for c in members for p in persons.get(c['id'], ())} - shared)
-        out.append(_shape(day, 'day', day, members, order))
+        # Two families' weddings can fall on one day. The shared people split
+        # into groups that some source names together, and each group is its
+        # own happening, so one wedding is never filed inside the other.
+        group_of = {pid: pid for pid in shared_all}
+
+        def _root(pid: str) -> str:
+            while group_of[pid] != pid:
+                group_of[pid] = group_of[group_of[pid]]
+                pid = group_of[pid]
+            return pid
+        for people in src_people.values():
+            named = sorted(people & shared_all)
+            for pid in named[1:]:
+                group_of[_root(pid)] = _root(named[0])
+        groups: dict[str, set[str]] = {}
+        for pid in shared_all:
+            groups.setdefault(_root(pid), set()).add(pid)
+        offered = []
+        for shared in groups.values():
+            if len(shared) < EVENT_CANDIDATE_MIN_PEOPLE:
+                continue
+            members = [c for c in day_claims if shared & set(persons.get(c['id'], ()))]
+            if len({c['source_id'] for c in members}) < EVENT_CANDIDATE_MIN_SOURCES:
+                continue
+            held.update(c['id'] for c in members)
+            if day in dismissed or any(c['id'] in in_event for c in members):
+                continue
+            order = sorted(shared, key=lambda p: (-counts[p], p))
+            order += sorted({p for c in members for p in persons.get(c['id'], ())} - shared)
+            offered.append((members, order))
+        # The report names a day candidate by its day alone, so a day offers
+        # one group at a time: the largest still without a record. Once that
+        # one has its record, the next is offered.
+        if offered:
+            members, order = min(offered, key=lambda m: (-len(m[1]), sorted(m[1])))
+            out.append(_shape(day, 'day', day, members, order))
     for c in claims:
         if c['type'] != 'event' or c['id'] in held or c['id'] in in_event:
             continue
@@ -5441,7 +5469,10 @@ def write_new_event(
               EVENT_PURPOSE_BLOCK, '', '## Story', '', '## Notes', '']
     text = event_links_written('', '\n'.join(lines), archive_root)
 
-    path = archive_root / EVENTS_DIR / f'{slugify(title)}_{eid}.md'
+    # slugify keeps ASCII letters and digits only, and names an empty result
+    # 'source'; an event titled in another alphabet is filed as an event.
+    slug = slugify(title) if re.search(r'[a-z0-9]', title.lower()) else 'event'
+    path = archive_root / EVENTS_DIR / f'{slug}_{eid}.md'
     rel = path.relative_to(archive_root).as_posix()
     result.data.update(event_id=eid, path=str(path))
     if path.exists():
@@ -5584,8 +5615,17 @@ def edit_event_members(
         if taken:
             return _refuse_event(result, _claims_taken_message(taken))
         names = plan.names
+        # A hand-listed record merged into someone already counts as him
+        # (SPEC §9), so a claim naming the survivor lists him only once.
+        survivors = merge_survivor_map(
+            {pid: target for pid, (_p, meta) in people_records.items()
+             if (target := merge_pointer(meta.get('status'), meta.get('merged_into')))},
+            set(people_records))
+        listed_people = {survivors.get(p, p) for p in existing['people']}
 
         def add(field: str, rid: str) -> None:
+            if field == 'people' and survivors.get(rid, rid) in listed_people:
+                return
             if rid not in existing[field] and rid not in additions[field]:
                 additions[field].append(rid)
         for pid in plan.people:

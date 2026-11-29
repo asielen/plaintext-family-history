@@ -267,6 +267,19 @@ def run_event_edit_note(archive_root: Path, event_id: str, section: str, old_tex
     if new_lines is None:
         result.data['reason'] = reason
         return result_fail(result, 'refused', err)
+    # `fha person edit-note`'s guards: a rewording that changes the
+    # paragraph's private markers can unfence private text, and an unbalanced
+    # link shows as raw text. Both write, and warn.
+    if (old_text.count(_PRIVATE_OPEN) != text.count(_PRIVATE_OPEN)
+            or old_text.count(_PRIVATE_CLOSE) != text.count(_PRIVATE_CLOSE)):
+        result.add('warning', f'This edit changes the paragraph\'s <!-- private --> markers. '
+                   f'Make sure the private part of ## {heading} still opens and closes, or '
+                   'private text could publish on a shared export.')
+        result.exit_code = EXIT_WARNINGS
+    if text.count('[[') != text.count(']]'):
+        result.add('warning', f'The new paragraph has {text.count("[[")} "[[" but '
+                   f'{text.count("]]")} "]]": an unbalanced link shows as raw text.')
+        result.exit_code = EXIT_WARNINGS
     _draft_warning(result, text, heading)
     return _finish(result, archive_root, path, old, new_lines, heading,
                    'rewrite one paragraph of', 'Rewrote one paragraph of', dry_run)
