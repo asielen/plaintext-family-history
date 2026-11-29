@@ -43,6 +43,11 @@ Invoked only, never automatically or in bulk. Triggers: "what do we know about t
      fha find --related s-…
      ```
      prints the source's linked people (name and `p-id`, drawn from both its claims and its `people:` list) and any places tied to its claims. One call covers "who" and "what."
+   - **The event the photo belongs to**, when it has one. A wedding portrait or a reunion picture may be a member of an **event record** (SPEC §15a), which names the day, whose event it was, who was there and its story. `fha find s-…` lists every file that links the source; one under `events/` is its event. Then:
+     ```
+     fha find e-…
+     ```
+     prints the event's title, kind, date, place, whose event it is and the others there; its `## Story` is in that one event file, read directly like the place record below. Use what it says to name the occasion ("taken at Thomas and Margaret's wedding, Fairview, 1871"). Story text inside `<!-- AI-DRAFT … -->` markers is not yet his, so leave it out of the caption. A person on the event who is living or restricted stays out of the caption (contract above), and so does anything from an event marked `restricted`.
    - **How two people relate**, so the draft can say "her father" instead of two bare names:
      ```
      fha relate p-a p-b
@@ -90,7 +95,7 @@ Invoked only, never automatically or in bulk. Triggers: "what do we know about t
 
 ## Done when
 
-- "What do we know about this photo?" gathers via `photoindex find` + `fha relate` + `fha find --related` and answers with **zero writes**.
+- "What do we know about this photo?" gathers via `photoindex find` + `fha relate` + `fha find --related` (and `fha find e-…` when the photo's source is on an event) and answers with **zero writes**.
 - "Add context to this photo" shows a drafted caption verbatim. Whatever the human approves, edited or not, is the exact text both the `--dry-run` preview and the live write use.
 - The written comment is AI-marked, and any existing human comment text survives byte-for-byte above the AI block.
 - The AI pass lands on the photo's source record when one exists, `fha index --source s-…` is rerun, and `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).

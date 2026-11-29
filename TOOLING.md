@@ -682,7 +682,7 @@ Refuses, nothing written: `--file` matches none, several, or a non-photos-root e
 
 ## 3e. `fha event`: event records
 
-An owner can gather one wedding, funeral or reunion into one record (SPEC §15a) and tell its story once; the family site shows it only under SPEC §21a. Reading and writing events is built (the `_lib` reader, the index, `fha find`, `fha id mint e`, lint, the write verbs, report candidates and `fha confirm event`, below), and so are the owner's own views: the timeline, sources list and draft queue (§7, §14b). The rest of this section is a design stub, settled as each part is built, in this order: the shared privacy reader with the site, the packet, and Obsidian.
+An owner can gather one wedding, funeral or reunion into one record (SPEC §15a) and tell its story once; the family site shows it only under SPEC §21a. Reading and writing events is built (the `_lib` reader, the index, `fha find`, `fha id mint e`, lint, the write verbs, report candidates and `fha confirm event`, below), and so are the owner's own views: the timeline, sources list and draft queue (§7, §14b), the shared privacy reader, the site's event pages and the site surfaces that call the reader (§12, "Event pages"), the packet (§8) and Obsidian.
 
 ```
 fha event new --title TEXT --kind TEXT --subjects P-IDS|none [--date EDTF] [--place L-ID] [--claim C-ID ...] [--source S-ID ...] [--person P-ID ...] [--dry-run] [--root PATH]

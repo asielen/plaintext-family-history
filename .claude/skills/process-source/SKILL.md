@@ -134,6 +134,21 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
    - Story-shaped passages (an anecdote, a description) → the record's `## Stories` section, tagged with `[[p-…]]` refs.
    - Anything that doesn't map to a claim (a fuzzy lead, a "chase this" note, context) → `## Notes`. Folding it here is the correct move; never stall because a note is loose.
 
+7b. **Notice when the source is about one happening.** A wedding notice, a funeral card, a reunion photo or a letter describing one day may belong with an **event record** (SPEC §15a): one file that gathers the records of a wedding or a funeral and tells its story once. Look for one that already exists, by the kind and a surname:
+   ```
+   fha find --json "wedding" --kind event     # or "funeral", "Hartley", "reunion"
+   fha find <e-id>                            # its title, date, whose event it is, its sources
+   ```
+   - **An event that fits already exists** → offer once, in one sentence: "The archive already has a record of the Hartley-Cole wedding. Shall I add this notice to it?" Only on his yes, preview and apply:
+     ```
+     fha event add <e-id> --source <s-id> --dry-run
+     fha event add <e-id> --source <s-id>
+     ```
+     A source may belong to several events (an obituary covers the death and the funeral). Its claims join the event later, in `review-claims`, once he has looked at them.
+   - **No event exists, but several of the claims you drafted are about one day** (the license, the ceremony and the witnesses of one wedding) → say so in the hand-off and leave the offer to `review-claims`, which makes it once those claims are accepted. Never start an event here from claims nobody has reviewed.
+
+   Never write an event's `subjects:` (whose event it is) from your own reading; that question goes to him in `review-claims`.
+
 8. **Record the AI pass** as one entry appended to the source's `ai_passes:` frontmatter list (SPEC §14; create the list if this is the source's first pass):
    ```yaml
    ai_passes:
@@ -162,6 +177,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 - The stub or bundle is consumed into the record; the photos root is never renamed.
 - Any record ID written into `## Notes`/`## Stories` prose is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only inside the claims YAML block, frontmatter lists and tool arguments (_STANDARD.md §11).
 - Never force a claim out of an item that asserts nothing; the zero-claims exit above is the correct path.
+- An event is written only on his yes (step 7b): `fha event add` for a source, previewed first. This skill never starts an event and never guesses whose event it is.
 - The place-registration offer fires at most **once per place-text cluster per session**, only on an explicit yes, and is not repeated once declined in the same session (the same rule `review-claims`' promotion nudge follows).
 - A registry write is the one write here that reaches **past the item in hand**, into `places.yaml` and other sources' records, so unlike the rest of Stage B it owns its own follow-through: `fha index` then `fha places lint`, immediately. (Stage A's scaffold and a `fha stubs` mint also add records the index hasn't seen; those belong to this item and are picked up by the review close-out's full reindex.) The `l-id` written into a claim is always the one the **apply** run printed, never the dry-run's.
 - Prose written into the record's `## Notes` (or `## Stories`) keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).

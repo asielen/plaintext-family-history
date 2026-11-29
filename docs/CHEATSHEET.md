@@ -58,6 +58,8 @@ fha metrics "Ann Smith"       # one person's checks in detail, by name or p-id
 fha compare p-aaaa --fact birth   # every record about his birth side by side, to see where they disagree
 fha repositories --place Fairview --year 1860 --record birth   # which archives and record sites hold it, with cost
 fha source new --type proof-argument --title "When Thomas was born"   # start a written proof argument
+fha event new --title "Hartley-Cole wedding" --kind wedding --subjects p-aaaa,p-bbbb --claim c-aaaa --dry-run   # gather one wedding's records into one event (subjects: whose event it is)
+fha event add e-aaaa --source s-aaaa   # add another record of that day to the event
 fha calendar today            # who in the family was born, married or died on this day?
 fha calendar --format html     # a printable wall calendar for this year (lands in generated/views/; names living relatives, so keep it private)
 fha calendar --birthdays      # living relatives' birthdays in the next 30 days, for you only
@@ -105,6 +107,7 @@ Write the name in **double brackets**:
 | `[[Hartley family bible]]` | that source record |
 | `born in [[Fairview]]` | the place |
 | `[[Caleb Hartley]]` in a person's relationships | his parent, spouse or child, with the kind of tie noted |
+| `[[e-5h4rq3mh5j\|the wedding]]` | an event's record, by its code (the assistant looks it up for you). It is a link, not a citation: a fact about the day still names its source |
 
 Don't worry about IDs. Name your file something sensible and link to it by name; `fha lint --fix-ids` (or the assistant) adds the permanent IDs and keeps your name links working.
 
@@ -112,7 +115,7 @@ Relationships work the same way: under a person, list who they connect to and ho
 
 ---
 
-## The five kinds of record and their ID letters
+## The six kinds of record and their ID letters
 
 | | What it is |
 |---|---|
@@ -121,6 +124,7 @@ Relationships work the same way: under a person, list who they connect to and ho
 | **`c-`** Claim | One statement from a source, kept inside that source's record. *Suggested* until you accept it. |
 | **`l-`** Place | A location, with coordinates and its names over time. |
 | **`h-`** Working answer | Your best guess at an open question. Never a fact until a source proves it. |
+| **`e-`** Event | One wedding, funeral or reunion, with its records gathered and its story told once. Optional, and never evidence by itself. |
 
 ---
 
@@ -132,6 +136,7 @@ Relationships work the same way: under a person, list who they connect to and ho
 | `sources/` | One record per piece of evidence (a document, photo, interview). |
 | `people/` | The people in your tree, in numbered family-couple folders. |
 | `places/` | The list of places, with their locations. |
+| `events/` | A record for each wedding, funeral or reunion you chose to gather into one, with its story. Appears once you make the first. |
 | `notes/` | Research in progress and your running questions. `notes/records-to-get.md` is your list of records to order or visit, by where you send for them; it never leaves the archive. |
 | `fha.yaml` | The one settings file: where your photos and documents live. If you point one outside the archive, its empty folder inside the archive is removed. |
 | `.fha/` | The program, its site design and the browser add-on. Hidden; you never edit it. |
@@ -147,7 +152,7 @@ A clipping that names nobody in your family is filed as `ephemera`: kept and sea
 
 1. **Nothing becomes a fact until *you* accept it.** The assistant only suggests.
 2. **Photos are never renamed in your library.** Drop them in as they are; their ID is stored inside the file.
-3. **Mark anything private with `restricted`.** A person, a fact, a source or an old name marked restricted stays in your archive and is left out of anything you share.
+3. **Mark anything private with `restricted`.** A person, a fact, a source, an event or an old name marked restricted stays in your archive and is left out of anything you share.
 
 ---
 
