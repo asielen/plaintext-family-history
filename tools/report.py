@@ -161,6 +161,8 @@ from _lib import (
     claim_source_lookup,
     completeness_context,
     load_not_same_person,
+    event_candidates,
+    load_not_events,
     possible_duplicate_people,
     cited_source_ids,
     calendar_years_ago_phrase,
@@ -207,6 +209,7 @@ SECTIONS: list[tuple[str, str, str]] = [
     ('answerable-questions', '5b', 'Answerable questions'),
     ('photo-triage', '6', 'Photo processing triage'),
     ('place-candidates', '6b', 'Place candidates'),
+    ('event-candidates', '6c', 'Event candidates'),
     ('hypotheses', '7', 'Working answers & draft queues'),
     ('promotion-candidates', '7b', 'Promotion candidates'),
     ('possible-connections', '8', 'Possible connections'),
@@ -2103,6 +2106,66 @@ def _section_promotion_candidates(conn, fha_config: dict,
         f'and no stub has {threshold} or more accepted claims.']
 
 
+# ── Section 6c: Event candidates (TOOLING §3e) ────────────────────────────────
+
+_EVENT_CANDIDATES_SHOWN = 10
+
+
+def _event_candidate_rows(conn, archive_root: Path) -> list[dict]:
+    """The candidates `_lib.event_candidates` finds, less the ones the owner
+    set aside with `fha confirm event --dismiss`."""
+    return event_candidates(conn, dismissed=load_not_events(archive_root))
+
+
+def _section_event_candidates(conn, archive_root: Path) -> list[str]:
+    """Weddings, funerals and reunions the records already point at, each
+    offered as one event record with its story told once.
+
+    A lead, never a defect: nothing is written until the owner runs the
+    printed `fha confirm event` line with his own title and the people the
+    event belongs to (those decide who may see it on a shared site, so the
+    command never guesses them). The owner's private view, so living people
+    are named."""
+    try:
+        rows = _event_candidate_rows(conn, archive_root)
+    except Exception:   # noqa: BLE001 - a lead section must not take the report down
+        rows = []
+    if not rows:
+        return ['No event candidates: no day where two sources name the same three '
+                'people, and no event claim naming three or more, outside an event record.']
+    launcher = fha_launcher()
+
+    def source_title(sid: str) -> str:
+        row = conn.execute('SELECT title FROM sources WHERE id = ?', (sid,)).fetchone()
+        return (row[0] if row and row[0] else fmt_id_display(sid))
+
+    lines = [f'**{len(rows)} happening(s) the records point at** - each could be one '
+             'event record with its story told once:']
+    for cand in rows[:_EVENT_CANDIDATES_SHOWN]:
+        key = cand['key']
+        people = ', '.join(_person_label(conn, p) for p in cand['people'][:6])
+        if len(cand['people']) > 6:
+            people += f' and {len(cand["people"]) - 6} more'
+        sources = '; '.join(source_title(s) for s in cand['sources'][:4])
+        if cand['basis'] == 'day':
+            head = (f'{humanize_edtf(cand["date"])}: {len(cand["sources"])} sources '
+                    f'({sources}) name {people}')
+        else:
+            when = f', {humanize_edtf(cand["date"])}' if cand['date'] else ''
+            what = cand['subtype'] or 'event'
+            head = f'{what} ({fmt_id_display(key)}{when}, in {sources}) names {people}'
+        title = shell_quote(cand['value']) if cand['value'] else 'TITLE'
+        kind = f' --kind {shell_quote(cand["subtype"])}' if cand['subtype'] else ' --kind KIND'
+        lines.append(f'- {head}')
+        lines.append(f'  make it one record: `{launcher} confirm event {key} --title {title}'
+                     f'{kind} --subjects P-IDS|none` (whose event it is, or none for a '
+                     'group event)')
+        lines.append(f'  not one event: `{launcher} confirm event {key} --dismiss`')
+    if len(rows) > _EVENT_CANDIDATES_SHOWN:
+        lines.append(f'- … and {len(rows) - _EVENT_CANDIDATES_SHOWN} more')
+    return lines
+
+
 # ── Section 8: Possible connections (fha cooccur) ─────────────────────────────
 
 def _section_possible_connections(archive_root: Path) -> list[str]:
@@ -2354,6 +2417,7 @@ def run_report(
             'persons', 'sources', 'claims', 'claim_persons', 'claim_links',
             'relationships', 'hypotheses', 'person_files', 'search_log',
             'places', 'person_variants', 'aliases', 'source_people', 'source_places',
+            'event_claims',
         ),
     )
     if conn is None:
@@ -2404,6 +2468,7 @@ def run_report(
                 archive_root, fha_config, photo_scan_error, photo_scan_notes),
             'place-candidates': _section_place_candidates(
                 archive_root, place_candidates, place_candidates_error, places_registry),
+            'event-candidates': _section_event_candidates(conn, archive_root),
             'hypotheses': _section_hypotheses(conn, archive_root),
             'promotion-candidates': _section_promotion_candidates(
                 conn, fha_config, direct_line),

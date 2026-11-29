@@ -4939,7 +4939,7 @@ def read_dismissed_file(
     if not isinstance(data, dict):
         return None, (f'{name} could not be read (it should start with {{ and hold '
                       f'named lists), {fix}')
-    for list_key in ('pairs', NOT_SAME_PERSON_KEY) if check_lists else ():
+    for list_key in ('pairs', NOT_SAME_PERSON_KEY, NOT_AN_EVENT_KEY) if check_lists else ():
         if list_key in data and not isinstance(data[list_key], list):
             # Writing a list over it would erase what he wrote there.
             return None, (f'{name} could not be read ("{list_key}" should be a list '
@@ -4983,6 +4983,751 @@ def load_not_same_person(archive_root: str | Path) -> dict[frozenset[str], str |
         date = entry.get('date')
         out[frozenset(ids)] = str(date).strip() if date and str(date).strip() else None
     return out
+
+
+# The third list in the dismissal file (SPEC §12): happenings the owner said
+# are not one event, so `fha report` stops offering them. Written by `fha
+# confirm event --dismiss`, taken back by `--undismiss`.
+NOT_AN_EVENT_KEY = 'not_events'
+
+
+def load_not_events(archive_root: str | Path) -> dict[str, str | None]:
+    """Event candidates the owner dismissed: {candidate key: date or None}.
+
+    Read-only and forgiving, like `load_not_same_person`: an entry whose
+    `candidate` is not a claim code or a day reads as no decision."""
+    data, _problem = read_dismissed_file(archive_root, check_lists=False)
+    out: dict[str, str | None] = {}
+    entries = (data or {}).get(NOT_AN_EVENT_KEY)
+    for entry in entries if isinstance(entries, list) else []:
+        key = event_candidate_key(entry.get('candidate')) if isinstance(entry, dict) else None
+        if key is None:
+            continue
+        date = entry.get('date')
+        out[key] = str(date).strip() if date and str(date).strip() else None
+    return out
+
+
+# ── Event writes and candidates (SPEC §15a; TOOLING §3e) ──────────────────────
+#
+# An owner who decides that Ada and Ben's wedding deserves one record starts
+# it with `fha event new` (or by saying yes to a report candidate through
+# `fha confirm event`), and adds the newspaper notice later with `fha event
+# add`. Both commands write through the engines below, so the file a
+# promotion writes is the file `new` writes. Frontmatter is edited as text,
+# one list at a time, so a hand comment or a hand-added guest survives.
+
+# SPEC §15a: the order tools write an event's frontmatter keys in.
+EVENT_FIELD_ORDER = ('id', 'aliases', 'title', 'kind', 'date', 'place', 'subjects',
+                     'people', 'sources', 'claims', 'restricted', 'created')
+
+# The three hand-editable membership lists `fha event add|remove` edit.
+EVENT_MEMBER_FIELDS = ('people', 'sources', 'claims')
+
+# The purpose block (SPEC §16a) a new event file opens with.
+EVENT_PURPOSE_BLOCK = (
+    "> **This event's record - yours to write.** One happening in the family: who it\n"
+    "> belongs to, who was there, the records of it, and its story. Tools add the people\n"
+    "> and sources of its claims; everything else here is yours.")
+
+# TOOLING §3e thresholds: an accepted `event` claim naming this many people,
+# or a day on which this many sources name this many of the same people.
+EVENT_CANDIDATE_MIN_PEOPLE = 3
+EVENT_CANDIDATE_MIN_SOURCES = 2
+
+# Claim types that report a state, not a happening (SPEC §15a: a census is
+# never an event; homes and jobs are timeline spans), left out of day
+# candidates.
+_EVENT_CANDIDATE_STATE_TYPES = frozenset({'residence', 'occupation', 'census'})
+
+_EXACT_DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+
+
+def event_candidate_key(raw: Any) -> str | None:
+    """A report candidate's key as typed: a claim code (`c-…`) for one
+    accepted event claim, or an exact day (`1871-02-15`) for a day several
+    sources share. None for anything else."""
+    text = str(raw or '').strip()
+    if is_valid_id(text) and id_type_of(text) == 'C':
+        return normalize_id(text)
+    if _EXACT_DAY_RE.match(text):
+        try:
+            datetime.date.fromisoformat(text)
+        except ValueError:
+            return None
+        return text
+    return None
+
+
+def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
+    """The happenings the records already point at (TOOLING §3e), for the
+    report to offer and `fha confirm event` to promote.
+
+    Two kinds, read from accepted, non-negated claims in the index:
+      - a day: an exact date on which two or more sources name three or more
+        of the same people (states such as a census or a residence left out);
+      - a claim: one accepted `event` claim naming three or more people, when
+        no day candidate already holds it.
+    A day any of whose claims is already on an event is skipped whole (the
+    happening has its record; the rest go on with `fha event add`), as is any
+    candidate whose key is in `dismissed`. Each candidate is a dict: `key`,
+    `basis` ('day' or 'claim'), `date`, `claims`, `sources`, `people` (most
+    often named first), `place_id` (when every member claim with a place
+    names the same one), `subtype` and `value` (of its event claim, if any).
+    Most people first, then by date."""
+    dismissed = {k for k in (event_candidate_key(d) for d in dismissed) if k}
+    try:
+        rows = conn.execute(
+            "SELECT id, source_id, type, subtype, date_edtf, place_id, value FROM claims "
+            "WHERE status = 'accepted' AND COALESCE(negated, 0) = 0").fetchall()
+        in_event = {normalize_id(str(r[0])) for r in conn.execute(
+            'SELECT claim_id FROM event_claims')}
+        persons: dict[str, list[str]] = {}
+        for cid, pid in conn.execute(
+                'SELECT claim_id, person_id FROM claim_persons '
+                'WHERE person_id IS NOT NULL ORDER BY claim_id, position'):
+            plist = persons.setdefault(normalize_id(str(cid)), [])
+            pid = normalize_id(str(pid))
+            if pid and pid not in plist:
+                plist.append(pid)
+    except sqlite3.Error:
+        return []
+
+    claims = []
+    for r in rows:
+        claims.append({
+            'id': normalize_id(str(r[0])), 'source_id': normalize_id(str(r[1] or '')),
+            'type': str(r[2] or '').strip().lower(), 'subtype': (r[3] or None),
+            'date': str(r[4] or '').strip(), 'place_id': r[5] or None, 'value': r[6] or ''})
+
+    def _shape(key, basis, date, members, people_order) -> dict:
+        places = {c['place_id'] for c in members if c['place_id']}
+        event_claim = next((c for c in members if c['type'] == 'event'), None)
+        sources: list[str] = []
+        for c in members:
+            if c['source_id'] and c['source_id'] not in sources:
+                sources.append(c['source_id'])
+        return {'key': key, 'basis': basis, 'date': date,
+                'claims': [c['id'] for c in members], 'sources': sources,
+                'people': people_order,
+                'place_id': normalize_id(str(next(iter(places)))) if len(places) == 1 else None,
+                'subtype': event_claim['subtype'] if event_claim else None,
+                'value': event_claim['value'] if event_claim else ''}
+
+    out: list[dict] = []
+    held: set[str] = set()          # claims a day candidate (shown or covered) holds
+    by_day: dict[str, list[dict]] = {}
+    for c in claims:
+        if _EXACT_DAY_RE.match(c['date']) and c['type'] not in _EVENT_CANDIDATE_STATE_TYPES:
+            by_day.setdefault(c['date'], []).append(c)
+    for day, day_claims in sorted(by_day.items()):
+        src_people: dict[str, set[str]] = {}
+        for c in day_claims:
+            src_people.setdefault(c['source_id'], set()).update(persons.get(c['id'], ()))
+        counts: dict[str, int] = {}
+        for people in src_people.values():
+            for pid in people:
+                counts[pid] = counts.get(pid, 0) + 1
+        shared = {pid for pid, n in counts.items() if n >= EVENT_CANDIDATE_MIN_SOURCES}
+        if len(shared) < EVENT_CANDIDATE_MIN_PEOPLE:
+            continue
+        members = [c for c in day_claims if shared & set(persons.get(c['id'], ()))]
+        if len({c['source_id'] for c in members}) < EVENT_CANDIDATE_MIN_SOURCES:
+            continue
+        held.update(c['id'] for c in members)
+        if day in dismissed or any(c['id'] in in_event for c in members):
+            continue
+        order = sorted(shared, key=lambda p: (-counts[p], p))
+        order += sorted({p for c in members for p in persons.get(c['id'], ())} - shared)
+        out.append(_shape(day, 'day', day, members, order))
+    for c in claims:
+        if c['type'] != 'event' or c['id'] in held or c['id'] in in_event:
+            continue
+        if c['id'] in dismissed or len(persons.get(c['id'], ())) < EVENT_CANDIDATE_MIN_PEOPLE:
+            continue
+        out.append(_shape(c['id'], 'claim', c['date'] or None, [c], list(persons[c['id']])))
+    out.sort(key=lambda d: (-len(d['people']), d['date'] or '9999', d['key']))
+    return out
+
+
+def find_event_record_path(archive_root: str | Path, event_id: str) -> Path | None:
+    """The event file for one e-id: by its `_{e-id}.md` name first, then by
+    the `id:` line of any event file (a file renamed by hand). None when no
+    file under `events/` holds it. Reads the files, never the index."""
+    eid = normalize_id(event_id)
+    files = event_files(archive_root)
+    for path in files:
+        if path.stem.lower().endswith('_' + eid):
+            return path
+    for path in files:
+        if read_event(path).id == eid:
+            return path
+    return None
+
+
+def claims_on_events(archive_root: str | Path, claim_ids: Iterable[str],
+                     exclude: str | None = None) -> dict[str, tuple[str, str, Path]]:
+    """{claim id: (event id, title, path)} for each claim in `claim_ids` that
+    an event file other than `exclude` already lists (SPEC §15a: a claim
+    belongs to at most one event). Read from the files."""
+    wanted = {normalize_id(c) for c in claim_ids}
+    out: dict[str, tuple[str, str, Path]] = {}
+    skip = normalize_id(exclude) if exclude else None
+    for ev in read_events(archive_root):
+        if not ev.readable or (skip and ev.id == skip):
+            continue
+        for ref in ev.claims:
+            cid = normalize_id(str(ref))
+            if cid in wanted and cid not in out:
+                out[cid] = (ev.id, ev.title or ev.id, ev.path)
+    return out
+
+
+@dataclasses.dataclass
+class _EventMembers:
+    """What one `fha event new|add` names, checked against the files: each
+    claim with its source and people, each source with its title, each
+    person, and the display names the links are written with."""
+    claims: list[tuple[str, str, list[str]]] = dataclasses.field(default_factory=list)
+    sources: list[str] = dataclasses.field(default_factory=list)
+    people: list[str] = dataclasses.field(default_factory=list)
+    names: dict[str, str] = dataclasses.field(default_factory=dict)
+
+
+def _event_id_list(values: Iterable[str] | str | None) -> list[str]:
+    """Flags as typed (`--claim c-1 --claim c-2`, or `p-1,p-2`) -> tokens."""
+    if values is None:
+        return []
+    if isinstance(values, str):
+        values = [values]
+    out: list[str] = []
+    for value in values:
+        for tok in re.split(r'[,;\s]+', str(value or '').strip()):
+            if tok:
+                out.append(tok)
+    return out
+
+
+def _plan_event_members(archive_root: Path, *, claims=(), sources=(), people=(),
+                        people_records=None) -> tuple[_EventMembers | None, str | None]:
+    """Check every claim, source and person an event write names, before
+    anything is written. Returns (members, None) or (None, plain refusal)."""
+    plan = _EventMembers()
+    if people_records is None:
+        people_records = read_person_records(archive_root)
+    alias_map = person_alias_map(people_records)
+
+    def person(tok: str, flag: str) -> tuple[str | None, str | None]:
+        if not (is_valid_id(tok) and id_type_of(tok) == 'P'):
+            return None, (f'{tok!r} ({flag}) is not a person code. Person codes look like '
+                          'p-de957bcda1; run `fha find <name>` to look one up.')
+        pid = normalize_id(tok)
+        if pid not in people_records:
+            return None, (f'{pid} ({flag}) is not a person in this archive. Run '
+                          '`fha find <name>` to look up the right code.')
+        meta = people_records[pid][1]
+        target = merge_pointer(meta.get('status'), meta.get('merged_into'))
+        if target:
+            return None, (f'{pid} ({flag}) was merged into {fmt_id_display(target)}; '
+                          'name that record instead.')
+        return pid, None
+
+    for tok in _event_id_list(people):
+        pid, err = person(tok, '--person')
+        if err:
+            return None, err
+        if pid not in plan.people:
+            plan.people.append(pid)
+
+    claim_tokens = _event_id_list(claims)
+    for tok in claim_tokens:
+        if not (is_valid_id(tok) and id_type_of(tok) == 'C'):
+            return None, (f'{tok!r} is not a claim code. Claim codes look like '
+                          'c-60730c8524.')
+    located = locate_claim_records(archive_root, [normalize_id(t) for t in claim_tokens])
+    seen: set[str] = set()
+    for tok in claim_tokens:
+        cid = normalize_id(tok)
+        if cid in seen:
+            continue
+        seen.add(cid)
+        if cid not in located:
+            return None, (f'{cid} is not a claim in any source record. Check the code '
+                          f'with `fha find {cid}`.')
+        path, claim = located[cid]
+        meta = read_record(path).get('meta') or {}
+        sid = normalize_id(str(meta.get('id') or ''))
+        if not (is_valid_id(sid) and id_type_of(sid) == 'S'):
+            return None, f'the record holding {cid} ({path.name}) has no source code in its id: line.'
+        title = str(optional_scalar(meta.get('title')) or '').strip()
+        if title:
+            plan.names.setdefault(sid, title)
+        pids: list[str] = []
+        for pid, _role in resolve_claim_persons_with_roles(claim, alias_map):
+            pid = normalize_id(pid)
+            if pid and pid not in pids:
+                pids.append(pid)
+        plan.claims.append((cid, sid, pids))
+
+    for tok in _event_id_list(sources):
+        if not (is_valid_id(tok) and id_type_of(tok) == 'S'):
+            return None, (f'{tok!r} is not a source code. Source codes look like '
+                          's-ea61339378.')
+        sid = normalize_id(tok)
+        path = find_source_record_path(archive_root, sid)
+        if path is None:
+            return None, (f'{sid} is not a source record in this archive. Check the code '
+                          f'with `fha find {sid}`.')
+        if sid not in plan.sources:
+            plan.sources.append(sid)
+        title = str(optional_scalar((read_record(path).get('meta') or {}).get('title')) or '').strip()
+        if title:
+            plan.names.setdefault(sid, title)
+
+    plan.names.update(record_display_names(
+        archive_root, plan.people + [p for _c, _s, ps in plan.claims for p in ps]))
+    return plan, None
+
+
+def _event_claim_item(cid: str, links: 'LinkWriter | None') -> str:
+    """One `claims:` item: `"[[c-…]]"`, or its source-stem form in Obsidian mode."""
+    entry = link_entry(cid, None, links)
+    if not entry.startswith('[['):
+        entry = f'[[{fmt_id_display(cid)}]]'
+    return json.dumps(entry, ensure_ascii=False)
+
+
+def _event_item(field: str, rid: str, names: dict[str, str], links) -> str:
+    if field == 'claims':
+        return _event_claim_item(rid, links)
+    return yaml_link_item(rid, names.get(normalize_id(rid)), links)
+
+
+def _refuse_event(result: Result, message: str) -> Result:
+    return result_fail(result, 'refused', message)
+
+
+def _event_not_found(result: Result, event_id: str) -> Result:
+    eid = fmt_id_display(event_id)
+    return result_fail(
+        result, 'not-found',
+        f'No event file for {eid} under events/. Check the code with `fha find {eid}`.',
+        exit_code=EXIT_WARNINGS, level='warning', next_step=f'fha find {eid}')
+
+
+def write_new_event(
+    archive_root: str | Path, *, title: str, kind: str, subjects: str | Iterable[str] | None,
+    date: str | None = None, place: str | None = None, claims=(), sources=(), people=(),
+    dry_run: bool = False,
+) -> Result:
+    """Write a new event file (SPEC §15a): `events/{slug}_{e-id}.md`.
+
+    The engine behind `fha event new` and `fha confirm event`. `subjects` is
+    `none` for a group event or person codes; everyone in it joins `people:`,
+    then `people`, then the people each claim names; each claim's source
+    joins `sources:` after `sources`. Everything is checked before an id is
+    drawn, so a refusal writes nothing: an unknown or merged person, an
+    unreadable date, an unregistered place, a claim no source holds or one
+    already on another event (named), `none` on a kind that always has a
+    subject. `data` is {'status', 'event_id', 'path'}; `--dry-run` prints the
+    path and the text.
+    """
+    archive_root = Path(archive_root)
+    result = Result(data={'status': None, 'event_id': None, 'path': None})
+    title = str(title or '').strip()
+    kind = str(kind or '').strip()
+    if not title:
+        return _refuse_event(result, 'An event needs a title, for example '
+                             '--title "Hartley-Cole wedding". Nothing was written.')
+    if '\n' in title or '\n' in kind:
+        return _refuse_event(result, 'The title and kind must each fit on one line. '
+                             'Nothing was written.')
+    if not kind:
+        return _refuse_event(result, 'An event needs a kind, for example --kind wedding. '
+                             'Suggested words: ' + ', '.join(EVENT_SUGGESTED_KINDS) + '.')
+    if kind.casefold() in EVENT_SUGGESTED_KINDS:
+        kind = kind.casefold()
+
+    if isinstance(subjects, str) and subjects.strip().casefold() == 'none':
+        subject_tokens: list[str] | None = None
+        if kind.casefold() in EVENT_SUBJECT_KINDS:
+            return _refuse_event(
+                result, f'A {kind} always belongs to someone, so it cannot say '
+                '`subjects: none` (SPEC §15a). Name whose it is with --subjects '
+                'p-…,p-…. Nothing was written.')
+    else:
+        subject_tokens = _event_id_list(subjects)
+        if not subject_tokens:
+            return _refuse_event(
+                result, 'Say whose event it is: --subjects p-…,p-… for the people it '
+                'belongs to, or --subjects none for a group event that belongs to '
+                'everyone there. Nothing was written.')
+
+    date = str(date).strip() if date is not None and str(date).strip() else None
+    if date is not None and not is_valid_edtf(date):
+        return _refuse_event(result, f'{date!r} is not a date this archive can read. '
+                             'Use a form like 1871-02-15, 1871-02 for a month, or '
+                             '1985-07/1985-08 for a span. Nothing was written.')
+    place_id = None
+    if place is not None and str(place).strip():
+        tok = str(place).strip()
+        if not (is_valid_id(tok) and id_type_of(tok) == 'L'):
+            return _refuse_event(result, f'{tok!r} is not a place code. Place codes look '
+                                 'like l-7c1a9f4e22. Nothing was written.')
+        place_id = normalize_id(tok)
+        rows, _err = read_places_registry(archive_root)
+        if place_id not in {normalize_id(str(p.get('id') or '')) for p in rows}:
+            return _refuse_event(result, f'{place_id} is not a place in places/places.yaml. '
+                                 'Register it first with `fha confirm place`. '
+                                 'Nothing was written.')
+
+    people_records = read_person_records(archive_root)
+    subject_plan, err = _plan_event_members(
+        archive_root, people=subject_tokens or (), people_records=people_records)
+    if err:
+        return _refuse_event(result, err.replace('(--person)', '(--subjects)')
+                             + ' Nothing was written.')
+    plan, err = _plan_event_members(archive_root, claims=claims, sources=sources,
+                                    people=people, people_records=people_records)
+    if err:
+        return _refuse_event(result, err + ' Nothing was written.')
+    taken = claims_on_events(archive_root, [c for c, _s, _p in plan.claims])
+    if taken:
+        return _refuse_event(result, _claims_taken_message(taken))
+
+    subject_ids = subject_plan.people
+    people_ids: list[str] = []
+    for pid in subject_ids + plan.people + [p for _c, _s, ps in plan.claims for p in ps]:
+        if pid not in people_ids:
+            people_ids.append(pid)
+    source_ids: list[str] = []
+    for sid in plan.sources + [s for _c, s, _p in plan.claims]:
+        if sid not in source_ids:
+            source_ids.append(sid)
+    claim_ids = [c for c, _s, _p in plan.claims]
+    names = dict(subject_plan.names)
+    names.update(plan.names)
+    if place_id:
+        names.update(record_display_names(archive_root, [place_id]))
+
+    links = link_writer(archive_root)
+    eid = mint_ids('E', 1, archive_root)[0]
+    lines = ['---', f'id: {eid}', 'aliases:', f'  - {eid}',
+             f'title: {yaml_inline(title)}', f'kind: {yaml_inline(kind)}']
+    if date is not None:
+        lines.append(f'date: {yaml_edtf(date)}')
+    if place_id:
+        lines.append(f'place: {_event_item("place", place_id, names, links)}')
+    if subject_tokens is None:
+        lines.append('subjects: none')
+    else:
+        lines.append('subjects:')
+        lines += [f'  - {_event_item("subjects", p, names, links)}' for p in subject_ids]
+    for field, ids in (('people', people_ids), ('sources', source_ids), ('claims', claim_ids)):
+        if ids:
+            lines.append(f'{field}:')
+            lines += [f'  - {_event_item(field, rid, names, links)}' for rid in ids]
+    lines += [f'created: {datetime.date.today().isoformat()}', '---', '',
+              EVENT_PURPOSE_BLOCK, '', '## Story', '', '## Notes', '']
+    text = '\n'.join(lines)
+
+    path = archive_root / EVENTS_DIR / f'{slugify(title)}_{eid}.md'
+    rel = path.relative_to(archive_root).as_posix()
+    result.data.update(event_id=eid, path=str(path))
+    if path.exists():
+        return _refuse_event(result, f'{rel} already exists. Nothing was written.')
+    if dry_run:
+        result.data['status'] = 'dry-run'
+        result.add('info', f'[dry-run] Would write {rel}')
+        result.add('info', text)
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_text_exact_atomic(path, text)
+    except OSError as e:
+        return _refuse_event(result, f'cannot write {rel}: {e}')
+    result.data['status'] = 'ok'
+    result.note_changed(path)
+    who = ('a group event' if subject_tokens is None
+           else ', '.join(names.get(p, p) for p in subject_ids))
+    def _count(n: int, one: str, many: str) -> str:
+        return f'{n} {one if n == 1 else many}'
+    result.add('info', f'Wrote the event {eid} ({title}; {who}) at {rel}, with '
+               f'{_count(len(people_ids), "person", "people")}, '
+               f'{_count(len(source_ids), "source", "sources")} and '
+               f'{_count(len(claim_ids), "claim", "claims")}.', path=path)
+    result.add('info', 'Tell its story with `fha event edit '
+               f'{eid} --section story --text "..."`, then run `fha index`.',
+               next_step='fha index')
+    return result
+
+
+def _claims_taken_message(taken: dict[str, tuple[str, str, Path]]) -> str:
+    parts = [f'{cid} is already part of "{title}" ({eid})'
+             for cid, (eid, title, _p) in sorted(taken.items())]
+    return ('; '.join(parts) + '. A claim belongs to one event only (SPEC §15a): '
+            'take it off that event first with `fha event remove '
+            f'{next(iter(taken.values()))[0]} --claim ...`, or leave it there. '
+            'Nothing was written.')
+
+
+def _fm_key_block(lines: list[str], start: int, end: int, key: str) -> tuple[int, int] | None:
+    """(key line, end of its block) for one top-level frontmatter key within
+    lines[start:end]: the key line and every indented or `-` line under it."""
+    key_re = re.compile(rf'^{re.escape(key)}[ \t]*:')
+    for i in range(start, end):
+        if key_re.match(lines[i]):
+            j = i + 1
+            while j < end and (lines[j][:1] in (' ', '\t', '-') or not lines[j].strip()):
+                j += 1
+            while j - 1 > i and not lines[j - 1].strip():
+                j -= 1
+            return i, j
+    return None
+
+
+_FM_ITEM_RE = re.compile(r'^([ \t]*)-[ \t]+(.*?)[ \t]*\r?$')
+
+
+def _fm_item_ref(raw: str) -> str | None:
+    """The target one `- item` line names, read as YAML (a trailing comment
+    and quotes allowed), or None when it does not read."""
+    try:
+        value = yaml.safe_load(raw)
+    except yaml.YAMLError:
+        return None
+    refs = link_field_refs(value) if value is not None else []
+    return refs[0] if refs else None
+
+
+def edit_event_members(
+    archive_root: str | Path, event_id: str, *, mode: str, claims=(), sources=(),
+    people=(), dry_run: bool = False,
+) -> Result:
+    """Add to or take from an event's `people:`, `sources:` and `claims:`
+    (TOOLING §3e), as text: every other line of the file stays as written.
+
+    `mode` 'add': each claim joins `claims:` with its people and its source
+    (a claim another event lists is refused, naming that event); each named
+    source and person joins its list. Entries already there are left, and a
+    run that adds nothing is `already`. `mode` 'remove': exactly the entries
+    named come off, and nothing else, so taking a claim off never takes away
+    a person or source (a human may have added them). A person in
+    `subjects:` stays in `people:` (SPEC §15a: everyone there, subjects
+    included). Naming an entry the file does not list is `not-found`.
+    `data` is {'status', 'event_id', 'path', 'added', 'removed'}.
+    """
+    archive_root = Path(archive_root)
+    result = Result(data={'status': None, 'event_id': None, 'path': None,
+                          'added': [], 'removed': []})
+    if not (is_valid_id(str(event_id or '').strip()) and id_type_of(str(event_id).strip()) == 'E'):
+        return _refuse_event(result, f'{event_id!r} is not an event code. Event codes look '
+                             'like e-5h4rq3mh5j.')
+    eid = normalize_id(str(event_id))
+    result.data['event_id'] = eid
+    if not (_event_id_list(claims) or _event_id_list(sources) or _event_id_list(people)):
+        return _refuse_event(result, 'Name what to ' + mode + ' with --claim, --source '
+                             'or --person.')
+    path = find_event_record_path(archive_root, eid)
+    if path is None:
+        return _event_not_found(result, eid)
+    result.data['path'] = str(path)
+    ev = read_event(path)
+    if not ev.readable:
+        return _refuse_event(result, f'{path.name} cannot be read ({ev.reason}). Fix it by '
+                             'hand, then run this again. Nothing was written.')
+    try:
+        old_text = read_text_exact(path)
+    except OSError as e:
+        return _refuse_event(result, f'cannot read {path.name}: {e}')
+    lines = old_text.split('\n')
+    fence = frontmatter_fence_span(lines)
+    if fence is None:
+        return _refuse_event(result, f'could not find the frontmatter fences in {path.name}. '
+                             'Nothing was written.')
+    cr = '\r' if lines[0].endswith('\r') else ''
+    people_records = read_person_records(archive_root)
+    alias_map = person_alias_map(people_records)
+
+    def as_id(ref: str, want: str) -> str:
+        """An entry as written, read down to the record it names."""
+        if is_valid_id(ref) and id_type_of(ref):
+            return normalize_id(ref)
+        rid = resolve_ref(ref, alias_map) if want == 'P' else None
+        return normalize_id(rid) if rid else ref.casefold()
+
+    want_type = {'people': 'P', 'sources': 'S', 'claims': 'C'}
+    existing = {f: [as_id(str(r), want_type[f]) for r in getattr(ev, f)]
+                for f in EVENT_MEMBER_FIELDS}
+    subjects = {as_id(str(r), 'P') for r in ev.subjects}
+    additions: dict[str, list[str]] = {f: [] for f in EVENT_MEMBER_FIELDS}
+    removals: dict[str, list[str]] = {f: [] for f in EVENT_MEMBER_FIELDS}
+    names: dict[str, str] = {}
+
+    if mode == 'add':
+        plan, err = _plan_event_members(archive_root, claims=claims, sources=sources,
+                                        people=people, people_records=people_records)
+        if err:
+            return _refuse_event(result, err + ' Nothing was written.')
+        taken = claims_on_events(archive_root, [c for c, _s, _p in plan.claims], exclude=eid)
+        if taken:
+            return _refuse_event(result, _claims_taken_message(taken))
+        names = plan.names
+
+        def add(field: str, rid: str) -> None:
+            if rid not in existing[field] and rid not in additions[field]:
+                additions[field].append(rid)
+        for pid in plan.people:
+            add('people', pid)
+        for sid in plan.sources:
+            add('sources', sid)
+        for cid, sid, pids in plan.claims:
+            add('claims', cid)
+            for pid in pids:
+                add('people', pid)
+            add('sources', sid)
+    elif mode == 'remove':
+        for field, flag, values in (('claims', '--claim', claims), ('sources', '--source', sources),
+                                    ('people', '--person', people)):
+            for tok in _event_id_list(values):
+                want = want_type[field]
+                if not (is_valid_id(tok) and id_type_of(tok) == want):
+                    noun = {'P': 'person', 'S': 'source', 'C': 'claim'}[want]
+                    return _refuse_event(result, f'{tok!r} ({flag}) is not a {noun} code.')
+                rid = normalize_id(tok)
+                if field == 'people' and rid in subjects:
+                    return _refuse_event(
+                        result, f'{rid} is one of whose event this is (`subjects:`), and '
+                        '`people:` lists everyone there, subjects included (SPEC §15a). '
+                        'To change whose event it is, edit `subjects:` by hand first. '
+                        'Nothing was written.')
+                if rid not in existing[field]:
+                    note = (' The index may list them from one of its claims; take that '
+                            'claim off instead.' if field != 'claims' else '')
+                    return result_fail(
+                        result, 'not-found',
+                        f'{path.name} does not list {rid} under `{field}:`, so there is '
+                        f'nothing to remove.{note} Nothing was written.',
+                        exit_code=EXIT_WARNINGS, level='warning')
+                if rid not in removals[field]:
+                    removals[field].append(rid)
+    else:
+        raise ValueError(f'unknown mode {mode!r}')
+
+    if not any(additions.values()) and not any(removals.values()):
+        result.data['status'] = 'already'
+        result.add('info', f'{path.name} already lists everything named. Nothing to do.')
+        return result
+
+    links = link_writer(archive_root)
+    new_lines = list(lines)
+    for field in EVENT_MEMBER_FIELDS:
+        if not additions[field] and not removals[field]:
+            continue
+        fence = frontmatter_fence_span(new_lines)
+        block = _fm_key_block(new_lines, 1, fence[1], field)
+        rendered = [_event_item(field, rid, names, links) for rid in additions[field]]
+        if block is None:
+            if not rendered:
+                continue
+            new_block = [f'{field}:{cr}'] + [f'  - {item}{cr}' for item in rendered]
+            at = _event_key_insert_at(new_lines, fence[1], field)
+            new_lines[at:at] = new_block
+            continue
+        k, end = block
+        head = new_lines[k].rstrip('\r')
+        rest = head.split(':', 1)[1]
+        value, comment = rest, ''
+        if ' #' in rest or rest.lstrip().startswith('#'):
+            idx = rest.find('#')
+            value, comment = rest[:idx], rest[idx:]
+        if value.strip() not in ('', '[]'):
+            return _refuse_event(
+                result, f'`{field}:` in {path.name} is written on one line; this tool '
+                'edits a list written one entry per `- ` line. Rewrite it that way by '
+                'hand, then run this again. Nothing was written.')
+        body = new_lines[k + 1:end]
+        indent = '  '
+        kept: list[str] = []
+        for ln in body:
+            m = _FM_ITEM_RE.match(ln)
+            if m:
+                indent = m.group(1)
+                ref = _fm_item_ref(m.group(2))
+                if ref is not None and as_id(ref, want_type[field]) in removals[field]:
+                    continue
+            kept.append(ln)
+        kept += [f'{indent}- {item}{cr}' for item in rendered]
+        has_items = any(_FM_ITEM_RE.match(ln) for ln in kept)
+        head_value = '' if has_items else ' []'
+        comment_part = (' ' + comment.strip()) if comment.strip() else ''
+        if value.strip() == '' and has_items:
+            new_head = new_lines[k]       # untouched, comment and all
+        else:
+            new_head = f'{field}:{head_value}{comment_part}{cr}'
+        new_lines[k:end] = [new_head] + kept
+
+    new_text = '\n'.join(new_lines)
+    before_meta = parse_frontmatter_strict(old_text) or {}
+    problem = frontmatter_edit_problem(new_text, before_meta=before_meta,
+                                       changed_keys=set(EVENT_MEMBER_FIELDS))
+    after = parse_frontmatter_strict(new_text)
+    if problem is None and after is not None:
+        for field in EVENT_MEMBER_FIELDS:
+            got = [as_id(str(r), want_type[field]) for r in link_field_refs(after.get(field))]
+            want = [r for r in existing[field] if r not in removals[field]] + additions[field]
+            if got != want:
+                problem = f'`{field}:` would not read back as planned'
+                break
+    elif problem is None:
+        problem = 'the frontmatter would not read back'
+    if problem:
+        return _refuse_event(result, f'The change to {path.name} did not check out '
+                             f'({problem}), so nothing was written. Edit the list by hand.')
+
+    result.data['added'] = [rid for f in EVENT_MEMBER_FIELDS for rid in additions[f]]
+    result.data['removed'] = [rid for f in EVENT_MEMBER_FIELDS for rid in removals[f]]
+    summary = '; '.join(
+        [f'add to {f}: ' + ', '.join(additions[f]) for f in EVENT_MEMBER_FIELDS if additions[f]]
+        + [f'take from {f}: ' + ', '.join(removals[f]) for f in EVENT_MEMBER_FIELDS if removals[f]])
+    if dry_run:
+        result.data['status'] = 'dry-run'
+        result.add('info', f'[dry-run] Would {summary} in {path.name}.')
+        for dline in difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
+                                          fromfile=f'{path} (before)', tofile=f'{path} (after)',
+                                          lineterm=''):
+            result.add('info', dline)
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+    try:
+        write_text_exact_atomic(path, new_text)
+    except OSError as e:
+        return _refuse_event(result, f'cannot write {path.name}: {e}')
+    result.data['status'] = 'ok'
+    result.note_changed(path)
+    done = summary.replace('add to', 'Added to').replace('take from', 'took from')
+    result.add('info', f'{done[:1].upper()}{done[1:]} in {path.name}.', path=path)
+    result.add('info', 'Run `fha index` so the change shows in `fha find` and the views.',
+               next_step='fha index')
+    return result
+
+
+def _event_key_insert_at(lines: list[str], fm_close: int, key: str) -> int:
+    """Where a missing frontmatter key goes, in SPEC §15a order: after the
+    block of the nearest key before it, else before the nearest key after it,
+    else just above the closing fence."""
+    order = EVENT_FIELD_ORDER
+    pos = order.index(key)
+    for prev in reversed(order[:pos]):
+        block = _fm_key_block(lines, 1, fm_close, prev)
+        if block:
+            return block[1]
+    for nxt in order[pos + 1:]:
+        block = _fm_key_block(lines, 1, fm_close, nxt)
+        if block:
+            return block[0]
+    return fm_close
 
 
 # ── Old capture log (read-only) ───────────────────────────────────────────────

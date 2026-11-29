@@ -26,7 +26,7 @@ COMMANDS = (
     'id', 'index', 'lint', 'check', 'stubs', 'views', 'doctor', 'find', 'search',
     'relate', 'metrics', 'compare', 'calendar', 'date', 'repositories', 'photoindex', 'xref', 'cooccur', 'report', 'packet', 'places',
     'gedcom', 'wikitree', 'process', 'capture', 'convert-mining', 'claim', 'confirm',
-    'person', 'source', 'site', 'serve', 'install', 'update-tools',
+    'person', 'source', 'event', 'site', 'serve', 'install', 'update-tools',
     'working-copy',
     'normalize-links', 'backup', 'reconcile', 'media', 'reorganize',
 )
@@ -567,6 +567,7 @@ def build_full_parser() -> argparse.ArgumentParser:
     from confirm import register as confirm_register
     from person import register as person_register
     from source import register as source_register
+    from event import register as event_register
     from serve import register as serve_register
     from scaffold import register as scaffold_register
     from working_copy import register as working_copy_register
@@ -611,6 +612,7 @@ def build_full_parser() -> argparse.ArgumentParser:
     confirm_register(subs)
     person_register(subs)
     source_register(subs)
+    event_register(subs)
     site_register(subs)
     serve_register(subs)
     scaffold_register(subs)  # adds both 'install' and 'update-tools'

@@ -2551,7 +2551,7 @@ _SEARCH_REQUIRED_TABLES = (
 # any file with a PHOTO_EXTENSIONS suffix in source_files) - the hits it
 # yields still carry type 'source'. Built for pickers that only make sense
 # over photos (the workbench's set-profile-photo lookup).
-_JSON_RESULT_KINDS = ('person', 'source', 'place', 'hypothesis', 'claim', 'text',
+_JSON_RESULT_KINDS = ('person', 'source', 'place', 'hypothesis', 'claim', 'event', 'text',
                       'photo-source')
 
 # The source_files filter behind kind 'photo-source'. PHOTO_EXTENSIONS is a
@@ -2912,6 +2912,20 @@ def _ranked_search(
         ):
             label, detail = _place_label_detail(row)
             consider(row['place_id'], 'place', label, detail, row['alt_name'])
+
+    if gen_kinds is None or 'event' in gen_kinds:
+        # A wedding or reunion record by its title (SPEC §15a), so `--kind
+        # event` finds "Hartley-Cole wedding" and a picker can offer events.
+        try:
+            event_rows = conn.execute(
+                "SELECT id, title, kind, date_edtf FROM events WHERE title LIKE ? ESCAPE '\\'",
+                (pattern,)).fetchall()
+        except sqlite3.OperationalError:
+            event_rows = []      # an index built before events existed
+        for row in event_rows:
+            detail = ' · '.join(p for p in (row['kind'], row['date_edtf']) if p)
+            consider(row['id'], 'event', _truncate_label(row['title'] or 'event'), detail,
+                     row['title'])
 
     if kind_set is None or 'text' in kind_set:
         # Both prose (notes_fts) and extracted PDF text (transcripts_fts) are
