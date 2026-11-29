@@ -338,7 +338,13 @@ from _lib import (
     CLAIM_UNWORDED,
     CLAIM_WITHHELD,
     EventPrivacyRules,
+    PublicEvent,
+    LIVING_PERSON_LABEL,
+    RESTRICTED_PERSON_LABEL,
     event_privacy_rules,
+    public_events,
+    read_events,
+    unlink_event_links,
     claim_people_verdict,
     claim_subjects,
     claim_role_pairs,
@@ -1933,7 +1939,8 @@ def _scrub_internal_encoding(text: str, next_char: str | None = None) -> str:
     return text
 
 
-def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: bool = False) -> str:
+def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: bool = False,
+                   keep_event=None) -> str:
     """Convert a simple markdown block to HTML using only the stdlib.
 
     The profile prose format is deliberately simple (TOOLING §12: "headings,
@@ -1954,9 +1961,17 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
     already identified (#144 finding 3; see that function's docstring for
     why a whole-block pre-pass corrupts a link target that happens to
     contain a claim-id- or date-bracket-shaped substring).
+
+    `keep_event(e_id)` says which events this build links. A link to any
+    other event becomes the words the owner typed for it, and a bare one is
+    dropped with its gap (`_lib.unlink_event_links`, SPEC §21a): with no
+    `keep_event`, no event is linked, so a caller that forgets fails closed.
     """
     if text:
         text = apply_private_fence(text, drop=drop_private)
+    if text:
+        text = (unlink_event_links(text, keep_event) if keep_event is not None
+                else unlink_event_links(text))
     if not text or not text.strip():
         return ''
     lines = text.replace('\r\n', '\n').split('\n')
@@ -5255,6 +5270,9 @@ class _SiteBuilder:
         self.sources_dir = out_dir / 'sources'
         self.places_dir = out_dir / 'places'
         self.surnames_dir = out_dir / 'surnames'
+        # One page per event the shared reader shows (SPEC §21a), at
+        # events/{e-id}.html: the id alone, since the file name carries the title.
+        self.events_dir = out_dir / 'events'
         self.media_dir = out_dir / 'media'
         self.data_dir = out_dir / 'data'       # neutral tree JSON artifacts
         self.vendor_dir = out_dir / 'vendor'    # vendored tree renderer + adapter
@@ -5318,6 +5336,12 @@ class _SiteBuilder:
         self.person_pages: set[str] = set()   # normalized pids that get a page
         self.source_pages: set[str] = set()   # normalized sids that get a page
         self.place_pages: set[str] = set()    # normalized lids that get a page
+        # e-id -> what the shared reader lets this build show of the event
+        # (`_lib.public_event_view`, SPEC §21a), decided once at the end of
+        # prepare(). Every surface that shows an event reads it from here and
+        # nowhere else: a withheld event is simply not in it.
+        self.event_views: dict[str, PublicEvent] = {}
+        self._event_dates: dict[str, tuple] = {}    # `_event_date`'s memo
         # The `restricted` marker at the claim/person/name level, read from the
         # record files once in prepare() (the index carries none of these). A
         # restricted source caught only by a free-text type also lands here.
@@ -5676,6 +5700,27 @@ class _SiteBuilder:
             self._load_open_questions()
 
         self._open_photos()
+        self._load_events()
+
+    def _load_events(self) -> None:
+        """Ask the shared reader, once, which events this build may show and
+        what of each (SPEC §21a invariant 3). Runs last in prepare(), since the
+        rules it hands the reader read the page and photo decisions above.
+
+        Every build asks it, the linked preview and workbench too, with that
+        build's own rules: a shared build gets the public view, while the
+        owner's linked preview opens what it opens everywhere else (restricted
+        people, sources and photos), so its event pages are not a picture of
+        what the family will see (SPEC §21 keeps `--linked` output home). An
+        archive with no `events/` folder reads nothing."""
+        events = read_events(self.archive_root)
+        if not events:
+            return
+        self.event_views = public_events(events, self.event_privacy_rules())
+
+    def _event_public(self, eid: str) -> bool:
+        """Does this build show the event (and so have a page for it)?"""
+        return normalize_id(str(eid or '')) in self.event_views
 
     def _load_restriction_markers(self) -> None:
         """Read the claim/person/name-level `restricted` markers from disk.
@@ -6918,11 +6963,23 @@ class _SiteBuilder:
             sid = self._claim_source(pid)
             return self._cite_source(sid, page_dir) if sid else ''
         if kind == 'E':
-            # A link to an event record (SPEC §15a). Events have no page yet
-            # (plan 20 step 6 adds one, behind the shared privacy reader), so
-            # the link reads as its own words, the way an unresolved name
-            # link always has, and never as a raw code.
-            return _escape(in_display) if in_display else ''
+            # A link to an event record (SPEC §15a, §18: a cross-link, never a
+            # citation). An event this build shows links to its page, named by
+            # the words typed or else its public title. One it keeps home
+            # reads as the words typed, as plain text, and a bare link as
+            # nothing: never its stored title (it may name someone living) and
+            # never its code. Prose has already been through
+            # `unlink_event_links`, which also tidies the gap; this is the same
+            # rule for text that reaches a token any other way.
+            view = self.event_views.get(pid)
+            if in_display and id_type_of(in_display):
+                # `[[stem|e-…]]` (Obsidian mode's form): a code, not words.
+                in_display = None
+            if view is None:
+                return _escape(in_display) if in_display else ''
+            href = html.escape(_rel_href(self.events_dir / _page_filename(pid), page_dir),
+                               quote=True)
+            return f'<a href="{href}">{_escape(in_display or view.title)}</a>'
         if kind == 'L' and pid in self.place_meta:
             name = _escape(in_display or self.place_names.get(pid) or display)
             if pid in self.place_pages:
@@ -7480,10 +7537,10 @@ class _SiteBuilder:
                 render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
                 embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
                 notes_html = self._markup(_prose_to_html(
-                    notes_text, render, embed, drop_private=not self.linked))
+                    notes_text, render, embed, drop_private=not self.linked, keep_event=self._event_public))
                 notes_entries = [
                     {'html': self._markup(_prose_to_html(
-                        e, render, embed, drop_private=not self.linked)), 'raw': e}
+                        e, render, embed, drop_private=not self.linked, keep_event=self._event_public)), 'raw': e}
                     for e in split_log_entries(notes_text)]
 
         # A standalone snapshot publishes only settled facts - accepted claims
@@ -7571,6 +7628,10 @@ class _SiteBuilder:
             'date': row['date_edtf'] or '', 'repository': row['repository'] or '',
             'source_class': row['source_class'] or '', 'claims': claims, 'files': files,
             'portrait': portrait,
+            # The weddings and funerals this record tells of, each linking its
+            # page: only events the shared reader shows (SPEC §21a).
+            'events': [self._markup(self._event_link(eid, page_dir))
+                       for eid in self._events_of_source(sid)],
             # Workbench-only (template gates on `workbench`): S-id + record path,
             # the record-bar suggested-claims pointer, and the ## Notes render.
             # as_posix: the index stores the path with the building OS's
@@ -7675,6 +7736,141 @@ class _SiteBuilder:
                 self.recording_hrefs[(sid, rec['path'])] = rec['entry']['audio_href']
         self.recording_files[sid] = recordings
         return entries, portrait
+
+    # - event page (SPEC §15a, §21a) -
+
+    def _event_place_html(self, view: PublicEvent, page_dir: Path) -> str:
+        """The event's place as the owner wrote it: linked to its place page
+        when it is a registered place, else the words written. A link that
+        names no place shows nothing (lint W176 tells the owner)."""
+        if view.place:
+            return str(self._place_html(None, view.place, page_dir))
+        written = (view.place_written or '').strip()
+        if written and not id_type_of(written):
+            return _escape(written)
+        return ''
+
+    def _event_link(self, eid: str, page_dir: Path) -> str:
+        """The event's public title, linked to its page."""
+        view = self.event_views[eid]
+        href = html.escape(_rel_href(self.events_dir / _page_filename(eid), page_dir), quote=True)
+        return f'<a href="{href}">{_escape(view.title)}</a>'
+
+    def _event_date(self, view: PublicEvent) -> tuple[str | None, str | None, str | None]:
+        """(EDTF, date_min, date_max) for the event: its own date, else the
+        earliest dated public member claim's (as `fha views timeline` does)."""
+        if view.id not in self._event_dates:
+            self._event_dates[view.id] = self._work_out_event_date(view)
+        return self._event_dates[view.id]
+
+    def _work_out_event_date(self, view: PublicEvent) -> tuple[str | None, str | None, str | None]:
+        if view.date:
+            try:
+                lo, hi = edtf_bounds(view.date)
+            except (ValueError, TypeError):
+                return view.date, None, None    # lint W175 names the bad date
+            return view.date, lo, hi
+        best = None
+        for cid in view.claims:
+            row = self.conn.execute('SELECT date_edtf, date_min, date_max FROM claims WHERE id = ?',
+                                    (cid,)).fetchone()
+            if row is not None and row['date_min'] and (best is None
+                                                        or row['date_min'] < best['date_min']):
+                best = row
+        if best is None:
+            return None, None, None
+        return best['date_edtf'], best['date_min'], best['date_max']
+
+    def build_event_page(self, eid: str) -> None:
+        """Write events/{e-id}.html: a relative can read the wedding once, with
+        who was there, its story, its photos and the records of it.
+
+        Everything on it comes from the shared reader's public view
+        (`self.event_views`, SPEC §21a): the people it may name, the story with
+        living and restricted names already anonymized, and only the
+        sources, claims and photos this site shows on their own. A living
+        guest is not listed and no count says anyone was left off."""
+        view = self.event_views[eid]
+        page_dir = self.events_dir
+        self._footnotes = {}          # the story's citations become numbered footnotes
+        self._footnote_seq = []
+
+        story_html = None
+        if view.story:
+            render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+            embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
+            # Drafts and private fences are already cut by the reader.
+            story_html = _prose_to_html(view.story, render, embed, drop_private=True,
+                                        keep_event=self._event_public) or None
+
+        claims = []
+        for cid in view.claims:
+            c = self.conn.execute(
+                'SELECT id, type, value, date_edtf, place_id, place_text, source_id, confidence '
+                'FROM claims WHERE id = ?', (cid,)).fetchone()
+            if c is None:
+                continue
+            value = _scrub_internal_encoding(c['value'] or '')
+            if not self.linked and self._claim_unworded(c['id']):
+                value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
+            claims.append({
+                'type': c['type'], 'value': value, 'date': c['date_edtf'] or '',
+                'place': self._place_html(c['place_text'], c['place_id'], page_dir),
+                'source_html': (self._markup(self._source_link(c['source_id'], page_dir))
+                                if c['source_id'] else ''),
+                'confidence': c['confidence'] or '',
+            })
+
+        for sid in view.sources:      # every member record, cited or not, is listed
+            if sid in self.source_meta and sid in self.source_pages:
+                self._footnote_number(sid)
+        sources: list[dict] = []
+        for sid in self._footnote_seq:
+            if sid == _RESTRICTED_FN:
+                sources.append({'num': self._footnotes[sid], 'html': self._markup(
+                    f'<span class="redacted">{_RESTRICTED_LABEL}</span>')})
+                continue
+            row = self.source_meta.get(sid)
+            if row is None:
+                continue
+            title = _escape(row['title'] or fmt_id_display(sid))
+            if sid in self.source_pages:
+                href = html.escape(_rel_href(self.sources_dir / _page_filename(sid), page_dir),
+                                   quote=True)
+                title = f'<a href="{href}">{title}</a>'
+            sources.append({'num': self._footnotes[sid], 'html': self._markup(title)})
+
+        photos = []
+        for _sid, path in view.photos:
+            entry = self._photo_entry({'path': path, 'caption': ''}, page_dir)
+            if entry:
+                photos.append(entry)
+
+        date, _lo, _hi = self._event_date(view)
+        subjects = set(view.subjects)
+        ctx = {
+            'display_id': fmt_id_display(eid), 'title': view.title, 'kind': view.kind,
+            'date': date or '', 'group': view.group,
+            'place_html': self._markup(self._event_place_html(view, page_dir)),
+            'subjects': [self._markup(self._person_link(p, page_dir)) for p in view.subjects],
+            'others': [self._markup(self._person_link(p, page_dir))
+                       for p in view.people if p not in subjects],
+            'story_html': self._markup(story_html) if story_html else None,
+            'claims': claims, 'sources': sources, 'photos': photos,
+        }
+        self._write_page(self.events_dir / _page_filename(eid), 'event.html',
+                         {'event': ctx, 'root_prefix': '..'})
+        self._footnotes = None
+
+    def _events_of_source(self, sid: str) -> list[str]:
+        """The shown events this source is a member record of, by date."""
+        return self._sorted_event_ids(e for e, v in self.event_views.items() if sid in v.sources)
+
+    def _sorted_event_ids(self, eids) -> list[str]:
+        def key(eid: str):
+            _d, lo, _hi = self._event_date(self.event_views[eid])
+            return (0 if lo else 1, lo or '', fold_accents(self.event_views[eid].title).lower(), eid)
+        return sorted(eids, key=key)
 
     # - person page -
 
@@ -9151,9 +9347,9 @@ class _SiteBuilder:
             return '', '', '', '', [], []
         # Private fences were already applied to the whole body above, so
         # _prose_to_html need not re-apply them here.
-        biography_html = _prose_to_html(bio, render, embed, drop_private=dp) if bio else ''
-        stories_html = _prose_to_html(stories, render, embed, drop_private=dp) if stories else ''
-        research_html = _prose_to_html(research, render, embed, drop_private=dp) if research else ''
+        biography_html = _prose_to_html(bio, render, embed, drop_private=dp, keep_event=self._event_public) if bio else ''
+        stories_html = _prose_to_html(stories, render, embed, drop_private=dp, keep_event=self._event_public) if stories else ''
+        research_html = _prose_to_html(research, render, embed, drop_private=dp, keep_event=self._event_public) if research else ''
         # Workbench-only: the same Stories/Research text again, split into
         # its append-log entries so each can carry its own edit button
         # (owner request, review 2026-07-16). The DISPLAY list still comes
@@ -9202,7 +9398,7 @@ class _SiteBuilder:
             if problem is None and key and key not in lookup:
                 lookup[key] = w
         return [
-            {'html': _prose_to_html(e, render, embed, drop_private=dp),
+            {'html': _prose_to_html(e, render, embed, drop_private=dp, keep_event=self._event_public),
              'raw': lookup.get(e.strip(), e)}
             for e in split_log_entries(display_section or '')]
 
@@ -9226,7 +9422,7 @@ class _SiteBuilder:
         out: list[dict] = []
         for info in self.person_questions.get(pid, []):
             body = _question_block_body(info['block'])
-            html = _prose_to_html(body, render, embed, drop_private=dp) if body.strip() else ''
+            html = _prose_to_html(body, render, embed, drop_private=dp, keep_event=self._event_public) if body.strip() else ''
             if html:
                 out.append({'heading': info['heading'], 'file': info['file'], 'html': html})
         return out
@@ -9320,6 +9516,14 @@ class _SiteBuilder:
         # (`_lib.family_life_events`). A claim shown as a family row is not
         # shown again as her own bare "birth" line.
         family = self._family_events(pid)
+        # Her wedding is one line, linking its page, in place of the records
+        # of it (SPEC §16): only events the shared reader shows, so a
+        # withheld one leaves its records to show as their own lines.
+        event_lines = self._person_event_lines(pid, family['death'])
+        member_claims = {cid for _eid, _role, view in event_lines for cid in view.claims}
+        rows = [r for r in rows if normalize_id(str(r['id'])) not in member_claims]
+        family['events'] = [ev for ev in family['events']
+                            if normalize_id(str(ev['claim_id'])) not in member_claims]
         # One record of a house fire that names her and her daughter as
         # deceased is still her own death line as well.
         family_claims = {ev['claim_id'] for ev in family['events']}
@@ -9339,6 +9543,11 @@ class _SiteBuilder:
             items.append(((0 if r['date_min'] else 1, bound or '', 0, (seq,)), r, None))
         for ev in family['events']:
             items.append(((0, ev['sort_key'][1], 1, ev['sort_key'][3:]), None, ev))
+        for seq, (eid, role, view) in enumerate(event_lines, start=len(rows)):
+            date, lo, hi = self._event_date(view)
+            items.append(((0 if lo else 1, lo or '', 0, (seq,)), None,
+                          {'kind': 'event-record', 'eid': eid, 'role': role, 'view': view,
+                           'date_edtf': date, 'date_min': lo, 'date_max': hi}))
         # Place-history context rows: when a place the person was recorded at
         # changed government between their first and last record there, the
         # timeline says so, marked as background about the place. A shared
@@ -9371,6 +9580,10 @@ class _SiteBuilder:
                     groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
                 current = decade
                 entries = []
+            if ev is not None and ev.get('kind') == 'event-record':
+                entries.append(self._event_timeline_entry(pid, ev, page_dir,
+                                                          own_birth, own_death))
+                continue
             if ev is not None:
                 entries.append(self._family_entry(pid, ev, page_dir))
                 continue
@@ -9537,6 +9750,63 @@ class _SiteBuilder:
             'unconfirmed': ev['status'] == 'suggested',
             'parked': ev['reviewed'] or '',
             'age_text': '',
+        }
+
+    def _person_event_lines(self, pid: str, own_death: dict | None) -> list[tuple]:
+        """The shown events on this person's timeline, as (e-id, role, view):
+        role 'event' for a person the event is about, 'attended' for anyone
+        else it may name (everyone, on a group event), by date.
+
+        Only `self.event_views` is read, so an event the shared reader keeps
+        home gives no line, no link and no count (SPEC §21a invariant 2). A
+        guest whose recorded death ends before the event can begin (the
+        "late" father a wedding notice names) gets no attended line, as in
+        `fha views timeline`, and the records keep their own lines."""
+        out = []
+        for eid in self._sorted_event_ids(self.event_views):
+            view = self.event_views[eid]
+            if pid not in view.people:
+                continue
+            role = 'event' if (pid in view.subjects and not view.group) else 'attended'
+            if role == 'attended' and own_death is not None and own_death.get('date_max'):
+                _d, lo, _hi = self._event_date(view)
+                if lo and lo > own_death['date_max']:
+                    continue
+            out.append((eid, role, view))
+        return out
+
+    def _event_timeline_entry(self, pid: str, ev: dict, page_dir: Path,
+                              own_birth: dict | None, own_death: dict | None) -> dict:
+        """One event line: "1871-02/1871-03 - event: Hartley-Cole wedding at
+        Fairview", linking the event's page, citing every record the page
+        lists, with her age when the dates allow it."""
+        view: PublicEvent = ev['view']
+        link = self._event_link(ev['eid'], page_dir)
+        place = self._event_place_html(view, page_dir)
+        sentence = f'{_escape(ev["role"])}: {link}' + (f' at {place}' if place else '')
+        # The event's records, then the record behind each of its claims (a
+        # claim's source with no page of its own reads as the restricted
+        # footnote, as on the line the claim would otherwise have had).
+        cited: list[str] = [s for s in view.sources if s in self.source_meta]
+        for cid in view.claims:
+            sid = self._claim_source(cid)
+            if sid and sid in self.source_meta and sid not in cited:
+                cited.append(sid)
+        cites = ' '.join(self._source_link(sid, page_dir) for sid in cited)
+        lows = [self.conn.execute('SELECT confidence FROM claims WHERE id = ?',
+                                  (cid,)).fetchone() for cid in view.claims]
+        all_low = bool(lows) and all(r is not None and r['confidence'] == 'low' for r in lows)
+        age = ''
+        if ev['date_edtf']:
+            age = own_line_age_text(
+                self.conn, pid, {'id': '', 'type': 'event', 'date_edtf': ev['date_edtf'],
+                                 'date_min': ev['date_min']},
+                own_birth, own_death, self._vital_subjects)
+        return {
+            'kind': 'event', 'date': ev['date_edtf'] or '(undated)', 'type': ev['role'],
+            'sentence': self._markup(sentence), 'source_html': self._markup(cites),
+            'status': 'accepted', 'confidence': 'low' if all_low else '',
+            'unconfirmed': False, 'parked': '', 'age_text': age,
         }
 
     def _person_sources(self, pid: str, page_dir: Path) -> list[dict]:
@@ -11009,6 +11279,29 @@ class _SiteBuilder:
                 '_sort': self._chronology_key(c['date_edtf'], c['date_min'], c['date_max'], 1),
             })
 
+        # The weddings and reunions held here or at a place within it, each
+        # one row linking its page: only events the shared reader shows
+        # (SPEC §21a), naming only the people it may name.
+        in_scope = set(scope)
+        for eid in self._sorted_event_ids(e for e, v in self.event_views.items()
+                                          if v.place in in_scope):
+            view = self.event_views[eid]
+            date, lo, hi = self._event_date(view)
+            claims.append({
+                'kind': 'event-record', 'type': view.kind,
+                'value': self._markup(self._event_link(eid, page_dir)),
+                'date': date or '',
+                'persons_html': self._markup(', '.join(
+                    self._person_link(p, page_dir) for p in view.people)),
+                'source_html': self._markup(', '.join(
+                    self._source_link(s, page_dir) for s in view.sources if s in self.source_meta)),
+                'status': 'accepted', 'confidence': '', 'unconfirmed': False, 'parked': '',
+                'at_html': (self._markup(self.render_token(fmt_id_display(view.place), page_dir))
+                            if view.place != lid else ''),
+                'then_name': '',
+                '_sort': self._chronology_key(date, lo, hi, 1),
+            })
+
         # Merge the place's dated names into the same list, name rows first
         # on a shared date, undated events last (Python's sort is stable, so
         # the SQL's date-and-source order holds within a date).
@@ -11053,11 +11346,11 @@ class _SiteBuilder:
             render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
             embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
             notes_html = self._markup(_prose_to_html(
-                notes_raw, render, embed, drop_private=not self.linked))
+                notes_raw, render, embed, drop_private=not self.linked, keep_event=self._event_public))
             if self.workbench:
                 notes_entries = [
                     {'html': self._markup(_prose_to_html(
-                        e, render, embed, drop_private=not self.linked)), 'raw': e}
+                        e, render, embed, drop_private=not self.linked, keep_event=self._event_public)), 'raw': e}
                     for e in split_log_entries(notes_raw)]
 
         ctx = {
@@ -11217,7 +11510,7 @@ class _SiteBuilder:
         # An `![[S-id|Cap]]` in discoveries prose renders as a `<figure>` on the
         # home teaser; keep the same shape here so the full page matches.
         embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
-        content_html = _prose_to_html(body, render, embed, drop_private=not self.linked) if body else ''
+        content_html = _prose_to_html(body, render, embed, drop_private=not self.linked, keep_event=self._event_public) if body else ''
         self._write_page(self.out_dir / 'discoveries.html', 'discoveries.html', {
             'content_html': self._markup(content_html) if content_html else None,
             'root_prefix': '.',
@@ -11418,7 +11711,7 @@ class _SiteBuilder:
             month = month_of(m.group(1)) if m else None
             if month is not None:
                 discoveries.setdefault(month, []).append(self._markup(
-                    _prose_to_html(chunk, render, embed, drop_private=not self.linked)))
+                    _prose_to_html(chunk, render, embed, drop_private=not self.linked, keep_event=self._event_public)))
 
         def by_name(pid: str):
             return (fold_accents(self.person_meta[pid]['name'] or '').lower(), pid)
@@ -11426,10 +11719,15 @@ class _SiteBuilder:
         def by_title(sid: str):
             return (fold_accents(self.source_meta[sid]['title'] or '').lower(), sid)
 
+        # A new event page in the month the owner made the record (its
+        # `created:`): only events the shared reader shows (SPEC §21a), so a
+        # withheld one adds no line and no month.
+        event_month = {eid: month_of(v.created) for eid, v in self.event_views.items()}
         all_months = sorted(
             {m for m in (set(facts) | set(discoveries)
                          | {month_of(v) for v in first_seen.values()}
-                         | {month_of(v) for v in source_first.values()}) if m},
+                         | {month_of(v) for v in source_first.values()}
+                         | set(event_month.values())) if m},
             reverse=True)
         months: list[dict] = []
         for key in all_months[:12]:
@@ -11455,6 +11753,9 @@ class _SiteBuilder:
                 'new_records': [self._markup(self._source_link(sid, page_dir))
                                 for sid in sorted(source_first, key=by_title)
                                 if month_of(source_first[sid]) == key],
+                'new_events': [self._markup(self._event_link(eid, page_dir))
+                               for eid in self._sorted_event_ids(
+                                   e for e, m in event_month.items() if m == key)],
                 'discoveries': discoveries.get(key, []),
             })
         self._whats_new_cache = (months, len(all_months) > 12)
@@ -13209,7 +13510,7 @@ class _SiteBuilder:
         ]
 
         _body, entries = self._read_discoveries()
-        discoveries = [self._markup(_prose_to_html(chunk, render, embed, drop_private=not self.linked))
+        discoveries = [self._markup(_prose_to_html(chunk, render, embed, drop_private=not self.linked, keep_event=self._event_public))
                        for chunk in entries]
 
         # Sources, grouped by the decade of the record's own date (a census
@@ -13274,7 +13575,7 @@ class _SiteBuilder:
                             'WARNING: a draft marker in notes/home.md is damaged '
                             f'({problem}) - the homepage intro is withheld until it is fixed.')
                     elif body.strip():
-                        intro = self._markup(_prose_to_html(body, render, embed, drop_private=not self.linked))
+                        intro = self._markup(_prose_to_html(body, render, embed, drop_private=not self.linked, keep_event=self._event_public))
                         if self.workbench:
                             intro_raw = body_as_written
             except Exception as e:  # noqa: BLE001 - a bad home.md just falls back to the default
@@ -13528,6 +13829,13 @@ class _SiteBuilder:
         text = f"{_escape(ev['word'])}: {people}"
         if ev.get('place'):
             text += f" - {_escape(ev['place'])}"
+        # A wedding with a page of its own links it ("see Hartley-Cole
+        # wedding"): only an event the shared reader shows (SPEC §21a).
+        claims = {normalize_id(str(c)) for c in ev.get('claims') or ()}
+        shown = self._sorted_event_ids(e for e, v in self.event_views.items()
+                                       if claims & set(v.claims))
+        if shown:
+            text += ' (see ' + ', '.join(self._event_link(e, page_dir) for e in shown) + ')'
         return {'date': date, 'html': self._markup(text), 'type': ev['type']}
 
     def _workbench_week(self, page_dir: Path) -> dict:
@@ -13727,10 +14035,26 @@ class _SiteBuilder:
                             # its date_min would say 1939).
                             'year': _search_year(row['date_edtf'])})
 
+        # Events by their public title (linked names already anonymized),
+        # only those the shared reader shows (SPEC §21a): a withheld event
+        # is not in the file, and nothing counts it.
+        events = []
+        for eid, view in self.event_views.items():
+            date, _lo, _hi = self._event_date(view)
+            words = view.title.replace(LIVING_PERSON_LABEL, ' ').replace(
+                RESTRICTED_PERSON_LABEL, ' ')
+            events.append({'title': view.title, 'href': f'events/{_page_filename(eid)}',
+                           't': _search_tokens(words, view.kind),
+                           'year': _search_year(date)})
+
         people.sort(key=lambda e: (e['name'].lower(), e['href']))
         places.sort(key=lambda e: (e['name'].lower(), e['href']))
         sources.sort(key=lambda e: (e['title'].lower(), e['href']))
-        return {'people': people, 'places': places, 'sources': sources}
+        events.sort(key=lambda e: (e['title'].lower(), e['href']))
+        out = {'people': people, 'places': places, 'sources': sources}
+        if events:
+            out['events'] = events
+        return out
 
     def build_search_page(self) -> None:
         """Write `data/search-data.js` (what the box can find) and
@@ -14327,7 +14651,7 @@ class _SiteBuilder:
                 return None
             if body.strip():
                 return self._markup(_prose_to_html(body, render, embed,
-                                                   drop_private=not self.linked))
+                                                   drop_private=not self.linked, keep_event=self._event_public))
         except Exception as e:  # noqa: BLE001 - a bad note must not stop the page
             self.messages.append(
                 f'WARNING: notes/surnames/{slug}.md could not be read ({e}); its page has no notes.')
@@ -14377,14 +14701,15 @@ class _SiteBuilder:
                                                      g['slug']))]})
 
     def _page_count(self) -> int:
-        """How many pages a build writes: one per source, person and place
-        page, plus discoveries.html and index.html, plus search.html when
+        """How many pages a build writes: one per source, person, place and
+        shown event page, plus discoveries.html and index.html, plus search.html when
         search is on, plus graves.html when anyone has a grave to list, plus
         calendar.html when the calendar is on (not in the workbench), plus
         statistics.html when statistics are on, plus questions.html when the
         questions page is on, plus map.html when a place has a pin. `run()` and `--dry-run` both
         report this one number."""
         return (len(self.source_pages) + len(self.person_pages) + len(self.place_pages)
+                + len(self.event_views)
                 + 2 + (1 if self.show_search else 0) + (1 if self._graves() else 0)
                 + (1 if self._wall_calendar_on() else 0)
                 + (1 if self.show_whats_new else 0)
@@ -14472,6 +14797,8 @@ class _SiteBuilder:
             self.build_person_page(pid)
         for lid in sorted(self.place_pages):
             self.build_place_page(lid)
+        for eid in sorted(self.event_views):
+            self.build_event_page(eid)
         self.build_graves_page()
         self.build_map_page()
         self.build_discoveries_page()
@@ -14501,6 +14828,10 @@ class _SiteBuilder:
         deletes from and `reset_preview` reports, so preview and deletion can
         never drift apart."""
         return [self.persons_dir, self.sources_dir, self.places_dir,
+                # Cleared on every rebuild, so an event that becomes withheld
+                # (a guest turns out to be the subject, a record is sealed)
+                # loses its page (SPEC §21a invariant 2).
+                self.events_dir,
                 self.media_dir, self.data_dir, self.vendor_dir, self.assets_dir,
                 self.out_dir / 'index.html', self.out_dir / 'discoveries.html',
                 self.out_dir / 'graves.html', self.out_dir / 'map.html',
@@ -14789,7 +15120,7 @@ def _unsafe_output_reason(out_dir: Path, archive_root: Path, fha_config: dict) -
             '(it has an fha.yaml). Choose an empty or site-only folder, e.g. the default `generated/site`.'
         )
     # Building at or inside a record/asset tree would pollute the originals.
-    protected = ['sources', 'people', 'places', 'notes', 'inbox']
+    protected = ['sources', 'people', 'places', 'events', 'notes', 'inbox']
     candidates = [archive_root / name for name in protected]
     for alias in ('documents', 'photos'):
         try:

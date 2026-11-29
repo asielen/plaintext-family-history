@@ -17402,6 +17402,9 @@ class PublicEvent:
     sources: tuple[str, ...]
     claims: tuple[str, ...]
     photos: tuple[tuple[str, str], ...]
+    # The day the owner made the record (`created:`), as written: the site's
+    # "What's new" page lists a new event page in that month.
+    created: str | None = None
 
 
 def _event_marker_type(value: Any) -> str | None:
@@ -17528,7 +17531,8 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
         place=links.place, place_written=event.place,
         group=event.subjects_form == SUBJECTS_NONE,
         subjects=tuple(links.subjects), people=tuple(people), story=story,
-        sources=tuple(sources), claims=claims, photos=tuple(photos))
+        sources=tuple(sources), claims=claims, photos=tuple(photos),
+        created=None if event.created is None else str(event.created))
 
 
 def _event_public_story(story: str, rules: EventPrivacyRules,
@@ -17664,6 +17668,84 @@ def public_events(events: Iterable[EventRecord], rules: EventPrivacyRules, *,
         if view is not None and seen.get(view.id) == 1:
             out[view.id] = view
     return out
+
+
+def _no_event_is_shown(_eid: str) -> bool:
+    return False
+
+
+_NO_EVENT_IS_SHOWN = _no_event_is_shown
+
+
+def _tidy_spaced_event_links(text: str, shown: Callable[[str], bool]) -> str:
+    """A hand-typed event link with stray spaces (`[[e-… | the party]]`,
+    `[[ e-… ]]`) in the canonical form, so `unlink_event_links` turns it into
+    the typed words like any other: otherwise the WikiTree text kept it raw,
+    showing the code of an event the copy keeps home. A link the copy shows
+    is left for its renderer, which reads the spaced form itself."""
+    def tidy(m: re.Match) -> str:
+        target = m.group(1).strip()
+        if id_type_of(target) != 'E':
+            stem = _STEM_TARGET_RE.match(target)
+            if not stem or id_type_of(stem.group(1)) != 'E':
+                return m.group(0)
+            target = stem.group(1)
+        if shown(normalize_id(target)):
+            return m.group(0)
+        words = (m.group(3) or '').strip()
+        return f'[[{target}|{words}]]' if words else f'[[{target}]]'
+    return WIKILINK_RE.sub(tidy, text)
+
+
+def unlink_event_links(text: str, shown: Callable[[str], bool] = _NO_EVENT_IS_SHOWN) -> str:
+    """`text` with every link to an event that this copy does not show turned
+    into the words the owner typed for it, as plain text.
+
+    A biography may say "they married at [[e-…|the Fairview wedding]]". When
+    the shared copy keeps that event home (SPEC §21a), or the copy shows no
+    events at all (WikiTree, invariant 4), the reader sees "the Fairview
+    wedding" and no link: never the event's stored title, which could name
+    someone living, and never its code. Typed words publish as written, the
+    way a typed name does (§18). A bare `[[e-…]]`, or one whose link text is
+    only a code (`[[stem|e-…]]`, what Obsidian mode writes), has no words of
+    its own, so it is dropped whole, with the space before it, so no double space or
+    stray gap before a full stop is left. `shown(e_id)` says which events the
+    copy links; the default is none. Links to other records are untouched."""
+    if not text or not ID_RE.search(text):
+        return text
+    text = _tidy_spaced_event_links(text, shown)
+    out: list[str] = []
+    pos = 0
+    skip_lead = False      # a dropped link at a line's start: drop the space after it
+    for tid, disp, _frag, (start, end) in extract_tokens(text):
+        if id_type_of(tid) != 'E' or shown(normalize_id(tid)):
+            continue
+        before = text[pos:start]
+        if skip_lead:
+            before = before.lstrip(' \t')
+        skip_lead = False
+        words = (disp or '').strip()
+        if id_type_of(words):
+            # `[[stem|e-…]]`, the form Obsidian mode writes: the code is not
+            # words the owner typed, so it goes like a bare link.
+            words = ''
+        if not words:
+            after = text[end:end + 1]
+            at_line_start = not ''.join(out + [before]).rstrip(' \t') or \
+                ''.join(out + [before]).rstrip(' \t').endswith('\n')
+            if at_line_start:
+                before = before.rstrip(' \t')
+                skip_lead = True
+            elif not after or after in ' \t\r\n.,;:!?)]':
+                before = before.rstrip(' \t')
+        out.append(before)
+        out.append(words)
+        pos = end
+    if not out:
+        return text
+    rest = text[pos:]
+    out.append(rest.lstrip(' \t') if skip_lead else rest)
+    return ''.join(out)
 
 
 # ── GENERATED-file ownership ──────────────────────────────────────────────────
