@@ -268,9 +268,9 @@ class TemplateAndPrivacyTests(unittest.TestCase):
     def test_no_shared_output_tool_names_the_file(self) -> None:
         # The file names living relatives and what he paid; the tools that
         # make what leaves the archive never open it.
-        for name in ('site.py', 'packet.py', 'wikitree.py', 'gedcom_export.py', 'views.py'):
+        for name in ('site.py', 'packet.py', 'wikitree.py', 'gedcom.py', 'views.py'):
             path = ROOT / 'tools' / name
-            if path.exists():
+            with self.subTest(tool=name):
                 text = path.read_text(encoding='utf-8')
                 self.assertNotIn('records-to-get', text, name)
                 self.assertNotIn('RECORDS_TO_GET', text, name)
