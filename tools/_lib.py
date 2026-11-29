@@ -8585,6 +8585,37 @@ def lines_end_with_newline(lines: list[str]) -> bool:
     return bool(lines) and lines[-1] == ''
 
 
+def _close_crlf_last_line(lines: list[str], cr: str) -> tuple[list[str], bool]:
+    """For him: a record he saved in Notepad (CRLF, and by Notepad's default
+    no newline at the end) keeps one kind of line ending after a tool adds
+    to its last section, so his next diff shows only the new lines (#448).
+
+    In such a file the last line is the only one with no `\\r`, since
+    nothing follows it. A section writer that keeps that line and adds
+    lines after it would leave a bare LF behind it and end the file in a
+    lone `\\r`. So the writers first give the last line its `\\r` and a
+    bare `''` end-of-file sentinel, exactly as if the file ended in a
+    newline (the shape every writer already handles), and
+    `_reopen_crlf_last_line` takes that newline back off afterward.
+    Returns `(lines, closed)`; a no-op for an LF file, a CRLF file that
+    already ends in a newline, or an empty one."""
+    if cr and lines and lines[-1] != '' and not lines[-1].endswith('\r'):
+        return lines[:-1] + [lines[-1] + cr, ''], True
+    return lines, False
+
+
+def _reopen_crlf_last_line(lines: list[str], closed: bool) -> list[str]:
+    """Undo `_close_crlf_last_line` on a writer's output: drop the borrowed
+    end-of-file sentinel and the `\\r` of the line before it, so the file
+    still has no final newline, as he saved it."""
+    if not closed or not lines or lines[-1] != '':
+        return lines
+    out = lines[:-1]
+    if out and out[-1].endswith('\r'):
+        out[-1] = out[-1][:-1]
+    return out
+
+
 def create_section_at_eof(
     lines: list[str], heading_text: str, body_text: str, cr: str,
 ) -> list[str]:
@@ -8603,6 +8634,7 @@ def create_section_at_eof(
     separator only if one is actually needed, then restore exactly one
     proper end-of-file sentinel (a bare `''`, never `cr`) afterward.
     """
+    lines, closed = _close_crlf_last_line(lines, cr)
     ends_nl = lines_end_with_newline(lines)
     base = list(lines[:-1]) if ends_nl else list(lines)
     if base and base[-1].strip() != '':
@@ -8611,7 +8643,7 @@ def create_section_at_eof(
     base.extend(f'{ln}{cr}' for ln in body_text.split('\n'))
     if ends_nl:
         base.append('')
-    return base
+    return _reopen_crlf_last_line(base, closed)
 
 
 def append_block_at_eof(lines: list[str], block_text: str, cr: str) -> list[str]:
@@ -8623,6 +8655,7 @@ def append_block_at_eof(lines: list[str], block_text: str, cr: str) -> list[str]
     `## {heading_text}` assumption so a non-section fragment gets the same
     safe EOF-append instead of a second, slightly different copy of the
     spacing logic living beside it."""
+    lines, closed = _close_crlf_last_line(lines, cr)
     ends_nl = lines_end_with_newline(lines)
     base = list(lines[:-1]) if ends_nl else list(lines)
     if base and base[-1].strip() != '':
@@ -8630,7 +8663,7 @@ def append_block_at_eof(lines: list[str], block_text: str, cr: str) -> list[str]
     base.extend(f'{ln}{cr}' for ln in block_text.split('\n'))
     if ends_nl:
         base.append('')
-    return base
+    return _reopen_crlf_last_line(base, closed)
 
 
 # A level-2 (`## `) heading line, ONLY - deliberately NOT the module-level
@@ -8699,6 +8732,7 @@ def replace_section_content(
     `## Sources` - see `_create_section_before_first_heading`). Only matters
     when the heading does not already exist; replacing an existing section
     never moves it."""
+    lines, closed = _close_crlf_last_line(lines, cr)
     located = section_bounds(lines, body_start, heading_text)
     body_text = new_text.strip('\n')
     if located is None:
@@ -8707,7 +8741,7 @@ def replace_section_content(
                 lines, body_start, heading_text, body_text, cr)
         else:
             new_lines = create_section_at_eof(lines, heading_text, body_text, cr)
-        return new_lines, True, ''
+        return _reopen_crlf_last_line(new_lines, closed), True, ''
 
     _, content_start, content_end = located
     old_content = '\n'.join(lines[content_start:content_end])
@@ -8719,7 +8753,7 @@ def replace_section_content(
     elif lines_end_with_newline(lines):
         new_lines.append('')             # the file's own end-of-file sentinel, restored
     new_lines.extend(lines[content_end:])
-    return new_lines, False, old_content
+    return _reopen_crlf_last_line(new_lines, closed), False, old_content
 
 
 def append_paragraph_to_section(
@@ -8749,12 +8783,15 @@ def append_paragraph_to_section(
     `cr` is `'\\r'` for a CRLF-authored record, else `''` - applied to every
     NEWLY inserted line so a CRLF file gains no stray bare-LF line, with the
     EOF sentinel (`lines_end_with_newline`) restored so the file's
-    trailing-newline state is preserved either way.
+    trailing-newline state is preserved either way, and a CRLF file with no
+    final newline keeps uniform CRLF (`_close_crlf_last_line`, #448).
     """
+    lines, closed = _close_crlf_last_line(lines, cr)
     located = section_bounds(lines, body_start, heading_text)
     body_text = paragraph.strip('\n')
     if located is None:
-        return create_section_at_eof(lines, heading_text, body_text, cr), True, ''
+        return (_reopen_crlf_last_line(
+            create_section_at_eof(lines, heading_text, body_text, cr), closed), True, '')
 
     _, content_start, content_end = located
     old_content_lines = lines[content_start:content_end]
@@ -8777,7 +8814,7 @@ def append_paragraph_to_section(
     elif lines_end_with_newline(lines):
         new_lines.append('')             # the file's own end-of-file sentinel, restored
     new_lines.extend(lines[content_end:])
-    return new_lines, False, old_content
+    return _reopen_crlf_last_line(new_lines, closed), False, old_content
 
 
 def split_log_entries(text: str) -> list[str]:
@@ -8949,6 +8986,7 @@ def replace_paragraph_in_section(
     `cr` follows the same convention as `append_paragraph_to_section`;
     `noun`/`file_hint` shape the wording only.
     """
+    lines, closed = _close_crlf_last_line(lines, cr)
     located = section_bounds(lines, body_start, heading_text)
     if located is None:
         return None, LOG_ENTRY_NO_SECTION, (
@@ -8979,7 +9017,7 @@ def replace_paragraph_in_section(
     new_lines = list(lines[:start])
     new_lines.extend(f'{ln}{cr}' for ln in _log_entry_norm(new_paragraph).split('\n'))
     new_lines.extend(lines[end:])
-    return new_lines, None, None
+    return _reopen_crlf_last_line(new_lines, closed), None, None
 
 
 def parse_filename(path: str | Path) -> dict | None:
@@ -18184,7 +18222,10 @@ def write_summary_region(text: str, body: str, extra: str = '') -> tuple[str, st
         b, e = found
         if [ln.rstrip('\r') for ln in lines[b + 1:e + 1]] == region.split('\n')[1:]:
             return text, 'unchanged'
-        return '\n'.join(lines[:b] + region_lines + lines[e + 1:]), 'written'
+        # A region that ends a Notepad-saved file keeps it uniformly CRLF (#448).
+        sealed, closed = _close_crlf_last_line(lines, cr)
+        return '\n'.join(_reopen_crlf_last_line(
+            sealed[:b] + region_lines + sealed[e + 1:], closed)), 'written'
 
     first_section = next((i for i in range(body_start, len(lines))
                           if _LEVEL2_HEADING_ONLY_RE.match(lines[i])), len(lines))
@@ -19153,16 +19194,23 @@ def append_research_log_entry(
             size = log_path.stat().st_size
         except FileNotFoundError:
             size = None
+        text = entry
         if size is None:
-            prefix = RESEARCH_LOG_HEADER + '\n'
-        elif size == 0:
-            prefix = ''
-        else:
-            with open(log_path, 'rb') as tail:
-                tail.seek(-1, os.SEEK_END)
-                prefix = '\n' if tail.read(1) == b'\n' else '\n\n'
+            text = RESEARCH_LOG_HEADER + '\n' + entry
+        elif size:
+            data = log_path.read_bytes()
+            ends_nl = data.endswith(b'\n')
+            text = ('\n' if ends_nl else '\n\n') + entry
+            # A log he saved in Notepad stays CRLF, and still ends without a
+            # newline if it did, so his next diff shows only the new search
+            # (#448). The first line's ending decides, as for the records.
+            first_nl = data.find(b'\n')
+            if first_nl > 0 and data[first_nl - 1:first_nl] == b'\r':
+                if not ends_nl:
+                    text = text[:-1]
+                text = text.replace('\n', '\r\n')
         with open(log_path, 'a', encoding='utf-8', newline='') as f:
-            f.write(prefix + entry)
+            f.write(text)
         log_ok = True
     except OSError as e:
         print(f'WARNING: could not write {log_rel}: {e}', file=sys.stderr)
@@ -21731,6 +21779,7 @@ def _insert_block_at_line(lines: list[str], at: int, block_text: str, cr: str) -
     `section_bounds` can locate or `create_section_at_eof` can append after
     without risking it landing inside whatever section currently happens to
     be last on disk."""
+    lines, closed = _close_crlf_last_line(lines, cr)
     before = list(lines[:at])
     after = lines[at:]
     if before and before[-1].strip() != '':
@@ -21738,7 +21787,7 @@ def _insert_block_at_line(lines: list[str], at: int, block_text: str, cr: str) -
     block = [f'{ln}{cr}' for ln in block_text.split('\n')]
     if after and after[0].strip() != '':
         block.append(cr)
-    return before + block + after
+    return _reopen_crlf_last_line(before + block + after, closed)
 
 
 def ensure_person_body_sections(text: str, name: str) -> tuple[str, list[str]]:
