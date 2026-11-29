@@ -44,8 +44,8 @@ import capture
 import doctor
 import index
 from _lib import (
-    EXIT_ERRORS, EXIT_WARNINGS, index_manifest_path, record_path_manifest,
-    write_path_manifest,
+    EXIT_ERRORS, EXIT_WARNINGS, PYPDF_REQUIREMENT, index_manifest_path, pip_command,
+    record_path_manifest, write_path_manifest,
 )
 
 
@@ -311,6 +311,66 @@ class ExitLadderTests(unittest.TestCase):
             self.assertEqual(result.exit_code, EXIT_ERRORS)
             self.assertFalse(result.ok)
             self.assertIn('not reachable', '\n'.join(result.data['lines']))
+
+
+class PypdfVersionTests(unittest.TestCase):
+    """A genealogist whose pypdf is 7.2 or newer gets PDF text with words
+    split apart ("Tho mas Hart ley"), so searches miss pages; doctor says so
+    and prints the capped install command, the same cap requirements.txt sets."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        _make_archive(self.root)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _run(self, version):
+        import importlib.metadata as real_md
+        import importlib.util as real_ilu
+        real_find_spec = real_ilu.find_spec
+        real_version = real_md.version
+
+        def fake_find_spec(name, *a, **kw):
+            if name == 'pypdf':
+                return None if version is None else object()
+            return real_find_spec(name, *a, **kw)
+
+        def fake_version(name):
+            if name == 'pypdf':
+                return version
+            return real_version(name)
+
+        with unittest.mock.patch('importlib.util.find_spec', side_effect=fake_find_spec), \
+             unittest.mock.patch('importlib.metadata.version', side_effect=fake_version):
+            result = doctor.run_doctor(self.root, {})
+        check = next(c for c in result.data['checks'] if c['id'] == 'pypdf')
+        line = next(l for l in result.data['lines'] if l.startswith('pypdf'))
+        return result, check, line
+
+    def test_pypdf_7_2_warns_that_words_split_and_gives_the_capped_command(self) -> None:
+        for version in ('7.2.0', '7.10.1', '8.0'):
+            with self.subTest(version=version):
+                result, check, line = self._run(version)
+                self.assertEqual(check['status'], 'warn')
+                self.assertGreaterEqual(result.exit_code, EXIT_WARNINGS)
+                self.assertIn('words split apart', line)
+                self.assertIn('searches miss', line)
+                self.assertEqual(check['next_step'], pip_command(PYPDF_REQUIREMENT))
+                self.assertIn(pip_command(PYPDF_REQUIREMENT), line)
+
+    def test_pypdf_below_7_2_is_ok(self) -> None:
+        for version in ('4.0.0', '6.14.2', '7.1.1'):
+            with self.subTest(version=version):
+                _result, check, _line = self._run(version)
+                self.assertEqual(check['status'], 'ok')
+
+    def test_missing_pypdf_offers_the_capped_command(self) -> None:
+        _result, check, line = self._run(None)
+        self.assertEqual(check['status'], 'info')
+        self.assertEqual(check['next_step'], pip_command(PYPDF_REQUIREMENT))
+        self.assertIn(pip_command(PYPDF_REQUIREMENT), line)
 
 
 class MediaOptionalDependencyTests(unittest.TestCase):

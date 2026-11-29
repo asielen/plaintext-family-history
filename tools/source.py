@@ -285,6 +285,7 @@ from _lib import (
     PHOTO_EXTENSIONS,
     files_entry_is_main,
     parse_media_filename,
+    PYPDF_REQUIREMENT,
     pip_command,
     read_keyword_row,
     read_record,
@@ -3059,7 +3060,7 @@ def _add_extract_arguments(sub: argparse._SubParsersAction) -> None:
                      '[Page N]-labeled companion the assistant can mine like a '
                      'transcript, in seconds instead of reading hundreds of pages '
                      'by eye. The PDF itself is never touched. Needs the pypdf '
-                     f'helper package ({pip_command("pypdf")}).'),
+                     f'helper package ({pip_command(PYPDF_REQUIREMENT)}).'),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     x.add_argument('source_id', metavar='s-id',
@@ -4114,7 +4115,7 @@ def run_source_extract(
         return result_fail(result, 'refused',
                            'Reading PDF text needs the pypdf helper package, which '
                            'is not installed. Install it once with '
-                           f'`{pip_command("pypdf")}`, then re-run.')
+                           f'`{pip_command(PYPDF_REQUIREMENT)}`, then re-run.')
 
     record_path = find_source_record_path(archive_root, sid)
     if record_path is None:
