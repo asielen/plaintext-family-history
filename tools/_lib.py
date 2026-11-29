@@ -329,6 +329,15 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 both read, so the two never disagree about what a
 #                                 person's open questions are)
 #
+#  Records to get (notes/records-to-get.md, SPEC §17d; private, never exported)
+#    records_to_get_path       - the file's path
+#    parse_records_to_get      - one dict per `- Person: record ...` line: group,
+#                                 person, record, refs, REQUESTED/DONE stamps,
+#                                 problems (read by lint W182 and fha report §5c)
+#    read_records_to_get       - the same over the archive's file (None: no file)
+#    source_original           - a source's `original:` (SPEC A.6): where the
+#                                 original of an index entry is held
+#
 #    ParsedName, parse_media_filename - decompose an unprocessed photo/scan filename
 #                                 into base_id + variant/part-kind/page/crop (TOOLING §6/§9)
 #    grouping_stem / variant_role / bundle_role / select_variation_primary -
@@ -12489,7 +12498,7 @@ SOURCE_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
     'subtype', 'original_language', 'repository', 'citation', 'people', 'places',
     'restricted', 'provenance', 'external_links', 'files', 'ai_passes',
     'merged_from', 'created',
-    'rights', 'physical_location', 'tested_person', 'provider', 'test_type',
+    'rights', 'physical_location', 'original', 'tested_person', 'provider', 'test_type',
 )
 
 # A filename stem ending in a source's id (SPEC §13: `{slug}…_{s-id}.{ext}`).
@@ -19471,6 +19480,7 @@ SOURCE_FREE_TEXT_FIELDS = {
     'files': {'note': TEXT},
     'rights': {'holder': TEXT},
     'physical_location': {'holder': TEXT},
+    'original': {'repository': TEXT, 'locator': TEXT, 'cost': TEXT},
 }
 PLACE_FREE_TEXT_FIELDS = {
     'name': TEXT, 'hierarchy': TEXT, 'alt_names': TEXT, 'notes': TEXT,
@@ -19838,6 +19848,175 @@ def fold_accents(text: str) -> str:
     """
     folded = unicodedata.normalize('NFKD', str(text or '').translate(ACCENT_FOLD))
     return ''.join(c for c in folded if not unicodedata.combining(c))
+
+
+# ── Records to get (SPEC §12, §17d) ───────────────────────────────────────────
+#
+# The owner's one list of records known to exist but not yet in hand: a death
+# certificate to order, a pension file at the national archives, a film only a
+# FamilySearch Center shows. `notes/records-to-get.md` groups them under a
+# `## ` heading per office or place he sends to or visits, one `- ` line each:
+#
+#   - Person: record wanted (date, place). Where and how. Cost if known. Refs: s-…, p-…
+#
+# A line he has asked for carries `REQUESTED yyyy-mm-dd`, and one that has
+# arrived `DONE yyyy-mm-dd (s-…)`, at its end. Lines are never deleted, so the
+# file also shows what was tried and paid for. Skills write the file (on his
+# yes); `fha lint` (W182) and `fha report` read it through this one parser.
+# The file is private like the rest of notes/: no export or site reads it.
+
+RECORDS_TO_GET_REL = 'notes/records-to-get.md'
+
+# `- Person: the rest`. The person part stops at the first colon and holds no
+# link brackets (`T. E. Hartley` keeps its initials); a line with no colon
+# in its first 80 characters has no person.
+_RTG_ENTRY_RE = re.compile(r'^- +(?P<person>[^:\[\]]{1,80}?) *: +(?P<rest>\S.*?)\s*$')
+_RTG_HEADING_RE = re.compile(r'^#{2,6} +(?P<title>.+?)\s*#*\s*$')
+_RTG_STAMP_RE = re.compile(r'\b(?P<word>DONE|REQUESTED)\b')
+_RTG_STAMP_DATE_RE = re.compile(r' +(?P<date>\d{4}-\d{2}-\d{2})\b(?: *\((?P<note>[^)]*)\))?')
+_RTG_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
+
+
+def records_to_get_path(archive_root: Path) -> Path:
+    """The owner's list of records to order, visit or request (SPEC §17d)."""
+    return Path(archive_root) / RECORDS_TO_GET_REL
+
+
+def _rtg_record_part(rest: str) -> str:
+    """The record named on a line: the text up to the first sentence end
+    outside brackets, so `death certificate (abt. 1915, Breton Co.)` stays
+    whole even though its abbreviations carry periods."""
+    depth = 0
+    for i, ch in enumerate(rest):
+        if ch in '([':
+            depth += 1
+        elif ch in ')]' and depth:
+            depth -= 1
+        elif ch == '.' and depth == 0 and (i + 1 == len(rest) or rest[i + 1].isspace()):
+            return rest[:i].strip()
+    return rest.strip()
+
+
+def _rtg_valid_day(text: str) -> bool:
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def parse_records_to_get(text: str) -> list[dict]:
+    """Read `notes/records-to-get.md` into one dict per `- ` line.
+
+    For the owner: this is what lets the assistant and `fha report` read his
+    list the way he wrote it, and lets `fha lint` say which line a tool could
+    not read, so a typo never quietly drops a record he means to order.
+
+    Each entry: `line` (1-based), `group` (the `## ` heading above it, or
+    None), `person`, `record` (the text up to the first sentence end), `text`
+    (the line after `- `), `refs` (every record ID on the line, lowercase,
+    once each, in order), `requested` / `done` (the stamp dates, or None), `done_note` (the
+    words in DONE's brackets), `done_source` (the s-id there, when one),
+    `state` (`open`, `requested` or `done`) and `problems` (plain sentences,
+    empty when the line reads cleanly; lint W182 prints them).
+
+    Only top-level `- ` lines count: indented sub-points, prose, headings,
+    fenced code and HTML comments (the template's example sits in one) are
+    left alone, and line numbers still match the file. A stamp is the
+    capitalised word DONE or REQUESTED followed by a date; any other use of
+    the word in lowercase is ordinary text.
+    """
+    # Blank out comments without moving any line, so `line` stays exact.
+    text = _RTG_COMMENT_RE.sub(lambda m: '\n' * m.group(0).count('\n'), text or '')
+    entries: list[dict] = []
+    group: str | None = None
+    in_fence = False
+    for n, raw in enumerate(text.splitlines(), start=1):
+        line = raw.rstrip()
+        if line.lstrip().startswith(('```', '~~~')):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        heading = _RTG_HEADING_RE.match(line)
+        if heading:
+            group = heading.group('title').strip()
+            continue
+        if not line.startswith('- '):
+            continue
+        body = line[2:].strip()
+        entry = {
+            'line': n, 'group': group, 'person': '', 'record': '', 'text': body,
+            'refs': [], 'requested': None, 'done': None, 'done_note': None,
+            'done_source': None, 'state': 'open', 'problems': [],
+        }
+        problems = entry['problems']
+        if group is None:
+            problems.append('it is not under a heading; put it under the `## ` heading '
+                            'for the office or place it goes to')
+        m = _RTG_ENTRY_RE.match(line)
+        if m:
+            entry['person'] = m.group('person').strip()
+            entry['record'] = _rtg_record_part(m.group('rest'))
+        else:
+            problems.append('it does not start with whose record it is; write it as '
+                            '`- Thomas Edward Hartley: death certificate (about 1915, '
+                            'Breton County). Where and how. Cost.`')
+        for stamp in _RTG_STAMP_RE.finditer(body):
+            word = stamp.group('word')
+            dm = _RTG_STAMP_DATE_RE.match(body, stamp.end())
+            if not dm or not _rtg_valid_day(dm.group('date')):
+                problems.append(f'its {word} has no date the tools can read; write the day '
+                                f'after it as year-month-day, like `{word} 2026-11-29`')
+                continue
+            if word == 'REQUESTED':
+                entry['requested'] = dm.group('date')
+            else:
+                entry['done'] = dm.group('date')
+                note = (dm.group('note') or '').strip()
+                entry['done_note'] = note or None
+                sid = next((normalize_id(f'{x.group(1)}-{x.group(2)}')
+                            for x in ID_RE.finditer(note) if x.group(1).upper() == 'S'), None)
+                entry['done_source'] = sid
+        entry['refs'] = list(dict.fromkeys(
+            normalize_id(f'{x.group(1)}-{x.group(2)}') for x in ID_RE.finditer(body)))
+        entry['state'] = 'done' if entry['done'] else ('requested' if entry['requested'] else 'open')
+        entries.append(entry)
+    return entries
+
+
+def read_records_to_get(archive_root: Path) -> list[dict] | None:
+    """`parse_records_to_get` over the archive's file: None when there is no
+    file (nothing recorded yet), [] when it holds no lines. An unreadable
+    file raises OSError or UnicodeDecodeError for the caller to report."""
+    path = records_to_get_path(archive_root)
+    if not path.is_file():
+        return None
+    return parse_records_to_get(path.read_text(encoding='utf-8'))
+
+
+def source_original(meta: dict) -> dict | None:
+    """A source's `original:` (SPEC Appendix A.6): where the original of an
+    index entry, abstract or transcription is held, so the owner can order it.
+
+    Returns {repository, locator, cost, obtained} as stripped strings ('' when
+    absent), or None when the source has no `original:` or names no
+    repository. A bare string (`original: Breton County clerk`) is read as the
+    repository, the way a hand-typed field most often looks. `obtained` is the
+    s-id (or any words) he wrote once the original arrived; a source with one
+    is no longer waiting."""
+    raw = (meta or {}).get('original')
+    if raw is None or raw is False:
+        return None
+    if isinstance(raw, dict):
+        def _s(key: str) -> str:
+            v = raw.get(key)
+            return '' if v is None or v is False else ' '.join(str(v).split())
+        info = {k: _s(k) for k in ('repository', 'locator', 'cost', 'obtained')}
+    else:
+        info = {'repository': ' '.join(str(raw).split()), 'locator': '', 'cost': '',
+                'obtained': ''}
+    return info if info['repository'] else None
 
 
 # ── Names that sound alike (Daitch-Mokotoff and census Soundex) ──────────────
@@ -23614,6 +23793,39 @@ def load_repositories(path: Path | None = None) -> list[dict] | None:
     if path is None:
         _repositories_cache = rows
     return rows
+
+
+# How a catalog row's `access:` reads to the owner: every line `fha
+# repositories` and `fha report` print says what it costs.
+REPOSITORY_ACCESS_WORDS = {
+    'free': 'free', 'free_account': 'free with an account',
+    'mixed': 'part free, part paid', 'request': 'by request', 'paid': 'paid',
+}
+
+
+def repository_labels(row: dict) -> tuple[str, str]:
+    """A catalog row's two labels: what it costs and how it is reached
+    ("paid", "online or by letter"), with a plain stand-in when the row does
+    not say."""
+    channel = [c for c in (row.get('channel') or []) if isinstance(c, str)]
+    return (REPOSITORY_ACCESS_WORDS.get(row.get('access'), 'cost not listed'),
+            ' or '.join(channel) if channel else 'how to reach it is not listed')
+
+
+def match_repository(name: str, rows: list[dict] | None) -> dict | None:
+    """The catalog row a repository name as the owner wrote it names, or None.
+
+    Matches the row's `name` or `id` exactly once accents, case and spacing
+    are folded, and nothing looser: "Breton County clerk" is not "Kansas
+    State Archives", and a guessed match would print the wrong office's fee.
+    A name two rows share matches neither."""
+    key = ' '.join(fold_accents(str(name or '')).lower().split())
+    if not key or not rows:
+        return None
+    hits = [r for r in rows
+            if key in {' '.join(fold_accents(str(r.get(f) or '')).lower().split())
+                       for f in ('name', 'id')}]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _census_left_out_note(country: str) -> str:

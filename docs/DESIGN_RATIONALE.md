@@ -591,3 +591,18 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **family-chart.** It needs every person's sex (ours is often unknown, and a Private card has none), allows only two parents per child (a birth father and an adoptive father cannot both show), carries no kind or rating on a tie, and is an editing tool at heart, with add and remove forms we would ship switched off.
 - **topola.** The best family layouts, built on the same d3-flextree, but published only as CommonJS, so using it means owning a bundling step forever, and its renderers expect GEDCOM-shaped data.
 - **A placeholder "unknown partner" card.** On the shared site it tells a visitor there is a partner being kept back.
+
+---
+
+## 28. Records to get: one hand-kept list, and the index entries computed
+
+**The rule.** Records known to exist and not yet held go on `notes/records-to-get.md`, one fixed-shape line each under the office they go to, stamped `REQUESTED` and `DONE` and never deleted (SPEC §17d). A source held only as an index entry says where its original is with `original:` (SPEC A.6), and `fha report` lists those by repository; they are never copied onto the list. The report section is the only command: there is no separate `fha todo` verb.
+
+**Why.** Without a home, each session invents one, and an archive collects overlapping hand-kept lists, duplicates and items already done but still listed. A question is something not known and the log records searches run, so neither fits a known record not yet ordered. An index entry already knows where its original is, so a copy on the list could only go stale; the report computes that half fresh. A fixed line shape lets a tool and a skill read the list while the owner still edits it by hand. One report section answers "what is still to get" where the owner already looks at the start of a session, so a second command would only be another name to learn.
+
+**Rejected.**
+
+- **A question per record.** It buries the real questions under orders, and SPEC §17b keeps computable gaps out of the question file.
+- **A structured file (YAML or a table).** Harder to edit by hand, and a missed indent loses a line; a one-line list item is readable in any editor and lint names a line it cannot read.
+- **Deleting a line when the record arrives.** The list is also the record of what was tried and paid for.
+- **An `fha todo records` command.** It would print the report's section under a second name.

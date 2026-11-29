@@ -170,6 +170,9 @@ from _lib import (
     claim_dates_rule_out,           # W174: two dates that cannot be one event (fha compare's rule)
     claim_places_rule_out,          # W178: an event's place against its claims' places
     read_events,                    # W175-W181: event records (SPEC §15a), one shared reader
+    RECORDS_TO_GET_REL,             # W182: notes/records-to-get.md (SPEC §17d)
+    read_records_to_get,
+    records_to_get_path,
     resolve_event_links, resolve_event_ref,
     event_schema_problems,
     EVENT_SUBJECT_KINDS,
@@ -398,6 +401,9 @@ configure_utf8_stdout()
 #                                   to nothing, a claim on two events, stored date/
 #                                   place vs claims, subjects: none on a wedding,
 #                                   a private name typed unlinked, a by-request link
+#    _check_records_to_get       - W182: a notes/records-to-get.md line the tools
+#                                   cannot read (no person, no heading, a stamp
+#                                   with no date)
 #    _check_dates_that_cannot_be_true - W163-W170: one person's own dates, and a
 #                                   family's, that cannot all be true (_lib's
 #                                   plausibility engine)
@@ -4758,6 +4764,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     _check_events(registry, findings, alias_map)
     registry.lap('event records')
 
+    # W182: lines in notes/records-to-get.md the tools cannot read (SPEC §17d)
+    _check_records_to_get(registry, findings)
+
     # W107 (claims): a claim still naming a merged person. Once an error
     # (E016, retired): SPEC §9 has the tools count such a claim for the
     # survivor everywhere - timelines, the tree, pages, exports - so nothing
@@ -5715,6 +5724,32 @@ def _fix_aliases(
 
 
 _SITE_NAMES = {'ancestry': 'Ancestry', 'fs': 'FamilySearch'}
+
+
+def _check_records_to_get(registry: Registry, findings: list[Finding]) -> None:
+    """W182: a line in `notes/records-to-get.md` the tools cannot read.
+
+    For the owner: the list of certificates to order and offices to visit is
+    his, written by hand or by a skill on his yes. A line with no person
+    before its colon, a line above every heading, or a DONE or REQUESTED with
+    no readable date would be skipped by the report and misread by the
+    assistant, so the record he meant to order drops out of view with nothing
+    said. One warning per line, naming the line and the fix; nothing is
+    edited. A missing file is normal (nothing recorded yet)."""
+    path = records_to_get_path(registry.archive_root)
+    try:
+        entries = read_records_to_get(registry.archive_root)
+    except (OSError, UnicodeDecodeError) as e:
+        findings.append(Finding('W', 'W182', path,
+            f'{RECORDS_TO_GET_REL} could not be read ({e.__class__.__name__}), so the '
+            'records you listed to order are out of view. Open it in a text editor and save '
+            'it as UTF-8, then run `fha lint` again.'))
+        return
+    for entry in entries or []:
+        for problem in entry['problems']:
+            findings.append(Finding('W', 'W182', path,
+                f'Line {entry["line"]} of {RECORDS_TO_GET_REL} ({entry["text"][:60]!r}): '
+                f'{problem}.'))
 
 
 def _check_same_record_two_sites(registry: Registry, findings: list[Finding]) -> None:

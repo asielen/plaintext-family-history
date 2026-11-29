@@ -3247,20 +3247,21 @@ class SkillInventoryDocsTests(unittest.TestCase):
     NUMBER_WORDS = {
         11: 'eleven', 12: 'twelve', 13: 'thirteen', 14: 'fourteen', 15: 'fifteen',
         16: 'sixteen', 17: 'seventeen', 18: 'eighteen', 19: 'nineteen', 20: 'twenty',
+        21: 'twenty-one', 22: 'twenty-two', 23: 'twenty-three',
     }
 
     # doc -> the phrase whose number word states the count, as a regex with the
-    # word captured. Each is a shipped summary an archive owner or a builder
-    # reads as the inventory.
+    # word captured (a hyphenated word such as twenty-one whole). Each is a
+    # shipped summary an archive owner or a builder reads as the inventory.
     COUNT_PHRASES = {
-        'AGENTS.md': r'(\w+) workflow playbooks live at',
-        'TOOLING.md': r'all (\w+) authored and shipped',
-        'TOOLING_INTERFACE.md': r'all (\w+) SKILL\.md files',
+        'AGENTS.md': r'([\w-]+) workflow playbooks live at',
+        'TOOLING.md': r'all ([\w-]+) authored and shipped',
+        'TOOLING_INTERFACE.md': r'all ([\w-]+) SKILL\.md files',
         # The authoring contract states the count in its own opening sentence
         # ("so N skills written by different sessions ... don't drift"), and it
         # is the first file a new skill's author reads - a stale number there
         # teaches the drift this class exists to catch.
-        '.claude/skills/_STANDARD.md': r'so (\w+) skills',
+        '.claude/skills/_STANDARD.md': r'so ([\w-]+) skills',
     }
 
     # doc -> True when it also spells the inventory out name by name.
