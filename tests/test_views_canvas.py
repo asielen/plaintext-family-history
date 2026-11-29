@@ -78,7 +78,8 @@ class CanvasTests(unittest.TestCase):
         names = sorted(p.stem for p in self.dir.glob('*.canvas'))
         self.assertEqual(names, ['002 James Robert Bradford', HARTLEY])
         data = self.canvas()
-        cards = [n for n in data['nodes'] if n['id'] != 'fha-generated']
+        # People cards; an event's card sits in a row of its own below.
+        cards = [n for n in data['nodes'] if n['id'].startswith('n-p-')]
         rows = sorted({n['y'] for n in cards})
         self.assertEqual(rows, [0, 360, 720])
         self.assertTrue(any(n['y'] == 360 for n in cards))

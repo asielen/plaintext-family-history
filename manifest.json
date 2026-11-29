@@ -700,7 +700,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "d768e52ff29d4d4d9611b59ab9f0ed2c402f0e68569e966d4623bc79714b1faf",
+      "sha256": "2115ac18dce5816c65cc8b651b19725cdd50df3fba1948e14ea536e20c495866",
       "spec_version": "2.47",
       "src": "tools/_lib.py"
     },
@@ -805,7 +805,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "cb4e3aa430bfff1052e9d3c9abb9834696997e4450d0708537fe64ceedd86fe7",
+      "sha256": "d961d31514a84703e4a46b8e023670c2571a80816c518a0696db6da880e0af89",
       "spec_version": "2.47",
       "src": "tools/confirm.py"
     },
@@ -882,7 +882,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "ea7293beb900216922960cfc40934a3ed9375b48cf0183f5e75a13bda4126c35",
+      "sha256": "4be37854cbc5e1a9a79934218a7860a8d81b46b0a778a47bad3a4cef282263c7",
       "spec_version": "2.47",
       "src": "tools/lint.py"
     },
@@ -1293,6 +1293,13 @@
       "src": "tools/templates/map.html"
     },
     {
+      "path": ".fha/tools/templates/obsidian/Events.base",
+      "category": "operating",
+      "sha256": "29044892ae0a70c24be2d6a8b12ba6a152c869d45fd712ced264e22f26c4eb63",
+      "spec_version": "2.47",
+      "src": "tools/templates/obsidian/Events.base"
+    },
+    {
       "path": ".fha/tools/templates/obsidian/People.base",
       "category": "operating",
       "sha256": "15a41429316d375267494765302476a8483348b52d157836ec0f26f9b7ab5771",
@@ -1526,7 +1533,7 @@
     {
       "path": ".fha/tools/views.py",
       "category": "operating",
-      "sha256": "eade2982bbfca59fd4d9850d7f6d951df34acc5640bdbedec2af6857ffe2be9b",
+      "sha256": "6a763cb3d212133317afc27b153ff3be56911ae47d0881ffffc216165f485576",
       "spec_version": "2.47",
       "src": "tools/views.py"
     },
@@ -1667,7 +1674,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "8c31b5a11c410d0592805245e41607eb10ddd8c3dfa12b2d4a1e7a6186412828",
+      "sha256": "88fdcec28ef2de01b9be42abf94dea527de5db3a8f28c3eba593d41e2bf1a127",
       "spec_version": "2.47",
       "src": "TOOLING.md"
     },
@@ -1686,7 +1693,7 @@
     {
       "path": "docs/USING_WITH_OBSIDIAN.md",
       "category": "operating",
-      "sha256": "51d0c72a4d79ad3856c666cad9caf96c9c36edfedaca46e9216d8ef63dfe9311",
+      "sha256": "15db1ff8e371b18772c991df20196141096267486cf5881aac2ece2cd3a43382",
       "spec_version": "2.47"
     },
     {

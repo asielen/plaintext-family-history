@@ -1,0 +1,48 @@
+filters:
+  and:
+    - file.ext == "md"
+    - file.inFolder("events")
+    - 'id.lower().startsWith("e-")'
+    - '!file.name.startsWith("_TEMPLATE")'
+properties:
+  note.title:
+    displayName: Title
+  note.kind:
+    displayName: Kind
+  note.date:
+    displayName: Date
+  note.place:
+    displayName: Place
+  note.subjects:
+    displayName: Whose event
+  note.people:
+    displayName: Who was there
+views:
+  - type: table
+    name: All events
+    order:
+      - note.title
+      - note.kind
+      - note.date
+      - note.place
+      - note.subjects
+  - type: table
+    name: By kind
+    groupBy:
+      property: note.kind
+      direction: ASC
+    order:
+      - note.title
+      - note.date
+      - note.place
+      - note.subjects
+  - type: table
+    name: By place
+    groupBy:
+      property: note.place
+      direction: ASC
+    order:
+      - note.title
+      - note.kind
+      - note.date
+      - note.people

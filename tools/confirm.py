@@ -168,6 +168,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     claim_status as read_claim_status,
+    event_files,
     LIVING_VALUES,
     link_list_lines,
     record_display_names,
@@ -2561,9 +2562,10 @@ def _relink_claims_in_source(
 
 def _relink_people_frontmatter(
     text: str, merged_id: str, survivor_id: str,
-    alias_map: dict[str, str] | None, token_re: re.Pattern,
+    alias_map: dict[str, str] | None, token_re: re.Pattern, key: str = 'people',
 ) -> tuple[str, bool]:
-    """Repoint a source record's frontmatter `people:` list to the survivor.
+    """Repoint a source record's frontmatter `people:` list to the survivor
+    (or an event record's `people:` or `subjects:`, named by `key`).
 
     A `people:` entry naming the merged person is a W107 source after the
     merge; the list is the human-maintained "this source shows these people"
@@ -2576,11 +2578,11 @@ def _relink_people_frontmatter(
     fm = frontmatter_fence_span(lines)
     if fm is None:
         return text, False
-    span = _fm_key_span(lines, fm[0], fm[1], 'people')
+    span = _fm_key_span(lines, fm[0], fm[1], key)
     if span is None:
         return text, False
     key_line, end = span
-    m = re.match(r'^(people\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({re.escape(key)}\s*:\s*)(.*)$', lines[key_line])
     raw = m.group(2)
     value, comment = _split_inline_comment(raw)
     stripped = value.strip()
@@ -3798,7 +3800,29 @@ def run_confirm_merge(
             planned[path] = (before, text)
         text_cache[path] = text
 
+    # An event's subjects: and people: follow the identity the same way a
+    # source's people: does, so the merged wedding names one Thomas, not
+    # two (SPEC §15a: a merged person resolves to the survivor everywhere).
+    relinked_events = 0
+    for path in event_files(archive_root, on_error=on_error):
+        try:
+            before = read_text_exact(path)
+        except (OSError, UnicodeDecodeError):
+            continue    # lint names an event file it cannot read (W175)
+        text = before
+        try:
+            for key in ('subjects', 'people'):
+                text, _changed = _relink_people_frontmatter(
+                    text, pm, ps, alias_map, token_re, key=key)
+        except _EditRefused as e:
+            return _fail(result, 'refused', f'{path}: {e}. Nothing was written.')
+        if text != before:
+            relinked_events += 1
+            planned[path] = (before, text)
+        text_cache[path] = text
+
     result.data['folded'] = folded
+    result.data['relinked_events'] = relinked_events
     result.data['relinked_claims'] = relinked_claims
     result.data['relinked_profiles'] = relinked_profiles
     result.data['renamed_to'] = str(dest)

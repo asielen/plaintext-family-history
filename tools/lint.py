@@ -273,6 +273,7 @@ from _lib import (
     undecodable_file_recorder,
     unreadable_dir_recorder,
     walk_files,
+    LINK_RECORD_DIRS,
     LinkWriter,
     plan_rename_links,
     rename_link_writer,
@@ -873,6 +874,15 @@ def _link_writer_for(registry: Registry) -> LinkWriter:
         stems[normalize_id(sid)] = path.stem
     names = {normalize_id(pid): meta.get('name')
              for pid, meta in registry.person_meta.items()}
+    # An event link names the event's file and shows its title (SPEC §18).
+    for eid, paths in registry.event_paths.items():
+        named = sorted(p for p in paths
+                       if (parse_filename(p) or {}).get('id_str') == normalize_id(eid))
+        if named:
+            stems.setdefault(normalize_id(eid), named[0].stem)
+    for event in registry.events:
+        if event.readable and event.id and event.title:
+            names.setdefault(normalize_id(event.id), event.title)
     claim_sources = {normalize_id(cid): normalize_id(sid)
                      for cid, sid in registry.claim_ids.items()}
     # A link to a merged record points at its survivor: a person's tombstone
@@ -913,7 +923,7 @@ def _check_obsidian_links(registry: Registry, findings: list[Finding]) -> None:
         return
     links = _link_writer_for(registry)
     fix = 'fha normalize-links --obsidian --write'
-    for sub in ('people', 'sources', 'notes'):
+    for sub in LINK_RECORD_DIRS:
         base = registry.archive_root / sub
         if not base.is_dir():
             continue

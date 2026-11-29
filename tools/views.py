@@ -228,6 +228,8 @@ from _lib import (
     link_writer,          # the archive's link form (SPEC §18 link mode)
     link_mode,            # 'id' | 'obsidian' from fha.yaml's links:
     LinkWriter,
+    LINK_RECORD_DIRS,     # the record trees whose links follow a rename,
+    VENDOR_DIR,           # .fha/, where the Bases note is kept,
     generated_text_differs,   # the date-masked "did anything change" test,
     is_generated_file,
     is_place_note_path,   # places/{slug}_{l-id}.md, the place-note name (SPEC §15),
@@ -5044,10 +5046,11 @@ def _owned_place_note(path: Path) -> bool:
 
 def _place_record_files(archive_root: Path) -> list[Path]:
     """The record files whose place links follow a rename: every .md under
-    people/, sources/ and notes/ that is not a template or a generated file
-    (a generated file is rebuilt, never edited)."""
+    people/, sources/, events/ and notes/ that is not a template or a
+    generated file (a generated file is rebuilt, never edited), so a
+    wedding's `place:` follows its town's new name too."""
     files: list[Path] = []
-    for sub in ('people', 'sources', 'notes'):
+    for sub in LINK_RECORD_DIRS:
         base = archive_root / sub
         if base.is_dir():
             files += [p for p in sorted(walk_files(base, suffix='.md'))
@@ -5194,46 +5197,96 @@ def _place_notes_summary(stats: dict, dry_run: bool) -> None:
         print(f'{stats["skipped"]} item(s) skipped; see the warnings above.')
 
 
-_OBSIDIAN_BASES = ('People.base', 'Sources.base', 'Places.base')
+_OBSIDIAN_BASES = ('People.base', 'Sources.base', 'Places.base', 'Events.base')
 _OBSIDIAN_BASES_DIR = Path('notes') / 'obsidian'
+# The tables a notes/obsidian/ folder made before the tools kept a note of
+# what they had written: an archive that has the folder but no note was
+# given these three, and only a table added since is still owed.
+_OBSIDIAN_FIRST_BASES = ('People.base', 'Sources.base', 'Places.base')
+# Which tables the tools have put in notes/obsidian/ once. Kept in the tools'
+# own folder, not beside the tables, so the owner's folder holds only his
+# tables and a table he deleted is never put back.
+_OBSIDIAN_BASES_NOTE = Path(VENDOR_DIR) / 'obsidian-bases.txt'
+_OBSIDIAN_BASES_NOTE_HEAD = (
+    '# The Obsidian tables (Bases) fha has written into notes/obsidian/ once.\n'
+    '# fha never writes a table named here again, so one you deleted stays deleted.\n')
+
+
+def _read_bases_note(archive_root: Path) -> set[str] | None:
+    """The table names the note lists, or None when there is no note."""
+    try:
+        text = (archive_root / _OBSIDIAN_BASES_NOTE).read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError):
+        # A note that will not read: assume every table was offered, so
+        # nothing is put back that the owner may have deleted.
+        return set(_OBSIDIAN_BASES)
+    return {ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith('#')}
+
+
+def _write_bases_note(archive_root: Path, names: set[str]) -> None:
+    path = archive_root / _OBSIDIAN_BASES_NOTE
+    text = _OBSIDIAN_BASES_NOTE_HEAD + ''.join(f'{n}\n' for n in sorted(names))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_text_exact_atomic(path, text)
+    except OSError as e:
+        print(f'WARNING: could not write {_OBSIDIAN_BASES_NOTE.as_posix()} '
+              f'({e.strerror or e}), so a table you delete from '
+              f'{_OBSIDIAN_BASES_DIR.as_posix()}/ may come back next time.', file=sys.stderr)
 
 
 def _write_obsidian_bases(archive_root: Path, dry_run: bool = False) -> list[Path]:
-    """Give an Obsidian owner ready-made tables of people, sources and places.
+    """Give an Obsidian owner ready-made tables of people, sources, places
+    and events.
 
     Opening `notes/obsidian/People.base` in Obsidian shows everyone as a
     sortable table (curated people, stubs, people still marked living or
-    unknown), with no plugin. They are written once, only with
-    `links: obsidian`, and only when `notes/obsidian/` does not exist yet:
-    Obsidian saves the owner's column and sort changes into the file, and a
-    file the owner deleted stays deleted, so nothing here is ever rewritten
-    or removed. The folder is outside people/, sources/ and places/, since a
-    table owns no data (SPEC §3). Returns the files written (or that would be).
+    unknown), and `Events.base` every wedding, funeral and reunion on
+    record, with no plugin. Only with `links: obsidian`, and each table at
+    most once: Obsidian saves the owner's column and sort changes into the
+    file, and a file the owner deleted stays deleted, so nothing here is
+    ever rewritten or removed. A new `notes/obsidian/` gets all four. An
+    archive that already has the folder gets only a table it was never
+    offered (an archive made before events gets `Events.base` once), and
+    `.fha/obsidian-bases.txt` remembers what was offered (SPEC §12,
+    TOOLING §3e). The folder is outside the record trees, since a table
+    owns no data (SPEC §3). Returns the files written (or that would be).
     """
     folder = archive_root / _OBSIDIAN_BASES_DIR
-    if folder.exists():
-        return []
     src_dir = Path(__file__).resolve().parent / 'templates' / 'obsidian'
+    shipped = [n for n in _OBSIDIAN_BASES if (src_dir / n).is_file()]
+    recorded = _read_bases_note(archive_root)
+    if not folder.exists():
+        offered: set[str] = set()
+    elif recorded is not None:
+        offered = set(recorded)
+    else:
+        offered = set(_OBSIDIAN_FIRST_BASES)
+    wanted = [n for n in shipped if n not in offered and not (folder / n).exists()]
     written: list[Path] = []
-    for name in _OBSIDIAN_BASES:
-        src = src_dir / name
-        if not src.is_file():
-            continue
+    for name in wanted:
         dest = folder / name
+        if not dry_run:
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes((src_dir / name).read_bytes())
+            except OSError as e:
+                print(f'WARNING: could not write {_OBSIDIAN_BASES_DIR.as_posix()}/{name} '
+                      f'({e.strerror or e}); that Obsidian table was skipped.', file=sys.stderr)
+                continue
         written.append(dest)
-        if dry_run:
-            continue
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(src.read_bytes())
-        except OSError as e:
-            print(f'WARNING: could not write {_OBSIDIAN_BASES_DIR.as_posix()}/{name} '
-                  f'({e.strerror or e}); the Obsidian tables were skipped.', file=sys.stderr)
-            return []
     if written:
         verb = 'would write' if dry_run else 'wrote'
         print(f'{verb} the Obsidian tables in {_OBSIDIAN_BASES_DIR.as_posix()}/ '
-              f'({", ".join(_OBSIDIAN_BASES)}).')
+              f'({", ".join(p.name for p in written)}).')
+    if not dry_run and folder.exists():
+        # Every table now in the folder, or written once before, counts as
+        # offered, so a later delete is kept.
+        now = offered | {p.name for p in written} | {n for n in shipped if (folder / n).exists()}
+        if now != recorded:
+            _write_bases_note(archive_root, now)
     return written
 
 
@@ -5416,7 +5469,62 @@ def _canvas_for_family(conn: sqlite3.Connection, archive_root: Path,
             if year.isdigit():
                 edge['label'] = f'married {year}'
             edges[eid] = edge
+    _canvas_event_cards(conn, archive_root, placed, nodes, edges)
     return {'nodes': nodes, 'edges': [edges[k] for k in sorted(edges)]}
+
+
+def _canvas_event_cards(conn: sqlite3.Connection, archive_root: Path, placed: set[str],
+                        nodes: list[dict], edges: dict[str, dict]) -> None:
+    """A wedding, funeral or other event someone on the board is a subject
+    of becomes a card of its own in a row below the family, its file the
+    event record, joined by a line to each subject (SPEC §15a). Attendees
+    get no line: the board is the family's, and the event's own note lists
+    who was there. The canvas is the owner's private view, like the rest of
+    notes/obsidian/, so no event is held back here."""
+    if not placed:
+        return
+    marks = ','.join('?' * len(placed))
+    try:
+        rows = conn.execute(
+            f'''SELECT ep.event_id, ep.person_id, e.title, e.kind, e.path,
+                       COALESCE(e.date_min, '') AS dmin
+                FROM event_people ep JOIN events e ON e.id = ep.event_id
+                WHERE ep.role = 'subject' AND ep.person_id IN ({marks})''',
+            sorted(placed)).fetchall()
+    except sqlite3.OperationalError:
+        return    # an index from before events: `fha index` adds the tables
+    if not rows:
+        return
+    events: dict[str, dict] = {}
+    for r in rows:
+        ev = events.setdefault(r['event_id'], {
+            'title': r['title'], 'kind': r['kind'], 'path': r['path'],
+            'dmin': r['dmin'], 'subjects': set()})
+        ev['subjects'].add(r['person_id'])
+    order = sorted(events, key=lambda k: (events[k]['dmin'] or '9999',
+                                          events[k]['title'] or '', k))
+    y = (max((n['y'] for n in nodes if n['id'] != _CANVAS_HEADER_ID), default=0)
+         + _CANVAS_ROW)
+    for i, eid in enumerate(order):
+        ev = events[eid]
+        node: dict = {'id': f'n-{eid}'}
+        rel = Path(str(ev['path'] or '')).as_posix()
+        if rel and (archive_root / rel).is_file():
+            node['type'] = 'file'
+            node['file'] = rel
+        else:
+            node['type'] = 'text'
+            node['text'] = ev['title'] or fmt_id_display(eid)
+        node.update({'x': _canvas_row_x(i, len(order)), 'y': y,
+                     'width': _CANVAS_W, 'height': _CANVAS_H})
+        nodes.append(node)
+        for pid in sorted(ev['subjects']):
+            edge_id = f'ev-{eid}-{pid}'
+            edge = {'id': edge_id, 'fromNode': f'n-{pid}', 'toNode': f'n-{eid}',
+                    'fromSide': 'bottom', 'toSide': 'top', 'toEnd': 'none', 'color': '5'}
+            if ev['kind']:
+                edge['label'] = str(ev['kind'])
+            edges[edge_id] = edge
 
 
 def _canvas_text(canvas: dict) -> str:
