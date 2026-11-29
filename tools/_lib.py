@@ -17677,6 +17677,26 @@ def _no_event_is_shown(_eid: str) -> bool:
 _NO_EVENT_IS_SHOWN = _no_event_is_shown
 
 
+def _tidy_spaced_event_links(text: str, shown: Callable[[str], bool]) -> str:
+    """A hand-typed event link with stray spaces (`[[e-… | the party]]`,
+    `[[ e-… ]]`) in the canonical form, so `unlink_event_links` turns it into
+    the typed words like any other: otherwise the WikiTree text kept it raw,
+    showing the code of an event the copy keeps home. A link the copy shows
+    is left for its renderer, which reads the spaced form itself."""
+    def tidy(m: re.Match) -> str:
+        target = m.group(1).strip()
+        if id_type_of(target) != 'E':
+            stem = _STEM_TARGET_RE.match(target)
+            if not stem or id_type_of(stem.group(1)) != 'E':
+                return m.group(0)
+            target = stem.group(1)
+        if shown(normalize_id(target)):
+            return m.group(0)
+        words = (m.group(3) or '').strip()
+        return f'[[{target}|{words}]]' if words else f'[[{target}]]'
+    return WIKILINK_RE.sub(tidy, text)
+
+
 def unlink_event_links(text: str, shown: Callable[[str], bool] = _NO_EVENT_IS_SHOWN) -> str:
     """`text` with every link to an event that this copy does not show turned
     into the words the owner typed for it, as plain text.
@@ -17693,6 +17713,7 @@ def unlink_event_links(text: str, shown: Callable[[str], bool] = _NO_EVENT_IS_SH
     copy links; the default is none. Links to other records are untouched."""
     if not text or not ID_RE.search(text):
         return text
+    text = _tidy_spaced_event_links(text, shown)
     out: list[str] = []
     pos = 0
     skip_lead = False      # a dropped link at a line's start: drop the space after it

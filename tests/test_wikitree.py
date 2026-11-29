@@ -201,6 +201,24 @@ class WikitreeRenderTests(unittest.TestCase):
         self.assertNotIn('e-3333333333', text)
         self.assertNotIn('Secret stored title', text)
 
+    def test_spaced_event_links_leave_only_the_typed_words(self):
+        # A link typed with stray spaces is still a link to a wedding the
+        # WikiTree copy keeps home: its code must not reach the bio.
+        profile = self.root / 'people' / 'subject.md'
+        profile.write_text(profile.read_text(encoding='utf-8').replace(
+            'in 1900 [S-0000000002].',
+            'in 1900 at [[e-1111111111 | the Boston wedding]] [S-0000000002]. '
+            'He went to [[ e-2222222222 ]]. Then [[ hartley-reunion_e-3333333333 | the reunion ]] ended.'),
+            encoding='utf-8')
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok')
+        text = r['text']
+        self.assertIn('at the Boston wedding', text)
+        self.assertIn('He went to. Then the reunion ended.', text)
+        for code in ('e-1111111111', 'e-2222222222', 'e-3333333333'):
+            self.assertNotIn(code, text)
+
     def test_refs_definitions_once_each(self):
         r = wikitree.run_wikitree(self.root, 'p-0000000001')
         self.assertEqual(r['status'], 'ok')

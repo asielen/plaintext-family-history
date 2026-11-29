@@ -5707,10 +5707,12 @@ class _SiteBuilder:
         what of each (SPEC §21a invariant 3). Runs last in prepare(), since the
         rules it hands the reader read the page and photo decisions above.
 
-        Every build asks it, the linked preview and workbench too: the owner's
-        own views of his events are `fha views` (TOOLING §7), and a page here
-        should look the way the family will see it. An archive with no
-        `events/` folder reads nothing."""
+        Every build asks it, the linked preview and workbench too, with that
+        build's own rules: a shared build gets the public view, while the
+        owner's linked preview opens what it opens everywhere else (restricted
+        people, sources and photos), so its event pages are not a picture of
+        what the family will see (SPEC §21 keeps `--linked` output home). An
+        archive with no `events/` folder reads nothing."""
         events = read_events(self.archive_root)
         if not events:
             return
