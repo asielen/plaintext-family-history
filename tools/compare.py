@@ -22,6 +22,7 @@ CODE MAP
   _rows               - claims -> numbered rows with every field the table shows
   _same_origin        - which rows are one origin (one source, one record on two sites, someone's tree)
   _disagree           - do two rows' dates or places rule each other out
+                        (_lib.same_fact_records_disagree, shared with the timeline and lint W174)
   run_compare         - engine: returns a Result
   _cmd_compare        - render a Result as text or --json -> exit code
   register / _run_compare / _standalone_main - CLI wiring
@@ -45,6 +46,7 @@ from _lib import (
     EXIT_WARNINGS,
     FhaConfigError,
     Result,
+    claim_about_fact,
     claim_role_pairs,
     configure_utf8_stdout,
     fmt_id_display,
@@ -62,15 +64,13 @@ from _lib import (
     record_collection_index,
     resolve_root_arg,
     role_meaning,
-    roles_by_person,
+    same_fact_records_disagree,
     same_record_subject,
     site_data_reader,
     source_record_subjects,
     source_dates_agree,
     source_site_collection,
     spouse_parties,
-    VITAL_SUBJECT_ROLES,
-    vital_subjects,
 )
 
 configure_utf8_stdout()
@@ -128,30 +128,6 @@ def _claim_people(conn, claim_id: str) -> list[tuple[str, str | None]]:
     return claim_role_pairs([(r[0], r[1]) for r in rows])
 
 
-def _about(pid: str, fact: str, claim_type: str, pairs) -> bool:
-    """Is this claim about `pid`'s own `fact`? The roles decide (SPEC §8.3)."""
-    named = {p for p, _ in pairs}
-    if pid not in named:
-        return False
-    # `mother`, `son` and the other kin words read as `parent`/`child` (§8.3).
-    roles = {p: set(rs) for p, rs in roles_by_person(pairs).items()}
-    if fact in ('birth', 'death', 'marriage') or (fact == claim_type and fact in VITAL_SUBJECT_ROLES):
-        # A ceremony asked for by name (`--fact baptism`) is still only his own:
-        # a child's baptism names the mother, but it is not her baptism.
-        subjects = vital_subjects(claim_type, pairs)
-        return pid in named if subjects is None else pid in subjects
-    if fact == 'parents':
-        if claim_type == 'relationship':
-            return 'child' in roles[pid]
-        subjects = vital_subjects(claim_type, pairs)
-        in_birth = pid in named if subjects is None else pid in subjects
-        return in_birth and any('parent' in r for r in roles.values())
-    # name and every other claim type: the subject, else everyone the claim names.
-    if any('subject' in r for r in roles.values()):
-        return 'subject' in roles[pid]
-    return True
-
-
 def _fact_claims(conn, pid: str, fact: str, statuses: tuple[str, ...]) -> list[dict]:
     types = _FACT_TYPES.get(fact, (fact,))
     marks = ','.join('?' * len(types))
@@ -162,7 +138,7 @@ def _fact_claims(conn, pid: str, fact: str, statuses: tuple[str, ...]) -> list[d
         f'GROUP BY c.id', (pid, *types, *statuses)).fetchall()
     out = []
     for r in rows:
-        if _about(pid, fact, r['type'], _claim_people(conn, r['id'])):
+        if claim_about_fact(pid, fact, r['type'], _claim_people(conn, r['id'])):
             out.append(dict(r))
     out.sort(key=lambda c: (c['date_min'] or '9999', c['source_id'], c['id']))
     return out
@@ -331,63 +307,15 @@ def _rows(conn, claims: list[dict], pid: str, archive_root: Path, fha_config: di
     return rows
 
 
-def _place_parts(text) -> tuple[str, ...]:
-    """`Easton, Washington County, New York` -> its parts, smallest first,
-    case and punctuation folded."""
-    parts = (' '.join(re.sub(r'[^\w\s]', ' ', p.casefold()).split())
-             for p in str(text or '').split(','))
-    return tuple(p for p in parts if p)
-
-
-def _within_chain(conn, place_id) -> list[str]:
-    """The place and every registered place it sits inside, smallest first."""
-    chain, pid = [], str(place_id or '')
-    while pid and pid not in chain:
-        chain.append(pid)
-        try:
-            row = conn.execute('SELECT within FROM places WHERE id=?', (pid,)).fetchone()
-        except Exception:  # an index without the places table: no nesting known
-            row = None
-        pid = str(row[0] or '') if row else ''
-    return chain
-
-
-def _places_differ(conn, a: dict, b: dict) -> bool:
-    """Do two records name places that rule each other out? A coarser place is
-    not a different one: a census that says only "New York" agrees with a
-    birth record from Easton, New York, and Fairview agrees with Kansas."""
-    if a['place_id'] and b['place_id']:
-        ca, cb = _within_chain(conn, a['place_id']), _within_chain(conn, b['place_id'])
-        return ca[0] not in cb and cb[0] not in ca
-    if a['place_id'] or b['place_id']:
-        return False  # one registered, one free text: nothing safe to compare
-    pa, pb = _place_parts(a['place_text']), _place_parts(b['place_text'])
-    if not pa or not pb:
-        return False
-    short, long_ = sorted((pa, pb), key=len)
-    # The shorter is the longer with some parts left off (the town, the
-    # county, the country): "Kansas" against "Fairview, Breton County,
-    # Kansas, USA" is the same place, written more coarsely.
-    rest = iter(long_)
-    return not all(part in rest for part in short)
-
-
 def _disagree(rows: list[dict], conn) -> bool:
-    """Two rows whose date ranges do not overlap, or whose places differ."""
-    for i, a in enumerate(rows):
-        for b in rows[i + 1:]:
-            # A birth and its baptism, a death and its burial, or two different
-            # weddings are different events: they may differ without a conflict.
-            if a['type'] != b['type']:
-                continue
-            if a['type'] == 'marriage' and a['_couple'] != b['_couple']:
-                continue
-            if (_dated(a['_date_min'], a['_date_max']) and _dated(b['_date_min'], b['_date_max'])
-                    and (a['_date_max'] < b['_date_min'] or b['_date_max'] < a['_date_min'])):
-                return True
-            if _places_differ(conn, a, b):
-                return True
-    return False
+    """Two rows that rule each other out, by the shared same-fact rule
+    (`_lib.same_fact_records_disagree`: same type, same couple for a
+    marriage, dates that cannot overlap or places that differ)."""
+    facts = [{'type': r['type'], 'couple': r['_couple'], 'date_min': r['_date_min'],
+              'date_max': r['_date_max'], 'place_id': r['place_id'],
+              'place_text': r['place_text']} for r in rows]
+    return any(same_fact_records_disagree(conn, a, b)
+               for i, a in enumerate(facts) for b in facts[i + 1:])
 
 
 def _waiting_text(name: str, pid: str, fact: str | None = None) -> str:

@@ -33,7 +33,7 @@ import lint
 from _lib import load_fha_yaml
 
 PLAUSIBILITY_CODES = ('W163', 'W164', 'W165', 'W166', 'W167', 'W168', 'W169', 'W170',
-                      'W171', 'W172', 'W173')
+                      'W171', 'W172', 'W173', 'W174')
 
 
 class _PlausibilityBase(unittest.TestCase):
@@ -977,6 +977,89 @@ class LeadsToCheckTests(_PlausibilityBase):
         result = lint.run_lint(self.root, load_fha_yaml(self.root))
         self.assertEqual(code, result.exit_code)
         self.assertEqual(code, lint.EXIT_CLEAN, out.getvalue())
+
+
+class CorroborationDatesW174Tests(_PlausibilityBase):
+    """W174: records joined by `corroborates:` say they support one event.
+    When two of them are the same kind of record with dates that cannot
+    overlap, the link is probably on the wrong claim, and tools that trust it
+    would treat two events as one."""
+
+    S1, S2, S3 = 'S-1111111111', 'S-2222222222', 'S-3333333333'
+
+    def _linked(self, date_a: str, date_b: str, *, type_b: str = 'birth',
+                status_b: str = 'accepted', target: str = 'C-2222222222',
+                type_a: str = 'birth') -> None:
+        self._person(self.ADA, 'Ada Hartley')
+        self._source(self.S1, self._claim('C-1111111111', type_a, [self.ADA], date=date_a,
+                                          extra=f'  corroborates: [{target}]\n'))
+        self._source(self.S2, self._claim('C-2222222222', type_b, [self.ADA], date=date_b,
+                                          status=status_b))
+
+    def test_linked_births_years_apart_fire_and_name_both_claims(self) -> None:
+        self._linked('1838', '1845')
+        found = self._codes('W174')
+        self.assertEqual(len(found), 1)
+        message = found[0].message
+        self.assertIn('c-1111111111 (sources/notes/rec_s-1111111111.md) (dated 1838)', message)
+        self.assertIn('c-2222222222 (sources/notes/rec_s-2222222222.md) (dated 1845)', message)
+        self.assertIn('corroborates:', message)
+        self.assertIn('links are on c-1111111111', message)
+        self.assertIn('`fha compare <p-id> --fact birth`', message)
+        self.assertEqual(Path(found[0].path).name, 'rec_s-1111111111.md')
+
+    def test_overlapping_dates_are_silent(self) -> None:
+        for a, b in (('1840~', '1841'), ('1840', '1840-03-04'), ('184X', '1845'),
+                     ('[..1845]', '1838')):
+            with self.subTest(a=a, b=b):
+                self._linked(a, b)
+                self.assertEqual(self._codes('W174'), [])
+
+    def test_undated_claim_never_conflicts(self) -> None:
+        self._person(self.ADA, 'Ada Hartley')
+        self._source(self.S1, self._claim('C-1111111111', 'birth', [self.ADA], date='1838',
+                                          extra='  corroborates: [C-2222222222]\n'))
+        self._source(self.S2, self._claim('C-2222222222', 'birth', [self.ADA]))
+        self.assertEqual(self._codes('W174'), [])
+
+    def test_different_types_are_not_compared(self) -> None:
+        # A baptism months after the birth is a different event, not a conflict.
+        self._linked('1838-03-01', '1838-06-10', type_b='baptism')
+        self.assertEqual(self._codes('W174'), [])
+
+    def test_a_cluster_reached_through_a_third_claim_fires_once(self) -> None:
+        self._person(self.ADA, 'Ada Hartley')
+        self._source(self.S1, self._claim('C-1111111111', 'birth', [self.ADA], date='1838',
+                                          extra='  corroborates: [C-3333333333]\n'))
+        self._source(self.S2, self._claim('C-2222222222', 'birth', [self.ADA], date='1845',
+                                          extra='  corroborates: [C-3333333333]\n'))
+        self._source(self.S3, self._claim('C-3333333333', 'birth', [self.ADA], date='1838/1845'))
+        found = self._codes('W174')
+        self.assertEqual(len(found), 1)
+        self.assertIn('links are on c-1111111111, c-2222222222', found[0].message)
+
+    def test_rejected_claims_are_left_out(self) -> None:
+        self._linked('1838', '1845', status_b='rejected')
+        self.assertEqual(self._codes('W174'), [])
+
+    def test_a_wrapped_link_target_is_read(self) -> None:
+        self._linked('1838', '1845', target='"[[C-2222222222]]"')
+        self.assertEqual(len(self._codes('W174')), 1)
+
+    def test_a_date_typo_in_a_cluster_does_not_stop_lint(self) -> None:
+        # Review of PR #553: one unreadable date crashed the whole lint run,
+        # hiding the E014 that tells him which claim to fix.
+        self._linked('1840-13', '1845')
+        self.assertEqual(self._codes('W174'), [])
+        self.assertTrue(self._codes('E014'))
+
+    def test_residences_and_occupations_years_apart_are_silent(self) -> None:
+        # A home or a job lasts years: an 1870 census and an 1880 one can
+        # both support "he lived in Fairview".
+        for ctype in ('residence', 'occupation'):
+            with self.subTest(ctype=ctype):
+                self._linked('1870', '1880', type_a=ctype, type_b=ctype)
+                self.assertEqual(self._codes('W174'), [])
 
 
 if __name__ == '__main__':
