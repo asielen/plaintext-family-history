@@ -2976,6 +2976,73 @@ def default_confidence(source_type: object) -> str:
 ASSET_ROOT_ALIASES: tuple[str, ...] = ('photos', 'documents', 'inbox')
 
 
+# EDTF's season and part-of-year codes, written where a month goes
+# (`1880-21`). A person who typed one got no index at all (#506); now lint
+# E014 tells him what it meant and the span of months to write instead.
+# SPEC §11 does not take them: "spring" means different months north and
+# south of the equator, and a span of months says the same thing with no
+# code to learn. 21-24 carry no hemisphere in EDTF, so the offer reads them
+# the northern way (meteorological seasons: spring is March to May) and
+# says so; 25-32 are EDTF Level 2's own northern and southern seasons.
+# Each entry is (words, where, first month, last month); a last month
+# before the first runs into the next year (winter).
+_NORTH_GUESS = ' (read as in the northern half of the world)'
+_NORTH = ' in the northern half of the world'
+_SOUTH = ' in the southern half of the world'
+_EDTF_SEASON_CODES = {
+    21: ('spring', _NORTH_GUESS, 3, 5),
+    22: ('summer', _NORTH_GUESS, 6, 8),
+    23: ('autumn', _NORTH_GUESS, 9, 11),
+    24: ('winter', _NORTH_GUESS, 12, 2),
+    25: ('spring', _NORTH, 3, 5),
+    26: ('summer', _NORTH, 6, 8),
+    27: ('autumn', _NORTH, 9, 11),
+    28: ('winter', _NORTH, 12, 2),
+    29: ('spring', _SOUTH, 9, 11),
+    30: ('summer', _SOUTH, 12, 2),
+    31: ('autumn', _SOUTH, 3, 5),
+    32: ('winter', _SOUTH, 6, 8),
+    33: ('the first quarter of', '', 1, 3),
+    34: ('the second quarter of', '', 4, 6),
+    35: ('the third quarter of', '', 7, 9),
+    36: ('the fourth quarter of', '', 10, 12),
+    37: ('the first third of', '', 1, 4),
+    38: ('the second third of', '', 5, 8),
+    39: ('the last third of', '', 9, 12),
+    40: ('the first half of', '', 1, 6),
+    41: ('the second half of', '', 7, 12),
+}
+
+
+def _season_code(value: object) -> tuple[str, str] | None:
+    """(what the code means, the month span to write instead) for a date
+    written with an EDTF season or part-of-year code (`1880-21` is
+    ('spring 1880 (read as ...)', '1880-03/1880-05')), else None."""
+    m = re.fullmatch(r'(\d{4})-(\d{2})[~?%]?', str(value or '').strip())
+    if not m or int(m.group(2)) not in _EDTF_SEASON_CODES:
+        return None
+    year = int(m.group(1))
+    season, where, first, last = _EDTF_SEASON_CODES[int(m.group(2))]
+    end_year = year + 1 if last < first else year
+    return (f'{season} {year}{where}',
+            f'{year:04d}-{first:02d}/{end_year:04d}-{last:02d}')
+
+
+def _impossible_day(value: object) -> str | None:
+    """A plain reading of why a full date is not a real day ('February 0001
+    has 28 days'), or None when it is one or is not a full date."""
+    m = re.fullmatch(r'(\d{4})-~?(\d{2})-~?(\d{2})[~?%]?', str(value or '').strip())
+    if not m:
+        return None
+    year, month, day = (int(g) for g in m.groups())
+    if not 1 <= month <= 12:
+        return f'there is no month {month}'
+    days = calendar.monthrange(year, month)[1]
+    if 1 <= day <= days:
+        return None
+    return f'{_EDTF_MONTH_NAMES[month]} {year:04d} has {days} days'
+
+
 def format_edtf_error(value: object, *, field: str = 'date') -> str:
     """Explain an unreadable date with examples the human can copy.
 
@@ -3022,6 +3089,20 @@ def format_edtf_error(value: object, *, field: str = 'date') -> str:
             f'earlier, at {end}. A span is written earlier date first - if you '
             f'meant {end} to {start}, write {end}/{start}; if one of the two '
             f'dates is a typo, correct that one.'
+        )
+    season = _season_code(value)
+    if season:
+        name, span = season
+        return (
+            f'{field} {value!r} uses the EDTF code for {name}, which the archive '
+            f'does not keep. Write the months as a span instead: '
+            f'{span}, or the year alone if the season does not matter.'
+        )
+    no_day = _impossible_day(value)
+    if no_day:
+        return (
+            f'{field} {value!r} is not a real day: {no_day}. '
+            f'Check the record for the date it gives.'
         )
     return (
         f'{field} {value!r} is not a date the archive can read. '
@@ -3475,6 +3556,36 @@ def _flow_holds_question(node: Any, text: str) -> bool:
     return False
 
 
+def _timestamp_or_text(loader: Any, node: Any) -> Any:
+    """A date written in a record, read as a date, or kept as its text when
+    no such day exists (#506).
+
+    YAML reads `date: 1850-08-14` as a calendar date, and PyYAML raises on
+    one that is not a real day: a typed `date: 0001-02-29` or `1880-02-30`
+    stopped `fha index`, lint, the site and every other tool reading that
+    source, and the human got no index at all until he found the claim by
+    hand. Kept as text, the value reaches the date checks like any other
+    unreadable date: lint E014 names the claim, and every reader treats it
+    as a date it cannot place."""
+    try:
+        return yaml.constructor.SafeConstructor.construct_yaml_timestamp(loader, node)
+    except ValueError:
+        return loader.construct_scalar(node)
+
+
+_FHA_LOADERS: dict = {}
+
+
+def _fha_loader(base: Any) -> Any:
+    """`base` with `_timestamp_or_text` as its date reader. A subclass, so
+    PyYAML's own SafeLoader, which other code may share, is left as it is."""
+    cls = _FHA_LOADERS.get(base)
+    if cls is None:
+        cls = _FHA_LOADERS[base] = type(f'_Fha{base.__name__}', (base,), {})
+        cls.add_constructor('tag:yaml.org,2002:timestamp', _timestamp_or_text)
+    return cls
+
+
 _LIBYAML_FIRST_LOADERS: dict = {}
 
 
@@ -3487,7 +3598,7 @@ def _libyaml_first(c_loader: Any) -> Any:
     """
     cls = _LIBYAML_FIRST_LOADERS.get(c_loader)
     if cls is None:
-        class _LibyamlFirst(c_loader):
+        class _LibyamlFirst(_fha_loader(c_loader)):
             def __init__(self, stream):
                 super().__init__(stream)
                 self._fha_text = stream
@@ -3535,7 +3646,9 @@ def safe_load_yaml(stream: Any) -> Any:
         (`_libyaml_first`).
 
     So a record reads to the same value, or fails with the same words, on
-    every machine, with or without libyaml. The one known case left, and
+    every machine, with or without libyaml. One deliberate difference from
+    `yaml.safe_load`: a date that is no real day (`0001-02-29`) comes back
+    as its text instead of raising (`_timestamp_or_text`, #506). The one known case left, and
     declined: a list nested more than about 500 levels deep (the exact
     depth depends on the call stack). PyYAML's parser runs out of Python
     recursion there and raises RecursionError; libyaml reads it, so the
@@ -3551,7 +3664,7 @@ def safe_load_yaml(stream: Any) -> Any:
     """
     c_loader = getattr(yaml, 'CSafeLoader', None)
     if c_loader is None:
-        return yaml.load(stream, Loader=yaml.SafeLoader)
+        return yaml.load(stream, Loader=_fha_loader(yaml.SafeLoader))
     start = None
     text = None
     if isinstance(stream, str):
@@ -3571,7 +3684,7 @@ def safe_load_yaml(stream: Any) -> Any:
             pass
     if start is not None:
         stream.seek(start)
-    return yaml.load(stream, Loader=yaml.SafeLoader)
+    return yaml.load(stream, Loader=_fha_loader(yaml.SafeLoader))
 
 
 def format_fha_config_error(path: str | Path, detail: object) -> str:
@@ -8178,7 +8291,7 @@ def is_known_adult(conn: sqlite3.Connection, pid: str, today: datetime.date,
         # "2005-02-30/2010" could be 2010); an open end or no year at all
         # reads as the latest possible day, so the person stays out.
         try:
-            return edtf_bounds(value)[1]
+            return edtf_bounds_strict(value)[1]
         except ValueError:
             years = re.findall(r'(?<!\d)\d{4}(?!\d)', value)
             if not years or '..' in value or value.rstrip().endswith('/'):
@@ -9769,7 +9882,7 @@ def is_valid_edtf(s: str | None) -> bool:
     if not any(p.match(s) for p in _EDTF_PATTERNS):
         return False
     try:
-        edtf_bounds(s)
+        edtf_bounds_strict(s)
     except ValueError:
         return False
     return True
@@ -9786,7 +9899,7 @@ def interval_runs_backwards(start: str, end: str) -> bool:
     bound (`[..1920]`, `[1920..]`) widens to the archive's floor or ceiling
     and so never trips this by itself.
     """
-    return edtf_bounds(start)[0] > edtf_bounds(end)[1]
+    return edtf_bounds_strict(start)[0] > edtf_bounds_strict(end)[1]
 
 
 # Plain-word year ranges: "between 1870 and 1875", "1870 to 1875", "1870-1875".
@@ -10103,7 +10216,42 @@ def _chart_bare_year(s: str) -> str:
 
 def edtf_bounds(s: str | None) -> tuple[str, str]:
     """
-    Return (date_min, date_max) ISO strings for an EDTF date.
+    Return (date_min, date_max) ISO strings for an EDTF date, or the
+    archive's widest window ('0001-01-01', '9999-12-31') for one no reader
+    can place (#506).
+
+    A season (`1880-21`), a month 13 or a day the calendar never had
+    (`0001-02-29`) used to raise here, and that stopped `fha index`, the
+    report, the site and the timelines outright: the human got nothing until
+    he found the one claim by hand. Lint E014 names such a claim; every
+    other reader gets the same answer it gets for any unreadable text, so
+    one odd date never stops a whole run. `is_valid_edtf`, the interval
+    check and any reader with a better fallback of its own (a mistyped
+    birth read by its year) use `edtf_bounds_strict`, which still raises.
+    """
+    try:
+        return edtf_bounds_strict(s)
+    except ValueError:
+        return ('0001-01-01', '9999-12-31')
+
+
+def edtf_bounds_or_blank(s: str | None) -> tuple[str, str]:
+    """(date_min, date_max) for the index's claim and source rows: ('', '')
+    for no date, and also for a date with an impossible month or day, so the
+    index files that claim with the undated ones (last on a timeline, in no
+    date window) rather than at year 1. Lint E014 names it (#506)."""
+    if not s:
+        return ('', '')
+    try:
+        return edtf_bounds_strict(s)
+    except ValueError:
+        return ('', '')
+
+
+def edtf_bounds_strict(s: str | None) -> tuple[str, str]:
+    """
+    Return (date_min, date_max) ISO strings for an EDTF date; raise
+    ValueError for an impossible month or day.
 
     These bounds serve two purposes:
       - Sorting: date_min is the ORDER BY column for chronological claim ordering
@@ -10126,14 +10274,16 @@ def edtf_bounds(s: str | None) -> tuple[str, str]:
     # Interval A/B
     if '/' in s:
         parts = s.split('/', 1)
-        mn = edtf_bounds(parts[0])[0]
-        mx = edtf_bounds(parts[1])[1]
+        mn = edtf_bounds_strict(parts[0])[0]
+        mx = edtf_bounds_strict(parts[1])[1]
         return (mn, mx)
 
-    # Before: [..YYYY] or [..YYYY-MM] or [..YYYY-MM-DD]
+    # Before: [..YYYY] or [..YYYY-MM] or [..YYYY-MM-DD]. Read through the
+    # plain date's own bounds, like the after-form below, so "before 31 Feb
+    # 1900" is refused rather than kept as a date no calendar has.
     before_m = re.match(r'^\[\.{2}(\d{4}(?:-\d{2})?(?:-\d{2})?)\]$', s)
     if before_m:
-        return ('0001-01-01', _pad_date(before_m.group(1), 'max'))
+        return ('0001-01-01', edtf_bounds_strict(before_m.group(1))[1])
 
     # After: [YYYY..] or [YYYY-MM..] or [YYYY-MM-DD..] (#206) - the mirror of
     # the before-form: it starts at the stated date and is open to the
@@ -10142,7 +10292,7 @@ def edtf_bounds(s: str | None) -> tuple[str, str]:
     # ('[1900-02-31..]') raises here and is refused, never padded through.
     after_m = re.match(r'^\[(\d{4}(?:-\d{2})?(?:-\d{2})?)\.{2}\]$', s)
     if after_m:
-        return (edtf_bounds(after_m.group(1))[0], '9999-12-31')
+        return (edtf_bounds_strict(after_m.group(1))[0], '9999-12-31')
 
     # Decade: 185X
     decade_m = re.match(r'^(\d{3})X$', s)
@@ -10220,22 +10370,6 @@ def claim_date_order_sql(alias: str = 'c') -> str:
     return (f"CASE WHEN {p}date_min IS NULL OR {p}date_min = '' THEN 1 ELSE 0 END, "
             f"CASE WHEN {p}date_edtf LIKE '[..%' THEN {p}date_max "
             f"ELSE {p}date_min END ASC, {p}source_id ASC, {p}rowid ASC")
-
-
-def _pad_date(s: str, mode: str) -> str:
-    parts = s.split('-')
-    if mode == 'max':
-        if len(parts) == 1:
-            return f'{parts[0]}-12-31'
-        if len(parts) == 2:
-            return _last_day(int(parts[0]), int(parts[1]))
-        return s
-    else:
-        if len(parts) == 1:
-            return f'{parts[0]}-01-01'
-        if len(parts) == 2:
-            return f'{parts[0]}-{parts[1]}-01'
-        return s
 
 
 def _iso_year(year: int) -> str:
@@ -15768,7 +15902,9 @@ def yaml_alias_entry(value: str) -> str:
         try:
             if yaml.safe_load(value) == value:
                 return value
-        except yaml.YAMLError:
+        except (yaml.YAMLError, ValueError):
+            # ValueError: a date-shaped token that is no real day
+            # ("1880-02-30"); the emitter below quotes it.
             pass
     rendered = yaml.safe_dump([value], default_flow_style=True,
                               allow_unicode=True, width=10 ** 9).strip()
@@ -25710,7 +25846,7 @@ def claim_date_range(claim: dict) -> tuple[str | None, str | None] | None:
     if not text:
         return None
     try:
-        lo, hi = edtf_bounds(text)
+        lo, hi = edtf_bounds_strict(text)
     except ValueError:
         return None
     lo_known = None if lo == _EDTF_FLOOR else lo
@@ -25729,7 +25865,7 @@ def claim_date_range(claim: dict) -> tuple[str | None, str | None] | None:
         # The half with its marks taken off, so `1880?` (already 1879 to
         # 1881) is not widened twice.
         try:
-            return edtf_bounds(re.sub(r'[~?%]', '', half))
+            return edtf_bounds_strict(re.sub(r'[~?%]', '', half))
         except ValueError:
             return (_EDTF_FLOOR, _EDTF_CEILING)
 
@@ -26491,8 +26627,8 @@ def age_between(birth_edtf: str | None, event_edtf: str | None) -> tuple[int, in
     if not birth_edtf or not event_edtf:
         return None
     try:
-        b_min, b_max = edtf_bounds(birth_edtf)
-        e_min, e_max = edtf_bounds(event_edtf)
+        b_min, b_max = edtf_bounds_strict(birth_edtf)
+        e_min, e_max = edtf_bounds_strict(event_edtf)
         if any(v in _AGE_OPEN_BOUNDS for v in (b_min, b_max, e_min, e_max)):
             return None
         if e_max < b_min:
@@ -26655,7 +26791,7 @@ def family_life_events(
             r['date_min'] = r['date_max'] = None
             if r['date_edtf']:
                 try:
-                    r['date_min'], r['date_max'] = edtf_bounds(r['date_edtf'])
+                    r['date_min'], r['date_max'] = edtf_bounds_strict(r['date_edtf'])
                 except ValueError:
                     pass
                 if (r['date_min'], r['date_max']) == _AGE_OPEN_BOUNDS:

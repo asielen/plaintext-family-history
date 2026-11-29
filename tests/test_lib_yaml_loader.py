@@ -301,7 +301,7 @@ class WithoutLibyamlTests(unittest.TestCase):
                     else:
                         self.assertEqual(got[1], expected[1])
         self.assertTrue(fake.loaders_used)
-        self.assertEqual(set(fake.loaders_used), {yaml.SafeLoader})
+        self.assertTrue(all(issubclass(L, yaml.SafeLoader) for L in fake.loaders_used))
 
     def test_read_record_works_without_libyaml(self):
         fake = _yaml_without_libyaml()
@@ -313,7 +313,7 @@ class WithoutLibyamlTests(unittest.TestCase):
         self.assertEqual(rec['parse_errors'], [])
         self.assertEqual(rec['meta']['id'], 'S-0123456789')
         self.assertEqual(rec['claims'][0]['id'], 'C-0123456789')
-        self.assertEqual(set(fake.loaders_used), {yaml.SafeLoader})
+        self.assertTrue(all(issubclass(L, yaml.SafeLoader) for L in fake.loaders_used))
 
 
 _RECORD = (
@@ -616,7 +616,7 @@ class QuestionMarkTests(unittest.TestCase):
                 for label, text in group.items():
                     with self.subTest(label):
                         self._check_same(label, text)
-        self.assertEqual(set(fake.loaders_used), {yaml.SafeLoader})
+        self.assertTrue(all(issubclass(L, yaml.SafeLoader) for L in fake.loaders_used))
 
 
 # The #228 audit's sweep, rerun for #392 with `?` in play: about 5.9

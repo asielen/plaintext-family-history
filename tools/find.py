@@ -96,7 +96,7 @@ from _lib import (
     FhaConfigError,
     Result,
     configure_utf8_stdout,
-    edtf_bounds,
+    edtf_bounds, edtf_bounds_strict,
     file_entry_carries_text,
     files_carry_searchable_text,
     format_edtf_error,
@@ -1709,7 +1709,7 @@ def _photo_edtf_overlaps(edtf_str: str | None, date_bounds: tuple[str, str]) -> 
     if not edtf_str:
         return True
     try:
-        pmin, pmax = edtf_bounds(edtf_str)
+        pmin, pmax = edtf_bounds_strict(edtf_str)
     except Exception:
         return True
     lo, hi = date_bounds

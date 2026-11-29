@@ -70,7 +70,7 @@ from _lib import (
     Message,
     Result,
     carries_person_record_fields,
-    edtf_bounds,
+    edtf_bounds, edtf_bounds_or_blank,
     extract_wikilinks,
     id_type_of,
     is_merged_meta,
@@ -1506,7 +1506,7 @@ def _index_source(
     # as the literal text 'None' (rendered on the source page as a date, or
     # fed into `edtf_bounds` as an unparseable "date").
     date_edtf = optional_scalar(meta.get('source_date'))
-    mn, mx = edtf_bounds(date_edtf) if date_edtf else ('', '')
+    mn, mx = edtf_bounds_or_blank(date_edtf)
     # Any truthy `restricted:` - including the typed values `dna`/`by-request`,
     # the strongest markers - stores 1, so every SQL prefilter built on this
     # column excludes them. The narrow `in (True, 'true')` idiom used here
@@ -1687,7 +1687,10 @@ def _index_source(
         # an unparseable date) or into `claims.date_edtf` (rendered on the
         # claim as though it were a real, if odd, date).
         claim_date = optional_scalar(claim.get('date'))
-        cmn, cmx = edtf_bounds(claim_date) if claim_date else ('', '')
+        # A season (`1880-21`) or a day no calendar has (`0001-02-29`) once
+        # stopped the whole index (#506). It now files with the undated
+        # claims, its text kept, and lint E014 names it.
+        cmn, cmx = edtf_bounds_or_blank(claim_date)
         negated = 1 if claim.get('negated') in (True, 'true') else 0
         # place: gets the same tolerance as persons: - a wrapped `[[L-…]]` or an
         # unambiguous registered place name resolves; free text stays out of
@@ -1959,10 +1962,7 @@ def _index_events(
         seen.add(eid)
         links = resolve_event_links(event, known, alias_map, survivors)
         date_edtf = event.date
-        try:
-            dmin, dmax = edtf_bounds(date_edtf) if date_edtf else ('', '')
-        except ValueError:
-            dmin, dmax = '', ''
+        dmin, dmax = edtf_bounds_or_blank(date_edtf)
         rel = str(event.path.relative_to(archive_root))
         # A subject that names no person keeps the event off shared output
         # (SPEC §21a); keep it, so `fha find` can say who is missing.
