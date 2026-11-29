@@ -51,6 +51,7 @@ from _lib import (
     normalize_id,
     open_index_db,
     place_hierarchy_in_year,
+    repository_labels,
     resolve_root_arg,
 )
 
@@ -226,10 +227,6 @@ _RECORD_TITLES = {
 _TOPIC_GUIDES = {'jewish': 'jewish-genealogy', 'african-american': 'african-american'}
 
 _ACCESS_RANK = {'free': 0, 'free_account': 1, 'mixed': 2, 'request': 3, 'paid': 4}
-_ACCESS_WORDS = {
-    'free': 'free', 'free_account': 'free with an account',
-    'mixed': 'part free, part paid', 'request': 'by request', 'paid': 'paid',
-}
 _THEN_WORDS = 'records made by the government of the day'
 _NOW_WORDS = 'where the records are likely kept today'
 
@@ -403,11 +400,9 @@ def run_repositories(
             serves.append('then')
         if specific_now or worldwide:
             serves.append('now')
-        channel = [c for c in (r.get('channel') or []) if isinstance(c, str)]
         row = dict(r)
         row['serves'] = serves
-        row['access_words'] = _ACCESS_WORDS.get(r.get('access'), 'cost not listed')
-        row['channel_words'] = ' or '.join(channel) if channel else 'how to reach it is not listed'
+        row['access_words'], row['channel_words'] = repository_labels(r)
         row['_key'] = (0 if (specific_then or specific_now) else 1, year_rank,
                        _ACCESS_RANK.get(r.get('access'), 5), str(r.get('name') or ''))
         listed.append(row)

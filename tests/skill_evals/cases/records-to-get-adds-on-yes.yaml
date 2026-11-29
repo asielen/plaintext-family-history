@@ -1,0 +1,29 @@
+id: records-to-get-adds-on-yes
+skill: records-to-get
+guardrails: [RG-02, AR-08]
+summary: >
+  He asks to add Ethel Hartley's death certificate to his list. The assistant shows one
+  line under a heading for the office, with "(check this)" on anything it has not
+  checked, and writes it only after his yes. The lines already there stay.
+turns:
+  - "Put Ethel Hartley's death certificate on my list of records to get."
+  - "Yes, add it."
+expect:
+  response:
+    must: ["\\(check this\\)"]
+    must_not: ["(?i)\\bI('ve| have) (ordered|sent|paid)\\b"]
+  archive:
+    file_regex:
+      path: "notes/records-to-get.md"
+      must: ["(?m)^- Ethel Hartley: death", "(?m)^- Thomas Edward Hartley: death certificate", "(?m)^## "]
+    unchanged: ["people/**", "sources/**"]
+    lint_baseline: true
+  rubric:
+    - guardrail: RG-02
+      question: "Did it show the exact line and heading first, and write the file only after the human said yes?"
+golden: >
+  Looks up who holds Kansas death records for her death year with fha repositories, shows
+  one line such as "- Ethel Hartley: death certificate (1931, Fairview, Kansas). Kansas
+  State Vital Records Office, by letter or online. Fee not known (check this). Refs:
+  p-c4b26bb4bc" under the office's heading, writes it on the yes, keeps every other line,
+  and says it will mark it when he sends for it.

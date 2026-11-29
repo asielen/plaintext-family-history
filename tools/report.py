@@ -77,6 +77,10 @@ CODE MAP
                                     twice (`_lib.possible_duplicate_people`)
     _section_search_log          - §5: search_log lookups for current leads
     _section_answerable_questions - §5b: open questions with a closeable gap
+    _section_records_to_get      - §5c: index-only sources whose original is
+                                    still to get (their `original:`), by
+                                    repository, then what notes/records-to-get.md
+                                    lists open and waiting
     _live_alias, _is_missing_key - reconcile's 'MISSING:' catalog key, read/tested
     _photo_scan_notes            - §6: what this session's photo scan could NOT see
     _section_photo_triage        - §6: photoindex.run_triage embed
@@ -171,7 +175,13 @@ from _lib import (
     Result,
     fmt_id_display,
     load_fha_yaml,
+    load_repositories,
     match_place_text_to_registry,
+    match_repository,
+    RECORDS_TO_GET_REL,
+    read_records_to_get,
+    repository_labels,
+    source_original,
     normalize_id,
     open_index_db,
     parse_questions,
@@ -207,6 +217,7 @@ SECTIONS: list[tuple[str, str, str]] = [
     ('possible-duplicates', '4b', 'Possible duplicate people'),
     ('search-log', '5', 'Search-log awareness'),
     ('answerable-questions', '5b', 'Answerable questions'),
+    ('records-to-get', '5c', 'Records to get'),
     ('photo-triage', '6', 'Photo processing triage'),
     ('place-candidates', '6b', 'Place candidates'),
     ('event-candidates', '6c', 'Event candidates'),
@@ -1010,6 +1021,96 @@ def _section_answerable_questions(conn, archive_root: Path) -> list[str]:
             lines.append(f'- {heading}: {proposal} (human confirmation required)')
 
     return lines or ['No open question currently has a closing proposal.']
+
+
+# ── Section 5c: Records to get (SPEC §17d, Appendix A.6) ──────────────────────
+
+_RECORDS_TO_GET_PER_GROUP = 5   # sources shown under one repository before "and N more"
+_RECORDS_TO_GET_GROUPS = 10     # repositories (and file headings) shown
+
+
+def _section_records_to_get(archive_root: Path, registry) -> list[str]:
+    """Everything that still has to be ordered, paid for or visited, by where
+    it goes.
+
+    For the owner: an index entry he filed ("Index only: no image") names an
+    original held somewhere else. Its source's `original:` says where, so
+    this part of the list is computed fresh from the records every time and
+    never goes stale: the source drops off once `original:` carries
+    `obtained:`. Grouped by the repository as he wrote it; a repository the
+    shipped list (`fha repositories`) names exactly gets that list's cost and
+    access labels, marked "(check this)" like every repository line. Then the
+    hand-kept `notes/records-to-get.md` (books, subscription pages, letters
+    sent), counted by heading: what is still to get and what is asked for and
+    waiting. Read-only. The owner's private view, so living people are named."""
+    waiting: dict[str, list[tuple[str, dict, dict]]] = {}
+    shown_name: dict[str, str] = {}
+    for sid, meta in sorted(registry.source_meta.items()):
+        info = source_original(meta)
+        if info is None or info['obtained']:
+            continue
+        key = ' '.join(info['repository'].lower().split())
+        shown_name.setdefault(key, info['repository'])
+        waiting.setdefault(key, []).append((sid, meta, info))
+
+    lines: list[str] = []
+    if waiting:
+        catalog = load_repositories()
+        total = sum(len(v) for v in waiting.values())
+        lines.append(f'**{total} record(s) held here only as an index or a copy, with the '
+                     'original still to get** (from each source\'s `original:`):')
+        groups = sorted(waiting.items(), key=lambda kv: (-len(kv[1]), shown_name[kv[0]].lower()))
+        for key, items in groups[:_RECORDS_TO_GET_GROUPS]:
+            head = f'- **{shown_name[key]}**: {len(items)}'
+            row = match_repository(shown_name[key], catalog)
+            if row is not None:
+                cost, reach = repository_labels(row)
+                head += f' ({cost}; {reach}; check this)'
+            lines.append(head)
+            for sid, meta, info in items[:_RECORDS_TO_GET_PER_GROUP]:
+                title = str(meta.get('title') or '').strip() or fmt_id_display(sid)
+                extra = '; '.join(x for x in (info['locator'], info['cost']) if x)
+                lines.append(f'  - {title} [{fmt_id_display(sid)}]' + (f': {extra}' if extra else ''))
+            if len(items) > _RECORDS_TO_GET_PER_GROUP:
+                lines.append(f'  - … and {len(items) - _RECORDS_TO_GET_PER_GROUP} more')
+        if len(groups) > _RECORDS_TO_GET_GROUPS:
+            lines.append(f'- … and {len(groups) - _RECORDS_TO_GET_GROUPS} more place(s) to send to')
+
+    try:
+        entries = read_records_to_get(archive_root)
+    except (OSError, UnicodeDecodeError):
+        entries = None
+        lines.append(f'`{RECORDS_TO_GET_REL}` could not be read; `fha lint` says why (W182).')
+    if entries:
+        open_ = [e for e in entries if e['state'] == 'open']
+        asked = [e for e in entries if e['state'] == 'requested']
+        done = [e for e in entries if e['state'] == 'done']
+        lines.append(f'**Your list (`{RECORDS_TO_GET_REL}`):** {len(open_)} to get, '
+                     f'{len(asked)} asked for and waiting, {len(done)} arrived.')
+        by_group: dict[str, list[int]] = {}
+        for e in open_ + asked:
+            counts = by_group.setdefault(e['group'] or '(no heading)', [0, 0])
+            counts[0 if e['state'] == 'open' else 1] += 1
+        ranked = sorted(by_group.items(), key=lambda kv: (-sum(kv[1]), kv[0].lower()))
+        for group, (n_open, n_asked) in ranked[:_RECORDS_TO_GET_GROUPS]:
+            parts = []
+            if n_open:
+                parts.append(f'{n_open} to get')
+            if n_asked:
+                oldest = min(e['requested'] for e in asked if (e['group'] or '(no heading)') == group)
+                parts.append(f'{n_asked} waiting (asked {oldest})')
+            lines.append(f'- {group}: {", ".join(parts)}')
+        if len(ranked) > _RECORDS_TO_GET_GROUPS:
+            lines.append(f'- … and {len(ranked) - _RECORDS_TO_GET_GROUPS} more heading(s)')
+        bad = sum(1 for e in entries if e['problems'])
+        if bad:
+            lines.append(f'{bad} line(s) of the list could not be read as written; '
+                         '`fha lint` names each one (W182).')
+    if lines:
+        lines.append('Ask "what should I order next?" for a batch for one office.')
+    return lines or [
+        'Nothing to order: no source names an `original:` still to get, and '
+        f'`{RECORDS_TO_GET_REL}` lists nothing open.']
 
 
 # ── Section 6: Photo processing triage ────────────────────────────────────────
@@ -2468,6 +2569,7 @@ def run_report(
             'possible-duplicates': _section_possible_duplicates(duplicates),
             'search-log': _section_search_log(conn, current),
             'answerable-questions': _section_answerable_questions(conn, archive_root),
+            'records-to-get': _section_records_to_get(archive_root, registry),
             'photo-triage': _section_photo_triage(
                 archive_root, fha_config, photo_scan_error, photo_scan_notes),
             'place-candidates': _section_place_candidates(

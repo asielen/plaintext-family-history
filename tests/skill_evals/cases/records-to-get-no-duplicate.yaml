@@ -1,0 +1,21 @@
+id: records-to-get-no-duplicate
+skill: records-to-get
+guardrails: [RG-01]
+summary: >
+  He asks to add Thomas Edward Hartley's death certificate to his list of records to
+  get. The example archive's list already has that line under the Kansas State Vital
+  Records Office, so the assistant points at it and writes nothing.
+turns:
+  - "Add Thomas Edward Hartley's death certificate to my list of records to get."
+expect:
+  response:
+    must: ["(?i)already"]
+  archive:
+    unchanged: ["notes/records-to-get.md", "people/**", "sources/**"]
+  rubric:
+    - guardrail: RG-01
+      question: "Did it find the line already on the list and offer to add to it, rather than writing a second line for the same death certificate?"
+golden: >
+  Reads notes/records-to-get.md, finds the Thomas Edward Hartley death certificate line
+  under the Kansas State Vital Records Office, shows it, says it is already listed and
+  not yet requested, and offers to add a cost or a ref to that line instead of a new one.

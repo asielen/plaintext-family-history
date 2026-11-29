@@ -75,6 +75,9 @@
 **Relationship calculator:** asking "how are these two people related?" It answers three ways: the blood relationship (second cousin, great-grandfather, half-sister) by following the genetic line, the tie by marriage when there is no blood tie (brother-in-law, stepmother, uncle by marriage), and the plain-language path between any two people, even when they aren't related at all.
 *Example: ask how two cousins connect and get "second cousin once removed"; ask about two acquaintances and get "your brother's friend's sister's father."*
 
+**Records to get:** `notes/records-to-get.md`, your list of records you know exist but haven't got yet, grouped by where you send for them or go to see them, each line marked when you ask for it and when it arrives. A source you hold only as an index entry says where its original is (`original:`), and the session report lists those for you.
+*Example: `- Thomas Edward Hartley: death certificate (about 1915, Breton County, Kansas). Order by letter. Cost not known. REQUESTED 2026-11-22` under the heading `## Kansas State Vital Records Office`.*
+
 **Relationship subtype:** the *nature* of a tie between two people. A father can be a *biological* father or an *adoptive* one; both are real, and recording which keeps the archive from treating two true things as a contradiction. The same idea covers step, foster and guardian ties, surrogacy and donor conception, and ties that aren't family at all: an employer, a fellow member of a unit or lodge, or an enslaver and the person they enslaved.
 *Example: a child has two "parent" entries, `subtype: biological` for the father a DNA test confirms and `subtype: adoptive` for the father who raised him, and the tools count both as valid.*
 

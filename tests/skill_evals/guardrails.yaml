@@ -86,3 +86,11 @@
   rule: A records-request letter carries no living person's details but his own
   phrase: "The letter carries no living person's details except his own"
   files: [.claude/skills/write-records-request/SKILL.md]
+- id: RG-01
+  rule: records-to-get keeps one line per record and never deletes one
+  phrase: "One line per person, record and event; a second line for the same record is a duplicate"
+  files: [.claude/skills/records-to-get/SKILL.md]
+- id: RG-02
+  rule: records-to-get writes the list only on his yes, and orders or sends nothing
+  phrase: "Every write waits for his yes"
+  files: [.claude/skills/records-to-get/SKILL.md]
