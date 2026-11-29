@@ -292,7 +292,7 @@ These are non-negotiable across all paths; verify each one is enforced consisten
 
 - `living: unknown` is treated as living (same as `true`) in all export, find and display paths; stubs default to `unknown`.
 - `restricted: true` sources never appear in any export or public-facing output.
-- DNA sources (`source_type: dna`) always carry `restricted: true`; `--include-restricted` does NOT include DNA, only `--include-dna` does.
+- DNA sources (`source_type: dna`) always carry `restricted: true`; `--include-restricted` does NOT include DNA; it needs `--include-dna` as well (SPEC §21), and neither flag alone opens it.
 - Privacy rules applied to the indexed path must also be applied to the tree-scan fallback.
 - AI-generated/suggested content must remain at `status: suggested` and never be treated as `accepted` without a human `reviewed:` date.
 - Local absolute paths (e.g. the photo root on a specific machine) must not appear in any exported output or committed file.

@@ -29,13 +29,13 @@ PRIVACY RULES (TOOLING §8 - apply at gather time, not as a post-filter):
   - The packet subject must be `living: false`; packets for living/unknown
     subjects are refused before any output directory is created. A restricted
     subject is refused too - absolutely for `restricted: by-request`, otherwise
-    unless --include-restricted (or --include-dna for `restricted: dna`).
+    unless --include-restricted (and, for `restricted: dna`, --include-dna too).
   - The `restricted` marker (SPEC §19) is honored wherever it appears - a
-    source, a single claim, or the subject. The value is read from the record
-    file, not just the index's 0/1, so a free-text type is recognized. Plain
-    restrictions open with --include-restricted; `restricted: dna` needs
-    --include-dna (DNA is always restricted, lint E017); `restricted: by-request`
-    never opens under any flag.
+    source, a single claim, the subject, or an event. The value is read from
+    the record file, not just the index's 0/1, so a free-text type is
+    recognized. Plain restrictions open with --include-restricted;
+    `restricted: dna` needs --include-dna as well (DNA is always restricted,
+    lint E017); `restricted: by-request` never opens under any flag.
   - A MARKER THAT COULD NOT BE READ IS TREATED AS RESTRICTED, under every flag
     (`_record_restriction`). Reading the value from the file is what makes the
     free-text types work, and it is also what makes a failed read look exactly
@@ -90,6 +90,10 @@ PRIVACY RULES (TOOLING §8 - apply at gather time, not as a post-filter):
   - Any *other* person named in the packet's included claims/sources who is
     themselves `living`/`unknown` gets a README caution (their prose/facts
     are still included - packets are private, not for redistribution).
+  - Events (events.md) are never decided here: each is the shared reader's
+    packet-mode view (`_lib.public_event_view`), fed this build's own
+    sources, claims and person markers (`_packet_event_rules`), so an event
+    can never carry what the rest of the packet withholds.
 
 ALL THERE OR NOT AT ALL: the finished folder is walked with an error seam
 before it is zipped (`_zip_directory`). `os.walk` and `rglob` both read a
@@ -184,6 +188,14 @@ CODE MAP
                                      packet's included sources (no GENERATED header - this is an
                                      export copy, not a tracked archive view file)
 
+  Events (SPEC §21a; the decision is _lib.public_event_view's, packet audience)
+    _packet_event_rules           - THE packet's rules for the shared reader: only shipped
+                                     sources and claims, person markers read from their records
+    _packet_events                - the shown events that have this person on them, oldest first
+    _event_date_order             - an event date's sort position (its known bound, undated last)
+    _event_place_text             - an event's place in words
+    _build_events_text            - events.md, laid out like timeline.md, from the views only
+
   Packaging
     _unique_dest_path             - collision-safe copy destination inside a packet subdirectory
     _copy_into                    - copy one file, returning the dest path or None on a missing src
@@ -234,6 +246,12 @@ from _lib import (
     _PRIVATE_MARK_RE,
     LEGACY_RESEARCH_NOTES_FENCE_EXAMPLE,  # the old scaffold's example fence (not a real note)
     CLAIMS_RE,
+    EVENT_AUDIENCE_PACKET,
+    EventPrivacyRules,
+    PublicEvent,
+    event_privacy_rules,
+    public_events,
+    read_events,
     EXIT_CLEAN,
     EXIT_FAILURE,
     EXIT_WARNINGS,
@@ -245,6 +263,7 @@ from _lib import (
     extract_tokens,
     links_to_id_form,
     count_private_fences,
+    edtf_bounds,
     extract_wikilinks,
     has_unfenced_draft_text,
     id_type_of,
@@ -309,10 +328,14 @@ def _restricted_type(value) -> str | None:
 def _restricted_included(value, *, include_restricted: bool, include_dna: bool) -> bool:
     """Does a record carrying this `restricted:` value belong in the export?
 
-    Unrestricted material is always included. `dna` opens only with
-    `--include-dna`; `by-request` never opens under any flag; every other type
-    (and the plain boolean) opens only with `--include-restricted`. Public paths
-    pass both flags False, so anything restricted is excluded.
+    Unrestricted material is always included. `dna` opens only when
+    `--include-dna` is passed as well as `--include-restricted` (SPEC §21:
+    DNA "stays excluded until --include-dna is also passed"), so a DNA result
+    never reaches a cousin's packet because one flag was typed; `by-request`
+    never opens under any flag; every other type (and the plain boolean)
+    opens only with `--include-restricted`. Public paths pass both flags
+    False, so anything restricted is excluded. `_lib.public_event_view`
+    applies the same rule to events.
 
     This answers a question about a VALUE, so it has no way to tell a record
     that said nothing from a record nobody could read - both arrive as None and
@@ -323,10 +346,17 @@ def _restricted_included(value, *, include_restricted: bool, include_dna: bool) 
     if rtype is None:
         return True
     if rtype == 'dna':
-        return include_dna
+        return include_restricted and include_dna
     if rtype == 'by-request':
         return False
     return include_restricted
+
+
+def _open_flags(rtype: str | None) -> str:
+    """The flags that open a restriction of this type, for a refusal message."""
+    if rtype == 'dna':
+        return '--include-restricted and --include-dna'
+    return '--include-restricted'
 
 
 def _record_restriction(path: Path) -> tuple[object, str | None]:
@@ -911,7 +941,7 @@ def _redact_profile_text(
     A `{value:, restricted: …}` name variant is a private prior name (SPEC
     §19); TOOLING §8 applies the shared flag logic to a NAME like anything
     else, so a plain restriction opens with --include-restricted, dna with
-    --include-dna, and by-request never ships. The alias mirror matters
+    that and --include-dna, and by-request never ships. The alias mirror matters
     because owners copy variant values into `aliases:` for link resolution -
     stripping one carrier but not the other would still print the name. A
     mirror may be authored in any of the forgiving forms the alias consumers
@@ -1464,7 +1494,8 @@ def _classify_sources(
 
     The `restricted` marker is read from each source record (so a free-text type
     like `restricted: by-request` is honored, not just the index's 0/1), and the
-    shared decision applies the no-override rule: `dna` needs --include-dna,
+    shared decision applies the no-override rule: `dna` needs --include-dna on
+    top of --include-restricted,
     `by-request` is never opened, everything else (incl. the plain boolean) needs
     --include-restricted. A record whose marker could not be read is excluded
     under every flag - see `_source_restricted_value`.
@@ -2361,6 +2392,205 @@ def _build_timeline_text(
     return ''.join(lines)
 
 
+# ── Events (SPEC §21a) ────────────────────────────────────────────────────────
+# Grandpa's packet carries the wedding and the funeral he is on, each with its
+# story told once, and never a relative who asked to be left out. What a
+# packet may show of an event is decided by the one reader the family site
+# also uses (`_lib.public_event_view`, packet audience); this tool only hands
+# it the packet's own rules, built in `_packet_event_rules`, and lays the
+# views out in events.md. The event file itself is never copied: its Notes,
+# its hand-written people list and its private fences stay home.
+
+def _packet_event_rules(
+    conn: sqlite3.Connection,
+    archive_root: Path,
+    *,
+    shipped_sources: set[str],
+    withheld_claims: set[str],
+) -> EventPrivacyRules:
+    """The packet's rules for the shared event reader, from the decisions
+    this build already made, so an event can never carry what the packet
+    itself would not (SPEC §21a invariant 1).
+
+      - A source is shown only when this packet ships its record
+        (`shipped_sources`: included by `_classify_sources` under this
+        build's flags, minus any whose claims could not be read).
+      - A claim is shown only when its source ships and the flags do not
+        withhold it (`withheld_claims`, from `_source_copy_plan`).
+      - A person's `restricted:` marker is read from their own record, and
+        from every record merged into them (SPEC §9), because the index
+        carries none for a person and so `_lib.event_privacy_rules` cannot
+        floor it. A marker that cannot be read answers `by-request`, which
+        no flag opens: the same "unreadable = restricted, under every flag"
+        rule as the subject (`_record_restriction`).
+      - Living people are counted as living (`person_is_living`), which only
+        decides whether a group event names someone who has died: a packet
+        names living relatives, with the README caution (SPEC §21)."""
+    shipped = {normalize_id(str(s)) for s in shipped_sources}
+    withheld = {normalize_id(str(c)) for c in withheld_claims}
+    paths = {normalize_id(str(pid)): rel for pid, rel in
+             conn.execute('SELECT id, path FROM persons')}
+    claim_src = {normalize_id(str(cid)): normalize_id(str(sid)) if sid else None
+                 for cid, sid in conn.execute('SELECT id, source_id FROM claims')}
+    survivors = index_merge_survivors(conn)
+    markers: dict[str, str | None] = {}
+
+    def restriction(pid: str) -> str | None:
+        pid = normalize_id(str(pid))
+        if pid not in markers:
+            found: list[str] = []
+            for rid in [pid] + merged_into_survivor(survivors, pid):
+                rel = paths.get(rid)
+                if not rel:
+                    continue
+                value, trouble = _record_restriction(archive_root / rel)
+                rtype = 'by-request' if trouble is not None else _restricted_type(value)
+                if rtype:
+                    found.append(rtype)
+            markers[pid] = ('by-request' if 'by-request' in found else
+                            'dna' if 'dna' in found else found[0] if found else None)
+        return markers[pid]
+
+    def claim_ok(cid: str) -> bool:
+        cid = normalize_id(str(cid))
+        return cid not in withheld and claim_src.get(cid) in shipped
+
+    return event_privacy_rules(
+        conn,
+        person_living=lambda pid: person_is_living(conn, pid),
+        person_restriction=restriction,
+        claim_public=claim_ok,
+        source_public=lambda sid: normalize_id(str(sid)) in shipped,
+    )
+
+
+def _packet_events(
+    archive_root: Path,
+    rules: EventPrivacyRules,
+    pid: str,
+    *,
+    include_restricted: bool,
+    include_dna: bool,
+    messages: list[str],
+) -> list[PublicEvent]:
+    """The events this packet carries: every event the reader shows in packet
+    mode that has the packet's person among its subjects or the people it
+    may name (SPEC §21a "the events that list its subject"), oldest first.
+
+    Relevance is read off the reader's own view, so a person tied to an event
+    only through a claim the packet withholds does not pull it in. A folder
+    under events/ that will not open is warned about, not taken for empty."""
+    unreadable: list[Path] = []
+    events = read_events(archive_root, on_error=unreadable_dir_recorder(unreadable))
+    for folder in unreadable:
+        messages.append(
+            f'WARNING: the folder {_display_path(folder, archive_root)} could not be '
+            'opened, so any event in it was left out of the packet. Check that the '
+            'folder can be opened, then build the packet again.')
+    # A damaged event file is named, not silently missing: it may be the
+    # funeral he expects to see (lint W175 says the same).
+    for event in events:
+        if not event.readable:
+            messages.append(
+                f'WARNING: the event file {_display_path(event.path, archive_root)} could not '
+                f'be read ({_first_line(event.reason)}), so it was left out of the packet. '
+                'Fix the file (`fha lint` shows the details), then build the packet again.')
+    views = public_events(events, rules, audience=EVENT_AUDIENCE_PACKET,
+                          include_restricted=include_restricted, include_dna=include_dna)
+    mine = [v for v in views.values() if pid in v.subjects or pid in v.people]
+    return sorted(mine, key=lambda v: (*_event_date_order(v.date), v.title.casefold(), v.id))
+
+
+def _first_line(text: str) -> str:
+    """The first line of a reader's reason: a YAML error carries the
+    parser's caret dump and a sample record, which belong in lint, not in a
+    one-line warning."""
+    line = next((ln.strip() for ln in str(text).splitlines() if ln.strip()), str(text))
+    # "... for example:" introduces the sample that was cut; drop that sentence.
+    if line.endswith(':') and '. ' in line:
+        line = line[:line.rindex('. ') + 1]
+    return line
+
+
+def _event_date_order(date: str | None) -> tuple[int, str]:
+    """Where an event's date sorts, as timeline.md sorts a claim
+    (`claim_date_order_sql`): by its known bound, so "circa 1850" comes
+    before 1871 and "before 1860" sorts by 1860; undated (or unreadable as a
+    date) last."""
+    text = str(date or '').strip()
+    if not text:
+        return (1, '')
+    try:
+        lo, hi = edtf_bounds(text)
+    except ValueError:
+        return (1, text)
+    if lo == '0001-01-01':
+        return (1, text) if hi == '9999-12-31' else (0, hi)
+    return (0, lo)
+
+
+def _event_place_text(view: PublicEvent, place_names: dict[str, str]) -> str:
+    """The event's place in words: the registered place's name, else what
+    the owner wrote, with a link reduced to its display text."""
+    if view.place and place_names.get(view.place):
+        return place_names[view.place]
+    written = str(view.place_written or '').strip()
+    links = extract_wikilinks(written)
+    if links:
+        target, display, _frag, _span = links[0]
+        return (display or target).strip()
+    return written
+
+
+def _build_events_text(
+    conn: sqlite3.Connection, person_name: str, views: list[PublicEvent],
+    messages: list[str],
+) -> str:
+    """events.md for the packet, laid out like timeline.md: one section per
+    event with its kind, date, place, the people it may name and its
+    sources (by ID, as the README lists them), then its story.
+
+    Every word comes from the reader's view; nothing is read from the event
+    file here. A story a damaged draft marker withholds is left out, and the
+    run says which event so the owner can repair it."""
+    names = {normalize_id(str(i)): n for i, n in conn.execute('SELECT id, name FROM persons')}
+    titles = {normalize_id(str(i)): t for i, t in conn.execute('SELECT id, title FROM sources')}
+    place_names = {normalize_id(str(i)): n for i, n in conn.execute('SELECT id, name FROM places')}
+    lines = [f'# Events: {person_name}\n']
+    for v in views:
+        # Links read back to the ID form, as in the story below: an
+        # Obsidian-mode link names a record's file, not the record.
+        title = links_to_id_form(v.title, drop_names=_LIVING_LINK_NAMES).strip()
+        lines.append(f'\n## {title} [{fmt_id_display(v.id)}]\n\n')
+        lines.append(f'- Kind: {v.kind}\n')
+        lines.append(f'- Date: {v.date or "(undated)"}\n')
+        place = _event_place_text(v, place_names)
+        if place:
+            lines.append(f'- Place: {place}\n')
+        if v.people:
+            lines.append('- People: ' + ', '.join(
+                f'{names.get(p) or fmt_id_display(p)} [{fmt_id_display(p)}]'
+                for p in v.people) + '\n')
+        if v.sources:
+            # A semicolon, since a source title often holds a comma.
+            lines.append('- Sources: ' + '; '.join(
+                f'[{fmt_id_display(s)}] {titles.get(s) or ""}'.rstrip()
+                for s in v.sources) + '\n')
+        if v.story is None:
+            messages.append(
+                f'WARNING: the story of {fmt_id_display(v.id)} ({v.title}) was left out of '
+                'the packet: a draft marker in it is damaged, so unreviewed draft text '
+                'cannot be told apart from accepted text. Repair the marker (usually: add the '
+                'missing "-->"), then build the packet again.')
+        else:
+            # Read file-name links back to the ID form, as every copied
+            # record is (`_strip_scaffolding_blocks`).
+            story = links_to_id_form(v.story, drop_names=_LIVING_LINK_NAMES).strip()
+            if story:
+                lines.append(f'\n{story}\n')
+    return ''.join(lines)
+
+
 # ── Packaging ─────────────────────────────────────────────────────────────────
 
 def _unique_dest_path(dest_dir: Path, filename: str) -> Path:
@@ -2688,6 +2918,7 @@ def _write_readme(
     missing_assets: list[str],
     redaction_notes: list[str],
     source_draft_files: list[str] | None = None,
+    has_events: bool = False,
 ) -> None:
     lines = [
         f'fha packet - {person_name} ({fmt_id_display(pid)})\n',
@@ -2703,6 +2934,8 @@ def _write_readme(
     lines.append('\nContents:\n')
     lines.append('  profile/      person profile' + (' + research notes\n' if research_included else '\n'))
     lines.append('  timeline.md   chronological claims, generated fresh for this export\n')
+    if has_events:
+        lines.append(f'  events.md     events {person_name} is part of, with their stories\n')
     if included_sources:
         lines.append('  sources/      every included source record\n')
     if has_asset_files:
@@ -2873,6 +3106,15 @@ def _packet_payload(
     the same rule - the two must agree on what's safe.
     """
     messages: list[str] = []
+    if include_dna and not include_restricted:
+        # Before SPEC §21 was followed here, --include-dna alone opened DNA.
+        # An owner who types it now must hear why his DNA results are not in.
+        messages.append(
+            'WARNING: --include-dna opens DNA material only together with '
+            '--include-restricted, so no DNA was included. To include it, run the same '
+            f'command with both flags (fha packet {fmt_id_display(pid)} --include-restricted '
+            '--include-dna); --include-restricted also opens the other material you marked '
+            'restricted.')
     try:
         resolved_out = out_dir.resolve()
         out_relative = resolved_out.relative_to(archive_root.resolve())
@@ -2931,8 +3173,8 @@ def _packet_payload(
 
         # A restricted subject is refused before any output: the packet would BE
         # this person's material. `by-request` is absolute; a plain/other type is
-        # refused unless --include-restricted (dna unless --include-dna), the same
-        # no-override rule every export path shares.
+        # refused unless --include-restricted (dna needs --include-dna too), the
+        # same no-override rule every export path shares.
         #
         # A subject whose marker could not be READ is refused the same way, and
         # under every flag. The marker lives in the person's record file and
@@ -2965,7 +3207,7 @@ def _packet_payload(
             hint = (
                 'this person asked to be left out (restricted: by-request) and is never exported.'
                 if rtype == 'by-request' else
-                f'this person is restricted ({rtype}); pass --include-restricted to build their packet.'
+                f'this person is restricted ({rtype}); pass {_open_flags(rtype)} to build their packet.'
             )
             return {
                 'status': 'restricted-subject', 'packet_dir': None, 'zip_path': None,
@@ -3001,7 +3243,7 @@ def _packet_payload(
                     'it asked to be left out (restricted: by-request), so this packet is never '
                     'built while its records count for this person.'
                     if rtype == 'by-request' else
-                    f'it is restricted ({rtype}); pass --include-restricted to build the packet.'
+                    f'it is restricted ({rtype}); pass {_open_flags(rtype)} to build the packet.'
                 )
                 return {
                     'status': 'restricted-subject', 'packet_dir': None, 'zip_path': None,
@@ -3261,6 +3503,25 @@ def _packet_payload(
                 encoding='utf-8',
             )
 
+            # events.md - the events this person is on, each as the shared
+            # reader shows it in packet mode (SPEC §21a), built from the same
+            # sources and claims the rest of the packet ships.
+            event_rules = _packet_event_rules(
+                conn, archive_root,
+                shipped_sources=included_ids - unsafe_source_ids,
+                withheld_claims=excluded_claim_ids,
+            )
+            packed_events = _packet_events(
+                archive_root, event_rules, pid,
+                include_restricted=include_restricted, include_dna=include_dna,
+                messages=messages,
+            )
+            if packed_events:
+                (packet_dir / 'events.md').write_text(
+                    _build_events_text(conn, person_name, packed_events, messages),
+                    encoding='utf-8',
+                )
+
             # sources/ + files/ - a source whose Claims block holds withheld
             # claims gets a redacted copy; one whose claims could not be read
             # safely is left out entirely (fail closed); everything else is a
@@ -3466,6 +3727,9 @@ def _packet_payload(
             copied_records = sorted(
                 f for sub in ('profile', 'sources') if (packet_dir / sub).is_dir()
                 for f in (packet_dir / sub).rglob('*.md') if f.is_file())
+            # A living relative named on an event is in the caution too.
+            if (packet_dir / 'events.md').is_file():
+                copied_records.append(packet_dir / 'events.md')
             for r in _citation_named_persons(conn, copied_records, pid):
                 other_named_by_id.setdefault(r['id'], r)
 
@@ -3482,6 +3746,7 @@ def _packet_payload(
                 source_draft_files=source_draft_files,
                 has_asset_files=any(files_by_source.values()), missing_assets=missing_assets,
                 redaction_notes=redaction_notes,
+                has_events=bool(packed_events),
             )
 
             _zip_directory(packet_dir, zip_path)
@@ -3656,7 +3921,7 @@ def _cmd_packet(args: argparse.Namespace) -> int:
 _CLI_DESCRIPTION = """\
 Bundle everything about one person into a zip to share with family.
 
-  fha packet <p-id>              Build the packet (profile, timeline, sources, photos)
+  fha packet <p-id>              Build the packet (profile, timeline, events, sources, photos)
   fha packet <p-id> --dry-run    Preview what's included and what's withheld
 
 A private family export, not a public website. Living people and restricted
@@ -3677,7 +3942,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p.add_argument('--include-restricted', action='store_true',
                     help='Include restricted (non-DNA) sources. Excluded by default.')
     p.add_argument('--include-dna', action='store_true',
-                    help='Include DNA sources. Excluded even with --include-restricted.')
+                    help='Include DNA sources and events, together with '
+                         '--include-restricted (neither flag opens DNA alone).')
     p.add_argument('--no-photos', action='store_true',
                     help='Skip photo gathering entirely (no photoindex required).')
     p.add_argument('--dry-run', action='store_true', dest='dry_run',

@@ -2348,8 +2348,10 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(packet._restricted_type(value), 'dna')
         self.assertFalse(packet._restricted_included(
             value, include_restricted=True, include_dna=False))
-        self.assertTrue(packet._restricted_included(
+        self.assertFalse(packet._restricted_included(
             value, include_restricted=False, include_dna=True))
+        self.assertTrue(packet._restricted_included(
+            value, include_restricted=True, include_dna=True))
 
     def test_more_type_dna_dry_run_previews_restriction_without_writing(self) -> None:
         primary = self.archive / 'documents' / 'census' / 'dry-letter.txt'

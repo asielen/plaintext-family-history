@@ -74,7 +74,7 @@ Write it plainly, the way a capable colleague would:
 3. **Never modify original content.** The only allowed original-file changes are the spec-defined documents-root processing rename (via `fha process`), the `fha process refile` cross-root correction move (SPEC §12.1's sanctioned correction, renamed at the crossing), and embedded metadata writes performed through `fha` tools. Photos are NEVER renamed while they live in the photos root.
 4. **Never edit generated content.** Files (or sections) beginning `<!-- GENERATED ... -->` are rebuilt by tools; regenerate, don't patch.
 5. **Mark your work as AI** where formats allow, and never overwrite human-written text.
-6. **Respect privacy flags.** `living: true` and `living: unknown` persons (unknown = living) are excluded from external-facing output. The `restricted` marker on a source, a claim, a person or a name is likewise excluded from public output and from packets unless the human explicitly opts in (`--include-restricted`). Two types have no such override: `restricted: dna` needs `--include-dna`, and `restricted: by-request` is honored everywhere. DNA material is always restricted.
+6. **Respect privacy flags.** `living: true` and `living: unknown` persons (unknown = living) are excluded from external-facing output. The `restricted` marker on a source, a claim, a person or a name is likewise excluded from public output and from packets unless the human explicitly opts in (`--include-restricted`). Two types have no such override: `restricted: dna` needs `--include-dna` as well as `--include-restricted`, and `restricted: by-request` is honored everywhere. DNA material is always restricted.
 
 ## Operating modes
 

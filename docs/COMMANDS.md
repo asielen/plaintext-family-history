@@ -931,7 +931,7 @@ Build a person export packet (profile, timeline, sources, files, photos) and zip
 ```text
 Bundle everything about one person into a zip to share with family.
 
-  fha packet <p-id>              Build the packet (profile, timeline, sources, photos)
+  fha packet <p-id>              Build the packet (profile, timeline, events, sources, photos)
   fha packet <p-id> --dry-run    Preview what's included and what's withheld
 
 A private family export, not a public website. Living people and restricted
@@ -944,7 +944,7 @@ material are withheld by default; opt in per export with the --include flags.
 | `-o`, `--out` `PATH` | Output directory (default: 'out/' under the archive root). |
 | `--include-research` | Include the person's research.md alongside the profile. |
 | `--include-restricted` | Include restricted (non-DNA) sources. Excluded by default. |
-| `--include-dna` | Include DNA sources. Excluded even with --include-restricted. |
+| `--include-dna` | Include DNA sources and events, together with --include-restricted (neither flag opens DNA alone). |
 | `--no-photos` | Skip photo gathering entirely (no photoindex required). |
 | `--dry-run` | Preview the packet path and checks without writing files. |
 | `--overwrite` | Replace an existing same-name packet directory/zip. |

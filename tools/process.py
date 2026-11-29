@@ -4276,7 +4276,7 @@ def _force_dna_restriction_text(
 
     Already-sufficient markers are left alone: `dna` needs no upgrade, and
     `by-request` is MORE restrictive (never opens under any flag, where `dna`
-    opens with `--include-dna`) - downgrading it to `dna` would be a
+    opens with `--include-restricted --include-dna`) - downgrading it to `dna` would be a
     regression dressed up as a fix. Anything else - absent, plain `true`, or a
     different free-text type such as `deadname` - opens under
     `--include-restricted` alone today, which is exactly the gap a DNA

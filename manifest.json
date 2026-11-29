@@ -917,7 +917,7 @@
     {
       "path": ".fha/tools/packet.py",
       "category": "operating",
-      "sha256": "14542a2a4d08ad55a81640e20bfd4c74decc85947b3e4cd5f10f2a89e2bdb50c",
+      "sha256": "0cf8786c9aae0c175b7c7069672bb216b57d9f27b2348386f3ab903e231f4094",
       "spec_version": "2.48",
       "src": "tools/packet.py"
     },
@@ -945,7 +945,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "0511b810c2f09b966ae238753a19dd97103266d3e9bcd65bd006be94cc7b8e79",
+      "sha256": "7f4ad93643c306f71d697d73766eeddf8a649962c147ad2da7e35b3790127e6c",
       "spec_version": "2.48",
       "src": "tools/process.py"
     },
@@ -1589,7 +1589,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "a4a6d21411c071bbe893ca5d16ebbbcc288d87bc5720a35ce1b3dfe6602f1b22",
+      "sha256": "dcd18cc4ed292b2019d119f636e1c1883d4444919a0c5e79e25e1bb21e1de1de",
       "spec_version": "2.48"
     },
     {
@@ -1614,7 +1614,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "aa7bd76d0ae64cd4d50bd0d1f096201167137918df94f924624c6bdf637af903",
+      "sha256": "41bae1344e49601ea7c4bb2a9808418ec94e3af1df7c1a51a7fea792c9cf7f23",
       "spec_version": "2.48"
     },
     {
@@ -1632,7 +1632,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "89ce6d0fafd18c8bb290be3a453709ad37d42c034eae0836f0ae04e231251fe2",
+      "sha256": "e4a139d220ca353ad7f7c166123e4c362031fbaf8733e2d5743b2b73c9990323",
       "spec_version": "2.48"
     },
     {
@@ -1681,7 +1681,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "1034570a2b39e292e7de2c394deadd1b4ba3733a5617cc2a3d6c235bce0639a5",
+      "sha256": "8d3451fce1539ab3e34588978d109aa27cf610e565f148c19cdf97394568d9e4",
       "spec_version": "2.48",
       "src": "TOOLING.md"
     },
