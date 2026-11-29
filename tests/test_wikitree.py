@@ -173,6 +173,52 @@ class WikitreeRenderTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_event_links_leave_only_the_typed_words(self):
+        # WikiTree carries no events (SPEC 21a invariant 4): a biography's
+        # link to a wedding goes out as the words John typed, a bare link
+        # not at all, and never an event's code or stored title.
+        profile = self.root / 'people' / 'subject.md'
+        profile.write_text(profile.read_text(encoding='utf-8').replace(
+            'in 1900 [S-0000000002].',
+            'in 1900 at [[e-1111111111|the Boston wedding]] [S-0000000002]. '
+            'He went to [[e-2222222222]]. Then [[hartley-reunion_e-3333333333]] he left. '
+            'Recall [[smith-wedding_e-1111111111|e-1111111111]] too.'),
+            encoding='utf-8')
+        events = self.root / 'events'
+        events.mkdir()
+        (events / 'smith-wedding_e-1111111111.md').write_text(
+            '---\nid: e-1111111111\ntitle: Secret stored title\nkind: wedding\n'
+            'subjects: none\ncreated: 2026-11-29\nrestricted: true\n---\n', encoding='utf-8')
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok')
+        text = r['text']
+        self.assertIn('at the Boston wedding', text)
+        self.assertIn('He went to. Then he left.', text)
+        self.assertIn('Recall too.', text)
+        self.assertNotIn('e-1111111111', text)
+        self.assertNotIn('e-2222222222', text)
+        self.assertNotIn('e-3333333333', text)
+        self.assertNotIn('Secret stored title', text)
+
+    def test_spaced_event_links_leave_only_the_typed_words(self):
+        # A link typed with stray spaces is still a link to a wedding the
+        # WikiTree copy keeps home: its code must not reach the bio.
+        profile = self.root / 'people' / 'subject.md'
+        profile.write_text(profile.read_text(encoding='utf-8').replace(
+            'in 1900 [S-0000000002].',
+            'in 1900 at [[e-1111111111 | the Boston wedding]] [S-0000000002]. '
+            'He went to [[ e-2222222222 ]]. Then [[ hartley-reunion_e-3333333333 | the reunion ]] ended.'),
+            encoding='utf-8')
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok')
+        text = r['text']
+        self.assertIn('at the Boston wedding', text)
+        self.assertIn('He went to. Then the reunion ended.', text)
+        for code in ('e-1111111111', 'e-2222222222', 'e-3333333333'):
+            self.assertNotIn(code, text)
+
     def test_refs_definitions_once_each(self):
         r = wikitree.run_wikitree(self.root, 'p-0000000001')
         self.assertEqual(r['status'], 'ok')

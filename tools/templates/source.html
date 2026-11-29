@@ -26,6 +26,8 @@
     {% if source.date %}<dt>Date</dt><dd>{{ source.date }}</dd>{% endif %}
     {% if source.repository %}<dt>Repository</dt><dd>{{ source.repository }}</dd>{% endif %}
     {% if source.source_class %}<dt>Source class</dt><dd>{{ source.source_class }}</dd>{% endif %}
+    {%- if source.events %}
+    <dt>{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}
   </dl>
 
   <h2>Claims</h2>
