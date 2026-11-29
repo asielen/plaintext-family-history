@@ -48,6 +48,7 @@ current folder.
 - [`fha confirm`](#fha-confirm)
 - [`fha person`](#fha-person)
 - [`fha source`](#fha-source)
+- [`fha event`](#fha-event)
 - [`fha site`](#fha-site)
 - [`fha serve`](#fha-serve)
 - [`fha install`](#fha-install)
@@ -1372,7 +1373,7 @@ hand-edit right after minting. Preview any change first with --dry-run.
 
 ## `fha confirm`
 
-Write back a decision the human made (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge)
+Write back a decision the human made (xref/cooccur/dismiss/undismiss/place/event/discovery/search/draft/merge)
 
 ```text
 Write down a suggestion you've decided to accept.
@@ -1382,13 +1383,14 @@ Write down a suggestion you've decided to accept.
   fha confirm dismiss <p-a> <p-b> [--not-same-person]
   fha confirm undismiss <p-a> <p-b> [--not-same-person]   (or: --list)
   fha confirm place <c-id...> (--name NAME | --into <l-id>)
+  fha confirm event <c-id|day> --title TEXT --subjects P-IDS|none [--kind TEXT]   (or: --dismiss)
   fha confirm discovery "<text>"
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
-  fha confirm draft <p-id>
+  fha confirm draft <p-id|s-id|e-id>
   fha confirm merge <p-merged> --into <p-survivor> --reason "<why>"
 
 Each verb writes one kind of decision you have made into the records: a
-link, a connection, a place, a note, a draft, or an identity merge. Every verb
+link, a connection, a place, an event, a note, a draft, or an identity merge. Every verb
 previews with --dry-run first.
 ```
 
@@ -1461,6 +1463,23 @@ Register a place-text cluster and relink its claims
 | `--dry-run` | Preview the change without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
+### `fha confirm event`
+
+Promote one of the report's event candidates to an event record, or set it aside
+
+| Argument | What it does |
+|---|---|
+| `c-id|YYYY-MM-DD` | The candidate as fha report prints it: a claim code or a day. |
+| `--title` `TEXT` | Your name for the happening. |
+| `--kind` `TEXT` | What kind (wedding, funeral, reunion, ...); default: the event claim's subtype. |
+| `--subjects` `P-IDS|none` | Whose event it is (comma list of person codes), or none for a group event. |
+| `--date` `EDTF` | Override the candidate's date. |
+| `--place` `L-ID` | Override the candidate's place. |
+| `--dismiss` | Not one event: stop the report offering it. |
+| `--undismiss` | Let the report offer a set-aside candidate again. |
+| `--dry-run` | Preview the change without writing. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+
 ### `fha confirm discovery`
 
 Append a dated entry to notes/discoveries.md
@@ -1492,11 +1511,11 @@ Log a search you ran for one person in notes/research-log.md
 
 ### `fha confirm draft`
 
-Accept AI-DRAFT prose markers in a person profile or a source record
+Accept AI-DRAFT prose markers in a person profile, a source record or an event record
 
 | Argument | What it does |
 |---|---|
-| `p-id|s-id` | The person profile or source record (a proof argument) whose drafts to accept. |
+| `p-id|s-id|e-id` | The person profile, source record (a proof argument) or event record whose drafts to accept. |
 | `--dry-run` | Preview the change without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
@@ -2099,6 +2118,126 @@ about different people. Preview first with --dry-run, then run `fha index`.
 | `retiree` | The source folded into it and then removed (e.g. s-7q2x9c4m1k). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the merge without writing. |
+
+## `fha event`
+
+Write an event record: new, add, remove, edit, note, edit-note
+
+```text
+Gather one wedding, funeral or reunion into one record and tell its story once.
+
+  fha event new --title "Hartley-Cole wedding" --kind wedding \
+      --subjects p-de957bcda1,p-cd795c61e0 --date 1871-02 --claim c-60730c8524
+  fha event add <e-id> --claim c-... | --source s-... | --person p-...
+  fha event remove <e-id> --claim c-... | --source s-... | --person p-...
+  fha event edit <e-id> --section story --text "..."
+  fha event note <e-id> --section notes --text "..."
+  fha event edit-note <e-id> --section notes --old-text "..." --text "..."
+
+Adding a claim adds the people it names and its source too. Removing takes
+off only the entry named. --subjects says whose event it is; write
+--subjects none for a group event that belongs to everyone there. Every verb
+previews with --dry-run first. `fha report` lists happenings worth a record;
+say yes to one with `fha confirm event`.
+```
+
+| Argument | What it does |
+|---|---|
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+
+### `fha event new`
+
+Start an event record.
+
+```text
+Start an event record in events/ (SPEC §15a).
+```
+
+| Argument | What it does |
+|---|---|
+| `--title` `TITLE` | Your name for the happening. |
+| `--kind` `KIND` | What kind: wedding, funeral, reunion, baptism, party, trip, ... |
+| `--subjects` `P-IDS|none` | Whose event it is (comma list of person codes), or none for a group event. |
+| `--date` `EDTF` | When, e.g. 1871-02-15 or 1985-07~. |
+| `--place` `L-ID` | Where: a registered place code. |
+| `--claim` `C-ID` | A claim that is part of the happening (repeat, or comma list). |
+| `--source` `S-ID` | A source that records it, such as a photo (repeat, or comma list). |
+| `--person` `P-ID` | Someone who was there (repeat, or comma list). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha event add`
+
+Add claims, sources or people to an event.
+
+```text
+Add claims, sources or people to an event.
+```
+
+| Argument | What it does |
+|---|---|
+| `e-id` | The event (e.g. e-5h4rq3mh5j). |
+| `--claim` `C-ID` | A claim that is part of the happening (repeat, or comma list). |
+| `--source` `S-ID` | A source that records it, such as a photo (repeat, or comma list). |
+| `--person` `P-ID` | Someone who was there (repeat, or comma list). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha event remove`
+
+Take a claim, source or person off an event.
+
+```text
+Take a claim, source or person off an event.
+```
+
+| Argument | What it does |
+|---|---|
+| `e-id` | The event (e.g. e-5h4rq3mh5j). |
+| `--claim` `C-ID` | A claim that is part of the happening (repeat, or comma list). |
+| `--source` `S-ID` | A source that records it, such as a photo (repeat, or comma list). |
+| `--person` `P-ID` | Someone who was there (repeat, or comma list). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha event edit`
+
+Replace or append to an event's Story or Notes.
+
+| Argument | What it does |
+|---|---|
+| `e-id` |  |
+| `--section` `{notes,story}` | Which part to change: story or notes. |
+| `--text` `TEXT` | The prose to write. |
+| `--file` `PATH` | A file holding the prose. |
+| `--append` | Add at the end instead of replacing. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha event note`
+
+Append a paragraph to an event's Story or Notes.
+
+| Argument | What it does |
+|---|---|
+| `e-id` |  |
+| `--section` `{notes,story}` | Which part to change: story or notes. |
+| `--text` `TEXT` | The paragraph to add. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
+
+### `fha event edit-note`
+
+Rewrite one paragraph of an event's Story or Notes.
+
+| Argument | What it does |
+|---|---|
+| `e-id` |  |
+| `--section` `{notes,story}` | Which part to change: story or notes. |
+| `--old-text` `TEXT` | The paragraph's current text, word for word. |
+| `--text` `TEXT` | The corrected paragraph. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing. |
 
 ## `fha site`
 

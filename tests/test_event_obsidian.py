@@ -209,6 +209,33 @@ class LinkFormTests(_Base):
         self.assertIn('The family later gathered for', page)
         self.assertNotIn('Hartley-Cole wedding', page)
 
+    def test_event_new_and_add_write_the_obsidian_form(self):
+        """A record the owner starts with `fha event new` and grows with `fha
+        event add --claim` links the way the rest of his vault does: people
+        and sources by file name, each claim at its source's Claims section."""
+        import event as event_mod
+        root = self.obsidian()
+        _index(root)
+        parentage, census = 'c-2e6b1f9c45', 'c-bdfbce2a11'
+        result = _quiet(event_mod.run_event_new, root, title='Hartley christening',
+                        kind='baptism', subjects=[TOM], claims=[parentage])
+        self.assertEqual(result.data.get('status'), 'ok', result.messages)
+        path = next((root / 'events').glob(f"*_{result.data['event_id']}.md"))
+        _index(root)
+        result = _quiet(event_mod.run_event_add, root, result.data['event_id'], claims=[census])
+        self.assertEqual(result.data.get('status'), 'ok', result.messages)
+        fm = _frontmatter(path)
+        self.assertIn(f'[[{TOM_STEM}|Thomas Edward Hartley]]', fm['subjects'])
+        holders = _lib.locate_claim_records(root, [parentage, census])
+        self.assertEqual(sorted(fm['claims']), sorted(
+            [f'[[{holders[parentage][0].stem}#Claims|{parentage}]]',
+             f'[[{holders[census][0].stem}#Claims|{census}]]']))
+        self.assertIn(f'[[{holders[census][0].stem}', ' '.join(fm.get('sources') or []))
+        self.assertNotIn('[[p-', path.read_text(encoding='utf-8'))
+        self.assertNotIn('[[c-', path.read_text(encoding='utf-8'))
+        self.assertNotIn('[[s-', path.read_text(encoding='utf-8'))
+        self.assert_no_dangling_event_link(root)
+
     def test_lint_warns_about_an_id_link_in_an_event_file(self):
         root = self.obsidian()
         self.assert_no_dangling_event_link(root)
