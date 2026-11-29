@@ -8268,10 +8268,15 @@ class _AixFamily:
 
 def _aix_sort_date(edtf: str | None) -> str:
     """The date a birth sorts by: its earliest possible day, or for an open
-    start ("before 1910") its latest one. '' when it gives no date at all."""
+    start ("before 1910") its latest one. '' when it gives no date at all,
+    or when a record carries a date that cannot be read (`1900-13`): that
+    sister sorts as undated rather than stopping the whole page."""
     if not edtf:
         return ''
-    lo, hi = edtf_bounds(str(edtf))
+    try:
+        lo, hi = edtf_bounds(str(edtf))
+    except ValueError:
+        return ''
     if lo != '0001-01-01':
         return lo
     return hi if hi != '9999-12-31' else ''

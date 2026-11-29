@@ -233,6 +233,14 @@ class AhnentafelIndexReviewTests(_IndexBase):
         self.line(text, '004m3', MARGARET, 2)
         self.line(text, '004m4', MAUD, 2)
 
+    def test_a_mistyped_date_on_a_record_does_not_stop_the_page(self):
+        # `fha index` takes `birth: 1900-13` on a record as written; the
+        # page must still be written, with that sister sorted as undated.
+        self.add([(MINNIE, 'Minnie Hartley', 'F', 'false', 'birth: 1900-13\n')],
+                 _rel('r-minnie', MINNIE, [SAMUEL, LENA]))
+        text = self.text()
+        self.line(text, '004m3', MINNIE, 2)
+
     def test_a_brother_who_married_an_in_law_stays_under_his_own_family(self):
         # Ruth's brother David married Thomas's sister Mary. With families
         # on, David used to appear only as Mary's husband and vanish from
