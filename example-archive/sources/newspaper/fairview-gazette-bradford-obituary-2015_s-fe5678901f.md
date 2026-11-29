@@ -48,6 +48,24 @@ created: 2026-06-14
   information: secondary
   evidence: direct
 
+- value: James Robert Bradford to be buried 9 November 2015, Fairview Cemetery, after services at the First Methodist Church, Fairview
+  id: c-fe0000004d
+  place: l-7c1a9f4e22
+  type: burial
+  persons:
+    - "[[p-2b3c4d5e6f|James Robert Bradford]]"
+  date: 2015-11-09
+  status: accepted
+  reviewed: 2026-11-29
+  reviewed_by: human
+  confidence: medium
+  notes: >
+    The obituary announces the services and burial ahead of time; it cannot say they
+    went ahead as planned.
+  place_text: Fairview Cemetery, Fairview, Kansas
+  information: secondary
+  evidence: direct
+
 - value: 'James Bradford - occupation: history teacher, then principal, Fairview Consolidated High School'
   id: c-fe0000002b
   place: l-7c1a9f4e22
@@ -84,4 +102,4 @@ created: 2026-06-14
 ```
 
 ## Notes
-Fictional newspaper obituary: a secondary source for a death, an occupation and an education.
+Fictional newspaper obituary: a secondary source for a death, a burial, an occupation and an education.

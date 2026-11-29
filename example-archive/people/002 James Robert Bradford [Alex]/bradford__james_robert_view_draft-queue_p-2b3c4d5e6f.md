@@ -13,4 +13,4 @@ All accepted claims are cited in the profile.
 Events this person is on that the profile does not link yet. The event holds the story, told once; link it where the biography tells of the day, and cite the sources as usual (a link to an event is not a citation).
 
 - [[e-ghwvgcn0g7|Bradford and Hartley family reunion]] - 1985-07~ @ [[l-7c1a9f4e22|Fairview]] (attended)
-- [[e-p2kzccfeth|Funeral of James Robert Bradford]] - 2015-11~ (about this person)
+- [[e-p2kzccfeth|Funeral of James Robert Bradford]] - 2015-11-09 @ [[l-7c1a9f4e22|Fairview]] (about this person)

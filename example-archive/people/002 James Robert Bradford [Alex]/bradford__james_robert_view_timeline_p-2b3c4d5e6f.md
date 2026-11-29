@@ -23,8 +23,8 @@
 
 ### 2010s
 
-- 2015-11~ - event: [[e-p2kzccfeth|Funeral of James Robert Bradford]] [[s-fe5678901f]]
 - 2015-11-03 - death: James Robert Bradford died 3 November 2015, Topeka, Kansas @ Topeka, Kansas [[s-fe5678901f]] (aged 60)
+- 2015-11-09 - event: [[e-p2kzccfeth|Funeral of James Robert Bradford]] @ [[l-7c1a9f4e22|Fairview]] [[s-fe5678901f]]
 
 - (undated) - relationship: James Robert Bradford is a child of George Arthur Bradford and Edith Louise Hartley [[s-fc3456789d]]
 - (undated) - relationship: Alex James Bradford is a child of James Robert Bradford and Carol Anne Simmons [[s-fc3456789d]]

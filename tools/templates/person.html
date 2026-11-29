@@ -256,6 +256,8 @@
             docstring). -#}
         {% if e.kind == 'context' %}
         <li class="tl-context"><span class="tl-label">Place history</span> {{ e.sentence }}</li>
+        {% elif e.kind == 'event' %}
+        <li class="tl-event">{{ e.date }} - {{ e.sentence }} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% elif e.kind == 'family' %}
         <li class="tl-family">{{ e.date }} - {{ e.sentence }} {{ e.source_html }}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% else %}
