@@ -2160,6 +2160,10 @@ def _section_event_candidates(conn, archive_root: Path) -> list[str]:
         lines.append(f'  make it one record: `{launcher} confirm event {key} --title {title}'
                      f'{kind} --subjects P-IDS|none` (whose event it is, or none for a '
                      'group event)')
+        more = cand.get('other_groups') or 0
+        if more:
+            lines.append(f'  {more} other group(s) of people that day come next, once this '
+                         'one has its record; setting the day aside sets them aside too')
         lines.append(f'  not one event: `{launcher} confirm event {key} --dismiss`')
     if len(rows) > _EVENT_CANDIDATES_SHOWN:
         lines.append(f'- … and {len(rows) - _EVENT_CANDIDATES_SHOWN} more')

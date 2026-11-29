@@ -385,6 +385,28 @@ class EventCandidateTests(_Archive):
         self.assertEqual(set(day['people']), (set(moss) if first == hartley else hartley))
         self.assertEqual(len(day['claims']), 2)
 
+    def test_one_column_naming_both_couples_does_not_join_them(self) -> None:
+        # The Gazette's marriages column names both couples in one source.
+        # The weddings stay apart, and the report line says the other one
+        # comes next and that setting the day aside covers both.
+        moss = ('p-ffffffffff', 'p-gggggggggg', 'p-hhhhhhhhhh')
+        for pid, first in zip(moss, ('xavier', 'yvonne', 'zeke')):
+            (self.root / 'people' / f'moss__{first}_{pid}.md').write_text(
+                f'---\nid: {pid}\nname: {first.title()} Moss\nliving: false\ntier: stub\n'
+                '---\n', encoding='utf-8')
+        self._write_source('s-4444444444', 'Moss notice',
+                           _claim('c-5555555555', 'event', list(moss), '1871-02-15',
+                                  subtype='wedding'))
+        self._write_source('s-5555555555', 'Gazette marriages',
+                           _claim('c-6666666666', 'marriage', [ADA, BEN], '1871-02-15')
+                           + _claim('c-7777777777', 'marriage', list(moss), '1871-02-15'))
+        conn = self.build()
+        [day] = [c for c in event_candidates(conn) if c['basis'] == 'day']
+        self.assertIn(set(day['people']), ({ADA, BEN, CARA}, set(moss)))
+        self.assertEqual(day['other_groups'], 1)
+        text = '\n'.join(report._section_event_candidates(conn, self.root))
+        self.assertIn('1 other group(s) of people that day', text)
+
     def test_report_section_lists_candidates_with_commands(self) -> None:
         conn = self.build()
         lines = report._section_event_candidates(conn, self.root)

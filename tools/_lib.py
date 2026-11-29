@@ -5133,8 +5133,9 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
         if len(shared_all) < EVENT_CANDIDATE_MIN_PEOPLE:
             continue
         # Two families' weddings can fall on one day. The shared people split
-        # into groups that some source names together, and each group is its
-        # own happening, so one wedding is never filed inside the other.
+        # into groups that some claim names together, and each group is its
+        # own happening, so one wedding is never filed inside the other. A
+        # claim, not a source: one newspaper column names both couples.
         group_of = {pid: pid for pid in shared_all}
 
         def _root(pid: str) -> str:
@@ -5142,8 +5143,8 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
                 group_of[pid] = group_of[group_of[pid]]
                 pid = group_of[pid]
             return pid
-        for people in src_people.values():
-            named = sorted(people & shared_all)
+        for c in day_claims:
+            named = sorted(set(persons.get(c['id'], ())) & shared_all)
             for pid in named[1:]:
                 group_of[_root(pid)] = _root(named[0])
         groups: dict[str, set[str]] = {}
@@ -5167,7 +5168,9 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
         # one has its record, the next is offered.
         if offered:
             members, order = min(offered, key=lambda m: (-len(m[1]), sorted(m[1])))
-            out.append(_shape(day, 'day', day, members, order))
+            shaped = _shape(day, 'day', day, members, order)
+            shaped['other_groups'] = len(offered) - 1
+            out.append(shaped)
     for c in claims:
         if c['type'] != 'event' or c['id'] in held or c['id'] in in_event:
             continue
