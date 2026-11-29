@@ -424,6 +424,28 @@ class EventCandidateTests(_Archive):
         text = '\n'.join(report._section_event_candidates(conn, self.root))
         self.assertIn('1 other group(s) of people that day', text)
 
+    def test_a_lone_witness_joins_the_family_most_of_her_records_name(self) -> None:
+        # Wilma witnessed the Moss wedding: the Moss notice and the Gazette
+        # column (which names both couples) each have a claim of her own.
+        moss = ('p-ffffffffff', 'p-gggggggggg', 'p-hhhhhhhhhh')
+        wilma = 'p-jjjjjjjjjj'
+        for pid, first in zip(moss + (wilma,), ('xavier', 'yvonne', 'zeke', 'wilma')):
+            (self.root / 'people' / f'moss__{first}_{pid}.md').write_text(
+                f'---\nid: {pid}\nname: {first.title()} Moss\nliving: false\ntier: stub\n'
+                '---\n', encoding='utf-8')
+        self._write_source('s-4444444444', 'Moss notice',
+                           _claim('c-5555555555', 'event', list(moss), '1871-02-15',
+                                  subtype='wedding')
+                           + _claim('c-5555555556', 'event', [wilma], '1871-02-15',
+                                    subtype='witness'))
+        self._write_source('s-5555555555', 'Gazette marriages',
+                           _claim('c-6666666666', 'marriage', [ADA, BEN], '1871-02-15')
+                           + _claim('c-7777777777', 'marriage', list(moss), '1871-02-15')
+                           + _claim('c-7777777778', 'event', [wilma], '1871-02-15',
+                                    subtype='witness'))
+        [day] = [c for c in event_candidates(self.build()) if c['basis'] == 'day']
+        self.assertEqual(set(day['people']), set(moss) | {wilma})
+
     def test_report_section_lists_candidates_with_commands(self) -> None:
         conn = self.build()
         lines = report._section_event_candidates(conn, self.root)

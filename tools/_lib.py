@@ -5151,14 +5151,16 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
         for pid in shared_all:
             grouped.setdefault(_root(pid), set()).add(pid)
         # A witness or officiant recorded in a claim of her own names nobody
-        # with her, so she joins the largest group her sources name.
+        # with her, so she joins the group most of her sources name (then the
+        # largest).
         groups = [g for g in grouped.values() if len(g) > 1]
         for pid in sorted(p for g in grouped.values() if len(g) == 1 for p in g):
             lone = {pid}
-            near = [g for g in groups
-                    if any(pid in ppl and ppl & g for ppl in src_people.values())]
+            her_sources = [ppl for ppl in src_people.values() if pid in ppl]
+            near = [(sum(1 for ppl in her_sources if ppl & g), g) for g in groups]
+            near = [(n, g) for n, g in near if n]
             if near:
-                min(near, key=lambda g: (-len(g), sorted(g))).add(pid)
+                min(near, key=lambda ng: (-ng[0], -len(ng[1]), sorted(ng[1])))[1].add(pid)
             else:
                 groups.append(set(lone))
         offered = []
