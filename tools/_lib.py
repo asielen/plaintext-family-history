@@ -19875,6 +19875,8 @@ _RTG_ENTRY_RE = re.compile(r'^(?P<person>[^:\[\]]{1,80}?) *: +(?P<rest>\S.*?)\s*
 # A list merged from older lists keeps whatever bullet each one used: `-`,
 # `*`, `+`, or a number (`1.`, `12)`), then a space or a tab.
 _RTG_BULLET_RE = re.compile(r'^(?:[-*+]|\d{1,4}[.)])[ \t]+(?=\S)')
+# A divider (`* * *`, `- - -`, `___`) is a horizontal rule, not a record.
+_RTG_RULE_RE = re.compile(r'^([-*_])(?:[ \t]*\1){2,}[ \t]*$')
 _RTG_HEADING_RE = re.compile(r'^#{2,6} +(?P<title>.+?)\s*#*\s*$')
 # The capitalised word is always a stamp (a missing date is reported); a
 # `Done` or `requested` typed in another case counts only with a date after it,
@@ -19952,7 +19954,7 @@ def parse_records_to_get(text: str) -> list[dict]:
             group = heading.group('title').strip()
             continue
         bullet = _RTG_BULLET_RE.match(line)
-        if not bullet:
+        if not bullet or _RTG_RULE_RE.match(line):
             continue
         body = line[bullet.end():].strip()
         entry = {

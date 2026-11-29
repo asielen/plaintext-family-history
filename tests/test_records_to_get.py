@@ -118,9 +118,11 @@ class ParseRecordsToGetTests(unittest.TestCase):
                 '12) Ada Hartley: birth record (1870). Letter.\n'
                 '-\tAda Hartley: burial permit (1920). Letter.\n'
                 '*emphasis in prose is not a line*\n'
+                '* * *\n'
+                '- - -\n'
                 '1999 was the year the courthouse burned.\n')
         entries = _lib.parse_records_to_get(text)
-        self.assertEqual([e['line'] for e in entries], [2, 3, 4, 5, 6])
+        self.assertEqual([e['line'] for e in entries], [2, 3, 4, 5, 6], entries)
         self.assertEqual([e['record'] for e in entries],
                          ['death certificate (1920)', 'probate file (1921)',
                           'marriage license (1890)', 'birth record (1870)',
@@ -347,6 +349,8 @@ class TemplateAndPrivacyTests(unittest.TestCase):
                                  '---\nid: s-1\n---\nbody\n'),
             'list, blank line': ('---\noriginal:\n- Clerk\n\n  # note\nid: s-1\n---\nb\n',
                                  '---\nid: s-1\n---\nb\n'),
+            'comment inside': ('---\nid: s-1\noriginal:\n# cousin Sam pays\n  repository: X\n'
+                               'next: 1\n---\nb\n', '---\nid: s-1\nnext: 1\n---\nb\n'),
             'none there': ('---\nid: s-1\noriginal_filename: x\n---\nb\n',
                            '---\nid: s-1\noriginal_filename: x\n---\nb\n'),
             'only key': ('---\noriginal: Clerk\n---\nb\n', '---\n{}\n---\nb\n'),

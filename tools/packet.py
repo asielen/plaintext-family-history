@@ -758,7 +758,8 @@ def _strip_source_original(text: str) -> str:
     what it costs, and may name the cousin who is paying; a relative's packet
     carries the record, not his shopping list. Only the frontmatter is
     touched, and only that one top-level key with the lines under it
-    (indented lines, a `- ` list, blank lines); every other byte, line
+    (indented lines, a `- ` list, blank and `#` comment lines, so a note
+    on the cost never ships on its own); every other byte, line
     endings included, is kept. A record with no such key is returned as is."""
     fm = FRONT_RE.match(text)
     if not fm:
@@ -768,7 +769,8 @@ def _strip_source_original(text: str) -> str:
     skipping = False
     for line in lines:
         if skipping:
-            if not line.strip() or line[:1] in (' ', '\t') or line.startswith('-'):
+            if (not line.strip() or line[:1] in (' ', '\t', '#')
+                    or line.startswith('-')):
                 continue
             skipping = False
         if _ORIGINAL_KEY_RE.match(line):
