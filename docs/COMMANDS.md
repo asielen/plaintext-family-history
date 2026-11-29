@@ -208,6 +208,8 @@ Build always-current summary pages from your records.
   fha views register <p-id>        A printable book-style register of a person's descendants
   fha views ahnentafel <p-id>      A printable numbered list of a person's ancestors
   fha views descendants <p-id>     A printable numbered list of a person's descendants
+  fha views ahnentafel-index       Your own private index of the whole line, numbered
+                                   like the couple folders, with each ancestor's family
 
 Add --format html (refresh also takes --format both) for a printable
 single-file page under generated/views/ (private and unredacted, with a
@@ -446,6 +448,29 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 | `p-id` | A deceased person; everyone descended from them is listed. |
 | `--generations` `N` | How many generations to print, the person being the first (default 5, most 12). |
 | `--format` `{md,html}` | md (default) or html: a page to print or save as PDF. Both go under generated/views/. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+
+### `fha views ahnentafel-index`
+
+Write your private index of the whole line: every ancestor by their couple-folder number, with their brothers, sisters and in-laws by code.
+
+```text
+Write generated/views/ahnentafel-index.md: every direct-line ancestor
+under a heading per generation, numbered from root_person and
+root_generation exactly as the couple folders in people/ are, each
+linked to their record. Under each ancestor go their brothers and
+sisters (and with --collaterals families their husbands, wives and
+children), each with a short code that says how they attach: 004m is
+a daughter of 004, 009.C a husband of 009, 009.C.K their son. The page
+names living relatives: it is your own working file, never part of
+`fha site`, packets or exports.
+Requires a fresh .cache/index.sqlite (run `fha index` first).
+```
+
+| Argument | What it does |
+|---|---|
+| `--generations` `N` | Stop at Generation N (1 = the parents of number 1). Default: every generation on record. |
+| `--collaterals` `{none,siblings,families}` | none: ancestors only. siblings (default): each ancestor's brothers, sisters and half-siblings. families: also their husbands, wives and children, and each ancestor's husbands or wives off the line with their children. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ### `fha views clean`
