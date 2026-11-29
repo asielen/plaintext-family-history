@@ -159,6 +159,7 @@ from _lib import (
     archive_title,        # masthead/page title from fha.yaml site.archive_name,
     build_ahnentafel_map,    # index BFS {P-id → position}; shared with fha person promote,
     claim_is_own_vital,   # is this vital claim a record OF this person? (roles:, #126),
+    edtf_bounds,          # a date's earliest and latest day, to put siblings in birth order,
     age_phrase,           # '5 or 6' for the timeline's family lines,
     age_between,          # a person's age at an event line, the site's rule,
     family_life_events,   # the relatives' births, marriages, deaths inside a life,
@@ -8192,6 +8193,13 @@ _AIX_KEY = (
     "(`009.C`), and that couple's child adds a full stop and the child's initial "
     '(`009.C.K`). A 0 stands for a partner nobody has recorded.'
 )
+# Under root_generation: children the folders number only root_person's own
+# line, so the page says plainly that number 3's parents and grandparents
+# (006, 007 and up) are numbered here but have no couple folders.
+_AIX_KEY_OTHER_LINE = (
+    "Number 3's parents and grandparents are numbered the same way, but they "
+    'have no couple folders: people/ numbers only your own line.'
+)
 
 
 class _AixFamily:
@@ -8227,13 +8235,15 @@ class _AixFamily:
         self.born: dict[str, str] = {}
         for r in conn.execute(
                 """SELECT cp.person_id AS pid, cp.role AS role, cp.position AS position,
-                          COALESCE(c.date_min, c.date_edtf) AS d
+                          c.date_edtf AS d
                    FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id
                    WHERE c.type = 'birth' AND c.status = 'accepted'
                      AND COALESCE(c.negated, 0) = 0 AND c.date_edtf IS NOT NULL"""):
             roles = [x for x in (r['role'] or '').split('\x1f') if x]
             own = ('child' in roles) if roles else r['position'] in (0, None)
-            if own and r['d'] and (r['pid'] not in self.born or r['d'] < self.born[r['pid']]):
+            d = _aix_sort_date(r['d'])
+            if own and d and (r['pid'] not in self.born
+                              or d < _aix_sort_date(self.born[r['pid']])):
                 self.born[r['pid']] = r['d']
 
     def known(self, pid: str) -> bool:
@@ -8246,9 +8256,25 @@ class _AixFamily:
         return (self.people.get(pid) or {}).get('sex', '')
 
     def birth_key(self, pid: str) -> tuple:
-        """Birth order: dated first, oldest first, undated last, then by id."""
-        d = self.born.get(pid) or (self.people.get(pid) or {}).get('birth') or ''
+        """Birth order: dated first, oldest first, undated last, then by id.
+        Every date is turned into a calendar date before comparing, so a
+        sister with "about 1904" on her record and one "born before 1910" on
+        a claim sit where a reader expects, not where their text happens to
+        sort (a bare `~` sorts after every digit)."""
+        d = _aix_sort_date(self.born.get(pid)) or _aix_sort_date(
+            (self.people.get(pid) or {}).get('birth'))
         return (0, d, pid) if d else (1, '', pid)
+
+
+def _aix_sort_date(edtf: str | None) -> str:
+    """The date a birth sorts by: its earliest possible day, or for an open
+    start ("before 1910") its latest one. '' when it gives no date at all."""
+    if not edtf:
+        return ''
+    lo, hi = edtf_bounds(str(edtf))
+    if lo != '0001-01-01':
+        return lo
+    return hi if hi != '9999-12-31' else ''
 
 
 def _aix_letter(fam: _AixFamily, pid: str) -> str:
@@ -8370,6 +8396,10 @@ def _aix_number(conn: sqlite3.Connection, fam: _AixFamily, root: str,
                 pos_of[c] = 1
                 at.setdefault(1, []).append(c)
         others = {p for c in kids for p in fam.parents.get(c, ()) if p != root}
+        if not kids:
+            # No children recorded yet: the researcher's one husband or wife
+            # is still number 3 (SPEC §12.2: "researcher and spouse #2/#3").
+            others = {p for p in fam.spouses.get(root, ()) if fam.known(p)}
         if len(others) == 1:
             mother = next(iter(others))
             if mother not in pos_of and fam.known(mother):
@@ -8434,59 +8464,77 @@ def _aix_lines(archive_root: Path, conn: sqlite3.Connection, root: str,
             coder.shown[c] = coder.child_code(c, via=pid)
             body.append(entry(coder.shown[c], c, depth))
 
+    rows = []
+    for pos in sorted(at):
+        if generations is not None and ahnentafel_generation(pos) > generations:
+            break
+        rows += [(pos, pid) for pid in at[pos]]
+    # Every brother and sister is given their place under their own ancestor
+    # first, before anyone's husbands and wives are listed. Otherwise Ruth's
+    # brother who married Thomas's sister would be listed only as her husband,
+    # vanish from under Ruth, and get a different code with --collaterals
+    # families than without.
+    sibs_of: dict[tuple[int, str], list[str]] = {}
+    for pos, pid in rows:
+        if collaterals == 'none' or (pos == 1 and root_generation == 'children'):
+            continue
+        sibs = {c for p in fam.parents.get(pid, ()) if p in pos_of
+                for c in fam.children.get(p, ())}
+        mine = sibs_of.setdefault((pos, pid), [])
+        for s in sorted(sibs, key=fam.birth_key):
+            if s in listed or not fam.known(s):
+                continue
+            listed.add(s)
+            coder.shown[s] = coder.child_code(s)
+            mine.append(s)
+
     body: list[str] = []
     depth_seen = -1
-    for pos in sorted(at):
+    for pos, pid in rows:
         depth = ahnentafel_generation(pos)
-        if generations is not None and depth > generations:
-            break
         if depth != depth_seen:
             body += ['', f'## Generation {depth}', '']
             depth_seen = depth
-        for pid in at[pos]:
-            note = ''
-            if also.get(pid):
-                note = f' (also no. {", ".join(str(n) for n in also[pid])})'
-            body.append(entry(coder.pad(pos), pid, 0, note))
-            if collaterals == 'none' or (pos == 1 and root_generation == 'children'):
-                continue
-            sibs = {c for p in fam.parents.get(pid, ()) if p in pos_of
-                    for c in fam.children.get(p, ())}
-            for s in sorted(sibs, key=fam.birth_key):
-                if s in listed or not fam.known(s):
-                    continue
-                listed.add(s)
-                coder.shown[s] = coder.child_code(s)
-                body.append(entry(coder.shown[s], s, 1))
-                if collaterals == 'families':
-                    family_of(s, 2, body)
+        note = ''
+        if also.get(pid):
+            note = f' (also no. {", ".join(str(n) for n in also[pid])})'
+        body.append(entry(coder.pad(pos), pid, 0, note))
+        if (pos, pid) not in sibs_of:
+            continue
+        for s in sibs_of[(pos, pid)]:
+            body.append(entry(coder.shown[s], s, 1))
             if collaterals == 'families':
-                # The ancestor's own husbands or wives off the line, each with
-                # the children they had together.
-                for partner in sorted(coder.partners(pid), key=fam.birth_key):
-                    sp = coder.spouse_code(pid, partner)
-                    if partner in listed:
-                        body.append(entry(sp, partner, 1, f' (listed as {coder.shown[partner]})'))
-                    else:
-                        listed.add(partner)
-                        coder.shown[partner] = sp
-                        body.append(entry(sp, partner, 1))
-                    kids = [c for c in fam.children.get(partner, ())
-                            if c in fam.children.get(pid, ())]
-                    for c in sorted(kids, key=fam.birth_key):
-                        if c in listed or not fam.known(c):
-                            continue
-                        listed.add(c)
-                        coder.shown[c] = coder.child_code(c)
-                        body.append(entry(coder.shown[c], c, 2))
-                for c in sorted(fam.children.get(pid, ()), key=fam.birth_key):
+                family_of(s, 2, body)
+        if collaterals == 'families':
+            # The ancestor's own husbands or wives off the line, each with
+            # the children they had together.
+            for partner in sorted(coder.partners(pid), key=fam.birth_key):
+                sp = coder.spouse_code(pid, partner)
+                if partner in listed:
+                    body.append(entry(sp, partner, 1, f' (listed as {coder.shown[partner]})'))
+                else:
+                    listed.add(partner)
+                    coder.shown[partner] = sp
+                    body.append(entry(sp, partner, 1))
+                kids = [c for c in fam.children.get(partner, ())
+                        if c in fam.children.get(pid, ())]
+                for c in sorted(kids, key=fam.birth_key):
                     if c in listed or not fam.known(c):
                         continue
                     listed.add(c)
                     coder.shown[c] = coder.child_code(c)
-                    body.append(entry(coder.shown[c], c, 1))
+                    body.append(entry(coder.shown[c], c, 2))
+            for c in sorted(fam.children.get(pid, ()), key=fam.birth_key):
+                if c in listed or not fam.known(c):
+                    continue
+                listed.add(c)
+                coder.shown[c] = coder.child_code(c)
+                body.append(entry(coder.shown[c], c, 1))
+    key = _AIX_KEY
+    if root_generation == 'children' and 3 in at:
+        key += ' ' + _AIX_KEY_OTHER_LINE
     head = ['# Index of ancestors and their families', '', f'> {_AIX_BANNER}', '',
-            _AIX_KEY]
+            key]
     return head + body
 
 

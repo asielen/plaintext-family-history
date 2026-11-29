@@ -115,6 +115,17 @@ class _IndexBase(unittest.TestCase):
         self.assertEqual(result.exit_code, EXIT_CLEAN, out + err)
         return Path(result.changed[0]).read_text(encoding='utf-8')
 
+    def add(self, people, claims: str = '') -> None:
+        """More relatives and a second source on top of the base family."""
+        for pid, name, sex, living, extra in people:
+            (self.root / 'people' / 'stubs' / f'x__{pid}.md').write_text(
+                _person(pid, name, sex, living, extra), encoding='utf-8')
+        if claims:
+            (self.root / 'sources' / 'vital-record' / 'x_s-2222222222.md').write_text(
+                _source('s-2222222222', 'Cole letters', 'Cole letters.', claims),
+                encoding='utf-8')
+        index_mod.build_index(self.root, load_fha_yaml(self.root))
+
     def line(self, text: str, code: str, pid: str, indent: int = 0, tail: str = '') -> None:
         pattern = (rf'(?m)^{" " * indent}- {re.escape(code)} \[\[{pid}\|[^\]]+\]\]'
                    rf'{re.escape(tail)}$')
@@ -197,6 +208,60 @@ class AhnentafelIndexCodeTests(_IndexBase):
         result, _out, err = self.run_index()
         self.assertEqual(result.exit_code, EXIT_ERRORS)
         self.assertIn('no root_person', err)
+
+
+MINNIE = 'p-eeeeeeee06'   # Thomas's sister, "about 1904" written on her record only
+MAUD = 'p-eeeeeeee07'     # Thomas's sister, "born before 1910"
+KIT = 'p-eeeeeeee08'      # Mary and David's son
+
+
+class AhnentafelIndexReviewTests(_IndexBase):
+    """Cases a review of the first cut caught (PR #564)."""
+
+    def test_sisters_keep_birth_order_whatever_kind_of_date_they_carry(self):
+        # An "about" date written on the person's record and a "before"
+        # date on a claim used to sort as text: the about-1904 sister came
+        # last and the before-1910 one first, so the owner's codes (which he
+        # also uses in file names) came out in the wrong order.
+        self.add([(MINNIE, 'Minnie Hartley', 'F', 'false', 'birth: ~1904\n'),
+                  (MAUD, 'Maud Hartley', 'F', 'false', '')],
+                 _rel('r-minnie', MINNIE, [SAMUEL, LENA]) + _rel('r-maud', MAUD, [SAMUEL, LENA])
+                 + _birth('b-maud', MAUD, '../1910'))
+        text = self.text()
+        self.line(text, '004m', MARY, 2)
+        self.line(text, '004m2', MINNIE, 2)
+        self.line(text, '004m3', MARGARET, 2)
+        self.line(text, '004m4', MAUD, 2)
+
+    def test_a_brother_who_married_an_in_law_stays_under_his_own_family(self):
+        # Ruth's brother David married Thomas's sister Mary. With families
+        # on, David used to appear only as Mary's husband and vanish from
+        # under Ruth, with a different code than the siblings page gave him.
+        self.add([(KIT, 'Kit Cole', 'M', 'false', '')],
+                 _marriage('m-mary', MARY, DAVID) + _rel('r-kit', KIT, [DAVID, MARY]))
+        siblings = self.text()
+        self.line(siblings, '006D', DAVID, 2)
+        text = self.text(collaterals='families')
+        self.line(text, '006D', DAVID, 2)
+        self.line(text, '004m.D', DAVID, 4, ' (listed as 006D)')
+        self.assertEqual(text.count(f'[[{KIT}|'), 1)
+
+    def test_the_key_says_the_other_parents_line_has_no_folders(self):
+        self.assertIn('no couple folders', self.text())
+
+
+class AhnentafelIndexChildlessTests(_IndexBase):
+    """`root_generation: children` with no children recorded yet: SPEC §12.2
+    makes the researcher and spouse #2 and #3."""
+
+    FHA_YAML = f'root_person: {JOY}\nroot_generation: children\n'
+
+    def test_the_only_spouse_is_number_three(self):
+        text = self.text()
+        self.line(text, '002', JOY)
+        self.line(text, '003', DAVID)
+        self.line(text, '006', ARTHUR)
+        self.line(text, '007', HELEN)
 
 
 class AhnentafelIndexSelfAnchorTests(_IndexBase):
