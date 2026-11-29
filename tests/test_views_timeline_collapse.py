@@ -276,6 +276,27 @@ class ReviewFixTests(_CollapseBase):
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith('- 1870 to 1890 - residence:'), lines[0])
 
+    def test_a_span_opening_on_an_interval_starts_at_its_start(self):
+        self._write(
+            _claim('C-3000000001', 'residence', 'Cur in Fairview (deeds)', '1870/1890',
+                   place=FAIRVIEW),
+            _claim('C-3000000002', 'residence', 'Cur in Fairview', '1875', place=FAIRVIEW))
+        lines = self._lines(self._timeline(), 'residence:')
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('- 1870 to 1890 - residence:'), lines[0])
+
+    def test_a_negated_residence_ends_the_span(self):
+        # "Not found in Fairview in 1875" between two Fairview records: the
+        # span must not read straight across it.
+        self._write(
+            _claim('C-3000000001', 'residence', 'Cur in Fairview', '1870', place=FAIRVIEW),
+            _claim('C-3000000002', 'residence', 'Cur not found in Fairview', '1875',
+                   place=FAIRVIEW) + '  negated: true\n',
+            _claim('C-3000000003', 'residence', 'Cur in Fairview', '1880', place=FAIRVIEW))
+        lines = self._lines(self._timeline(), 'residence:')
+        self.assertEqual(len(lines), 3, lines)
+        self.assertFalse(any(' to ' in ln.split(' - ')[0] for ln in lines), lines)
+
 
 class NothingLostTests(_CollapseBase):
     def test_every_source_still_appears(self):

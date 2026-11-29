@@ -1138,7 +1138,9 @@ def _timeline_claim_line(row: dict, conn: sqlite3.Connection) -> str:
     members = row.get('members') or [row]
     date_str = row['date_edtf'] or '(undated)'
     if row.get('span_end') and row['span_end'] != row['date_edtf']:
-        date_str += f' to {row["span_end"]}'
+        # A span that opens on an interval ("1870/1890") starts at its start.
+        head = date_str.split('/', 1)[0] if '/' in date_str else date_str
+        date_str = f'{head or date_str} to {row["span_end"]}'
     place = _place_label(row['place_text'], row['place_id'], conn)
     line = f'{date_str} - {row["type"]}: {row["value"]}'
     if place:
@@ -1239,9 +1241,16 @@ def _collapse_timeline_rows(
     for span_type in _SPAN_TYPES:
         run: list[int] = []
         for i, r in enumerate(rows):
-            if (r.get('kind') or r.get('negated') or r['type'] != span_type
+            if (r.get('kind') or r['type'] != span_type
                     or not claim_has_dates(r['date_min'], r['date_max'])
                     or not claim_about_fact(pid, span_type, span_type, pairs(r['id']))):
+                continue
+            if r.get('negated'):
+                # "Not found in Fairview in 1875" ends the run: a span never
+                # reads straight across a record saying he was not there.
+                if len(run) > 1:
+                    groups.append(run)
+                run = []
                 continue
             # `_same_span` is an exact match, so the run's first record
             # stands for all of it: one check per record, however long the run.
