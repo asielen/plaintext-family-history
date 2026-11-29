@@ -5147,11 +5147,22 @@ def event_candidates(conn: Any, dismissed: Iterable[str] = ()) -> list[dict]:
             named = sorted(set(persons.get(c['id'], ())) & shared_all)
             for pid in named[1:]:
                 group_of[_root(pid)] = _root(named[0])
-        groups: dict[str, set[str]] = {}
+        grouped: dict[str, set[str]] = {}
         for pid in shared_all:
-            groups.setdefault(_root(pid), set()).add(pid)
+            grouped.setdefault(_root(pid), set()).add(pid)
+        # A witness or officiant recorded in a claim of her own names nobody
+        # with her, so she joins the largest group her sources name.
+        groups = [g for g in grouped.values() if len(g) > 1]
+        for pid in sorted(p for g in grouped.values() if len(g) == 1 for p in g):
+            lone = {pid}
+            near = [g for g in groups
+                    if any(pid in ppl and ppl & g for ppl in src_people.values())]
+            if near:
+                min(near, key=lambda g: (-len(g), sorted(g))).add(pid)
+            else:
+                groups.append(set(lone))
         offered = []
-        for shared in groups.values():
+        for shared in groups:
             if len(shared) < EVENT_CANDIDATE_MIN_PEOPLE:
                 continue
             members = [c for c in day_claims if shared & set(persons.get(c['id'], ()))]

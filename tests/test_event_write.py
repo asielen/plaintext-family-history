@@ -385,6 +385,23 @@ class EventCandidateTests(_Archive):
         self.assertEqual(set(day['people']), (set(moss) if first == hartley else hartley))
         self.assertEqual(len(day['claims']), 2)
 
+    def test_a_witness_in_a_claim_of_her_own_still_joins_the_wedding(self) -> None:
+        # The license and the notice each name Ada and Ben in the marriage
+        # and Cara, the witness, in a claim of her own.
+        for path in (self.root / 'sources' / 'notes').glob('*.md'):
+            path.unlink()
+        self._write_source(NOTICE, 'Marriage notice',
+                           _claim(WED_NOTICE, 'marriage', [ADA, BEN], '1871-02-15')
+                           + _claim('c-5555555555', 'event', [CARA], '1871-02-15',
+                                    subtype='witness'))
+        self._write_source(BIBLE, 'License',
+                           _claim(WED_BIBLE, 'marriage', [ADA, BEN], '1871-02-15')
+                           + _claim('c-6666666666', 'event', [CARA], '1871-02-15',
+                                    subtype='witness'))
+        [day] = event_candidates(self.build())
+        self.assertEqual(sorted(day['people']), sorted([ADA, BEN, CARA]))
+        self.assertEqual(len(day['claims']), 4)
+
     def test_one_column_naming_both_couples_does_not_join_them(self) -> None:
         # The Gazette's marriages column names both couples in one source.
         # The weddings stay apart, and the report line says the other one
