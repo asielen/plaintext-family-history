@@ -165,7 +165,8 @@ from _lib import (
     repeats_family_event, # an own line that only repeats a family line,
     claim_about_fact,     # is a residence/occupation claim about this person? (compare's rule),
     claim_has_dates,
-    claim_places_match,   # two residence records at one place (timeline spans),
+    claim_place_parts,    # a written-out place, part by part,
+    claim_places_match,   # two residence records at exactly one place (timeline spans),
     claim_role_pairs,
     same_fact_records_disagree,  # the fha compare rule: two records of one fact that cannot both be true,
     spouse_parties,       # which couple a marriage record is of,
@@ -1181,13 +1182,14 @@ def _collapse_timeline_rows(
         `corroborates:` links, which in real archives often join records that
         cannot be one event. A record joins the first line it agrees with in
         full; one that disagrees starts its own line, so a conflict stays in
-        sight. The line shows the record the site would headline
-        (`vital_pick_key`).
+        sight; so does a registered place against a written-out one
+        (`_places_not_comparable`), and a negated record never folds. The
+        line shows the record the site would headline (`vital_pick_key`).
       - Residence and occupation: records about him (`claim_about_fact`) in a
-        row, in date order, become a span ("1870 to 1880") while they name
-        the same place (`claim_places_match`) or, for an occupation, the same
-        words. A move is the gap between two spans. Undated records stay on
-        their own lines.
+        row, in date order, become a span ("1870 to 1880", to the latest date
+        any of them gives) while they name exactly the same place
+        (`claim_places_match`) or, for an occupation, the same words. A move
+        is the gap between two spans. Undated records stay on their own lines.
 
     Settled and parked records never share a line, so a line's tag stays
     true. Every source of every folded record is cited on its line, with the
@@ -1214,7 +1216,9 @@ def _collapse_timeline_rows(
     clusters: dict[tuple, list[list[int]]] = {}
     facts: dict[int, dict] = {}
     for i, r in enumerate(rows):
-        if r.get('kind') or r['type'] not in _ONE_EVENT_TYPES:
+        # A negated record ("no death record found") is not evidence for the
+        # thing it denies (SPEC §8), so it never counts toward a folded line.
+        if r.get('kind') or r.get('negated') or r['type'] not in _ONE_EVENT_TYPES:
             continue
         if not claim_is_own_vital(conn, pid, r['id'], r['type'], vital_cache):
             continue
@@ -1222,7 +1226,8 @@ def _collapse_timeline_rows(
                   if r['type'] == 'marriage' else None)
         facts[i] = dict(r, couple=couple)
         for cluster in clusters.setdefault((r['type'], couple, standing(r)), []):
-            if not any(same_fact_records_disagree(conn, facts[i], facts[j]) for j in cluster):
+            if not any(same_fact_records_disagree(conn, facts[i], facts[j])
+                       or _places_not_comparable(facts[i], facts[j]) for j in cluster):
                 cluster.append(i)
                 break
         else:
@@ -1234,12 +1239,13 @@ def _collapse_timeline_rows(
     for span_type in _SPAN_TYPES:
         run: list[int] = []
         for i, r in enumerate(rows):
-            if (r.get('kind') or r['type'] != span_type
+            if (r.get('kind') or r.get('negated') or r['type'] != span_type
                     or not claim_has_dates(r['date_min'], r['date_max'])
                     or not claim_about_fact(pid, span_type, span_type, pairs(r['id']))):
                 continue
-            if run and standing(rows[run[0]]) == standing(r) and all(
-                    _same_span(conn, rows[j], r) for j in run):
+            # `_same_span` is an exact match, so the run's first record
+            # stands for all of it: one check per record, however long the run.
+            if run and standing(rows[run[0]]) == standing(r) and _same_span(rows[run[0]], r):
                 run.append(i)
                 continue
             if len(run) > 1:
@@ -1255,7 +1261,12 @@ def _collapse_timeline_rows(
         head = members[0] if is_span else min(members, key=lambda j: vital_pick_key(rows[j]))
         line = dict(rows[head], members=[rows[j] for j in members])
         if is_span:
-            line['span_end'] = rows[members[-1]]['date_edtf']
+            # The span runs to the latest date any record gives ("1872/1890"
+            # ends it in 1890), not to the last one sorted.
+            last = max(members, key=lambda j: (str(rows[j]['date_max'] or ''), j))
+            end = str(rows[last]['date_edtf'] or '')
+            tail = end.rsplit('/', 1)[-1]
+            line['span_end'] = tail if '/' in end and tail not in ('', '..') else end
             # An age at the first record would read as the age for the whole span.
             line['age_text'] = None
         folded_at[head] = line
@@ -1269,16 +1280,29 @@ def _collapse_timeline_rows(
     return out
 
 
-def _same_span(conn: sqlite3.Connection, a: dict, b: dict) -> bool:
+def _same_span(a: dict, b: dict) -> bool:
     """Do two residence (or two occupation) records say the same thing, so
-    they belong to one span? A residence: the same place, both named the same
-    way (`claim_places_match`). An occupation: the same words, case and
-    spacing aside."""
+    they belong to one span? A residence: exactly the same place, the same
+    registered place or the same written-out words (`claim_places_match`);
+    "Kansas" then "Topeka" stay two lines, so the finer place is never hidden
+    behind the coarser. An occupation: the same words, case and spacing
+    aside."""
     if a['type'] == 'residence':
-        return claim_places_match(conn, a, b)
+        return claim_places_match(a, b)
     va = ' '.join(str(a['value'] or '').casefold().split())
     vb = ' '.join(str(b['value'] or '').casefold().split())
     return bool(va) and va == vb
+
+
+def _places_not_comparable(a: dict, b: dict) -> bool:
+    """One record names a registered place and the other only writes one
+    out: `fha compare`'s rule cannot weigh them (a registered Fairview
+    against "Ohio"), so the timeline keeps them on their own lines rather
+    than hide a birthplace conflict behind a record count."""
+    if bool(a['place_id']) == bool(b['place_id']):
+        return False
+    written = b if a['place_id'] else a
+    return bool(claim_place_parts(written['place_text']))
 
 
 _FAMILY_VERBS = {'birth': 'born', 'death': 'died', 'burial': 'buried', 'marriage': 'married'}
@@ -1397,7 +1421,7 @@ def _generate_timeline(
         f"""
         SELECT DISTINCT c.id, c.date_edtf, c.date_min, c.date_max, c.type, c.value,
                c.place_id, c.place_text, c.source_id,
-               c.status, c.confidence, c.reviewed
+               c.status, c.confidence, c.reviewed, COALESCE(c.negated, 0) AS negated
         FROM claim_persons cp
         JOIN claims c ON cp.claim_id = c.id
         WHERE cp.person_id = ? AND (c.status = 'accepted' OR {PARKED_CLAIM_SQL})

@@ -5061,6 +5061,11 @@ def _check_calendar_gaps(registry: Registry, findings: list[Finding]) -> None:
             findings.append(Finding('W', 'W172', Path(path), message))
 
 
+# A home or a job lasts years: an 1870 census and an 1880 one can both
+# support "he lived in Fairview", so W174 never holds their dates apart.
+_W174_STATE_TYPES = ('residence', 'occupation')
+
+
 def _check_corroboration_dates(registry: Registry, findings: list[Finding],
                                alias_map: dict | None = None) -> None:
     """W174: "Claims c-a (dated 1838) and c-b (dated 1845) are linked as
@@ -5075,7 +5080,9 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
     number of steps. Inside it, two claims of the same type whose date
     ranges cannot overlap (`_lib.claim_dates_rule_out`, the rule `fha
     compare` uses) are reported. Claims of different types (a birth and its
-    baptism) are not compared, and an undated claim never conflicts.
+    baptism) are not compared, nor residence or occupation records, which
+    describe years rather than one day; an undated claim, or one whose date
+    cannot be read (E014 reports it), never conflicts.
     Rejected and superseded claims are left out. One finding per cluster,
     for its first such pair by claim id, filed on that claim's source
     record. Report only."""
@@ -5112,10 +5119,19 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
     members: dict[str, list[str]] = {}
     for cid in sorted(set(carriers) | {t for ts in carriers.values() for t in ts}):
         members.setdefault(find(cid), []).append(cid)
+    def bounds_of(claim: dict) -> tuple[str, str]:
+        # A date lint cannot read (`1840-13`) is E014's to report; here it
+        # counts as undated, so one typo never stops the whole lint run.
+        try:
+            return edtf_bounds(optional_scalar(claim.get('date')))
+        except ValueError:
+            return ('', '')
+
     for cluster in sorted(members.values()):
-        bounds = {c: edtf_bounds(optional_scalar(claims[c].get('date'))) for c in cluster}
+        bounds = {c: bounds_of(claims[c]) for c in cluster}
         pair = next(((a, b) for i, a in enumerate(cluster) for b in cluster[i + 1:]
                      if str(claims[a].get('type') or '') == str(claims[b].get('type') or '')
+                     and str(claims[a].get('type') or '') not in _W174_STATE_TYPES
                      and claim_dates_rule_out(*bounds[a], *bounds[b])), None)
         if pair is None:
             continue

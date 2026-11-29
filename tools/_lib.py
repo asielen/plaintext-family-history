@@ -153,7 +153,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 dates (claim_dates_rule_out) or places
 #                                 (claim_places_rule_out); read by compare, the
 #                                 timeline view and lint W174
-#    claim_places_match        - do two records name one place (timeline spans)
+#    claim_places_match        - do two records name exactly one place (timeline spans)
 #    vital_pick_key           - which of a person's own accepted vitals is the
 #                                 headline: most exact date, then confidence (#201)
 #    social_parties            - who a friend/associate/neighbor claim says knew
@@ -2078,18 +2078,18 @@ def claim_places_rule_out(conn: Any, a: Any, b: Any) -> bool:
     return not all(part in rest for part in short)
 
 
-def claim_places_match(conn: Any, a: Any, b: Any) -> bool:
-    """Do two records name one place? Stricter than `claim_places_rule_out`:
-    both must name a place, both registered or both written out, and neither
-    may rule the other out. The timeline joins residence records into one
-    span only on this, so a registered Fairview never swallows a written-out
-    Easton, New York."""
-    if bool(a['place_id']) != bool(b['place_id']):
-        return False
-    if not a['place_id'] and not (claim_place_parts(a['place_text'])
-                                  and claim_place_parts(b['place_text'])):
-        return False
-    return not claim_places_rule_out(conn, a, b)
+def claim_places_match(a: Any, b: Any) -> bool:
+    """Do two records name exactly one place? Stricter than
+    `claim_places_rule_out`: both registered as the same place, or both
+    written out in the same words (case and punctuation aside). A coarser
+    place is not a match here: "Kansas" then "Topeka" are two lines, so the
+    timeline never hides the finer place behind the coarser, and a
+    registered Fairview never swallows a written-out Easton, New York.
+    The timeline joins residence records into one span only on this."""
+    if a['place_id'] or b['place_id']:
+        return normalize_id(str(a['place_id'] or '')) == normalize_id(str(b['place_id'] or ''))
+    pa = claim_place_parts(a['place_text'])
+    return bool(pa) and pa == claim_place_parts(b['place_text'])
 
 
 def same_fact_records_disagree(conn: Any, a: Any, b: Any) -> bool:

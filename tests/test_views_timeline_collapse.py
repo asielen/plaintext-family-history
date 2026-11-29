@@ -221,6 +221,62 @@ class SpanTests(_CollapseBase):
         self.assertIn('(2 records)', html_text)
 
 
+class ReviewFixTests(_CollapseBase):
+    """Review of PR #553: records whose fold would hide something stay apart."""
+
+    def _places(self) -> None:
+        # Lower-case ids, so the index resolves `within:` and the place
+        # hierarchy part of the rule is really exercised.
+        (self.root / 'places' / 'places.yaml').write_text(
+            f'- id: {KANSAS.lower()}\n  name: Kansas\n  hierarchy: Kansas, USA\n'
+            f'- id: {FAIRVIEW.lower()}\n  name: Fairview\n  hierarchy: Fairview, Kansas, USA\n'
+            f'  within: {KANSAS.lower()}\n'
+            f'- id: {TOPEKA.lower()}\n  name: Topeka\n  hierarchy: Topeka, Kansas, USA\n'
+            f'  within: {KANSAS.lower()}\n', encoding='utf-8')
+
+    def test_a_registered_birthplace_and_a_written_one_stay_apart(self):
+        # "Fairview" (registered) and "Ohio" (written out) cannot be weighed
+        # against each other; folding them hid the conflict behind a count.
+        self._places()
+        self._write(
+            _claim('C-1000000001', 'birth', 'Cur born 1840 at Fairview', '1840',
+                   place=FAIRVIEW.lower()),
+            _claim('C-1000000002', 'birth', 'Cur born 1840 in Ohio', '1840',
+                   place_text='Ohio, USA'))
+        births = self._lines(self._timeline(), '- birth:')
+        self.assertEqual(len(births), 2, births)
+        self.assertTrue(any('Ohio' in ln for ln in births), births)
+
+    def test_a_negated_record_is_not_counted_as_support(self):
+        self._write(
+            _claim('C-1000000001', 'death', 'Cur died 1923', '1923-04-02'),
+            _claim('C-1000000002', 'death', 'No death record found in the Ohio index',
+                   '1900/1950') + '  negated: true\n')
+        deaths = self._lines(self._timeline(), '- death:')
+        self.assertEqual(len(deaths), 2, deaths)
+        self.assertFalse(any('records)' in ln for ln in deaths), deaths)
+        self.assertTrue(any('No death record found' in ln for ln in deaths), deaths)
+
+    def test_a_coarse_residence_does_not_swallow_the_finer_town(self):
+        self._places()
+        self._write(
+            _claim('C-3000000001', 'residence', 'Cur in Kansas', '1870', place=KANSAS.lower()),
+            _claim('C-3000000002', 'residence', 'Cur in Topeka', '1875', place=TOPEKA.lower()))
+        lines = self._lines(self._timeline(), 'residence:')
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(any('Topeka' in ln for ln in lines), lines)
+
+    def test_a_span_runs_to_the_latest_date_its_records_give(self):
+        self._write(
+            _claim('C-3000000001', 'residence', 'Cur in Fairview', '1870', place=FAIRVIEW),
+            _claim('C-3000000002', 'residence', 'Cur in Fairview (deeds)', '1872/1890',
+                   place=FAIRVIEW),
+            _claim('C-3000000003', 'residence', 'Cur in Fairview', '1875', place=FAIRVIEW))
+        lines = self._lines(self._timeline(), 'residence:')
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('- 1870 to 1890 - residence:'), lines[0])
+
+
 class NothingLostTests(_CollapseBase):
     def test_every_source_still_appears(self):
         self._write(

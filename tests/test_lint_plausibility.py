@@ -988,9 +988,10 @@ class CorroborationDatesW174Tests(_PlausibilityBase):
     S1, S2, S3 = 'S-1111111111', 'S-2222222222', 'S-3333333333'
 
     def _linked(self, date_a: str, date_b: str, *, type_b: str = 'birth',
-                status_b: str = 'accepted', target: str = 'C-2222222222') -> None:
+                status_b: str = 'accepted', target: str = 'C-2222222222',
+                type_a: str = 'birth') -> None:
         self._person(self.ADA, 'Ada Hartley')
-        self._source(self.S1, self._claim('C-1111111111', 'birth', [self.ADA], date=date_a,
+        self._source(self.S1, self._claim('C-1111111111', type_a, [self.ADA], date=date_a,
                                           extra=f'  corroborates: [{target}]\n'))
         self._source(self.S2, self._claim('C-2222222222', type_b, [self.ADA], date=date_b,
                                           status=status_b))
@@ -1044,6 +1045,21 @@ class CorroborationDatesW174Tests(_PlausibilityBase):
     def test_a_wrapped_link_target_is_read(self) -> None:
         self._linked('1838', '1845', target='"[[C-2222222222]]"')
         self.assertEqual(len(self._codes('W174')), 1)
+
+    def test_a_date_typo_in_a_cluster_does_not_stop_lint(self) -> None:
+        # Review of PR #553: one unreadable date crashed the whole lint run,
+        # hiding the E014 that tells him which claim to fix.
+        self._linked('1840-13', '1845')
+        self.assertEqual(self._codes('W174'), [])
+        self.assertTrue(self._codes('E014'))
+
+    def test_residences_and_occupations_years_apart_are_silent(self) -> None:
+        # A home or a job lasts years: an 1870 census and an 1880 one can
+        # both support "he lived in Fairview".
+        for ctype in ('residence', 'occupation'):
+            with self.subTest(ctype=ctype):
+                self._linked('1870', '1880', type_a=ctype, type_b=ctype)
+                self.assertEqual(self._codes('W174'), [])
 
 
 if __name__ == '__main__':
