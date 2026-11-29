@@ -1,0 +1,581 @@
+"""
+test_event_privacy.py - the one reader that decides what a shared copy shows
+of an event (SPEC §21a, plan 20 step 6a).
+
+When the owner gathers his grandfather's funeral into one record, the family
+site may show it, but never with his living cousin's name on it, never with a
+photo of her, and never at all when the event is hers. These tests are the
+plan's sixteen privacy fixtures, written before the reader, plus the
+invariants: a withheld event leaves nothing a page could count, and nothing
+in a public view would be withheld on its own.
+
+The site-side rules come from a real `_SiteBuilder` over a tiny archive
+(`site_event_rules` below), so the reader is tested against the predicates the
+site already uses for photos, sources and claims, not against copies of them.
+Step 6b moves `site_event_rules` into site.py; step 7 adds the packet's own.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib.util
+import itertools
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+import index as index_mod  # noqa: E402
+import lint  # noqa: E402
+from _lib import (  # noqa: E402
+    CLAIM_WITHHELD, EVENT_AUDIENCE_PACKET, EVENT_WITHHELD, LIVING_PERSON_LABEL,
+    RESTRICTED_PERSON_LABEL, EventPrivacyRules, PublicEvent, event_privacy_rules,
+    event_withheld_reason, load_fha_yaml, public_event_view, public_events, read_event,
+    read_events, read_restriction_marker,
+)
+
+# tools/site.py, loaded under its own name: `import site` is Python's own.
+_spec = importlib.util.spec_from_file_location('fha_site', ROOT / 'tools' / 'site.py')
+site_mod = importlib.util.module_from_spec(_spec)
+sys.modules['fha_site'] = site_mod
+_spec.loader.exec_module(site_mod)
+
+# People. Thomas and Margaret have died; Livia and Leo are living; Una's
+# living flag is unknown; Rosa asked to be left out; Beth asked by request.
+THOMAS, MARGARET, LIVIA, ROSA, BETH, UNA, LEO = (
+    'p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'p-cccccccccc', 'p-dddddddddd', 'p-eeeeeeeeee',
+    'p-ffffffffff', 'p-gggggggggg')
+NOTICE, OBIT, PHOTO, REUNION, SEALED = (
+    's-1111111111', 's-2222222222', 's-3333333333', 's-4444444444', 's-5555555555')
+MARRIAGE, BURIAL, GATHERING, SEALED_CLAIM = (
+    'c-1111111111', 'c-2222222222', 'c-4444444444', 'c-5555555555')
+
+E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11, E12, E13, E14 = (
+    'e-1111111111', 'e-2222222222', 'e-3333333333', 'e-4444444444', 'e-5555555555',
+    'e-6666666666', 'e-7777777777', 'e-8888888888', 'e-9999999999', 'e-aaaaaaaaaa',
+    'e-bbbbbbbbbb', 'e-cccccccccc', 'e-dddddddddd', 'e-eeeeeeeeee')
+E_MARKED, E_DNA, E_BYREQ_EVENT, E_NO_EVIDENCE, E_UNREADABLE, E_UNKNOWN_ATT, E_FENCED = (
+    'e-ffffffffff', 'e-gggggggggg', 'e-hhhhhhhhhh', 'e-jjjjjjjjjj', 'e-kkkkkkkkkk',
+    'e-mmmmmmmmmm', 'e-nnnnnnnnnn')
+
+
+def _person(root: Path, pid: str, name: str, *, living: str = 'false', extra: str = '') -> None:
+    first, last = name.lower().split()
+    (root / 'people' / f'{last}__{first}_{pid}.md').write_text(
+        f'---\nid: {pid}\nname: {name}\nliving: {living}\ntier: curated\n{extra}---\n\n'
+        f'# {name}\n', encoding='utf-8')
+
+
+def _claim(cid: str, ctype: str, persons: list[str], roles: str, date: str) -> str:
+    return (f'- id: {cid}\n  type: {ctype}\n  value: {ctype}\n'
+            f'  persons: [{", ".join(persons)}]\n  roles: {roles}\n  date: {date}\n'
+            '  status: accepted\n  reviewed: 2026-01-01\n'
+            '  information: primary\n  evidence: direct\n')
+
+
+def _source(root: Path, sid: str, title: str, stype: str, people: list[str],
+            claims: str = '', extra: str = '') -> None:
+    folder = root / 'sources' / stype
+    folder.mkdir(parents=True, exist_ok=True)
+    people_yaml = ''.join(f'\n  - "[[{p}]]"' for p in people)
+    text = (f'---\nid: {sid}\naliases: [{sid}]\ntitle: {title}\nsource_type: {stype}\n'
+            f'people:{people_yaml or " []"}\n{extra}---\n\n# {title}\n')
+    if claims:
+        text += f'\n## Claims\n```yaml\n{claims}```\n'
+    (folder / f'{title.lower().replace(" ", "-")}_{sid}.md').write_text(text, encoding='utf-8')
+
+
+def _links(ids) -> str | None:
+    if ids is None:
+        return None
+    return ''.join(f'\n  - "[[{i}]]"' for i in ids)
+
+
+def _event(root: Path, eid: str, *, kind: str, subjects, people=(), sources=(),
+           claims=(), story: str = '', extra: str = '', title: str | None = None) -> Path:
+    fields = {
+        'id': eid,
+        'aliases': f'\n  - {eid}',
+        'title': title or f'Event {eid}',
+        'kind': kind,
+        'date': '1900',
+        'subjects': subjects if isinstance(subjects, str) else _links(subjects),
+        'people': _links(people) if people else None,
+        'sources': _links(sources) if sources else None,
+        'claims': _links(claims) if claims else None,
+        'created': '2026-11-29',
+    }
+    lines = ['---'] + [f'{k}: {v}' for k, v in fields.items() if v is not None]
+    if extra:
+        lines.append(extra.rstrip('\n'))
+    lines += ['---', '']
+    path = root / 'events' / f'event_{eid}.md'
+    path.write_text('\n'.join(lines) + '\n> Purpose block.\n\n'
+                    f'## Story\n{story}\n\n## Notes\nNever published.\n', encoding='utf-8')
+    return path
+
+
+def build_fixture_archive(root: Path) -> None:
+    """The sixteen fixtures' archive: seven people, five sources, one event
+    file per fixture (and a few more for the withhold-whole rules)."""
+    (root / 'fha.yaml').write_text('roots:\n  documents: documents\n', encoding='utf-8')
+    for folder in ('people', 'places', 'events'):
+        (root / folder).mkdir()
+    (root / 'places' / 'places.yaml').write_text('[]\n', encoding='utf-8')
+    _person(root, THOMAS, 'Thomas Hartley')
+    _person(root, MARGARET, 'Margaret Cole')
+    _person(root, LIVIA, 'Livia Hartley', living='true')
+    _person(root, ROSA, 'Rosa Hartley', extra='restricted: true\n')
+    _person(root, BETH, 'Beth Hartley', extra='restricted: by-request\n')
+    _person(root, UNA, 'Una Hartley', living='unknown')
+    _person(root, LEO, 'Leo Hartley', living='true')
+
+    _source(root, NOTICE, 'Marriage notice', 'newspaper', [THOMAS, MARGARET],
+            _claim(MARRIAGE, 'marriage', [THOMAS, MARGARET],
+                   f'{{spouse: [{THOMAS}, {MARGARET}]}}', '1871-02'))
+    _source(root, OBIT, 'Obituary', 'newspaper', [THOMAS],
+            _claim(BURIAL, 'burial', [THOMAS], f'{{deceased: [{THOMAS}]}}', '1920-05'))
+    # A photograph of Thomas with his living granddaughter (fixture 14).
+    _source(root, PHOTO, 'Garden photo', 'photo', [THOMAS, LIVIA])
+    # A newspaper item on the reunion, naming Thomas (fixture 8).
+    _source(root, REUNION, 'Reunion notice', 'newspaper', [THOMAS],
+            _claim(GATHERING, 'event', [THOMAS], f'{{subject: [{THOMAS}]}}', '1985-07'))
+    # A sealed record: a restricted source and claim.
+    _source(root, SEALED, 'Sealed letter', 'letter', [MARGARET],
+            _claim(SEALED_CLAIM, 'residence', [MARGARET], f'{{subject: [{MARGARET}]}}', '1890'),
+            extra='restricted: true\n')
+
+    # 1. Everyone deceased.
+    _event(root, E1, kind='wedding', subjects=[THOMAS, MARGARET], people=[THOMAS, MARGARET],
+           sources=[NOTICE], claims=[MARRIAGE], title='Hartley-Cole wedding',
+           story=f'[[{THOMAS}|Thomas]] married [[{MARGARET}|Margaret]] [[{NOTICE}]].')
+    # 2. Deceased subject, a living attendee linked in the story.
+    _event(root, E2, kind='funeral', subjects=[THOMAS], people=[THOMAS, LIVIA],
+           sources=[OBIT], claims=[BURIAL],
+           story=f'[[{LIVIA}|Livia Hartley]] spoke for [[{THOMAS}|Thomas]] [[{OBIT}]].')
+    # 3. One living subject.
+    _event(root, E3, kind='birthday', subjects=[LIVIA], people=[LIVIA], sources=[OBIT])
+    # 4. One restricted subject.
+    _event(root, E4, kind='wedding', subjects=[ROSA], people=[ROSA], sources=[OBIT])
+    # 5. A restricted attendee.
+    _event(root, E5, kind='memorial', subjects=[THOMAS], people=[THOMAS, ROSA],
+           sources=[OBIT], story=f'[[{ROSA}|Rosa]] laid the wreath [[{OBIT}]].')
+    # 6. A by-request attendee linked in the story.
+    _event(root, E6, kind='memorial', subjects=[THOMAS], people=[THOMAS, BETH],
+           sources=[OBIT], story=f'[[{BETH}|Beth]] sang [[{OBIT}]].')
+    # 7. `subjects:` blank.
+    _event(root, E7, kind='visit', subjects=None, people=[THOMAS], sources=[OBIT])
+    # 8. `subjects: none`, living and deceased mixed, with a source.
+    _event(root, E8, kind='reunion', subjects='none', people=[THOMAS, LIVIA],
+           sources=[REUNION], claims=[GATHERING],
+           story=f'[[{THOMAS}|Thomas]] and [[{LIVIA}|Livia]] posed [[{REUNION}]].')
+    # 9. `subjects: none`, everyone living.
+    _event(root, E9, kind='reunion', subjects='none', people=[LIVIA, LEO], sources=[OBIT])
+    # 10. `subjects: none` on a birthday.
+    _event(root, E10, kind='Birthday', subjects='none', people=[THOMAS], sources=[OBIT])
+    # 11. A living attendee's full name typed as plain text.
+    _event(root, E11, kind='funeral', subjects=[THOMAS], people=[THOMAS, LIVIA],
+           sources=[OBIT], story=f'Livia Hartley read the eulogy [[{OBIT}]].')
+    # 12. A name in `subjects:` that names nobody.
+    _event(root, E12, kind='funeral', subjects=f'\n  - "[[{THOMAS}]]"\n  - "[[Mary Nobody]]"',
+           people=[THOMAS], sources=[OBIT])
+    # 13. A damaged AI-DRAFT marker in the story.
+    _event(root, E13, kind='funeral', subjects=[THOMAS], people=[THOMAS], sources=[OBIT],
+           story=f'Thomas was buried [[{OBIT}]]. <!-- AI-DRAFT by agent, never closed')
+    # 14. Only a photo, and it shows a living person.
+    _event(root, E14, kind='party', subjects=[THOMAS], people=[THOMAS], sources=[PHOTO])
+
+    # The other withhold-whole rules of SPEC §21a.
+    _event(root, E_MARKED, kind='funeral', subjects=[THOMAS], people=[THOMAS],
+           sources=[OBIT], extra='restricted: true')
+    _event(root, E_DNA, kind='visit', subjects=[THOMAS], people=[THOMAS],
+           sources=[OBIT], extra='restricted: dna')
+    _event(root, E_BYREQ_EVENT, kind='visit', subjects=[THOMAS], people=[THOMAS],
+           sources=[OBIT], extra='restricted: by-request')
+    _event(root, E_NO_EVIDENCE, kind='reunion', subjects='none', people=[THOMAS],
+           sources=[SEALED], claims=[SEALED_CLAIM])
+    (root / 'events' / f'event_{E_UNREADABLE}.md').write_text(
+        f'---\nid: {E_UNREADABLE}\ntitle: [unclosed\n---\n', encoding='utf-8')
+    _event(root, E_UNKNOWN_ATT, kind='funeral', subjects=[THOMAS], people=[THOMAS, UNA],
+           sources=[OBIT], story=f'[[Una Hartley]] and [[{UNA}]] came; so did {UNA}.')
+    _event(root, E_FENCED, kind='funeral', subjects=[THOMAS], people=[THOMAS], sources=[OBIT],
+           story=(f'Thomas was buried in May [[{OBIT}]].\n\n'
+                  'A guess about the hymn. <!-- AI-DRAFT by agent on 2026-11-29 -->\n\n'
+                  '<!-- private -->His niece wept.<!-- /private -->\n\nThe end.'))
+
+
+def site_event_rules(builder) -> EventPrivacyRules:
+    """The site's existing rules handed to the shared reader: the redaction
+    and restriction checks names and photos already use, the source pages
+    `prepare()` decided, the claim rule the timelines use and the photo gate.
+    STEP 6b: move this into site.py as a `_SiteBuilder` method."""
+    conn = builder.conn
+
+    def claim_public(cid: str) -> bool:
+        row = conn.execute('SELECT status, source_id FROM claims WHERE id = ?', (cid,)).fetchone()
+        if row is None or row['status'] != 'accepted':
+            return False
+        if builder._claim_verdicts.get(cid) == CLAIM_WITHHELD:
+            return False
+        return builder._claim_row_is_publishable(cid, row['source_id'], row['status'])
+
+    def source_photos(sid: str) -> list[str]:
+        if builder.photos_conn is None:
+            return []
+        return [r[0] for r in builder.photos_conn.execute(
+            'SELECT path FROM photos WHERE source_id = ?', (sid,))]
+
+    return event_privacy_rules(
+        conn,
+        person_living=builder._pid_is_redacted,
+        person_restriction=lambda pid: True if builder._pid_is_restricted(pid) else None,
+        claim_public=claim_public,
+        source_public=lambda sid: sid in builder.source_pages,
+        source_photos=source_photos,
+        photo_public=builder._photo_is_public,
+        alias_map=builder.alias_map,
+        alias_candidates=builder._alias_candidates,
+    )
+
+
+class _FixtureArchive(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.root = Path(cls._tmp.name)
+        build_fixture_archive(cls.root)
+        cls.cfg = load_fha_yaml(cls.root)
+        index_mod.build_index(cls.root, cls.cfg)
+        cls.conn = sqlite3.connect(str(cls.root / '.cache' / 'index.sqlite'))
+        cls.addClassCleanup(cls.conn.close)
+        cls.conn.row_factory = sqlite3.Row
+        cls.builder = site_mod._SiteBuilder(cls.conn, cls.root, cls.cfg,
+                                            cls.root / '.cache' / 'site', linked=False)
+        cls.addClassCleanup(cls.builder.close)
+        cls.builder.prepare()
+        cls.rules = site_event_rules(cls.builder)
+        cls.findings, _reg = lint._run_lint_core(cls.root, cls.cfg)
+
+    def event(self, eid: str):
+        return read_event(self.root / 'events' / f'event_{eid}.md')
+
+    def view(self, eid: str, **kw):
+        return public_event_view(self.event(eid), self.rules, **kw)
+
+    def lint_codes(self, eid: str) -> set[str]:
+        return {f.code for f in self.findings if eid in str(f.path)}
+
+
+class SitePrivacyFixtureTests(_FixtureArchive):
+    """Plan 20's fixtures 1-14, through the site's own rules."""
+
+    def test_01_everyone_deceased_shows_the_whole_event(self) -> None:
+        view = self.view(E1)
+        self.assertIsInstance(view, PublicEvent)
+        self.assertEqual((view.id, view.title, view.kind, view.date),
+                         (E1, 'Hartley-Cole wedding', 'wedding', '1900'))
+        self.assertEqual(view.people, (THOMAS, MARGARET))
+        self.assertEqual(view.subjects, (THOMAS, MARGARET))
+        self.assertEqual(view.story, f'[[{THOMAS}|Thomas]] married [[{MARGARET}|Margaret]] '
+                                     f'[[{NOTICE}]].')
+        self.assertEqual(view.sources, (NOTICE,))
+        self.assertEqual(view.claims, (MARRIAGE,))
+
+    def test_02_living_attendee_left_off_and_anonymized(self) -> None:
+        view = self.view(E2)
+        self.assertEqual(view.people, (THOMAS,))
+        self.assertEqual(view.story, f'{LIVING_PERSON_LABEL} spoke for [[{THOMAS}|Thomas]] '
+                                     f'[[{OBIT}]].')
+        self.assertEqual(LIVING_PERSON_LABEL, '[Living Person]')
+        self.assertNotIn('Livia', view.story)
+
+    def test_03_living_subject_withholds_the_event(self) -> None:
+        # The member claims still show as their own lines (step 6b's timeline).
+        self.assertIs(self.view(E3), EVENT_WITHHELD)
+
+    def test_04_restricted_subject_withholds_the_event(self) -> None:
+        self.assertIs(self.view(E4), EVENT_WITHHELD)
+
+    def test_05_restricted_attendee_left_off_and_anonymized(self) -> None:
+        view = self.view(E5)
+        self.assertEqual(view.people, (THOMAS,))
+        self.assertEqual(view.story, f'{RESTRICTED_PERSON_LABEL} laid the wreath [[{OBIT}]].')
+        self.assertEqual(RESTRICTED_PERSON_LABEL, '[Restricted Person]')
+
+    def test_06_by_request_attendee_anonymized_and_lint_warns(self) -> None:
+        view = self.view(E6)
+        self.assertEqual(view.people, (THOMAS,))
+        self.assertEqual(view.story, f'{RESTRICTED_PERSON_LABEL} sang [[{OBIT}]].')
+        self.assertIn('W181', self.lint_codes(E6))
+
+    def test_07_blank_subjects_withholds_the_event(self) -> None:
+        self.assertIs(self.view(E7), EVENT_WITHHELD)
+
+    def test_08_group_event_with_living_and_deceased_is_shown(self) -> None:
+        view = self.view(E8)
+        self.assertIsInstance(view, PublicEvent)
+        self.assertTrue(view.group)
+        self.assertEqual(view.subjects, ())
+        self.assertEqual(view.people, (THOMAS,))
+        self.assertEqual(view.story, f'[[{THOMAS}|Thomas]] and {LIVING_PERSON_LABEL} posed '
+                                     f'[[{REUNION}]].')
+        self.assertEqual(view.sources, (REUNION,))
+
+    def test_09_group_event_of_living_people_withheld(self) -> None:
+        self.assertIs(self.view(E9), EVENT_WITHHELD)
+
+    def test_10_none_on_a_birthday_withheld_and_lint_warns(self) -> None:
+        self.assertIs(self.view(E10), EVENT_WITHHELD)
+        self.assertIn('W179', self.lint_codes(E10))
+
+    def test_11_typed_name_ships_as_written_and_lint_warns(self) -> None:
+        view = self.view(E11)
+        self.assertEqual(view.story, f'Livia Hartley read the eulogy [[{OBIT}]].')
+        self.assertEqual(view.people, (THOMAS,))
+        self.assertIn('W180', self.lint_codes(E11))
+
+    def test_12_unresolved_subject_withholds_the_event(self) -> None:
+        self.assertIs(self.view(E12), EVENT_WITHHELD)
+
+    def test_13_damaged_draft_marker_withholds_the_story_only(self) -> None:
+        view = self.view(E13)
+        self.assertIsInstance(view, PublicEvent)
+        self.assertIsNone(view.story)
+        self.assertEqual(view.people, (THOMAS,))
+
+    def test_14_only_a_photo_of_a_living_person_withholds_the_event(self) -> None:
+        self.assertNotIn(PHOTO, self.builder.source_pages)
+        self.assertIs(self.view(E14), EVENT_WITHHELD)
+
+
+class WithholdWholeRuleTests(_FixtureArchive):
+    """SPEC §21a's other reasons to keep an event home."""
+
+    def test_any_restricted_marker_withholds(self) -> None:
+        for eid in (E_MARKED, E_DNA, E_BYREQ_EVENT):
+            with self.subTest(eid):
+                self.assertIs(self.view(eid), EVENT_WITHHELD)
+
+    def test_no_public_member_record_withholds(self) -> None:
+        self.assertIs(self.view(E_NO_EVIDENCE), EVENT_WITHHELD)
+
+    def test_unreadable_file_withholds(self) -> None:
+        self.assertIs(self.view(E_UNREADABLE), EVENT_WITHHELD)
+
+    def test_reason_is_for_the_owner_only(self) -> None:
+        self.assertIsNone(event_withheld_reason(self.event(E1), self.rules))
+        self.assertIn('living', event_withheld_reason(self.event(E3), self.rules))
+        self.assertIn('subjects', event_withheld_reason(self.event(E7), self.rules))
+
+    def test_unknown_attendee_reads_as_living_by_link_name_and_bare_id(self) -> None:
+        view = self.view(E_UNKNOWN_ATT)
+        self.assertEqual(view.people, (THOMAS,))
+        self.assertEqual(view.story, f'{LIVING_PERSON_LABEL} and {LIVING_PERSON_LABEL} came; '
+                                     f'so did {LIVING_PERSON_LABEL}.')
+
+    def test_drafts_and_private_fences_are_cut(self) -> None:
+        # A draft runs back to the last heading or marker, so the paragraph
+        # above it goes too (§16c, failing closed); the text after survives.
+        story = self.view(E_FENCED).story
+        self.assertEqual(story, 'The end.')
+        for gone in ('hymn', 'AI-DRAFT', 'niece', 'private'):
+            self.assertNotIn(gone, story)
+
+    @staticmethod
+    def _example_views(funeral_claim: bool) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'archive'
+            shutil.copytree(ROOT / 'example-archive', root,
+                            ignore=shutil.ignore_patterns('generated', '.cache'))
+            if funeral_claim:
+                path = root / 'events' / 'james-bradford-funeral_e-p2kzccfeth.md'
+                text = path.read_text(encoding='utf-8')
+                path.write_text(text.replace('created:', 'claims:\n  - "[[c-fe0000001a]]"\n'
+                                             'created:', 1), encoding='utf-8')
+            cfg = load_fha_yaml(root)
+            index_mod.build_index(root, cfg)
+            conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+            conn.row_factory = sqlite3.Row
+            builder = site_mod._SiteBuilder(conn, root, cfg, root / '.cache' / 'site',
+                                            linked=False)
+            try:
+                builder.prepare()
+                return public_events(read_events(root), site_event_rules(builder))
+            finally:
+                builder.close()
+                conn.close()
+
+    def test_example_archive_events(self) -> None:
+        # The wedding shows whole. The funeral's only record is an obituary
+        # naming Jim's living wife and son, which the site keeps home, so the
+        # funeral stays home too; so does the reunion, with no record at all.
+        self.assertEqual(sorted(self._example_views(False)), ['e-5h4rq3mh5j'])
+
+    def test_example_funeral_with_its_death_claim_shows_without_the_living(self) -> None:
+        views = self._example_views(True)
+        self.assertEqual(sorted(views), ['e-5h4rq3mh5j', 'e-p2kzccfeth'])
+        funeral = views['e-p2kzccfeth']
+        self.assertEqual(funeral.people, ('p-2b3c4d5e6f',))
+        self.assertEqual(funeral.sources, ())
+        self.assertEqual(funeral.story.count(LIVING_PERSON_LABEL), 2)
+        self.assertNotIn('Carol', funeral.story)
+        self.assertNotIn('Alex', funeral.story)
+
+
+class NeverWidensTests(_FixtureArchive):
+    """Invariant 1: nothing is public because it is on an event."""
+
+    def test_every_member_in_a_public_view_is_public_on_its_own(self) -> None:
+        views = public_events(read_events(self.root), self.rules)
+        self.assertTrue(views)
+        for eid, view in views.items():
+            with self.subTest(eid):
+                for sid in view.sources:
+                    self.assertIn(sid, self.builder.source_pages)
+                for cid in view.claims:
+                    row = self.conn.execute('SELECT status, source_id FROM claims WHERE id = ?',
+                                            (cid,)).fetchone()
+                    self.assertEqual(row['status'], 'accepted')
+                    self.assertTrue(self.builder._claim_row_is_publishable(
+                        cid, row['source_id'], row['status']))
+                for _sid, path in view.photos:
+                    self.assertTrue(self.builder._photo_is_public(path))
+                for pid in view.people + view.subjects:
+                    self.assertFalse(self.builder._pid_is_redacted(pid))
+
+    def test_reader_keeps_only_what_each_rule_passes(self) -> None:
+        # Every combination of the surface saying yes or no to the two
+        # sources, the claim and the photo: the view never holds one it said
+        # no to, and an event with nothing public left is withheld.
+        ev = self.event(E1)
+        ev.sources = [NOTICE, PHOTO]
+        members = [NOTICE, PHOTO, MARRIAGE, 'photo.jpg']
+        for yes in itertools.product((False, True), repeat=4):
+            allowed = {m for m, ok in zip(members, yes) if ok}
+            rules = dataclasses.replace(
+                self.rules,
+                claim_public=allowed.__contains__,
+                source_public=allowed.__contains__,
+                source_photos=lambda sid: ['photo.jpg'] if sid == PHOTO else [],
+                photo_public=allowed.__contains__)
+            with self.subTest(allowed=sorted(allowed)):
+                view = public_event_view(ev, rules)
+                if view is EVENT_WITHHELD:
+                    continue
+                self.assertTrue(set(view.sources) <= allowed)
+                self.assertTrue(set(view.claims) <= allowed)
+                self.assertTrue({p for _s, p in view.photos} <= allowed)
+                self.assertTrue(set(view.sources) <= {NOTICE, PHOTO})
+                # A photo source whose every picture is withheld cannot keep
+                # an event alive on its own (fixture 14).
+                if not view.claims and NOTICE not in view.sources:
+                    self.assertTrue(view.photos)
+
+
+class Fixture15WithheldLeavesNoTraceTests(_FixtureArchive):
+    """Fixture 15 at the reader. STEP 6b: extend with the site surfaces (search
+    file, what's-new, calendar panel, place page, source page), each checked
+    for the withheld events' ids and titles and for any count of them."""
+
+    WITHHELD = (E3, E4, E7, E9, E10, E12, E14, E_MARKED, E_DNA, E_BYREQ_EVENT,
+                E_NO_EVIDENCE, E_UNREADABLE)
+
+    def test_withheld_events_are_absent_from_the_public_set(self) -> None:
+        views = public_events(read_events(self.root), self.rules)
+        for eid in self.WITHHELD:
+            self.assertNotIn(eid, views)
+        self.assertEqual(set(views), {E1, E2, E5, E6, E8, E11, E13, E_UNKNOWN_ATT, E_FENCED})
+
+    def test_withheld_is_a_bare_sentinel_and_a_view_counts_nothing_hidden(self) -> None:
+        self.assertIsNone(EVENT_WITHHELD)
+        names = {f.name for f in dataclasses.fields(PublicEvent)}
+        self.assertEqual(names, {'id', 'title', 'kind', 'date', 'place', 'place_written',
+                                 'group', 'subjects', 'people', 'story', 'sources',
+                                 'claims', 'photos'})
+
+
+class Fixture16PacketTests(_FixtureArchive):
+    """Fixture 16 at the reader, with stand-in packet rules (the record
+    markers as written; any restricted source or claim out). STEP 7: replace
+    `packet_rules` with packet.py's own and add an end-to-end `fha packet`
+    run for Thomas."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        paths = dict(cls.conn.execute('SELECT id, path FROM persons').fetchall())
+        living = dict(cls.conn.execute('SELECT id, living FROM persons').fetchall())
+
+        def restriction(pid):
+            value, trouble = read_restriction_marker(cls.root / paths[pid])
+            return 'true' if trouble else value
+
+        def claim_ok(cid):
+            row = cls.conn.execute('SELECT status, source_id FROM claims WHERE id = ?',
+                                   (cid,)).fetchone()
+            return row is not None and row['status'] == 'accepted' and row['source_id'] != SEALED
+
+        cls.packet_rules = event_privacy_rules(
+            cls.conn,
+            person_living=lambda pid: living.get(pid) in ('true', 'unknown'),
+            person_restriction=restriction,
+            claim_public=claim_ok,
+            source_public=lambda sid: sid != SEALED)
+
+    def packet(self, eid: str, **kw):
+        return public_event_view(self.event(eid), self.packet_rules,
+                                 audience=EVENT_AUDIENCE_PACKET, **kw)
+
+    def test_event_of_a_deceased_subject_is_packed(self) -> None:
+        view = self.packet(E1)
+        self.assertEqual(view.people, (THOMAS, MARGARET))
+
+    def test_by_request_attendee_anonymized_under_every_flag(self) -> None:
+        for flags in ({}, {'include_restricted': True},
+                      {'include_restricted': True, 'include_dna': True}):
+            with self.subTest(**flags):
+                view = self.packet(E6, **flags)
+                self.assertEqual(view.people, (THOMAS,))
+                self.assertEqual(view.story, f'{RESTRICTED_PERSON_LABEL} sang [[{OBIT}]].')
+
+    def test_restricted_attendee_opens_with_include_restricted(self) -> None:
+        self.assertEqual(self.packet(E5).story, f'{RESTRICTED_PERSON_LABEL} laid the wreath '
+                                                f'[[{OBIT}]].')
+        opened = self.packet(E5, include_restricted=True)
+        self.assertEqual(opened.people, (THOMAS, ROSA))
+        self.assertIn(f'[[{ROSA}|Rosa]]', opened.story)
+
+    def test_living_attendee_is_named_in_a_family_packet(self) -> None:
+        # SPEC §21: a packet cites living relatives with a README caution,
+        # not redaction.
+        view = self.packet(E2)
+        self.assertEqual(view.people, (THOMAS, LIVIA))
+        self.assertIn('Livia Hartley', view.story)
+
+    def test_restricted_events_and_the_no_override_types(self) -> None:
+        self.assertIs(self.packet(E_MARKED), EVENT_WITHHELD)
+        self.assertIsInstance(self.packet(E_MARKED, include_restricted=True), PublicEvent)
+        self.assertIs(self.packet(E_DNA, include_restricted=True), EVENT_WITHHELD)
+        self.assertIsInstance(self.packet(E_DNA, include_restricted=True, include_dna=True),
+                              PublicEvent)
+        self.assertIs(self.packet(E_BYREQ_EVENT, include_restricted=True, include_dna=True),
+                      EVENT_WITHHELD)
+
+    def test_restricted_subject_needs_include_restricted(self) -> None:
+        self.assertIs(self.packet(E4), EVENT_WITHHELD)
+        self.assertIsInstance(self.packet(E4, include_restricted=True), PublicEvent)
+
+    def test_form_rules_hold_in_a_packet_too(self) -> None:
+        for eid in (E7, E10, E12, E_UNREADABLE):
+            with self.subTest(eid):
+                self.assertIs(self.packet(eid, include_restricted=True), EVENT_WITHHELD)
+
+
+if __name__ == '__main__':
+    unittest.main()
