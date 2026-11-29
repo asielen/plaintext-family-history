@@ -73,7 +73,7 @@ Whose record it is comes first, then a colon, then the record with its date and 
 - Prose and spoken lines follow _STANDARD.md §4: plain words, no dashes, no slogans, present tense, one paragraph per line.
 - Every write waits for his yes; the file is the only thing this skill writes, apart from an `original:` field he agreed to on a source.
 - One line per person, record and event; a second line for the same record is a duplicate.
-- A line is never deleted or rewritten into a different record; stamps are added at its end.
+- A line is never deleted or rewritten into a different record; stamps are added at its end. A stamp edits only that one line: its words, its bullet (`-`, `*`, a number) and the file's line endings (Windows CRLF included) stay as he wrote them, and no other line is touched.
 - Nothing is ordered, paid for or sent, and no stamp says it was until he says so.
 - Unchecked repository details carry "(check this)"; every line says what it costs and how it is reached.
 - An arrived record is processed by `process-source`; this skill drafts no claims.

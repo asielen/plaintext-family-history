@@ -1046,11 +1046,11 @@ Entries are **dated** because collections grow: a nil from 2024 is worth re-runn
 ```
 
 - **Groups.** Each `## ` heading names where the owner sends or goes: a county or state office, Social Security, a national archive, a court, a church or archive, a FamilySearch Center, a subscription, a library. A line belongs under one.
-- **One line per record**, a markdown list item at the start of the line: `- Person: record wanted (date, place). Where and how. Cost if known. Refs: …`. The person comes before the first colon; the record runs to the first sentence end outside brackets. `Refs:` lists bare IDs (sources, people, a working answer's `h-`). Indented lines, prose, headings and comments are not records.
+- **One line per record**, a markdown list item at the start of the line (`-`, `*`, `+` or a number): `- Person: record wanted (date, place). Where and how. Cost if known. Refs: …`. The person comes before the first colon; the record runs to the first sentence end outside brackets. `Refs:` lists bare IDs (sources, people, a working answer's `h-`). Indented lines, prose, headings and comments are not records.
 - **Stamps** go at the end of the line: `REQUESTED yyyy-mm-dd` when it is asked for, then `DONE yyyy-mm-dd (s-…)` when it arrives, the brackets naming the source it was processed as, or saying in words what came back. A line is never deleted: done lines show what was tried and paid for. Asking also logs `requested (note)` in the research log (§17c), and the reply is processed as a source like any other.
-- **Computed, not copied.** A source held only as an index entry, an abstract or a transcription says where its original is with `original:` (Appendix A.6), and the tools list those fresh. The file holds only what no record says: a book, a subscription page, a record not yet indexed anywhere, a request sent.
+- **Computed, not copied.** A source held only as an index entry, an abstract or a transcription says where its original is with `original:` (Appendix A.6), so those need no line here. The file holds only what no record says: a book, a subscription page, a record not yet indexed anywhere, a request sent.
 - **Private.** The file stays in the archive: no public output, packet or export reads it (a backup copies it like every record). It may name living people and what was paid.
-- Optional: a missing file means nothing recorded yet. `fha install` creates it empty.
+- Optional: a missing file, or one with no list items, means nothing recorded yet.
 
 ## 18. Citations and linking
 
@@ -1287,7 +1287,7 @@ original:                        # optional: this source is an index entry, abst
 - **`rights`:** `publication_ok: false` means the source may not be shared: `fha site` and every export leave it out, exactly as they leave out a `restricted` source, and its claims' contributions follow the same rule (§21). Absent or `true`, the source is shared under the ordinary rules.
 - **`recording_ok`:** `true` says the owner has listened to the source's recordings and that `speakers:` names everyone heard on them, background voices included. It lets them play in public output, under §19's rule. Absent or anything else, they stay in the archive. A tool never sets it on its own.
 - **`physical_location`:** who holds the physical original, and since when. It matters for anything that was scanned: the scan is a copy, and the original may be the evidence a future researcher needs. `fha process` asks for it when it processes a scan and records the answer; leaving it blank is fine.
-- **`original`:** the source in hand is an index entry, an abstract or a transcription, and the record it was made from is held elsewhere. `repository` names where, as the owner would send for it; `locator` and `cost` help him order it. A bare string (`original: Breton County clerk`) is the repository. Until `obtained` names the source the original was filed as (or says in words that it arrived), the tools list the source as a record to get (§17d), grouped by repository. The field is kept once the original arrives, as the record of where it came from.
+- **`original`:** the source in hand is an index entry, an abstract or a transcription, and the record it was made from is held elsewhere. `repository` names where, as the owner would send for it; `locator` and `cost` help him order it. A bare string (`original: Breton County clerk`) is the repository. Until `obtained` names the source the original was filed as (or says in words that it arrived), the source counts as a record still to get (§17d). The field is kept once the original arrives, as the record of where it came from. It is private like the list: what leaves the archive leaves it out.
 
 ### A.7 Person: `gender` and `external_ids`
 

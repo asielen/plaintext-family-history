@@ -173,6 +173,7 @@ from _lib import (
     RECORDS_TO_GET_REL,             # W182: notes/records-to-get.md (SPEC §17d)
     read_records_to_get,
     records_to_get_path,
+    source_original_problem,        # W182: a source `original:` the tools cannot read
     resolve_event_links, resolve_event_ref,
     event_schema_problems,
     EVENT_SUBJECT_KINDS,
@@ -5735,7 +5736,16 @@ def _check_records_to_get(registry: Registry, findings: list[Finding]) -> None:
     no readable date would be skipped by the report and misread by the
     assistant, so the record he meant to order drops out of view with nothing
     said. One warning per line, naming the line and the fix; nothing is
-    edited. A missing file is normal (nothing recorded yet)."""
+    edited. A missing file is normal (nothing recorded yet).
+
+    Also a source whose `original:` (SPEC A.6) cannot be read as written: a
+    misspelled key or a bare `original: yes` would drop that record off the
+    report's list to order just as quietly."""
+    for sid, meta in sorted(registry.source_meta.items()):
+        problem = source_original_problem(meta)
+        if problem:
+            findings.append(Finding('W', 'W182', registry.source_paths.get(sid),
+                f'Source {sid}: {problem}.'))
     path = records_to_get_path(registry.archive_root)
     try:
         entries = read_records_to_get(registry.archive_root)

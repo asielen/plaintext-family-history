@@ -337,6 +337,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    read_records_to_get       - the same over the archive's file (None: no file)
 #    source_original           - a source's `original:` (SPEC A.6): where the
 #                                 original of an index entry is held
+#    source_original_problem   - why an `original:` cannot be read (lint W182)
 #
 #    ParsedName, parse_media_filename - decompose an unprocessed photo/scan filename
 #                                 into base_id + variant/part-kind/page/crop (TOOLING §6/§9)
@@ -19870,9 +19871,15 @@ RECORDS_TO_GET_REL = 'notes/records-to-get.md'
 # `- Person: the rest`. The person part stops at the first colon and holds no
 # link brackets (`T. E. Hartley` keeps its initials); a line with no colon
 # in its first 80 characters has no person.
-_RTG_ENTRY_RE = re.compile(r'^- +(?P<person>[^:\[\]]{1,80}?) *: +(?P<rest>\S.*?)\s*$')
+_RTG_ENTRY_RE = re.compile(r'^(?P<person>[^:\[\]]{1,80}?) *: +(?P<rest>\S.*?)\s*$')
+# A list merged from older lists keeps whatever bullet each one used: `-`,
+# `*`, `+`, or a number (`1.`, `12)`), then a space or a tab.
+_RTG_BULLET_RE = re.compile(r'^(?:[-*+]|\d{1,4}[.)])[ \t]+(?=\S)')
 _RTG_HEADING_RE = re.compile(r'^#{2,6} +(?P<title>.+?)\s*#*\s*$')
-_RTG_STAMP_RE = re.compile(r'\b(?P<word>DONE|REQUESTED)\b')
+# The capitalised word is always a stamp (a missing date is reported); a
+# `Done` or `requested` typed in another case counts only with a date after it,
+# so ordinary prose ("not done yet") stays prose.
+_RTG_STAMP_RE = re.compile(r'\b(?P<word>DONE|REQUESTED)\b', re.I)
 _RTG_STAMP_DATE_RE = re.compile(r' +(?P<date>\d{4}-\d{2}-\d{2})\b(?: *\((?P<note>[^)]*)\))?')
 _RTG_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
 
@@ -19920,14 +19927,16 @@ def parse_records_to_get(text: str) -> list[dict]:
     `state` (`open`, `requested` or `done`) and `problems` (plain sentences,
     empty when the line reads cleanly; lint W182 prints them).
 
-    Only top-level `- ` lines count: indented sub-points, prose, headings,
-    fenced code and HTML comments (the template's example sits in one) are
-    left alone, and line numbers still match the file. A stamp is the
-    capitalised word DONE or REQUESTED followed by a date; any other use of
-    the word in lowercase is ordinary text.
+    Only top-level list items count (`- `, `* `, `+ ` or a number like `1. `):
+    indented sub-points, prose, headings, fenced code and HTML comments (the
+    template's example sits in one) are left alone, and line numbers still
+    match the file. A stamp is the word DONE or REQUESTED followed by a date;
+    the capitalised word with no readable date is a problem, and the word in
+    any other case with no date after it is ordinary text.
     """
     # Blank out comments without moving any line, so `line` stays exact.
-    text = _RTG_COMMENT_RE.sub(lambda m: '\n' * m.group(0).count('\n'), text or '')
+    text = _RTG_COMMENT_RE.sub(lambda m: '\n' * m.group(0).count('\n'),
+                               (text or '').removeprefix('﻿'))
     entries: list[dict] = []
     group: str | None = None
     in_fence = False
@@ -19942,9 +19951,10 @@ def parse_records_to_get(text: str) -> list[dict]:
         if heading:
             group = heading.group('title').strip()
             continue
-        if not line.startswith('- '):
+        bullet = _RTG_BULLET_RE.match(line)
+        if not bullet:
             continue
-        body = line[2:].strip()
+        body = line[bullet.end():].strip()
         entry = {
             'line': n, 'group': group, 'person': '', 'record': '', 'text': body,
             'refs': [], 'requested': None, 'done': None, 'done_note': None,
@@ -19954,7 +19964,7 @@ def parse_records_to_get(text: str) -> list[dict]:
         if group is None:
             problems.append('it is not under a heading; put it under the `## ` heading '
                             'for the office or place it goes to')
-        m = _RTG_ENTRY_RE.match(line)
+        m = _RTG_ENTRY_RE.match(body)
         if m:
             entry['person'] = m.group('person').strip()
             entry['record'] = _rtg_record_part(m.group('rest'))
@@ -19963,9 +19973,11 @@ def parse_records_to_get(text: str) -> list[dict]:
                             '`- Thomas Edward Hartley: death certificate (about 1915, '
                             'Breton County). Where and how. Cost.`')
         for stamp in _RTG_STAMP_RE.finditer(body):
-            word = stamp.group('word')
+            word = stamp.group('word').upper()
             dm = _RTG_STAMP_DATE_RE.match(body, stamp.end())
             if not dm or not _rtg_valid_day(dm.group('date')):
+                if stamp.group('word') != word:
+                    continue  # "not done yet": prose, not a stamp
                 problems.append(f'its {word} has no date the tools can read; write the day '
                                 f'after it as year-month-day, like `{word} 2026-11-29`')
                 continue
@@ -20013,10 +20025,56 @@ def source_original(meta: dict) -> dict | None:
             v = raw.get(key)
             return '' if v is None or v is False else ' '.join(str(v).split())
         info = {k: _s(k) for k in ('repository', 'locator', 'cost', 'obtained')}
-    else:
-        info = {'repository': ' '.join(str(raw).split()), 'locator': '', 'cost': '',
+    elif isinstance(raw, str):
+        if raw.strip().lower() in _ORIGINAL_YES_NO:
+            # The record reader hands `original: yes` over as the word; it
+            # names no office (lint W182 says so for a yes).
+            return None
+        info = {'repository': ' '.join(raw.split()), 'locator': '', 'cost': '',
                 'obtained': ''}
+    else:
+        # `original: yes` or a list names no office to write to; lint W182
+        # says so rather than listing "True" as a place to send.
+        return None
     return info if info['repository'] else None
+
+
+SOURCE_ORIGINAL_KEYS = ('repository', 'locator', 'cost', 'obtained')
+_ORIGINAL_YES = frozenset({'true', 'yes', 'on', 'y'})
+_ORIGINAL_YES_NO = _ORIGINAL_YES | {'false', 'no', 'off', 'n', 'none', 'null', '~'}
+
+
+def source_original_problem(meta: dict) -> str | None:
+    """Why a source's `original:` cannot be read as written, or None.
+
+    For the owner: a misspelled key (`repositry:`) or a bare `original: yes`
+    would quietly take the record off his list to order, so lint W182 names
+    the source and the fix instead."""
+    raw = (meta or {}).get('original')
+    if raw is None or raw is False:
+        return None
+    if isinstance(raw, dict):
+        unknown = [str(k) for k in raw if str(k) not in SOURCE_ORIGINAL_KEYS]
+        if unknown:
+            return (f'its `original:` has {", ".join(f"`{k}:`" for k in unknown)}, which the '
+                    'tools do not read; the keys are `repository:`, `locator:`, `cost:` '
+                    'and `obtained:`')
+        if source_original(meta) is None:
+            return ('its `original:` names no `repository:`, so it is not on the list of '
+                    'records to get; add `repository:` with the office that holds the original')
+        return None
+    if isinstance(raw, str):
+        word = raw.strip().lower()
+        if word in _ORIGINAL_YES:
+            return ('its `original:` says yes but names no office, so it is not on the list '
+                    'of records to get; write the office that holds the original, like '
+                    '`original: Breton County clerk`')
+        if word:
+            return None  # an office name, or a plain no
+        return ('its `original:` is empty; write the office that holds the original, like '
+                '`original: Breton County clerk`')
+    return ('its `original:` is not an office name; write the office that holds the '
+            'original as `repository:`, like `original: Breton County clerk`')
 
 
 # ── Names that sound alike (Daitch-Mokotoff and census Soundex) ──────────────
