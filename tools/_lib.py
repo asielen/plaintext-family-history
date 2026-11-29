@@ -19102,16 +19102,23 @@ def append_research_log_entry(
             size = log_path.stat().st_size
         except FileNotFoundError:
             size = None
+        text = entry
         if size is None:
-            prefix = RESEARCH_LOG_HEADER + '\n'
-        elif size == 0:
-            prefix = ''
-        else:
-            with open(log_path, 'rb') as tail:
-                tail.seek(-1, os.SEEK_END)
-                prefix = '\n' if tail.read(1) == b'\n' else '\n\n'
+            text = RESEARCH_LOG_HEADER + '\n' + entry
+        elif size:
+            data = log_path.read_bytes()
+            ends_nl = data.endswith(b'\n')
+            text = ('\n' if ends_nl else '\n\n') + entry
+            # A log he saved in Notepad stays CRLF, and still ends without a
+            # newline if it did, so his next diff shows only the new search
+            # (#448). The first line's ending decides, as for the records.
+            first_nl = data.find(b'\n')
+            if first_nl > 0 and data[first_nl - 1:first_nl] == b'\r':
+                if not ends_nl:
+                    text = text[:-1]
+                text = text.replace('\n', '\r\n')
         with open(log_path, 'a', encoding='utf-8', newline='') as f:
-            f.write(prefix + entry)
+            f.write(text)
         log_ok = True
     except OSError as e:
         print(f'WARNING: could not write {log_rel}: {e}', file=sys.stderr)

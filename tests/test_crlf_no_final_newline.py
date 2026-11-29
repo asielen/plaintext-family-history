@@ -35,6 +35,7 @@ from _lib import (  # noqa: E402
     _insert_block_at_line,
     append_block_at_eof,
     append_paragraph_to_section,
+    append_research_log_entry,
     create_section_at_eof,
     replace_paragraph_in_section,
     replace_section_content,
@@ -280,6 +281,56 @@ class CommandTests(_Checks):
             self.root, EID, 'notes', 'Found in the attic, 1962.', 'Found in the attic, 1963.'))
         self.assert_notepad_shape(after)
         self.assertTrue(after.endswith('## Notes\r\nFound in the attic, 1963.'))
+
+
+class ResearchLogTests(_Checks):
+    """A search logged into a research log he saved in Notepad keeps the log
+    CRLF; an LF log gets exactly the bytes it always did."""
+
+    LOG = ('# Research log\n'
+           '\n'
+           '- date: 2026-01-01\n'
+           '  question: "Where was Thomas born?"\n'
+           '  repository: FamilySearch\n'
+           '  result: nothing')
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / 'arc'
+        (self.root / 'notes').mkdir(parents=True)
+        self.log = self.root / 'notes' / 'research-log.md'
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _log(self, text: str) -> str:
+        self.log.write_bytes(text.encode('utf-8'))
+        append_research_log_entry(
+            self.root, date='2026-02-02', question='Where was Mary born?',
+            repository='Ancestry', result='nothing')
+        return self.log.read_bytes().decode('utf-8')
+
+    def test_notepad_log_stays_crlf_without_a_final_newline(self) -> None:
+        after = self._log(_crlf(self.LOG))
+        self.assert_notepad_shape(after)
+        self.assertTrue(after.startswith(_crlf(self.LOG) + '\r\n\r\n- date: 2026-02-02\r\n'))
+        self.assertTrue(after.endswith('  result: nothing'))
+        # A second search still lands as its own entry.
+        self.assertEqual(self._log(after).count('- date: '), 3)
+
+    def test_crlf_log_ending_in_a_newline_stays_crlf(self) -> None:
+        after = self._log(_crlf(self.LOG + '\n'))
+        self.assertNotIn('\n', after.replace('\r\n', ''))
+        self.assertTrue(after.endswith('\r\n\r\n- date: 2026-02-02\r\n'
+                                       '  question: "Where was Mary born?"\r\n'
+                                       '  repository: Ancestry\r\n'
+                                       '  result: nothing\r\n'))
+
+    def test_lf_logs_unchanged(self) -> None:
+        entry = ('- date: 2026-02-02\n  question: "Where was Mary born?"\n'
+                 '  repository: Ancestry\n  result: nothing\n')
+        self.assertEqual(self._log(self.LOG), self.LOG + '\n\n' + entry)
+        self.assertEqual(self._log(self.LOG + '\n'), self.LOG + '\n\n' + entry)
 
 
 if __name__ == '__main__':
