@@ -163,6 +163,12 @@ from _lib import (
     family_life_events,   # the relatives' births, marriages, deaths inside a life,
     own_line_age_text,    # '(aged 21 or 22)' on a person's own timeline line,
     repeats_family_event, # an own line that only repeats a family line,
+    claim_about_fact,     # is a residence/occupation claim about this person? (compare's rule),
+    claim_has_dates,
+    claim_places_match,   # two residence records at one place (timeline spans),
+    claim_role_pairs,
+    same_fact_records_disagree,  # the fha compare rule: two records of one fact that cannot both be true,
+    spouse_parties,       # which couple a marriage record is of,
     couple_folder_dirs,   # digit-prefixed dirs under people/ (not stubs/connections),
     couple_folder_for_prefix,   # canonical on-disk couple folder for a number, or None,
     couple_folder_prefix,    # position → the even couple-folder number,
@@ -289,8 +295,11 @@ def _views_result(
 #
 #  Timeline view  (_generate_timeline)
 #    _decade_from_edtf            - EDTF string → '### 1880s' decade header
-#    _timeline_claim_line         - format one claim as a timeline bullet
-#    _timeline_family_line        - format one family row (relative's birth, death, marriage)
+#    _timeline_claim_line         - format one claim (or one folded fact) as a timeline bullet
+#    _collapse_timeline_rows      - one line per fact: agreeing vitals fold, residence and
+#                                   occupation records in a row become a span
+#    _same_span                   - do two residence/occupation records belong to one span
+#    _timeline_family_line       - format one family row (relative's birth, death, marriage)
 #    _timeline_entry_line         - pick the line builder for an own or family entry
 #    _generate_timeline           - main generator: queries, groups, writes file
 #
@@ -1097,7 +1106,10 @@ def _decade_from_edtf(date_edtf: str | None) -> str | None:
 
 
 def _timeline_claim_line(row: dict, conn: sqlite3.Connection) -> str:
-    """Format one timeline line from a claims query row.
+    """Format one timeline line from a claims query row, or from a folded
+    fact (`_collapse_timeline_rows`: the headline row with `members`, and
+    `span_end` for a span), which cites every member's source once and ends
+    with the record count.
 
     A claim that is not settled fact carries a plain-word tag at the end of
     its line: '[unconfirmed - parked {date}]' for a suggested claim that
@@ -1122,19 +1134,151 @@ def _timeline_claim_line(row: dict, conn: sqlite3.Connection) -> str:
         when = iso[:4] if iso.endswith('-01-01') else iso
         return (f"{when} - place history: {place_history_phrase(row)} "
                 f"[[{fmt_id_display(row['place_id'])}]]")
+    members = row.get('members') or [row]
     date_str = row['date_edtf'] or '(undated)'
+    if row.get('span_end') and row['span_end'] != row['date_edtf']:
+        date_str += f' to {row["span_end"]}'
     place = _place_label(row['place_text'], row['place_id'], conn)
     line = f'{date_str} - {row["type"]}: {row["value"]}'
     if place:
         line += f' @ {place}'
-    line += f' {_format_sid(row["source_id"])}'
+    sids = list(dict.fromkeys(m['source_id'] for m in members))
+    line += ' ' + ' '.join(_format_sid(sid) for sid in sids)
     if row.get('age_text'):
         line += f' ({row["age_text"]})'
+    if len(members) > 1:
+        line += f' ({len(members)} records)'
+    # A folded line holds only records of one standing (`_collapse_timeline_rows`),
+    # so the headline's parked tag speaks for all of them; low confidence is
+    # said only when no record on the line is better.
     if row['status'] == 'suggested' and row['reviewed']:
         line += f' [unconfirmed - parked {row["reviewed"]}]'
-    elif row['status'] == 'accepted' and row['confidence'] == 'low':
+    elif (row['status'] == 'accepted'
+          and all(m['confidence'] == 'low' for m in members)):
         line += ' [low confidence]'
     return line
+
+
+# A person has one of each of these (one marriage per couple), so agreeing
+# records of it are one event on the timeline.
+_ONE_EVENT_TYPES = ('birth', 'baptism', 'death', 'burial', 'marriage')
+# These change over a life; records in a row that say the same are a span.
+_SPAN_TYPES = ('residence', 'occupation')
+
+
+def _collapse_timeline_rows(
+    conn: sqlite3.Connection, person_id: str, rows: list[dict], vital_cache: dict,
+) -> list[dict]:
+    """Fold a person's own timeline rows so a fact reads as one line.
+
+    Four records of Thomas's birth used to be four birth lines; a
+    well-documented life ran to hundreds of lines, most of them repeats. Now:
+
+      - Birth, baptism, death, burial and marriage (per couple): the records
+        of his own event (`claim_is_own_vital`) that agree become one line.
+        "Agree" is `fha compare`'s rule (`_lib.same_fact_records_disagree`:
+        dates that can overlap, places that do not rule each other out), not
+        `corroborates:` links, which in real archives often join records that
+        cannot be one event. A record joins the first line it agrees with in
+        full; one that disagrees starts its own line, so a conflict stays in
+        sight. The line shows the record the site would headline
+        (`vital_pick_key`).
+      - Residence and occupation: records about him (`claim_about_fact`) in a
+        row, in date order, become a span ("1870 to 1880") while they name
+        the same place (`claim_places_match`) or, for an occupation, the same
+        words. A move is the gap between two spans. Undated records stay on
+        their own lines.
+
+    Settled and parked records never share a line, so a line's tag stays
+    true. Every source of every folded record is cited on its line, with the
+    count, so nothing the records said is lost. Returns the rows in the same
+    order, a folded line taking its headline's (vitals) or first record's
+    (spans) place; a folded line is the headline row with `members` (and
+    `span_end`) added."""
+    pid = normalize_id(person_id)
+    pairs_of: dict[str, list] = {}
+
+    def pairs(cid: str) -> list:
+        if cid not in pairs_of:
+            pairs_of[cid] = claim_role_pairs(
+                (normalize_id(str(r[0])), r[1]) for r in conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (cid,)))
+        return pairs_of[cid]
+
+    def standing(row: dict) -> str:
+        return 'parked' if row['status'] == 'suggested' else 'settled'
+
+    groups: list[list[int]] = []
+    # Vitals: agreeing records of one event.
+    clusters: dict[tuple, list[list[int]]] = {}
+    facts: dict[int, dict] = {}
+    for i, r in enumerate(rows):
+        if r.get('kind') or r['type'] not in _ONE_EVENT_TYPES:
+            continue
+        if not claim_is_own_vital(conn, pid, r['id'], r['type'], vital_cache):
+            continue
+        couple = (frozenset(spouse_parties(pairs(r['id'])))
+                  if r['type'] == 'marriage' else None)
+        facts[i] = dict(r, couple=couple)
+        for cluster in clusters.setdefault((r['type'], couple, standing(r)), []):
+            if not any(same_fact_records_disagree(conn, facts[i], facts[j]) for j in cluster):
+                cluster.append(i)
+                break
+        else:
+            clusters[(r['type'], couple, standing(r))].append([i])
+    for cluster_list in clusters.values():
+        groups.extend(c for c in cluster_list if len(c) > 1)
+    vital_groups = len(groups)
+    # Spans: dated residence or occupation records in a row that say the same.
+    for span_type in _SPAN_TYPES:
+        run: list[int] = []
+        for i, r in enumerate(rows):
+            if (r.get('kind') or r['type'] != span_type
+                    or not claim_has_dates(r['date_min'], r['date_max'])
+                    or not claim_about_fact(pid, span_type, span_type, pairs(r['id']))):
+                continue
+            if run and standing(rows[run[0]]) == standing(r) and all(
+                    _same_span(conn, rows[j], r) for j in run):
+                run.append(i)
+                continue
+            if len(run) > 1:
+                groups.append(run)
+            run = [i]
+        if len(run) > 1:
+            groups.append(run)
+
+    folded_at: dict[int, dict] = {}
+    folded: set[int] = set()
+    for n, members in enumerate(groups):
+        is_span = n >= vital_groups
+        head = members[0] if is_span else min(members, key=lambda j: vital_pick_key(rows[j]))
+        line = dict(rows[head], members=[rows[j] for j in members])
+        if is_span:
+            line['span_end'] = rows[members[-1]]['date_edtf']
+            # An age at the first record would read as the age for the whole span.
+            line['age_text'] = None
+        folded_at[head] = line
+        folded.update(members)
+    out = []
+    for i, r in enumerate(rows):
+        if i in folded_at:
+            out.append(folded_at[i])
+        elif i not in folded:
+            out.append(r)
+    return out
+
+
+def _same_span(conn: sqlite3.Connection, a: dict, b: dict) -> bool:
+    """Do two residence (or two occupation) records say the same thing, so
+    they belong to one span? A residence: the same place, both named the same
+    way (`claim_places_match`). An occupation: the same words, case and
+    spacing aside."""
+    if a['type'] == 'residence':
+        return claim_places_match(conn, a, b)
+    va = ' '.join(str(a['value'] or '').casefold().split())
+    vb = ' '.join(str(b['value'] or '').casefold().split())
+    return bool(va) and va == vb
 
 
 _FAMILY_VERBS = {'birth': 'born', 'death': 'died', 'burial': 'buried', 'marriage': 'married'}
@@ -1223,6 +1367,9 @@ def _generate_timeline(
     Output structure (TOOLING §7):
       - One ### Decade section per decade of accepted and parked claims
         (parked = suggested with a reviewed: date, tagged on its line)
+      - One line per fact: agreeing records of one birth, death or
+        marriage, and residence or occupation records in a row, fold into
+        one line citing every source (`_collapse_timeline_rows`)
       - Undated claims appear at the bottom of the dated section (ORDER BY puts
         NULL date_min last)
       - ## Unreviewed section at the end for never-reviewed suggested claims
@@ -1274,6 +1421,9 @@ def _generate_timeline(
     for r in main_rows:
         r['age_text'] = own_line_age_text(
             conn, person_id, r, family['birth'], family['death'], vital_cache)
+    # One line per fact: agreeing records of one birth, death or marriage,
+    # and residence or occupation records in a row, fold together.
+    main_rows = _collapse_timeline_rows(conn, person_id, main_rows, vital_cache)
     # Own lines keep the SQL order; a family row goes after own lines on the
     # same day, by source and claim id, so two runs write the same file.
     keyed: list[tuple] = []

@@ -205,6 +205,14 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 **Rejected.** Using a baptism as the birth for ages (wrong for an adult baptism). Showing a living relative as a "Living Person" row: the tie itself is personal.
 
+### One timeline line per fact
+
+**The rule.** The private timeline view (`fha views timeline`) shows one line for each of a person's births, baptisms, deaths, burials and marriages (one per couple), folding the records that agree by `fha compare`'s rule and citing every source with a count. A record that disagrees keeps its own line. Residence and occupation records in a row that say the same thing become one span ("1870 to 1880"), and a move is the gap between two spans. Nothing is stored.
+
+**Why.** A well-documented person's timeline ran to hundreds of lines, most of them the same birth or census seen again. Folding by the compare rule means the timeline and `fha compare` cannot disagree about whether two records are one event, and a conflict is never folded out of sight. Every source stays on the line, so nothing the owner had is lost.
+
+**Rejected.** Folding by `corroborates:` links: in a real archive about a third of linked clusters hold records whose years cannot overlap, so the links would hide conflicts (lint W174 reports them). Storing a "move" record: no source states a move, so it would be a fact with no evidence.
+
 ---
 
 ## 6. Deferred until needed: events and organizations

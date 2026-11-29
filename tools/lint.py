@@ -167,6 +167,7 @@ from _lib import (
     claims_edit_problem,
     contradiction_question_heading,
     claim_death_reading,
+    claim_dates_rule_out,           # W174: two dates that cannot be one event (fha compare's rule)
     edtf_bounds,
     file_entry_is_searched_copy,
     file_entry_is_page_copy,
@@ -383,6 +384,8 @@ configure_utf8_stdout()
 #    _check_died_but_living      - W136: an accepted death/burial for a person still
 #                                   treated as living (living: unknown or true)
 #    _check_role_sex, _check_calendar_gaps - W171 a role against sex:, W172 a date in a calendar gap
+#    _check_corroboration_dates  - W174: claims linked by corroborates: whose dates
+#                                   cannot be one event
 #    _check_dates_that_cannot_be_true - W163-W170: one person's own dates, and a
 #                                   family's, that cannot all be true (_lib's
 #                                   plausibility engine)
@@ -4691,6 +4694,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W171, W172: a role that contradicts `sex:`, a date in a calendar gap
     _check_role_sex(registry, findings, alias_map)
     _check_calendar_gaps(registry, findings)
+    # W174: records linked by corroborates: whose dates cannot be one event
+    _check_corroboration_dates(registry, findings, alias_map)
     registry.lap('dates that cannot all be true')
 
     # W107 (claims): a claim still naming a merged person. Once an error
@@ -5054,6 +5059,84 @@ def _check_calendar_gaps(registry: Registry, findings: list[Finding]) -> None:
                 f"record's own date in value: (or write Old Style in notes:) and this "
                 f'reminder goes away.')
             findings.append(Finding('W', 'W172', Path(path), message))
+
+
+def _check_corroboration_dates(registry: Registry, findings: list[Finding],
+                               alias_map: dict | None = None) -> None:
+    """W174: "Claims c-a (dated 1838) and c-b (dated 1845) are linked as
+    records of one event by corroborates:, but those dates cannot both be
+    right for one event."
+
+    A `corroborates:` link says two records support one assertion. Tools
+    lean on that, and a link between records whose dates cannot overlap
+    (a census year joined to the wrong birth, a link typed on the wrong
+    claim) quietly says two different events are one. A cluster is every
+    claim joined by `corroborates:` links, either direction, through any
+    number of steps. Inside it, two claims of the same type whose date
+    ranges cannot overlap (`_lib.claim_dates_rule_out`, the rule `fha
+    compare` uses) are reported. Claims of different types (a birth and its
+    baptism) are not compared, and an undated claim never conflicts.
+    Rejected and superseded claims are left out. One finding per cluster,
+    for its first such pair by claim id, filed on that claim's source
+    record. Report only."""
+    claims: dict[str, dict] = {}
+    for sid in registry.source_claims:
+        for claim in registry.source_claims[sid]:
+            if not isinstance(claim, dict) or not claim.get('id'):
+                continue
+            if claim_status(claim) in ('rejected', 'superseded'):
+                continue
+            claims[normalize_id(str(claim['id']))] = claim
+    parent: dict[str, str] = {}
+
+    def find(cid: str) -> str:
+        while parent.get(cid, cid) != cid:
+            cid = parent[cid]
+        return cid
+
+    carriers: dict[str, set[str]] = {}
+    for cid, claim in claims.items():
+        for t in link_field_refs(claim.get('corroborates')):
+            if id_type_of(t):
+                tid = normalize_id(t)
+            else:   # a name target, as E004 reads it
+                tid = normalize_id(str(resolve_ref(t, alias_map) or '')) if alias_map else ''
+            if tid not in claims or tid == cid:
+                continue
+            ra, rb = find(cid), find(tid)
+            if ra != rb:
+                parent[ra] = rb
+            carriers.setdefault(cid, set()).add(tid)
+    if not carriers:
+        return
+    members: dict[str, list[str]] = {}
+    for cid in sorted(set(carriers) | {t for ts in carriers.values() for t in ts}):
+        members.setdefault(find(cid), []).append(cid)
+    for cluster in sorted(members.values()):
+        bounds = {c: edtf_bounds(optional_scalar(claims[c].get('date'))) for c in cluster}
+        pair = next(((a, b) for i, a in enumerate(cluster) for b in cluster[i + 1:]
+                     if str(claims[a].get('type') or '') == str(claims[b].get('type') or '')
+                     and claim_dates_rule_out(*bounds[a], *bounds[b])), None)
+        if pair is None:
+            continue
+        a, b = pair
+        path = registry.source_paths.get(registry.claim_ids.get(a, ''))
+        if path is None:
+            continue
+        linked = ', '.join(fmt_id_display(c) for c in cluster if c in carriers)
+        when_a = humanize_edtf(optional_scalar(claims[a].get('date')))
+        when_b = humanize_edtf(optional_scalar(claims[b].get('date')))
+        message = (
+            f'Claims {_claim_ref(registry, a)} (dated {when_a}) and '
+            f'{_claim_ref(registry, b)} (dated {when_b}) are both '
+            f'{claims[a].get("type")} records linked by corroborates: as support for '
+            f'one event, but those dates cannot both be right for one event. If they '
+            f'are records of different events, delete the link from the corroborates: '
+            f'list of the claim that carries it (links are on {linked}). If one date '
+            f'is wrong, correct it with `fha claim <c-id> --date "<date>"`. '
+            f'`fha compare <p-id> --fact {claims[a].get("type")}` shows the records '
+            f'side by side.')
+        findings.append(Finding('W', 'W174', Path(path), message))
 
 
 def _this_year() -> int:

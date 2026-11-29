@@ -148,7 +148,13 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    claim_is_own_vital        - the same question against the index: is claim X
 #                                 a record OF person Y? read by site, gedcom,
 #                                 views and wikitree
-#    vital_pick_key            - which of a person's own accepted vitals is the
+#    claim_about_fact          - is a claim about this person's own fact? (compare)
+#    same_fact_records_disagree - do two records of one fact rule each other out:
+#                                 dates (claim_dates_rule_out) or places
+#                                 (claim_places_rule_out); read by compare, the
+#                                 timeline view and lint W174
+#    claim_places_match        - do two records name one place (timeline spans)
+#    vital_pick_key           - which of a person's own accepted vitals is the
 #                                 headline: most exact date, then confidence (#201)
 #    social_parties            - who a friend/associate/neighbor claim says knew
 #                                 EACH OTHER; read by index
@@ -1964,6 +1970,144 @@ def claim_is_own_vital(
         if cache is not None:
             cache[claim_id] = subjects
     return subjects is None or normalize_id(str(person_id)) in subjects
+
+
+# ── Same fact, same answer (fha compare, the timeline view, lint W174) ────────
+#
+# When a census, a death certificate and a family bible all give Thomas's
+# birth, the researcher wants to know whether they agree. These are the rules
+# `fha compare` uses to say "they disagree" (TOOLING §7d), kept here so the
+# timeline can fold agreeing records into one line and lint can flag a
+# `corroborates:` link between records that cannot be one event, all by the
+# same reading. Inputs are index rows or plain mappings with `type`,
+# `date_min`, `date_max`, `place_id` and `place_text`.
+
+# The bounds `edtf_bounds` gives a claim with no date: the whole calendar.
+_SAME_FACT_UNDATED = ('0001-01-01', '9999-12-31')
+
+
+def claim_about_fact(pid: str, fact: str, claim_type: str,
+                     pairs: Iterable[tuple[str, Any]]) -> bool:
+    """Is this claim about `pid`'s own `fact`? The roles decide (SPEC §8.3).
+
+    `fact` is a `fha compare --fact` word: `birth`, `death` and `marriage`
+    (and a ceremony asked for by its own name, `baptism`, `burial`) go
+    through `vital_subjects`, so a son's birth never counts as his mother's;
+    `parents` takes relationship claims naming him `child:` and birth claims
+    that name a `parent:`; any other fact (residence, occupation, name, ...)
+    takes the claims that name him `subject:`, or everyone named when the
+    claim gives nobody that role. `pairs` is the claim's `(pid, role)` list
+    (`claim_role_pairs`)."""
+    pairs = list(pairs)
+    named = {p for p, _ in pairs}
+    if pid not in named:
+        return False
+    # `mother`, `son` and the other kin words read as `parent`/`child` (§8.3).
+    roles = {p: set(rs) for p, rs in roles_by_person(pairs).items()}
+    if fact in ('birth', 'death', 'marriage') or (fact == claim_type and fact in VITAL_SUBJECT_ROLES):
+        # A ceremony asked for by name (`--fact baptism`) is still only his own:
+        # a child's baptism names the mother, but it is not her baptism.
+        subjects = vital_subjects(claim_type, pairs)
+        return pid in named if subjects is None else pid in subjects
+    if fact == 'parents':
+        if claim_type == 'relationship':
+            return 'child' in roles[pid]
+        subjects = vital_subjects(claim_type, pairs)
+        in_birth = pid in named if subjects is None else pid in subjects
+        return in_birth and any('parent' in r for r in roles.values())
+    # name and every other claim type: the subject, else everyone the claim names.
+    if any('subject' in r for r in roles.values()):
+        return 'subject' in roles[pid]
+    return True
+
+
+def claim_has_dates(date_min: Any, date_max: Any) -> bool:
+    """The claim gives a date at all (an open end, "before 1840", counts)."""
+    return bool(date_min) and bool(date_max) and (date_min, date_max) != _SAME_FACT_UNDATED
+
+
+def claim_dates_rule_out(a_min: Any, a_max: Any, b_min: Any, b_max: Any) -> bool:
+    """Do two records' date ranges fail to overlap? "About 1840" (1839 to
+    1841) and 1841 overlap, so they can be one event; 1838 and 1845 cannot.
+    A record with no date never rules anything out."""
+    if not (claim_has_dates(a_min, a_max) and claim_has_dates(b_min, b_max)):
+        return False
+    return str(a_max) < str(b_min) or str(b_max) < str(a_min)
+
+
+def claim_place_parts(text: Any) -> tuple[str, ...]:
+    """`Easton, Washington County, New York` -> its parts, smallest first,
+    case and punctuation folded."""
+    parts = (' '.join(re.sub(r'[^\w\s]', ' ', p.casefold()).split())
+             for p in str(text or '').split(','))
+    return tuple(p for p in parts if p)
+
+
+def place_within_chain(conn: Any, place_id: Any) -> list[str]:
+    """The registered place and every place it sits `within`, smallest first."""
+    chain, pid = [], str(place_id or '')
+    while pid and pid not in chain:
+        chain.append(pid)
+        try:
+            row = conn.execute('SELECT within FROM places WHERE id=?', (pid,)).fetchone()
+        except sqlite3.Error:  # an index without the places table: no nesting known
+            row = None
+        pid = str(row[0] or '') if row else ''
+    return chain
+
+
+def claim_places_rule_out(conn: Any, a: Any, b: Any) -> bool:
+    """Do two records name places that rule each other out? A coarser place is
+    not a different one: a census that says only "New York" agrees with a
+    birth record from Easton, New York, and Fairview agrees with Kansas.
+    One registered place against one written-out place is never compared:
+    there is nothing safe to compare them by."""
+    if a['place_id'] and b['place_id']:
+        ca, cb = place_within_chain(conn, a['place_id']), place_within_chain(conn, b['place_id'])
+        return ca[0] not in cb and cb[0] not in ca
+    if a['place_id'] or b['place_id']:
+        return False
+    pa, pb = claim_place_parts(a['place_text']), claim_place_parts(b['place_text'])
+    if not pa or not pb:
+        return False
+    short, long_ = sorted((pa, pb), key=len)
+    # The shorter is the longer with some parts left off (the town, the
+    # county, the country): "Kansas" against "Fairview, Breton County,
+    # Kansas, USA" is the same place, written more coarsely.
+    rest = iter(long_)
+    return not all(part in rest for part in short)
+
+
+def claim_places_match(conn: Any, a: Any, b: Any) -> bool:
+    """Do two records name one place? Stricter than `claim_places_rule_out`:
+    both must name a place, both registered or both written out, and neither
+    may rule the other out. The timeline joins residence records into one
+    span only on this, so a registered Fairview never swallows a written-out
+    Easton, New York."""
+    if bool(a['place_id']) != bool(b['place_id']):
+        return False
+    if not a['place_id'] and not (claim_place_parts(a['place_text'])
+                                  and claim_place_parts(b['place_text'])):
+        return False
+    return not claim_places_rule_out(conn, a, b)
+
+
+def same_fact_records_disagree(conn: Any, a: Any, b: Any) -> bool:
+    """Do two records of one fact rule each other out (TOOLING §7d)?
+
+    Only two records of the same claim type are compared: a birth is never
+    held against its baptism, nor a death against its burial. Two marriage
+    records are compared only when they name the same couple (`couple`, a
+    frozenset of `spouse_parties`), since a person may marry twice. Then they
+    disagree when their dates cannot overlap or their places rule each other
+    out."""
+    if a['type'] != b['type']:
+        return False
+    if a['type'] == 'marriage' and a.get('couple') != b.get('couple'):
+        return False
+    if claim_dates_rule_out(a['date_min'], a['date_max'], b['date_min'], b['date_max']):
+        return True
+    return claim_places_rule_out(conn, a, b)
 
 
 def resolve_claim_persons_with_roles(

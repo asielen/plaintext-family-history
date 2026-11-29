@@ -310,8 +310,10 @@ class TimelinePlaceHistoryViewTests(_ViewsHtmlBase):
         # A period written to the year prints the year, not a made-up day.
         self.assertIn('1858 - place history:', lines[0])
         self.assertNotIn('1858-01-01', text)
+        # The two Fairview records are one span; the changes it lived
+        # through follow the span's line.
+        self.assertIn('- 1856 to 1875 - residence: Cur Hartley lived in Fairview 1856', text)
         self.assertLess(text.index('lived in Fairview 1856'), text.index('place history:'))
-        self.assertLess(text.rindex('place history:'), text.index('lived in Fairview 1875'))
 
     def test_html_twin_carries_the_same_lines(self):
         res = views.run_timeline(self.root, person_id=PID, fmt='html')
