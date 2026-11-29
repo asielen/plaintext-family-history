@@ -179,7 +179,7 @@ from _lib import (
     EVENT_SUBJECT_KINDS,
     SUBJECTS_NONE,
     apply_private_fence,
-    edtf_bounds,
+    edtf_bounds, edtf_bounds_strict,
     file_entry_is_searched_copy,
     file_entry_is_page_copy,
     files_carry_searchable_text,
@@ -1696,6 +1696,13 @@ def _process_person_file(path: Path, registry: Registry,
             finding.message += (f' To fix it: fha person set-sex {meta.get("id") or "<p-id>"} '
                                 'M|F|intersex|unknown')
             findings.append(finding)
+        # E014 / W109: the provisional `birth:` / `death:` estimate (SPEC §9)
+        # is EDTF too. A season (`1880-21`) or a day no calendar has written
+        # there was read as no date at all, and nothing said so (#506).
+        for field in sorted(PROVISIONAL_VITAL_FIELDS):
+            raw = meta.get(field)
+            _check_date_value('' if raw is None else raw, field, 'Person record: ',
+                              path, findings)
         # W154: a `relationships:` entry backed by a single `claim:` key, the
         # old one-entry-per-claim shape. No tool reads that key, so the tie
         # reads as unsourced until it is written `claims: [...]`.
@@ -5193,7 +5200,7 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
         # A date lint cannot read (`1840-13`) is E014's to report; here it
         # counts as undated, so one typo never stops the whole lint run.
         try:
-            return edtf_bounds(optional_scalar(claim.get('date')))
+            return edtf_bounds_strict(optional_scalar(claim.get('date')))
         except ValueError:
             return ('', '')
 
@@ -5362,7 +5369,7 @@ def _check_events(registry: Registry, findings: list[Finding], alias_map=None) -
             clashing = []
             for claim in accepted:
                 try:
-                    cb = edtf_bounds(optional_scalar(claim.get('date')))
+                    cb = edtf_bounds_strict(optional_scalar(claim.get('date')))
                 except ValueError:
                     continue
                 if claim_dates_rule_out(*ev_bounds, *cb):

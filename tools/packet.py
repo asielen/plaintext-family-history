@@ -263,7 +263,7 @@ from _lib import (
     extract_tokens,
     links_to_id_form,
     count_private_fences,
-    edtf_bounds,
+    edtf_bounds_strict,
     extract_wikilinks,
     has_unfenced_draft_text,
     id_type_of,
@@ -2562,7 +2562,7 @@ def _event_date_order(date: str | None) -> tuple[int, str]:
     if not text:
         return (1, '')
     try:
-        lo, hi = edtf_bounds(text)
+        lo, hi = edtf_bounds_strict(text)
     except ValueError:
         return (1, text)
     if lo == '0001-01-01':

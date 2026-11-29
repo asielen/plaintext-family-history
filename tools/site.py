@@ -361,7 +361,7 @@ from _lib import (
     own_line_age_text,
     repeats_family_event,
     kin_graph,
-    edtf_bounds,
+    edtf_bounds, edtf_bounds_strict,
     is_placeholder_name,
     person_surname,
     place_note_slug,
@@ -4653,7 +4653,7 @@ def _lifespan_years(edtf) -> tuple[int, int] | None:
     if not edtf:
         return None
     try:
-        lo_s, hi_s = edtf_bounds(str(edtf))
+        lo_s, hi_s = edtf_bounds_strict(str(edtf))
         lo, hi = int(lo_s[:4]), int(hi_s[:4])
     except (ValueError, TypeError):
         return None
@@ -5067,7 +5067,7 @@ def _stat_year(edtf) -> int | None:
     if not edtf:
         return None
     try:
-        lo, hi = edtf_bounds(str(edtf))
+        lo, hi = edtf_bounds_strict(str(edtf))
         lo_y, hi_y = int(lo[:4]), int(hi[:4])
     except (ValueError, TypeError):
         return None
@@ -7766,7 +7766,7 @@ class _SiteBuilder:
     def _work_out_event_date(self, view: PublicEvent) -> tuple[str | None, str | None, str | None]:
         if view.date:
             try:
-                lo, hi = edtf_bounds(view.date)
+                lo, hi = edtf_bounds_strict(view.date)
             except (ValueError, TypeError):
                 return view.date, None, None    # lint W175 names the bad date
             return view.date, lo, hi
@@ -8455,7 +8455,7 @@ class _SiteBuilder:
         if not edtf:
             return None
         try:
-            return cls._research_year(*edtf_bounds(str(edtf)))
+            return cls._research_year(*edtf_bounds_strict(str(edtf)))
         except (ValueError, TypeError):
             return None
 
@@ -14144,7 +14144,7 @@ class _SiteBuilder:
             if not r['date_edtf']:
                 continue
             try:
-                lo, hi = edtf_bounds(str(r['date_edtf']))
+                lo, hi = edtf_bounds_strict(str(r['date_edtf']))
             except (ValueError, TypeError):
                 return None     # an unreadable date might be the first one
             dates.append((lo, hi, _stat_year(r['date_edtf'])))
