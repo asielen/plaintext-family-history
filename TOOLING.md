@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the `fha` tools. To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.48, 2026-11-29 · companion to SPEC.md v2.48 (versions track the SPEC)**
+**Version 2.49, 2026-11-29 · companion to SPEC.md v2.49 (versions track the SPEC)**
 
 SPEC.md states *what* each tool must do; this doc states *how* (schemas, algorithms, commands, edge cases), enough to rebuild any tool in any language. The archive works by hand without the tools, and everything they generate is a disposable cache. A tooling change that affects the spec is made in SPEC.md too.
 
@@ -681,7 +681,7 @@ Refuses, nothing written: `--file` matches none, several, or a non-photos-root e
 
 ## 3e. `fha event`: event records
 
-An owner can gather one wedding, funeral or reunion into one record (SPEC §15a) and tell its story once; the family site shows it only under SPEC §21a. Reading and writing events is built (the `_lib` reader, the index, `fha find`, `fha id mint e`, lint, the write verbs, report candidates and `fha confirm event`, below), and so are the owner's own views: the timeline, sources list and draft queue (§7, §14b). The rest of this section is a design stub, settled as each part is built, in this order: the shared privacy reader with the site, the packet, and Obsidian.
+An owner can gather one wedding, funeral or reunion into one record (SPEC §15a) and tell its story once; the family site shows it only under SPEC §21a. Reading and writing events is built (the `_lib` reader, the index, `fha find`, `fha id mint e`, lint, the write verbs, report candidates and `fha confirm event`, below), and so are the owner's own views: the timeline, sources list and draft queue (§7, §14b), the shared privacy reader, the site's event pages and the site surfaces that call the reader (§12, "Event pages"), the packet (§8) and Obsidian.
 
 ```
 fha event new --title TEXT --kind TEXT --subjects P-IDS|none [--date EDTF] [--place L-ID] [--claim C-ID ...] [--source S-ID ...] [--person P-ID ...] [--dry-run] [--root PATH]
