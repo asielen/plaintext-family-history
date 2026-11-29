@@ -551,7 +551,10 @@ class PacketTests(unittest.TestCase):
         self.assertIn('Excluded sources', readme)
         self.assertIn('(DNA)', readme)
 
-    def test_dna_source_included_with_include_dna(self):
+    def test_dna_source_excluded_with_include_dna_alone(self):
+        # SPEC §21: DNA opens only when --include-dna is passed as well as
+        # --include-restricted, so a cousin's packet never carries a DNA
+        # result because one flag was typed.
         self._seed_person()
         self._seed_source('s-1111111111', 'DNA Source', restricted=1, source_type='dna')
         self._commit_fresh()
@@ -559,6 +562,19 @@ class PacketTests(unittest.TestCase):
         result = packet.run_packet(
             self.archive_root, 'p-aaaaaaaaaa', self.out_dir,
             no_photos=True, include_dna=True,
+        )
+        readme = (result['packet_dir'] / 'README.txt').read_text(encoding='utf-8')
+        self.assertIn('(DNA)', readme)
+        self.assertNotIn('Included sources', readme)
+
+    def test_dna_source_included_with_both_flags(self):
+        self._seed_person()
+        self._seed_source('s-1111111111', 'DNA Source', restricted=1, source_type='dna')
+        self._commit_fresh()
+
+        result = packet.run_packet(
+            self.archive_root, 'p-aaaaaaaaaa', self.out_dir,
+            no_photos=True, include_restricted=True, include_dna=True,
         )
         readme = (result['packet_dir'] / 'README.txt').read_text(encoding='utf-8')
         self.assertIn('Included sources', readme)

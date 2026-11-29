@@ -12,7 +12,8 @@ in a public view would be withheld on its own.
 The site-side rules come from a real `_SiteBuilder` over a tiny archive
 (`_SiteBuilder.event_privacy_rules`), so the reader is tested against the
 predicates the site already uses for photos, sources and claims, not against
-copies of them. Step 7 adds the packet's own, in packet.py.
+copies of them. The packet's come from packet.py (`_packet_event_rules`),
+and an end-to-end `fha packet` run checks what its `events.md` holds.
 """
 
 from __future__ import annotations
@@ -32,11 +33,12 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import index as index_mod  # noqa: E402
 import lint  # noqa: E402
+import packet  # noqa: E402
 from _lib import (  # noqa: E402
     EVENT_AUDIENCE_PACKET, EVENT_WITHHELD, LIVING_PERSON_LABEL,
     RESTRICTED_PERSON_LABEL, EventPrivacyRules, PublicEvent, event_privacy_rules,
     event_withheld_reason, load_fha_yaml, public_event_view, public_events, read_event,
-    read_events, read_restriction_marker,
+    read_events,
 )
 
 # tools/site.py, loaded under its own name: `import site` is Python's own.
@@ -517,36 +519,51 @@ class Fixture15WithheldLeavesNoTraceTests(_FixtureArchive):
 
 
 class Fixture16PacketTests(_FixtureArchive):
-    """Fixture 16 at the reader, with stand-in packet rules (the record
-    markers as written; any restricted source or claim out). STEP 7: replace
-    `packet_rules` with packet.py's own and add an end-to-end `fha packet`
-    run for Thomas."""
+    """Fixture 16 at the reader, with packet.py's own rules for a packet
+    about Thomas (`packet._packet_event_rules`, fed the sources and claims
+    that packet ships under the same flags)."""
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        super().setUpClass()
-        paths = dict(cls.conn.execute('SELECT id, path FROM persons').fetchall())
-        living = dict(cls.conn.execute('SELECT id, living FROM persons').fetchall())
-
-        def restriction(pid):
-            value, trouble = read_restriction_marker(cls.root / paths[pid])
-            return 'true' if trouble else value
-
-        def claim_ok(cid):
-            row = cls.conn.execute('SELECT status, source_id FROM claims WHERE id = ?',
-                                   (cid,)).fetchone()
-            return row is not None and row['status'] == 'accepted' and row['source_id'] != SEALED
-
-        cls.packet_rules = event_privacy_rules(
-            cls.conn,
-            person_living=lambda pid: living.get(pid) in ('true', 'unknown'),
-            person_restriction=restriction,
-            claim_public=claim_ok,
-            source_public=lambda sid: sid != SEALED)
+    def packet_rules(self, *, include_restricted: bool = False, include_dna: bool = False):
+        flags = dict(include_restricted=include_restricted, include_dna=include_dna)
+        ids = packet._source_ids_for_person(self.conn, [THOMAS])
+        included, _excluded, _unreadable = packet._classify_sources(
+            self.conn, self.root, ids, messages=[], **flags)
+        plan, withheld = packet._source_copy_plan(
+            self.conn, self.root, [r['id'] for r in included], **flags)
+        shipped = {r['id'] for r in included} - {s for s, m in plan.items() if m == 'unsafe'}
+        return packet._packet_event_rules(self.conn, self.root, shipped_sources=shipped,
+                                          withheld_claims=withheld)
 
     def packet(self, eid: str, **kw):
-        return public_event_view(self.event(eid), self.packet_rules,
+        return public_event_view(self.event(eid), self.packet_rules(**kw),
                                  audience=EVENT_AUDIENCE_PACKET, **kw)
+
+    def test_the_packet_builds_its_own_rules(self) -> None:
+        self.assertIsInstance(self.packet_rules(), EventPrivacyRules)
+
+    def test_a_restricted_attendee_marker_comes_from_her_own_record(self) -> None:
+        # The index holds no `restricted:` for a person, so the packet's rules
+        # read it from her file; one that cannot be read never opens.
+        rules = self.packet_rules()
+        self.assertEqual(rules.person_restriction(ROSA), 'plain')
+        self.assertEqual(rules.person_restriction(BETH), 'by-request')
+        self.assertIsNone(rules.person_restriction(THOMAS))
+        path = self.root / self.conn.execute(
+            'SELECT path FROM persons WHERE id = ?', (MARGARET,)).fetchone()[0]
+        text = path.read_text(encoding='utf-8')
+        try:
+            path.write_text(text.replace('---\n', '', 1), encoding='utf-8')
+            self.assertEqual(self.packet_rules().person_restriction(MARGARET), 'by-request')
+        finally:
+            path.write_text(text, encoding='utf-8')
+
+    def test_a_source_the_packet_does_not_ship_never_reaches_an_event(self) -> None:
+        # The sealed letter is Margaret's, not Thomas's, so his packet never
+        # carries it, under any flag: the event cannot add it.
+        for flags in ({}, {'include_restricted': True}):
+            with self.subTest(**flags):
+                self.assertIs(self.packet(E_NO_EVIDENCE, **flags), EVENT_WITHHELD)
+        self.assertNotIn(SEALED, self.packet(E1).sources)
 
     def test_event_of_a_deceased_subject_is_packed(self) -> None:
         view = self.packet(E1)
@@ -591,6 +608,68 @@ class Fixture16PacketTests(_FixtureArchive):
         for eid in (E7, E10, E12, E_UNREADABLE):
             with self.subTest(eid):
                 self.assertIs(self.packet(eid, include_restricted=True), EVENT_WITHHELD)
+
+
+class PacketEventsEndToEndTests(_FixtureArchive):
+    """`fha packet` for Thomas carries the events he is on, in `events.md`,
+    each built only from the reader's packet view."""
+
+    def build(self, **flags) -> str:
+        with tempfile.TemporaryDirectory() as out:
+            res = packet.run_packet(self.root, THOMAS, Path(out), no_photos=True, **flags)
+            self.assertEqual(res['status'], 'ok', res['messages'])
+            events = res['packet_dir'] / 'events.md'
+            self.assertTrue(events.is_file())
+            text = events.read_text(encoding='utf-8')
+            readme = (res['packet_dir'] / 'README.txt').read_text(encoding='utf-8')
+            self.assertIn('events.md', readme)
+            self.readme = readme
+            return text
+
+    def test_a_deceased_subjects_event_is_packed(self) -> None:
+        text = self.build()
+        self.assertIn(f'## Hartley-Cole wedding [{E1}]', text)
+        self.assertIn(f'Margaret Cole [{MARGARET}]', text)
+        self.assertIn(f'[[{THOMAS}|Thomas]] married [[{MARGARET}|Margaret]]', text)
+        # Notes stay home, and events Thomas is not on are not his.
+        self.assertNotIn('Never published', text)
+        self.assertNotIn(E3, text)
+        self.assertNotIn(E4, text)
+
+    def test_a_by_request_attendee_is_anonymized_under_every_flag(self) -> None:
+        for flags in ({}, {'include_restricted': True},
+                      {'include_restricted': True, 'include_dna': True}):
+            with self.subTest(**flags):
+                text = self.build(**flags)
+                self.assertIn(f'{RESTRICTED_PERSON_LABEL} sang', text)
+                self.assertNotIn(BETH, text)
+                self.assertNotIn('Beth', text)
+                self.assertNotIn(BETH, self.readme)
+
+    def test_a_living_attendee_is_named_with_a_readme_caution(self) -> None:
+        text = self.build()
+        self.assertIn(f'Livia Hartley [{LIVIA}]', text)
+        self.assertIn(f'[[{LIVIA}|Livia Hartley]] spoke for', text)
+        self.assertIn('CAUTION', self.readme)
+        self.assertIn(f'Livia Hartley [{LIVIA}]', self.readme)
+
+    def test_a_restricted_event_is_out_without_the_flag_and_in_with_it(self) -> None:
+        self.assertNotIn(E_MARKED, self.build())
+        self.assertIn(E_MARKED, self.build(include_restricted=True))
+
+    def test_a_dna_event_needs_both_flags(self) -> None:
+        self.assertNotIn(E_DNA, self.build(include_restricted=True))
+        self.assertNotIn(E_DNA, self.build(include_dna=True))
+        self.assertIn(E_DNA, self.build(include_restricted=True, include_dna=True))
+
+    def test_a_by_request_event_never_ships(self) -> None:
+        self.assertNotIn(E_BYREQ_EVENT, self.build(include_restricted=True, include_dna=True))
+
+    def test_a_restricted_attendee_opens_with_include_restricted(self) -> None:
+        self.assertIn(f'{RESTRICTED_PERSON_LABEL} laid the wreath', self.build())
+        opened = self.build(include_restricted=True)
+        self.assertIn(f'[[{ROSA}|Rosa]] laid the wreath', opened)
+        self.assertIn(f'Rosa Hartley [{ROSA}]', opened)
 
 
 if __name__ == '__main__':

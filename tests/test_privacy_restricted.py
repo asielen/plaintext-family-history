@@ -6,7 +6,7 @@ chunk 04, SPEC §8.4/§9/§18/§19/§21).
 entry). These tests prove the export contract every path shares:
 
   - by-request never leaks under any flag combination, on any path;
-  - dna needs its own --include-dna (--include-restricted never opens it);
+  - dna needs --include-dna on top of --include-restricted (neither opens it alone);
   - a restricted claim / person / name is excluded from public output;
   - a deadname variant resolves internally (no E004) but redacts on export.
 
@@ -234,9 +234,12 @@ class PacketRestrictedTests(_Base):
         # --include-restricted alone does NOT open a DNA source.
         res = self._build(include_restricted=True)
         self.assertFalse((res['packet_dir'] / 'sources').exists())
-        # --include-dna does.
+        # Nor does --include-dna alone: SPEC §21 opens DNA only when
+        # --include-dna is passed as well as --include-restricted.
         res2 = self._build(include_dna=True, overwrite=True)
-        self.assertTrue((res2['packet_dir'] / 'sources').exists())
+        self.assertFalse((res2['packet_dir'] / 'sources').exists())
+        res3 = self._build(include_restricted=True, include_dna=True, overwrite=True)
+        self.assertTrue((res3['packet_dir'] / 'sources').exists())
 
     def test_plain_restricted_source_opens_with_include_restricted(self):
         self.a.person(P_SUBJECT, 'Subject Person')
