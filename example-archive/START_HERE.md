@@ -48,8 +48,8 @@ facts and kept up to date; then come `## Sources`, `## Biography`,
 some of these.
 
 - A code in double brackets is a link: `[[s-b237895f31]]` points at a source,
-  `[[p-cd795c61e0|Margaret Cole]]` at a person (the name after the `|` is just for reading).
-  To follow one by hand, search the whole folder for the code: the file it names has that
+  `[[p-cd795c61e0|Margaret Cole]]` at a person (the name after the `|` is just for reading),
+  `[[e-5h4rq3mh5j|the wedding]]` at an event. To follow one by hand, search the whole folder for the code: the file it names has that
   code in its file name.
 - **A sentence that cites a source is a fact, and the citation says where it comes from. A
   sentence with no citation is a story or background, not a proven fact.**
@@ -80,6 +80,7 @@ kind of record it is. The rest means nothing; it is only there so the code is un
 | `c-` | a **claim**: one fact taken from one source | inside its source's `## Claims` |
 | `l-` | a **place** | an entry in `places/places.yaml` |
 | `h-` | a **working answer**: a guess not yet proved, never a fact | `notes/questions.md`, or a person's research file |
+| `e-` | an **event**: one wedding, funeral or reunion with its story told once, never evidence itself | a file in `events/` |
 
 ## The claim keys, on one screen
 
@@ -123,6 +124,11 @@ Photos may have been kept on a separate drive; if one is missing, that drive is 
 ## The other folders
 
 - `places/places.yaml`: every place, with its `l-` code and, where known, its map position.
+- `events/`: one file per family event given a record of its own (the Hartley-Cole wedding,
+  James Bradford's funeral, a Bradford-Hartley reunion). Its top part says what it was,
+  whose event it was (`subjects:`; `none` means it belonged to everyone there), who was there
+  (`people:`) and the records that describe it (`sources:`, `claims:`). `## Story` tells the
+  day once, citing the sources. An event proves nothing by itself; the facts are in its sources.
 - `notes/`: research notes. `notes/questions.md` holds open questions and working answers;
   `notes/research-log.md` lists searches already made, including the ones that found nothing.
 - `inbox/`: new material waiting to be filed.

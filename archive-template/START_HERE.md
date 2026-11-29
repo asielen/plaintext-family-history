@@ -25,7 +25,7 @@ This folder is a family history archive. Everything in it is ordinary files: tex
 
 The top of the file, between two `---` lines, is a short list of facts about the record: `name:`, `sex:`, `living:` (`true`, `false` or `unknown`), and sometimes rough `birth:` and `death:` dates that nobody has proved yet. Below that, most profiles open with summary lines (Born, Died, Married, Parents, Children), written by the tools from the archive's accepted facts and kept up to date; then come `## Sources`, `## Biography`, `## Stories`, `## Research Notes` and `## Friends & Family`. A short profile may have only some of these.
 
-- A code in double brackets is a link: `[[s-b237895f31]]` points at a source, `[[p-cd795c61e0|Margaret Cole]]` at a person (the name after the `|` is just for reading). To follow one by hand, search the whole folder for the code: the file it names has that code in its file name.
+- A code in double brackets is a link: `[[s-b237895f31]]` points at a source, `[[p-cd795c61e0|Margaret Cole]]` at a person (the name after the `|` is just for reading), `[[e-5h4rq3mh5j|the wedding]]` at an event. To follow one by hand, search the whole folder for the code: the file it names has that code in its file name.
 - **A sentence that cites a source is a fact, and the citation says where it comes from. A sentence with no citation is a story or background, not a proven fact.**
 - Text that ends with `<!-- AI-DRAFT … -->` was written by an AI and has not been checked by a person. `<!-- AI-ACCEPTED … -->` means a person checked it. Text between `<!-- private -->` and `<!-- /private -->` was meant to stay inside the family archive.
 
@@ -46,6 +46,7 @@ Every record has a code: a letter, a dash, and ten letters and digits. The lette
 | `c-` | a **claim**: one fact taken from one source | inside its source's `## Claims` |
 | `l-` | a **place** | an entry in `places/places.yaml` |
 | `h-` | a **working answer**: a guess not yet proved, never a fact | `notes/questions.md`, or a person's research file |
+| `e-` | an **event**: one wedding, funeral or reunion with its story told once, never evidence itself | a file in `events/` |
 
 ## The claim keys, on one screen
 
@@ -84,6 +85,7 @@ Here `photos/1880/portrait.jpg` is the file `D:/Family Photos/1880/portrait.jpg`
 ## The other folders
 
 - `places/places.yaml`: every place, with its `l-` code and, where known, its map position.
+- `events/`, where present: one file per family event that was given a record of its own (a wedding, a funeral, a reunion). Its top part says what it was (`title:`, `kind:`, `date:`, `place:`), whose event it was (`subjects:`; `none` means it belonged to everyone there), who was there (`people:`) and the records that describe it (`sources:`, `claims:`). Below that, `## Story` tells the day once, citing the sources like a biography. An event proves nothing by itself; the facts are in its sources.
 - `notes/`: research notes. `notes/questions.md` holds open questions and working answers; `notes/research-log.md` lists searches already made, including the ones that found nothing; `notes/surnames/`, where present, holds notes about a family name.
 - `inbox/`: new material waiting to be filed.
 - `docs/`: the manual. `docs/GETTING_STARTED.md` is the keeper's guide, `docs/CHEATSHEET.md` the one-page summary, and `docs/SPEC.md` the full rules this archive follows.
