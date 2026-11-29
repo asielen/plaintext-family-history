@@ -748,6 +748,47 @@ def _redact_frontmatter_files_field(fm_text: str) -> tuple[str, int] | None:
     return fm_text[:key_end] + new_block + fm_text[block_end:], redacted
 
 
+_ORIGINAL_KEY_RE = re.compile(r'original[ \t]*:')
+
+
+def _strip_source_original(text: str) -> str:
+    """Leave a source's `original:` (SPEC A.6) out of the packet copy.
+
+    For the owner: that field is his note on where to order the original and
+    what it costs, and may name the cousin who is paying; a relative's packet
+    carries the record, not his shopping list. Only the frontmatter is
+    touched, and only that one top-level key with the lines under it
+    (indented lines, a `- ` list, blank and `#` comment lines, so a note
+    on the cost never ships on its own); every other byte, line
+    endings included, is kept. A record with no such key is returned as is."""
+    fm = FRONT_RE.match(text)
+    if not fm:
+        return text
+    lines = fm.group(1).splitlines(keepends=True)
+    kept: list[str] = []
+    skipping = False
+    for line in lines:
+        if skipping:
+            if (not line.strip() or line[:1] in (' ', '\t', '#')
+                    or line.startswith('-')):
+                continue
+            skipping = False
+        if _ORIGINAL_KEY_RE.match(line):
+            skipping = True
+            continue
+        kept.append(line)
+    if len(kept) == len(lines):
+        return text
+    new_fm = ''.join(kept)
+    # FRONT_RE's group ends without its last line break; keep that shape.
+    if new_fm.endswith('\n'):
+        new_fm = new_fm[:-2] if new_fm.endswith('\r\n') else new_fm[:-1]
+    if not new_fm:
+        # `original:` was the only key: leave an empty mapping, not a broken fence.
+        return text[:fm.start(1)] + '{}' + text[fm.end(1):]
+    return text[:fm.start(1)] + new_fm + text[fm.end(1):]
+
+
 def _redact_source_record_files_field(text: str) -> tuple[str, int] | None:
     """Redact any non-portable `files:` entry in a source record's own
     frontmatter before it is copied into a packet - the record-level
@@ -2771,6 +2812,8 @@ def _copy_redacted_source(
     # §16 person sections (only person profiles do), so
     # is_person_profile=False here.
     new_text = _strip_scaffolding_blocks(new_text, is_person_profile=False)
+    # Where to order the original, and what he pays, stays home.
+    new_text = _strip_source_original(new_text)
     # Notes the genealogist fenced `<!-- private -->` stay home too.
     new_text, private_count = _drop_private_fences(new_text)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -2881,6 +2924,8 @@ def _copy_source_with_scaffolding_stripped(
         return None
     text, asset_paths_redacted = files_redacted
     new_text = _strip_scaffolding_blocks(text, is_person_profile=False)
+    # Where to order the original, and what he pays, stays home.
+    new_text = _strip_source_original(new_text)
     # A source record's notes and a research file are both prose the
     # genealogist writes, so a `<!-- private -->` fence in either stays home.
     new_text, private_count = _drop_private_fences(new_text)

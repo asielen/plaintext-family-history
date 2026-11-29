@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.49, 2026-11-29**
+**Version 2.50, 2026-11-29**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -437,6 +437,7 @@ family_archive/              ← the root (default name; rename freely - nothing
 - `notes/gedcom-imports/{slug}_{s-id}.csv`: one per `fha gedcom import`, saying which person record each person in the imported file became, so a newer download of the same tree finds the same people (TOOLING §13a2).
 - `notes/research-log.md`: the research log of every search, by hand or by `fha capture` (§17).
 - `notes/questions.md`: open questions and working answers (§17).
+- `notes/records-to-get.md`: the records known to exist and not yet in hand, by where they are ordered or seen (§17d).
 - `notes/surnames/{surname}.md`: notes about one family name, plain markdown written by the human (or drafted by an AI and accepted). `{surname}` is the name folded to plain lowercase letters, digits and hyphens (`kowalski.md`), or for a name in another alphabet the file name of its site page. `fha site` shows the text on that surname's page; an optional `also:` list in its frontmatter names other spellings that belong on the same page.
 - `notes/obsidian/People.base`, `Sources.base`, `Places.base`, `Events.base`: ready-made Obsidian tables (Bases) of the people, sources, places and event records, written by `fha views places` and `fha views refresh` only with `links: obsidian` (§18), and only when `notes/obsidian/` does not yet exist; an archive already in Obsidian mode gets `Events.base` once, the same write-once way (TOOLING §3e). They own no data (§3, the working interface is never the truth): each reads what the records already say, so deleting one loses nothing. Obsidian saves the owner's column and sort changes into them, so after the first write no tool rewrites or removes them. They sit outside `people/`, `sources/`, `places/` and `events/`, so no record tree holds a file that is not a record. `fha views canvas` (and `fha views refresh`, with `links: obsidian`) also writes one JSON Canvas file per direct-line family into `notes/obsidian/canvas/`. A canvas names files and holds no data (§3), so it is rebuilt on every run and deleting one loses nothing; a file there that the tool did not write is never touched, and nothing reads a canvas back.
 
@@ -718,7 +719,7 @@ merged_from:                  # present once another source was merged into this
     claims: [c-…]             #   the claims that moved, ids unchanged
 created: 2026-06-10
 # ---- optional extensions (Appendix A) ----
-# rights, physical_location (A.6) ·
+# rights, physical_location, original (A.6) ·
 # tested_person, provider, test_type on DNA sources (A.8) ·
 # speakers, quotes (A.10)
 ---
@@ -944,6 +945,7 @@ All three fail closed, and drafts and fences are judged together on the text as 
 - `notes/narratives/`: formal multi-person write-ups; every factual claim cites a source or is explicitly marked context/speculation; exportable. A narrative may link event records (`[[e-…]]`, §15a), and it is the home for a write-up that spans several of them (a war service, an emigration), since events do not nest.
 - `notes/questions.md`: the questions and working answers that span people or concern no one person (§17b). A question about one person may instead live under `## Open Questions` in that person's research file (§16b); the format is the same and tools read both.
 - `notes/research-log.md`: the research log (§17c).
+- `notes/records-to-get.md`: records to order, request or visit (§17d).
 
 Notes connect to the core elements through ID links in their text, and linked frontmatter `persons:` / `sources:` / `places:` lists. **A script reading only the IDs those links resolve to must be able to reconstruct every connection**: the bare ID is the load-bearing part; the double brackets are durable plain-text delimiters, and the editor's *resolution and graphing* of them is an editor convenience, never load-bearing.
 
@@ -1027,6 +1029,28 @@ One entry per search: a markdown list item whose other fields sit on two-space-i
 Entries are **dated** because collections grow: a nil from 2024 is worth re-running in 2027. `research-next` and the report **check the log first**: "already searched (date)" is surfaced before any lead is proposed. An `unavailable` or `requested` entry is shown as still to do, never as already searched.
 
 **Search history is optional.** The log is useful when present and never needed to understand or operate the archive. Being a durable record, it lives under `notes/`, never in `.cache/`.
+
+### 17d. Records to get
+
+`notes/records-to-get.md` lists records known to exist and not yet in hand: a certificate to order, a file to request, a film image shown only at a FamilySearch Center, a page behind a subscription, a book to borrow or buy. A question (§17b) is something not known; a record to get is known, and only not held. A search already run belongs in the log (§17c).
+
+```markdown
+## Kansas State Vital Records Office
+
+- Thomas Edward Hartley: death certificate (about 1915, Breton County, Kansas). Order by letter or online. Cost not known. Refs: p-de957bcda1
+- Ethel Hartley: death certificate (1931, Fairview, Kansas). Order by letter. $15. Refs: p-c4b26bb4bc REQUESTED 2026-11-22
+
+## FamilySearch Center
+
+- Thomas Edward Hartley: 1850 census page (1850, Easton, New York). Film image at a center. Free. Refs: s-7k2m9q4w1e, p-de957bcda1 DONE 2026-06-12 (s-7k2m9q4w1e)
+```
+
+- **Groups.** Each `## ` heading names where the owner sends or goes: a county or state office, Social Security, a national archive, a court, a church or archive, a FamilySearch Center, a subscription, a library. A line belongs under one.
+- **One line per record**, a markdown list item at the start of the line (`-`, `*`, `+` or a number): `- Person: record wanted (date, place). Where and how. Cost if known. Refs: …`. The person comes before the first colon; the record runs to the first sentence end outside brackets. `Refs:` lists bare IDs (sources, people, a working answer's `h-`). Indented lines, prose, headings and comments are not records.
+- **Stamps** go at the end of the line: `REQUESTED yyyy-mm-dd` when it is asked for, then `DONE yyyy-mm-dd (s-…)` when it arrives, the brackets naming the source it was processed as, or saying in words what came back. A line is never deleted: done lines show what was tried and paid for. Asking also logs `requested (note)` in the research log (§17c), and the reply is processed as a source like any other.
+- **Computed, not copied.** A source held only as an index entry, an abstract or a transcription says where its original is with `original:` (Appendix A.6), so those need no line here. The file holds only what no record says: a book, a subscription page, a record not yet indexed anywhere, a request sent.
+- **Private.** The file stays in the archive: no public output, packet or export reads it (a backup copies it like every record). It may name living people and what was paid.
+- Optional: a missing file, or one with no list items, means nothing recorded yet.
 
 ## 18. Citations and linking
 
@@ -1253,11 +1277,17 @@ rights:                          # optional publication metadata
 physical_location:               # optional: where the PHYSICAL original lives (changes over time)
   holder: Sam Rivera
   as_of: 2025-05
+original:                        # optional: this source is an index entry, abstract or transcription;
+  repository: Breton County clerk  #   where the original record is held (required when present)
+  locator: "death register vol. 3, p. 12"   # optional: certificate, film, volume and page
+  cost: "$10 by letter"          #   optional: what it costs to get, as known
+  obtained: s-7k2m9q4w1e         #   optional: the source the original was filed as, once in hand
 ```
 
 - **`rights`:** `publication_ok: false` means the source may not be shared: `fha site` and every export leave it out, exactly as they leave out a `restricted` source, and its claims' contributions follow the same rule (§21). Absent or `true`, the source is shared under the ordinary rules.
 - **`recording_ok`:** `true` says the owner has listened to the source's recordings and that `speakers:` names everyone heard on them, background voices included. It lets them play in public output, under §19's rule. Absent or anything else, they stay in the archive. A tool never sets it on its own.
 - **`physical_location`:** who holds the physical original, and since when. It matters for anything that was scanned: the scan is a copy, and the original may be the evidence a future researcher needs. `fha process` asks for it when it processes a scan and records the answer; leaving it blank is fine.
+- **`original`:** the source in hand is an index entry, an abstract or a transcription, and the record it was made from is held elsewhere. `repository` names where, as the owner would send for it; `locator` and `cost` help him order it. A bare string (`original: Breton County clerk`) is the repository. Until `obtained` names the source the original was filed as (or says in words that it arrived), the source counts as a record still to get (§17d). The field is kept once the original arrives, as the record of where it came from. It is private like the list: what leaves the archive leaves it out.
 
 ### A.7 Person: `gender` and `external_ids`
 
