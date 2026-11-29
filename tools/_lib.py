@@ -13871,15 +13871,13 @@ class LinkWriter:
             self._claim_sources[cid] = sid
 
     def person_name(self, pid: str) -> str | None:
-        """The usable `name:` of a person record, read from its file, or
-        the `title:` of an event record (the words a link to it shows)."""
+        """The usable `name:` of a person record, read from its file."""
         pid = normalize_id(str(pid))
         if pid not in self._names and not self._names_complete:
             name = None
             if self.stem_of(pid) is not None and pid in self._paths:
-                key = 'title' if id_type_of(pid) == 'E' else 'name'
                 try:
-                    name = read_record(self._paths[pid])['meta'].get(key)
+                    name = read_record(self._paths[pid])['meta'].get('name')
                 except Exception:  # noqa: BLE001 - no name to show
                     name = None
             self._names[pid] = _usable_link_name(name)
@@ -13980,12 +13978,14 @@ class LinkWriter:
           [[s-…]] / [[s-…|the letter]]     → [[source_stem|s-…]] / [[source_stem|the letter]]
           [[c-…]] / [[s-…#Claims|c-…]]     → [[source_stem#Claims|c-…]]
           [[l-…]] / [[l-…|Fairview]]       → [[place_note_stem|Name]] / [[place_note_stem|Fairview]]
-          [[e-…]]                          → [[event_stem|Title]]
+          [[e-…]]                          → [[event_stem|e-…]]
           [[old_stem_p-…|Tom]]             → [[person_stem|Tom]] (renamed since)
 
         The display a person wrote is kept, and so is a `#heading`. A link
-        with no display gets the person's or place's name, the event's title
-        or the source's ID (SPEC §18). An event file's `claims:` entries take
+        with no display gets the person's or place's name, or the source's
+        or event's ID (SPEC §18). Never an event's title: it can name a
+        living guest, and the shared outputs print a link's display as
+        written, where a withheld event must leave no trace (§21a). An event file's `claims:` entries take
         the claim form, so the event is joined to each claim's source. A place link changes only when the place has a note.
         A link to a merged person or source points at the record it was
         merged into. With `yaml_values` (frontmatter) a link outside double
@@ -14083,7 +14083,7 @@ class LinkWriter:
             shown = raw_display
             return f'[[{stem}{fragment}{bar}{shown}]]' if shown is not None else f'[[{stem}{fragment}]]'
         if display is None and (quoted or not yaml_values):
-            if kind in ('P', 'E'):
+            if kind == 'P':
                 default = self.person_name(target)
             elif kind == 'L':
                 default = self.place_name(target)

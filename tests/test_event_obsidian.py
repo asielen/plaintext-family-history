@@ -172,10 +172,42 @@ class LinkFormTests(_Base):
         self.assertEqual(event.claims, [WEDDING_CLAIM])
         self.assertEqual([_lib.normalize_id(s) for s in event.subjects], [TOM, MARGARET])
 
-    def test_a_link_to_the_event_names_its_file_and_shows_its_title(self):
+    def test_a_link_to_the_event_names_its_file_and_shows_its_id(self):
+        # An event's title can name a living guest, and a withheld event
+        # leaves no trace on a shared surface (SPEC §21a); the display a tool
+        # writes is the ID, which every reader takes as no display at all.
         root = self.obsidian()
         note = (root / NOTE).read_text(encoding='utf-8')
-        self.assertIn(f'[[{WEDDING_STEM}|Hartley-Cole wedding]]', note)
+        self.assertIn(f'[[{WEDDING_STEM}|{WEDDING}]]', note)
+        self.assertNotIn('Hartley-Cole wedding', note)
+
+    def test_normalizing_a_profile_puts_no_event_title_on_the_site(self):
+        """A biography that links a wedding, normalized for Obsidian, prints
+        no words the owner did not write there: the title stays off the
+        shared site, as it does in ID mode."""
+        import importlib.util
+        # `import site` would find the stdlib module, which is already loaded.
+        spec = importlib.util.spec_from_file_location('fha_site', ROOT / 'tools' / 'site.py')
+        site_mod = sys.modules.get('fha_site') or importlib.util.module_from_spec(spec)
+        if 'fha_site' not in sys.modules:
+            sys.modules['fha_site'] = site_mod
+            spec.loader.exec_module(site_mod)
+        root = _copy_example(self.tmp / 'site')
+        _set_mode(root, 'obsidian')
+        profile = next((root / 'people').rglob(f'{TOM_STEM}.md'))
+        text = profile.read_text(encoding='utf-8')
+        profile.write_text(text.replace(
+            '## Biography\n', f'## Biography\n\nThe family later gathered for [[{WEDDING}]].\n', 1),
+            encoding='utf-8')
+        self.assertIn(WEDDING, profile.read_text(encoding='utf-8'))
+        _quiet(normalize_links.run_normalize_links, root, load_fha_yaml(root), write=True)
+        self.assertNotIn('Hartley-Cole wedding', profile.read_text(encoding='utf-8'))
+        _index(root)
+        out = self.tmp / 'site-out'
+        _quiet(site_mod.run_site, root, out, linked=False)
+        page = (out / 'persons' / f'{TOM}.html').read_text(encoding='utf-8')
+        self.assertIn('The family later gathered for', page)
+        self.assertNotIn('Hartley-Cole wedding', page)
 
     def test_lint_warns_about_an_id_link_in_an_event_file(self):
         root = self.obsidian()
@@ -298,7 +330,7 @@ class RenameTests(_Base):
         self.assertTrue([f for f in _codes(root, 'W161')
                          if Path(f.path).name == Path(NOTE).name])
         _quiet(normalize_links.run_normalize_links, root, load_fha_yaml(root), write=True)
-        self.assertIn(f'[[{new.stem}|Hartley-Cole wedding]]',
+        self.assertIn(f'[[{new.stem}|{WEDDING}]]',
                       (root / NOTE).read_text(encoding='utf-8'))
         self.assertEqual([f for f in _codes(root, 'W161')
                           if Path(f.path).name == Path(NOTE).name], [])
