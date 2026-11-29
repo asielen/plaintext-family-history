@@ -106,7 +106,17 @@ class DateReadersTest(unittest.TestCase):
     def test_a_hedged_season_keeps_its_hedge_on_the_span(self) -> None:
         msg = format_edtf_error('1880-21~')
         self.assertIn('1880-03~/1880-05~', msg)
-        self.assertTrue(is_valid_edtf('1880-03~/1880-05~'))
+        # Every span offered, hedged or not, is one the archive takes.
+        for hedge in ('', '~', '?', '%'):
+            for code in range(21, 42):
+                msg = format_edtf_error(f'1880-{code}{hedge}')
+                span = msg.split('span instead: ')[1].split(',')[0]
+                self.assertTrue(is_valid_edtf(span), (code, hedge, span))
+
+    def test_a_season_inside_before_or_after_gets_the_season_advice(self) -> None:
+        self.assertIn('[..1880-05]', format_edtf_error('[..1880-21]'))
+        self.assertIn('[1880-03..]', format_edtf_error('[1880-21..]'))
+        self.assertIn('spring 1880', format_edtf_error('[1880-21..]'))
 
 
 class BadDateEntryPointsTest(unittest.TestCase):

@@ -3018,15 +3018,24 @@ def _season_code(value: object) -> tuple[str, str] | None:
     """(what the code means, the month span to write instead) for a date
     written with an EDTF season or part-of-year code (`1880-21` is
     ('spring 1880 (read as ...)', '1880-03/1880-05')), else None."""
-    m = re.fullmatch(r'(\d{4})-(\d{2})([~?%]?)', str(value or '').strip())
+    text = str(value or '').strip()
+    bound = re.fullmatch(r'\[\.\.(.+)\]|\[(.+)\.\.\]', text)
+    if bound:
+        text = bound.group(1) or bound.group(2)
+    m = re.fullmatch(r'(\d{4})-(\d{2})([~?%]?)', text)
     if not m or int(m.group(2)) not in _EDTF_SEASON_CODES:
         return None
-    year, hedge = int(m.group(1)), m.group(3)
+    # "about spring 1880" stays "about" on both ends of the span. The
+    # archive keeps no `%`, so "about and maybe" is offered as "about".
+    year, hedge = int(m.group(1)), m.group(3).replace('%', '~')
     season, where, first, last = _EDTF_SEASON_CODES[int(m.group(2))]
     end_year = year + 1 if last < first else year
-    # "about spring 1880" stays "about" on both ends of the span.
-    return (f'{season} {year}{where}',
-            f'{year:04d}-{first:02d}{hedge}/{end_year:04d}-{last:02d}{hedge}')
+    name = f'{season} {year}{where}'
+    if bound and bound.group(1):     # before spring 1880: before its end
+        return name, f'[..{end_year:04d}-{last:02d}]'
+    if bound:                        # after spring 1880: after its start
+        return name, f'[{year:04d}-{first:02d}..]'
+    return name, f'{year:04d}-{first:02d}{hedge}/{end_year:04d}-{last:02d}{hedge}'
 
 
 def _impossible_day(value: object) -> str | None:
