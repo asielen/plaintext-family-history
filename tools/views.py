@@ -160,6 +160,7 @@ from _lib import (
     build_ahnentafel_map,    # index BFS {P-id → position}; shared with fha person promote,
     claim_is_own_vital,   # is this vital claim a record OF this person? (roles:, #126),
     age_phrase,           # '5 or 6' for the timeline's family lines,
+    age_between,          # a person's age at an event line, the site's rule,
     family_life_events,   # the relatives' births, marriages, deaths inside a life,
     own_line_age_text,    # '(aged 21 or 22)' on a person's own timeline line,
     repeats_family_event, # an own line that only repeats a family line,
@@ -301,12 +302,17 @@ def _views_result(
 #                                   occupation records in a row become a span
 #    _same_span                   - do two residence/occupation records belong to one span
 #    _timeline_family_line       - format one family row (relative's birth, death, marriage)
-#    _timeline_entry_line         - pick the line builder for an own or family entry
+#    _person_events               - every event record listing a person (owner's views:
+#                                   restricted ones too; a damaged file has no index row)
+#    _timeline_event_line         - one event line ('event:' / 'attended:'), in place of
+#                                   its member claims' own and family lines (SPEC §16)
+#    _timeline_entry_line         - pick the line builder for an own, family or event entry
 #    _generate_timeline           - main generator: queries, groups, writes file
 #
 #  Sources-index view  (_generate_sources_index_*)
 #    _source_ids_for_persons      - collect all source IDs linked to a person set
 #    _source_rows_by_type         - source rows for a set of ids, grouped by source_type
+#    _events_by_source            - the events each source belongs to, as `[[e-…|title]]`
 #    _sources_index_region_body   - the grouped listing rendered for the per-person REGION
 #                                 (nested under an existing ## Sources heading, so plain
 #                                 bold labels, not a second level of ## headings)
@@ -1314,6 +1320,98 @@ def _places_not_comparable(a: dict, b: dict) -> bool:
     return bool(claim_place_parts(written['place_text']))
 
 
+def _person_events(conn: sqlite3.Connection, person_id: str) -> list[dict]:
+    """Every event record that lists this person, for the owner's own views.
+
+    Thomas's wedding, once gathered into one event, is one line on his
+    timeline and a line on his draft queue. These are private views, so every
+    event shows, restricted ones included: the withheld-event rules (SPEC
+    §21a) are for shared output. A damaged event file has no index row (`fha
+    index` names it, lint W175), so it is simply not here, and its claims show
+    as their own lines. An index from before events has no event tables: no
+    events.
+
+    Each dict: id, title, kind, role ('subject' or 'attendee', as the index
+    stores it: everyone on a `subjects: none` event is an attendee), date_edtf,
+    date_min, date_max (the event's own date, else its earliest dated member
+    claim's), place_id, sources (listed and derived, in index order) and
+    claims (member claim ids). Sorted by date, undated last, then id."""
+    pid = normalize_id(str(person_id))
+    try:
+        rows = conn.execute(
+            'SELECT e.id, e.title, e.kind, e.date_edtf, e.date_min, e.date_max, '
+            'e.place_id, ep.role FROM event_people ep JOIN events e ON e.id = ep.event_id '
+            'WHERE ep.person_id = ? ORDER BY e.id', (pid,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    out: dict[str, dict] = {}
+    for r in rows:
+        eid = r['id']
+        if eid in out:
+            continue
+        ev = dict(r, kind_word=r['kind'], kind='event')
+        ev['sources'] = [s[0] for s in conn.execute(
+            'SELECT source_id FROM event_sources WHERE event_id = ? ORDER BY rowid', (eid,))]
+        ev['claims'] = [normalize_id(str(c[0])) for c in conn.execute(
+            'SELECT claim_id FROM event_claims WHERE event_id = ? ORDER BY rowid', (eid,))]
+        if not ev['date_edtf'] and ev['claims']:
+            # No settled date written yet: the line goes where its records put it.
+            marks = ','.join('?' * len(ev['claims']))
+            first = conn.execute(
+                f'SELECT date_edtf, date_min, date_max FROM claims WHERE id IN ({marks}) '
+                f"AND date_edtf IS NOT NULL AND date_edtf != '' "
+                f'ORDER BY date_min, id LIMIT 1', ev['claims']).fetchone()
+            if first:
+                ev.update(date_edtf=first['date_edtf'], date_min=first['date_min'],
+                          date_max=first['date_max'])
+        out[eid] = ev
+    return sorted(out.values(),
+                  key=lambda e: (not e['date_min'], e['date_min'] or '', e['id']))
+
+
+def _event_link(ev: dict) -> str:
+    """`[[e-…|Hartley-Cole wedding]]`: a cross-link to the event, never a
+    citation (SPEC §18); the bare `[[e-…]]` when the title cannot sit in a link."""
+    entry = link_entry(ev['id'], ev['title'])
+    return entry if entry.startswith('[[') else f'[[{entry}]]'
+
+
+def _event_age_text(ev: dict, birth: dict | None, death: dict | None) -> str:
+    """'aged 30 or 31' for a person at an event, or ''. Nothing with no
+    recorded birth, at their own birth, or when the event may fall after
+    their death (no age at their own funeral, dated "November 2015")."""
+    if birth is None or not ev['date_edtf'] or normalize_id(str(birth['id'])) in ev['claims']:
+        return ''
+    if (death is not None and death['date_max'] and ev['date_max']
+            and ev['date_max'] > death['date_max']):
+        return ''
+    age = age_between(birth['date_edtf'], ev['date_edtf'])
+    if age is None:
+        return ''
+    phrase = age_phrase(age)
+    return phrase if age[0] == 0 else f'aged {phrase}'
+
+
+def _timeline_event_line(ev: dict, conn: sqlite3.Connection) -> str:
+    """One event's line on a person's timeline (SPEC §16): '1871-02/1871-03 -
+    event: [[e-…|Hartley-Cole wedding]] @ [[l-…|Fairview]] [[s-…]] [[s-…]]
+    (aged 30 or 31) (2 records)' for a person the event is about, 'attended:'
+    for anyone else on it. It stands in for the member claims' own lines and
+    cites every source on the event."""
+    label = 'event' if ev['role'] == 'subject' else 'attended'
+    line = f'{ev["date_edtf"] or "(undated)"} - {label}: {_event_link(ev)}'
+    place = _place_label(None, ev['place_id'], conn)
+    if place:
+        line += f' @ {place}'
+    if ev['sources']:
+        line += ' ' + ' '.join(_format_sid(sid) for sid in ev['sources'])
+    if ev.get('age_text'):
+        line += f' ({ev["age_text"]})'
+    if len(ev['sources']) > 1:
+        line += f' ({len(ev["sources"])} records)'
+    return line
+
+
 _FAMILY_VERBS = {'birth': 'born', 'death': 'died', 'burial': 'buried', 'marriage': 'married'}
 
 
@@ -1351,6 +1449,8 @@ def _timeline_entry_line(entry: dict, conn: sqlite3.Connection, subject_first: s
     """The finished line for one timeline entry, own claim or family row."""
     if entry.get('kind') == 'family':
         return _timeline_family_line(entry, conn, subject_first)
+    if entry.get('kind') == 'event':
+        return _timeline_event_line(entry, conn)
     return _timeline_claim_line(entry, conn)
 
 
@@ -1451,19 +1551,29 @@ def _generate_timeline(
     main_rows = [r for r in main_rows
                  if not repeats_family_event(conn, r, family['events'], vital_cache)
                  or claim_is_own_vital(conn, person_id, r['id'], r['type'], vital_cache)]
+    # Events (SPEC §16): the wedding the owner gathered into one record is one
+    # line, in place of its member claims' own lines and of any family line a
+    # member claim would have given (his father, there, reads "attended").
+    events = _person_events(conn, person_id)
+    in_event = {cid for ev in events for cid in ev['claims']}
+    main_rows = [r for r in main_rows if normalize_id(str(r['id'])) not in in_event]
+    family_rows = [ev for ev in family['events']
+                   if normalize_id(str(ev['claim_id'])) not in in_event]
     for r in main_rows:
         r['age_text'] = own_line_age_text(
             conn, person_id, r, family['birth'], family['death'], vital_cache)
+    for ev in events:
+        ev['age_text'] = _event_age_text(ev, family['birth'], family['death'])
     # One line per fact: agreeing records of one birth, death or marriage,
     # and residence or occupation records in a row, fold together.
-    main_rows = _collapse_timeline_rows(conn, person_id, main_rows, vital_cache)
+    main_rows = _collapse_timeline_rows(conn, person_id, main_rows, vital_cache) + events
     # Own lines keep the SQL order; a family row goes after own lines on the
     # same day, by source and claim id, so two runs write the same file.
     keyed: list[tuple] = []
     for seq, r in enumerate(main_rows):
         bound = r['date_max'] if (r['date_edtf'] or '').startswith('[..') else r['date_min']
         keyed.append(((0 if r['date_min'] else 1, bound or '', 0, (seq,)), r))
-    for ev in family['events']:
+    for ev in family_rows:
         keyed.append(((0, ev['sort_key'][1], 1, ev['sort_key'][3:]), ev))
     for c in context:
         keyed.append((c['sort_key'], c))
@@ -1594,13 +1704,43 @@ def _source_rows_by_type(
     return by_type
 
 
-def _sources_index_region_body(by_type: dict[str, list[sqlite3.Row]]) -> str:
+def _events_by_source(conn: sqlite3.Connection, source_ids: list[str]) -> dict[str, list[str]]:
+    """{source id: the `[[e-…|title]]` links of every event it belongs to},
+    so the profile's Sources list says the marriage notice is part of the
+    Hartley-Cole wedding. A source may belong to several events (an obituary
+    records a death and a funeral). Every event counts, restricted ones too:
+    the list is the owner's, and no export carries it (SPEC §21b). An index
+    from before events has no event tables: nothing."""
+    if not source_ids:
+        return {}
+    marks = ','.join('?' * len(source_ids))
+    try:
+        rows = conn.execute(
+            f'SELECT es.source_id, e.id, e.title FROM event_sources es '
+            f'JOIN events e ON e.id = es.event_id WHERE es.source_id IN ({marks}) '
+            f"ORDER BY COALESCE(NULLIF(e.date_min, ''), '9999'), e.id",
+            [normalize_id(str(s)) for s in source_ids]).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    out: dict[str, list[str]] = {}
+    for r in rows:
+        links = out.setdefault(normalize_id(str(r['source_id'])), [])
+        link = _event_link({'id': r['id'], 'title': r['title']})
+        if link not in links:
+            links.append(link)
+    return out
+
+
+def _sources_index_region_body(by_type: dict[str, list[sqlite3.Row]],
+                               events: dict[str, list[str]] | None = None) -> str:
     """Render grouped source rows for the per-person `## Sources` REGION -
     nested under an existing `## Sources` heading, so groups are bold labels
     rather than a second level of `## ` headings (which would misparse as a
-    sibling profile section - `section_bounds` reads `## ` as a boundary)."""
+    sibling profile section - `section_bounds` reads `## ` as a boundary).
+    A source on an event ends `(event: [[e-…|title]])` (`_events_by_source`)."""
     if not by_type:
         return '*(No sources found.)*'
+    events = events or {}
     # A blank line before each group's label: directly under the previous
     # group's last bullet, Markdown would read the label as more of that bullet.
     groups: list[str] = []
@@ -1609,7 +1749,11 @@ def _sources_index_region_body(by_type: dict[str, list[sqlite3.Row]]) -> str:
         for row in by_type[source_type]:
             sid_token = _format_sid(row['id'])
             path_text = row['path'].replace('\\', '/')
-            lines.append(f'- {row["title"]} {sid_token} - {path_text}')
+            line = f'- {row["title"]} {sid_token} - {path_text}'
+            on = events.get(normalize_id(str(row['id'])))
+            if on:
+                line += f' ({"event" if len(on) == 1 else "events"}: {", ".join(on)})'
+            lines.append(line)
         groups.append('\n'.join(lines))
     return '\n\n'.join(groups)
 
@@ -1649,7 +1793,7 @@ def _generate_sources_index_person(
 
     source_ids = _source_ids_for_persons(conn, [person_id])
     by_type = _source_rows_by_type(conn, source_ids)
-    body = _sources_index_region_body(by_type)
+    body = _sources_index_region_body(by_type, _events_by_source(conn, source_ids))
     # The region's citations in the archive's link form (SPEC §18).
     body = _view_links(archive_root).convert(body)
 
@@ -1975,6 +2119,23 @@ _CONNECTED_FACTS_NOTE = (
     'Each lists every source it rests on; write them up in your own words and '
     'cite those sources.')
 
+_DRAFT_QUEUE_EVENTS_NOTE = (
+    'Events this person is on that the profile does not link yet. The event '
+    'holds the story, told once; link it where the biography tells of the day, '
+    'and cite the sources as usual (a link to an event is not a citation).')
+
+
+def _draft_queue_event_line(ev: dict, conn: sqlite3.Connection) -> str:
+    """'[[e-…|Hartley-Cole wedding]] - 1871-02/1871-03 @ [[l-…|Fairview]]
+    (about this person)' or '(attended)'."""
+    line = _event_link(ev)
+    if ev['date_edtf']:
+        line += f' - {ev["date_edtf"]}'
+    place = _place_label(None, ev['place_id'], conn)
+    if place:
+        line += f' @ {place}'
+    return line + (' (about this person)' if ev['role'] == 'subject' else ' (attended)')
+
 
 def _generate_draft_queue(
     conn: sqlite3.Connection, person_id: str, archive_root: Path, fmt: str = 'md'
@@ -2067,6 +2228,22 @@ def _generate_draft_queue(
                       + '</p>\n<ul>'
                       + ''.join(f'<li>{_md_inline_to_html(f["line_md"])}</li>' for f in facts)
                       + '</ul>\n')
+
+    # Events: the wedding or funeral this person is on that the biography
+    # does not link yet, so write-biography can tell it and link it once.
+    # Read from the same body the citations are (the Sources list names
+    # every event of its sources, which is not the biography mentioning it).
+    own_text = _body_excluding_sources_region(body).casefold()
+    events = [ev for ev in _person_events(conn, person_id)
+              if ev['id'].casefold() not in own_text]
+    if events:
+        event_lines = [_draft_queue_event_line(ev, conn) for ev in events]
+        facts_md += ('\n## Events\n\n' + _DRAFT_QUEUE_EVENTS_NOTE + '\n\n'
+                     + ''.join(f'- {ln}\n' for ln in event_lines))
+        facts_html += ('<h2>Events</h2>\n<p>' + html_escape(_DRAFT_QUEUE_EVENTS_NOTE)
+                       + '</p>\n<ul>'
+                       + ''.join(f'<li>{_md_inline_to_html(ln)}</li>' for ln in event_lines)
+                       + '</ul>\n')
 
     out_path = _out_path_for(profile_p, 'draft-queue', person_id)
 
