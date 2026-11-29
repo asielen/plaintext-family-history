@@ -2493,12 +2493,23 @@ def _packet_events(
         if not event.readable:
             messages.append(
                 f'WARNING: the event file {_display_path(event.path, archive_root)} could not '
-                f'be read ({event.reason}), so it was left out of the packet. Fix the file, '
-                'then build the packet again.')
+                f'be read ({_first_line(event.reason)}), so it was left out of the packet. '
+                'Fix the file (`fha lint` shows the details), then build the packet again.')
     views = public_events(events, rules, audience=EVENT_AUDIENCE_PACKET,
                           include_restricted=include_restricted, include_dna=include_dna)
     mine = [v for v in views.values() if pid in v.subjects or pid in v.people]
     return sorted(mine, key=lambda v: (*_event_date_order(v.date), v.title.casefold(), v.id))
+
+
+def _first_line(text: str) -> str:
+    """The first line of a reader's reason: a YAML error carries the
+    parser's caret dump and a sample record, which belong in lint, not in a
+    one-line warning."""
+    line = next((ln.strip() for ln in str(text).splitlines() if ln.strip()), str(text))
+    # "... for example:" introduces the sample that was cut; drop that sentence.
+    if line.endswith(':') and '. ' in line:
+        line = line[:line.rindex('. ') + 1]
+    return line
 
 
 def _event_date_order(date: str | None) -> tuple[int, str]:
@@ -3100,8 +3111,10 @@ def _packet_payload(
         # An owner who types it now must hear why his DNA results are not in.
         messages.append(
             'WARNING: --include-dna opens DNA material only together with '
-            '--include-restricted, so no DNA was included. To include it, run: '
-            f'fha packet {fmt_id_display(pid)} --include-restricted --include-dna')
+            '--include-restricted, so no DNA was included. To include it, run the same '
+            f'command with both flags (fha packet {fmt_id_display(pid)} --include-restricted '
+            '--include-dna); --include-restricted also opens the other material you marked '
+            'restricted.')
     try:
         resolved_out = out_dir.resolve()
         out_relative = resolved_out.relative_to(archive_root.resolve())

@@ -680,6 +680,7 @@ class PacketEventsEndToEndTests(_FixtureArchive):
         notes = [m for m in self.messages if '--include-dna' in m]
         self.assertTrue(notes, self.messages)
         self.assertIn('--include-restricted --include-dna', notes[0])
+        self.assertIn('also opens the other material you marked restricted', notes[0])
         self.build(include_restricted=True, include_dna=True)
         self.assertFalse([m for m in self.messages if '--include-dna' in m], self.messages)
 
@@ -690,6 +691,10 @@ class PacketEventsEndToEndTests(_FixtureArchive):
         named = [m for m in self.messages if f'event_{E_UNREADABLE}.md' in m]
         self.assertTrue(named, self.messages)
         self.assertIn('could not be read', named[0])
+        # One line he can act on, not the parser's caret dump.
+        self.assertNotIn('\n', named[0])
+        self.assertNotIn('census', named[0])
+        self.assertIn('line 2', named[0])
 
     def test_events_with_loose_dates_are_in_date_order(self) -> None:
         # "circa 1850" and "before 1860" are dates lint accepts; the
