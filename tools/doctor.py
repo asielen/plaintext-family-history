@@ -114,6 +114,8 @@ from _lib import (
     PHOTOINDEX_SCHEMA_VERSION,
     photo_reconcile_route,
     photoindex_status,
+    PYPDF_FIRST_BAD,
+    PYPDF_REQUIREMENT,
     pip_command,
     probe_sqlite,
     read_record,
@@ -192,6 +194,23 @@ configure_utf8_stdout()
 _OK   = '✓'
 _BAD  = '✗'
 _WARN = '⚠'
+
+
+def _installed_version(package: str) -> tuple[int, ...] | None:
+    """The installed package's version as numbers, e.g. (7, 2, 0), read from
+    its install metadata without importing it; None when that cannot be read."""
+    import importlib.metadata
+    try:
+        raw = importlib.metadata.version(package)
+    except Exception:
+        return None
+    parts = []
+    for piece in str(raw).split('.'):
+        digits = re.match(r'\d+', piece)
+        if not digits:
+            break
+        parts.append(int(digits.group()))
+    return tuple(parts) or None
 
 # How to spell the launcher in a command meant to be copied and run as it stands.
 #
@@ -2178,16 +2197,32 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
                        'next_step': pip_command('pillow')})
     # pypdf mirrors Pillow's posture: purely optional (`fha source extract`
     # PDF text layers, TOOLING §3d) - absence is informational, never a warning.
+    # A pypdf at or past PYPDF_FIRST_BAD splits words in his PDF text apart,
+    # so searches miss pages: that one IS a warning, with the capped command.
+    pypdf_cmd = pip_command(PYPDF_REQUIREMENT)
     if _ilu.find_spec('pypdf') is not None:
-        lines.append(f'pypdf (fha source extract): {_OK}  next: no action needed')
-        checks.append({'id': 'pypdf', 'status': 'ok', 'detail': 'installed', 'next_step': None})
+        pypdf_version = _installed_version('pypdf')
+        if pypdf_version is not None and pypdf_version >= PYPDF_FIRST_BAD:
+            shown = '.'.join(str(n) for n in pypdf_version)
+            lines.append(
+                f'pypdf (fha source extract): {_WARN} version {shown} gives PDF text with '
+                'words split apart, so searches miss pages  '
+                f'next: `{pypdf_cmd}`'
+            )
+            checks.append({'id': 'pypdf', 'status': 'warn',
+                           'detail': f'version {shown} splits words apart',
+                           'next_step': pypdf_cmd})
+            worst = max(worst, EXIT_WARNINGS)
+        else:
+            lines.append(f'pypdf (fha source extract): {_OK}  next: no action needed')
+            checks.append({'id': 'pypdf', 'status': 'ok', 'detail': 'installed', 'next_step': None})
     else:
         lines.append(
             'pypdf (fha source extract): not installed (optional)  '
-            f'next: `{pip_command("pypdf")}` to dump PDF text layers'
+            f'next: `{pypdf_cmd}` to dump PDF text layers'
         )
         checks.append({'id': 'pypdf', 'status': 'info', 'detail': 'not installed (optional)',
-                       'next_step': pip_command('pypdf')})
+                       'next_step': pypdf_cmd})
     # pdftotext (poppler) is `fha source extract`'s optional third reader for
     # a page whose words run together (#281) - an external binary like
     # ffprobe, but optional like pypdf: absence is informational only.

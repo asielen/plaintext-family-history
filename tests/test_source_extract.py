@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
 import source as source_mod
-from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, load_fha_yaml, read_record
+from _lib import (EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, PYPDF_REQUIREMENT, load_fha_yaml,
+                  pip_command, read_record)
 
 try:
     import pypdf  # noqa: F401 - availability probe only
@@ -1431,7 +1432,7 @@ class SourceExtractTests(unittest.TestCase):
         self.assertEqual(result.exit_code, EXIT_WARNINGS)
         self.assertTrue(any('working copy' in m.text and 'main archive' in m.text
                             for m in result.messages))
-        self.assertFalse(any('pip install pypdf' in m.text for m in result.messages))
+        self.assertFalse(any('pip install' in m.text for m in result.messages))
 
     @unittest.skipUnless(HAVE_PYPDF, 'pypdf not installed')
     def test_crlf_record_gains_no_mixed_line_endings(self) -> None:
@@ -1529,7 +1530,18 @@ class SourceExtractTests(unittest.TestCase):
             else:
                 sys.modules.pop('pypdf', None)
         self.assertNotEqual(result.exit_code, EXIT_CLEAN)
-        self.assertTrue(any('pip install pypdf' in m.text for m in result.messages))
+        # The same version cap requirements.txt sets: an uncapped install
+        # today gets a pypdf that splits words in his PDF text apart.
+        self.assertTrue(any(pip_command(PYPDF_REQUIREMENT) in m.text for m in result.messages),
+                        [m.text for m in result.messages])
+
+    def test_extract_help_names_the_capped_install_command(self) -> None:
+        import argparse
+        parser = argparse.ArgumentParser()
+        sub = parser.add_subparsers()
+        source_mod._add_extract_arguments(sub)
+        help_text = sub.choices['extract'].description
+        self.assertIn(pip_command(PYPDF_REQUIREMENT), help_text)
 
     @unittest.skipUnless(HAVE_PYPDF, 'pypdf not installed')
     def test_windows_alias_entry_normalizes_to_forward_slash_documents(self) -> None:

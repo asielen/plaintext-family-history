@@ -12,7 +12,12 @@ Pillow>=10.0
 # Optional - PDF text-layer extraction (`fha source extract`, TOOLING §3d).
 # Without it that one verb refuses with this install command; nothing else
 # is affected.
-pypdf>=4.0
+# Held below 7.2: pypdf 7.2.0 (2026-11-26) breaks kerned words in OCR text
+# layers apart ("Tho mas Hart ley"), so a search for "Thomas" misses the page,
+# and the reading looks clean enough that the layout retry never fires. 7.1
+# reads them as before. Lift the cap once a later pypdf passes
+# tests/test_source_extract.py.
+pypdf>=4.0,<7.2
 #
 # Not a Python package: exiftool must be on PATH for photo features
 # (fha photoindex, fha process photos). See exiftool.org.
