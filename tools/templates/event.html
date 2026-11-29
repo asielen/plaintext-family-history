@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ event.title }} - {{ site_title }}{% endblock %}
+{% block content %}
+{#- One wedding, funeral or reunion (SPEC §15a), built only from the shared
+    reader's public view (SPEC §21a): the people it may name, the story with
+    living and restricted names already taken out, and the records and photos
+    this site shows on their own. Nothing here says anyone was left off. -#}
+<article class="event">
+  <h1>{{ event.title }}</h1>
+  {% if event.kind %}<p class="ids">{{ event.kind }}</p>{% endif %}
+
+  <dl class="meta">
+    {% if event.date %}<dt>Date</dt><dd>{{ event.date }}</dd>{% endif %}
+    {% if event.place_html %}<dt>Place</dt><dd>{{ event.place_html }}</dd>{% endif %}
+    {% if event.subjects %}<dt>Whose event</dt><dd>{{ event.subjects | join(', ') }}</dd>{% endif %}
+    {% if event.others %}<dt>{% if event.group %}Who was there{% else %}Also there{% endif %}</dt><dd>{{ event.others | join(', ') }}</dd>{% endif %}
+  </dl>
+
+  {% if event.story_html %}
+  <h2>The story</h2>
+  {{ event.story_html }}
+  {% endif %}
+
+  {% if event.photos %}
+  <h2>Photographs</h2>
+  <div class="photo-strip">
+    {% for p in event.photos %}
+    <figure>
+      <a href="{{ p.full_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ p.href }}" alt="{{ event.title }}"></a>
+    </figure>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if event.claims %}
+  <h2>What the records say</h2>
+  <table class="claims">
+    <thead><tr><th>Type</th><th>Value</th><th>Date</th><th>Place</th><th>Source</th></tr></thead>
+    <tbody>
+    {% for c in event.claims %}
+      <tr>
+        <td>{{ c.type }}</td>
+        <td>{{ c.value }}{% if c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</td>
+        <td>{{ c.date }}</td>
+        <td>{{ c.place }}</td>
+        <td>{{ c.source_html }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if event.sources %}
+  <h2>Sources</h2>
+  <ol class="footnotes">
+    {% for s in event.sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
+  </ol>
+  {% endif %}
+</article>
+{% endblock %}
