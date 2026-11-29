@@ -21,6 +21,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import itertools
+import re
 import shutil
 import sqlite3
 import sys
@@ -237,6 +238,7 @@ class _FixtureArchive(unittest.TestCase):
         cls.addClassCleanup(cls._tmp.cleanup)
         cls.root = Path(cls._tmp.name)
         build_fixture_archive(cls.root)
+        cls.extend_archive(cls.root)
         cls.cfg = load_fha_yaml(cls.root)
         index_mod.build_index(cls.root, cls.cfg)
         cls.conn = sqlite3.connect(str(cls.root / '.cache' / 'index.sqlite'))
@@ -248,6 +250,10 @@ class _FixtureArchive(unittest.TestCase):
         cls.builder.prepare()
         cls.rules = site_event_rules(cls.builder)
         cls.findings, _reg = lint._run_lint_core(cls.root, cls.cfg)
+
+    @classmethod
+    def extend_archive(cls, root: Path) -> None:
+        """A subclass's additions to the fixture archive, before it is indexed."""
 
     def event(self, eid: str):
         return read_event(self.root / 'events' / f'event_{eid}.md')
@@ -263,7 +269,7 @@ class _FixtureArchive(unittest.TestCase):
         obituary, unless `fields` says otherwise."""
         want = dict(id=eid, title=f'Event {eid}', kind='funeral', date='1900', place=None,
                     place_written=None, group=False, subjects=(THOMAS,), people=(THOMAS,),
-                    story='', sources=(OBIT,), claims=(), photos=())
+                    story='', sources=(OBIT,), claims=(), photos=(), created='2026-11-29')
         want.update(fields)
         self.assertEqual(self.view(eid), PublicEvent(**want))
 
@@ -410,11 +416,12 @@ class OneDeciderTests(_FixtureArchive):
             root = Path(tmp) / 'archive'
             shutil.copytree(ROOT / 'example-archive', root,
                             ignore=shutil.ignore_patterns('generated', '.cache'))
-            if funeral_claim:
+            if not funeral_claim:
                 path = root / 'events' / 'james-bradford-funeral_e-p2kzccfeth.md'
                 text = path.read_text(encoding='utf-8')
-                path.write_text(text.replace('created:', 'claims:\n  - "[[c-fe0000001a]]"\n'
-                                             'created:', 1), encoding='utf-8')
+                cut = 'claims:\n  - "[[c-fe0000001a]]"\n'
+                assert cut in text
+                path.write_text(text.replace(cut, '', 1), encoding='utf-8')
             cfg = load_fha_yaml(root)
             index_mod.build_index(root, cfg)
             conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
@@ -428,13 +435,15 @@ class OneDeciderTests(_FixtureArchive):
                 builder.close()
                 conn.close()
 
-    def test_example_archive_events(self) -> None:
-        # The wedding shows whole. The funeral's only record is an obituary
-        # naming Jim's living wife and son, which the site keeps home, so the
-        # funeral stays home too; so does the reunion, with no record at all.
+    def test_example_funeral_without_its_death_claim_stays_home(self) -> None:
+        # The funeral's only record is an obituary naming Jim's living wife
+        # and son, which the site keeps home; without a kept claim the funeral
+        # stays home too. So does the reunion, with no record at all.
         self.assertEqual(sorted(self._example_views(False)), ['e-5h4rq3mh5j'])
 
-    def test_example_funeral_with_its_death_claim_shows_without_the_living(self) -> None:
+    def test_example_archive_events(self) -> None:
+        # As shipped, the funeral lists Jim's death claim, so the example
+        # site shows its page without the living (SPEC 21a).
         views = self._example_views(True)
         self.assertEqual(sorted(views), ['e-5h4rq3mh5j', 'e-p2kzccfeth'])
         funeral = views['e-p2kzccfeth']
@@ -495,13 +504,200 @@ class NeverWidensTests(_FixtureArchive):
                     self.assertTrue(view.photos)
 
 
-class Fixture15WithheldLeavesNoTraceTests(_FixtureArchive):
-    """Fixture 15 at the reader. STEP 6b: extend with the site surfaces (search
-    file, what's-new, calendar panel, place page, source page), each checked
-    for the withheld events' ids and titles and for any count of them."""
+FAIRVIEW = 'l-aaaaaaaaaa'
+LETTER, LETTER_CLAIM = 's-6666666666', 'c-6666666666'
+E_FALLBACK = 'e-sssssssss0'
+SECRET_TITLE = "Livia's surprise party"
+
+
+class _BuiltSite(_FixtureArchive):
+    """The fixture archive built into a real shared site (`fha site`), with
+    search, the calendar panel and "What's new" switched on. Thomas's
+    biography links a shown event, a withheld one by its typed words and a
+    withheld one bare; the wedding (fixture 1) and a withheld event about
+    living Livia are both at Fairview; a withheld event's member claim falls
+    back to its own line (invariant 2)."""
+
+    @classmethod
+    def extend_archive(cls, root: Path) -> None:
+        (root / 'fha.yaml').write_text(
+            'roots:\n  documents: documents\nsite:\n  search: true\n  calendar: true\n'
+            '  whats_new: true\n', encoding='utf-8')
+        (root / 'places' / 'places.yaml').write_text(
+            f'- id: {FAIRVIEW}\n  name: Fairview\n', encoding='utf-8')
+        for eid, title in ((E1, None), (E3, SECRET_TITLE)):
+            path = root / 'events' / f'event_{eid}.md'
+            text = path.read_text(encoding='utf-8').replace(
+                'date: 1900\n', f'date: 1900\nplace: "[[{FAIRVIEW}]]"\n', 1)
+            if title:
+                text = text.replace(f'title: Event {eid}\n', f'title: {title}\n', 1)
+            path.write_text(text, encoding='utf-8')
+        _source(root, LETTER, 'Letter home', 'letter', [THOMAS],
+                _claim(LETTER_CLAIM, 'residence', [THOMAS], f'{{subject: [{THOMAS}]}}',
+                       '1910-04'))
+        _event(root, E_FALLBACK, kind='visit', subjects=[LIVIA], people=[THOMAS, LIVIA],
+               sources=[LETTER], claims=[LETTER_CLAIM], title=SECRET_TITLE)
+        thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+        thomas.write_text(thomas.read_text(encoding='utf-8') + (
+            f'\n## Biography\nHe married at [[{E1}|the wedding]] [[{NOTICE}]]. '
+            f'He went to [[{E3}|a party]] and to [[{E9}]]. Then home.\n\n'
+            # Obsidian mode writes an event link with its code as the text.
+            f'Recall [[event_{E1}|{E1}]] and [[event_{E3}|{E3}]] too.\n'), encoding='utf-8')
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.out = cls.root / '.cache' / 'site'
+        cls.pages = cls.builder.run()
+        cls.files = {p.relative_to(cls.out).as_posix(): p.read_text(encoding='utf-8')
+                     for p in cls.out.rglob('*')
+                     if p.is_file() and p.suffix in ('.html', '.js', '.json')}
+
+    def page(self, rel: str) -> str:
+        return self.files[rel]
+
+    def event_page(self, eid: str) -> str:
+        return self.page(f'events/{eid}.html')
+
+
+class SiteEventPageTests(_BuiltSite):
+    """Plan 20 fixtures 1, 2, 3, 8, 13 and 14 on a built site."""
+
+    def test_01_full_page_for_an_event_of_the_dead(self) -> None:
+        page = self.event_page(E1)
+        self.assertIn('<h1>Hartley-Cole wedding</h1>', page)
+        self.assertIn(f'href="../persons/{THOMAS}.html">Thomas Hartley</a>', page)
+        self.assertIn(f'href="../persons/{MARGARET}.html">Margaret Cole</a>', page)
+        self.assertIn('married', page)
+        self.assertIn(f'href="../sources/{NOTICE}.html"', page)
+        self.assertIn(f'href="../places/{FAIRVIEW}.html">Fairview</a>', page)
+
+    def test_02_living_guest_left_off_and_anonymized(self) -> None:
+        page = self.event_page(E2)
+        self.assertNotIn('Livia', page)
+        self.assertNotIn(LIVIA, page)
+        self.assertIn(f'{LIVING_PERSON_LABEL} spoke for', page)
+        self.assertNotIn('Also there', page)     # no list holding only the hidden guest
+
+    def test_03_event_of_a_living_person_has_no_page_and_its_claim_falls_back(self) -> None:
+        self.assertNotIn(f'events/{E3}.html', self.files)
+        self.assertNotIn(f'events/{E_FALLBACK}.html', self.files)
+        thomas = self.page(f'persons/{THOMAS}.html')
+        # The letter's residence claim, on a withheld event, is its own line.
+        self.assertIn('1910-04 - residence:', thomas)
+        self.assertNotIn(E_FALLBACK, thomas)
+
+    def test_08_group_event_names_only_the_dead(self) -> None:
+        page = self.event_page(E8)
+        self.assertIn('Who was there', page)
+        self.assertIn(f'href="../persons/{THOMAS}.html"', page)
+        self.assertNotIn('Livia', page)
+        thomas = self.page(f'persons/{THOMAS}.html')
+        self.assertIn(f'attended: <a href="../events/{E8}.html">', thomas)
+
+    def test_13_damaged_draft_marker_drops_only_the_story(self) -> None:
+        page = self.event_page(E13)
+        self.assertNotIn('The story', page)
+        self.assertNotIn('buried', page)
+        self.assertIn(f'href="../sources/{OBIT}.html"', page)
+
+    def test_14_photo_of_a_living_person_keeps_the_event_home(self) -> None:
+        self.assertNotIn(f'events/{E14}.html', self.files)
+
+    def test_subject_timeline_has_one_line_in_place_of_the_records(self) -> None:
+        thomas = self.page(f'persons/{THOMAS}.html')
+        self.assertIn(f'event: <a href="../events/{E1}.html">Hartley-Cole wedding</a>', thomas)
+        self.assertNotIn(' - marriage:', thomas)     # the member claim is the event's line
+
+    def test_page_count_includes_event_pages(self) -> None:
+        events = [k for k in self.files if k.startswith('events/')]
+        self.assertEqual(len(events), len(self.builder.event_views))
+        self.assertEqual(self.pages, self.builder._page_count())
+
+
+class EventLinksInProseTests(_BuiltSite):
+    """A biography's `[[e-…]]` links (SPEC §18, §21a): a shown event links to
+    its page; a withheld one reads as the words typed, plain, never its stored
+    title; a bare one is dropped cleanly."""
+
+    def test_links_in_a_biography(self) -> None:
+        thomas = self.page(f'persons/{THOMAS}.html')
+        self.assertIn(f'<a href="../events/{E1}.html">the wedding</a>', thomas)
+        self.assertIn('He went to a party and to. Then home.', thomas)
+        # A link whose text is only the code: the public title, or nothing.
+        self.assertIn(f'Recall <a href="../events/{E1}.html">Hartley-Cole wedding</a> and too.',
+                      thomas)
+        self.assertNotIn(SECRET_TITLE, thomas)
+        self.assertNotIn(E3, thomas)
+        self.assertNotIn(E9, thomas)
+        self.assertNotIn('  ', thomas.split('He went to', 1)[1].split('</p>', 1)[0])
+
+    def test_unlink_event_links_helper(self) -> None:
+        from _lib import unlink_event_links
+        self.assertEqual(unlink_event_links(f'At [[{E3}|the party]] [[{OBIT}]].'),
+                         f'At the party [[{OBIT}]].')
+        self.assertEqual(unlink_event_links(f'See [[{E3}]].'), 'See.')
+        self.assertEqual(unlink_event_links(f'See [[{E3}]] and more.'), 'See and more.')
+        self.assertEqual(unlink_event_links(f'[[{E3}]] They met.'), 'They met.')
+        self.assertEqual(unlink_event_links(f'See [[party_{E3}|{E3}]].'), 'See.')
+        self.assertEqual(unlink_event_links(f'At [[{E1}]].', lambda e: e == E1),
+                         f'At [[{E1}]].')
+
+
+class Fixture15WithheldLeavesNoTraceTests(_BuiltSite):
+    """Fixture 15: a withheld event leaves no trace anywhere on the built
+    site (search file, what's-new, calendar panel, place page, source page,
+    person pages): no page, no link, no id, no title, and no count."""
 
     WITHHELD = (E3, E4, E7, E9, E10, E12, E14, E_MARKED, E_DNA, E_BYREQ_EVENT,
                 E_NO_EVIDENCE, E_UNREADABLE)
+
+    def test_no_withheld_event_appears_in_any_file(self) -> None:
+        for rel, text in self.files.items():
+            for eid in self.WITHHELD + (E_FALLBACK,):
+                self.assertNotIn(eid, text, f'{eid} in {rel}')
+            self.assertNotIn(SECRET_TITLE, text, rel)
+            self.assertNotIn("Livia&#39;s surprise party", text, rel)
+
+    def test_each_surface_shows_the_shown_events_only(self) -> None:
+        href = f'events/{E1}.html'
+        # The search file lists exactly the shown events.
+        search = self.page('data/search-data.js')
+        listed = set(re.findall(r'events/(e-[0-9a-z]{10})\.html', search))
+        self.assertEqual(listed, set(self.builder.event_views))
+        # What's new lists the wedding, in the month its record was made.
+        self.assertIn(f'New event: <a href="{href}">', self.page('whats-new.html'))
+        # The calendar panel points from the marriage to its page.
+        self.assertIn(f'(see <a href="{href}">Hartley-Cole wedding</a>)', self.page('index.html'))
+        # Fairview's page lists the wedding, not the withheld party there.
+        place = self.page(f'places/{FAIRVIEW}.html')
+        self.assertIn(f'../{href}', place)
+        self.assertEqual(place.count('../events/'), 1)
+        # The notice's page names the wedding; the obituary's page lists the
+        # shown events it belongs to and no more.
+        self.assertIn(f'../{href}', self.page(f'sources/{NOTICE}.html'))
+        obit = self.page(f'sources/{OBIT}.html')
+        shown = {e for e, v in self.builder.event_views.items() if OBIT in v.sources}
+        self.assertEqual(set(re.findall(r'\.\./events/(e-[0-9a-z]{10})\.html', obit)), shown)
+
+    def test_withheld_page_is_removed_on_the_next_build(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_fixture_archive(root)
+            cfg = load_fha_yaml(root)
+            out = root / 'site'
+
+            def build() -> set[str]:
+                index_mod.build_index(root, cfg)
+                result = site_mod.run_site(root, out)
+                self.assertIn(result['status'], ('ok',))
+                return {p.name for p in (out / 'events').glob('*.html')}
+
+            self.assertIn(f'{E1}.html', build())
+            path = root / 'events' / f'event_{E1}.md'
+            path.write_text(path.read_text(encoding='utf-8').replace(
+                'created:', 'restricted: true\ncreated:', 1), encoding='utf-8')
+            self.assertNotIn(f'{E1}.html', build())
 
     def test_withheld_events_are_absent_from_the_public_set(self) -> None:
         views = public_events(read_events(self.root), self.rules)
@@ -515,7 +711,7 @@ class Fixture15WithheldLeavesNoTraceTests(_FixtureArchive):
         names = {f.name for f in dataclasses.fields(PublicEvent)}
         self.assertEqual(names, {'id', 'title', 'kind', 'date', 'place', 'place_written',
                                  'group', 'subjects', 'people', 'story', 'sources',
-                                 'claims', 'photos'})
+                                 'claims', 'photos', 'created'})
 
 
 class Fixture16PacketTests(_FixtureArchive):

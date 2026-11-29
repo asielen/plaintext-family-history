@@ -15,11 +15,13 @@
   {% for m in months %}
   <section class="wn-month" data-month="{{ m.key }}">
     <h2>{{ m.label }}</h2>
-    {% if m.new_pages or m.new_records %}
+    {% if m.new_pages or m.new_records or m.new_events %}
     <ul class="index-list">
       {% for p in m.new_pages %}<li>New page: {{ p }}</li>
       {% endfor %}
       {% for r in m.new_records %}<li>New record: {{ r }}</li>
+      {% endfor %}
+      {% for e in m.new_events %}<li>New event: {{ e }}</li>
       {% endfor %}
     </ul>
     {% endif %}
