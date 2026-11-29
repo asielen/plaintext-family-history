@@ -66,8 +66,8 @@ Mint and check archive IDs
 ```text
 Mint and check the archive's ID codes.
 
-  fha id mint P|S|C|L|H [-n N]   Print fresh IDs (P=person, S=source, C=claim,
-                                 L=place, H=hypothesis)
+  fha id mint P|S|C|L|H|E [-n N] Print fresh IDs (P=person, S=source, C=claim,
+                                 L=place, H=hypothesis, E=event)
   fha id check <ID>              Show everywhere an ID appears in the archive
 
 You rarely need this by hand: `fha lint --fix-ids` assigns IDs to records you
@@ -88,7 +88,7 @@ Generate one or more fresh IDs of the specified type.
 
 | Argument | What it does |
 |---|---|
-| `TYPE` | ID type: P (person) S (source) C (claim) L (place) H (hypothesis) |
+| `TYPE` | ID type: P (person) S (source) C (claim) L (place) H (hypothesis) E (event) |
 | `-n` `N` | How many IDs to mint (default: 1, max 100) |
 | `--root` `PATH` | Archive root |
 

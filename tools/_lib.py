@@ -154,6 +154,15 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 (claim_places_rule_out); read by compare, the
 #                                 timeline view and lint W174
 #    claim_places_match        - do two records name exactly one place (timeline spans)
+#
+#  Event records (SPEC §15a)
+#    read_event / read_events  - one event file -> EventRecord (never raises; a
+#                                 damaged file is state EVENT_UNREADABLE)
+#    event_files               - the event files under events/
+#    resolve_event_ref / resolve_event_links - an event's links -> canonical IDs
+#                                 (merges followed, SPEC §9) + what did not resolve
+#    event_schema_problems     - what is wrong with an event file's form (lint W175)
+#    EVENT_SUBJECT_KINDS       - kinds that may not say `subjects: none`
 #    vital_pick_key           - which of a person's own accepted vitals is the
 #                                 headline: most exact date, then confidence (#201)
 #    social_parties            - who a friend/associate/neighbor claim says knew
@@ -348,7 +357,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    mint_ids                  - mint collision-checked Crockford IDs
 #    normalize_id              - lowercase for consistent set/dict keying
 #    is_valid_id               - syntactic validity check
-#    id_type_of                - extract P/S/C/L/H type prefix
+#    id_type_of                - extract P/S/C/L/H/E type prefix
 #    fmt_id_display            - the one written/shown ID form: all lowercase (P-XXX → p-xxx)
 #    contribution_mailto       - the "Tell me what you know" mailto: link for one person (site, TOOLING §12)
 #    contradiction_question_heading - value:-quoting ## Q: heading for a
@@ -615,12 +624,12 @@ CROCKFORD_ALPHA = '0123456789abcdefghjkmnpqrstvwxyz'
 # digit", not `\b`: an underscore counts as an edge, so the ID at the end of a
 # file stem (`hartley__thomas_edward_p-de957bcda1`, SPEC §13) is found too.
 ID_RE = re.compile(
-    r'(?<![0-9A-Za-z])([PSCLH])-([0-9a-hjkmnp-tv-z]{10})(?![0-9A-Za-z])', re.I)
+    r'(?<![0-9A-Za-z])([PSCLHE])-([0-9a-hjkmnp-tv-z]{10})(?![0-9A-Za-z])', re.I)
 
 # The bare ID sub-pattern shared by every bracketed-token regex below.  Kept in
 # one place so the token grammar and the ID grammar can never drift apart; it is
 # exactly the `ID_RE` body without word boundaries or the split type/body groups.
-_TOKEN_ID = r'[PSCLH]-[0-9a-hjkmnp-tv-z]{10}'
+_TOKEN_ID = r'[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}'
 
 # Matches in-prose citation/cross-link tokens.  This is the single chokepoint
 # every consumer (index, find, wikitree, site, packet, report, lint) resolves
@@ -2110,6 +2119,322 @@ def same_fact_records_disagree(conn: Any, a: Any, b: Any) -> bool:
     return claim_places_rule_out(conn, a, b)
 
 
+# ── Event records (SPEC §15a) ─────────────────────────────────────────────────
+#
+# Thomas Hartley's wedding is known from a notice, a family typescript and a
+# claim on each: an event record gathers them into one file with the story
+# told once. This is the ONE reader every tool goes through (the index, `fha
+# find`, lint, and later the views, the site and the packet), so no two tools
+# can read the same wedding two ways. It never raises: a file that will not
+# read comes back as an `EventRecord` in state 'unreadable', which the shared
+# privacy reader withholds whole (SPEC §21a) rather than guessing at it.
+
+EVENTS_DIR = 'events'
+
+# SPEC §15a: the frontmatter fields an event must carry.
+EVENT_REQUIRED_FIELDS = ('id', 'title', 'kind', 'subjects', 'created')
+
+# SPEC §15a: kinds that always belong to someone, so may not say `subjects:
+# none` (compared without regard to case).
+EVENT_SUBJECT_KINDS = frozenset({
+    'birthday', 'wedding', 'funeral', 'baptism', 'graduation', 'anniversary'})
+
+# SPEC §15a: the suggested `kind:` words, spelled one way. `kind:` stays free
+# text; these are the spellings tools offer.
+EVENT_SUGGESTED_KINDS = (
+    'birthday', 'wedding', 'funeral', 'baptism', 'graduation', 'anniversary',
+    'reunion', 'party', 'memorial', 'visit', 'trip', 'voyage', 'celebration',
+    'ceremony')
+
+EVENT_READABLE = 'ok'
+EVENT_UNREADABLE = 'unreadable'
+
+# `subjects:` read four ways (SPEC §15a): a list of people; the word `none`
+# (a group event); blank or missing (says nothing, so stays out of public
+# output); or some other shape (a mapping, a word other than none).
+SUBJECTS_LIST = 'list'
+SUBJECTS_NONE = 'none'
+SUBJECTS_BLANK = 'blank'
+SUBJECTS_BAD = 'bad'
+
+_EVENT_SECTION_RE = r'^##[ \t]+{name}[ \t]*\r?\n(.*?)(?=^##[ \t]|\Z)'
+
+
+@dataclasses.dataclass
+class EventRecord:
+    """One event file as read (SPEC §15a), before any link is resolved.
+
+    `state` is EVENT_READABLE or EVENT_UNREADABLE; `reason` says in plain
+    words why a file did not read. The link fields hold the targets as
+    written (`link_field_refs`: wrapper and display dropped, a file stem read
+    down to its ID), so `resolve_event_links` can resolve them against the
+    index or lint's registry. `subjects_form` is one of the SUBJECTS_* words.
+    """
+    path: Path
+    state: str = EVENT_READABLE
+    reason: str = ''
+    meta: dict = dataclasses.field(default_factory=dict)
+    id: str = ''
+    title: str = ''
+    kind: str = ''
+    date: str | None = None
+    place: str | None = None
+    place_count: int = 0
+    subjects: list[str] = dataclasses.field(default_factory=list)
+    subjects_form: str = SUBJECTS_BLANK
+    people: list[str] = dataclasses.field(default_factory=list)
+    sources: list[str] = dataclasses.field(default_factory=list)
+    claims: list[str] = dataclasses.field(default_factory=list)
+    restricted: Any = None
+    created: str | None = None
+    purpose: str = ''
+    story: str = ''
+    notes: str = ''
+    body: str = ''
+
+    @property
+    def readable(self) -> bool:
+        return self.state == EVENT_READABLE
+
+    @property
+    def is_restricted(self) -> bool:
+        """The event carries a `restricted:` marker (any value but false)."""
+        return self.restricted not in (None, False, '', 'false')
+
+
+@dataclasses.dataclass
+class EventLinks:
+    """An event's links resolved to canonical IDs (`resolve_event_links`).
+
+    Person IDs are the survivors of any merge (SPEC §9); a source merged
+    into another reads as the kept record. `unresolved` lists every
+    `(field, target as written)` that named no record: a name that does not
+    resolve counts as living for privacy (SPEC §21a), so a caller withholds
+    rather than guesses. `story_people` are the people the `## Story` links.
+    """
+    subjects: list[str] = dataclasses.field(default_factory=list)
+    people: list[str] = dataclasses.field(default_factory=list)
+    sources: list[str] = dataclasses.field(default_factory=list)
+    claims: list[str] = dataclasses.field(default_factory=list)
+    place: str | None = None
+    story_people: list[str] = dataclasses.field(default_factory=list)
+    unresolved: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+
+
+def _event_section(body: str, name: str) -> str:
+    m = re.search(_EVENT_SECTION_RE.format(name=re.escape(name)), body, re.S | re.M | re.I)
+    return m.group(1).strip() if m else ''
+
+
+def _event_purpose(body: str) -> str:
+    """The `>` purpose block (SPEC §16a) above the first `##` heading."""
+    lines = []
+    for line in body.splitlines():
+        if line.startswith('## '):
+            break
+        if line.lstrip().startswith('>'):
+            lines.append(line)
+    return '\n'.join(lines).strip()
+
+
+def _event_subjects(value: Any) -> tuple[str, list[str]]:
+    """`subjects:` as (SUBJECTS_* form, targets as written)."""
+    if value is None or value == '' or value == []:
+        return SUBJECTS_BLANK, []
+    if isinstance(value, str):
+        if value.strip().casefold() == 'none':
+            return SUBJECTS_NONE, []
+        if not value.strip():
+            return SUBJECTS_BLANK, []
+        return SUBJECTS_BAD, link_field_refs(value)
+    if isinstance(value, list):
+        refs = link_field_refs(value)
+        if not refs:
+            return SUBJECTS_BLANK, []
+        if any(str(r).strip().casefold() == 'none' for r in refs):
+            return SUBJECTS_BAD, [r for r in refs if str(r).strip().casefold() != 'none']
+        return SUBJECTS_LIST, refs
+    return SUBJECTS_BAD, []
+
+
+def read_event(path: str | Path, on_decode_error=None) -> EventRecord:
+    """Read one event file (SPEC §15a) into an `EventRecord`. Never raises.
+
+    A file whose bytes are not UTF-8, whose frontmatter will not parse, or
+    which has no frontmatter at all comes back in state EVENT_UNREADABLE with
+    a plain `reason`. `on_decode_error`, when given, is also called with the
+    path of a file that will not decode, so lint (W128) and the index can
+    report it through their usual channel. Required fields are not checked
+    here: a readable file with a field missing is still read, and lint says
+    what is missing (`event_schema_problems`).
+    """
+    path = Path(path)
+    ev = EventRecord(path=path)
+    decode_failed: list[Path] = []
+
+    def _decode(p):
+        decode_failed.append(p)
+        if on_decode_error is not None:
+            on_decode_error(p)
+
+    try:
+        rec = read_record(path, on_decode_error=_decode)
+    except Exception as e:   # the reader must never take a build down
+        ev.state, ev.reason = EVENT_UNREADABLE, f'the file could not be read ({e})'
+        return ev
+    if rec.get('undecodable') or decode_failed:
+        ev.state, ev.reason = EVENT_UNREADABLE, 'the file is not saved as UTF-8 text'
+        return ev
+    errors = [msg for code, msg in rec.get('parse_errors') or [] if code == 'E010']
+    if errors:
+        ev.state, ev.reason = EVENT_UNREADABLE, errors[0]
+        return ev
+    if not rec.get('frontmatter') and not rec.get('meta'):
+        ev.state = EVENT_UNREADABLE
+        ev.reason = 'the file has no frontmatter (the block between two --- lines at the top)'
+        return ev
+
+    meta = rec['meta']
+    ev.meta = meta
+    ev.body = rec.get('body') or ''
+    ev.id = normalize_id(str(meta.get('id') or ''))
+    ev.title = str(optional_scalar(meta.get('title')) or '')
+    ev.kind = str(optional_scalar(meta.get('kind')) or '')
+    ev.date = optional_scalar(meta.get('date'))
+    place_refs = link_field_refs(meta.get('place'))
+    ev.place_count = len(place_refs)
+    ev.place = place_refs[0] if place_refs else None
+    ev.subjects_form, ev.subjects = _event_subjects(meta.get('subjects'))
+    ev.people = link_field_refs(meta.get('people'))
+    ev.sources = link_field_refs(meta.get('sources'))
+    ev.claims = link_field_refs(meta.get('claims'))
+    ev.restricted = meta.get('restricted')
+    ev.created = optional_scalar(meta.get('created'))
+    ev.purpose = _event_purpose(ev.body)
+    ev.story = _event_section(ev.body, 'Story')
+    ev.notes = _event_section(ev.body, 'Notes')
+    return ev
+
+
+def event_files(archive_root: str | Path, on_error=None) -> list[Path]:
+    """Every event file under `events/`, sorted, without `_TEMPLATE` copies."""
+    root = Path(archive_root) / EVENTS_DIR
+    if not root.is_dir():
+        return []
+    return sorted(p for p in walk_files(root, suffix='.md', on_error=on_error)
+                  if not is_template_file(p))
+
+
+def read_events(archive_root: str | Path, on_error=None,
+                on_decode_error=None) -> list[EventRecord]:
+    """`read_event` over every event file in the archive, in path order."""
+    return [read_event(p, on_decode_error=on_decode_error)
+            for p in event_files(archive_root, on_error=on_error)]
+
+
+def resolve_event_ref(raw: Any, want: str, known_ids, alias_map=None,
+                      survivors: dict[str, str] | None = None) -> str | None:
+    """One link on an event (as written) -> the canonical ID of type `want`
+    ('P', 'S', 'C' or 'L'), or None when it names no such record.
+
+    An ID-shaped target counts only when `known_ids` holds a record for it
+    (a `[[p-…]]` to nobody is not a person). A name resolves through
+    `alias_map`, to its own type only. A merged person reads as the survivor
+    (`survivors`, SPEC §9), and an ID kept in another record's `aliases:` (a
+    source merged away) reads as that record.
+    """
+    ref = strip_link_wrapper(str(raw)) if raw is not None else ''
+    if not ref:
+        return None
+    if id_type_of(ref):
+        nid = normalize_id(ref)
+        if id_type_of(nid) != want:
+            return None
+    else:
+        nid = resolve_ref(ref, alias_map) if alias_map else None
+        if not nid or id_type_of(nid) != want:
+            return None
+    if want == 'P' and survivors:
+        nid = survivors.get(nid, nid)
+    if nid in known_ids:
+        return nid
+    held = alias_map.get(nid) if alias_map else None
+    if held and held != nid and id_type_of(held) == want and held in known_ids:
+        return survivors.get(held, held) if (want == 'P' and survivors) else held
+    return None
+
+
+def resolve_event_links(event: EventRecord, known_ids, alias_map=None,
+                        survivors: dict[str, str] | None = None) -> EventLinks:
+    """Resolve every link an event carries (`resolve_event_ref`), keeping the
+    order written and dropping repeats. Story links to people, sources,
+    claims and places are checked too, so a broken one is reported."""
+    out = EventLinks()
+
+    def one(field: str, raw: str, want: str) -> str | None:
+        rid = resolve_event_ref(raw, want, known_ids, alias_map, survivors)
+        if rid is None:
+            out.unresolved.append((field, raw))
+        return rid
+
+    for field, refs, want, dest in (
+            ('subjects', event.subjects, 'P', out.subjects),
+            ('people', event.people, 'P', out.people),
+            ('sources', event.sources, 'S', out.sources),
+            ('claims', event.claims, 'C', out.claims)):
+        for raw in refs:
+            rid = one(field, raw, want)
+            if rid and rid not in dest:
+                dest.append(rid)
+    if event.place:
+        out.place = one('place', event.place, 'L')
+    for tid, _disp, _frag, _span in extract_tokens(event.story or ''):
+        want = id_type_of(tid)
+        if want not in ('P', 'S', 'C', 'L'):
+            continue
+        rid = one('story', tid, want)
+        if want == 'P' and rid and rid not in out.story_people:
+            out.story_people.append(rid)
+    return out
+
+
+def event_schema_problems(event: EventRecord) -> list[str]:
+    """What is wrong with an event file's form (SPEC §15a), in plain words.
+
+    Empty for a well-formed file. An unreadable file gives its one reason.
+    Lint reports these; the privacy reader withholds an event with a blank
+    or misshapen `subjects:` whatever this says."""
+    if not event.readable:
+        return [f'it cannot be read: {event.reason}']
+    problems: list[str] = []
+    meta = event.meta
+    missing = [f for f in EVENT_REQUIRED_FIELDS
+               if f != 'subjects' and optional_scalar(meta.get(f)) is None]
+    if missing:
+        problems.append('it has no ' + ', '.join(f'`{f}:`' for f in missing)
+                        + (' line' if len(missing) == 1 else ' lines'))
+    raw_id = optional_scalar(meta.get('id'))
+    if raw_id is not None and id_type_of(str(raw_id)) != 'E':
+        problems.append(f'its `id:` ({raw_id}) is not an event code (e- and 10 characters)')
+    if event.subjects_form == SUBJECTS_BLANK:
+        problems.append('its `subjects:` is blank, which says nothing about whose event it '
+                        'is, so it stays off shared output. List the people it belongs to, '
+                        'or write `subjects: none` for a group event')
+    elif event.subjects_form == SUBJECTS_BAD:
+        problems.append('its `subjects:` is neither a list of people nor the word `none`; '
+                        'write one person per `- ` line, or `subjects: none`')
+    if event.date is not None and not is_valid_edtf(str(event.date)):
+        problems.append(f'its `date:` ({event.date}) is not a date the tools can read '
+                        '(EDTF, SPEC §11)')
+    if event.place_count > 1:
+        problems.append('its `place:` names more than one place; an event has one place')
+    for field in ('people', 'sources', 'claims'):
+        value = meta.get(field)
+        if value is not None and not isinstance(value, list):
+            problems.append(f'its `{field}:` is not a list; write one entry per `- ` line')
+    return problems
+
+
 def resolve_claim_persons_with_roles(
     claim: dict, alias_map: dict[str, str] | None = None,
 ) -> list[tuple[str, str | None]]:
@@ -2927,7 +3252,10 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # (SPEC §14), so the site no longer reads the retired `role: primary` mark.
 # 16: search_log.years, the years a research-log search covered (SPEC §17c).
 # A v15 index has no column, so bump to force the rebuild.
-INDEX_SCHEMA_VERSION = 16
+# 17 (plan 20): event records (SPEC §15a) - the `events`, `event_people`,
+# `event_sources` and `event_claims` tables. A v16 index has none of them, so
+# a wedding the owner filed would be missing from `fha find`; bump to rebuild.
+INDEX_SCHEMA_VERSION = 17
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -7835,7 +8163,7 @@ def parse_filename(path: str | Path) -> dict | None:
     ext = Path(path).suffix.lower()
 
     # Look for a trailing ID: -{10 crockford chars} after the last underscore
-    id_match = re.search(r'_([PSCLH]-[0-9a-hjkmnp-tv-z]{10})$', name, re.I)
+    id_match = re.search(r'_([PSCLHE]-[0-9a-hjkmnp-tv-z]{10})$', name, re.I)
     if not id_match:
         return None
 
@@ -9404,7 +9732,8 @@ def is_nonspec_photo_date_keyword(date_pattern: str | None) -> bool:
 
 # ── ID utilities ──────────────────────────────────────────────────────────────
 
-ID_TYPES: frozenset[str] = frozenset('PSCLH')
+# E (an event record, SPEC §15a) joined in SPEC 2.47.
+ID_TYPES: frozenset[str] = frozenset('PSCLHE')
 
 
 def _mint_candidate(prefix: str) -> str:
@@ -9425,7 +9754,7 @@ def mint_ids(prefix: str, count: int, archive_root: str | Path) -> list[str]:
     """
     prefix = prefix.upper()
     if prefix not in ID_TYPES:
-        raise ValueError(f'Unknown ID type: {prefix!r}. Must be one of P S C L H.')
+        raise ValueError(f'Unknown ID type: {prefix!r}. Must be one of P S C L H E.')
     if count < 1:
         raise ValueError('count must be at least 1')
 
@@ -9482,7 +9811,7 @@ def is_valid_id(id_str: str) -> bool:
 
 
 def id_type_of(id_str: str) -> str | None:
-    """Return the type prefix (P/S/C/L/H) of a valid ID, else None."""
+    """Return the type prefix (P/S/C/L/H/E) of a valid ID, else None."""
     if is_valid_id(id_str):
         return id_str.strip()[0].upper()
     return None
@@ -16896,6 +17225,13 @@ def _newest_md_mtime(dirs, keep=None) -> float:
     return max_mtime
 
 
+# The record folders `fha index` reads `.md` records from, so the folders
+# whose edits make the index stale. `events/` joined with SPEC 2.47 (§15a):
+# an owner who adds a guest to the wedding must see it in `fha find` without
+# wondering why the index still says it is fresh.
+INDEXED_RECORD_DIRS = ('sources', 'people', 'notes', 'events')
+
+
 def newest_record_mtime_with_unreadable_dirs(archive_root: Path) -> tuple[float, list[Path]]:
     """Same computation as `newest_record_mtime` (see its docstring for the
     full rationale - generated-companion exclusion, fha.yaml/places.yaml
@@ -16911,7 +17247,7 @@ def newest_record_mtime_with_unreadable_dirs(archive_root: Path) -> tuple[float,
     to name the unreadable folder(s) - this one walk already builds that
     list, and `newest_record_mtime` was discarding it down to a bare float.
     """
-    dirs = [archive_root / d for d in ('sources', 'people', 'notes')]
+    dirs = [archive_root / d for d in INDEXED_RECORD_DIRS]
     files, unreadable_dirs = _md_file_mtimes(
         dirs, keep=lambda p: not _is_generated_companion(p, archive_root))
     max_mtime = max((mtime for _p, mtime in files), default=0.0)
@@ -17125,7 +17461,7 @@ def record_path_manifest(archive_root: str | Path) -> dict[str, float]:
     byproduct of the walk that function already does, not a second one.
     """
     archive_root = Path(archive_root)
-    dirs = [archive_root / d for d in ('sources', 'people', 'notes')]
+    dirs = [archive_root / d for d in INDEXED_RECORD_DIRS]
     files, _unreadable = _md_file_mtimes(
         dirs, keep=lambda p: not _is_generated_companion(p, archive_root))
     manifest = {_manifest_relpath(p, archive_root): m for p, m in files}

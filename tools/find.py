@@ -2,7 +2,7 @@
 """
 find.py - fha find: the universal locator.
 
-  fha find <ID>                       Locate any archive ID (P/S/C/L/H)
+  fha find <ID>                       Locate any archive ID (P/S/C/L/H/E)
   fha find --text "phrase"            Full-text search across records, notes, transcripts
   fha find --related <ID> [--date E]  Neighborhood of any ID, optionally time-sliced
   fha find --related --date <EDTF>    Standalone time-slice neighborhood (no ID)
@@ -162,6 +162,8 @@ configure_utf8_stdout()
 #    _find_claim               - C-id: source record, line, status, value, links
 #    _find_place               - L-id: place entry, claims referencing it, mentions
 #    _find_hypothesis          - H-id: research file, heading, status, verified_claim
+#    _find_event               - E-id: title, kind, date, place, record, subjects,
+#                                 people, sources, claims, mentions (SPEC §15a)
 #
 #  Tree-scan fallback (no fresh index)
 #    _find_by_scan             - grep all text files for bare ID string
@@ -190,6 +192,7 @@ configure_utf8_stdout()
 #    _related_source           - S-id world: claims, persons, places, linked/sibling sources
 #    _related_claim            - C-id neighborhood: source, persons, place, links, siblings
 #    _related_hypothesis       - H-id neighborhood: person, referencing claims, verifying claim
+#    _related_event            - E-id neighborhood: members, place, events sharing people
 #    _related_date             - standalone --date time-slice neighborhood
 #    _related_dispatch         - top-level neighborhood dispatcher (prints, returns int)
 #    run_related                - wraps _related_dispatch into the Result contract
@@ -823,6 +826,110 @@ def _find_section_heading(path: Path, target_id: str) -> str | None:
     except OSError:
         pass
     return None
+
+
+_SUBJECTS_SAID = {
+    'none': 'none (a group event: it belongs to everyone there)',
+    'blank': ('(blank - it says nothing about whose event it is, so a shared '
+              'site leaves it out; see `fha lint`)'),
+    'bad': ('(not a list of people nor the word none, so a shared site leaves '
+            'it out; see `fha lint`)'),
+}
+
+
+def _event_row(conn: sqlite3.Connection, eid: str):
+    """The events row for an e-id, or None (also on an index too old to hold
+    the table: the caller then falls back like any missing row)."""
+    try:
+        return conn.execute(
+            'SELECT id, title, kind, date_edtf, place_id, subjects, restricted, '
+            'restricted_marker, path FROM events WHERE id = ?', (eid,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+
+
+def _event_people(conn: sqlite3.Connection, eid: str) -> list:
+    return conn.execute(
+        'SELECT ep.person_id, ep.role, ep.derived, p.name FROM event_people ep '
+        'LEFT JOIN persons p ON p.id = ep.person_id WHERE ep.event_id = ? '
+        "ORDER BY CASE ep.role WHEN 'subject' THEN 0 ELSE 1 END, ep.derived, ep.rowid",
+        (eid,)).fetchall()
+
+
+def _print_event_members(conn: sqlite3.Connection, eid: str, subjects: str) -> None:
+    """The people, sources and claims lines `fha find <e-id>` and `--related`
+    share. A row the index added from a member claim says so, since the
+    event file itself does not list it."""
+    people = _event_people(conn, eid)
+    subject_rows = [r for r in people if r['role'] == 'subject']
+    if subjects == 'list':
+        named = ', '.join(f"{r['name'] or r['person_id']} [{r['person_id']}]"
+                          for r in subject_rows)
+        print(f'  subjects: {named or "(none of them is a person record; see `fha lint`)"}')
+    else:
+        print(f'  subjects: {_SUBJECTS_SAID.get(subjects, subjects)}')
+    others = [r for r in people if r['role'] != 'subject']
+    if others:
+        heading = 'also there' if subjects == 'list' else 'people'
+        print(f'  {heading} ({len(others)}):')
+        for r in others:
+            via = '  (named on a member claim)' if r['derived'] else ''
+            print(f"    {r['name'] or r['person_id']} [{r['person_id']}]{via}")
+    sources = conn.execute(
+        'SELECT es.source_id, es.derived, s.title FROM event_sources es '
+        'LEFT JOIN sources s ON s.id = es.source_id WHERE es.event_id = ? '
+        'ORDER BY es.derived, es.rowid', (eid,)).fetchall()
+    if sources:
+        print(f'  sources ({len(sources)}):')
+        for r in sources:
+            via = '  (holds a member claim)' if r['derived'] else ''
+            print(f"    {r['source_id']}  {r['title'] or '(not in the index)'}{via}")
+    else:
+        print('  sources: none')
+    claims = conn.execute(
+        'SELECT ec.claim_id, c.type, c.value, c.status FROM event_claims ec '
+        'LEFT JOIN claims c ON c.id = ec.claim_id WHERE ec.event_id = ? ORDER BY ec.rowid',
+        (eid,)).fetchall()
+    if claims:
+        print(f'  claims ({len(claims)}):')
+        for r in claims:
+            value = r['value'] or ''
+            preview = value[:60] + ('…' if len(value) > 60 else '')
+            print(f"    {r['claim_id']}  {r['type']}: {preview}  [{r['status']}]")
+    else:
+        print('  claims: none')
+
+
+def _find_event(eid: str, conn: sqlite3.Connection) -> int:
+    """
+    Print the E-id report (SPEC §15a): title, kind, date, place, the record
+    file, whose event it is, who else was there, its sources and claims, and
+    every record that links it.
+    """
+    row = _event_row(conn, eid)
+    if row is None:
+        print(f'{eid}: not found in index.')
+        return EXIT_WARNINGS
+    restricted_label = '  [restricted]' if row['restricted'] else ''
+    print(f'{eid}  [{row["title"]}]{restricted_label}')
+    print(f'  kind:   {row["kind"] or "(none)"}')
+    if row['date_edtf']:
+        print(f'  date:   {row["date_edtf"]}')
+    if row['place_id']:
+        place = conn.execute('SELECT name FROM places WHERE id = ?', (row['place_id'],)).fetchone()
+        print(f'  place:  {place["name"] if place else row["place_id"]} [{row["place_id"]}]')
+    print(f'  record: {row["path"]}')
+    _print_event_members(conn, eid, row['subjects'])
+    citations = conn.execute(
+        'SELECT path, line FROM citations WHERE token = ? ORDER BY path, line', (eid,)
+    ).fetchall()
+    if citations:
+        print(f'  mentioned in ({len(citations)}):')
+        for c in citations:
+            print(f'    {c["path"]}:{c["line"]}')
+    else:
+        print('  mentioned in: none')
+    return EXIT_CLEAN
 
 
 # ── Tree-scan fallback ────────────────────────────────────────────────────────
@@ -2244,6 +2351,39 @@ def _related_hypothesis(hid: str, conn: sqlite3.Connection) -> int:
     return EXIT_CLEAN
 
 
+def _related_event(eid: str, conn: sqlite3.Connection) -> int:
+    """
+    Print an E-id's neighborhood: its people, sources and claims (as `fha
+    find` shows them), its place, and the other events that share a person
+    with it - the wedding's guests who were also at the funeral.
+    """
+    row = _event_row(conn, eid)
+    if row is None:
+        print(f'{eid}: not found in index.')
+        return EXIT_WARNINGS
+    print(f"{eid}'s neighborhood  [{row['title']}]")
+    if row['place_id']:
+        place = conn.execute('SELECT name FROM places WHERE id = ?', (row['place_id'],)).fetchone()
+        print(f"  place: {place['name'] if place else row['place_id']} [{row['place_id']}]")
+    else:
+        print('  place: (none)')
+    _print_event_members(conn, eid, row['subjects'])
+    others = conn.execute(
+        'SELECT e.id, e.title, e.date_edtf, COUNT(DISTINCT b.person_id) AS shared '
+        'FROM event_people a JOIN event_people b ON b.person_id = a.person_id '
+        'JOIN events e ON e.id = b.event_id '
+        'WHERE a.event_id = ? AND b.event_id != ? '
+        'GROUP BY e.id ORDER BY shared DESC, e.date_min, e.id', (eid, eid)).fetchall()
+    if others:
+        print(f'  other events with these people ({len(others)}):')
+        for r in others:
+            when = f"  {r['date_edtf']}" if r['date_edtf'] else ''
+            print(f"    {r['id']}  {r['title']}{when}  ({r['shared']} in common)")
+    else:
+        print('  other events with these people: none')
+    return EXIT_CLEAN
+
+
 def _related_date(date_bounds: tuple[str, str], date_str: str, conn: sqlite3.Connection) -> int:
     """
     Print the standalone time-slice neighborhood: every accepted/parked
@@ -2360,6 +2500,8 @@ def _related_dispatch(
                 return _related_claim(id_norm, conn)
             elif id_type == 'H':
                 return _related_hypothesis(id_norm, conn)
+            elif id_type == 'E':
+                return _related_event(id_norm, conn)
             else:
                 print(f'{id_norm}: unknown ID type prefix.', file=sys.stderr)
                 return EXIT_FAILURE
@@ -2415,9 +2557,10 @@ _PHOTO_FILE_SQL = ' OR '.join(
 # ever produces person/source/place/text hits (claims and hypotheses are
 # never registered in the aliases table - see _register_cited_claim_aliases
 # and _index_question_working_answers in index.py), _bare_id_hit uses this same map
-# for a bare C-id/H-id query, so all five entries live in one place.
+# for a bare C-id/H-id/E-id query, so all six entries live in one place.
 _ID_TYPE_TO_HIT_TYPE: dict[str, str] = {
     'P': 'person', 'S': 'source', 'L': 'place', 'C': 'claim', 'H': 'hypothesis',
+    'E': 'event',
 }
 
 # Every notes_fts hit ranks below every exact/prefix/substring name match -
@@ -2577,6 +2720,14 @@ def _bare_id_hit(conn: sqlite3.Connection, id_norm: str) -> dict | None:
         ).fetchone()
         detail = ' · '.join(p for p in (row['status'], src['title'] if src else None) if p)
         return {'id': id_norm, 'type': 'claim', 'label': label, 'detail': detail}
+
+    if hit_type == 'event':
+        row = _event_row(conn, id_norm)
+        if row is None:
+            return None
+        detail = ' · '.join(p for p in (row['kind'], row['date_edtf']) if p)
+        return {'id': id_norm, 'type': 'event',
+                'label': _truncate_label(row['title'] or 'event'), 'detail': detail}
 
     if hit_type == 'hypothesis':
         row = conn.execute(
@@ -3647,6 +3798,8 @@ def find_by_id(
             result = _find_place(id_str, conn, archive_root)
         elif id_type == 'H':
             return _find_hypothesis(id_str, conn, archive_root)
+        elif id_type == 'E':
+            result = _find_event(id_str, conn)
         else:
             print(f'{id_str}: unknown ID type prefix.', file=sys.stderr)
             return EXIT_FAILURE

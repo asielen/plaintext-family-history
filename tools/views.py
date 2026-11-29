@@ -912,7 +912,7 @@ def _out_path_for(profile_path: Path, kind: str, person_id: str) -> Path:
     """
     stem = profile_path.stem   # e.g. hartley__thomas_edward_P-de957bcda1
     # Strip trailing _{P-id} suffix (Crockford Base32 alphabet, case-insensitive)
-    base = re.sub(r'_[PSCLH]-[0-9a-hjkmnp-tv-z]{10}$', '', stem, flags=re.I)
+    base = re.sub(r'_[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}$', '', stem, flags=re.I)
     # Filename convention: the id is written all lowercase (SPEC §10). `view_`
     # (#77) sorts after both the bare profile and `_research_`, so the three
     # generated companions sort together, below the two human-facing files.
