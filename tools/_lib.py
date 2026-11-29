@@ -27373,6 +27373,15 @@ def fha_launcher() -> str:
     return '.\\fha' if os.name == 'nt' else './fha'
 
 
+# pypdf 7.2.0 reads kerned words in OCR text layers apart ("Tho mas Hart
+# ley"), so a search for "Thomas" misses the page. Every pypdf install hint
+# the tools print uses this cap, the same line as tools/requirements.txt
+# (a test keeps the two equal). Lift both once a later pypdf passes
+# tests/test_source_extract.py.
+PYPDF_REQUIREMENT = 'pypdf>=4.0,<7.2'
+PYPDF_FIRST_BAD = (7, 2)
+
+
 def pip_command(target: str) -> str:
     """Return a `pip install` command that targets the RUNNING interpreter.
 
@@ -27406,9 +27415,20 @@ def pip_command(target: str) -> str:
     exe = quote(sys.executable)
     if target.startswith('-r '):
         arg = f'-r {quote(target[3:])}'
+    elif _VERSIONED_REQUIREMENT.match(target):
+        # A capped package (`pypdf>=4.0,<7.2`) pastes the same everywhere in
+        # double quotes: `<` and `>` are redirects unquoted, and nothing in a
+        # name-plus-version is special inside double quotes in sh, cmd.exe or
+        # PowerShell. One spelling keeps docs/COMMANDS.md the same per machine.
+        arg = f'"{target}"'
     else:
         arg = quote(target)
     return f'{exe} -m pip install {arg}'
+
+
+# A package name with version bounds and nothing a shell expands inside
+# double quotes (no space, quote, `$`, backtick, backslash or `!`).
+_VERSIONED_REQUIREMENT = re.compile(r'^[A-Za-z0-9._\-\[\]]+(?:[<>=~]=?[A-Za-z0-9.*]+,?)+$')
 
 
 def requirements_hint() -> str:

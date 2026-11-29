@@ -1547,6 +1547,27 @@ class PipCommandTest(unittest.TestCase):
         self.assertTrue(sep, f'unexpected shape: {cmd}')
         self.assertEqual(head.strip('\'"'), _lib.sys.executable)
 
+    def test_the_pypdf_cap_reads_the_same_on_every_shell(self):
+        # Someone who pastes the printed pypdf command must get the same
+        # version cap requirements.txt sets, or a fresh pypdf splits words in
+        # his PDF text apart. `<` unquoted is a redirect in every shell, and
+        # the generated command reference must not differ between machines,
+        # so the requirement is double-quoted on Mac, Linux and Windows alike.
+        import _lib
+        for os_name in ('posix', 'nt'):
+            with self.subTest(os_name=os_name), \
+                 mock.patch.object(_lib.os, 'name', os_name):
+                cmd = _lib.pip_command(_lib.PYPDF_REQUIREMENT)
+            self.assertTrue(cmd.endswith(f' -m pip install "{_lib.PYPDF_REQUIREMENT}"'), cmd)
+        self.assertEqual(shlex.split(cmd)[-1], _lib.PYPDF_REQUIREMENT)
+
+    def test_the_pypdf_cap_matches_requirements_txt(self):
+        import _lib
+        reqs = (ROOT / 'tools' / 'requirements.txt').read_text(encoding='utf-8')
+        pinned = [line.strip() for line in reqs.splitlines()
+                  if line.strip().startswith('pypdf')]
+        self.assertEqual(pinned, [_lib.PYPDF_REQUIREMENT])
+
 
 def _windows_quote(word: str) -> str:
     """shell_quote's Windows spelling, on any machine: the branch is pure text
