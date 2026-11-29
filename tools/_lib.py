@@ -21578,8 +21578,14 @@ def build_ahnentafel_map(
     sex_gaps: list[dict] | None = None,
     root_position: int = 1,
     *, edge_ok: Callable[[dict], bool] | None = None,
+    also: dict[int, str] | None = None,
 ) -> dict[str, int]:
     """BFS from root_pid to build {person_id -> Ahnentafel position} from the index.
+
+    `also`, when a dict is passed, collects every higher number a person is
+    met at again (cousins marrying), as {position: person_id}, so a page can
+    say "(also no. 12)" beside the lower number the person homes to. The walk
+    does not climb from such a second number, so this changes nothing else.
 
     `edge_ok(row) -> bool`, when given, is asked once per parent edge (a dict
     with person_id, rel, other_id, claim_id, source_id, status, subtype - the
@@ -21763,6 +21769,8 @@ def build_ahnentafel_map(
                 queue.append((p_pid, pos))
                 if only_parent and sex_gaps is not None and sex_slot_is_defaulted(p_sex):
                     sex_gaps.append({'pid': p_pid, 'pos': pos, 'sex': p_sex})
+            elif also is not None and pid_to_pos[p_pid] != pos:
+                also[pos] = p_pid
 
     return pid_to_pos
 

@@ -8159,6 +8159,420 @@ def _cmd_descendants(args: argparse.Namespace) -> int:
     ).exit_code
 
 
+# ── ahnentafel-index: the owner's private map of the whole line ──────────────
+#
+# One page that lists every direct-line ancestor by the same number as their
+# couple folder, a generation to a heading, with each ancestor's brothers and
+# sisters (and, with --collaterals families, their husbands, wives and
+# children) nested under them by a short code that says how they attach. It is
+# the owner's own working file: living relatives are named, so it is written
+# only under generated/views/ (git-ignored, never read by fha site, packets or
+# exports). The codes are an adaptation of Beruck numbering, derived on every
+# run and never stored (SPEC §12.2).
+
+_AIX_KIND = 'ahnentafel-index'
+_AIX_COLLATERALS = ('none', 'siblings', 'families')
+_AIX_DEFAULT_COLLATERALS = 'siblings'
+# Stands in for a partner nobody has recorded, in a non-ancestor's child's
+# code (`006D.0.K`). A digit can never be an initial, so it cannot be misread,
+# and it is safe in a file name, where the owner also uses these codes.
+_AIX_UNKNOWN_PARTNER = '0'
+_AIX_BANNER = (
+    'Private working index. It names living relatives, so keep it to yourself; '
+    'share through `fha site` instead. Rebuilt by `fha views ahnentafel-index`; '
+    'edit the records, not this page.'
+)
+_AIX_KEY = (
+    "How to read the codes: an ancestor's number is the one their couple folder "
+    "in people/ is named by (a wife's is the folder's number plus one). A brother "
+    "or sister is a parent's number and their "
+    'initial, a capital for a man and a small letter for a woman (`004m`); a '
+    'second with the same initial gets a 2 (`004m2`). A husband or wife who is '
+    'not an ancestor is their partner\'s code, a full stop and their initial '
+    "(`009.C`), and that couple's child adds a full stop and the child's initial "
+    '(`009.C.K`). A 0 stands for a partner nobody has recorded.'
+)
+
+
+class _AixFamily:
+    """The family ties the index needs, read from the index once: genetic
+    parent edges (the ones Ahnentafel numbers follow, SPEC §12.2), recorded
+    spouses, names, sex and a birth date to put brothers and sisters in order."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        social = sorted(SOCIAL_PARENT_SUBTYPES)
+        ph = ','.join('?' * len(social))
+        self.parents: dict[str, set[str]] = {}
+        self.children: dict[str, set[str]] = {}
+        for r in conn.execute(
+                f"""SELECT DISTINCT r.person_id AS child, r.other_id AS parent
+                    FROM relationships r LEFT JOIN claims c ON r.claim_id = c.id
+                    WHERE r.rel = 'parent'
+                      AND COALESCE(LOWER(c.subtype), '') NOT IN ({ph})""", social):
+            if r['child'] == r['parent']:
+                continue
+            self.parents.setdefault(r['child'], set()).add(r['parent'])
+            self.children.setdefault(r['parent'], set()).add(r['child'])
+        self.spouses: dict[str, set[str]] = {}
+        for r in conn.execute("SELECT DISTINCT person_id, other_id FROM relationships "
+                              "WHERE rel = 'spouse'"):
+            if r['person_id'] != r['other_id']:
+                self.spouses.setdefault(r['person_id'], set()).add(r['other_id'])
+        self.people: dict[str, dict] = {}
+        for r in conn.execute('SELECT id, name, sex, status, birth FROM persons'):
+            self.people[r['id']] = {
+                'name': r['name'], 'sex': (r['sex'] or '').strip().upper(),
+                'merged': (r['status'] or '').strip().lower() == 'merged',
+                'birth': r['birth'] or ''}
+        self.born: dict[str, str] = {}
+        for r in conn.execute(
+                """SELECT cp.person_id AS pid, cp.role AS role, cp.position AS position,
+                          COALESCE(c.date_min, c.date_edtf) AS d
+                   FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id
+                   WHERE c.type = 'birth' AND c.status = 'accepted'
+                     AND COALESCE(c.negated, 0) = 0 AND c.date_edtf IS NOT NULL"""):
+            roles = [x for x in (r['role'] or '').split('\x1f') if x]
+            own = ('child' in roles) if roles else r['position'] in (0, None)
+            if own and r['d'] and (r['pid'] not in self.born or r['d'] < self.born[r['pid']]):
+                self.born[r['pid']] = r['d']
+
+    def known(self, pid: str) -> bool:
+        return pid in self.people and not self.people[pid]['merged']
+
+    def name(self, pid: str) -> str:
+        return (self.people.get(pid) or {}).get('name') or fmt_id_display(pid)
+
+    def sex(self, pid: str) -> str:
+        return (self.people.get(pid) or {}).get('sex', '')
+
+    def birth_key(self, pid: str) -> tuple:
+        """Birth order: dated first, oldest first, undated last, then by id."""
+        d = self.born.get(pid) or (self.people.get(pid) or {}).get('birth') or ''
+        return (0, d, pid) if d else (1, '', pid)
+
+
+def _aix_letter(fam: _AixFamily, pid: str) -> str:
+    """The initial of the first name, a capital for a man and a small letter
+    for a woman. Sex not recorded takes the capital, the way an unsexed parent
+    takes the father's number by default (TOOLING §7); the line says so."""
+    letter = next((ch for ch in fam.name(pid) if ch.isalpha()), 'X')
+    if fam.sex(pid) == 'F':
+        low = letter.lower()
+        return low if len(low) == 1 else letter
+    up = letter.upper()
+    return up if len(up) == 1 else letter
+
+
+class _AixCoder:
+    """Works out each relative's code from the numbered line. Every code is a
+    group prefix (an ancestor's number, a couple, or a partner's code and a
+    full stop) plus an initial; inside one group, a second person with the
+    same initial gets a 2, a third a 3, in birth order (undated last, then
+    id), so the codes come out the same on every run."""
+
+    def __init__(self, fam: _AixFamily, pos_of: dict[str, int]):
+        self.fam = fam
+        self.pos_of = pos_of
+        self.shown: dict[str, str] = {}    # the code each listed person is shown under
+        self._groups: dict[str, dict[str, str]] = {}
+
+    @staticmethod
+    def pad(pos: int) -> str:
+        """Zero-padded like the couple folders (`people/004 …`)."""
+        return str(pos).zfill(3)
+
+    def code_of(self, pid: str) -> str:
+        if pid in self.pos_of:
+            return self.pad(self.pos_of[pid])
+        return self.shown[pid]
+
+    def _group(self, prefix: str, members) -> dict[str, str]:
+        if prefix not in self._groups:
+            seen: dict[str, int] = {}
+            codes: dict[str, str] = {}
+            for pid in sorted(set(members), key=self.fam.birth_key):
+                letter = _aix_letter(self.fam, pid)
+                seen[letter] = seen.get(letter, 0) + 1
+                codes[pid] = prefix + letter + (str(seen[letter]) if seen[letter] > 1 else '')
+            self._groups[prefix] = codes
+        return self._groups[prefix]
+
+    def partners(self, pid: str) -> set[str]:
+        """Husbands, wives and the other parent of any child, leaving out
+        anyone on the numbered line (an ancestor's own partner there is the
+        other half of the couple, not an in-law)."""
+        out = set(self.fam.spouses.get(pid, ()))
+        for c in self.fam.children.get(pid, ()):
+            out |= self.fam.parents.get(c, set())
+        out.discard(pid)
+        return {p for p in out if p not in self.pos_of and self.fam.known(p)}
+
+    def spouse_code(self, pid: str, partner: str) -> str:
+        prefix = self.code_of(pid) + '.'
+        return self._group(prefix, self.partners(pid))[partner]
+
+    def _child_prefix(self, c: str, via: str | None = None) -> str:
+        """The group a child's code starts with. `via` is the non-ancestor
+        parent whose family is being listed; without it the child hangs from
+        a numbered parent."""
+        ps = {p for p in self.fam.parents.get(c, ()) if self.fam.known(p)}
+        if via is not None:
+            others = sorted(p for p in ps - {via} if p not in self.pos_of)
+            if others:
+                return self.spouse_code(via, others[0]) + '.'
+            return self.code_of(via) + '.' + _AIX_UNKNOWN_PARTNER + '.'
+        numbered = sorted((self.pos_of[p], p) for p in ps if p in self.pos_of)
+        positions = {n for n, _ in numbered}
+        for n, _ in numbered:
+            if n % 2 == 0 and n + 1 in positions:
+                return self.pad(n)              # a child of an ancestral couple
+        n, parent = numbered[0]
+        others = sorted(p for p in ps if p not in self.pos_of)
+        if others:
+            return self.spouse_code(parent, others[0]) + '.'
+        return self.pad(n)                      # only this parent is on record
+
+    def child_code(self, c: str, via: str | None = None) -> str:
+        prefix = self._child_prefix(c, via)
+        if via is not None:
+            pool = self.fam.children.get(via, set())
+        else:
+            pool = set()
+            for p in self.fam.parents.get(c, ()):
+                if p in self.pos_of:
+                    pool |= self.fam.children.get(p, set())
+        members = [x for x in pool if x not in self.pos_of and self.fam.known(x)
+                   and self._child_prefix(x, via) == prefix]
+        return self._group(prefix, members)[c]
+
+
+def _aix_number(conn: sqlite3.Connection, fam: _AixFamily, root: str,
+                root_generation: str) -> tuple[dict[int, list[str]], dict[str, int], dict[str, list[int]]]:
+    """(position -> the people at it, person -> their number, person -> the
+    other numbers they are met at again).
+
+    The root's own line is numbered by `build_ahnentafel_map`, the walk the
+    couple folders come from, so every number here is the folder's number.
+    Under `root_generation: children` number 1 is the root's own children
+    (SPEC §12.2), and when they all share one other parent that parent is
+    number 3 and her line is numbered from there too. The folders number only
+    the root's own line, so where her line meets it (cousins marrying) the
+    root's number wins and hers reads "also"."""
+    seed = root_generation_seed_position(root_generation)
+    also_at: dict[int, str] = {}
+    pos_of = build_ahnentafel_map(conn, root, root_position=seed, also=also_at)
+    at: dict[int, list[str]] = {pos: [pid] for pid, pos in pos_of.items()}
+    if seed == 2:
+        kids = sorted((c for c in fam.children.get(root, ()) if fam.known(c)),
+                      key=fam.birth_key)
+        for c in kids:
+            if c not in pos_of:
+                pos_of[c] = 1
+                at.setdefault(1, []).append(c)
+        others = {p for c in kids for p in fam.parents.get(c, ()) if p != root}
+        if len(others) == 1:
+            mother = next(iter(others))
+            if mother not in pos_of and fam.known(mother):
+                her_also: dict[int, str] = {}
+                hers = build_ahnentafel_map(conn, mother, root_position=3, also=her_also)
+                cut: set[int] = set()
+                for pid, pos in sorted(hers.items(), key=lambda e: e[1]):
+                    if any((pos >> k) in cut for k in range(1, pos.bit_length())):
+                        continue
+                    if pid in pos_of:
+                        also_at[pos] = pid
+                        cut.add(pos)
+                        continue
+                    pos_of[pid] = pos
+                    at[pos] = [pid]
+                for pos, pid in her_also.items():
+                    if not any((pos >> k) in cut for k in range(1, pos.bit_length())):
+                        also_at[pos] = pid
+    also: dict[str, list[int]] = {}
+    for pos, pid in sorted(also_at.items()):
+        if pos != pos_of.get(pid):
+            also.setdefault(pid, []).append(pos)
+    return at, pos_of, also
+
+
+def _aix_lines(archive_root: Path, conn: sqlite3.Connection, root: str,
+               root_generation: str, generations: int | None,
+               collaterals: str) -> list[str]:
+    fam = _AixFamily(conn)
+    at, pos_of, also = _aix_number(conn, fam, root, root_generation)
+    coder = _AixCoder(fam, pos_of)
+    links = _view_links(archive_root)
+    listed: set[str] = set(pos_of)
+
+    def entry(code: str, pid: str, depth: int, note: str = '') -> str:
+        unsexed = depth and fam.sex(pid) not in ('M', 'F')
+        tail = ' (sex not recorded)' if unsexed else ''
+        return f'{"  " * depth}- {code} {link_entry(pid, fam.name(pid), links)}{tail}{note}'
+
+    def family_of(pid: str, depth: int, body: list[str]) -> None:
+        """A non-ancestor's husbands or wives, each with their children, then
+        any child whose other parent nobody has recorded."""
+        for partner in sorted(coder.partners(pid), key=fam.birth_key):
+            sp = coder.spouse_code(pid, partner)
+            if partner in listed:
+                body.append(entry(sp, partner, depth, f' (listed as {coder.shown[partner]})'))
+            else:
+                listed.add(partner)
+                coder.shown[partner] = sp
+                body.append(entry(sp, partner, depth))
+            kids = [c for c in fam.children.get(partner, ()) if c in fam.children.get(pid, ())]
+            for c in sorted(kids, key=fam.birth_key):
+                if c in listed or not fam.known(c):
+                    continue
+                listed.add(c)
+                coder.shown[c] = coder.child_code(c, via=pid)
+                body.append(entry(coder.shown[c], c, depth + 1))
+        for c in sorted(fam.children.get(pid, ()), key=fam.birth_key):
+            if c in listed or not fam.known(c):
+                continue
+            listed.add(c)
+            coder.shown[c] = coder.child_code(c, via=pid)
+            body.append(entry(coder.shown[c], c, depth))
+
+    body: list[str] = []
+    depth_seen = -1
+    for pos in sorted(at):
+        depth = ahnentafel_generation(pos)
+        if generations is not None and depth > generations:
+            break
+        if depth != depth_seen:
+            body += ['', f'## Generation {depth}', '']
+            depth_seen = depth
+        for pid in at[pos]:
+            note = ''
+            if also.get(pid):
+                note = f' (also no. {", ".join(str(n) for n in also[pid])})'
+            body.append(entry(coder.pad(pos), pid, 0, note))
+            if collaterals == 'none' or (pos == 1 and root_generation == 'children'):
+                continue
+            sibs = {c for p in fam.parents.get(pid, ()) if p in pos_of
+                    for c in fam.children.get(p, ())}
+            for s in sorted(sibs, key=fam.birth_key):
+                if s in listed or not fam.known(s):
+                    continue
+                listed.add(s)
+                coder.shown[s] = coder.child_code(s)
+                body.append(entry(coder.shown[s], s, 1))
+                if collaterals == 'families':
+                    family_of(s, 2, body)
+            if collaterals == 'families':
+                # The ancestor's own husbands or wives off the line, each with
+                # the children they had together.
+                for partner in sorted(coder.partners(pid), key=fam.birth_key):
+                    sp = coder.spouse_code(pid, partner)
+                    if partner in listed:
+                        body.append(entry(sp, partner, 1, f' (listed as {coder.shown[partner]})'))
+                    else:
+                        listed.add(partner)
+                        coder.shown[partner] = sp
+                        body.append(entry(sp, partner, 1))
+                    kids = [c for c in fam.children.get(partner, ())
+                            if c in fam.children.get(pid, ())]
+                    for c in sorted(kids, key=fam.birth_key):
+                        if c in listed or not fam.known(c):
+                            continue
+                        listed.add(c)
+                        coder.shown[c] = coder.child_code(c)
+                        body.append(entry(coder.shown[c], c, 2))
+                for c in sorted(fam.children.get(pid, ()), key=fam.birth_key):
+                    if c in listed or not fam.known(c):
+                        continue
+                    listed.add(c)
+                    coder.shown[c] = coder.child_code(c)
+                    body.append(entry(coder.shown[c], c, 1))
+    head = ['# Index of ancestors and their families', '', f'> {_AIX_BANNER}', '',
+            _AIX_KEY]
+    return head + body
+
+
+def run_ahnentafel_index(
+    archive_root: Path,
+    generations: int | None = None,
+    collaterals: str = _AIX_DEFAULT_COLLATERALS,
+) -> Result:
+    """Write generated/views/ahnentafel-index.md, the owner's private index of
+    his ancestors and their families. Exit codes: 0 written; 1 root_person is
+    not in the index; 2 refused (no root_person, a bad root_generation,
+    --generations or --collaterals); 3 no usable index, or the file there is
+    not one this command wrote."""
+    if collaterals not in _AIX_COLLATERALS:
+        print(f'--collaterals must be one of {", ".join(_AIX_COLLATERALS)} '
+              f'(you gave {collaterals}). Nothing was written.', file=sys.stderr)
+        return _views_result(EXIT_ERRORS)
+    if generations is not None and generations < 1:
+        print('--generations must be 1 or more. Nothing was written.', file=sys.stderr)
+        return _views_result(EXIT_ERRORS)
+    try:
+        cfg = load_fha_yaml(archive_root, strict=True)
+        root_generation = resolve_root_generation(cfg)
+    except FhaConfigError as e:
+        print(f'ERROR: {e} Nothing was written.', file=sys.stderr)
+        return _views_result(EXIT_ERRORS)
+    raw = cfg.get('root_person')
+    if not raw:
+        print('fha.yaml has no root_person, so there is no line to number. Set '
+              'root_person to the person the archive is centred on (the setup '
+              'interview does this), run `fha index`, then try again. Nothing was written.',
+              file=sys.stderr)
+        return _views_result(EXIT_ERRORS)
+    _VIEW_LINKS.pop(Path(archive_root), None)
+    conn = _open_index_or_explain(archive_root)
+    if conn is None:
+        return _views_result(EXIT_FAILURE)
+    try:
+        root = normalize_id(str(raw))
+        if conn.execute('SELECT 1 FROM persons WHERE id = ?', (root,)).fetchone() is None:
+            print(f'root_person {fmt_id_display(root)} in fha.yaml is not in the index. '
+                  'Run `fha index`, or fix root_person in fha.yaml. Nothing was written.',
+                  file=sys.stderr)
+            return _views_result(EXIT_WARNINGS)
+        lines = _aix_lines(archive_root, conn, root, root_generation, generations, collaterals)
+        out_dir = archive_root / 'generated' / 'views'
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = _existing_spelling(out_dir / f'{_AIX_KIND}.md')
+        text = _gen_header(_AIX_KIND) + '\n'.join(lines) + '\n'
+        out = _write_view_file(out_path, text)
+        print(f'Wrote {_rel_display(out, archive_root)}. It names living relatives: '
+              'it is for you, not for sharing.')
+        return _views_result(EXIT_CLEAN, changed=[str(out)])
+    except GeneratedFileRefused as e:
+        return _views_result(_refused_exit(e))
+    except OSError as e:
+        return _views_result(_write_os_error_exit(e))
+    except RuntimeError as e:
+        return _views_result(_runtime_error_exit(e))
+    finally:
+        conn.close()
+
+
+def _cmd_ahnentafel_index(args: argparse.Namespace) -> int:
+    """argparse → run_ahnentafel_index bridge; returns the process exit code."""
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    return run_ahnentafel_index(
+        archive_root,
+        getattr(args, 'generations', None),
+        getattr(args, 'collaterals', None) or _AIX_DEFAULT_COLLATERALS,
+    ).exit_code
+
+
+def _add_ahnentafel_index_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument('--generations', type=int, metavar='N', default=None,
+                   help='Stop at Generation N (1 = the parents of number 1). Default: every generation on record.')
+    p.add_argument('--collaterals', choices=list(_AIX_COLLATERALS),
+                   default=_AIX_DEFAULT_COLLATERALS,
+                   help='none: ancestors only. siblings (default): each ancestor\'s brothers, '
+                        'sisters and half-siblings. families: also their husbands, wives and '
+                        "children, and each ancestor's husbands or wives off the line with "
+                        'their children.')
+
+
 # ── Parser registration ───────────────────────────────────────────────────────
 
 # User-facing --help text (the module docstring stays developer-facing).
@@ -8179,6 +8593,8 @@ Build always-current summary pages from your records.
   fha views register <p-id>        A printable book-style register of a person's descendants
   fha views ahnentafel <p-id>      A printable numbered list of a person's ancestors
   fha views descendants <p-id>     A printable numbered list of a person's descendants
+  fha views ahnentafel-index       Your own private index of the whole line, numbered
+                                   like the couple folders, with each ancestor's family
 
 Add --format html (refresh also takes --format both) for a printable
 single-file page under generated/views/ (private and unredacted, with a
@@ -8469,6 +8885,28 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     de.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
     de.set_defaults(func=_cmd_descendants)
 
+    # ── ahnentafel-index ──────────────────────────────────────────────────────
+    ai = vsubs.add_parser(
+        'ahnentafel-index',
+        help="Write your private index of the whole line: every ancestor by their "
+             "couple-folder number, with their brothers, sisters and in-laws by code.",
+        description=(
+            'Write generated/views/ahnentafel-index.md: every direct-line ancestor\n'
+            "under a heading per generation, numbered from root_person and\n"
+            'root_generation exactly as the couple folders in people/ are, each\n'
+            "linked to their record. Under each ancestor go their brothers and\n"
+            'sisters (and with --collaterals families their husbands, wives and\n'
+            'children), each with a short code that says how they attach: 004m is\n'
+            "a daughter of 004, 009.C a husband of 009, 009.C.K their son. The page\n"
+            'names living relatives: it is your own working file, never part of\n'
+            '`fha site`, packets or exports.\n'
+            'Requires a fresh .cache/index.sqlite (run `fha index` first).'
+        ),
+    )
+    _add_ahnentafel_index_args(ai)
+    ai.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
+    ai.set_defaults(func=_cmd_ahnentafel_index)
+
     # ── clean ─────────────────────────────────────────────────────────────────
     cl = vsubs.add_parser(
         'clean',
@@ -8604,6 +9042,11 @@ def register_standalone(subs: argparse._SubParsersAction) -> None:
     _add_descendants_args(de)
     de.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
     de.set_defaults(func=_cmd_descendants)
+
+    ai = subs.add_parser('ahnentafel-index', help="Write your private index of the whole line, with each ancestor's family by code.")
+    _add_ahnentafel_index_args(ai)
+    ai.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
+    ai.set_defaults(func=_cmd_ahnentafel_index)
 
     tr = subs.add_parser('tree', help='Traverse relationships and emit an ancestor/descendant/fan tree.')
     tr.add_argument('person_id', metavar='p-id', help='Seed person for traversal.')
