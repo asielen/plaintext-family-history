@@ -182,9 +182,11 @@ class LinkFormTests(_Base):
         self.assertNotIn('Hartley-Cole wedding', note)
 
     def test_normalizing_a_profile_puts_no_event_title_on_the_site(self):
-        """A biography that links a wedding, normalized for Obsidian, prints
-        no words the owner did not write there: the title stays off the
-        shared site, as it does in ID mode."""
+        """A biography that links a wedding, normalized for Obsidian, never
+        prints the code as words. The wedding is shown on the shared site, so
+        the link reads as the shared reader's public title and opens its page
+        (step 6b); a withheld event's would read as nothing
+        (tests/test_event_privacy.py)."""
         import importlib.util
         # `import site` would find the stdlib module, which is already loaded.
         spec = importlib.util.spec_from_file_location('fha_site', ROOT / 'tools' / 'site.py')
@@ -208,8 +210,9 @@ class LinkFormTests(_Base):
         out = self.tmp / 'site-out'
         _quiet(site_mod.run_site, root, out, linked=False)
         page = (out / 'persons' / f'{TOM}.html').read_text(encoding='utf-8')
-        self.assertIn('The family later gathered for', page)
-        self.assertNotIn('Hartley-Cole wedding', page)
+        self.assertIn(f'The family later gathered for <a href="../events/{WEDDING}.html">'
+                      'Hartley-Cole wedding</a>.', page)
+        self.assertNotIn(f'gathered for {WEDDING}', page)
 
     def test_event_new_and_add_write_the_obsidian_form(self):
         """A record the owner starts with `fha event new` and grows with `fha
