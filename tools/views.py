@@ -1409,7 +1409,37 @@ def _timeline_event_line(ev: dict, conn: sqlite3.Connection) -> str:
         line += f' ({ev["age_text"]})'
     if len(ev['sources']) > 1:
         line += f' ({len(ev["sources"])} records)'
-    return line
+    return line + _event_standing_tag(ev, conn)
+
+
+def _event_standing_tag(ev: dict, conn: sqlite3.Connection) -> str:
+    """The tag an own line would carry, for the records the event gathers: a
+    wedding whose records are all parked still reads '[unconfirmed - parked
+    …]', and one whose settled records are all low confidence '[low
+    confidence]'. One settled record settles the line. An event with no
+    reviewed member claim gets no tag: it is the owner's own record."""
+    if not ev['claims']:
+        return ''
+    marks = ','.join('?' * len(ev['claims']))
+    rows = conn.execute(
+        f'SELECT status, confidence, reviewed FROM claims WHERE id IN ({marks})',
+        ev['claims']).fetchall()
+    settled = [r for r in rows if r['status'] == 'accepted']
+    if settled:
+        return ' [low confidence]' if all(r['confidence'] == 'low' for r in settled) else ''
+    parked = sorted(r['reviewed'] for r in rows
+                    if r['status'] == 'suggested' and r['reviewed'])
+    return f' [unconfirmed - parked {parked[-1]}]' if parked else ''
+
+
+def _died_before_event(ev: dict, death: dict | None) -> bool:
+    """True when the person's recorded death is over before the event can
+    begin: the "late" father a wedding notice names was not there, so he
+    gets no 'attended' line, and the notice keeps its own line on his
+    timeline. A subject (his own funeral) always keeps the event."""
+    if ev['role'] == 'subject' or death is None:
+        return False
+    return bool(death['date_max'] and ev['date_min'] and death['date_max'] < ev['date_min'])
 
 
 _FAMILY_VERBS = {'birth': 'born', 'death': 'died', 'burial': 'buried', 'marriage': 'married'}
@@ -1554,7 +1584,8 @@ def _generate_timeline(
     # Events (SPEC §16): the wedding the owner gathered into one record is one
     # line, in place of its member claims' own lines and of any family line a
     # member claim would have given (his father, there, reads "attended").
-    events = _person_events(conn, person_id)
+    events = [ev for ev in _person_events(conn, person_id)
+              if not _died_before_event(ev, family['death'])]
     in_event = {cid for ev in events for cid in ev['claims']}
     main_rows = [r for r in main_rows if normalize_id(str(r['id'])) not in in_event]
     family_rows = [ev for ev in family['events']
@@ -1709,7 +1740,9 @@ def _events_by_source(conn: sqlite3.Connection, source_ids: list[str]) -> dict[s
     so the profile's Sources list says the marriage notice is part of the
     Hartley-Cole wedding. A source may belong to several events (an obituary
     records a death and a funeral). Every event counts, restricted ones too:
-    the list is the owner's, and no export carries it (SPEC §21b). An index
+    the list is the owner's: packets drop the region (SPEC §21b) and `fha
+    wikitree` cuts these notes (`_lib.strip_source_event_notes`, whose
+    pattern must match the form written here). An index
     from before events has no event tables: nothing."""
     if not source_ids:
         return {}
@@ -2234,8 +2267,10 @@ def _generate_draft_queue(
     # Read from the same body the citations are (the Sources list names
     # every event of its sources, which is not the biography mentioning it).
     own_text = _body_excluding_sources_region(body).casefold()
-    events = [ev for ev in _person_events(conn, person_id)
-              if ev['id'].casefold() not in own_text]
+    person_events = _person_events(conn, person_id)
+    death = family_life_events(conn, person_id)['death'] if person_events else None
+    events = [ev for ev in person_events
+              if ev['id'].casefold() not in own_text and not _died_before_event(ev, death)]
     if events:
         event_lines = [_draft_queue_event_line(ev, conn) for ev in events]
         facts_md += ('\n## Events\n\n' + _DRAFT_QUEUE_EVENTS_NOTE + '\n\n'

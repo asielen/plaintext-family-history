@@ -246,6 +246,61 @@ class TimelineEventTests(_EventViewsBase):
         self.assertEqual(len(self._lines(after, '- attended:')), 1, after)
 
 
+    def _park(self, *cids, confidence=None):
+        # The owner looked at these records but has not settled them yet.
+        for path in (self.root / 'sources' / 'newspapers').glob('*.md'):
+            text = path.read_text(encoding='utf-8')
+            for cid in cids:
+                if f'id: {cid}\n' in text:
+                    head, _, tail = text.partition(f'id: {cid}\n')
+                    block, sep, rest = tail.partition('  notes: x.')
+                    if confidence:
+                        block = block.replace('confidence: medium', f'confidence: {confidence}')
+                    else:
+                        block = block.replace('status: accepted', 'status: suggested')
+                    text = head + f'id: {cid}\n' + block + sep + rest
+            path.write_text(text, encoding='utf-8')
+
+    def test_parked_wedding_stays_marked_unconfirmed(self):
+        # Both records of the wedding are parked: gathering them into one
+        # event must not make the wedding read as settled.
+        self._park('c-1000000001', 'c-1000000002')
+        self._wedding()
+        self._index()
+        line = self._lines(self._timeline(), EVENT)[0]
+        self.assertTrue(line.endswith('[unconfirmed - parked 2026-01-01]'), line)
+
+    def test_low_confidence_wedding_keeps_its_mark(self):
+        self._park('c-1000000001', 'c-1000000002', confidence='low')
+        self._wedding()
+        self._index()
+        line = self._lines(self._timeline(), EVENT)[0]
+        self.assertTrue(line.endswith('[low confidence]'), line)
+
+    def test_one_settled_record_makes_the_wedding_settled(self):
+        self._park('c-1000000002')
+        self._wedding()
+        self._index()
+        line = self._lines(self._timeline(), EVENT)[0]
+        self.assertNotIn('[unconfirmed', line)
+        self.assertNotIn('[low confidence]', line)
+
+    def test_a_man_dead_before_the_wedding_did_not_attend_it(self):
+        # The notice names Gus as "the late" father of the groom. He died in
+        # 1850, so his timeline must not say he attended an 1871 wedding; the
+        # notice keeps its own line on his timeline instead.
+        self._source('s-4444444444', 'Death register',
+                     _claim('c-1000000005', 'death', 'Gus died', '1850', persons=(GUEST,)))
+        self._wedding()
+        self._index()
+        text = self._timeline(GUEST)
+        self.assertEqual(self._lines(text, '- attended:'), [], text)
+        self.assertEqual(len(self._lines(text, 'Gus witnessed')), 1, text)
+        res = views.run_draft_queue(self.root, person_id=GUEST)
+        if res.changed:
+            self.assertNotIn(EVENT, Path(res.changed[0]).read_text(encoding='utf-8'))
+
+
 class SourcesIndexEventTests(_EventViewsBase):
     def test_source_line_names_its_event(self):
         self._wedding()
@@ -257,6 +312,22 @@ class SourcesIndexEventTests(_EventViewsBase):
         self.assertIn(f'(event: [[{EVENT}|Hartley-Reed wedding]])', notice[0])
         census = [ln for ln in text.splitlines() if CENSUS in ln and ln.startswith('- ')]
         self.assertNotIn('event:', census[0])
+
+    def test_wikitree_does_not_publish_the_event_note(self):
+        # The owner marks the wedding restricted and exports Cur to WikiTree.
+        # The Sources list in his profile names the event; WikiTree ignores
+        # events (SPEC §21a), so the title must not reach the public page.
+        import wikitree
+        self._wedding(restricted=True)
+        self._index()
+        views.run_sources_index(self.root, person_id=PID)
+        self.assertIn('Hartley-Reed wedding', self.profile.read_text(encoding='utf-8'))
+        self._index()
+        payload = wikitree._wikitree_payload(self.root, PID)
+        self.assertEqual(payload['status'], 'ok', payload)
+        self.assertNotIn('Hartley-Reed wedding', payload['text'])
+        self.assertNotIn(EVENT, payload['text'])
+        self.assertNotIn('(event:', payload['text'])
 
 
 class DraftQueueEventTests(_EventViewsBase):

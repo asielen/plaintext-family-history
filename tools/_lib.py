@@ -16766,6 +16766,22 @@ def strip_generated_region(text: str, region_name: str) -> str:
     return '\n'.join(lines[:b] + lines[after:])
 
 
+# The note `fha views sources-index` ends a source's line with when the source
+# is on an event: ` (event: [[e-…|title]])`, or `events:` with a list.
+SOURCE_EVENT_NOTE_RE = re.compile(
+    r' \(events?: \[\[e-[^\]]*\]\](?:, \[\[e-[^\]]*\]\])*\)(?=\s*$)', re.IGNORECASE)
+
+
+def strip_source_event_notes(text: str) -> str:
+    """`text` with the event notes `fha views sources-index` writes cut from
+    every line. The owner marks a wedding restricted; the Sources list in his
+    profile still names it (his own view), but an export that reads the
+    profile body and ignores events (`fha wikitree`, SPEC §21a rule 4) must
+    not publish the event's title. Every line, not only the region's: a
+    region whose END marker was lost must not slip the note through."""
+    return '\n'.join(SOURCE_EVENT_NOTE_RE.sub('', ln) for ln in text.split('\n'))
+
+
 def write_summary_region(text: str, body: str, extra: str = '') -> tuple[str, str]:
     """Write the profile's summary region; return (new_text, status).
 
