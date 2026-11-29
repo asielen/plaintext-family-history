@@ -10,9 +10,9 @@ invariants: a withheld event leaves nothing a page could count, and nothing
 in a public view would be withheld on its own.
 
 The site-side rules come from a real `_SiteBuilder` over a tiny archive
-(`site_event_rules` below), so the reader is tested against the predicates the
-site already uses for photos, sources and claims, not against copies of them.
-Step 6b moves `site_event_rules` into site.py; step 7 adds the packet's own.
+(`_SiteBuilder.event_privacy_rules`), so the reader is tested against the
+predicates the site already uses for photos, sources and claims, not against
+copies of them. Step 7 adds the packet's own, in packet.py.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import index as index_mod  # noqa: E402
 import lint  # noqa: E402
 from _lib import (  # noqa: E402
-    CLAIM_WITHHELD, EVENT_AUDIENCE_PACKET, EVENT_WITHHELD, LIVING_PERSON_LABEL,
+    EVENT_AUDIENCE_PACKET, EVENT_WITHHELD, LIVING_PERSON_LABEL,
     RESTRICTED_PERSON_LABEL, EventPrivacyRules, PublicEvent, event_privacy_rules,
     event_withheld_reason, load_fha_yaml, public_event_view, public_events, read_event,
     read_events, read_restriction_marker,
@@ -62,6 +62,7 @@ E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11, E12, E13, E14 = (
 E_MARKED, E_DNA, E_BYREQ_EVENT, E_NO_EVIDENCE, E_UNREADABLE, E_UNKNOWN_ATT, E_FENCED = (
     'e-ffffffffff', 'e-gggggggggg', 'e-hhhhhhhhhh', 'e-jjjjjjjjjj', 'e-kkkkkkkkkk',
     'e-mmmmmmmmmm', 'e-nnnnnnnnnn')
+E_TITLE_LINK, E_SPACED, E_NOBODY_LINK = 'e-pppppppppp', 'e-qqqqqqqqqq', 'e-rrrrrrrrrr'
 
 
 def _person(root: Path, pid: str, name: str, *, living: str = 'false', extra: str = '') -> None:
@@ -208,39 +209,23 @@ def build_fixture_archive(root: Path) -> None:
                   'A guess about the hymn. <!-- AI-DRAFT by agent on 2026-11-29 -->\n\n'
                   '<!-- private -->His niece wept.<!-- /private -->\n\nThe end.'))
 
+    # Links the owner may write that must still be anonymized: a living name
+    # linked in the title (lint W180 tells him to link it), spaces around the
+    # pipe, and a name link to no record whose display is a living name.
+    _event(root, E_TITLE_LINK, kind='funeral', subjects=[THOMAS], people=[THOMAS, LIVIA],
+           sources=[OBIT], title=f'"[[{LIVIA}|Livia Hartley]] says goodbye to Thomas"')
+    _event(root, E_SPACED, kind='funeral', subjects=[THOMAS], people=[THOMAS],
+           sources=[OBIT],
+           story=(f'[[{LIVIA} | Livia Hartley]] read, [[ {ROSA} |Rosa]] laid the wreath '
+                  f'and [[ {BETH} ]] sang [[{OBIT}]].'))
+    _event(root, E_NOBODY_LINK, kind='funeral', subjects=[THOMAS], people=[THOMAS],
+           sources=[OBIT], story=f'[[Nobody Here|Livia Hartley]] spoke [[{OBIT}]].')
+
 
 def site_event_rules(builder) -> EventPrivacyRules:
-    """The site's existing rules handed to the shared reader: the redaction
-    and restriction checks names and photos already use, the source pages
-    `prepare()` decided, the claim rule the timelines use and the photo gate.
-    STEP 6b: move this into site.py as a `_SiteBuilder` method."""
-    conn = builder.conn
-
-    def claim_public(cid: str) -> bool:
-        row = conn.execute('SELECT status, source_id FROM claims WHERE id = ?', (cid,)).fetchone()
-        if row is None or row['status'] != 'accepted':
-            return False
-        if builder._claim_verdicts.get(cid) == CLAIM_WITHHELD:
-            return False
-        return builder._claim_row_is_publishable(cid, row['source_id'], row['status'])
-
-    def source_photos(sid: str) -> list[str]:
-        if builder.photos_conn is None:
-            return []
-        return [r[0] for r in builder.photos_conn.execute(
-            'SELECT path FROM photos WHERE source_id = ?', (sid,))]
-
-    return event_privacy_rules(
-        conn,
-        person_living=builder._pid_is_redacted,
-        person_restriction=lambda pid: True if builder._pid_is_restricted(pid) else None,
-        claim_public=claim_public,
-        source_public=lambda sid: sid in builder.source_pages,
-        source_photos=source_photos,
-        photo_public=builder._photo_is_public,
-        alias_map=builder.alias_map,
-        alias_candidates=builder._alias_candidates,
-    )
+    """The site's own rules for the shared reader, built by the site itself
+    (`_SiteBuilder.event_privacy_rules`), the one place they are assembled."""
+    return builder.event_privacy_rules()
 
 
 class _FixtureArchive(unittest.TestCase):
@@ -271,29 +256,30 @@ class _FixtureArchive(unittest.TestCase):
     def lint_codes(self, eid: str) -> set[str]:
         return {f.code for f in self.findings if eid in str(f.path)}
 
+    def assertView(self, eid: str, **fields) -> None:
+        """The whole public view, every field: a funeral of Thomas with the
+        obituary, unless `fields` says otherwise."""
+        want = dict(id=eid, title=f'Event {eid}', kind='funeral', date='1900', place=None,
+                    place_written=None, group=False, subjects=(THOMAS,), people=(THOMAS,),
+                    story='', sources=(OBIT,), claims=(), photos=())
+        want.update(fields)
+        self.assertEqual(self.view(eid), PublicEvent(**want))
+
 
 class SitePrivacyFixtureTests(_FixtureArchive):
     """Plan 20's fixtures 1-14, through the site's own rules."""
 
     def test_01_everyone_deceased_shows_the_whole_event(self) -> None:
-        view = self.view(E1)
-        self.assertIsInstance(view, PublicEvent)
-        self.assertEqual((view.id, view.title, view.kind, view.date),
-                         (E1, 'Hartley-Cole wedding', 'wedding', '1900'))
-        self.assertEqual(view.people, (THOMAS, MARGARET))
-        self.assertEqual(view.subjects, (THOMAS, MARGARET))
-        self.assertEqual(view.story, f'[[{THOMAS}|Thomas]] married [[{MARGARET}|Margaret]] '
-                                     f'[[{NOTICE}]].')
-        self.assertEqual(view.sources, (NOTICE,))
-        self.assertEqual(view.claims, (MARRIAGE,))
+        self.assertView(E1, title='Hartley-Cole wedding', kind='wedding',
+                        subjects=(THOMAS, MARGARET), people=(THOMAS, MARGARET),
+                        story=f'[[{THOMAS}|Thomas]] married [[{MARGARET}|Margaret]] '
+                              f'[[{NOTICE}]].',
+                        sources=(NOTICE,), claims=(MARRIAGE,))
 
     def test_02_living_attendee_left_off_and_anonymized(self) -> None:
-        view = self.view(E2)
-        self.assertEqual(view.people, (THOMAS,))
-        self.assertEqual(view.story, f'{LIVING_PERSON_LABEL} spoke for [[{THOMAS}|Thomas]] '
-                                     f'[[{OBIT}]].')
+        self.assertView(E2, story=f'{LIVING_PERSON_LABEL} spoke for [[{THOMAS}|Thomas]] '
+                                  f'[[{OBIT}]].', claims=(BURIAL,))
         self.assertEqual(LIVING_PERSON_LABEL, '[Living Person]')
-        self.assertNotIn('Livia', view.story)
 
     def test_03_living_subject_withholds_the_event(self) -> None:
         # The member claims still show as their own lines (step 6b's timeline).
@@ -303,29 +289,22 @@ class SitePrivacyFixtureTests(_FixtureArchive):
         self.assertIs(self.view(E4), EVENT_WITHHELD)
 
     def test_05_restricted_attendee_left_off_and_anonymized(self) -> None:
-        view = self.view(E5)
-        self.assertEqual(view.people, (THOMAS,))
-        self.assertEqual(view.story, f'{RESTRICTED_PERSON_LABEL} laid the wreath [[{OBIT}]].')
+        self.assertView(E5, kind='memorial',
+                        story=f'{RESTRICTED_PERSON_LABEL} laid the wreath [[{OBIT}]].')
         self.assertEqual(RESTRICTED_PERSON_LABEL, '[Restricted Person]')
 
     def test_06_by_request_attendee_anonymized_and_lint_warns(self) -> None:
-        view = self.view(E6)
-        self.assertEqual(view.people, (THOMAS,))
-        self.assertEqual(view.story, f'{RESTRICTED_PERSON_LABEL} sang [[{OBIT}]].')
+        self.assertView(E6, kind='memorial', story=f'{RESTRICTED_PERSON_LABEL} sang [[{OBIT}]].')
         self.assertIn('W181', self.lint_codes(E6))
 
     def test_07_blank_subjects_withholds_the_event(self) -> None:
         self.assertIs(self.view(E7), EVENT_WITHHELD)
 
     def test_08_group_event_with_living_and_deceased_is_shown(self) -> None:
-        view = self.view(E8)
-        self.assertIsInstance(view, PublicEvent)
-        self.assertTrue(view.group)
-        self.assertEqual(view.subjects, ())
-        self.assertEqual(view.people, (THOMAS,))
-        self.assertEqual(view.story, f'[[{THOMAS}|Thomas]] and {LIVING_PERSON_LABEL} posed '
-                                     f'[[{REUNION}]].')
-        self.assertEqual(view.sources, (REUNION,))
+        self.assertView(E8, kind='reunion', group=True, subjects=(),
+                        story=f'[[{THOMAS}|Thomas]] and {LIVING_PERSON_LABEL} posed '
+                              f'[[{REUNION}]].',
+                        sources=(REUNION,), claims=(GATHERING,))
 
     def test_09_group_event_of_living_people_withheld(self) -> None:
         self.assertIs(self.view(E9), EVENT_WITHHELD)
@@ -335,19 +314,14 @@ class SitePrivacyFixtureTests(_FixtureArchive):
         self.assertIn('W179', self.lint_codes(E10))
 
     def test_11_typed_name_ships_as_written_and_lint_warns(self) -> None:
-        view = self.view(E11)
-        self.assertEqual(view.story, f'Livia Hartley read the eulogy [[{OBIT}]].')
-        self.assertEqual(view.people, (THOMAS,))
+        self.assertView(E11, story=f'Livia Hartley read the eulogy [[{OBIT}]].')
         self.assertIn('W180', self.lint_codes(E11))
 
     def test_12_unresolved_subject_withholds_the_event(self) -> None:
         self.assertIs(self.view(E12), EVENT_WITHHELD)
 
     def test_13_damaged_draft_marker_withholds_the_story_only(self) -> None:
-        view = self.view(E13)
-        self.assertIsInstance(view, PublicEvent)
-        self.assertIsNone(view.story)
-        self.assertEqual(view.people, (THOMAS,))
+        self.assertView(E13, story=None)
 
     def test_14_only_a_photo_of_a_living_person_withholds_the_event(self) -> None:
         self.assertNotIn(PHOTO, self.builder.source_pages)
@@ -374,18 +348,59 @@ class WithholdWholeRuleTests(_FixtureArchive):
         self.assertIn('subjects', event_withheld_reason(self.event(E7), self.rules))
 
     def test_unknown_attendee_reads_as_living_by_link_name_and_bare_id(self) -> None:
-        view = self.view(E_UNKNOWN_ATT)
-        self.assertEqual(view.people, (THOMAS,))
-        self.assertEqual(view.story, f'{LIVING_PERSON_LABEL} and {LIVING_PERSON_LABEL} came; '
-                                     f'so did {LIVING_PERSON_LABEL}.')
+        self.assertView(E_UNKNOWN_ATT,
+                        story=f'{LIVING_PERSON_LABEL} and {LIVING_PERSON_LABEL} came; '
+                              f'so did {LIVING_PERSON_LABEL}.')
 
     def test_drafts_and_private_fences_are_cut(self) -> None:
         # A draft runs back to the last heading or marker, so the paragraph
         # above it goes too (§16c, failing closed); the text after survives.
-        story = self.view(E_FENCED).story
-        self.assertEqual(story, 'The end.')
-        for gone in ('hymn', 'AI-DRAFT', 'niece', 'private'):
-            self.assertNotIn(gone, story)
+        self.assertView(E_FENCED, story='The end.')
+
+
+class LinkFormTests(_FixtureArchive):
+    """Ways an owner may link a living or restricted relative that must still
+    come out anonymized: in the title, with spaces around the pipe, and as a
+    name link to no record whose display text is a living person's name."""
+
+    def test_a_linked_living_name_in_the_title_is_anonymized(self) -> None:
+        # Lint W180 tells the owner to link a living name typed in the title;
+        # once he does, the shared title must not still carry it.
+        self.assertView(E_TITLE_LINK, title=f'{LIVING_PERSON_LABEL} says goodbye to Thomas')
+        self.assertNotIn('W180', self.lint_codes(E_TITLE_LINK))
+
+    def test_spaces_around_the_pipe_do_not_slip_a_name_through(self) -> None:
+        self.assertView(E_SPACED, story=(
+            f'{LIVING_PERSON_LABEL} read, {RESTRICTED_PERSON_LABEL} laid the wreath '
+            f'and {RESTRICTED_PERSON_LABEL} sang [[{OBIT}]].'))
+        # ...and lint still sees the by-request link (W181).
+        self.assertIn('W181', self.lint_codes(E_SPACED))
+
+    def test_a_name_link_to_no_record_showing_a_living_name(self) -> None:
+        self.assertView(E_NOBODY_LINK, story=f'{LIVING_PERSON_LABEL} spoke [[{OBIT}]].')
+
+
+class OneDeciderTests(_FixtureArchive):
+    """Invariant 3: a surface hands the reader its own rules, but a lax one
+    cannot open what the index already says is private."""
+
+    def test_the_site_builds_its_own_rules(self) -> None:
+        self.assertIsInstance(self.builder.event_privacy_rules(), EventPrivacyRules)
+
+    def test_a_lax_surface_cannot_publish_a_living_or_unknown_person(self) -> None:
+        lax = event_privacy_rules(
+            self.conn, person_living=lambda _pid: False, person_restriction=lambda _pid: None,
+            claim_public=lambda _cid: True, source_public=lambda _sid: True,
+            alias_map=self.builder.alias_map, alias_candidates=self.builder._alias_candidates)
+        self.assertIs(public_event_view(self.event(E3), lax), EVENT_WITHHELD)
+        self.assertIs(public_event_view(self.event(E9), lax), EVENT_WITHHELD)
+        self.assertIs(public_event_view(self.event(E_NO_EVIDENCE), lax), EVENT_WITHHELD)
+        view = public_event_view(self.event(E2), lax)
+        self.assertEqual(view.people, (THOMAS,))
+        self.assertNotIn('Livia', view.story)
+        unknown = public_event_view(self.event(E_UNKNOWN_ATT), lax)
+        self.assertEqual(unknown.people, (THOMAS,))
+        self.assertNotIn(UNA, unknown.story)
 
     @staticmethod
     def _example_views(funeral_claim: bool) -> dict:
@@ -490,7 +505,8 @@ class Fixture15WithheldLeavesNoTraceTests(_FixtureArchive):
         views = public_events(read_events(self.root), self.rules)
         for eid in self.WITHHELD:
             self.assertNotIn(eid, views)
-        self.assertEqual(set(views), {E1, E2, E5, E6, E8, E11, E13, E_UNKNOWN_ATT, E_FENCED})
+        self.assertEqual(set(views), {E1, E2, E5, E6, E8, E11, E13, E_UNKNOWN_ATT, E_FENCED,
+                                      E_TITLE_LINK, E_SPACED, E_NOBODY_LINK})
 
     def test_withheld_is_a_bare_sentinel_and_a_view_counts_nothing_hidden(self) -> None:
         self.assertIsNone(EVENT_WITHHELD)

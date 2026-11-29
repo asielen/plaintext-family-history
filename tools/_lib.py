@@ -2404,13 +2404,24 @@ def resolve_event_links(event: EventRecord, known_ids, alias_map=None,
     # person, the site anonymizes it like `[[p-…|Eve]]`, so it joins
     # story_people. One that names no record stays out of `unresolved`: in
     # an Obsidian vault it may be a note, and it prints as plain words.
-    if alias_map:
-        for target, _disp, _frag, _span in extract_wikilinks(event.story or ''):
-            if id_type_of(target):
-                continue   # an ID or a file stem, read above
-            rid = resolve_event_ref(target, 'P', known_ids, alias_map, survivors)
-            if rid and rid not in out.story_people:
-                out.story_people.append(rid)
+    # An ID link the token grammar does not read (`[[p-… | Name]]`, with
+    # spaces around the pipe) is a person link all the same: the shared
+    # reader anonymizes it, so lint must see it too.
+    token_spans = [span for *_rest, span in extract_tokens(event.story or '')]
+    for target, _disp, _frag, span in extract_wikilinks(event.story or ''):
+        if any(s <= span[0] and span[1] <= e for s, e in token_spans):
+            continue   # read above
+        if id_type_of(target):
+            if id_type_of(target) == 'P':
+                rid = one('story', target, 'P')
+                if rid and rid not in out.story_people:
+                    out.story_people.append(rid)
+            continue
+        if not alias_map:
+            continue
+        rid = resolve_event_ref(target, 'P', known_ids, alias_map, survivors)
+        if rid and rid not in out.story_people:
+            out.story_people.append(rid)
     return out
 
 
@@ -16456,7 +16467,10 @@ class EventPrivacyRules:
 
     `known_ids`, `alias_map`, `alias_candidates` (a name to every record it
     could mean) and `survivors` resolve the event's links as the index does
-    (`resolve_event_links`). Build one with `event_privacy_rules`."""
+    (`resolve_event_links`). `sealed_sources` are the sources the index
+    marks restricted, kept off the site whatever `source_public` says.
+    Build one with `event_privacy_rules`, which adds the index floor; the
+    site's is `_SiteBuilder.event_privacy_rules()`."""
     known_ids: frozenset
     person_living: Callable[[str], bool]
     person_restriction: Callable[[str], Any]
@@ -16469,6 +16483,7 @@ class EventPrivacyRules:
     alias_map: dict | None = None
     alias_candidates: dict | None = None
     survivors: dict | None = None
+    sealed_sources: frozenset = frozenset()
 
 
 def event_privacy_rules(conn: sqlite3.Connection, *, person_living, person_restriction,
@@ -16478,9 +16493,22 @@ def event_privacy_rules(conn: sqlite3.Connection, *, person_living, person_restr
     """An `EventPrivacyRules` from a surface's own callbacks, with the link
     resolution and claim lookups read from the index once.
 
+    The index sets a floor no surface can lower: a person the index does not
+    hold as `living: false` counts as living, a claim must be `accepted`,
+    and on the site a source the index marks restricted (and every claim on
+    it) stays out; a packet's `--include-restricted` is the packet's own
+    call. A surface's callbacks can only keep more home, never less, so a
+    lax or buggy surface still cannot put a living relative on an event.
+
     `alias_map` defaults to the index's unambiguous names; a surface that
     also resolves restricted names (the site) passes its own map, and its
     name-to-candidates table as `alias_candidates`."""
+    living_ix: dict[str, str] = {
+        normalize_id(str(pid)): str(lv or '').strip().lower()
+        for pid, lv in conn.execute('SELECT id, living FROM persons')}
+    sealed_sources = {normalize_id(str(sid)) for (sid,) in conn.execute(
+        'SELECT id FROM sources WHERE restricted')}
+    claim_status: dict[str, str] = {}
     known: set[str] = set()
     for table in ('persons', 'sources', 'claims', 'places'):
         known |= {r[0] for r in conn.execute(f'SELECT id FROM {table}')}
@@ -16492,20 +16520,29 @@ def event_privacy_rules(conn: sqlite3.Connection, *, person_living, person_restr
             alias_candidates = idx
         if alias_map is None:
             alias_map = {a: next(iter(ids)) for a, ids in idx.items() if len(ids) == 1}
-    claim_src: dict[str, str | None] = {
-        normalize_id(str(cid)): (normalize_id(str(sid)) if sid else None)
-        for cid, sid in conn.execute('SELECT id, source_id FROM claims')}
+    claim_src: dict[str, str | None] = {}
+    for cid, sid, status in conn.execute('SELECT id, source_id, status FROM claims'):
+        claim_src[normalize_id(str(cid))] = normalize_id(str(sid)) if sid else None
+        claim_status[normalize_id(str(cid))] = str(status or '')
     claim_ppl: dict[str, list[str]] = {}
     for cid, pid in conn.execute(
             'SELECT claim_id, person_id FROM claim_persons ORDER BY claim_id, position'):
         if pid:
             claim_ppl.setdefault(normalize_id(str(cid)), []).append(normalize_id(str(pid)))
+
+    def living_floor(pid: str) -> bool:
+        return living_ix.get(pid) != 'false' or bool(person_living(pid))
+
+    def claim_floor(cid: str) -> bool:
+        return claim_status.get(cid) == 'accepted' and bool(claim_public(cid))
+
     return EventPrivacyRules(
         known_ids=frozenset(known),
-        person_living=person_living,
+        person_living=living_floor,
         person_restriction=person_restriction,
-        claim_public=claim_public,
+        claim_public=claim_floor,
         source_public=source_public,
+        sealed_sources=frozenset(sealed_sources),
         claim_source=claim_src.get,
         claim_people=lambda cid: list(claim_ppl.get(cid, ())),
         source_photos=source_photos or _no_photos,
@@ -16615,7 +16652,14 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
         if state == _EV_LIVING:
             return 'a person in `subjects:` is living or not known to have died', None
 
-    claims = tuple(c for c in links.claims if rules.claim_public(c))
+    site = audience == EVENT_AUDIENCE_SITE
+
+    def source_ok(sid: str | None) -> bool:
+        return bool(sid) and not (site and sid in rules.sealed_sources) and bool(
+            rules.source_public(sid))
+
+    claims = tuple(c for c in links.claims if rules.claim_public(c) and not (
+        site and rules.claim_source(c) in rules.sealed_sources))
     people: list[str] = []
     named = list(links.subjects) + list(links.people)
     for cid in claims:
@@ -16638,7 +16682,7 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
     photos: list[tuple[str, str]] = []
     evidence = bool(claims)
     for sid in member_sources:
-        if not rules.source_public(sid):
+        if not source_ok(sid):
             continue
         sources.append(sid)
         pictures = list(rules.source_photos(sid) or ())
@@ -16652,8 +16696,12 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
         return 'it has no accepted member claim and no member source that may be shown', None
 
     story = _event_public_story(event.story, rules, shown_as)
+    # The title is shown as written, except that a linked person the copy
+    # does not show reads as the story's would: lint W180 tells the owner
+    # to link a living name he typed there.
+    title = _event_anonymize_links(str(event.title), rules, shown_as)
     return None, PublicEvent(
-        id=event.id, title=event.title, kind=event.kind,
+        id=event.id, title=title, kind=event.kind,
         date=None if event.date is None else str(event.date),
         place=links.place, place_written=event.place,
         group=event.subjects_form == SUBJECTS_NONE,
@@ -16667,20 +16715,41 @@ def _event_public_story(story: str, rules: EventPrivacyRules,
     marker withholds it (SPEC §16c, §21a).
 
     Drafts and private fences are cut first, in one pass. Then every link to
-    a person the copy does not show becomes `[Living Person]` or
-    `[Restricted Person]`: an ID link, a file-stem link, a name link (a name
-    that could mean more than one record reads as living when any of them
-    is not shown), and a bare person ID. A link that names nobody reads as
-    living. Names typed as plain words are left as written (SPEC §18)."""
+    a person the copy does not show is anonymized (`_event_anonymize_links`).
+    Names typed as plain words are left as written (SPEC §18)."""
     text, problem = withhold_private_and_drafts(story or '', drop_private=True)
     if problem is not None:
         return None
+    return _event_anonymize_links(text, rules, shown_as)
+
+
+def _event_anonymize_links(text: str, rules: EventPrivacyRules,
+                           shown_as: Callable[[str], str]) -> str:
+    """`text` with every link to a person the copy does not show replaced by
+    `[Living Person]` or `[Restricted Person]`: an ID link (spaces inside
+    the brackets or around the pipe included), a file-stem link, a name
+    link, and a bare person ID. A person ID that names nobody reads as
+    living. A name link that names no one record reads as living or
+    restricted when its target or its display text could be someone the
+    copy does not show (a name shared by two people, say), as the site's
+    own link renderer does; otherwise it is left for the renderer, as is
+    every link to a person the copy shows."""
     labels = {_EV_LIVING: LIVING_PERSON_LABEL, _EV_RESTRICTED: RESTRICTED_PERSON_LABEL}
     cuts: list[tuple[int, int, str]] = []
     covered: list[tuple[int, int]] = []
 
     def judge(pid: str | None) -> str | None:
         return LIVING_PERSON_LABEL if pid is None else labels.get(shown_as(pid))
+
+    def judge_names(*names: str | None) -> str | None:
+        states: set[str] = set()
+        for name in names:
+            key = (name or '').strip().lower()
+            for c in (rules.alias_candidates or {}).get(key, ()):
+                if id_type_of(c) == 'P':
+                    states.add(shown_as((rules.survivors or {}).get(c, c)))
+        return (RESTRICTED_PERSON_LABEL if _EV_RESTRICTED in states else
+                LIVING_PERSON_LABEL if _EV_LIVING in states else None)
 
     for tid, _disp, _frag, span in extract_tokens(text):
         covered.append(span)
@@ -16690,21 +16759,20 @@ def _event_public_story(story: str, rules: EventPrivacyRules,
                                         rules.survivors))
         if label:
             cuts.append((span[0], span[1], label))
-    for target, _disp, _frag, span in extract_wikilinks(text):
+    for target, disp, _frag, span in extract_wikilinks(text):
         if any(s <= span[0] and span[1] <= e for s, e in covered):
             continue
         covered.append(span)
-        if id_type_of(target):
-            continue
+        ttype = id_type_of(target)
+        if ttype and ttype != 'P':
+            continue   # a source, claim, place or event link: not a person
         pid = resolve_event_ref(target, 'P', rules.known_ids, rules.alias_map, rules.survivors)
-        if pid is not None:
+        if ttype == 'P' or pid is not None:
+            # A name that resolves, or an ID link the token grammar did not
+            # read (`[[p-… | Name]]`).
             label = judge(pid)
         else:
-            candidates = [c for c in (rules.alias_candidates or {}).get(target.lower(), ())
-                          if id_type_of(c) == 'P']
-            states = {shown_as((rules.survivors or {}).get(c, c)) for c in candidates}
-            label = (RESTRICTED_PERSON_LABEL if _EV_RESTRICTED in states else
-                     LIVING_PERSON_LABEL if _EV_LIVING in states else None)
+            label = judge_names(target, disp)
         if label:
             cuts.append((span[0], span[1], label))
     for m in ID_RE.finditer(text):
