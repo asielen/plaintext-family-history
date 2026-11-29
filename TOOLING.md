@@ -1336,7 +1336,7 @@ photos/      ← all photos of the person
 - living people are named, and the README caution lists them like anyone else the materials name;
 - an event whose only records are ones this packet does not ship is left out: an event never adds a source or claim to a packet.
 
-A story a damaged draft marker withholds is left out with a warning naming the event. A folder under `events/` that will not open is warned about, not read as empty.
+Events sort by their known date bound, as the timeline sorts claims ("circa 1850" before 1871, "before 1860" by 1860), undated last. A story a damaged draft marker withholds is left out with a warning naming the event. An event file that will not read, and a folder under `events/` that will not open, are each warned about, not read as empty.
 
 **Preconditions**: fresh main index; fresh photo index unless `--no-photos`.
 
@@ -1344,7 +1344,7 @@ A story a damaged draft marker withholds is left out with a warning naming the e
 
 **Privacy.**
 - `living: unknown` counts as living. A subject with `living: true|unknown` is refused before output; there is no `--include-living`. Other `living: true|unknown` persons in the materials are named in a README caution.
-- `restricted` material is excluded (sources listed by ID and reason, never title). `--include-restricted` opens plain restrictions; `restricted: dna` also needs `--include-dna` (`--include-dna` alone opens nothing); `by-request` never ships. A `by-request` person keeps their folder number. A restricted name shows the unrestricted display name, and the profile copy drops a restricted entry in any name field (`name_variants`, `name_at_birth`, `married_name`, `also_known_as`, read through `_lib.person_other_name_entries`) with its `aliases:` mirror. No DNA by default.
+- `restricted` material is excluded (sources listed by ID and reason, never title). `--include-restricted` opens plain restrictions; `restricted: dna` also needs `--include-dna` (`--include-dna` alone opens nothing, and the run warns with the two-flag command); `by-request` never ships. A `by-request` person keeps their folder number. A restricted name shows the unrestricted display name, and the profile copy drops a restricted entry in any name field (`name_variants`, `name_at_birth`, `married_name`, `also_known_as`, read through `_lib.person_other_name_entries`) with its `aliases:` mirror. No DNA by default.
 - A guessed relationship (a profile `relationships:` entry with `status: hypothesis`, SPEC §9) is cut from the profile copy under every flag.
 - `<!-- private -->` prose (§3c) is cut from every copied record under every flag; the README counts it per file ("2 notes you marked private were left out of …; they stay in your archive").
 - A file-name link (SPEC §18 `links: obsidian`) names its record in the target, so every copied record's links are read back to the ID form first (`_lib.links_to_id_form`), dropping a display that is exactly the name of someone the packet withholds (counted as living, merges followed, or restricted in their own record beyond this build's flags; an unreadable marker counts as restricted), even where a person typed that name: the packet withholds the same things in both link modes.

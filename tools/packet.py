@@ -192,6 +192,7 @@ CODE MAP
     _packet_event_rules           - THE packet's rules for the shared reader: only shipped
                                      sources and claims, person markers read from their records
     _packet_events                - the shown events that have this person on them, oldest first
+    _event_date_order             - an event date's sort position (its known bound, undated last)
     _event_place_text             - an event's place in words
     _build_events_text            - events.md, laid out like timeline.md, from the views only
 
@@ -262,6 +263,7 @@ from _lib import (
     extract_tokens,
     links_to_id_form,
     count_private_fences,
+    edtf_bounds,
     extract_wikilinks,
     has_unfenced_draft_text,
     id_type_of,
@@ -2485,10 +2487,35 @@ def _packet_events(
             f'WARNING: the folder {_display_path(folder, archive_root)} could not be '
             'opened, so any event in it was left out of the packet. Check that the '
             'folder can be opened, then build the packet again.')
+    # A damaged event file is named, not silently missing: it may be the
+    # funeral he expects to see (lint W175 says the same).
+    for event in events:
+        if not event.readable:
+            messages.append(
+                f'WARNING: the event file {_display_path(event.path, archive_root)} could not '
+                f'be read ({event.reason}), so it was left out of the packet. Fix the file, '
+                'then build the packet again.')
     views = public_events(events, rules, audience=EVENT_AUDIENCE_PACKET,
                           include_restricted=include_restricted, include_dna=include_dna)
     mine = [v for v in views.values() if pid in v.subjects or pid in v.people]
-    return sorted(mine, key=lambda v: (v.date is None, v.date or '', v.title.casefold(), v.id))
+    return sorted(mine, key=lambda v: (*_event_date_order(v.date), v.title.casefold(), v.id))
+
+
+def _event_date_order(date: str | None) -> tuple[int, str]:
+    """Where an event's date sorts, as timeline.md sorts a claim
+    (`claim_date_order_sql`): by its known bound, so "circa 1850" comes
+    before 1871 and "before 1860" sorts by 1860; undated (or unreadable as a
+    date) last."""
+    text = str(date or '').strip()
+    if not text:
+        return (1, '')
+    try:
+        lo, hi = edtf_bounds(text)
+    except ValueError:
+        return (1, text)
+    if lo == '0001-01-01':
+        return (1, text) if hi == '9999-12-31' else (0, hi)
+    return (0, lo)
 
 
 def _event_place_text(view: PublicEvent, place_names: dict[str, str]) -> str:
@@ -2520,7 +2547,10 @@ def _build_events_text(
     place_names = {normalize_id(str(i)): n for i, n in conn.execute('SELECT id, name FROM places')}
     lines = [f'# Events: {person_name}\n']
     for v in views:
-        lines.append(f'\n## {v.title} [{fmt_id_display(v.id)}]\n\n')
+        # Links read back to the ID form, as in the story below: an
+        # Obsidian-mode link names a record's file, not the record.
+        title = links_to_id_form(v.title, drop_names=_LIVING_LINK_NAMES).strip()
+        lines.append(f'\n## {title} [{fmt_id_display(v.id)}]\n\n')
         lines.append(f'- Kind: {v.kind}\n')
         lines.append(f'- Date: {v.date or "(undated)"}\n')
         place = _event_place_text(v, place_names)
@@ -3065,6 +3095,13 @@ def _packet_payload(
     the same rule - the two must agree on what's safe.
     """
     messages: list[str] = []
+    if include_dna and not include_restricted:
+        # Before SPEC §21 was followed here, --include-dna alone opened DNA.
+        # An owner who types it now must hear why his DNA results are not in.
+        messages.append(
+            'WARNING: --include-dna opens DNA material only together with '
+            '--include-restricted, so no DNA was included. To include it, run: '
+            f'fha packet {fmt_id_display(pid)} --include-restricted --include-dna')
     try:
         resolved_out = out_dir.resolve()
         out_relative = resolved_out.relative_to(archive_root.resolve())

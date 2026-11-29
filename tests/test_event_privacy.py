@@ -618,6 +618,7 @@ class PacketEventsEndToEndTests(_FixtureArchive):
         with tempfile.TemporaryDirectory() as out:
             res = packet.run_packet(self.root, THOMAS, Path(out), no_photos=True, **flags)
             self.assertEqual(res['status'], 'ok', res['messages'])
+            self.messages = res['messages']
             events = res['packet_dir'] / 'events.md'
             self.assertTrue(events.is_file())
             text = events.read_text(encoding='utf-8')
@@ -670,6 +671,62 @@ class PacketEventsEndToEndTests(_FixtureArchive):
         opened = self.build(include_restricted=True)
         self.assertIn(f'[[{ROSA}|Rosa]] laid the wreath', opened)
         self.assertIn(f'Rosa Hartley [{ROSA}]', opened)
+
+    def test_include_dna_alone_tells_the_owner_to_add_include_restricted(self) -> None:
+        # He typed --include-dna and Grandpa's DNA visit is not in the
+        # packet: the run must say why, and which command opens it.
+        text = self.build(include_dna=True)
+        self.assertNotIn(E_DNA, text)
+        notes = [m for m in self.messages if '--include-dna' in m]
+        self.assertTrue(notes, self.messages)
+        self.assertIn('--include-restricted --include-dna', notes[0])
+        self.build(include_restricted=True, include_dna=True)
+        self.assertFalse([m for m in self.messages if '--include-dna' in m], self.messages)
+
+    def test_an_event_file_that_will_not_read_is_warned_about(self) -> None:
+        # A funeral saved with a YAML mistake is not silently missing from
+        # Grandpa's packet: the run names the file and why.
+        self.build()
+        named = [m for m in self.messages if f'event_{E_UNREADABLE}.md' in m]
+        self.assertTrue(named, self.messages)
+        self.assertIn('could not be read', named[0])
+
+    def test_events_with_loose_dates_are_in_date_order(self) -> None:
+        # "circa 1850" and "before 1860" are dates lint accepts; the
+        # christening of about 1850 comes before the 1920 funeral.
+        def view(eid, date, title='E'):
+            return PublicEvent(id=eid, title=title, kind='funeral', date=date, place=None,
+                               place_written=None, group=False, subjects=(THOMAS,),
+                               people=(THOMAS,), story='', sources=(), claims=(), photos=())
+        views = [view('e-0000000001', '1920-05'), view('e-0000000002', 'circa 1850'),
+                 view('e-0000000003', 'before 1860'), view('e-0000000004', '1880s'),
+                 view('e-0000000005', None), view('e-0000000006', '1871-02-14')]
+        real = packet.public_events
+        packet.public_events = lambda *a, **k: {v.id: v for v in views}
+        try:
+            got = packet._packet_events(self.root, self.rules, THOMAS, include_restricted=False,
+                                        include_dna=False, messages=[])
+        finally:
+            packet.public_events = real
+        self.assertEqual([v.date for v in got],
+                         ['circa 1850', 'before 1860', '1871-02-14', '1880s', '1920-05', None])
+
+    def test_an_obsidian_link_in_a_title_is_read_back_to_the_id_form(self) -> None:
+        # In Obsidian mode a link names the record's file; events.md, like
+        # every copied record, shows the ID form instead.
+        v = PublicEvent(id=E1, title=f'[[hartley__thomas_{THOMAS}|Thomas]] is laid to rest',
+                        kind='funeral', date='1920', place=None, place_written=None,
+                        group=False, subjects=(THOMAS,), people=(THOMAS,), story='',
+                        sources=(), claims=(), photos=())
+        saved = packet._LIVING_LINK_NAMES
+        packet._LIVING_LINK_NAMES = packet._WithheldLinkNames(
+            self.conn, self.root, include_restricted=False, include_dna=False)
+        try:
+            text = packet._build_events_text(self.conn, 'Thomas Hartley', [v], [])
+        finally:
+            packet._LIVING_LINK_NAMES = saved
+        self.assertIn(f'## [[{THOMAS}|Thomas]] is laid to rest [{E1}]', text)
+        self.assertNotIn('hartley__thomas', text)
 
 
 if __name__ == '__main__':
