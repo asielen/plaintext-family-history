@@ -183,6 +183,17 @@ class EventNewTests(_Archive):
         self.assertEqual(self.event_files(), [])
         self.assertIn('title: Hartley wedding', '\n'.join(m.text for m in result.messages))
 
+    def test_obsidian_mode_writes_person_links_as_file_names(self) -> None:
+        (self.root / 'fha.yaml').write_text(
+            'roots:\n  documents: documents\nlinks: obsidian\n', encoding='utf-8')
+        eid = self.new(people=[DAN]).data['event_id']
+        text = self.event_files()[0].read_text(encoding='utf-8')
+        self.assertIn(f'[[hartley__ada_{ADA}|Ada Hartley]]', text)
+        event.run_event_add(self.root, eid, people=[CARA])
+        text = self.event_files()[0].read_text(encoding='utf-8')
+        self.assertIn(f'[[hartley__cara_{CARA}|Cara Hartley]]', text)
+        self.assertEqual(read_event(self.event_files()[0]).people, [ADA, BEN, DAN, CARA])
+
     def test_cli_new(self) -> None:
         buf = io.StringIO()
         with redirect_stdout(buf):

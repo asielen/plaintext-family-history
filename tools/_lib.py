@@ -5303,6 +5303,16 @@ def _event_item(field: str, rid: str, names: dict[str, str], links) -> str:
     return yaml_link_item(rid, names.get(normalize_id(rid)), links)
 
 
+def event_links_written(before: str, after: str, archive_root: str | Path) -> str:
+    """THE one place every `fha event` write (new file, membership edit, story
+    or notes) puts its links into the archive's link form (SPEC §18), so an
+    Obsidian owner's wedding record links the way the rest of his vault does.
+    Writers build every link in the ID form and hand the whole new text here;
+    `before` is '' for a new file. Lines not written by this run stay byte for
+    byte (`convert_written_links`)."""
+    return convert_written_links(before, after, link_writer(archive_root))
+
+
 def _refuse_event(result: Result, message: str) -> Result:
     return result_fail(result, 'refused', message)
 
@@ -5410,7 +5420,7 @@ def write_new_event(
     if place_id:
         names.update(record_display_names(archive_root, [place_id]))
 
-    links = link_writer(archive_root)
+    links = None   # ID form here; event_links_written converts the whole text
     eid = mint_ids('E', 1, archive_root)[0]
     lines = ['---', f'id: {eid}', 'aliases:', f'  - {eid}',
              f'title: {yaml_inline(title)}', f'kind: {yaml_inline(kind)}']
@@ -5429,7 +5439,7 @@ def write_new_event(
             lines += [f'  - {_event_item(field, rid, names, links)}' for rid in ids]
     lines += [f'created: {datetime.date.today().isoformat()}', '---', '',
               EVENT_PURPOSE_BLOCK, '', '## Story', '', '## Notes', '']
-    text = '\n'.join(lines)
+    text = event_links_written('', '\n'.join(lines), archive_root)
 
     path = archive_root / EVENTS_DIR / f'{slugify(title)}_{eid}.md'
     rel = path.relative_to(archive_root).as_posix()
@@ -5620,7 +5630,7 @@ def edit_event_members(
         result.add('info', f'{path.name} already lists everything named. Nothing to do.')
         return result
 
-    links = link_writer(archive_root)
+    links = None   # ID form here; event_links_written converts the whole text
     new_lines = list(lines)
     for field in EVENT_MEMBER_FIELDS:
         if not additions[field] and not removals[field]:
@@ -5668,7 +5678,7 @@ def edit_event_members(
             new_head = f'{field}:{head_value}{comment_part}{cr}'
         new_lines[k:end] = [new_head] + kept
 
-    new_text = '\n'.join(new_lines)
+    new_text = event_links_written(old_text, '\n'.join(new_lines), archive_root)
     before_meta = parse_frontmatter_strict(old_text) or {}
     problem = frontmatter_edit_problem(new_text, before_meta=before_meta,
                                        changed_keys=set(EVENT_MEMBER_FIELDS))

@@ -51,13 +51,12 @@ from _lib import (  # noqa: E402
     Result,
     append_paragraph_to_section,
     configure_utf8_stdout,
-    convert_written_links,
     edit_event_members,
+    event_links_written,
     find_event_record_path,
     frontmatter_fence_span,
     id_type_of,
     is_valid_id,
-    link_writer,
     normalize_id,
     read_text_exact,
     reapply_newline,
@@ -154,9 +153,9 @@ def _draft_warning(result: Result, text: str, heading: str) -> None:
 
 def _finish(result: Result, archive_root: Path, path: Path, old: str, new_lines: list[str],
             heading: str, verb: str, done: str, dry_run: bool) -> Result:
-    new_text = '\n'.join(new_lines)
-    # A link in the text is written in the archive's link form (SPEC §18).
-    new_text = convert_written_links(old, new_text, link_writer(archive_root))
+    # A link in the text is written in the archive's link form (SPEC §18),
+    # through the one hook every event write shares.
+    new_text = event_links_written(old, '\n'.join(new_lines), archive_root)
     if dry_run:
         result.data['status'] = 'dry-run'
         result.add('info', f'[dry-run] Would {verb} ## {heading} in {path.name}.')
