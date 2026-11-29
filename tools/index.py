@@ -423,6 +423,9 @@ CREATE TABLE IF NOT EXISTS source_places(source_id TEXT, place_id TEXT);
 -- or a reunion gathered into one record. `subjects` is how the file states
 -- whose event it is: 'list', 'none' (a group event), 'blank' or 'bad'
 -- (`_lib.SUBJECTS_*`); only 'list' and 'none' can ever publish (SPEC §21a).
+-- `unresolved_subjects` holds each `subjects:` entry that names no person, as
+-- written, one per line (NULL when all resolve): such a subject counts as
+-- living, so the event stays off shared output.
 -- `restricted` is 1 for any `restricted:` marker, which `restricted_marker`
 -- keeps as written (`true`, `by-request`, ...). A file that will not read
 -- has no row: `fha index` names it, and nothing can show what it cannot read.
@@ -435,6 +438,7 @@ CREATE TABLE IF NOT EXISTS events(
   date_max TEXT,
   place_id TEXT,
   subjects TEXT NOT NULL,
+  unresolved_subjects TEXT,
   restricted INTEGER DEFAULT 0,
   restricted_marker TEXT,
   created TEXT,
@@ -1960,13 +1964,19 @@ def _index_events(
         except ValueError:
             dmin, dmax = '', ''
         rel = str(event.path.relative_to(archive_root))
+        # A subject that names no person keeps the event off shared output
+        # (SPEC §21a); keep it, so `fha find` can say who is missing.
+        unresolved_subjects = '\n'.join(
+            raw for field, raw in links.unresolved if field == 'subjects') or None
         conn.execute(
             '''INSERT OR REPLACE INTO events
                (id, title, kind, date_edtf, date_min, date_max, place_id,
-                subjects, restricted, restricted_marker, created, story, path)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                subjects, unresolved_subjects, restricted, restricted_marker,
+                created, story, path)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (eid, event.title, event.kind or None, date_edtf, dmin, dmax, links.place,
-             event.subjects_form, 1 if event.is_restricted else 0,
+             event.subjects_form, unresolved_subjects,
+             1 if event.is_restricted else 0,
              str(event.restricted) if event.is_restricted else None,
              event.created, event.story or None, rel),
         )
@@ -1998,10 +2008,12 @@ def _index_events(
             conn.execute(
                 'INSERT INTO event_sources(event_id, source_id, derived) VALUES (?,?,?)',
                 (eid, sid, derived))
-        # The story and notes join `fha find --text`, like a source's body.
-        if event.body.strip():
+        # The title, story and notes join `fha find --text`, like a source's
+        # title and body: an owner types "Hartley-Cole wedding" to find it.
+        search_text = '\n\n'.join(t for t in (event.title, event.body.strip()) if t)
+        if search_text:
             conn.execute('INSERT INTO notes_fts(path, content) VALUES (?,?)',
-                         (rel, event.body))
+                         (rel, search_text))
     return count
 
 

@@ -2368,7 +2368,8 @@ def resolve_event_links(event: EventRecord, known_ids, alias_map=None,
                         survivors: dict[str, str] | None = None) -> EventLinks:
     """Resolve every link an event carries (`resolve_event_ref`), keeping the
     order written and dropping repeats. Story links to people, sources,
-    claims and places are checked too, so a broken one is reported."""
+    claims and places are checked too, so a broken one is reported; a story
+    name link that resolves to a person joins `story_people`."""
     out = EventLinks()
 
     def one(field: str, raw: str, want: str) -> str | None:
@@ -2395,6 +2396,17 @@ def resolve_event_links(event: EventRecord, known_ids, alias_map=None,
         rid = one('story', tid, want)
         if want == 'P' and rid and rid not in out.story_people:
             out.story_people.append(rid)
+    # A name link (`[[Eve Quiet]]`) is a link too (SPEC §18): when it names a
+    # person, the site anonymizes it like `[[p-…|Eve]]`, so it joins
+    # story_people. One that names no record stays out of `unresolved`: in
+    # an Obsidian vault it may be a note, and it prints as plain words.
+    if alias_map:
+        for target, _disp, _frag, _span in extract_wikilinks(event.story or ''):
+            if id_type_of(target):
+                continue   # an ID or a file stem, read above
+            rid = resolve_event_ref(target, 'P', known_ids, alias_map, survivors)
+            if rid and rid not in out.story_people:
+                out.story_people.append(rid)
     return out
 
 

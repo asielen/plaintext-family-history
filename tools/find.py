@@ -842,8 +842,8 @@ def _event_row(conn: sqlite3.Connection, eid: str):
     the table: the caller then falls back like any missing row)."""
     try:
         return conn.execute(
-            'SELECT id, title, kind, date_edtf, place_id, subjects, restricted, '
-            'restricted_marker, path FROM events WHERE id = ?', (eid,)).fetchone()
+            'SELECT id, title, kind, date_edtf, place_id, subjects, unresolved_subjects, '
+            'restricted, restricted_marker, path FROM events WHERE id = ?', (eid,)).fetchone()
     except sqlite3.OperationalError:
         return None
 
@@ -856,16 +856,22 @@ def _event_people(conn: sqlite3.Connection, eid: str) -> list:
         (eid,)).fetchall()
 
 
-def _print_event_members(conn: sqlite3.Connection, eid: str, subjects: str) -> None:
+def _print_event_members(conn: sqlite3.Connection, eid: str, subjects: str,
+                         unresolved: str | None = None) -> None:
     """The people, sources and claims lines `fha find <e-id>` and `--related`
     share. A row the index added from a member claim says so, since the
-    event file itself does not list it."""
+    event file itself does not list it. A subject that names no person is
+    shown as written, since it keeps the event off shared output."""
     people = _event_people(conn, eid)
     subject_rows = [r for r in people if r['role'] == 'subject']
     if subjects == 'list':
         named = ', '.join(f"{r['name'] or r['person_id']} [{r['person_id']}]"
                           for r in subject_rows)
         print(f'  subjects: {named or "(none of them is a person record; see `fha lint`)"}')
+        missing = [m for m in (unresolved or '').split('\n') if m]
+        if missing:
+            print(f'  not found: {", ".join(missing)} (no person record; a shared site '
+                  'leaves the event out until this is fixed, see `fha lint`)')
     else:
         print(f'  subjects: {_SUBJECTS_SAID.get(subjects, subjects)}')
     others = [r for r in people if r['role'] != 'subject']
@@ -919,7 +925,7 @@ def _find_event(eid: str, conn: sqlite3.Connection) -> int:
         place = conn.execute('SELECT name FROM places WHERE id = ?', (row['place_id'],)).fetchone()
         print(f'  place:  {place["name"] if place else row["place_id"]} [{row["place_id"]}]')
     print(f'  record: {row["path"]}')
-    _print_event_members(conn, eid, row['subjects'])
+    _print_event_members(conn, eid, row['subjects'], row['unresolved_subjects'])
     citations = conn.execute(
         'SELECT path, line FROM citations WHERE token = ? ORDER BY path, line', (eid,)
     ).fetchall()
@@ -2367,7 +2373,7 @@ def _related_event(eid: str, conn: sqlite3.Connection) -> int:
         print(f"  place: {place['name'] if place else row['place_id']} [{row['place_id']}]")
     else:
         print('  place: (none)')
-    _print_event_members(conn, eid, row['subjects'])
+    _print_event_members(conn, eid, row['subjects'], row['unresolved_subjects'])
     others = conn.execute(
         'SELECT e.id, e.title, e.date_edtf, COUNT(DISTINCT b.person_id) AS shared '
         'FROM event_people a JOIN event_people b ON b.person_id = a.person_id '

@@ -170,7 +170,7 @@ from _lib import (
     claim_dates_rule_out,           # W174: two dates that cannot be one event (fha compare's rule)
     claim_places_rule_out,          # W178: an event's place against its claims' places
     read_events,                    # W175-W181: event records (SPEC §15a), one shared reader
-    resolve_event_links,
+    resolve_event_links, resolve_event_ref,
     event_schema_problems,
     EVENT_SUBJECT_KINDS,
     SUBJECTS_NONE,
@@ -481,6 +481,9 @@ class Registry:
         # L-id -> the place it sits `within` (places.yaml), for W178's
         # "Fairview is in Kansas" reading of an event's stored place.
         self.place_within: dict[str, str] = {}
+        # lowercased place name or alt_name -> the L-ids that carry it, so
+        # an event's `place: "[[Fairview]]"` resolves as the index reads it.
+        self.place_names: dict[str, set[str]] = {}
         self.hypothesis_ids: set[str] = set()      # H-ids
         # Event records (SPEC §15a), every file under events/ as
         # `_lib.read_event` read it, readable or not; and E-id -> the files
@@ -1362,6 +1365,10 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             within = normalize_id(strip_link_wrapper(str(place.get('within') or '')))
             if within:
                 registry.place_within[pid] = within
+            alts = place.get('alt_names')
+            for name in [place.get('name')] + (alts if isinstance(alts, list) else []):
+                if isinstance(name, str) and name.strip():
+                    registry.place_names.setdefault(name.strip().lower(), set()).add(pid)
 
     # `walk_files`/read recorders, not rglob + bare read_text: lint's whole
     # product is the sentence "your archive matches the spec", and either
@@ -5264,6 +5271,13 @@ def _check_events(registry: Registry, findings: list[Finding], alias_map=None) -
         return
     known = registry.all_known_ids()
     survivors = _registry_merge_survivors(registry)
+    # Lint's alias map has no place names; the index's has. Add each name
+    # one place carries (not one two places share, nor one already taken),
+    # so `place: "[[Fairview]]"` reads here as `fha find` reads it.
+    alias_map = dict(alias_map or {})
+    for name, pids in registry.place_names.items():
+        if len(pids) == 1 and name not in alias_map:
+            alias_map[name] = next(iter(pids))
     claims: dict[str, dict] = {}
     for sid, rows in registry.source_claims.items():
         for claim in rows:
@@ -5344,8 +5358,8 @@ def _check_events(registry: Registry, findings: list[Finding], alias_map=None) -
         if links.place and accepted:
             placed = []
             for claim in accepted:
-                raw = strip_link_wrapper(str(claim.get('place') or ''))
-                pid = normalize_id(raw) if id_type_of(raw) == 'L' else None
+                raw = claim.get('place')
+                pid = resolve_event_ref(raw, 'L', known, alias_map) if raw else None
                 text = optional_scalar(claim.get('place_text'))
                 if pid or text:
                     placed.append((claim, {'place_id': pid, 'place_text': text}))

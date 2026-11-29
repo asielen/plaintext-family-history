@@ -266,6 +266,17 @@ class IndexEventTests(_EventArchive):
         hits = conn.execute("SELECT path FROM notes_fts WHERE notes_fts MATCH 'Fairview'").fetchall()
         self.assertTrue(any('hartley-wedding' in r[0] for r in hits))
 
+    def test_title_joins_text_search(self) -> None:
+        # An owner who types the event's own title finds it, as he finds a
+        # source by its title, even when the story never repeats it.
+        self.write_event(_event_text(title='Midwinter gathering'))
+        conn = self.build()
+        hits = conn.execute(
+            "SELECT path FROM notes_fts WHERE notes_fts MATCH '\"Midwinter gathering\"'").fetchall()
+        self.assertTrue(any('hartley-wedding' in r[0] for r in hits))
+        json_hits = find.search_json(self.root, load_fha_yaml(self.root), 'Midwinter gathering')
+        self.assertTrue(any('hartley-wedding' in h['id'] for h in json_hits))
+
     def test_unreadable_event_is_reported_and_left_out(self) -> None:
         self.write_event('---\nid: e-1111111111\ntitle: [unclosed\n---\n')
         conn = self.build()
@@ -308,6 +319,17 @@ class FindEventTests(_EventArchive):
         self.assertIn(f'Cara Hartley [{CARA}]  (named on a member claim)', out)
         self.assertIn(f'{NOTICE}  Marriage notice  (holds a member claim)', out)
         self.assertIn(MARRIAGE, out)
+
+    def test_find_event_shows_a_subject_that_names_nobody(self) -> None:
+        # One of three subjects resolves to no person: the owner must see that
+        # name, since it keeps the whole event off a shared site.
+        self.write_event(_event_text(
+            subjects=f'\n  - "[[{ADA}|Ada Hartley]]"\n  - "[[Mary Nobody]]"'))
+        self.build()
+        rc, out = self._out(find.find_by_id, WEDDING, self.root, load_fha_yaml(self.root))
+        self.assertEqual(rc, 0)
+        self.assertIn(f'Ada Hartley [{ADA}]', out)
+        self.assertIn('Mary Nobody', out)
 
     def test_find_related_event_lists_events_sharing_people(self) -> None:
         self.write_event(_event_text(id='e-2222222222', title='Ada birthday', kind='birthday',
@@ -353,6 +375,12 @@ class LintEventTests(_EventArchive):
         self.assertIn('p-zzzzzzzzzz', finding.message)
         self.assertIn('counts as living', finding.message)
 
+    def test_w176_place_written_as_a_registered_name(self) -> None:
+        # `place: "[[Fairview]]"` names a registered place: `fha find` shows
+        # it, so lint must not call it a link to nothing.
+        self.write_event(_event_text(place='"[[Fairview]]"'))
+        self.assertEqual(self.codes('W176'), [])
+
     def test_w177_claim_on_two_events(self) -> None:
         self.write_event(_event_text(id='e-2222222222', aliases=None),
                          path=self.root / 'events' / 'again_e-2222222222.md')
@@ -364,6 +392,13 @@ class LintEventTests(_EventArchive):
         messages = ' '.join(f.message for f in self.codes('W178'))
         self.assertIn('dated 1875', messages)
         self.assertIn(EASTON, messages)
+
+    def test_w178_claim_place_written_as_a_name(self) -> None:
+        notice = self.root / 'sources' / 'notes' / f'notice_{NOTICE}.md'
+        notice.write_text(_NOTICE.replace(f'place: {FAIRVIEW}', 'place: "[[Fairview]]"'),
+                          encoding='utf-8')
+        self.write_event(_event_text(place=f'"[[{EASTON}]]"'))
+        self.assertTrue(any(EASTON in f.message for f in self.codes('W178')))
 
     def test_w178_precision_aware(self) -> None:
         # A month inside a year range, and a place that contains the claim's place.
@@ -394,6 +429,21 @@ class LintEventTests(_EventArchive):
         [finding] = self.codes('W181')
         self.assertIn('Eve Quiet', finding.message)
         self.assertIn('[Restricted Person]', finding.message)
+
+    def test_w181_story_links_by_request_person_by_name(self) -> None:
+        # A name link is a link (SPEC §18): `[[Eve Quiet]]` is shown as
+        # [Restricted Person] like `[[p-…|Eve]]`, so lint warns the same.
+        self.write_event(_event_text(story=f'[[Eve Quiet]] sang [[{NOTICE}]].'))
+        [finding] = self.codes('W181')
+        self.assertIn('Eve Quiet', finding.message)
+
+    def test_story_name_link_resolves_to_story_people(self) -> None:
+        self.write_event(_event_text(story='[[Eve Quiet]] sang; [[Some topic]] aside.'))
+        links = resolve_event_links(read_event(self.event_path), {ADA, BEN, DAN, EVE},
+                                    alias_map={'eve quiet': EVE})
+        self.assertEqual(links.story_people, [EVE])
+        # A name link to no record may be an Obsidian note, not a person.
+        self.assertNotIn(('story', 'Some topic'), links.unresolved)
 
     def test_link_to_an_event_from_prose_is_not_an_orphan(self) -> None:
         bio = self.root / 'people' / f'hartley__ada_{ADA}.md'
