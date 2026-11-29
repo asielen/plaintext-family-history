@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.48, 2026-11-29**
+**Version 2.49, 2026-11-29**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -773,7 +773,7 @@ The frontmatter `people:` / `places:` are the human cross-link surface: link-val
 
 *Where ephemera shows up.* A person's profile source list, packet, timeline, and draft queue all select a source the way `fha views sources-index` does (§16): by the frontmatter `people:` link **or** by any claim's own `persons:`. So an ephemera source with empty `people:` and empty claims (the ordinary case) is unreachable from every person-scoped surface, while one that still carries a claim naming a person (an occasional contextual claim) reaches that person's surfaces. Tooling checks only the `people:` half of that pair. Either way it is not lost: `fha site` gives it its own source page and lists it, alongside every other source, on the homepage's general Sources index (grouped by decade), and its `## Notes` prose is full-text searched.
 
-**DNA sources.** `source_type: dna`, **always** `restricted: true`; raw files live in `documents/dna/`. The fields that describe the test are an extension (Appendix A.8). Export rule: DNA is excluded from every packet, site, and export by default, and `--include-restricted` does **not** include it; DNA requires its own explicit `--include-dna`.
+**DNA sources.** `source_type: dna`, **always** `restricted: true`; raw files live in `documents/dna/`. The fields that describe the test are an extension (Appendix A.8). Export rule: DNA is excluded from every packet, site, and export by default, and `--include-restricted` alone does **not** include it; a packet includes DNA only when `--include-dna` is passed as well as `--include-restricted` (§21).
 
 **Draft-prose markers.** `(TODO: import source)` is the recognized marker for useful factual prose awaiting its source; the linter lists every one. A marked sentence is uncited, so it already reads as story or context (§18) and needs no export rule of its own.
 
@@ -1049,7 +1049,7 @@ Double-bracket ID links, greppable and tool-verifiable:
 Two privacy flags; no tier system. Flags appear only where they apply.
 
 - `living: true | false | unknown` (Person): drives redaction in any external export, packet, or publication. **`unknown` is treated as living** for all external-facing output; stubs default to `unknown` (uncertainty is safe by default).
-- `restricted`: a marker placed on whatever should stay out of public output: a **source**, a single **claim**, a whole **person**, a **name** (an entry in any of a person's name fields, `name_variants`, `name_at_birth`, `married_name` or `also_known_as`, written as `{value:, restricted: true}`, how a private prior name is recorded), or an **event** record (§15a), which then stays out whole (§21a). Plain `restricted: true` is excluded from public output and from packets unless `--include-restricted` is passed. It may carry a free-text **type** instead (`restricted: dna`, `restricted: by-request`, …) when types must be told apart; two are **no-override**: `dna` (always restricted; requires its own `--include-dna`) and `by-request` (a person who asked to be left out, honored by every export path with no opt-in). The marker keeps material in the archive and out of what leaves it; nothing is deleted, and a restricted name still resolves internally (§18).
+- `restricted`: a marker placed on whatever should stay out of public output: a **source**, a single **claim**, a whole **person**, a **name** (an entry in any of a person's name fields, `name_variants`, `name_at_birth`, `married_name` or `also_known_as`, written as `{value:, restricted: true}`, how a private prior name is recorded), or an **event** record (§15a), which then stays out whole (§21a). Plain `restricted: true` is excluded from public output and from packets unless `--include-restricted` is passed. It may carry a free-text **type** instead (`restricted: dna`, `restricted: by-request`, …) when types must be told apart; two are **no-override**: `dna` (always restricted; a packet includes it only when `--include-dna` is passed as well as `--include-restricted`, §21) and `by-request` (a person who asked to be left out, honored by every export path with no opt-in). The marker keeps material in the archive and out of what leaves it; nothing is deleted, and a restricted name still resolves internally (§18).
 
 **Recordings.** A voice cannot be redacted the way a name can, and a recording often names people who are still alive. A recording is any audio or video file on a source, whatever role its entry gives it. A source's `speakers:` (Appendix A.10) lists who is heard on its recordings. Public output plays or copies a recording only when all of these hold:
 

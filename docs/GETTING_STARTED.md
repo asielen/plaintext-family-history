@@ -14,7 +14,7 @@ This page takes you from a blank computer to your first filed record. There are 
 
 For a hundred years genealogy lived in filing cabinets, and anyone could open the drawer: no login, no subscription, no file format that stopped opening. Your archive works the same way. The files on your disk are the records. The search index, the family website and the AI assistant are all built from those files, and you could delete any of them without losing a record.
 
-You keep five kinds of record, all plain Markdown and YAML you can open in Notepad or TextEdit:
+You keep five kinds of record, plus an optional sixth, all plain Markdown and YAML you can open in Notepad or TextEdit:
 
 | Type | What it is |
 |---|---|
@@ -23,6 +23,7 @@ You keep five kinds of record, all plain Markdown and YAML you can open in Notep
 | **Claim** `c-` | One statement a source makes (a date, a place, a relationship). It lives inside its source record and stays *suggested* until you accept it. |
 | **Place** `l-` | A location, with coordinates and its names over time. |
 | **Working answer** `h-` | Your best guess at an open question. It is never a fact; when a source proves it, the source's claim becomes the fact. |
+| **Event** `e-` (optional) | One wedding, funeral or reunion, when you want its records gathered in one place and its story told once. It says whose event it was and who was there. It proves nothing by itself; the facts stay in its sources. |
 
 Two rules follow from that:
 
@@ -207,6 +208,8 @@ A working session follows the same loop: **capture, file and process, review, re
 - **Review:** accept or set aside the suggested facts. The assistant records each decision with `fha claim`; you make the decision.
 - **Report:** ask "what should I look at today?" The assistant runs `fha report` and reads you the review queue, the gaps to fill and the research leads.
 
+**Several records of one wedding?** When a license, a newspaper notice and a family Bible all record the same day, the report points it out, and the assistant offers to gather them into one event record. It asks you two things first: what to call it, and whose event it was. Your answer to the second decides who may see it: a shared family website shows an event only once the people it belongs to have died, and leaves out any living guests. Say "no" and nothing changes; the records stay as they are.
+
 Within a week you'll know the few phrases you use. You never need the command names.
 
 ---
@@ -236,6 +239,7 @@ Make a backup at the end of any session where you added something you'd hate to 
 | `sources/` | One record per piece of evidence (a document, a photo, an interview). |
 | `people/` | The people in your tree, in numbered family-couple folders. |
 | `places/` | The list of places, with their locations. |
+| `events/` | One record for each wedding, funeral or reunion you chose to gather into one, with its story. It appears once you make the first. |
 | `notes/` | Research in progress and your running list of questions. |
 | `fha.yaml` | The one settings file: where your photos and documents live. |
 | `START_HERE.md` | One page explaining the archive to anyone who opens the folder with no tools, such as a grandchild years from now. Its family part is yours to write (the setup interview drafts it with you), and the tools never overwrite it. |

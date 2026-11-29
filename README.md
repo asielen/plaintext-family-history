@@ -4,7 +4,7 @@ A family-history archive made of plain files you can open in any text editor, wi
 
 > **[See what it can do: open the example site →](https://plaintext.family/example/)** A fictional family's archive (the [`example-archive/`](example-archive/)) built into a website by `fha site`, the same self-contained site you could publish or hand to a relative on a USB stick.
 
-![spec](https://img.shields.io/badge/spec-v2.48-blue) ![works with](https://img.shields.io/badge/works_with-Claude_Code_%7C_Codex_%7C_Human-8A2BE2) ![format](https://img.shields.io/badge/format-plain_text-green) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+![spec](https://img.shields.io/badge/spec-v2.49-blue) ![works with](https://img.shields.io/badge/works_with-Claude_Code_%7C_Codex_%7C_Human-8A2BE2) ![format](https://img.shields.io/badge/format-plain_text-green) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 For a hundred years genealogy lived in a filing cabinet, and anyone could open the drawer. No login, no subscription, no file format that stopped opening. Your great-grandchildren could pull the folder and read it. Modern genealogy software and websites have lost that.
 
@@ -77,7 +77,7 @@ Everything in this project depends on the record format.
 
 > 💬 *"Let's review the claims you drafted."*
 
-There are five kinds of record, each a plain Markdown file or a section of one:
+There are five kinds of record, plus an optional sixth, each a plain Markdown file or a section of one:
 
 | Record | What it is |
 |---|---|
@@ -86,6 +86,7 @@ There are five kinds of record, each a plain Markdown file or a section of one:
 | **Person** `p-` | One human. Their names, story and research notes live here, along with who they are related to. Every fact on the page links back to a source. |
 | **Place** `l-` | A location with coordinates and its names over time, since the town your ancestor lived in may have changed county or country. |
 | **Working answer** `h-` | A hypothesis: your best guess at an open question, written in `notes/questions.md` with its basis and what would prove it. No source backs it yet, so it never counts as a fact, but it tells you where to look next. |
+| **Event** `e-` (optional) | One wedding, funeral or reunion: the claims and sources that record it, whose event it was, who was there, and its story told once. It holds no fact of its own, and a shared site shows it only when the people it belongs to have died. |
 
 Records link to each other with `[[wikilinks]]`, the double-bracket links that note-taking editors such as Obsidian and Foam use, and those links make up your research web. Every record has a short ID in its file name or its fields, so a link like `[[p-de957bcda1|Thomas Hartley]]` keeps working when a file is renamed or moved. You can also link by name (`[[Grandpa Joe]]`) and the tools fill in the ID later. [`docs/USING_WITH_OBSIDIAN.md`](docs/USING_WITH_OBSIDIAN.md) covers opening the archive as an Obsidian vault.
 

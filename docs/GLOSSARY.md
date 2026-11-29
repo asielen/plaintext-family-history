@@ -30,7 +30,8 @@
 
 **Ephemera:** a clipping or note kept for its own interest that names nobody in your archive (period news, local history). It's filed as a source with `source_type: ephemera` and no people linked, so it is kept and searchable but appears on nobody's page. See the [FAQ](FAQ.md#does-every-photo-or-document-need-to-become-a-source).
 
-**Event** (`e-`): one happening in the family (a wedding, a funeral, a reunion) given a record of its own: whose event it was, who was there, the records that describe it, and its story told once. Events are optional: most happenings stay as the facts their records state, and one becomes an event only when you choose. An event is never evidence; its story cites the sources.
+**Event** (`e-`): one happening in the family (a wedding, a funeral, a reunion) given a record of its own: whose event it was, who was there, the records that describe it, and its story told once. Events are optional: most happenings stay as the facts their records state, and one becomes an event only when you choose. An event is never evidence; its story cites the sources, and a link to an event is never a citation. Whose event it was (its *subjects*) decides who may see it: a shared family website shows it only once those people have died, and leaves living guests off it. A reunion that belongs to everyone there says `subjects: none`.
+*Example: the Hartley-Cole wedding of 1871 is the record `e-5h4rq3mh5j`. It belongs to Thomas Hartley and Margaret Cole, lists the marriage notice and the family notes as its sources, and tells the story of the day once, so neither person's page has to repeat it.*
 
 **FAN club:** Friends, Associates and Neighbors: the people *around* a family. Researching them often finds a record the family's own papers don't.
 *Example: the witness who signed a marriage record turns out to be the bride's uncle, which leads to her parents.*
@@ -48,7 +49,7 @@
 
 **Launcher:** the small `fha` file (and `fha.cmd` on Windows) in your archive folder that finds the tools and runs them. See the [cheat sheet](CHEATSHEET.md#typing-fha) for how to type it.
 
-**Link** (`[[ ]]`): how writing connects to records: a name, ID or record file name in double brackets, like `[[Grandpa Joe]]` or `[[s-1a2b3c4d5e]]`. It's plain text you can read in any editor, the tools and the family website follow it, and it always leads to a stable ID underneath. (Obsidian follows a link by file name, so there you link by typing `[[` and picking the record from the list; the file name ends in the ID, so the tools follow that link too.) A citation on a fact is a link to its source.
+**Link** (`[[ ]]`): how writing connects to records: a name, ID or record file name in double brackets, like `[[Grandpa Joe]]` or `[[s-1a2b3c4d5e]]`. It's plain text you can read in any editor, the tools and the family website follow it, and it always leads to a stable ID underneath. (Obsidian follows a link by file name, so there you link by typing `[[` and picking the record from the list; the file name ends in the ID, so the tools follow that link too.) A citation on a fact is a link to its source. A link to a person, a place or an event only points at it, and cites nothing.
 *Example: "born in [[l-7c1a9f4e22|Fairview]]" links the place; "[[s-1a2b3c4d5e]]" after a sentence cites the evidence.*
 
 **Lint:** `fha lint` (also called `fha check`), which checks that every record is shaped correctly and lists anything that needs attention, such as a provisional date still waiting for a source or a hand-made record still waiting for an ID. `fha lint --fix-ids` gives those records their IDs.
@@ -79,7 +80,7 @@
 
 **Research log:** `notes/research-log.md`, the list of searches you've already run, including the ones that found nothing, so neither you nor the assistant repeats them. It also notes the years each search covered, and the searches you couldn't run.
 
-**Restricted:** a private flag you can put on almost anything: a whole person, a single sensitive fact, a source, or a name someone no longer uses. Restricted material stays in your archive but never leaves in anything you share publicly, and it's left out of family packets unless you choose to include it. Two kinds are always kept out: DNA, and anyone who asked to be left out entirely.
+**Restricted:** a private flag you can put on almost anything: a whole person, a single sensitive fact, a source, an event, or a name someone no longer uses. Restricted material stays in your archive but never leaves in anything you share publicly, and it's left out of family packets unless you choose to include it. Two kinds need more: DNA goes into a packet only when you ask for private material and DNA both, and anyone who asked to be left out entirely is always kept out.
 *Example: a relative asks not to appear in anything you share. You mark them `restricted: by-request`, and no export includes them, while their place in the tree is kept.*
 
 **Source** (`s-`): one piece of evidence with its own record: its citation, a description, the list of its files, and the claims it makes.
