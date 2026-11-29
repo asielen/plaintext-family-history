@@ -1,7 +1,7 @@
 /* fha-search.js: the search page of the family site.
  *
  * A cousin types a name, a place or a record title and sees every match on
- * this site, grouped as People, Places and Records. It works from a USB
+ * this site, grouped as People, Places, Records and Events. It works from a USB
  * stick with no internet: the words to search are in data/search-data.js
  * (window.FHA_SEARCH, written by fha site from the pages this site already
  * shows), and nothing is fetched or stored.
@@ -142,16 +142,17 @@
     return plain(query, table).replace(/[^a-z0-9]+/g, '').length >= MIN_LETTERS;
   }
 
-  /* {people, places, sources}: the matches for `query` in `data`
+  /* {people, places, sources, events}: the matches for `query` in `data`
    * (window.FHA_SEARCH). Fewer than two letters finds nothing. */
   function search(data, query) {
     var table = data && data.fold;
     var words = queryWords(query, table);
-    if (!words.length || !longEnough(query, table)) return { people: [], places: [], sources: [] };
+    if (!words.length || !longEnough(query, table)) return { people: [], places: [], sources: [], events: [] };
     return {
       people: rank(words, data.people, true),
       places: rank(words, data.places, false),
-      sources: rank(words, data.sources, false)
+      sources: rank(words, data.sources, false),
+      events: rank(words, data.events, false)
     };
   }
 
@@ -171,7 +172,7 @@
 
   function resultItem(entry, kind) {
     var li = el('li');
-    var a = el('a', null, kind === 'sources' ? entry.title : entry.name);
+    var a = el('a', null, (kind === 'sources' || kind === 'events') ? entry.title : entry.name);
     a.href = entry.href;
     li.appendChild(a);
     var extra = '';
@@ -220,7 +221,7 @@
     if (!longEnough(query, data.fold)) return;
     var found = search(data, query);
     var groups = [['People', found.people, 'people'], ['Places', found.places, 'places'],
-                  ['Records', found.sources, 'sources']];
+                  ['Records', found.sources, 'sources'], ['Events', found.events, 'events']];
     var any = false;
     groups.forEach(function (g) {
       if (!g[1].length) return;

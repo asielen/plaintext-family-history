@@ -146,6 +146,7 @@ from _lib import (
     SUMMARY_REGION,
     strip_source_event_notes,  # cut the Sources list's event notes (SPEC §21a rule 4)
     undecodable_file_recorder,
+    unlink_event_links,
     withhold_private_and_drafts,
     safe_load_yaml,
 )
@@ -965,6 +966,10 @@ def _render_tokens(
             else:
                 row = conn.execute('SELECT name FROM places WHERE id = ?', (pid,)).fetchone()
                 out.append(row['name'] if row and row['name'] else fmt_id_display(pid))
+        elif kind == 'E':
+            # Normally gone already (`unlink_event_links`); never the code.
+            words = (display or '').strip()
+            out.append('' if id_type_of(words) else words)
         else:
             out.append(display or fmt_id_display(pid))
     out.append(text[pos:])
@@ -1005,6 +1010,10 @@ def _transform_line(
     used_sources: list[str], person_cache: dict,
 ) -> str:
     """Transform one prose line: spacetime-wrap qualifying sentences, then render tokens."""
+    # WikiTree never carries events (SPEC §21a invariant 4): a biography's
+    # "[[e-…|the Fairview wedding]]" goes out as the words the owner typed,
+    # never the event's own title or code, and a bare event link not at all.
+    line = unlink_event_links(line)
     out_sentences: list[str] = []
     for sentence in _split_sentences(line):
         sids = cited_source_ids(sentence, claim_source_lookup(conn))

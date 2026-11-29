@@ -817,7 +817,8 @@
      Non-ID tokens (a typed name) are simply skipped, and the line hides when
      nothing resolves - purely advisory, never blocks submission. */
   var idNameCache = {};   /* lowercased id -> label; null while in flight */
-  var ID_TOKEN_RE = /^[pslch]-[0-9a-z]{4,}$/i;
+  /* e- too: an event code typed in a field shows the event's title. */
+  var ID_TOKEN_RE = /^[pslche]-[0-9a-z]{4,}$/i;
 
   function renderIdNames(input) {
     if (!input || !document.body.contains(input)) return;
