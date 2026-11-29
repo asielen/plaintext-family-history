@@ -125,7 +125,7 @@
     {
       "path": ".agents/skills/share-and-export/SKILL.md",
       "category": "operating",
-      "sha256": "bffc08e63ee44bd21eff87779a7cb70f21a1bf8a2c3b6d258bc37214676ff48b",
+      "sha256": "4d5e057a6d7b295366d5f28403eedba30ad627229d10ba5517c355b750666997",
       "spec_version": "2.49",
       "src": ".claude/skills/share-and-export/SKILL.md"
     },
@@ -297,7 +297,7 @@
     {
       "path": ".claude/skills/share-and-export/SKILL.md",
       "category": "operating",
-      "sha256": "bffc08e63ee44bd21eff87779a7cb70f21a1bf8a2c3b6d258bc37214676ff48b",
+      "sha256": "4d5e057a6d7b295366d5f28403eedba30ad627229d10ba5517c355b750666997",
       "spec_version": "2.49"
     },
     {
@@ -1657,13 +1657,13 @@
     {
       "path": "docs/GETTING_STARTED.md",
       "category": "operating",
-      "sha256": "1729788a359553a427aa267d46c6998b4a04c1b9375b0f63abec537c47fb9b59",
+      "sha256": "3b3efb9f7b8b0e97a77b80ebb556b85a119bb18a0c0a92d66a0aa0955a01caee",
       "spec_version": "2.49"
     },
     {
       "path": "docs/GLOSSARY.md",
       "category": "operating",
-      "sha256": "825ce25e81de1a4e58b5b914427864774dc543ca2fa78aec2d8cac683a1fea78",
+      "sha256": "0efeb995215d74f6118d6226b977f8f1405681e791f75c9a569757960f073af3",
       "spec_version": "2.49"
     },
     {

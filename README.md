@@ -86,7 +86,7 @@ There are five kinds of record, plus an optional sixth, each a plain Markdown fi
 | **Person** `p-` | One human. Their names, story and research notes live here, along with who they are related to. Every fact on the page links back to a source. |
 | **Place** `l-` | A location with coordinates and its names over time, since the town your ancestor lived in may have changed county or country. |
 | **Working answer** `h-` | A hypothesis: your best guess at an open question, written in `notes/questions.md` with its basis and what would prove it. No source backs it yet, so it never counts as a fact, but it tells you where to look next. |
-| **Event** `e-` (optional) | One wedding, funeral or reunion: the claims and sources that record it, whose event it was, who was there, and its story told once. It holds no fact of its own, and a shared site shows it only when the people it belongs to have died. |
+| **Event** `e-` (optional) | One wedding, funeral or reunion: the claims and sources that record it, whose event it was, who was there, and its story told once. It holds no fact of its own, and a shared site shows it only when the people it belongs to have died (a reunion, once someone there has died), with living guests left off. |
 
 Records link to each other with `[[wikilinks]]`, the double-bracket links that note-taking editors such as Obsidian and Foam use, and those links make up your research web. Every record has a short ID in its file name or its fields, so a link like `[[p-de957bcda1|Thomas Hartley]]` keeps working when a file is renamed or moved. You can also link by name (`[[Grandpa Joe]]`) and the tools fill in the ID later. [`docs/USING_WITH_OBSIDIAN.md`](docs/USING_WITH_OBSIDIAN.md) covers opening the archive as an Obsidian vault.
 
