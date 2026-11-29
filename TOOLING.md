@@ -678,6 +678,7 @@ fha confirm event <candidate> [--title TEXT] [--kind TEXT] [--subjects ...] [--d
 - **Candidates and promotion.** `fha report` lists candidates: an accepted `event` claim naming three or more people, and a day on which two or more sources name three or more of the same people. `fha confirm event` promotes one through the same engine as `fha event new`; nothing is written without that yes.
 - **Lint.** Required fields and the `subjects:` form; links that do not resolve; a claim on two events; a stored date or place that disagrees with the member claims (SPEC §15a); `subjects: none` on a kind that always has a subject; a story linking a `restricted: by-request` person; the full name of a living or restricted person on the event typed unlinked in its title or story. All are warnings, and none blocks a build. Codes are assigned when the checks are built.
 - **Privacy.** One `_lib` function decides whether an event is public and returns its public view (SPEC §21a). The site's event page, person timelines, search file, what's-new page, calendar panel, place pages and source pages all call it, and the packet calls it in packet mode. No surface decides for itself.
+- **Obsidian.** `Events.base` joins the three Bases of §7. Those are written only when `notes/obsidian/` does not exist, which would leave an archive already in Obsidian mode without it; the Obsidian step settles how such an archive gets it once (for example, a note in `.fha/` that it was written), so a copy the owner deleted is never put back.
 
 ## 4. `fha id`: minting
 

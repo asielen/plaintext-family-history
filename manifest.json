@@ -1660,14 +1660,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "e91848d21a7a039755900919b5ecc42ab95083f8cad301ac07da023f9cb716f4",
+      "sha256": "189bf9bc509d72d797e0ecf52f1f8115779d5ba646203d0a04606ca3b2114dd3",
       "spec_version": "2.47",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "f949ada5c46a5b397d9ceb078670b0f26f00b2886cc87cd128e095fbd72b1af9",
+      "sha256": "b739cb4251d7cf97572e87f62ff59a1903c7c0eb8bf7dd99713877cbddf2753e",
       "spec_version": "2.47",
       "src": "TOOLING.md"
     },
