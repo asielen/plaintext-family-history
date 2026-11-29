@@ -90,6 +90,7 @@ from _lib import (
     EXIT_ERRORS,
     EXIT_FAILURE,
     EXIT_WARNINGS,
+    EVENTS_DIR,
     TEXT_SEARCH_SUFFIXES,
     TRANSCRIPT_TEXT_SUFFIXES,
     FhaConfigError,
@@ -1311,8 +1312,9 @@ def _find_text(
     scan_dirs = [
         (archive_root / 'sources', ('*.md',)),
         (archive_root / 'people',  ('*.md',)),
+        (archive_root / EVENTS_DIR, ('*.md',)),   # "Hartley-Cole wedding": FTS rejects the hyphen
         (archive_root / 'notes',   ('*.md',)),
-        (docs_root,                tuple(f'*{s}' for s in sorted(TEXT_SEARCH_SUFFIXES))),
+        (docs_root,               tuple(f'*{s}' for s in sorted(TEXT_SEARCH_SUFFIXES))),
     ]
     # Same error seam as the id scan: this pass IS the answer when the index is
     # absent, and a folder that will not list turns "no results" into a wrong
@@ -2931,18 +2933,21 @@ def _ranked_search(
             # file that is nobody's reading of a picture.
             is_transcript_table = table == 'transcripts_fts'
             body_col = ', content AS body' if is_transcript_table else ''
+            sql = (f"SELECT path, snippet({table}, {content_col}, '', '', ' … ', 10) AS snip"
+                   f'{body_col} FROM {table} WHERE {table} MATCH ? LIMIT ?')
             try:
-                fts_rows = conn.execute(
-                    f"SELECT path, snippet({table}, {content_col}, '', '', ' … ', 10) AS snip"
-                    f'{body_col} FROM {table} WHERE {table} MATCH ? LIMIT ?',
-                    (q, max(limit * 5, 50)),
-                ).fetchall()
+                fts_rows = conn.execute(sql, (q, max(limit * 5, 50))).fetchall()
             except sqlite3.OperationalError:
-                # Not valid FTS5 query syntax (unbalanced quotes, a bare leading
-                # '-' or '*', …), or the table is absent in an older index -
-                # degrade to no hits from this table rather than fail the whole
-                # search over one clause of it.
-                fts_rows = []
+                # Not valid FTS5 query syntax: a hyphen or apostrophe in a
+                # name ("Hartley-Cole wedding", "Jim's funeral") or an
+                # unbalanced quote. Search the words as one phrase instead;
+                # if that fails too (the table is absent in an older index),
+                # no hits from this table rather than fail the whole search.
+                phrase = '"' + q.replace('"', '""') + '"'
+                try:
+                    fts_rows = conn.execute(sql, (phrase, max(limit * 5, 50))).fetchall()
+                except sqlite3.OperationalError:
+                    fts_rows = []
             for row in fts_rows:
                 path = row['path']
                 existing = candidates.get(path)

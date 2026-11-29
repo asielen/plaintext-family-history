@@ -847,7 +847,7 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "8e907b824986c82e12b9b3cf0d084b1fe5107f33a27cba54729ab8933d9dfada",
+      "sha256": "6c14bc69906d78a7789dcbfdc032ba3a5d073f07992725a2817e410e559a6edb",
       "spec_version": "2.47",
       "src": "tools/find.py"
     },

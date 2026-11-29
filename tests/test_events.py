@@ -277,6 +277,23 @@ class IndexEventTests(_EventArchive):
         json_hits = find.search_json(self.root, load_fha_yaml(self.root), 'Midwinter gathering')
         self.assertTrue(any('hartley-wedding' in h['id'] for h in json_hits))
 
+    def test_hyphenated_title_is_found(self) -> None:
+        # "Hartley-Cole wedding" holds a hyphen, which full-text search
+        # rejects as syntax; the owner still finds it, with and without
+        # the index.
+        self.write_event(_event_text(title="Hartley-Cole wedding", story="Jim's day."))
+        cfg = load_fha_yaml(self.root)
+        index_mod.build_index(self.root, cfg)   # no connection held open
+        for q in ('Hartley-Cole wedding', "Jim's day"):
+            with self.subTest(q):
+                hits = find.search_json(self.root, cfg, q)
+                self.assertTrue(any('hartley-wedding' in h['id'] for h in hits))
+        (self.root / '.cache' / 'index.sqlite').unlink()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            find._find_text('Hartley-Cole wedding', self.root, cfg, None)
+        self.assertIn('hartley-wedding', buf.getvalue())
+
     def test_unreadable_event_is_reported_and_left_out(self) -> None:
         self.write_event('---\nid: e-1111111111\ntitle: [unclosed\n---\n')
         conn = self.build()
