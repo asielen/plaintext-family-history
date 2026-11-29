@@ -14575,13 +14575,15 @@ class LinkWriter:
     # ── lookups ──
 
     def _scan_stems(self) -> dict[str, str]:
-        """{p-/s- id: the record file's stem}. A person's stem is its profile
-        (never a companion view or research file); content decides an
-        ambiguous name, as `person_file_kind` does everywhere else."""
+        """{p-/s-/e- id: the record file's stem}. A person's stem is its
+        profile (never a companion view or research file); content decides an
+        ambiguous name, as `person_file_kind` does everywhere else. An event's
+        is its file in events/ (SPEC §15a), so a wedding's people, sources and
+        claims show as edges in Obsidian's graph and a link to it opens it."""
         stems: dict[str, str] = {}
         if self.archive_root is None:
             return stems
-        for sub, kind in (('people', 'P'), ('sources', 'S')):
+        for sub, kind in (('people', 'P'), ('sources', 'S'), (EVENTS_DIR, 'E')):
             base = self.archive_root / sub
             if not base.is_dir():
                 continue
@@ -14802,11 +14804,15 @@ class LinkWriter:
           [[s-…]] / [[s-…|the letter]]     → [[source_stem|s-…]] / [[source_stem|the letter]]
           [[c-…]] / [[s-…#Claims|c-…]]     → [[source_stem#Claims|c-…]]
           [[l-…]] / [[l-…|Fairview]]       → [[place_note_stem|Name]] / [[place_note_stem|Fairview]]
+          [[e-…]]                          → [[event_stem|e-…]]
           [[old_stem_p-…|Tom]]             → [[person_stem|Tom]] (renamed since)
 
         The display a person wrote is kept, and so is a `#heading`. A link
-        with no display gets the person's or place's name or the source's
-        ID (SPEC §18). A place link changes only when the place has a note.
+        with no display gets the person's or place's name, or the source's
+        or event's ID (SPEC §18). Never an event's title: it can name a
+        living guest, and the shared outputs print a link's display as
+        written, where a withheld event must leave no trace (§21a). An event file's `claims:` entries take
+        the claim form, so the event is joined to each claim's source. A place link changes only when the place has a note.
         A link to a merged person or source points at the record it was
         merged into. With `yaml_values` (frontmatter) a link outside double
         quotes gets no display: unquoted, `[[p-…]]` is a YAML nested list, and
@@ -14869,7 +14875,7 @@ class LinkWriter:
             kind = id_type_of(tid)
             display = display if display is not None else written
             raw_display = display
-        if kind not in ('P', 'S', 'C', 'L'):
+        if kind not in ('P', 'S', 'C', 'L', 'E'):
             return None
         tid = normalize_id(tid)
         if not self._is_expected(tid, kind, written):
@@ -15310,15 +15316,20 @@ class RenameLinkEdit(NamedTuple):
     count: int
 
 
+# The record trees whose files carry links a rename must follow.
+LINK_RECORD_DIRS = ('people', 'sources', EVENTS_DIR, 'notes')
+
+
 def link_record_files(archive_root: str | Path) -> list[Path]:
     """Every record file whose prose and frontmatter carry links a person
-    wrote or a tool keeps: `.md` files under people/, sources/ and notes/,
-    without the `_TEMPLATE` teaching files and GENERATED views (`fha views`
-    rebuilds those). The walk `fha normalize-links` and the rename verbs
-    share."""
+    wrote or a tool keeps: `.md` files under people/, sources/, events/ and
+    notes/, without the `_TEMPLATE` teaching files and GENERATED views (`fha
+    views` rebuilds those). The walk `fha normalize-links` and the rename
+    verbs share, so a renamed person or a merged source never leaves a
+    wedding's record pointing at a file that is gone (SPEC §18)."""
     root = Path(archive_root)
     out: list[Path] = []
-    for sub in ('people', 'sources', 'notes'):
+    for sub in LINK_RECORD_DIRS:
         base = root / sub
         if not base.is_dir():
             continue
