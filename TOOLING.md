@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the `fha` tools. To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.46, 2026-11-25 · companion to SPEC.md v2.46 (versions track the SPEC)**
+**Version 2.47, 2026-11-29 · companion to SPEC.md v2.47 (versions track the SPEC)**
 
 SPEC.md states *what* each tool must do; this doc states *how* (schemas, algorithms, commands, edge cases), enough to rebuild any tool in any language. The archive works by hand without the tools, and everything they generate is a disposable cache. A tooling change that affects the spec is made in SPEC.md too.
 
@@ -658,6 +658,26 @@ Refuses, nothing written: `--file` matches none, several, or a non-photos-root e
 - Exit codes: 0 merged or previewed · 1 a record not found · 2 refused · 3 a read or write failed (rolled back).
 
 **Exit codes (the other six):** 0 written/already/dry-run · 1 s-id or asset not found (with `fha reconcile`/`fha find`) · 3 bad id; blank `--text`/`--old-text`/`--keyword`; file error; multi-heading record; ambiguous or absent documents-root file; keyword absent; entry-match refusals; Claims regression. `changed[]` names the record (for `clear-keyword`, the asset).
+
+## 3e. `fha event`: event records
+
+An owner can gather one wedding, funeral or reunion into one record (SPEC §15a) and tell its story once; the family site shows it only under SPEC §21a. This section is a design stub: the verbs are not built yet, and the details below are settled as each part is built, in this order: reading events (the `_lib` reader, the index, `fha find`, `fha id mint e`, lint), then the write verbs and report candidates, then the owner's views, then the shared privacy reader with the site, the packet, and Obsidian.
+
+```
+fha event new --title TEXT --kind TEXT (--subjects P-IDS | --subjects none) [--date EDTF] [--place L-ID] [--claim C-ID ...] [--source S-ID ...] [--dry-run] [--root PATH]
+fha event add <e-id> (--claim C-ID | --source S-ID | --person P-ID) [--dry-run] [--root PATH]
+fha event remove <e-id> (--claim C-ID | --source S-ID | --person P-ID) [--dry-run] [--root PATH]
+fha event edit|note <e-id> --section Story|Notes --text TEXT [--dry-run] [--root PATH]
+fha confirm event <candidate> [--title TEXT] [--kind TEXT] [--subjects ...] [--dry-run] [--root PATH]
+```
+
+- **Reading.** One `_lib` reader parses an event file (frontmatter, `## Story`, `## Notes`) and resolves its links through `merged_into` and `aliases:`. The index gains `events`, `event_people`, `event_sources` and `event_claims`, and event stories join full-text search. `fha find <e-id>` and `fha find --related <e-id>` work as for any other ID.
+- **`new`.** Mints the `e-` id, writes `events/{slug}_{e-id}.md` with the purpose block, `## Story` and `## Notes`, and adds the people and source of each `--claim` to `people:` and `sources:`. `--dry-run` prints the path and text.
+- **`add` / `remove`.** Edit one membership list. Adding a claim adds its people and source; adding a claim that is already on another event is refused, naming that event. Removing never takes away a person or source a human added; it removes only the one entry named.
+- **`edit` / `note`.** The bounded prose verbs of §3c for `## Story` and `## Notes`, with the same AI-DRAFT and private-fence rules.
+- **Candidates and promotion.** `fha report` lists candidates: an accepted `event` claim naming three or more people, and a day on which two or more sources name three or more of the same people. `fha confirm event` promotes one through the same engine as `fha event new`; nothing is written without that yes.
+- **Lint.** Required fields and the `subjects:` form; links that do not resolve; a claim on two events; a stored date or place that disagrees with the member claims (SPEC §15a); `subjects: none` on a kind that always has a subject; a story linking a `restricted: by-request` person; the full name of a living or restricted person on the event typed unlinked in its title or story. All are warnings, and none blocks a build. Codes are assigned when the checks are built.
+- **Privacy.** One `_lib` function decides whether an event is public and returns its public view (SPEC §21a). The site's event page, person timelines, search file, what's-new page, calendar panel, place pages and source pages all call it, and the packet calls it in packet mode. No surface decides for itself.
 
 ## 4. `fha id`: minting
 
