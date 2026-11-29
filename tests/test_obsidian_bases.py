@@ -1,6 +1,6 @@
 """
 test_obsidian_bases.py: an owner who works in Obsidian (`links: obsidian`)
-gets three ready-made tables, everyone, sources and places, in one folder,
+gets four ready-made tables, everyone, sources, places and events, in one folder,
 `notes/obsidian/`. An owner who does not use Obsidian gets nothing, and the
 tables never sit inside people/, sources/ or places/ (SPEC §3: the working
 interface owns no data, so a table is never the only copy of anything).
@@ -36,14 +36,16 @@ import views  # noqa: E402
 from _lib import load_fha_yaml  # noqa: E402
 
 TEMPLATES = ROOT / 'tools' / 'templates' / 'obsidian'
-NAMES = ('People.base', 'Sources.base', 'Places.base')
+NAMES = ('People.base', 'Sources.base', 'Places.base', 'Events.base')
 FOLDER = 'notes/obsidian'
 
-# Keys SPEC §9 (person), §14 (source) and §15 (place note) document.
+# Keys SPEC §9 (person), §14 (source), §15 (place note) and §15a (event)
+# document.
 SPEC_KEYS = {
     'id', 'name', 'living', 'tier', 'birth', 'death', 'tags',
     'title', 'source_type', 'source_date', 'repository', 'source_class',
     'location',
+    'kind', 'date', 'place', 'subjects', 'people',
 }
 
 
@@ -76,7 +78,7 @@ def _bases(root: Path) -> list:
 
 class ShippedFileTests(unittest.TestCase):
 
-    def test_the_three_files_are_shipped(self):
+    def test_the_four_files_are_shipped(self):
         self.assertEqual(sorted(p.name for p in TEMPLATES.glob('*.base')), sorted(NAMES))
 
     def test_each_parses_with_unique_table_views_on_documented_keys(self):
@@ -163,7 +165,7 @@ class WriteTests(unittest.TestCase):
         _index(root)
         return root
 
-    def test_obsidian_mode_places_run_writes_the_three_files_in_one_folder(self):
+    def test_obsidian_mode_places_run_writes_the_four_files_in_one_folder(self):
         root = self._archive('obsidian')
         self.assertEqual(_bases(root), [])
         res = _quiet(views.run_places, root)
@@ -193,7 +195,7 @@ class WriteTests(unittest.TestCase):
         _quiet(views.run_places, root)
         (root / FOLDER / 'Places.base').unlink()
         _quiet(views.run_places, root)
-        self.assertEqual(len(_bases(root)), 2)
+        self.assertEqual(len(_bases(root)), len(NAMES) - 1)
 
     def test_dry_run_writes_nothing(self):
         root = self._archive('obsidian')
