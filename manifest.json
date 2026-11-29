@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/records-to-get/SKILL.md",
       "category": "operating",
-      "sha256": "4342cfba93714d0218cd94e0d00744a21e42491d5507061e28a67b4ceac19d33",
+      "sha256": "460bf5ab274f414183eec9f8998b24071d4e0651bbb0f00714599b33aa03df6c",
       "spec_version": "2.50",
       "src": ".claude/skills/records-to-get/SKILL.md"
     },
@@ -286,7 +286,7 @@
     {
       "path": ".claude/skills/records-to-get/SKILL.md",
       "category": "operating",
-      "sha256": "4342cfba93714d0218cd94e0d00744a21e42491d5507061e28a67b4ceac19d33",
+      "sha256": "460bf5ab274f414183eec9f8998b24071d4e0651bbb0f00714599b33aa03df6c",
       "spec_version": "2.50"
     },
     {

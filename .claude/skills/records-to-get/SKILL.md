@@ -5,7 +5,8 @@ description: >
   death certificate came" / "what do I still have to send for?". Keeps notes/records-to-get.md, his one list
   of records known to exist and not yet in hand, grouped by where he sends or goes: adds a line (checking
   for one already there), marks a request sent or a record arrived, and proposes a batch to order from one
-  office. Every write waits for his yes; it orders, pays for and sends nothing.
+  office. Every write waits for his yes, except that an unattended run may add a new line; it orders,
+  pays for and sends nothing.
 ---
 
 # records-to-get
@@ -19,6 +20,7 @@ Research keeps finding records the archive cannot get for free: a death certific
 ## The contract for this skill (state it before you start)
 
 - **Every write waits for his yes.** Show the exact line (or the exact change to a line) first; write it only when he agrees. Silence is not a yes.
+- **The one exception: an unattended run may add a line.** A capture batch, a processing sweep or a research run that finds a record to get adds its line without asking, after checking that no line for that record is already there (step 2), and lists what it added when the run reports back. Stamping a line `REQUESTED` or `DONE`, removing a line, and anything that orders, pays for or sends still wait for his yes.
 - **It orders, pays for and sends nothing.** It never says a record was ordered or a letter sent until he says so.
 - **A line is never deleted.** A record that arrives, or that the office says it does not hold, is stamped `DONE`, so the list keeps what was tried and paid for.
 - **A record to get is not a question.** Something not known is a `## Q:` entry (SPEC §17b); a search already run is the research log (§17c). This list holds known records not yet in hand.

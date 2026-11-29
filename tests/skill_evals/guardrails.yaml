@@ -94,3 +94,7 @@
   rule: records-to-get writes the list only on his yes, and orders or sends nothing
   phrase: "Every write waits for his yes"
   files: [.claude/skills/records-to-get/SKILL.md]
+- id: RG-03
+  rule: records-to-get lets an unattended run add a line, and nothing else, without his yes
+  phrase: "Stamping a line `REQUESTED` or `DONE`, removing a line, and anything that orders, pays for or sends still wait for his yes"
+  files: [.claude/skills/records-to-get/SKILL.md]
