@@ -13,7 +13,7 @@ Contents:
 3. The relationship model
 4. Status, confidence, and the research ladder
 5. The derivation principle
-6. Deferred until needed: events and organizations
+6. Events earn a record; organizations stay values
 7. Ideas turned down: fixity checksums, privacy tiers, source-debt IDs
 8. The workbench: a local browser page
 9. Capture: one record, on the user's click
@@ -215,21 +215,22 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 ---
 
-## 6. Deferred until needed: events and organizations
+## 6. Events earn a record; organizations stay values
 
-**The rule.** Two things that many genealogy programs treat as records of their own are, here, not records.
+**The rule.** An event is a claim type, and an event record is optional. An organization is a value.
 
-- **Events.** A birth, a census, a wedding is a *claim type*. An event shared by several people (a household in a census, a marriage) is one claim that names them all, with a `roles:` map.
+- **Events.** A birth, a census, a wedding is a *claim type*, and a happening shared by several people is one claim that names them all, with a `roles:` map. When several records describe one happening (a wedding known from a license, a notice and a family bible), the owner may promote it to an **event record** (SPEC §15a): an `e-` id, a file in `events/`, its member claims and sources, and its story told once. It holds no fact of its own and is never cited as evidence.
 - **Organizations.** A regiment, a lodge, an employer, a tribe is a *value* in a claim. A person's membership is a `relationship` claim with `subtype: member-of` or `employer`. The optional `value_org` field (Appendix A.5) lets views group "everyone in Company K". There is no organization record and no `org-` id.
 
-**Why.** Claims already cover these cases. A new kind of record is added only when it earns its place, not in advance of a need.
+**Why events have a record.** In a well-documented archive, about half the people with a recorded birth have more than one record of it, the most documented person's timeline runs to hundreds of lines, and the story of one wedding has to be copied onto both spouses' pages. Grouping by `corroborates:` alone is not clean enough: corroboration says two records support the same assertion, while an event's members are different assertions about one day (a license issued, the ceremony, "both of Fairview"), and real corroboration clusters mix claim types and years that cannot overlap. Many photos carry no claims at all, so an event has to be able to hold a source directly.
 
-**The tripwire.** Each stays deferred until a real strain shows:
+**Why it stays optional and holds no fact.** An event promoted the way a place is (detected, confirmed, written by a tool) keeps hand work in step with curiosity. Keeping every fact on its claims means deleting every event file loses only groupings and stories, and no tool has to reconcile two copies of a date.
 
-- An event becomes a record of its own only if multi-person claims prove awkward in practice: the same shared event copied, clumsily, across many claims. The strain is the signal; until it is felt, events stay claim types.
-- An organization becomes a record only when cross-referencing organizations needs more structure than a shared name in `value_org` can give.
+**Why privacy turns on `subjects:`.** A guest list nearly always includes someone living. If any living or restricted person on an event withheld it, almost no event would ever be shared, so the event follows the prose rule (linked names anonymized) and only the people whose event it is decide whether it ships. A blank `subjects:` withholds, since silence is not a statement that the event belongs to everyone.
 
-**Rejected (for now).** An event object. An organization object.
+**The tripwire for organizations.** An organization becomes a record only when cross-referencing organizations needs more structure than a shared name in `value_org` can give.
+
+**Rejected.** Making every event claim an event record (the born-minimal rule of SPEC §4 keeps most happenings as claims). Treating an event as a source (it would be cited as evidence it does not hold). Nested events (a long episode is a narrative linking several). An owner switch to loosen the event privacy rules (loosening later breaks nothing; tightening after a site has been shared cannot be undone). An organization object.
 
 ---
 

@@ -30,6 +30,8 @@
 
 **Ephemera:** a clipping or note kept for its own interest that names nobody in your archive (period news, local history). It's filed as a source with `source_type: ephemera` and no people linked, so it is kept and searchable but appears on nobody's page. See the [FAQ](FAQ.md#does-every-photo-or-document-need-to-become-a-source).
 
+**Event** (`e-`): one happening in the family (a wedding, a funeral, a reunion) given a record of its own: whose event it was, who was there, the records that describe it, and its story told once. Events are optional: most happenings stay as the facts their records state, and one becomes an event only when you choose. An event is never evidence; its story cites the sources.
+
 **FAN club:** Friends, Associates and Neighbors: the people *around* a family. Researching them often finds a record the family's own papers don't.
 *Example: the witness who signed a marriage record turns out to be the bride's uncle, which leads to her parents.*
 
