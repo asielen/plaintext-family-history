@@ -644,7 +644,7 @@ class ReaderEntryPointTest(unittest.TestCase):
         # The family part the setup interview fills in.
         self.assertIn('<!-- FAMILY', text)
         # Every ID prefix, explained.
-        for prefix in ('`p-`', '`s-`', '`c-`', '`l-`', '`h-`'):
+        for prefix in ('`p-`', '`s-`', '`c-`', '`l-`', '`h-`', '`e-`'):
             self.assertIn(prefix, text, prefix)
         # How an alias path maps to a folder.
         self.assertIn('roots:', text)

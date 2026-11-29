@@ -7,8 +7,9 @@ description: >
   whether to log it. Writes only what the human confirms while acting on the briefing: a win via
   `fha confirm discovery`, or an answer to a narrated connection ("yes, they were neighbors" / "no, stop
   suggesting that pair") via `fha confirm cooccur` / `fha confirm dismiss`; a "those are two different
-  people" via `fha confirm dismiss --not-same-person`; or taking one of those back via
-  `fha confirm undismiss`.
+  people" via `fha confirm dismiss --not-same-person`; an event candidate he names and says
+  whose it is ("yes, make that Thomas and Margaret's wedding") via `fha confirm event`; or
+  taking one of those back via `fha confirm undismiss`.
 ---
 
 # today
@@ -22,7 +23,7 @@ Session start, or "what should I work on?", "what's new?", "where do things stan
 ## The contract for this skill
 
 - **Reads by default.** The skill computes nothing and writes nothing on its own. `fha report` does its own refresh (incremental photoindex, index rebuild, lint) as step one, so you do **not** re-run those. One narrow exception lives inside that refresh: if the archive still has an un-migrated `.cache/cooccur_dismissed.json`, §8's `fha cooccur` call moves it to `notes/cooccur_dismissed.json` the first time it reads it. That moves a decision the human already made, and the report names it in §8 whenever it happens.
-- **The only writes it can make** are the human acting on the briefing, each through its deterministic verb and never by hand: "yes, log that win" → `fha confirm discovery`; "yes, connect those two" → `fha confirm cooccur` (minted `suggested` unless his answer is the review; see step 6); "stop suggesting that pair" → `fha confirm dismiss`; "those two are different people" (a §4b pair) → `fha confirm dismiss --not-same-person`; "that was a mistake, suggest it again" → `fha confirm undismiss`; "yes, note that birth year" (a §3b guess) → `fha person estimate`. Each is echoed with `--dry-run` first and applied only on his confirmation.
+- **The only writes it can make** are the human acting on the briefing, each through its deterministic verb and never by hand: "yes, log that win" → `fha confirm discovery`; "yes, connect those two" → `fha confirm cooccur` (minted `suggested` unless his answer is the review; see step 6); "stop suggesting that pair" → `fha confirm dismiss`; "those two are different people" (a §4b pair) → `fha confirm dismiss --not-same-person`; "that was a mistake, suggest it again" → `fha confirm undismiss`; "yes, note that birth year" (a §3b guess) → `fha person estimate`; "yes, make that one record" (a §6c event candidate, once he has said whose event it is) → `fha confirm event`, and "that wasn't one event" → `fha confirm event --dismiss`. Each is echoed with `--dry-run` first and applied only on his confirmation.
 - **Speak the report in plain words** (_STANDARD.md §4). No lint codes, no c-ids, no "W101" said to the human without a plain gloss.
 
 ## Flow
@@ -50,6 +51,7 @@ Session start, or "what should I work on?", "what's new?", "where do things stan
      - §2, new since last time.
      - §5b, answerable questions.
      - §6b, place candidates. A large one can win step 4's one next action; see step 4.
+     - §6c, event candidates: a day on which several records name the same three or more people, or one accepted claim about a gathering that names three or more, that could become one record of its own (SPEC §15a). Say the first one plainly, as a lead: *"Three records name Thomas, Margaret and Caleb on 15 February 1871. That looks like one day, perhaps the wedding. Want to make it one record?"* On his yes, **ask whose event it is** ("Is it Thomas and Margaret's wedding, or a day that belongs to everyone there?") and what to call it, and never fill that in yourself: whose event it is decides whether a shared site may show it. Then run the `confirm event` line the report printed, with his title in place of the one it suggests (and a kind such as `wedding` where it says `KIND`) and his answer as `--subjects` (people's codes, or `none` only when he says it belongs to everyone there), `--dry-run` first, then without it. If he says it was not one event, run the report's `--dismiss` line the same way, and it is not offered again.
      - §7, working answers and draft queues.
      - §7b, promotion candidates: people who have earned a page of their own, either a direct-line ancestor who is still a stub or a stub who keeps turning up in accepted facts. Present them as someday leads: *"Frank keeps showing up: nine accepted facts and still no page of his own."* The step itself is `fha person promote`, run only on the human's say-so. A direct-line person files into their couple folder; anyone else files flat in `people/connections/` via `--into connections/` (SPEC §12.3). The report prints the exact command either way.
 
@@ -83,7 +85,7 @@ Session start, or "what should I work on?", "what's new?", "where do things stan
 
 ## Guardrails
 
-- **Never** move a claim to `accepted`, draft a claim, or edit a record; this skill reads and narrates. Acting on an item is a hand-off to the skill that owns it (`review-claims`, `process-source`, `research-next`, …). The exceptions are the two in steps 5 and 6: a discovery he asks to log, and a §8 connection candidate he answers, which this skill handles with `fha confirm cooccur` / `fha confirm dismiss` (and `fha confirm undismiss` when he takes one back). A §4b pair he says are two different people is recorded the same way, with `fha confirm dismiss --not-same-person`, and a §3b birth-year guess he asks to keep with `fha person estimate`; a merge is never made here (that is `merge-identities`).
+- **Never** move a claim to `accepted`, draft a claim, or edit a record; this skill reads and narrates. Acting on an item is a hand-off to the skill that owns it (`review-claims`, `process-source`, `research-next`, …). The exceptions are the two in steps 5 and 6: a discovery he asks to log, and a §8 connection candidate he answers, which this skill handles with `fha confirm cooccur` / `fha confirm dismiss` (and `fha confirm undismiss` when he takes one back). A §4b pair he says are two different people is recorded the same way, with `fha confirm dismiss --not-same-person`, and a §3b birth-year guess he asks to keep with `fha person estimate`, and a §6c event candidate he says yes to with `fha confirm event` (whose event it is from his answer only); a merge is never made here (that is `merge-identities`).
 - **Never** confirm or dismiss a pair the human didn't explicitly rule on. Silence, a change of subject, or "interesting" is not a decision. Never use `--accept` for a hedged answer.
 - The step 2 discovery offer is made **once per run**, right after narrating §0. Don't make it once per item, and don't repeat it if he already declined or ignored it earlier in the conversation. Silence on the offer is treated like silence on a §8 candidate: no decision, so nothing is written.
 - **Never** hand-edit `notes/discoveries.md`; the only write path is `fha confirm discovery`, and only on an explicit human decision.
