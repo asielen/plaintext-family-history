@@ -8,8 +8,11 @@ and confirmed decisions (AGENTS.md, TOOLING §14a / §14a2 / §14a3 / §15a).
                                     [--accept [--reviewed DATE]] [--dry-run]
   fha confirm dismiss   <P-a> <P-b> [--dry-run]
   fha confirm place     <C-id> [<C-id> …] (--name NAME [--hierarchy H] | --into <L-id>) [--dry-run]
+  fha confirm event     <C-id|YYYY-MM-DD> --title T --subjects P-…|none [--kind K]
+                                          [--date D] [--place L] [--dry-run]
+  fha confirm event     <C-id|YYYY-MM-DD> --dismiss|--undismiss [--dry-run]
   fha confirm discovery "<text>" [--refs S-…,P-…] [--dry-run]
-  fha confirm draft     <P-id> [--dry-run]
+  fha confirm draft     <P-id|S-id|E-id> [--dry-run]
   fha confirm merge     <p-merged> --into <p-survivor> --reason "<why>" [--dry-run]
 
 The deterministic *detection* tools (`fha xref`, `fha cooccur`, `fha places
@@ -28,8 +31,8 @@ a one-time carry-forward of bytes a human already decided, not a new judgment
 `fha cooccur` is making - it does not add a second owner for WHICH pairs get
 dismissed, only a second caller of the same idempotent housekeeping move.
 
-THE EIGHT WRITE-BACKS
----------------------
+THE WRITE-BACKS
+---------------
   xref       - confirm an `fha xref` pair: write reciprocal `corroborates:`/
                `contradicts:` claim_links into both claims' source records. A
                contradiction also spawns a templated open question in
@@ -63,6 +66,11 @@ THE EIGHT WRITE-BACKS
                `places/places.yaml` (or merge into an existing one via `--into`)
                and relink the named claims' `place:` to it, so the cluster stops
                surfacing as an unlinked `fha places candidates` group.
+  event      - promote a `fha report` event candidate (one accepted event
+               claim naming three or more people, or a day two sources
+               share) to an event record through `_lib.write_new_event`, the
+               engine `fha event new` uses; or set one aside (`--dismiss`,
+               the `not_events` list of notes/cooccur_dismissed.json).
   discovery  - append a dated entry (with `[S-]`/`[P-]` refs) to
                `notes/discoveries.md`, the durable research-wins log
                `fha report` §0 leads with.
@@ -244,6 +252,12 @@ from _lib import (
     scan_person_record_ids,
     yaml_inline,
     safe_load_yaml,
+    NOT_AN_EVENT_KEY,
+    event_candidate_key,
+    event_candidates,
+    find_event_record_path,
+    load_not_events,
+    write_new_event,
 )
 
 configure_utf8_stdout()
@@ -1673,6 +1687,123 @@ def _place_block_lines(place_id: str, name: str, hierarchy: str | None) -> list[
 
 # ── Verb: discovery (append to the research-wins log) ────────────────────────────
 
+# ── Verb: confirm event (promote or dismiss a report candidate) ─────────────────
+
+def run_confirm_event(
+    archive_root: Path, *, candidate: str, title: str | None = None,
+    kind: str | None = None, subjects: str | None = None, date: str | None = None,
+    place: str | None = None, dismiss: bool = False, undismiss: bool = False,
+    dry_run: bool = False,
+) -> Result:
+    """Say yes or no to one of the report's event candidates (TOOLING §3e).
+
+    `candidate` is the key the report prints: a claim code for one accepted
+    event claim, or an exact day for a day several sources share. Promoting
+    writes the event file through `_lib.write_new_event`, the engine behind
+    `fha event new`, with the candidate's claims (and so their people and
+    sources), its date and its place unless `--date`/`--place` say otherwise.
+    `--title` and `--subjects` are always the owner's to give: whose event it
+    is decides who may see it (SPEC §21a), so no default is guessed.
+    `--kind` defaults to the event claim's subtype. The candidate is read
+    from the index (`fha report` built it); the claims are checked against
+    the files before anything is written.
+
+    `dismiss` records the key in `notes/cooccur_dismissed.json` under
+    `not_events` so the report stops offering it; `undismiss` takes it back.
+    `data` is {'status', 'candidate', 'event_id', 'path'}.
+    """
+    result = Result(data={'status': None, 'candidate': None, 'event_id': None, 'path': None})
+    key = event_candidate_key(candidate)
+    if key is None:
+        return _fail(result, 'invalid-id',
+                     f'{candidate!r} is not an event candidate. A candidate is a claim code '
+                     '(c-60730c8524) or a day (1871-02-15), as `fha report` prints it.')
+    result.data['candidate'] = key
+    if dismiss and undismiss:
+        return _fail(result, 'failed', 'Pass --dismiss or --undismiss, not both.')
+    if dismiss or undismiss:
+        return _event_dismissal(archive_root, key, result, undo=undismiss, dry_run=dry_run)
+
+    if not (title and str(title).strip()):
+        return _fail(result, 'failed',
+                     f'Give the event a name with --title, for example: fha confirm event '
+                     f'{key} --title "Hartley-Cole wedding" --kind wedding --subjects '
+                     'p-…,p-…. Nothing was written.')
+    if subjects is None or not str(subjects).strip():
+        return _fail(result, 'failed',
+                     'Say whose event it is with --subjects p-…,p-…, or --subjects none for a '
+                     'group event that belongs to everyone there. It decides who may see '
+                     'the event on a shared site. Nothing was written.')
+
+    with contextlib.redirect_stderr(io.StringIO()):
+        conn = open_index_db(archive_root, ('claims', 'claim_persons', 'event_claims'))
+    if conn is None:
+        return _fail(result, 'failed',
+                     'The index is missing or out of date, so the candidate cannot be read. '
+                     'Run `fha index` (or `fha report`), then try again.')
+    try:
+        found = next((c for c in event_candidates(conn) if c['key'] == key), None)
+    finally:
+        conn.close()
+    if found is None:
+        return _notfound(
+            result,
+            f'{key} is not an event candidate now: its claims may already be on an event, '
+            'or the records no longer name enough people. Run `fha report` to see the '
+            'current list, or start one by hand with `fha event new`. Nothing was written.',
+            next_step='fha report --section event-candidates')
+
+    written = write_new_event(
+        archive_root, title=title, kind=kind or found['subtype'] or '', subjects=subjects,
+        date=date or found['date'], place=place or found['place_id'],
+        claims=found['claims'], dry_run=dry_run)
+    written.data['candidate'] = key
+    if written.data.get('status') == 'ok' and key in load_not_events(archive_root):
+        written.add('info', f'You had set {key} aside earlier; it is an event now. '
+                    f'`fha confirm event {key} --undismiss` tidies the note away.')
+    return written
+
+
+def _event_dismissal(archive_root: Path, key: str, result: Result, *, undo: bool,
+                     dry_run: bool) -> Result:
+    """Write or take back one `not_events` entry; every other key survives."""
+    data, problem = read_dismissed_file(archive_root)
+    if data is None:
+        return _fail(result, 'unreadable', str(problem))
+    path = cooccur_dismissed_paths(archive_root)[0]
+    entries = data.get(NOT_AN_EVENT_KEY)
+    entries = list(entries) if isinstance(entries, list) else []
+    present = key in load_not_events(archive_root)
+    if undo:
+        if not present:
+            return _notfound(result, f'{key} is not in the list of candidates you set aside. '
+                             'Nothing to do.')
+        data[NOT_AN_EVENT_KEY] = [
+            e for e in entries
+            if not (isinstance(e, dict) and event_candidate_key(e.get('candidate')) == key)]
+        done = f'{key} may be offered again as an event candidate (fha report section 6c).'
+    else:
+        if present:
+            result.data['status'] = 'already'
+            result.add('info', f'{key} is already set aside as not one event. Nothing to do.')
+            return result
+        data[NOT_AN_EVENT_KEY] = entries + [{'candidate': key, 'date': _today()}]
+        done = (f'Set aside {key}: fha report will stop offering it as an event. To undo: '
+                f'fha confirm event {key} --undismiss')
+    if dry_run:
+        result.data['status'] = 'ok'
+        result.add('info', f'[dry-run] Would write {path.name}: {done} No file written.')
+        return result
+    try:
+        write_dismissed_file(archive_root, data)
+    except OSError as e:
+        return _fail(result, 'failed', f'cannot write {path}: {e}')
+    result.data['status'] = 'ok'
+    result.note_changed(path)
+    result.add('info', done, path=path)
+    return result
+
+
 def run_add_discovery(
     archive_root: Path, *, text: str, refs: list[str] | None = None, dry_run: bool = False,
 ) -> Result:
@@ -1868,21 +1999,30 @@ _AI_DRAFT_RE = re.compile(r'<!--(\s*)AI-DRAFT\b(.*?)-->', re.S)
 
 def _accept_draft_in_source(
     archive_root: Path, source_id: str, result: Result, *, dry_run: bool,
+    event: bool = False,
 ) -> Result:
-    """Accept the AI drafts in a source record's body (a proof argument).
+    """Accept the AI drafts in a source record's body (a proof argument), or
+    with `event` in an event record's body (its story, SPEC §15a).
 
-    He can mark a written argument as his own once he has read it, the same way
-    he marks a biography. Only markers in the body count: the frontmatter and
-    the `## Claims` fence are never touched (a claim is accepted with
-    `fha claim`, not here). A damaged marker refuses and names its line.
+    He can mark a written argument or a drafted wedding story as his own once
+    he has read it, the same way he marks a biography. Only markers in the
+    body count: the frontmatter and the `## Claims` fence are never touched
+    (a claim is accepted with `fha claim`, not here). A damaged marker refuses
+    and names its line.
     """
     sid = normalize_id(source_id)
     result.data['person_id'] = fmt_id_display(sid)
-    record = find_source_record_path(archive_root, sid)
+    if event:
+        record = find_event_record_path(archive_root, sid)
+        folder = archive_root / 'events'
+        noun = 'event record'
+    else:
+        record = find_source_record_path(archive_root, sid)
+        folder = archive_root / 'sources'
+        noun = 'source record'
     if record is None:
         return _notfound(result,
-                         f'No source record found for {fmt_id_display(sid)} under '
-                         f'{archive_root / "sources"}.',
+                         f'No {noun} found for {fmt_id_display(sid)} under {folder}.',
                          next_step='fha find ' + fmt_id_display(sid))
     result.data['profile'] = str(record)
     try:
@@ -1988,10 +2128,14 @@ def run_accept_draft(
 
     if is_valid_id(person_id) and id_type_of(person_id) == 'S':
         return _accept_draft_in_source(archive_root, person_id, result, dry_run=dry_run)
+    if is_valid_id(person_id) and id_type_of(person_id) == 'E':
+        return _accept_draft_in_source(archive_root, person_id, result, dry_run=dry_run,
+                                       event=True)
     if not (is_valid_id(person_id) and id_type_of(person_id) == 'P'):
         return _fail(result, 'invalid-id',
-                     f'{person_id!r} is not a valid person or source ID. p-ids look like '
-                     'p-2b3c4d5e6f; s-ids look like s-2b3c4d5e6f.')
+                     f'{person_id!r} is not a valid person, source or event ID. p-ids look '
+                     'like p-2b3c4d5e6f; s-ids look like s-2b3c4d5e6f; e-ids look like '
+                     'e-5h4rq3mh5j.')
     pid = normalize_id(person_id)
     result.data['person_id'] = fmt_id_display(pid)
 
@@ -4156,6 +4300,17 @@ def _cmd_place(args: argparse.Namespace) -> int:
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
+def _cmd_event(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    return _emit(run_confirm_event(
+        archive_root, candidate=args.candidate, title=args.title, kind=args.kind,
+        subjects=args.subjects, date=args.date, place=args.place,
+        dismiss=bool(args.dismiss), undismiss=bool(args.undismiss),
+        dry_run=bool(getattr(args, 'dry_run', False))))
+
+
 def _cmd_discovery(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
@@ -4198,7 +4353,7 @@ def _cmd_merge(args: argparse.Namespace) -> int:
 
 
 def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -> None:
-    """Build the eight `confirm` subparsers (shared by main fha + standalone)."""
+    """Build the `confirm` subparsers (shared by main fha + standalone)."""
     def root_arg(p: argparse.ArgumentParser) -> None:
         if suppress_root:
             p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
@@ -4270,6 +4425,29 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     root_arg(pl_p)
     pl_p.set_defaults(func=_cmd_place)
 
+    ev_p = subs.add_parser(
+        'event', help="Promote one of the report's event candidates to an event record, "
+                      'or set it aside')
+    ev_p.add_argument('candidate', metavar='c-id|YYYY-MM-DD',
+                      help='The candidate as fha report prints it: a claim code or a day.')
+    ev_p.add_argument('--title', metavar='TEXT', help='Your name for the happening.')
+    ev_p.add_argument('--kind', metavar='TEXT',
+                      help="What kind (wedding, funeral, reunion, ...); default: the "
+                           "event claim's subtype.")
+    ev_p.add_argument('--subjects', metavar='P-IDS|none',
+                      help='Whose event it is (comma list of person codes), or none for a '
+                           'group event.')
+    ev_p.add_argument('--date', metavar='EDTF', help="Override the candidate's date.")
+    ev_p.add_argument('--place', metavar='L-ID', help="Override the candidate's place.")
+    ev_p.add_argument('--dismiss', action='store_true',
+                      help='Not one event: stop the report offering it.')
+    ev_p.add_argument('--undismiss', action='store_true',
+                      help='Let the report offer a set-aside candidate again.')
+    ev_p.add_argument('--dry-run', action='store_true', dest='dry_run',
+                      help='Preview the change without writing.')
+    root_arg(ev_p)
+    ev_p.set_defaults(func=_cmd_event)
+
     dv_p = subs.add_parser('discovery', help='Append a dated entry to notes/discoveries.md')
     dv_p.add_argument('text', metavar='TEXT', help='What was discovered.')
     dv_p.add_argument('--refs', metavar='IDS', help='Comma-separated S-/P-/C-/L-/H- refs.')
@@ -4300,10 +4478,11 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     se_p.set_defaults(func=_cmd_search)
 
     dr_p = subs.add_parser(
-        'draft', help='Accept AI-DRAFT prose markers in a person profile or a source record')
-    dr_p.add_argument('person_id', metavar='p-id|s-id',
-                      help='The person profile or source record (a proof argument) '
-                           'whose drafts to accept.')
+        'draft', help='Accept AI-DRAFT prose markers in a person profile, a source record '
+                      'or an event record')
+    dr_p.add_argument('person_id', metavar='p-id|s-id|e-id',
+                      help='The person profile, source record (a proof argument) or event '
+                           'record whose drafts to accept.')
     dr_p.add_argument('--dry-run', action='store_true', dest='dry_run',
                       help='Preview the change without writing.')
     root_arg(dr_p)
@@ -4333,13 +4512,14 @@ Write down a suggestion you've decided to accept.
   fha confirm dismiss <p-a> <p-b> [--not-same-person]
   fha confirm undismiss <p-a> <p-b> [--not-same-person]   (or: --list)
   fha confirm place <c-id...> (--name NAME | --into <l-id>)
+  fha confirm event <c-id|day> --title TEXT --subjects P-IDS|none [--kind TEXT]   (or: --dismiss)
   fha confirm discovery "<text>"
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
-  fha confirm draft <p-id>
+  fha confirm draft <p-id|s-id|e-id>
   fha confirm merge <p-merged> --into <p-survivor> --reason "<why>"
 
 Each verb writes one kind of decision you have made into the records: a
-link, a connection, a place, a note, a draft, or an identity merge. Every verb
+link, a connection, a place, an event, a note, a draft, or an identity merge. Every verb
 previews with --dry-run first."""
 
 
@@ -4347,7 +4527,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     """Register 'confirm' onto the main fha parser."""
     p = subs.add_parser(
         'confirm',
-        help='Write back a decision the human made (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge)',
+        help='Write back a decision the human made (xref/cooccur/dismiss/undismiss/place/event/discovery/search/draft/merge)',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
