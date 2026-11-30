@@ -5146,6 +5146,9 @@ def _check_calendar_gaps(registry: Registry, findings: list[Finding]) -> None:
 _W174_STATE_TYPES = ('residence', 'occupation', 'relationship', 'name',
                      'military', 'education')
 
+# A note is not an event at all, so it has no day to hold against another.
+_W174_NOT_EVENT_TYPES = _W174_STATE_TYPES + ('note',)
+
 # Two records of one event often disagree by a few days (a birth and its
 # registration, a christening, a slip of the pen), and an Old Style date runs
 # 10 to 13 days off its New Style twin. Gaps this small are `fha compare`'s
@@ -5155,6 +5158,14 @@ _W174_TOLERANCE_DAYS = 14
 # The vital types whose own person decides whose event it is (SPEC §8.3):
 # two of them about different people are two events whatever their dates.
 _W174_PERSONAL_TYPES = ('birth', 'baptism', 'death', 'burial', 'marriage', 'divorce')
+
+
+def _w174_is_event(claim: dict) -> bool:
+    """Is this claim a record of one day's event, whose date W174 compares?
+    The same split decides which claims a cluster runs through: a birth
+    linked to a household, a home or a job supports that lasting state, and
+    two children's births each linked to one household are still two events."""
+    return str(claim.get('type') or '') not in _W174_NOT_EVENT_TYPES
 
 
 def _w174_day(iso: str) -> datetime.date | None:
@@ -5234,7 +5245,10 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
     (a census year joined to the wrong birth, a link typed on the wrong
     claim) quietly says two different events are one. A cluster is every
     claim joined by `corroborates:` links, either direction, through any
-    number of steps. Inside it, two claims of the same type whose date
+    number of steps that pass only through records of one day's event
+    (`_w174_is_event`): a lasting state or a note ends the path, since two
+    births each linked to one household are support for that household, not
+    one birth. Inside it, two claims of the same type whose date
     ranges cannot overlap (`_lib.claim_dates_rule_out`, the rule `fha
     compare` uses) are reported, unless they fall within
     `_W174_TOLERANCE_DAYS` of each other or a year apart inside an Old Style
@@ -5243,9 +5257,9 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
     share nobody are reported whatever their dates. Claims of different types
     (a birth and its baptism) are not compared, nor the lasting states in
     `_W174_STATE_TYPES` (residence, occupation, relationship, name, military,
-    education), which hold for years rather than one day; an undated claim,
-    or one whose date cannot be read (E014 reports it), never conflicts on
-    its date.
+    education), which hold for years rather than one day, nor notes; an
+    undated claim, or one whose date cannot be read (E014 reports it), never
+    conflicts on its date.
     Rejected and superseded claims are left out. One finding per cluster,
     for its first such pair by claim id, filed on that claim's source
     record. Report only."""
@@ -5273,6 +5287,8 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
                 tid = normalize_id(str(resolve_ref(t, alias_map) or '')) if alias_map else ''
             if tid not in claims or tid == cid:
                 continue
+            if not (_w174_is_event(claim) and _w174_is_event(claims[tid])):
+                continue
             ra, rb = find(cid), find(tid)
             if ra != rb:
                 parent[ra] = rb
@@ -5293,8 +5309,7 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
     for cluster in sorted(members.values()):
         bounds = {c: bounds_of(claims[c]) for c in cluster}
         pairs = [(a, b) for i, a in enumerate(cluster) for b in cluster[i + 1:]
-                 if str(claims[a].get('type') or '') == str(claims[b].get('type') or '')
-                 and str(claims[a].get('type') or '') not in _W174_STATE_TYPES]
+                 if str(claims[a].get('type') or '') == str(claims[b].get('type') or '')]
         people = next(((a, b) for a, b in pairs
                        if _w174_different_people(claims[a], claims[b], alias_map)), None)
         dates = next(((a, b) for a, b in pairs

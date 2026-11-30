@@ -1150,5 +1150,90 @@ class CorroborationDatesW174Tests(_PlausibilityBase):
         self.assertEqual(self._codes('W174'), [])
 
 
+    # ── Chains: a cluster passes only through one-day events. A birth or a
+    # burial linked to a household, a home or a job is support for that
+    # lasting state, so two people's records each linked to it are not one
+    # event. ──
+
+    def _chain(self, ctype: str, middle: str, *, dates: tuple = ('1900', '1903'),
+               middle_type_date: str | None = '1910') -> None:
+        """Ada's and Ben's `ctype` records, each linked to one `middle` claim."""
+        self._person(self.ADA, 'Ada Hartley')
+        self._person(self.BEN, 'Ben Hartley')
+        self._source(self.S1, self._claim('C-1111111111', ctype, [self.ADA], date=dates[0],
+                                          extra='  corroborates: [C-3333333333]\n'))
+        self._source(self.S2, self._claim('C-2222222222', ctype, [self.BEN], date=dates[1],
+                                          extra='  corroborates: [C-3333333333]\n'))
+        self._source(self.S3, self._claim('C-3333333333', middle, [self.ADA, self.BEN],
+                                          date=middle_type_date))
+
+    def test_siblings_births_linked_to_one_household_are_silent(self) -> None:
+        # Each child's birth supports the household's parent-child tie; the
+        # two births are still two events.
+        self._chain('birth', 'relationship')
+        self.assertEqual(self._codes('W174'), [])
+
+    def test_spouses_records_linked_through_a_residence_are_silent(self) -> None:
+        self._chain('burial', 'residence', dates=('1950-03-02', '1962-07-01'))
+        self.assertEqual(self._codes('W174'), [])
+
+    def test_a_chain_through_a_job_or_a_service_record_is_silent(self) -> None:
+        for middle in ('occupation', 'military', 'name', 'education'):
+            with self.subTest(middle=middle):
+                self._chain('death', middle, dates=('1918-10-01', '1944-06-06'))
+                self.assertEqual(self._codes('W174'), [])
+
+    def test_a_chain_through_a_note_is_silent(self) -> None:
+        # A note is not an event at all, so it joins nothing into one.
+        self._chain('birth', 'note', middle_type_date=None)
+        self.assertEqual(self._codes('W174'), [])
+
+    def test_two_notes_are_not_compared(self) -> None:
+        self._linked('1900', '1950', type_a='note', type_b='note')
+        self.assertEqual(self._codes('W174'), [])
+
+    def test_a_chain_through_one_day_events_still_fires(self) -> None:
+        # burial, burial, burial: Ada's and Ben's burials joined through a
+        # third burial record are still two people's records in one cluster.
+        self._chain('burial', 'burial', dates=('1950-03-02', '1962-07-01'),
+                    middle_type_date='1950-03-02')
+        found = self._codes('W174')
+        self.assertEqual(len(found), 1)
+        self.assertIn('different people', found[0].message)
+
+    def test_dates_through_one_day_events_still_fire(self) -> None:
+        # Two events years apart joined through a third event record.
+        self._chain('event', 'event', dates=('1906-04-18', '1908-06-01'),
+                    middle_type_date='1906-04-18')
+        self.assertEqual(len(self._codes('W174')), 1)
+
+    def test_a_cluster_with_an_event_path_and_a_state_path_fires_once(self) -> None:
+        # Ada's and Ben's burials share a residence claim (no finding by
+        # itself) and are also linked directly: the direct link still fires,
+        # once, and names only the links that join the events.
+        self._chain('burial', 'residence', dates=('1950-03-02', '1962-07-01'))
+        self._source(self.S1, self._claim('C-1111111111', 'burial', [self.ADA],
+                                          date='1950-03-02',
+                                          extra='  corroborates: [C-3333333333, C-2222222222]\n'))
+        found = self._codes('W174')
+        self.assertEqual(len(found), 1)
+        self.assertIn('different people', found[0].message)
+        self.assertIn('(links are on c-1111111111)', found[0].message)
+
+    def test_a_lasting_state_does_not_split_an_event_path(self) -> None:
+        # Ada's burial reaches Ben's through a third burial and through a
+        # residence; the burial path alone carries the finding.
+        self._chain('burial', 'residence', dates=('1950-03-02', '1962-07-01'))
+        self._source(self.S1, self._claim('C-1111111111', 'burial', [self.ADA],
+                                          date='1950-03-02',
+                                          extra='  corroborates: [C-3333333333, C-4444444444]\n'))
+        self._source('S-4444444444', self._claim('C-4444444444', 'burial', [self.ADA],
+                                                 date='1950-03-03',
+                                                 extra='  corroborates: [C-2222222222]\n'))
+        found = self._codes('W174')
+        self.assertEqual(len(found), 1)
+        self.assertIn('different people', found[0].message)
+
+
 if __name__ == '__main__':
     unittest.main()
