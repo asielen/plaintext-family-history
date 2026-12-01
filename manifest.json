@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.51",
-  "generated": "2026-11-30",
+  "generated": "2026-12-01",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1694,7 +1694,7 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "d13c42ec2163dfd61d4176c79022081890d6300c3da96f59b8f002feccb69369",
+      "sha256": "c18c235001c7105aaad3fee99e8d86fdcfb5d2152606e0596e1907c095601b33",
       "spec_version": "2.51",
       "src": "SPEC.md"
     },
