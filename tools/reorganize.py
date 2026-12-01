@@ -1452,7 +1452,10 @@ _CLI_DESCRIPTION = (
     "plan and change nothing. Add --apply to move files, in batches; after "
     "each batch the records just changed are checked against the disk, and "
     "if anything does not add up the run stops right there. fha reconcile "
-    "runs once before and once after the whole run. Photos are never moved."
+    "runs once before and once after the whole run. Photos are never moved.\n\n"
+    "fha lint tells you when this is worth running: W183 counts sources whose "
+    "files sit loose instead of in their own folder, W184 files left outside "
+    "their record's type folder."
 )
 
 

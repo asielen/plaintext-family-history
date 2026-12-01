@@ -58,6 +58,7 @@ import argparse
 import datetime
 import json
 import os
+import posixpath
 import re
 import sqlite3
 import stat
@@ -174,6 +175,8 @@ from _lib import (
     read_records_to_get,
     records_to_get_path,
     source_original_problem,        # W182: a source `original:` the tools cannot read
+    source_documents_layout,        # W183, W184: SPEC §12.1's rule, the one reorganize moves by
+    DOCUMENTS_TYPE_FOLDERS,
     resolve_event_links, resolve_event_ref,
     event_schema_problems,
     EVENT_SUBJECT_KINDS,
@@ -405,6 +408,10 @@ configure_utf8_stdout()
 #    _check_records_to_get       - W182: a notes/records-to-get.md line the tools
 #                                   cannot read (no person, no heading, a stamp
 #                                   with no date)
+#    _check_source_folders       - W183/W184: one summary each for sources whose
+#                                   documents `fha reorganize` would move (loose
+#                                   multi-file sources; files left in another
+#                                   type's folder), from _source_folder_drift
 #    _check_dates_that_cannot_be_true - W163-W170: one person's own dates, and a
 #                                   family's, that cannot all be true (_lib's
 #                                   plausibility engine)
@@ -4775,6 +4782,10 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W182: lines in notes/records-to-get.md the tools cannot read (SPEC §17d)
     _check_records_to_get(registry, findings)
 
+    # W183, W184: documents loose or left behind where `fha reorganize`
+    # would move them (SPEC §12.1)
+    _check_source_folders(registry, findings)
+
     # W107 (claims): a claim still naming a merged person. Once an error
     # (E016, retired): SPEC §9 has the tools count such a claim for the
     # survivor everywhere - timelines, the tree, pages, exports - so nothing
@@ -5863,6 +5874,111 @@ def _check_records_to_get(registry: Registry, findings: list[Finding]) -> None:
             findings.append(Finding('W', 'W182', path,
                 f'Line {entry["line"]} of {RECORDS_TO_GET_REL} ({entry["text"][:60]!r}): '
                 f'{problem}.'))
+
+
+# ── W183, W184: documents out of their source's folder (SPEC §12.1) ─────────
+#
+# Someone opening the documents folder in a file browser should see where one
+# record ends and the next begins. These two say when the drive no longer
+# shows that, and both name the one fix, `fha reorganize`. They read the same
+# rule `fha reorganize` moves by (`_lib.source_documents_layout`) from the
+# `files:` lines lint already holds, so a source is named here exactly when
+# reorganize would move one of its files, and nothing on disk is opened.
+
+# Sources named in each summary warning; the rest are counted.
+_SOURCE_FOLDER_EXAMPLES = 3
+
+
+def _source_folder_drift(
+    registry: Registry,
+) -> dict[str, list[tuple[Path | None, str, list[tuple[str, str]]]]]:
+    """Which sources `fha reorganize` would move files for, by warning code.
+
+    Returns `{'W183': [...], 'W184': [...]}`, each a list of
+    `(record_path, record_stem, [(alias, target_alias), ...])`, sorted by
+    record stem. W183 holds a multi-file source's files loose in its own type
+    folder (or at the documents root) instead of in its own folder; W184 a
+    file left in another type's folder after the record's type changed, or a
+    single-file source's file loose at the documents root. A source can be in
+    both."""
+    records = []
+    paths: dict[str, Path | None] = {}
+    for sid, meta in registry.source_meta.items():
+        path = registry.source_paths.get(sid)
+        if path is None:
+            continue
+        paths[path.stem] = path
+        records.append((path.stem, str(meta.get('source_type') or 'other').strip() or 'other',
+                        meta.get('files') or []))
+    drift: dict[str, list[tuple[Path | None, str, list[tuple[str, str]]]]] = {
+        'W183': [], 'W184': []}
+    for stem, layout in sorted(source_documents_layout(records).items()):
+        if not layout.moves:
+            continue
+        own_type = layout.type_folder.split('/', 1)[1]
+        by_code: dict[str, list[tuple[str, str]]] = {}
+        for alias, target in layout.moves:
+            parts = posixpath.normpath(alias).split('/')[1:-1]
+            if parts and parts[0] in DOCUMENTS_TYPE_FOLDERS and parts[0] != own_type:
+                code = 'W184'     # left behind in another type's folder
+            elif layout.source_folder:
+                code = 'W183'     # loose beside other records' files
+            else:
+                code = 'W184'     # a single file loose at the documents root
+            by_code.setdefault(code, []).append((alias, target))
+        for code, moves in by_code.items():
+            drift[code].append((paths.get(stem), stem, moves))
+    return drift
+
+
+def _check_source_folders(registry: Registry, findings: list[Finding]) -> None:
+    """W183, W184: a source's documents are not where SPEC §12.1 files them.
+
+    For the owner: a five-page booklet whose pages sit loose among two
+    hundred other people's draft cards, or a record retyped from `other` to
+    `census` whose scans stayed in `documents/other/`, is hard to find in a
+    file browser. ONE warning per code, with a count and a few examples: an
+    archive filed under the older flat rule can have thousands of such
+    sources, and a line each would bury every other finding. Both name
+    `fha reorganize`, which shows the moves before making any.
+    """
+    drift = _source_folder_drift(registry)
+    try:
+        where = resolve_path('documents', registry.fha_config, registry.archive_root)
+    except Exception:
+        where = registry.archive_root / 'documents'
+
+    def examples(entries) -> str:
+        shown = []
+        for _path, stem, moves in entries[:_SOURCE_FOLDER_EXAMPLES]:
+            alias, target = moves[0]
+            more = f' and {len(moves) - 1} more' if len(moves) > 1 else ''
+            shown.append(f'{stem} ({alias} -> {target}{more})')
+        rest = len(entries) - len(shown)
+        return '; '.join(shown) + (f'; and {rest} more source(s)' if rest > 0 else '')
+
+    fix = ('Run `fha reorganize` to see every move it would make, then '
+           '`fha reorganize --apply` to make them: only the files and the `files:` '
+           'lines in those records change, and a file whose new place is taken is '
+           'left alone and named.')
+    entries = drift['W183']
+    if entries:
+        files = sum(len(m) for _p, _s, m in entries)
+        findings.append(Finding('W', 'W183', where,
+            f'{len(entries)} source(s) with two or more files of their own keep '
+            f'{files} of them loose beside other records\' files, instead of '
+            'together in a folder of their own (`documents/{type}/{slug}_{s-id}/`, '
+            'SPEC §12.1), so in a file browser one record runs into the next. '
+            f'For example: {examples(entries)}. {fix}'))
+    entries = drift['W184']
+    if entries:
+        files = sum(len(m) for _p, _s, m in entries)
+        findings.append(Finding('W', 'W184', where,
+            f'{len(entries)} source(s) have {files} file(s) outside their record\'s '
+            'type folder, usually because the record\'s source_type was changed '
+            'after filing and its files stayed in the old folder (SPEC §12.1), so '
+            'they are not where the record\'s type says to look. '
+            f'For example: {examples(entries)}. {fix}'))
 
 
 def _check_same_record_two_sites(registry: Registry, findings: list[Finding]) -> None:

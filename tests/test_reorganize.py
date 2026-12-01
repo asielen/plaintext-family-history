@@ -1605,5 +1605,94 @@ class SourceDocumentsLayoutTests(unittest.TestCase):
         self.assertEqual(len(layouts), 6000)
 
 
+class LintSourceFolderTests(unittest.TestCase):
+    """`fha lint` W183/W184 (#569): he is told when his documents folder has
+    drifted from SPEC §12.1, and the warning names `fha reorganize`. Lint reads
+    the same rule reorganize moves by, so it names a source exactly when
+    reorganize would move one of its files."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.archive = _make_archive(Path(self._tmp.name))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _lint(self):
+        import lint
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            findings, registry = lint._run_lint_core(self.archive, load_fha_yaml(self.archive))
+        return ([f for f in findings if f.code in ('W183', 'W184')], registry)
+
+    def _source(self, sid: str, source_type: str, aliases: list[str], **kw) -> Path:
+        for alias in aliases:
+            _write_file(self.archive, alias)
+        return _write_record(self.archive, sid, source_type, aliases, **kw)
+
+    def test_a_tidy_archive_says_nothing(self) -> None:
+        a, b = SID_A.lower(), SID_B.lower()
+        self._source(SID_A, 'census', [f'documents/census/thing_{a}/p1_{a}.jpg',
+                                       f'documents/census/thing_{a}/p2_{a}.jpg'])
+        self._source(SID_B, 'census', [f'documents/census/one_{b}.jpg'])
+        found, _registry = self._lint()
+        self.assertEqual(found, [], [f.message for f in found])
+
+    def test_a_loose_multi_file_source_is_one_warning_naming_reorganize(self) -> None:
+        a = SID_A.lower()
+        self._source(SID_A, 'census', [f'documents/census/p1_{a}.jpg',
+                                       f'documents/census/p2_{a}.jpg'])
+        found, _registry = self._lint()
+        self.assertEqual([f.code for f in found], ['W183'])
+        self.assertEqual(found[0].severity, 'W')
+        msg = found[0].message
+        self.assertIn('1 source(s)', msg)
+        self.assertIn(f'thing_{SID_A}', msg)
+        self.assertIn(f'documents/census/thing_{a}/p1_{a}.jpg', msg)
+        self.assertIn('`fha reorganize`', msg)
+
+    def test_files_left_in_the_old_type_folder_after_a_retype(self) -> None:
+        b = SID_B.lower()
+        self._source(SID_B, 'census', [f'documents/other/one_{b}.jpg'])
+        found, _registry = self._lint()
+        self.assertEqual([f.code for f in found], ['W184'])
+        self.assertIn(f'documents/other/one_{b}.jpg -> documents/census/one_{b}.jpg',
+                      found[0].message)
+        self.assertIn('`fha reorganize`', found[0].message)
+
+    def test_thousands_of_sources_are_one_summary_line(self) -> None:
+        sids = ['s-' + ''.join('abcdefghjk'[int(d)] for d in f'{i:010d}') for i in range(40)]
+        for sid in sids:
+            self._source(sid, 'census', [f'documents/census/p1_{sid}.jpg',
+                                         f'documents/census/p2_{sid}.jpg'])
+        found, _registry = self._lint()
+        self.assertEqual(len(found), 1)
+        self.assertIn('40 source(s)', found[0].message)
+        self.assertIn('80 of them', found[0].message)
+        self.assertIn('and 37 more source(s)', found[0].message)
+
+    def test_lint_names_exactly_the_sources_reorganize_would_move(self) -> None:
+        a, b, c, d = (s.lower() for s in (SID_A, SID_B, SID_C, SID_D))
+        # Loose multi-file, retyped single-file, tidy, and a shared inventory
+        # two kits list (stays flat, so neither kit moves for it).
+        self._source(SID_A, 'census', [f'documents/census/p1_{a}.jpg',
+                                       f'documents/census/p2_{a}.jpg'])
+        self._source(SID_B, 'census', [f'documents/other/one_{b}.jpg'])
+        self._source(SID_C, 'census', [f'documents/census/thing_{c}/p1_{c}.jpg',
+                                       f'documents/census/thing_{c}/p2_{c}.jpg'])
+        _write_file(self.archive, 'documents/dna/inventory.csv')
+        _write_record(self.archive, SID_D, 'dna', ['documents/dna/inventory.csv'], slug='kit')
+        _write_record(self.archive, 'S-6f7g8h9j0k', 'dna', ['documents/dna/inventory.csv'],
+                      slug='kit2')
+        import lint
+        _found, registry = self._lint()
+        drift = lint._source_folder_drift(registry)
+        linted = {stem for entries in drift.values() for _p, stem, _m in entries}
+        plan = reorganize._plan(self.archive, load_fha_yaml(self.archive),
+                                self.archive / 'documents', Result(),
+                                group_threshold=reorganize._DEFAULT_GROUP_THRESHOLD)
+        self.assertEqual(linted, {p.stem for p in plan['moves']})
+        self.assertEqual(linted, {f'thing_{SID_A}', f'thing_{SID_B}'})
+
+
 if __name__ == '__main__':
     unittest.main()
