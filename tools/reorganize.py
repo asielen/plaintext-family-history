@@ -824,6 +824,21 @@ def _apply_one_record(
             'changed. Fix the folder name, then re-run.'
         ), False
 
+    # A retype emptied the record's old source folder: an empty folder named
+    # for the record must not stay behind looking as if its files were lost.
+    # Only a folder named for this record's s-id, only when empty (rmdir
+    # refuses otherwise, so anything of his still in it keeps it).
+    rec_sid_m = _FILENAME_SOURCE_ID_RE.search(record_path.stem)
+    if rec_sid_m:
+        rec_sid = rec_sid_m.group(1).lower()
+        for old_dir in {old_abs.parent for _o, _n, old_abs, _na in pairs}:
+            dir_sid = _FILENAME_SOURCE_ID_RE.search(old_dir.name)
+            if dir_sid and dir_sid.group(1).lower() == rec_sid:
+                try:
+                    old_dir.rmdir()
+                except OSError:
+                    pass  # not empty: something else lives there, leave it
+
     names = '; '.join(f'{old} -> {new}' for old, new, _oa, _na in pairs)
     return True, f'{record_path.name}: {names}', False
 
@@ -1420,10 +1435,15 @@ _CLI_DESCRIPTION = (
     "one file sits in documents/{type}/. A file whose record changed type "
     "moves to the new type's folder. Every source's files: entry is updated "
     "in the same step as the move, so nothing points at the wrong place.\n\n"
-    "What moves: only files sitting loose, at the top of the documents folder "
-    "or directly inside a type folder (census/, letter/ and so on), whose "
-    "name carries the record's source id. A file inside any other folder, "
-    "including one you made by hand, is never moved. A file several records "
+    "What moves: only files whose name carries the record's source id and "
+    "that sit loose, at the top of the documents folder or directly inside a "
+    "type folder (census/, letter/ and so on), or inside the record's own "
+    "{name}_{s-id}/ folder under another type's folder (left behind by a type "
+    "change; the emptied folder is removed). The record's type decides: a "
+    "record's folder you moved by hand into another type's folder is moved "
+    "back, so to keep it there, change the record's source_type instead. A "
+    "file inside any other folder, including one you made by hand, is never "
+    "moved. A file several records "
     "list (one DNA inventory for several kits) stays where it is, and so does "
     "a file whose name carries no source id; the rest of that record still "
     "moves. A file is never written over: if something with the same name is "

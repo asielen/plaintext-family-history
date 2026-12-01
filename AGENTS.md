@@ -281,8 +281,9 @@ fha reconcile                re-tie moved files to their records (documents by f
                             photos via the catalog) after the human reorganizes; --dry-run first
 fha reorganize [--apply]     bring documents/ into line with SPEC 12.1: a source with 2+ files
                             of its own gets documents/{type}/{slug}_{s-id}/, a retyped record's
-                            files follow it, shared files stay; only loose files move (never a
-                            folder a human made); dry-run by default
+                            files and old source folder follow it, shared files stay; only
+                            loose files and old-type s-id folders move (never a folder a
+                            human made); dry-run by default
 fha photoindex find ...      query the photo library (never bulk-read photos/)
 fha photoindex gallery ...   the matching photos as one clickable HTML page under
                             generated/gallery/ (private, disposable, regenerate anytime)

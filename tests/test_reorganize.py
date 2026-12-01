@@ -1159,6 +1159,32 @@ class ReorganizeApplyTests(unittest.TestCase):
         self.assertFalse((self.archive / 'documents' / 'census').exists(),
                          'a rolled-back record must not leave an empty type folder behind')
 
+    def test_retype_removes_the_emptied_old_source_folder(self) -> None:
+        """Review finding (PR #571): after a retype moves a booklet's pages
+        out of `documents/letter/booklet_s-.../`, an empty folder named for
+        the record must not stay behind looking as if the booklet was lost.
+        A folder still holding something of his is kept."""
+        old_dir = f'documents/letter/booklet_{SID_A.lower()}'
+        pages = [f'{old_dir}/booklet-p1_{SID_A}.jpg', f'{old_dir}/booklet-p2_{SID_A}.jpg']
+        for p in pages:
+            _write_file(self.archive, p)
+        _write_record(self.archive, SID_A, 'military-record', pages, slug='booklet')
+        kept_dir = f'documents/letter/other_{SID_B.lower()}'
+        kept = [f'{kept_dir}/other-p1_{SID_B}.jpg', f'{kept_dir}/other-p2_{SID_B}.jpg']
+        for p in kept:
+            _write_file(self.archive, p)
+        _write_file(self.archive, f'{kept_dir}/my-notes.txt')
+        _write_record(self.archive, SID_B, 'census', kept, slug='other')
+
+        result = self._run()
+
+        self.assertEqual(result.data['moved'], 4)
+        self.assertFalse((self.archive / old_dir).exists(),
+                         'the emptied old source folder must be removed')
+        self.assertTrue((self.archive / kept_dir / 'my-notes.txt').exists())
+        self.assertTrue((self.archive / f'documents/military-record/booklet_{SID_A.lower()}'
+                         f'/booklet-p1_{SID_A}.jpg').exists())
+
     def test_rollback_on_record_write_failure(self) -> None:
         asset = _write_file(self.archive, f'documents/thing_{SID_A}.pdf', b'hello')
         record = _write_record(self.archive, SID_A, 'census', [f'documents/thing_{SID_A}.pdf'])

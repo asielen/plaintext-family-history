@@ -986,7 +986,7 @@
     {
       "path": ".fha/tools/reorganize.py",
       "category": "operating",
-      "sha256": "5fac795b95944fba110cf2630419d60f256dca97a93d33d0489f4b898944401b",
+      "sha256": "6864f38afe3e47f989f2db46a382bfacfb185a827c9eebde5d91cc3252508654",
       "spec_version": "2.51",
       "src": "tools/reorganize.py"
     },
@@ -1609,7 +1609,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "2f9574a498172f967196d6ae66f14a9ed86aad085fdefbd87e3add335bf8db62",
+      "sha256": "06c39bd6fd05d091606a2077e6ad1a5feb590d166f7563f2ddd48f373b8e8500",
       "spec_version": "2.51"
     },
     {
@@ -1634,7 +1634,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "d6ba9735f9fc2826ae8a4d38c4e44cd2ddc13778b5e183a40f6d361992620ed4",
+      "sha256": "480ba1f2e1c1b1b8468f05991c9b150445a6b266bd80cbd5960d2c99e27704fa",
       "spec_version": "2.51"
     },
     {
@@ -1701,14 +1701,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a79ddf1d9f220f5cd21d67865a495ac3789800d7388ed50bc95661df1b47639d",
+      "sha256": "0d4787d7a93abd591bfc45e07cd60fb201a0a833c81f4c60d815323079727af9",
       "spec_version": "2.51",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "ac27fce3316ef92fde3e42103daaefa6a8a18ce271d052995804f5812d643b16",
+      "sha256": "a49e827ac783f855a4d69c9677fd2745409199bfb47006c0f2ecc9e33cff4a38",
       "spec_version": "2.51"
     },
     {
