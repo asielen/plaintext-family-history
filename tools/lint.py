@@ -5160,12 +5160,29 @@ _W174_TOLERANCE_DAYS = 14
 _W174_PERSONAL_TYPES = ('birth', 'baptism', 'death', 'burial', 'marriage', 'divorce')
 
 
-def _w174_is_event(claim: dict) -> bool:
-    """Is this claim a record of one day's event, whose date W174 compares?
-    The same split decides which claims a cluster runs through: a birth
-    linked to a household, a home or a job supports that lasting state, and
-    two children's births each linked to one household are still two events."""
-    return str(claim.get('type') or '') not in _W174_NOT_EVENT_TYPES
+# The claim types that record one kind of event: a birth and its baptism, a
+# death and its burial. A marriage's banns or licence is a `marriage` claim
+# already. Every other event type is a kind of its own.
+_W174_EVENT_KINDS = {'baptism': 'birth', 'burial': 'death'}
+
+
+def _w174_kind(claim: dict) -> str | None:
+    """The kind of event this claim records, or None for a lasting state or a
+    note, whose date W174 never compares."""
+    ctype = str(claim.get('type') or '')
+    if ctype in _W174_NOT_EVENT_TYPES:
+        return None
+    return _W174_EVENT_KINDS.get(ctype, ctype)
+
+
+def _w174_same_event_kind(a: dict, b: dict) -> bool:
+    """Can a `corroborates:` link between these two claims join a cluster?
+    Only between records of one kind of event. A birth linked to a census, an
+    arrival or a household supports that record, and a death linked to a
+    marriage supports the marriage, so two children's births or two spouses'
+    deaths each linked to one of those are still two events."""
+    kind = _w174_kind(a)
+    return kind is not None and kind == _w174_kind(b)
 
 
 def _w174_day(iso: str) -> datetime.date | None:
@@ -5245,12 +5262,14 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
     (a census year joined to the wrong birth, a link typed on the wrong
     claim) quietly says two different events are one. A cluster is every
     claim joined by `corroborates:` links, either direction, through any
-    number of steps that pass only through records of one day's event
-    (`_w174_is_event`): a lasting state or a note ends the path, since two
-    births each linked to one household are support for that household, not
-    one birth. Inside it, two claims of the same type whose date
-    ranges cannot overlap (`_lib.claim_dates_rule_out`, the rule `fha
-    compare` uses) are reported, unless they fall within
+    number of steps, each between records of one kind of event
+    (`_w174_same_event_kind`: a birth and its baptism, a death and its
+    burial, two marriage records, two census records): any other link ends
+    the path, since two births each linked to one census household support
+    that household, and two deaths each linked to a marriage support the
+    marriage, not one birth or one death. Inside it, two claims of the same
+    type whose date ranges cannot overlap (`_lib.claim_dates_rule_out`,
+    the rule `fha compare` uses) are reported, unless they fall within
     `_W174_TOLERANCE_DAYS` of each other or a year apart inside an Old Style
     double-dated window (1 January to 24 March, before 1753). Two birth,
     baptism, death, burial, marriage or divorce records whose own people
@@ -5287,7 +5306,7 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
                 tid = normalize_id(str(resolve_ref(t, alias_map) or '')) if alias_map else ''
             if tid not in claims or tid == cid:
                 continue
-            if not (_w174_is_event(claim) and _w174_is_event(claims[tid])):
+            if not _w174_same_event_kind(claim, claims[tid]):
                 continue
             ra, rb = find(cid), find(tid)
             if ra != rb:

@@ -1150,7 +1150,7 @@ class CorroborationDatesW174Tests(_PlausibilityBase):
         self.assertEqual(self._codes('W174'), [])
 
 
-    # ── Chains: a cluster passes only through one-day events. A birth or a
+    # ── Chains: a cluster passes only between records of one kind of event. A birth or a
     # burial linked to a household, a home or a job is support for that
     # lasting state, so two people's records each linked to it are not one
     # event. ──
@@ -1230,6 +1230,64 @@ class CorroborationDatesW174Tests(_PlausibilityBase):
         self._source('S-4444444444', self._claim('C-4444444444', 'burial', [self.ADA],
                                                  date='1950-03-03',
                                                  extra='  corroborates: [C-2222222222]\n'))
+        found = self._codes('W174')
+        self.assertEqual(len(found), 1)
+        self.assertIn('different people', found[0].message)
+
+    # ── Same kind of event: a chain passes only between records of one kind
+    # of event (a birth and its baptism, a death and its burial, a marriage
+    # and its banns or licence), so a census, an arrival or a wedding that
+    # names two people never makes their births or deaths one event. ──
+
+    def test_siblings_births_linked_to_one_census_are_silent(self) -> None:
+        for middle in ('census', 'immigration', 'event'):
+            with self.subTest(middle=middle):
+                self._chain('birth', middle)
+                self.assertEqual(self._codes('W174'), [])
+
+    def test_spouses_deaths_linked_to_their_marriage_are_silent(self) -> None:
+        for ctype in ('death', 'burial'):
+            with self.subTest(ctype=ctype):
+                self._chain(ctype, 'marriage', dates=('1950-03-02', '1962-07-01'),
+                            middle_type_date='1921-06-04')
+                self.assertEqual(self._codes('W174'), [])
+
+    def test_a_birth_and_its_baptism_still_chain(self) -> None:
+        # Ada's and Ben's births each linked to one baptism: one event's
+        # records naming two people.
+        self._chain('birth', 'baptism', middle_type_date='1900')
+        found = self._codes('W174')
+        self.assertEqual(len(found), 1)
+        self.assertIn('different people', found[0].message)
+
+    def test_a_death_and_its_burial_still_chain(self) -> None:
+        # Two of Ada's death records years apart joined through her burial.
+        self._person(self.ADA, 'Ada Hartley')
+        self._source(self.S1, self._claim('C-1111111111', 'death', [self.ADA],
+                                          date='1950-03-02',
+                                          extra='  corroborates: [C-3333333333]\n'))
+        self._source(self.S2, self._claim('C-2222222222', 'death', [self.ADA],
+                                          date='1962-07-01',
+                                          extra='  corroborates: [C-3333333333]\n'))
+        self._source(self.S3, self._claim('C-3333333333', 'burial', [self.ADA],
+                                          date='1950-03-05'))
+        found = self._codes('W174')
+        self.assertEqual(len(found), 1)
+        self.assertIn('cannot both be right', found[0].message)
+
+    def test_a_shared_stone_still_fires_behind_a_death_record(self) -> None:
+        # Ada's death links to her burial, which is mis-linked to Ben's
+        # burial on the same gravestone: still two people's burials.
+        self._person(self.ADA, 'Ada Hartley')
+        self._person(self.BEN, 'Ben Hartley')
+        self._source(self.S1, self._claim('C-1111111111', 'death', [self.ADA],
+                                          date='1950-02-27',
+                                          extra='  corroborates: [C-2222222222]\n'))
+        self._source(self.S2, self._claim('C-2222222222', 'burial', [self.ADA],
+                                          date='1950-03-02',
+                                          extra='  corroborates: [C-3333333333]\n'))
+        self._source(self.S3, self._claim('C-3333333333', 'burial', [self.BEN],
+                                          date='1962-07-01'))
         found = self._codes('W174')
         self.assertEqual(len(found), 1)
         self.assertIn('different people', found[0].message)
