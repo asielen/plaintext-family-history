@@ -121,9 +121,16 @@ class MoreFollowsTheSourcesRootTests(InboxFilingTestCase):
 
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertEqual(self._files(self.photos), [], 'nothing may land in the photo library')
-        self.assertTrue((self.docs / 'letter' / f'postcard-from-aunt-1908-page-2_{sid}.tif').is_file())
-        entry = self._files_entries(record)[1]
-        self.assertEqual(entry['file'], f'documents/letter/postcard-from-aunt-1908-page-2_{sid}.tif')
+        # The letter's only file sat flat, so the letter gets its own folder
+        # and both pages sit in it (SPEC §12.1).
+        folder = self.docs / 'letter' / record.stem
+        self.assertTrue((folder / f'postcard-from-aunt-1908-page-2_{sid}.tif').is_file())
+        self.assertTrue((folder / primary.name).is_file())
+        self.assertFalse(primary.exists())
+        main, entry = self._files_entries(record)
+        self.assertEqual(main['file'], f'documents/letter/{record.stem}/{primary.name}')
+        self.assertEqual(entry['file'],
+                         f'documents/letter/{record.stem}/postcard-from-aunt-1908-page-2_{sid}.tif')
         self.assertEqual(entry['role'], 'page-2')
         self.assertEqual(entry['original_filename'], 'scan-0412-p2.tif')
 
@@ -213,11 +220,14 @@ class MoreNamingTests(InboxFilingTestCase):
         rc, _out, err = self._run(str(primary), '--more', str(back), 'back:b')
         self.assertEqual(rc, EXIT_CLEAN, err)
 
-        self.assertEqual(sorted(p.name for p in (self.docs / 'letter').iterdir()), sorted([
-            f'postcard-from-aunt-1908_{sid}.pdf',
-            f'postcard-from-aunt-1908-page-3_{sid}.jpg',
-            f'postcard-from-aunt-1908-b-back_{sid}.tif',
-        ]))
+        # The second command names the main file where it was before the first
+        # one moved it into the letter's own folder; it is found there.
+        self.assertEqual(sorted(p.name for p in (self.docs / 'letter' / record.stem).iterdir()),
+                         sorted([
+                             f'postcard-from-aunt-1908_{sid}.pdf',
+                             f'postcard-from-aunt-1908-page-3_{sid}.jpg',
+                             f'postcard-from-aunt-1908-b-back_{sid}.tif',
+                         ]))
         entries = self._files_entries(record)
         self.assertEqual(entries[1]['original_filename'], 'scan-0412-p3.jpg')
         self.assertEqual(entries[2]['original_filename'], 'card-77-back.tif')
@@ -277,8 +287,8 @@ class MoreNamingTests(InboxFilingTestCase):
         rc, _out, err = self._run(str(primary), '--more', str(page), 'page-2')
 
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertEqual(sorted(p.name for p in (self.docs / 'letter').iterdir()), sorted([
-            f'260828-022_{sid}.tif', f'260828-022-page-2_{sid}.tif']))
+        self.assertEqual(sorted(p.name for p in (self.docs / 'letter' / primary.stem).iterdir()),
+                         sorted([f'260828-022_{sid}.tif', f'260828-022-page-2_{sid}.tif']))
 
     def test_a_scanner_name_on_a_named_source_takes_the_sources_slug(self) -> None:
         primary, record, sid = self._file_letter()
@@ -288,7 +298,7 @@ class MoreNamingTests(InboxFilingTestCase):
 
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertEqual(self._files_entries(record)[1]['file'],
-                         f'documents/letter/postcard-from-aunt-1908-page-2_{sid}.tif')
+                         f'documents/letter/{record.stem}/postcard-from-aunt-1908-page-2_{sid}.tif')
 
     def test_a_main_file_with_its_own_role_lends_only_the_slug(self) -> None:
         # #356: a Find a Grave memorial's main file is `{slug}-grave-1_S`.
@@ -304,14 +314,17 @@ class MoreNamingTests(InboxFilingTestCase):
         self._put(bundle / 'grave-2.jpg', JPEG + b' 2')
         rc, _out, err = self._run(str(bundle))
         self.assertEqual(rc, EXIT_CLEAN, err)
-        primary = next((self.docs / 'website').glob('orrin-pell-memorial-grave-1_s-*.jpg'))
+        # Two files: the memorial has its own folder from the start.
+        primary = next((self.docs / 'website').rglob('orrin-pell-memorial-grave-1_s-*.jpg'))
         sid = primary.stem.split('_')[-1]
+        folder = self.docs / 'website' / f'orrin-pell-memorial_{sid}'
+        self.assertEqual(primary.parent, folder)
         later = self._put(self.inbox / 'grave-3.jpg', JPEG + b' 3')
 
         rc, _out, err = self._run(str(primary), '--more', str(later), 'grave-3')
 
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertEqual(sorted(p.name for p in (self.docs / 'website').iterdir()), sorted([
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted([
             f'orrin-pell-memorial-grave-1_{sid}.jpg',
             f'orrin-pell-memorial-grave-2_{sid}.jpg',
             f'orrin-pell-memorial-grave-3_{sid}.jpg',
@@ -358,8 +371,9 @@ class MoreNamingTests(InboxFilingTestCase):
         rc, _out, err = self._run(str(bare), '--more', str(page), 'page-2')
 
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertTrue((self.docs / 'letter' / f'postcard-from-aunt-1908-page-2_{sid}.tif')
-                        .is_file(), sorted(p.name for p in (self.docs / 'letter').iterdir()))
+        folder = self.docs / 'letter' / record.stem
+        self.assertTrue((folder / f'postcard-from-aunt-1908-page-2_{sid}.tif').is_file(),
+                        sorted(p.name for p in (self.docs / 'letter').rglob('*')))
 
     def test_two_attachments_with_one_role_are_told_to_use_a_copy_letter(self) -> None:
         primary, record, sid = self._file_letter()
@@ -374,6 +388,143 @@ class MoreNamingTests(InboxFilingTestCase):
         self.assertIn('page:b', err)
         self.assertTrue(two.is_file(), 'the refused file goes back to the inbox')
         self.assertEqual(len(self._files_entries(record)), 2)
+
+
+class SourceFolderTests(InboxFilingTestCase):
+    """SPEC §12.1: a source with more than one documents-root file keeps them
+    in its own folder, `documents/{type}/{slug}_{s-id}/`; a single file may
+    stay flat. Expected paths come from that rule, not from the code."""
+
+    def _letter_folder(self, record: Path) -> Path:
+        return self.docs / 'letter' / record.stem
+
+    def test_a_single_document_stays_flat_in_its_type_folder(self) -> None:
+        primary, record, sid = self._file_letter()
+        self.assertEqual(primary.parent, self.docs / 'letter')
+        self.assertEqual(self._files_entries(record)[0]['file'],
+                         f'documents/letter/postcard-from-aunt-1908_{sid}.pdf')
+
+    def test_a_scan_with_its_back_from_the_inbox_files_into_its_own_folder(self) -> None:
+        self._put(self.inbox / 'card.tif', TIFF)
+        self._put(self.inbox / 'card-back.tif', TIFF + b' back')
+
+        rc, _out, err = self._run(str(self.inbox / 'card.tif'), '--type', 'letter')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        record = next((self.archive / 'sources' / 'letter').glob('card_s-*.md'))
+        sid = record.stem.split('_')[-1]
+        folder = self._letter_folder(record)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                         sorted([f'card_{sid}.tif', f'card-back_{sid}.tif']))
+        self.assertEqual([e['file'] for e in self._files_entries(record)],
+                         [f'documents/letter/{record.stem}/card_{sid}.tif',
+                          f'documents/letter/{record.stem}/card-back_{sid}.tif'])
+
+    def test_more_onto_a_source_with_its_own_folder_goes_into_it(self) -> None:
+        primary, record, sid = self._file_letter()
+        self._run(str(primary), '--more', str(self._put(self.inbox / 'p2.tif', TIFF)), 'page-2')
+        moved = self._letter_folder(record) / primary.name
+
+        rc, _out, err = self._run(str(moved), '--more',
+                                  str(self._put(self.inbox / 'p3.tif', TIFF)), 'page-3')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertTrue((self._letter_folder(record)
+                         / f'postcard-from-aunt-1908-page-3_{sid}.tif').is_file())
+        self.assertEqual([p.name for p in (self.docs / 'letter').iterdir()], [record.stem])
+
+    def test_more_beside_a_file_in_a_folder_the_human_made_moves_nothing(self) -> None:
+        letter = self._put(self.docs / 'Aunt Mary letters' / 'postcard.pdf', PDF)
+        rc, _out, err = self._run(str(letter), '--type', 'letter')
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        primary = next((self.docs / 'Aunt Mary letters').glob('postcard_s-*.pdf'))
+        sid = primary.stem.split('_')[-1]
+
+        rc, _out, err = self._run(str(primary), '--more',
+                                  str(self._put(self.inbox / 'p2.tif', TIFF)), 'page-2')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertTrue(primary.is_file(), 'a file in a folder the human made stays put')
+        self.assertTrue((self.docs / 'Aunt Mary letters' / f'postcard-page-2_{sid}.tif').is_file())
+        self.assertFalse((self.docs / 'letter').exists())
+
+    def test_more_onto_a_shared_file_leaves_it_flat(self) -> None:
+        # One file several records list belongs to none of them alone.
+        primary, record, sid = self._file_letter()
+        other = self.archive / 'sources' / 'letter' / 'other-letter_s-0000000001.md'
+        other.write_text(f'---\nid: s-0000000001\nsource_type: letter\nfiles:\n'
+                         f'  - file: documents/letter/{primary.name}\n---\n', encoding='utf-8')
+
+        rc, _out, err = self._run(str(primary), '--more',
+                                  str(self._put(self.inbox / 'p2.tif', TIFF)), 'page-2')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertTrue(primary.is_file(), 'the shared file stays flat')
+        self.assertTrue((self.docs / 'letter' / f'postcard-from-aunt-1908-page-2_{sid}.tif')
+                        .is_file())
+        self.assertFalse(self._letter_folder(record).exists())
+
+    def test_more_dry_run_names_the_new_folder_and_moves_nothing(self) -> None:
+        primary, record, _sid = self._file_letter()
+        page = self._put(self.inbox / 'p2.tif', TIFF)
+        before = self._snapshot(self.tmp)
+
+        rc, out, err = self._run(str(primary), '--more', str(page), 'page-2', '--dry-run')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertIn(f'Would make the folder', out)
+        self.assertIn(record.stem, out)
+        self.assertEqual(self._snapshot(self.tmp), before)
+
+    def test_more_rollback_puts_the_first_file_back_flat(self) -> None:
+        primary, record, _sid = self._file_letter()
+        before = record.read_bytes()
+        page = self._put(self.inbox / 'p2.tif', TIFF)
+        real_write = process.write_text_exact_atomic
+        calls = []
+
+        def failing_write(path, text):
+            calls.append(path)
+            if len(calls) == 1:
+                raise OSError('simulated disk full')
+            return real_write(path, text)
+
+        process.write_text_exact_atomic = failing_write
+        try:
+            rc, _out, err = self._run(str(primary), '--more', str(page), 'page-2')
+        finally:
+            process.write_text_exact_atomic = real_write
+
+        self.assertNotEqual(rc, EXIT_CLEAN)
+        self.assertIn('rolled back', err)
+        self.assertTrue(primary.is_file(), 'the first file is back where it was')
+        self.assertFalse(self._letter_folder(record).exists(), 'no empty folder is left')
+        self.assertEqual(record.read_bytes(), before)
+
+    def test_a_bundle_with_one_document_files_it_flat(self) -> None:
+        bundle = self.inbox / 'wedding'
+        bundle.mkdir()
+        (bundle / 'notes.md').write_text('---\ntitle: Wedding letter\n---\nNotes.\n',
+                                         encoding='utf-8')
+        self._put(bundle / 'letter.pdf', PDF)
+        self._put(bundle / 'snapshot.jpg', JPEG)
+
+        rc, _out, err = self._run(str(bundle))
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        filed = list((self.docs / 'other').iterdir())
+        self.assertEqual(len(filed), 1)
+        self.assertTrue(filed[0].is_file(), 'one document: flat, no folder')
+
+    def test_an_interview_from_the_inbox_files_under_interviews(self) -> None:
+        audio = self._put(self.inbox / 'grandpa.m4a', b'audio')
+
+        rc, _out, err = self._run(str(audio), '--type', 'interview')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(len(list((self.docs / 'interviews').glob('grandpa_s-*.m4a'))), 1)
+        self.assertFalse((self.docs / 'interview').exists())
+        self.assertEqual(len(list((self.archive / 'sources' / 'interview').glob('*.md'))), 1)
 
 
 class BackScanCandidateTests(InboxFilingTestCase):
@@ -620,22 +771,22 @@ class ReviewFollowupTests(InboxFilingTestCase):
     # P2-2: the narrowed naming rule (#278, owner decision)
 
     def test_a_short_stem_takes_the_sources_slug(self) -> None:
-        primary, _record, sid = self._file_letter()
+        primary, record, sid = self._file_letter()
         page = self._put(self.inbox / 'postcard.jpg', JPEG)
         rc, _out, err = self._run(str(primary), '--more', str(page), 'page-4')
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertTrue(
-            (self.docs / 'letter' / f'postcard-from-aunt-1908-page-4_{sid}.jpg').is_file(),
-            sorted(p.name for p in (self.docs / 'letter').iterdir()))
+            (self.docs / 'letter' / record.stem / f'postcard-from-aunt-1908-page-4_{sid}.jpg')
+            .is_file(), sorted(p.name for p in (self.docs / 'letter').rglob('*')))
 
     def test_a_role_already_in_the_stem_is_not_doubled(self) -> None:
-        primary, _record, sid = self._file_letter()
+        primary, record, sid = self._file_letter()
         back = self._put(self.inbox / 'postcard-from-aunt-1908-back.tif', TIFF)
         rc, _out, err = self._run(str(primary), '--more', str(back), 'back:c')
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertTrue(
-            (self.docs / 'letter' / f'postcard-from-aunt-1908-c-back_{sid}.tif').is_file(),
-            sorted(p.name for p in (self.docs / 'letter').iterdir()))
+            (self.docs / 'letter' / record.stem / f'postcard-from-aunt-1908-c-back_{sid}.tif')
+            .is_file(), sorted(p.name for p in (self.docs / 'letter').rglob('*')))
 
     def test_a_session_transcript_keeps_its_stem_on_an_audio_source(self) -> None:
         folder = self.docs / 'interviews'
@@ -882,13 +1033,13 @@ class SecondReviewTests(InboxFilingTestCase):
         cfg.write_text(cfg.read_text(encoding='utf-8') + text, encoding='utf-8')
 
     def test_copy_letter_already_in_stem_is_not_doubled(self) -> None:
-        primary, _record, sid = self._file_letter()
+        primary, record, sid = self._file_letter()
         back = self._put(self.inbox / 'Letters' / 'postcard-from-aunt-1908-c-back.tif', TIFF)
         rc, _out, err = self._run(str(primary), '--more', str(back), 'back:c')
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertTrue(
-            (self.docs / 'letter' / f'postcard-from-aunt-1908-c-back_{sid}.tif').is_file(),
-            sorted(p.name for p in (self.docs / 'letter').iterdir()))
+            (self.docs / 'letter' / record.stem / f'postcard-from-aunt-1908-c-back_{sid}.tif')
+            .is_file(), sorted(p.name for p in (self.docs / 'letter').rglob('*')))
 
     def test_audio_session_keeps_topic_for_every_recording(self) -> None:
         folder = self.docs / 'interviews'
@@ -1228,7 +1379,8 @@ class NestedInboxTests(unittest.TestCase):
         rc, _out, err = self._run(str(primary), '--more', str(page), 'page-2')
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertEqual(self._library_outside_inbox(), [])
-        self.assertEqual(len(list((self.docs / 'letter').glob('letter-page-2_s-*.tif'))), 1)
+        self.assertEqual(len(list((self.docs / 'letter' / primary.stem)
+                                  .glob('letter-page-2_s-*.tif'))), 1)
 
 
 class ThirdReviewTests(InboxFilingTestCase):

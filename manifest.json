@@ -90,7 +90,7 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "c52902dc1e287b6fc68ebf89f4999986e240b4493096b35189c6fd193b618b3c",
+      "sha256": "6a3dd8876ae8c6272909abdbd762a0d2f3c60b9878b21065ec4252bd8b3a5a0d",
       "spec_version": "2.51",
       "src": ".claude/skills/process-source/SKILL.md"
     },
@@ -274,7 +274,7 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "c52902dc1e287b6fc68ebf89f4999986e240b4493096b35189c6fd193b618b3c",
+      "sha256": "6a3dd8876ae8c6272909abdbd762a0d2f3c60b9878b21065ec4252bd8b3a5a0d",
       "spec_version": "2.51"
     },
     {
@@ -713,7 +713,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "e7dcf02ba55d8d6511ab20ec540343d925ee474791d279e363f038d633c37c68",
+      "sha256": "b872e57a294053df41d32a5201b931200636b30a2b00e65c3530cbaa758ce1d5",
       "spec_version": "2.51",
       "src": "tools/_lib.py"
     },
@@ -958,7 +958,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "7f4ad93643c306f71d697d73766eeddf8a649962c147ad2da7e35b3790127e6c",
+      "sha256": "0b534f36a1a6e02debba4b50a87d7e255393bd30a4805d3895df389e75c4430d",
       "spec_version": "2.51",
       "src": "tools/process.py"
     },
@@ -1634,7 +1634,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "480ba1f2e1c1b1b8468f05991c9b150445a6b266bd80cbd5960d2c99e27704fa",
+      "sha256": "05197e4abe38dbd7a759fa168a8c70ce497ca0c70b3862fbffed8223c84f4568",
       "spec_version": "2.51"
     },
     {
@@ -1670,7 +1670,7 @@
     {
       "path": "docs/GETTING_STARTED.md",
       "category": "operating",
-      "sha256": "3b3efb9f7b8b0e97a77b80ebb556b85a119bb18a0c0a92d66a0aa0955a01caee",
+      "sha256": "28941a146ccd42218ca742aef365da962ad994f104f79d970dce44424530763d",
       "spec_version": "2.51"
     },
     {
@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "0d4787d7a93abd591bfc45e07cd60fb201a0a833c81f4c60d815323079727af9",
+      "sha256": "29cd48f102631d06cdc3573907efe9bf8bea9873cf5ea03c1254025189504a1f",
       "spec_version": "2.51",
       "src": "TOOLING.md"
     },

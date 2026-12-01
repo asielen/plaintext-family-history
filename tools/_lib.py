@@ -2844,6 +2844,21 @@ def format_source_type_error(value: object, *, where: str = 'source_type') -> st
     )
 
 
+def source_documents_folder(documents_root: Path, source_type: str, record_stem: str) -> Path:
+    """The folder a source with more than one documents-root file keeps them in.
+
+    A five-page booklet's pages sit together in one folder named for the
+    record (`documents/military-record/hartley-service-booklet_s-…/`), so a
+    person opening the drive sees where one source ends and the next begins
+    (SPEC §12.1). `record_stem` is the record's own file stem,
+    `{slug}_{s-id}`. The folder is projection: the s-id in each file name
+    stays the identity, so a human who renames or moves it breaks nothing.
+    The type folder comes from `source_documents_type_folder`, shared with
+    `fha reorganize`.
+    """
+    return documents_root / source_documents_type_folder(source_type) / record_stem
+
+
 # A person's birth-assigned sex (SPEC §9): optional, and distinct from the
 # free-text `gender` field beside it. Kept as a small controlled vocabulary
 # (like SOURCE_TYPES) rather than free text so `fha person new` and any future

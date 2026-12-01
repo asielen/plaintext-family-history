@@ -153,10 +153,11 @@ class MoreAcceptsARetiredIdTests(InboxFilingTestCase):
         rc, out, err = self._run(str(primary), '--more', str(page), 'page-2')
 
         self.assertEqual(rc, EXIT_CLEAN, err)
-        filed = self.docs / 'letter' / f'postcard-from-aunt-1908-page-2_{sid}.jpg'
+        # The letter's only file sat flat, so both now sit in its own folder.
+        filed = self.docs / 'letter' / record.stem / f'postcard-from-aunt-1908-page-2_{sid}.jpg'
         self.assertTrue(filed.is_file(), self._files(self.docs))
         entry = self._files_entries(record)[1]
-        self.assertEqual(entry['file'], f'documents/letter/{filed.name}')
+        self.assertEqual(entry['file'], f'documents/letter/{record.stem}/{filed.name}')
         self.assertEqual(entry['original_filename'], f'scan_{OLD}.jpg')
         self.assertEqual(self.store.keywords[str(filed)], [f'SOURCE: {sid}'])
 
@@ -173,7 +174,8 @@ class MoreAcceptsARetiredIdTests(InboxFilingTestCase):
         rc, out, err = self._run(str(primary), '--more', str(page), 'page-2')
 
         self.assertEqual(rc, EXIT_CLEAN, err)
-        filed = self.docs / 'letter' / f'postcard-from-aunt-1908-page-2_{sid}.jpg'
+        # The letter's only file sat flat, so both now sit in its own folder.
+        filed = self.docs / 'letter' / record.stem / f'postcard-from-aunt-1908-page-2_{sid}.jpg'
         self.assertTrue(filed.is_file(), self._files(self.docs))
         self.assertEqual(self.store.keywords[str(filed)], [f'SOURCE: {sid}'])
 

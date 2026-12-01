@@ -1207,7 +1207,7 @@ reviewing them come after, through the process-source and review-claims skills.
 
 | Argument | What it does |
 |---|---|
-| `FILE` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or dissolves a notes.md bundle |
+| `FILE` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or files a notes.md bundle as one source |
 | `--root` `PATH` | Archive root |
 | `--type` `TYPE` | What kind of source this is, e.g. census (default: other). Any type but photo files the asset in the documents root whatever its extension, so a scanned record supplied as a .jpg is filed as a record. A file already in the photo library is never moved out of it: the record is typed as asked and `fha process refile` is named as the way to move the file |
 | `--title` `TITLE` | Source title (also seeds the slug) |
@@ -1241,8 +1241,8 @@ freely and run `fha reconcile`. Preview with --dry-run first.
 | `s-id` | The source whose file is filed in the wrong root, e.g. s-2b3c4d5e6f |
 | `--to` `{photos,documents}` | Which root the file belongs in |
 | `--file` `NAME` | Which of the record's files to move, by name; needed only when the record lists more than one |
-| `--dest` `SUBPATH` | Destination folder under the target root. Required with --to photos (e.g. "1880s" or "Family/Hartley"); with --to documents it defaults to documents/{type}/ |
-| `--type` `TYPE` | What kind of source this really is, e.g. census. Rewrites source_type: and moves the record to sources/{type}/ in the same transaction. Required with --to documents when the record is still typed photo, because a scan leaving the photo library is not a family photo any more |
+| `--dest` `SUBPATH` | Destination folder under the target root. Required with --to photos (e.g. "1880s" or "Family/Hartley"); with --to documents it defaults to the source's own folder when it has one, otherwise documents/{type}/ |
+| `--type` `TYPE` | What kind of source this really is, e.g. census. Rewrites source_type: and moves the record to sources/{type}/ in the same transaction; the source's other documents move to documents/{type}/ with it. Required with --to documents when the record is still typed photo, because a scan leaving the photo library is not a family photo any more |
 | `--yes` | Skip the photo-catalog confirmation (--to documents) |
 | `--dry-run` | Preview without writing |
 | `--root` `PATH` | Archive root |

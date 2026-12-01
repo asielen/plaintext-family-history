@@ -16,13 +16,14 @@ files:
      real hint block (it must be the very first thing in the file, since the parser
      only reads `---` frontmatter at the top): `source_type`/`source_date` seed the
      §14 record, `people` are unreconciled name hints, and `files` assigns each
-     bundle file its role. At processing the folder dissolves: one s-id is minted,
-     each file is filed into its asset tree carrying that shared s-id (the recording
-     via a SOURCE: keyword, the transcript via the `-transcript` filename role), and
-     this prose flows into the source's ## Notes. The bundle has no s-id yet. A
-     fictional fixture - the .mp3 is a tiny silent placeholder (a real recording
-     would be too big to ship); the transcript beside it is real plain text.
-     Processing this bundle dissolves the folder - `git restore` brings it back. -->
+     bundle file its role. At processing one s-id is minted, both files are renamed
+     with it and filed together in the source's own folder under
+     documents/interviews/ (the transcript via the `-transcript` filename role), this
+     prose flows into the source's ## Notes, and this inbox folder is removed. The
+     bundle has no s-id yet. A fictional fixture: the .mp3 is a tiny silent
+     placeholder (a real recording would be too big to ship); the transcript beside
+     it is real plain text. Processing this bundle removes this inbox folder;
+     `git restore` brings it back. -->
 
 What is this?
 A reel-to-reel tape Grandma Edith made of Great-Aunt Ethel in March 1964, which I
