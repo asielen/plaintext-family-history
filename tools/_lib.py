@@ -9958,17 +9958,18 @@ class SourceDocumentsLayout:
     """Where one source record's documents-root files are, and where they belong.
 
     Aliases are the `files:` values as written (`documents/...`, forward
-    slashes). `moves` pairs each flat file of the source's own that is not
-    where it belongs with the alias it belongs at (same file name).
+    slashes). `moves` pairs each movable file of the source's own that is not
+    where it belongs with the alias it belongs at (same file name). Every own
+    file is in exactly one of `in_place`, `moves` and `in_subfolder`.
     """
     record_stem: str
     sid: str                                  # lowercase `s-...`
     type_folder: str                          # 'documents/{type}'
     source_folder: str | None                 # 'documents/{type}/{slug}_{s-id}' for a multi-file source
     own: tuple[str, ...] = ()                 # its own files: name carries its s-id, no other record lists it
-    in_place: tuple[str, ...] = ()            # own, flat, already where they belong
-    moves: tuple[tuple[str, str], ...] = ()   # own, flat, belong elsewhere: (alias, target alias)
-    in_subfolder: tuple[str, ...] = ()        # own, inside some subfolder: left where they are
+    in_place: tuple[str, ...] = ()            # own, already where they belong (flat, or in its source folder)
+    moves: tuple[tuple[str, str], ...] = ()   # own, movable, belong elsewhere: (alias, target alias)
+    in_subfolder: tuple[str, ...] = ()        # own, inside a folder a human made: left where they are
     shared: tuple[str, ...] = ()              # listed by more than one record: stays flat
     other_sid: tuple[str, ...] = ()           # name carries a different record's s-id
     no_sid: tuple[str, ...] = ()              # name carries no s-id (a per-person transcript)
@@ -10006,17 +10007,22 @@ def source_documents_layout(
     - A source with `min_files` or more own files belongs in
       `documents/{type}/{slug}_{s-id}/`. An existing folder under its type
       folder whose name carries the s-id is used instead, and for an
-      interview an existing session folder holding its files. Fewer own
-      files belong flat in `documents/{type}/`.
-    - Only FLAT files move: one at the documents root, or directly inside any
-      type folder (`DOCUMENTS_TYPE_FOLDERS`), including another type's folder
-      after the record was retyped. A tool put a flat file there whatever its
-      name says now. A file inside any other folder was arranged by hand (or
-      already sits in its source folder) and stays.
+      interview an existing session folder holding its files and no other
+      record's. Fewer own files belong flat in `documents/{type}/`.
+    - Only tool-placed files move: a FLAT one (at the documents root, or
+      directly inside any type folder, `DOCUMENTS_TYPE_FOLDERS`, including
+      another type's folder after the record was retyped; a tool put it there
+      whatever its name says now), and one in the record's own s-id folder
+      under ANOTHER type folder (its source folder from before a retype). A
+      file inside any other folder was arranged by hand and stays. A file
+      already in the record's source folder is in place.
     """
     min_files = max(int(min_files), 0)
     listed: list[tuple[str, str, list[tuple[str, str]]]] = []
     listers: dict[str, set[str]] = {}
+    # Who lists a file in each folder (casefolded), so an interview never
+    # takes a folder holding another record's files as its session folder.
+    folder_listers: dict[str, set[str]] = {}
     for record_stem, source_type, files in records:
         entries: list[tuple[str, str]] = []
         seen: set[str] = set()
@@ -10028,6 +10034,7 @@ def source_documents_layout(
             if key is None:
                 continue
             listers.setdefault(key.casefold(), set()).add(record_stem)
+            folder_listers.setdefault(key.rsplit('/', 1)[0].casefold(), set()).add(record_stem)
             if str(entry.get('status') or '') == 'missing-fixture' or key in seen:
                 continue
             seen.add(key)
@@ -10066,10 +10073,19 @@ def source_documents_layout(
             if not parts or (len(parts) == 1 and parts[0] in DOCUMENTS_TYPE_FOLDERS):
                 flat.append((alias, key))
                 continue
+            folder_m = (_DOCUMENTS_NAME_SID_RE.search(parts[1]) if len(parts) == 2 else None)
+            own_sid_folder = bool(folder_m and folder_m.group(1).lower() == sid)
+            if (own_sid_folder and parts[0] != type_name
+                    and parts[0] in DOCUMENTS_TYPE_FOLDERS):
+                # Its source folder from before a retype: the tool made it,
+                # so its files follow the record to the new type folder.
+                flat.append((alias, key))
+                continue
             nested.append((alias, key))
             if reuse is None and len(parts) == 2 and parts[0] == type_name:
-                folder_m = _DOCUMENTS_NAME_SID_RE.search(parts[1])
-                if (folder_m and folder_m.group(1).lower() == sid) or type_name == 'interviews':
+                session = (type_name == 'interviews' and folder_listers.get(
+                    key.rsplit('/', 1)[0].casefold(), set()) <= {record_stem})
+                if own_sid_folder or session:
                     reuse = f'{type_folder}/{parts[1]}'
 
         source_folder = None
@@ -10084,11 +10100,17 @@ def source_documents_layout(
                 in_place.append(alias)
             else:
                 moves.append((alias, f'{target_dir}/{name}'))
+        in_subfolder: list[str] = []
+        for alias, key in nested:
+            if key.rsplit('/', 1)[0] == target_dir:
+                in_place.append(alias)
+            else:
+                in_subfolder.append(alias)
         layouts[record_stem] = SourceDocumentsLayout(
             record_stem=record_stem, sid=sid, type_folder=type_folder,
             source_folder=source_folder,
             own=tuple(a for a, _k in own), in_place=tuple(in_place),
-            moves=tuple(moves), in_subfolder=tuple(a for a, _k in nested),
+            moves=tuple(moves), in_subfolder=tuple(in_subfolder),
             shared=tuple(shared), other_sid=tuple(other_sid), no_sid=tuple(no_sid))
     return layouts
 

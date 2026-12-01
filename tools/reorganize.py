@@ -36,9 +36,10 @@ documents root, or directly inside any type folder. A tool put a flat file
 there, even when its name no longer matches what `fha process` would
 produce today (the record was renamed after filing), and even when the
 type folder is another type's (the record was retyped: drift, so it moves
-to its record's current folder). A file inside any other folder, however
-shallow, is the human's arrangement (or already sits in its source folder)
-and is never moved; within-root folders are projection (SPEC §12.1) and
+to its record's current folder). So do the files in a record's own s-id
+folder under another type folder (its source folder from before a retype).
+A file already in its source folder is in place. A file inside any other
+folder, however shallow, is the human's arrangement and is never moved; within-root folders are projection (SPEC §12.1) and
 `fha reconcile` re-ties them. A move never writes over a file: a target
 that already exists is skipped and named, and the rest goes ahead.
 
@@ -600,7 +601,18 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
                 'reorganize candidate. Fix it by hand, then re-run. Not touched.')
         for alias in layout.in_subfolder:
             excluded_human.append((alias, rec_path.name))
-        no_op_count += len(layout.in_place)
+        # A file listed where it belongs but gone from the drive is not
+        # "already tidy": say so, as for a file that would move (Codex P2).
+        for alias in layout.in_place:
+            if (rec_path, alias) not in canonical_of:
+                abs_path = resolve_path(alias, fha_config, archive_root)
+                canonical_of[(rec_path, alias)] = (abs_path, _canonical_path(abs_path))
+            if canonical_of[(rec_path, alias)][0].is_file():
+                no_op_count += 1
+            else:
+                problems.append(
+                    f'{rec_path.name}: {alias} is not on disk - run `fha reconcile` '
+                    'to find it. Not touched.')
 
         record_pairs: list[tuple[str, str, Path, Path]] = []
         for alias, target_alias in layout.moves:
@@ -830,7 +842,9 @@ def _undo_moves(moved: list[tuple[Path, Path]], created_dirs: list[Path]) -> lis
             _move_file(new_abs, old_abs)
         except OSError as e:
             failed.append(f'{new_abs.name} could not be moved back ({e})')
-    for d in reversed(created_dirs):
+    # Deepest first, so a rolled-back record leaves no empty folder behind
+    # (the list is collected deepest-first per move, oldest move first).
+    for d in sorted(created_dirs, key=lambda p: len(p.parts), reverse=True):
         try:
             d.rmdir()
         except OSError:

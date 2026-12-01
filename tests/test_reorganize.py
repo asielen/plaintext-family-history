@@ -596,9 +596,78 @@ class ReorganizeSurveyTests(unittest.TestCase):
         result = self._run()
 
         self.assertEqual(result.data['planned'], 1)
-        self.assertEqual(result.data['excluded_human'], 1)
+        self.assertEqual(result.data['excluded_human'], 0)
+        self.assertEqual(result.data['no_op'], 1)
         text = ' '.join(m.text for m in result.messages)
         self.assertIn(f'-> documents/census/old-title_{SID_A.lower()}/thing-b_{SID_A}.pdf', text)
+
+    def test_retype_after_the_source_folder_exists_moves_the_folder_files(self) -> None:
+        """Review finding (PR #571): a two-page booklet already in its own
+        folder under `letter/` is retyped to military-record. Its pages must
+        follow it to the new type's folder, not stay behind as "organized by
+        hand" while page 3 starts a second folder for the same record."""
+        old_dir = f'documents/letter/booklet_{SID_A.lower()}'
+        pages = [f'{old_dir}/booklet-p1_{SID_A}.jpg', f'{old_dir}/booklet-p2_{SID_A}.jpg']
+        for p in pages:
+            _write_file(self.archive, p)
+        _write_record(self.archive, SID_A, 'military-record', pages, slug='booklet')
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 2)
+        self.assertEqual(result.data['excluded_human'], 0)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn(f'-> documents/military-record/booklet_{SID_A.lower()}/booklet-p1_{SID_A}.jpg',
+                      text)
+
+    def test_files_already_in_their_source_folder_are_not_called_hand_organized(self) -> None:
+        """Review finding (PR #571): a re-run after a tidy-up must not print
+        "already organized by hand" for every file the tool itself filed."""
+        folder = f'documents/census/thing_{SID_A.lower()}'
+        both = [f'{folder}/thing_{SID_A}.pdf', f'{folder}/thing-b_{SID_A}.pdf']
+        for a in both:
+            _write_file(self.archive, a)
+        _write_record(self.archive, SID_A, 'census', both)
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 0)
+        self.assertEqual(result.data['excluded_human'], 0)
+        self.assertEqual(result.data['no_op'], 2)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertNotIn('organized by hand', text)
+
+    def test_interview_folder_holding_other_records_files_is_not_reused(self) -> None:
+        """Review finding (PR #571): a folder he keeps under interviews/ for
+        everyone's transcripts is not grandma's session folder; her recording
+        must not be moved in beside Uncle Joe's transcript."""
+        shared_dir = 'documents/interviews/transcripts'
+        _write_file(self.archive, f'{shared_dir}/grandma-transcript_{SID_A}.md')
+        _write_file(self.archive, f'documents/interview/grandma_{SID_A}.mp3')
+        _write_record(self.archive, SID_A, 'interview',
+                       [f'{shared_dir}/grandma-transcript_{SID_A}.md',
+                        f'documents/interview/grandma_{SID_A}.mp3'], slug='grandma')
+        _write_file(self.archive, f'{shared_dir}/joe-transcript_{SID_B}.md')
+        _write_record(self.archive, SID_B, 'interview',
+                       [f'{shared_dir}/joe-transcript_{SID_B}.md'], slug='joe')
+
+        result = self._run()
+
+        text = ' '.join(m.text for m in result.messages)
+        self.assertNotIn(f'-> {shared_dir}/grandma_{SID_A}.mp3', text)
+        self.assertIn(f'-> documents/interviews/grandma_{SID_A.lower()}/grandma_{SID_A}.mp3', text)
+
+    def test_missing_file_already_in_place_is_reported_not_called_tidy(self) -> None:
+        """Codex P2 (PR #571): a file listed exactly where it belongs but gone
+        from the drive must be reported, not counted as already tidy."""
+        _write_record(self.archive, SID_A, 'census', [f'documents/census/thing_{SID_A}.pdf'])
+
+        result = self._run()
+
+        self.assertEqual(result.data['no_op'], 0)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn('not on disk', text)
+        self.assertNotEqual(result.exit_code, EXIT_CLEAN)
 
     def test_dna_record_moves_its_own_files_and_leaves_the_rest(self) -> None:
         """#569: a DNA kit that also lists the inventory every kit shares and
@@ -1087,6 +1156,8 @@ class ReorganizeApplyTests(unittest.TestCase):
         self.assertEqual(record.read_text(encoding='utf-8'), before_text)
         text = ' '.join(m.text for m in result.messages)
         self.assertIn('rolled back', text)
+        self.assertFalse((self.archive / 'documents' / 'census').exists(),
+                         'a rolled-back record must not leave an empty type folder behind')
 
     def test_rollback_on_record_write_failure(self) -> None:
         asset = _write_file(self.archive, f'documents/thing_{SID_A}.pdf', b'hello')
