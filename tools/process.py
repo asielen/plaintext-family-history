@@ -195,6 +195,7 @@ import datetime
 import errno
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -386,9 +387,17 @@ def _listed_by_another_record(archive_root: Path, alias: str, record_path: Path)
     first, so only the few that mention it are parsed. A record that
     mentions the name but cannot be read counts as listing it: when in
     doubt the file stays where it is.
+
+    Paths compare spelling-blind (case, `./`, doubled or back slashes): a
+    record hand-typed as `documents/Census/...` names the same file on
+    Windows and macOS, and moving it would leave that record pointing at
+    nothing. On a case-sensitive drive this only keeps a file in place.
     """
-    want = alias.replace('\\', '/')
-    needle = PurePosixPath(want).name.encode('utf-8')
+    def spelling(text: str) -> str:
+        return posixpath.normpath(text.replace('\\', '/')).lower()
+
+    want = spelling(alias)
+    needle = PurePosixPath(want).name
     sources_dir = archive_root / 'sources'
     if not sources_dir.is_dir():
         return False
@@ -399,7 +408,7 @@ def _listed_by_another_record(archive_root: Path, alias: str, record_path: Path)
             raw = path.read_bytes()
         except OSError:
             continue
-        if needle not in raw:
+        if needle not in raw.decode('utf-8', 'replace').lower():
             continue
         try:
             meta = parse_frontmatter_strict(raw.decode('utf-8'))
@@ -408,7 +417,7 @@ def _listed_by_another_record(archive_root: Path, alias: str, record_path: Path)
         if meta is None:
             return True
         for entry in meta.get('files') or []:
-            if isinstance(entry, dict) and str(entry.get('file') or '').replace('\\', '/') == want:
+            if isinstance(entry, dict) and spelling(str(entry.get('file') or '')) == want:
                 return True
     return False
 
@@ -6778,6 +6787,16 @@ def process_refile(
               f'record to {_rel(new_record_path, archive_root)}')
     for move in retype_moved:
         print(f'Moved {move["old_alias"]} -> {move["new_alias"]} with it')
+    # The source's old folder, emptied by the moves above, goes too: an empty
+    # folder named after the source left in the old type folder only makes
+    # him wonder what was lost. rmdir never removes a folder that still holds
+    # anything (a file of his own stays, and so does the folder).
+    for old_folder in {m['src'].parent for m in retype_moved
+                       if m['src'].parent.name == record_path.stem}:
+        try:
+            old_folder.rmdir()
+        except OSError:
+            pass
     print('Next: run `fha index` so searches see the new location, then '
           '`fha photoindex` to refresh the photo catalog'
           + (' (this file is new to it).' if to == _PHOTO_DIR
@@ -7136,11 +7155,13 @@ def build_process_refile_parser() -> argparse.ArgumentParser:
     p.add_argument('--dest', metavar='SUBPATH',
                    help='Destination folder under the target root. Required with '
                         '--to photos (e.g. "1880s" or "Family/Hartley"); with '
-                        '--to documents it defaults to documents/{type}/')
+                        '--to documents it defaults to the source\'s own folder '
+                        'when it has one, otherwise documents/{type}/')
     p.add_argument('--type', metavar='TYPE', dest='new_type',
                    help='What kind of source this really is, e.g. census. Rewrites '
                         'source_type: and moves the record to sources/{type}/ in the '
-                        'same transaction. Required with --to documents when the '
+                        'same transaction; the source\'s other documents move to '
+                        'documents/{type}/ with it. Required with --to documents when the '
                         'record is still typed photo, because a scan leaving the photo '
                         'library is not a family photo any more')
     p.add_argument('--yes', action='store_true',

@@ -253,7 +253,7 @@ Everything is plain text or standard image files. You can open any of it with No
 
 **It opens in Obsidian too.** Your archive is Markdown with `[[wikilinks]]`, so pointing Obsidian (or another Markdown app) at the folder opens it as it is. See [`USING_WITH_OBSIDIAN.md`](USING_WITH_OBSIDIAN.md).
 
-Arrange your `documents/` folder in any folders you like: by type, by family line, by decade. An item you put in a folder stays there when it's processed; one dropped loose at the top gets filed into a folder for its type. Your photo library is never renamed or moved. If you move filed items around later, ask the assistant to reconcile and it re-links them; [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md#i-reorganized-my-documents-or-photos-folder) has the details. When you're not sure where a stray research note belongs, the "Where does a note go?" list in [`FILING_CABINET.md`](FILING_CABINET.md) answers it.
+Arrange your `documents/` folder in any folders you like: by type, by family line, by decade. An item you put in a folder of your own stays there when it's processed; one dropped loose at the top gets filed into a folder for its type. A record with more than one file (several pages, a back, a later transcript) gets its own folder inside its type folder, so its pieces sit together. Your photo library is never renamed or moved. If you move filed items around later, ask the assistant to reconcile and it re-links them; [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md#i-reorganized-my-documents-or-photos-folder) has the details. When you're not sure where a stray research note belongs, the "Where does a note go?" list in [`FILING_CABINET.md`](FILING_CABINET.md) answers it.
 
 ---
 

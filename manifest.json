@@ -958,7 +958,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "9cfe81d0fc9605a39f9f2e1e922be76e18df4313db5933a514afcd8aab49fa92",
+      "sha256": "b0d387942b5440353cab62ce6cb8d072512bff91e0f92dc4c6c379ed454fc586",
       "spec_version": "2.51",
       "src": "tools/process.py"
     },
@@ -1634,7 +1634,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "589e752f4beecfbb60aad1d6979b0225cc5053508ea8c59a28881eef16270822",
+      "sha256": "189050397406eca731ebf77000450db3b63a3fb9f910a088a00d206cdf8ea86b",
       "spec_version": "2.51"
     },
     {
@@ -1670,7 +1670,7 @@
     {
       "path": "docs/GETTING_STARTED.md",
       "category": "operating",
-      "sha256": "3b3efb9f7b8b0e97a77b80ebb556b85a119bb18a0c0a92d66a0aa0955a01caee",
+      "sha256": "28941a146ccd42218ca742aef365da962ad994f104f79d970dce44424530763d",
       "spec_version": "2.51"
     },
     {

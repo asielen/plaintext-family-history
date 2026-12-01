@@ -1706,7 +1706,8 @@ class ProcessRefileTestCase(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in new_folder.iterdir()), sorted([
             f'portrait-transcript_{SID}.md', f'portrait-notes_{SID}.md',
             f'portrait_{SID.lower()}.jpg']))
-        self.assertEqual(list((self.archive / folder).iterdir()), [])
+        self.assertFalse((self.archive / folder).exists(),
+                         'the emptied old source folder is not left behind')
         new_record = self.archive / 'sources' / 'census' / f'portrait_{SID}.md'
         for entry in read_record(new_record)['meta']['files']:
             self.assertTrue(entry['file'].startswith(f'documents/census/portrait_{SID}/'), entry)
@@ -1729,6 +1730,37 @@ class ProcessRefileTestCase(unittest.TestCase):
         files = [e['file'] for e in read_record(new_record)['meta']['files']]
         self.assertIn(shared, files)
         self.assertIn(hand, files)
+
+    def test_retype_keeps_the_old_folder_when_he_put_a_file_of_his_own_there(self) -> None:
+        self._install_photo_store()
+        folder = f'documents/photos/portrait_{SID}'
+        self._photo_source_with_documents({f'{folder}/portrait-transcript_{SID}.md': b'words'})
+        own = self.archive / folder / 'my notes.txt'
+        own.write_bytes(b'mine')
+
+        rc, _out, err = self._run_captured(self._RETYPE)
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(own.read_bytes(), b'mine')
+
+    def test_retype_leaves_a_shared_file_another_record_spells_differently(self) -> None:
+        # One inventory listed by two records, the second hand-typed with other
+        # capitals and a ./ prefix: on Windows both name the same file, so it
+        # must stay put or the second record would point at nothing.
+        self._install_photo_store()
+        shared = f'documents/photos/kit-inventory_{SID}.csv'
+        self._photo_source_with_documents({shared: b'csv'})
+        other = self.archive / 'sources' / 'photos' / 'other_s-0000000001.md'
+        spelled = './Documents/Photos/' + f'Kit-Inventory_{SID}.csv'.upper()
+        other.write_bytes(_record_text(f'  - file: {spelled}\n').replace(
+            f'id: {SID}', 'id: s-0000000001').encode('utf-8'))
+
+        rc, _out, err = self._run_captured(self._RETYPE)
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertTrue((self.archive / shared).is_file(), 'a shared file stays flat')
+        new_record = self.archive / 'sources' / 'census' / f'portrait_{SID}.md'
+        self.assertIn(shared, [e['file'] for e in read_record(new_record)['meta']['files']])
 
     def test_retype_never_overwrites_a_file_at_the_new_place(self) -> None:
         self._install_photo_store()
