@@ -1207,7 +1207,7 @@ reviewing them come after, through the process-source and review-claims skills.
 
 | Argument | What it does |
 |---|---|
-| `FILE` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or dissolves a notes.md bundle |
+| `FILE` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or files a notes.md bundle as one source |
 | `--root` `PATH` | Archive root |
 | `--type` `TYPE` | What kind of source this is, e.g. census (default: other). Any type but photo files the asset in the documents root whatever its extension, so a scanned record supplied as a .jpg is filed as a record. A file already in the photo library is never moved out of it: the record is typed as asked and `fha process refile` is named as the way to move the file |
 | `--title` `TITLE` | Source title (also seeds the slug) |
@@ -1241,8 +1241,8 @@ freely and run `fha reconcile`. Preview with --dry-run first.
 | `s-id` | The source whose file is filed in the wrong root, e.g. s-2b3c4d5e6f |
 | `--to` `{photos,documents}` | Which root the file belongs in |
 | `--file` `NAME` | Which of the record's files to move, by name; needed only when the record lists more than one |
-| `--dest` `SUBPATH` | Destination folder under the target root. Required with --to photos (e.g. "1880s" or "Family/Hartley"); with --to documents it defaults to documents/{type}/ |
-| `--type` `TYPE` | What kind of source this really is, e.g. census. Rewrites source_type: and moves the record to sources/{type}/ in the same transaction. Required with --to documents when the record is still typed photo, because a scan leaving the photo library is not a family photo any more |
+| `--dest` `SUBPATH` | Destination folder under the target root. Required with --to photos (e.g. "1880s" or "Family/Hartley"); with --to documents it defaults to the source's own folder when it has one, otherwise documents/{type}/ |
+| `--type` `TYPE` | What kind of source this really is, e.g. census. Rewrites source_type: and moves the record to sources/{type}/ in the same transaction; the source's other documents move to documents/{type}/ with it. Required with --to documents when the record is still typed photo, because a scan leaving the photo library is not a family photo any more |
 | `--yes` | Skip the photo-catalog confirmation (--to documents) |
 | `--dry-run` | Preview without writing |
 | `--root` `PATH` | Archive root |
@@ -2503,14 +2503,16 @@ Read a recording's true duration and container creation timestamp
 
 ## `fha reorganize`
 
-Bulk-tidy the documents/ root (never touches a human-organized folder)
+Give each multi-file source its own documents folder (never touches a folder you made)
 
 ```text
-Tidy the documents/ root: group loose, machine-filed documents into documents/{type}/ (mirroring how sources/{type}/ is already organized), and give a source with many files its own subfolder. Every source's files: entry is updated in the same step as the physical move, so nothing ever points at the wrong place.
+Tidy the documents folder so you can see in a file browser where one record ends and the next begins. A source with two or more files of its own gets its own folder, documents/{type}/{name}_{s-id}/; a source with one file sits in documents/{type}/. A file whose record changed type moves to the new type's folder. Every source's files: entry is updated in the same step as the move, so nothing points at the wrong place.
 
-Safety, read this before running with --apply: a file inside any folder a person made by hand, however shallow, is never moved and never even proposed as a candidate. Only material still sitting exactly where `fha process` originally filed it (flat at the documents root, or one level down in its own type folder) is eligible. If you (or anyone) moved something by hand, this tool leaves it alone on purpose: moving a file someone organized deliberately would be far worse than leaving something untidy.
+What moves: only files whose name carries the record's source id and that sit loose, at the top of the documents folder or directly inside a type folder (census/, letter/ and so on), or inside the record's own {name}_{s-id}/ folder under another type's folder (left behind by a type change; the emptied folder is removed). The record's type decides: a record's folder you moved by hand into another type's folder is moved back, so to keep it there, change the record's source_type instead. A file inside any other folder, including one you made by hand, is never moved. A file several records list (one DNA inventory for several kits) stays where it is, and so does a file whose name carries no source id; the rest of that record still moves. A file is never written over: if something with the same name is already where it would go, it is skipped and named.
 
-Always previews first: run with no flags (or --dry-run) to see the full plan and change nothing. Add --apply to actually move files, in bounded batches, re-checked with fha reconcile after each one. If anything looks wrong afterward, the run stops right there and reports it, without touching anything further. Photos are out of scope: SPEC identifies a photo by its embedded keyword, never by its path, so there is no folder to tidy; fha reconcile's own photo pass already re-verifies photo identity after any move you make by hand.
+Always previews first: run with no flags (or --dry-run) to see the full plan and change nothing. Add --apply to move files, in batches; after each batch the records just changed are checked against the disk, and if anything does not add up the run stops right there. fha reconcile runs once before and once after the whole run. Photos are never moved.
+
+fha lint tells you when this is worth running: W183 counts sources whose files sit loose instead of in their own folder, W184 files left outside their record's type folder.
 ```
 
 | Argument | What it does |
@@ -2519,6 +2521,6 @@ Always previews first: run with no flags (or --dry-run) to see the full plan and
 | `--dry-run` | Preview the plan only and change nothing (also the default with no --apply) |
 | `--apply` | Actually move files and update records (previews only without this) |
 | `--yes` | Skip the [y/N] confirmation before applying |
-| `--batch-size` `N` | Files per batch before re-checking with fha reconcile (default 25) |
-| `--group-threshold` `N` | A source with more than N eligible files gets its own subfolder (default 3; 0 means every non-empty source gets its own subfolder, never a shared type folder) |
+| `--batch-size` `N` | Files per batch before checking the records just changed (default 200) |
+| `--group-threshold` `N` | A source with N or more files of its own gets its own folder (default 2, the rule in SPEC 12.1; 0 or 1 gives every source its own folder) |
 | `--limit` `N` | Only plan/apply the first N eligible files this run, whole records only: a record whose own files would cross N is skipped, never split (default: no cap) |

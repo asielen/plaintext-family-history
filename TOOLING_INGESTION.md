@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the *intake* side of the `fha` tool suite: anything that puts material into an archive's inbox for `fha process` to turn into a source. To use the archive, start with [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
 
-**Version 2.50, companion to SPEC.md v2.50 and TOOLING.md v2.50 (versions track the SPEC).**
+**Version 2.51, companion to SPEC.md v2.51 and TOOLING.md v2.51 (versions track the SPEC).**
 
 This document defines one thing first and everything else after it: **what a source waiting in the inbox looks like**, and how `fha process` reads it (§1). That shape is the contract. A person dropping a scan and typing a note, the `fha capture` engine (§2), the browser companion (§5), a script someone writes for their own scanner: each is only a front end, and **any front end that produces the §1 shape is conforming**. SPEC.md §12.1 states what a source stub is; TOOLING.md §13b names the `fha capture` engine; this document specifies the contract and the engine in enough detail to build a new front end in any language.
 
@@ -90,7 +90,7 @@ A `files:` entry may also carry `copy:` (which print or copy the file is, SPEC �
 
 1. **Pairs it.** An asset finds its `{stem}.notes.md`; a notes file finds its one same-stem companion (several is a refusal: process the intended file directly); a notes file with none needs `asset_elsewhere: true` and at least one of `external_links:` / `asset_path:`.
 2. **Decides the type and root.** `--type` outranks the notes file's `source_type:`, which outranks an `fha.yaml` `intake_defaults:` rule and then the file's extension. The type decides the asset root: a scanned record saved as a `.jpg` with `source_type: census` files into the documents root, not the photo library.
-3. **Mints the s-id and files the evidence** (or, for a bundle whose notes say `attach_to:`, takes that source's s-id). Documents-root files are renamed `{slug}[-{copy}][-{role}]_{s-id}.{ext}` and carry the `SOURCE:` keyword where the format holds one; photos-root files keep their names and get the keyword (SPEC §12.1, §13). A bundle dissolves: one s-id for every file, the folder gone.
+3. **Mints the s-id and files the evidence** (or, for a bundle whose notes say `attach_to:`, takes that source's s-id). Documents-root files are renamed `{slug}[-{copy}][-{role}]_{s-id}.{ext}` and carry the `SOURCE:` keyword where the format holds one; photos-root files keep their names and get the keyword (SPEC §12.1, §13). A bundle is one source: one s-id for every file, two or more documents filed together in the source's own folder `documents/{type}/{slug}_{s-id}/`, and the emptied inbox folder removed.
 4. **Scaffolds the record** from the frontmatter (§1.2) and the role hints (§1.3), with the notes body as `## Notes`.
 5. **Consumes the stub.** The notes file is gone once the record holds its content; the original files are copied into their roots and the inbox originals parked in `inbox/processed/` (SPEC §12.1). Nothing is deleted.
 
