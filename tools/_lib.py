@@ -59,6 +59,7 @@ import html
 import json
 import math
 import os
+import posixpath
 import re
 import secrets
 import shutil
@@ -2843,26 +2844,6 @@ def format_source_type_error(value: object, *, where: str = 'source_type') -> st
     )
 
 
-def source_documents_type_folder(source_type: str) -> str:
-    """The folder under the documents root that holds a source type's files.
-
-    So the records drawer reads the same in a file browser as `sources/`
-    does: `documents/census/` beside `sources/census/` (SPEC §12, §12.1).
-    Three names differ from the type itself: `photo` files under `photos`
-    and `proof-argument` under `proofs`, as their records do, and
-    `interview` under `interviews`, the name every interview session folder
-    has always had (`documents/interviews/{interviewee}-{yyyy-mm-dd}/`),
-    while its records stay in `sources/interview/`.
-    """
-    if source_type == 'photo':
-        return 'photos'
-    if source_type == 'proof-argument':
-        return 'proofs'
-    if source_type == 'interview':
-        return 'interviews'
-    return source_type
-
-
 def source_documents_folder(documents_root: Path, source_type: str, record_stem: str) -> Path:
     """The folder a source with more than one documents-root file keeps them in.
 
@@ -2872,6 +2853,8 @@ def source_documents_folder(documents_root: Path, source_type: str, record_stem:
     (SPEC §12.1). `record_stem` is the record's own file stem,
     `{slug}_{s-id}`. The folder is projection: the s-id in each file name
     stays the identity, so a human who renames or moves it breaks nothing.
+    The type folder comes from `source_documents_type_folder`, shared with
+    `fha reorganize`.
     """
     return documents_root / source_documents_type_folder(source_type) / record_stem
 
@@ -9944,6 +9927,207 @@ def files_entry_role(entry) -> str:
     if not isinstance(entry, dict):
         return ''
     return str(entry.get('role') or '').strip()
+
+
+# ── Where a source's documents belong (SPEC §12.1) ────────────────────────────
+#
+# A person opening the documents folder in a file browser should see where one
+# record ends and the next begins: a source with two or more files of its own
+# keeps them together in `documents/{type}/{slug}_{s-id}/`, a single-file
+# source may sit flat in `documents/{type}/`, and a file several records list
+# (one DNA inventory for several kits) stays flat. `fha reorganize` moves files
+# by this rule and `fha lint` warns from it, so both read it from here.
+
+SOURCE_FOLDER_MIN_FILES = 2
+
+# A documents filename carrying a source id (`{slug}_{s-id}.ext`, SPEC §13).
+_DOCUMENTS_NAME_SID_RE = re.compile(r'_(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
+
+
+def source_documents_type_folder(source_type: str) -> str:
+    """The folder under `documents/` that one `source_type`'s files belong in.
+
+    The records side (`sources/{type}/`) is named for the type value; the
+    documents side matches it except for three long-standing plurals:
+    `photo` -> `photos`, `proof-argument` -> `proofs`, and `interview` ->
+    `interviews` (SPEC §12.1's `documents/interviews/{interviewee}-{date}/`).
+    """
+    if source_type == 'photo':
+        return 'photos'
+    if source_type == 'proof-argument':
+        return 'proofs'
+    if source_type == 'interview':
+        return 'interviews'
+    return source_type
+
+
+# Every folder name directly under `documents/` that a tool files into. A file
+# sitting directly in one of these was put there by a tool, never arranged by
+# hand. `interview` is the name older tools used for `interviews`.
+DOCUMENTS_TYPE_FOLDERS: frozenset[str] = frozenset(
+    {source_documents_type_folder(t) for t in SOURCE_TYPES} | {'interview'})
+
+
+@dataclasses.dataclass(frozen=True)
+class SourceDocumentsLayout:
+    """Where one source record's documents-root files are, and where they belong.
+
+    Aliases are the `files:` values as written (`documents/...`, forward
+    slashes). `moves` pairs each movable file of the source's own that is not
+    where it belongs with the alias it belongs at (same file name). Every own
+    file is in exactly one of `in_place`, `moves` and `in_subfolder`.
+    """
+    record_stem: str
+    sid: str                                  # lowercase `s-...`
+    type_folder: str                          # 'documents/{type}'
+    source_folder: str | None                 # 'documents/{type}/{slug}_{s-id}' for a multi-file source
+    own: tuple[str, ...] = ()                 # its own files: name carries its s-id, no other record lists it
+    in_place: tuple[str, ...] = ()            # own, already where they belong (flat, or in its source folder)
+    moves: tuple[tuple[str, str], ...] = ()   # own, movable, belong elsewhere: (alias, target alias)
+    in_subfolder: tuple[str, ...] = ()        # own, inside a folder a human made: left where they are
+    shared: tuple[str, ...] = ()              # listed by more than one record: stays flat
+    other_sid: tuple[str, ...] = ()           # name carries a different record's s-id
+    no_sid: tuple[str, ...] = ()              # name carries no s-id (a per-person transcript)
+
+
+def _documents_alias_key(alias: str) -> str | None:
+    """A `documents/...` alias normalized for comparison, or None when it is
+    not one (another root, or a path that climbs out with `..`)."""
+    norm = posixpath.normpath(alias.replace('\\', '/'))
+    if not norm.startswith('documents/'):
+        return None
+    return norm
+
+
+def source_documents_layout(
+    records: Iterable[tuple[str, str, Any]],
+    *,
+    min_files: int = SOURCE_FOLDER_MIN_FILES,
+) -> dict[str, SourceDocumentsLayout]:
+    """Apply SPEC §12.1's source-folder rule to every source record at once.
+
+    `records` yields `(record_stem, source_type, files)` for EVERY source
+    record in the archive (`files` is the raw `files:` value). Every record
+    must be passed, even one the caller will not act on, because a file any
+    two records list is shared and belongs to neither alone. Returns
+    `{record_stem: SourceDocumentsLayout}` for each record whose stem carries
+    an s-id and whose `source_type` is a known type. Reads nothing from disk:
+    one pass to count who lists what, one pass to place each record, all
+    dict lookups, so it is quick for tens of thousands of files.
+
+    The rule:
+    - A record's OWN files are its documents-root entries whose file name
+      carries its s-id and that no other record lists. Entries marked
+      `status: missing-fixture` are skipped.
+    - A source with `min_files` or more own files belongs in
+      `documents/{type}/{slug}_{s-id}/`. An existing folder under its type
+      folder whose name carries the s-id is used instead, and for an
+      interview an existing session folder holding its files and no other
+      record's. Fewer own files belong flat in `documents/{type}/`.
+    - Only tool-placed files move: a FLAT one (at the documents root, or
+      directly inside any type folder, `DOCUMENTS_TYPE_FOLDERS`, including
+      another type's folder after the record was retyped; a tool put it there
+      whatever its name says now), and one in the record's own s-id folder
+      under ANOTHER type folder (its source folder from before a retype). A
+      file inside any other folder was arranged by hand and stays. A file
+      already in the record's source folder is in place.
+    """
+    min_files = max(int(min_files), 0)
+    listed: list[tuple[str, str, list[tuple[str, str]]]] = []
+    listers: dict[str, set[str]] = {}
+    # Who lists a file in each folder (casefolded), so an interview never
+    # takes a folder holding another record's files as its session folder.
+    folder_listers: dict[str, set[str]] = {}
+    for record_stem, source_type, files in records:
+        entries: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for entry in (files if isinstance(files, list) else []):
+            if not isinstance(entry, dict):
+                continue
+            alias = str(entry.get('file') or '').replace('\\', '/')
+            key = _documents_alias_key(alias) if alias else None
+            if key is None:
+                continue
+            listers.setdefault(key.casefold(), set()).add(record_stem)
+            folder_listers.setdefault(key.rsplit('/', 1)[0].casefold(), set()).add(record_stem)
+            if str(entry.get('status') or '') == 'missing-fixture' or key in seen:
+                continue
+            seen.add(key)
+            entries.append((alias, key))
+        listed.append((record_stem, str(source_type or '').strip() or 'other', entries))
+
+    layouts: dict[str, SourceDocumentsLayout] = {}
+    for record_stem, source_type, entries in listed:
+        m = _DOCUMENTS_NAME_SID_RE.search(record_stem)
+        if not m or source_type not in SOURCE_TYPES:
+            continue
+        sid = m.group(1).lower()
+        type_name = source_documents_type_folder(source_type)
+        type_folder = f'documents/{type_name}'
+        own: list[tuple[str, str]] = []
+        shared: list[str] = []
+        other_sid: list[str] = []
+        no_sid: list[str] = []
+        for alias, key in entries:
+            if len(listers.get(key.casefold(), ())) > 1:
+                shared.append(alias)
+                continue
+            name_m = _DOCUMENTS_NAME_SID_RE.search(PurePosixPath(key).stem)
+            if not name_m:
+                no_sid.append(alias)
+            elif name_m.group(1).lower() != sid:
+                other_sid.append(alias)
+            else:
+                own.append((alias, key))
+
+        flat: list[tuple[str, str]] = []
+        nested: list[tuple[str, str]] = []
+        reuse: str | None = None
+        for alias, key in own:
+            parts = key.split('/')[1:-1]   # folders between documents/ and the name
+            if not parts or (len(parts) == 1 and parts[0] in DOCUMENTS_TYPE_FOLDERS):
+                flat.append((alias, key))
+                continue
+            folder_m = (_DOCUMENTS_NAME_SID_RE.search(parts[1]) if len(parts) == 2 else None)
+            own_sid_folder = bool(folder_m and folder_m.group(1).lower() == sid)
+            if (own_sid_folder and parts[0] != type_name
+                    and parts[0] in DOCUMENTS_TYPE_FOLDERS):
+                # Its source folder from before a retype: the tool made it,
+                # so its files follow the record to the new type folder.
+                flat.append((alias, key))
+                continue
+            nested.append((alias, key))
+            if reuse is None and len(parts) == 2 and parts[0] == type_name:
+                session = (type_name == 'interviews' and folder_listers.get(
+                    key.rsplit('/', 1)[0].casefold(), set()) <= {record_stem})
+                if own_sid_folder or session:
+                    reuse = f'{type_folder}/{parts[1]}'
+
+        source_folder = None
+        if own and len(own) >= min_files:
+            source_folder = reuse or f'{type_folder}/{record_stem[:m.start()]}_{sid}'
+        target_dir = source_folder or type_folder
+        in_place: list[str] = []
+        moves: list[tuple[str, str]] = []
+        for alias, key in flat:
+            dir_part, name = key.rsplit('/', 1)
+            if dir_part == target_dir:
+                in_place.append(alias)
+            else:
+                moves.append((alias, f'{target_dir}/{name}'))
+        in_subfolder: list[str] = []
+        for alias, key in nested:
+            if key.rsplit('/', 1)[0] == target_dir:
+                in_place.append(alias)
+            else:
+                in_subfolder.append(alias)
+        layouts[record_stem] = SourceDocumentsLayout(
+            record_stem=record_stem, sid=sid, type_folder=type_folder,
+            source_folder=source_folder,
+            own=tuple(a for a, _k in own), in_place=tuple(in_place),
+            moves=tuple(moves), in_subfolder=tuple(in_subfolder),
+            shared=tuple(shared), other_sid=tuple(other_sid), no_sid=tuple(no_sid))
+    return layouts
 
 
 # ── EDTF handling (TOOLING.md §1) ────────────────────────────────────────────

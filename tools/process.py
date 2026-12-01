@@ -287,6 +287,7 @@ from _lib import (
     scan_ids_in_tree,
     scan_person_record_ids,
     source_type_list,
+    SOURCE_FOLDER_MIN_FILES,
     source_documents_folder,
     source_documents_type_folder,
     select_variation_primary,
@@ -474,7 +475,7 @@ def _documents_home_for_existing_source(
     if not docs:
         if anchor_is_doc:
             return anchor.parent, None
-        return (folder if adding > 1 else type_dir), None
+        return (folder if adding >= SOURCE_FOLDER_MIN_FILES else type_dir), None
     if any(_same_dir(path.parent, folder) for _, path, _ in docs):
         return folder, None
     beside = next((path for _, path, _ in docs if anchor_is_doc and _same_dir(path, anchor)), None)
@@ -4011,7 +4012,7 @@ def process_bundle(
         doc_dir, first_move = _documents_home_for_existing_source(
             archive_root, fha_config, attach['record_path'], attach_meta,
             attach['old_text'], sid, adding=doc_count)
-    elif doc_count > 1:
+    elif doc_count >= SOURCE_FOLDER_MIN_FILES:
         doc_dir = source_documents_folder(documents_root, source_type, f'{final_slug}_{sid}')
     else:
         doc_dir = documents_root / source_documents_type_folder(source_type)
