@@ -56,7 +56,7 @@ A capture can carry **both** a page snapshot and a separate evidence file (the "
 `fha capture --ingest` reads this file and files the bundle per SPEC §12.1:
 
 - **Zero or one asset** lands as a **lone-sidecar stub** (`{stem}.notes.md` plus its same-stem asset, or pointer-only for "No file").
-- **Two or more assets** (the "both" case) land as a **bundle folder** `inbox/<slug>/` holding one `notes.md` (your notes plus light frontmatter hints, including per-file `files:` role hints) and every asset. That is the shape `fha process` later dissolves into one source whose `files:` inventory lists each asset with its role.
+- **Two or more assets** (the "both" case) land as a **bundle folder** `inbox/<slug>/` holding one `notes.md` (your notes plus light frontmatter hints, including per-file `files:` role hints) and every asset. That is the shape `fha process` later files as one source whose `files:` inventory lists each asset with its role.
 
 Ingest also reads the **schema 1** shape (a flat `asset_mode`/`asset_file` pair). The raw `page.html` is the scrape source when present; if a bundle omits it, the `webpage`-role HTML snapshot is parsed instead.
 

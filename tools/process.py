@@ -96,6 +96,15 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    classify_asset            - 'photo' | 'document' for a file + fha.yaml + --type
 #    _filename_has_source_id   - does a filename already carry _{S-id}? (refuse)
 #
+#  A source's own documents folder (SPEC §12.1; the name from _lib.source_documents_folder)
+#    _same_dir                 : do two paths name one folder?
+#    _make_folder_for          : mkdir with an undo that removes what it made
+#    _listed_by_another_record : a shared file stays flat
+#    _documents_home_for_existing_source : where --more / attach_to files go, and the
+#                                 flat first file that moves into a new folder
+#    _retype_document_moves    : the documents that follow a retyped record
+#    _moved_into_source_folder : --more's primary found again after it moved
+#
 #  exiftool seams (monkeypatched in tests - process never imports photoindex)
 #    (all four delegate to _lib's shared keyword reader/writer - #252: every
 #     keyword goes into IPTC Keywords + XMP dc:subject + lr:hierarchicalSubject)
@@ -150,7 +159,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _photo_root_type_note     - the refile next step for a typed photos-root file
 #    process_photo_group       - one S-id over a variation set (transactional)
 #    process_folder            - triage a folder, process selected groups
-#    process_bundle            - dissolve a notes.md bundle into one source
+#    process_bundle            : file a notes.md bundle as one source (documents into its own folder)
 #    attach_more               - relocate --more's file out of inbox/ if needed (#111),
 #                                 then hand off to the engine below
 #    _more_file_kind           - which root a --more file joins (a record's page: documents, #274)
@@ -277,6 +286,8 @@ from _lib import (
     scan_ids_in_tree,
     scan_person_record_ids,
     source_type_list,
+    source_documents_folder,
+    source_documents_type_folder,
     select_variation_primary,
     files_entry_is_main,
     files_entry_role,
@@ -329,6 +340,240 @@ def _record_subdir(source_type: str) -> str:
     if source_type == 'proof-argument':
         return 'proofs'
     return source_type
+
+
+# ── A source's own documents folder (SPEC §12.1) ─────────────────────────────
+#
+# A source with more than one documents-root file keeps them together in
+# `documents/{type}/{slug}_{s-id}/`, so the pages of one booklet are not
+# interleaved with two hundred other people's draft cards. The folder name
+# comes from `_lib.source_documents_folder`; these helpers decide when a file
+# moves into it.
+
+def _same_dir(a: Path, b: Path) -> bool:
+    """Whether two folder paths name the same folder on disk."""
+    try:
+        return a.resolve() == b.resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def _make_folder_for(folder: Path, undo: list) -> None:
+    """Make `folder`, and register an undo that removes what this made.
+
+    A rolled-back filing leaves no empty source folder behind for a person
+    browsing the drive to wonder about. Undos run in reverse, so register
+    this before the move into the folder: the file moves back out first.
+    """
+    created: list[Path] = []
+    probe = folder
+    while not probe.exists() and probe != probe.parent:
+        created.append(probe)
+        probe = probe.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    if created:
+        undo.append((f'remove the empty folder {folder.name}',
+                     lambda dirs=created: _remove_empty_dirs(dirs)))
+
+
+def _listed_by_another_record(archive_root: Path, alias: str, record_path: Path) -> bool:
+    """Whether any source record other than `record_path` lists `alias`.
+
+    A file several records list (one DNA inventory covering several kits)
+    belongs to none of them alone and stays flat in its type folder (SPEC
+    §12.1), so moving it into one source's folder would break the others'
+    `files:` lines. Each record's bytes are checked for the file's name
+    first, so only the few that mention it are parsed. A record that
+    mentions the name but cannot be read counts as listing it: when in
+    doubt the file stays where it is.
+    """
+    want = alias.replace('\\', '/')
+    needle = PurePosixPath(want).name.encode('utf-8')
+    sources_dir = archive_root / 'sources'
+    if not sources_dir.is_dir():
+        return False
+    for path in sources_dir.rglob('*.md'):
+        if path.name == record_path.name and _same_dir(path, record_path):
+            continue
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        if needle not in raw:
+            continue
+        try:
+            meta = parse_frontmatter_strict(raw.decode('utf-8'))
+        except UnicodeDecodeError:
+            return True
+        if meta is None:
+            return True
+        for entry in meta.get('files') or []:
+            if isinstance(entry, dict) and str(entry.get('file') or '').replace('\\', '/') == want:
+                return True
+    return False
+
+
+def _documents_home_for_existing_source(
+    archive_root: Path,
+    fha_config: dict,
+    record_path: Path,
+    meta: dict,
+    record_text: str,
+    sid: str,
+    *,
+    adding: int,
+    anchor: Path | None = None,
+) -> tuple[Path, dict | None]:
+    """Where new documents-root files for an existing source go, and what moves first.
+
+    So page 2 of a letter lands in the letter's own folder rather than loose
+    beside two hundred other files (SPEC §12.1). Returns `(folder, move)`:
+
+    - The source already has its own folder: the new files go into it.
+    - Its only documents-root file sits flat in its type folder: the folder
+      is made and that file moves into it, beside the new one. `move` is
+      `{'src', 'dest', 'old_alias', 'new_alias'}`; the caller moves it and
+      rewrites its `files:` line in the same transaction.
+    - Its documents sit anywhere else (a folder the human made, or several
+      already flat from before this rule): the new files go beside them and
+      nothing moves.
+    - It has no documents-root file yet (a photo source): the type folder,
+      or its own folder when `adding` brings two or more at once.
+
+    The first file stays where it is when another record lists it too, when
+    its name does not carry this source's s-id, when its `files:` line
+    cannot be rewritten exactly, or when its name is already taken in the
+    new folder: the new file then goes beside it, flat, as before.
+    `anchor` is the file the human named (`--more`'s primary); when the
+    record lists more than one place, the new file goes beside it.
+    """
+    documents_root = resolve_path('documents', fha_config, archive_root)
+    source_type = str(meta.get('source_type') or '').strip() or _DEFAULT_DOCUMENT_TYPE
+    type_dir = documents_root / source_documents_type_folder(source_type)
+    folder = source_documents_folder(documents_root, source_type, record_path.stem)
+    docs: list[tuple[str, Path, dict]] = []
+    for entry in meta.get('files') or []:
+        if not isinstance(entry, dict) or not entry.get('file'):
+            continue
+        alias = str(entry['file'])
+        if alias.replace('\\', '/').split('/', 1)[0] != 'documents':
+            continue
+        path = resolve_path(alias, fha_config, archive_root)
+        if path.is_file():
+            docs.append((alias, path, entry))
+    anchor_is_doc = anchor is not None and anchor.is_file() and _is_under(anchor, documents_root)
+    if not docs:
+        if anchor_is_doc:
+            return anchor.parent, None
+        return (folder if adding > 1 else type_dir), None
+    if any(_same_dir(path.parent, folder) for _, path, _ in docs):
+        return folder, None
+    beside = next((path for _, path, _ in docs if anchor_is_doc and _same_dir(path, anchor)), None)
+    if beside is None:
+        beside = next((path for _, path, e in docs if files_entry_is_main(e)), docs[0][1])
+    if len(docs) != 1 or not _same_dir(beside.parent, type_dir):
+        return beside.parent, None
+    alias, path, _ = docs[0]
+    dest = folder / path.name
+    new_alias = path_to_alias(dest, 'documents', fha_config, archive_root)
+    if (_filename_has_source_id(path) != sid.lower() or dest.exists()
+            or _rewrite_file_line(record_text, alias, new_alias)[1] != 1
+            or _listed_by_another_record(archive_root, alias, record_path)):
+        return path.parent, None
+    return folder, {'src': path, 'dest': dest, 'old_alias': alias, 'new_alias': new_alias}
+
+
+def _moved_into_source_folder(raw: str, archive_root: Path, fha_config: dict) -> Path | None:
+    """The file `raw` named, found again after it moved into its source's folder.
+
+    The first `--more` onto a one-file source moves that file into the
+    source's new folder, so typing the same command again for page 3 names a
+    path that is no longer there. The name still carries the s-id, so the
+    record says where the file is now; that file is used, and the output
+    says so. None when the name carries no s-id or the record lists no file
+    of that name on disk.
+    """
+    name = Path(raw).name
+    sid = _filename_has_source_id(Path(name))
+    if sid is None:
+        return None
+    record_path = _find_record_for_sid(archive_root, sid)
+    if record_path is None:
+        return None
+    try:
+        meta = parse_frontmatter_strict(read_text_exact(record_path)) or {}
+    except (OSError, UnicodeDecodeError):
+        return None
+    for entry in meta.get('files') or []:
+        if not isinstance(entry, dict) or not entry.get('file'):
+            continue
+        alias = str(entry['file'])
+        if PurePosixPath(alias.replace('\\', '/')).name != name:
+            continue
+        path = resolve_path(alias, fha_config, archive_root)
+        if path.is_file():
+            print(f'{name} is now in its source\'s folder: using {alias}')
+            return path.resolve()
+    return None
+
+
+def _retype_document_moves(
+    archive_root: Path,
+    fha_config: dict,
+    record_path: Path,
+    entries: list[dict],
+    skip: dict | None,
+    sid: str,
+    old_type: str,
+    new_type: str,
+) -> list[dict]:
+    """The documents-root files that follow a source to its new type's folder.
+
+    When a record retyped from `other` to `census` moves to
+    `sources/census/`, its scans move to `documents/census/` with it, so
+    they are not left behind in a folder that no longer matches (SPEC
+    §12.1). A file flat in the old type folder moves flat; one in the
+    source's own folder there moves with that folder's name. A file in a
+    folder the human made, a file whose name does not carry this source's
+    s-id, and a file another record also lists all stay where they are.
+    A file whose new place is already taken refuses the whole retype, so
+    nothing is ever overwritten. `skip` is the entry the caller moves
+    itself. Returns `{'src', 'dest', 'old_alias', 'new_alias'}` per move.
+    """
+    documents_root = resolve_path('documents', fha_config, archive_root)
+    old_dir = documents_root / source_documents_type_folder(old_type)
+    new_dir = documents_root / source_documents_type_folder(new_type)
+    if source_documents_type_folder(old_type) == source_documents_type_folder(new_type):
+        return []
+    old_folder = old_dir / record_path.stem
+    new_folder = new_dir / record_path.stem
+    moves: list[dict] = []
+    for entry in entries:
+        if entry is skip:
+            continue
+        alias = str(entry.get('file') or '')
+        if alias.replace('\\', '/').split('/', 1)[0] != 'documents':
+            continue
+        path = resolve_path(alias, fha_config, archive_root)
+        if not path.is_file():
+            continue
+        if _same_dir(path.parent, old_dir):
+            dest = new_dir / path.name
+        elif _same_dir(path.parent, old_folder):
+            dest = new_folder / path.name
+        else:
+            continue
+        if (_filename_has_source_id(path) != sid.lower()
+                or _listed_by_another_record(archive_root, alias, record_path)):
+            continue
+        if dest.exists() or any(m['dest'] == dest for m in moves):
+            raise ProcessError(
+                f'{path.name} would move to {_rel(dest.parent, archive_root)} with the '
+                f'source\'s new type, but a file of that name is already there. Move or '
+                'rename that file first, then re-run. Nothing was moved.')
+        moves.append({'src': path, 'dest': dest, 'old_alias': alias,
+                      'new_alias': path_to_alias(dest, 'documents', fha_config, archive_root)})
+    return moves
 
 
 def _today() -> str:
@@ -2406,8 +2651,19 @@ def process_document(
     # inbox relocation is not), and an external or '..'-relative documents
     # root would otherwise never compare equal. DNA never reaches this branch
     # (refused above unless already under documents/dna/).
-    if file_path.parent.resolve() == documents_root.resolve():
-        new_path = documents_root / _record_subdir(source_type) / new_name
+    #
+    # A scan with a back is two files, so both go into the source's own
+    # folder, `documents/{type}/{slug}_{s-id}/`, where a person browsing the
+    # drive sees the front and back together (SPEC §12.1). That holds for a
+    # file at the root's top level and for one dropped flat in its type
+    # folder; a file in a folder the human made stays there.
+    type_dir = documents_root / source_documents_type_folder(source_type)
+    if back_sibling is not None and (_same_dir(file_path.parent, documents_root)
+                                     or _same_dir(file_path.parent, type_dir)):
+        new_path = source_documents_folder(
+            documents_root, source_type, f'{final_slug}_{sid}') / new_name
+    elif file_path.parent.resolve() == documents_root.resolve():
+        new_path = type_dir / new_name
     else:
         new_path = file_path.with_name(new_name)
 
@@ -2492,7 +2748,7 @@ def process_document(
     if keyword_targets:
         backup = _open_backup(archive_root, fha_config, backup, keyword_targets)
     try:
-        new_path.parent.mkdir(parents=True, exist_ok=True)
+        _make_folder_for(new_path.parent, undo)
         file_path.rename(new_path)
         undo.append((f'move {new_path.name} back to {file_path.name}',
                      lambda: new_path.rename(file_path)))
@@ -3588,15 +3844,14 @@ def process_bundle(
     scaffolded from the notes (frontmatter hints → §14 fields, prose → ## Notes),
     its `files:` lists every asset, and the emptied bundle folder is deleted.
 
-    Destination convention: documents land in `documents/{subdir}/` (the same
-    plural/`proofs` mapping `_record_subdir` gives the record), photos at the top
-    of the photos root - or in `photo_dest_dir`, the library folder `--dest`
-    names (#275), already checked by `_validate_dest_subpath`. SPEC §12 treats
-    asset subfolders as free projection ("folders are projection"), so the exact subfolder is an implementation
-    choice, not spec law; what SPEC §12.1 pins down - shared S-id, the `[-role]`
-    filename grammar for documents, the SOURCE: keyword for photos, notes →
-    ## Notes, and the folder dissolving - is honored exactly. The bundle folder
-    itself carries no durable meaning; the minted S-id binds the assets.
+    Destination: two or more documents land together in the source's own
+    folder, `documents/{type}/{slug}_{s-id}/` (SPEC §12.1), so a person
+    browsing the drive sees one capture's files side by side; a single
+    document files flat in `documents/{type}/`. Photos go to the top of the
+    photos root, or to `photo_dest_dir`, the library folder `--dest` names
+    (#275), already checked by `_validate_dest_subpath`. The inbox bundle
+    folder itself goes away once emptied: the minted S-id, carried in every
+    file's name or keyword, is what binds the assets.
 
     `source_type` is `--type`. It outranks the notes' own `source_type:` hint,
     which outranks the all-photos inference, and it decides each asset's root
@@ -3627,7 +3882,7 @@ def process_bundle(
         names = ', '.join(unsupported)
         raise ProcessError(
             f'bundle folder {folder.name} contains unsupported non-file entries: {names}. '
-            'Move nested folders out before dissolving the bundle.'
+            'Move nested folders out before processing the bundle.'
         )
 
     assets = sorted(
@@ -3673,7 +3928,7 @@ def process_bundle(
             if hinted_type not in SOURCE_TYPES:
                 raise ProcessError(
                     f"{notes_path.name} hints {format_source_type_error(hinted_type)} "
-                    'Fix the notes before dissolving the bundle.'
+                    'Fix the notes before processing the bundle.'
                 )
             stated_type = hinted_type
     bundle_rule = None
@@ -3733,10 +3988,24 @@ def process_bundle(
         primary = assets[0]
 
     sid = attach['sid'] if attach is not None else _mint_one_source_id(archive_root)
-    # Documents file into the drawer of the source they belong to: its own
-    # record folder's name for a source that already exists.
-    doc_dir = documents_root / (attach['record_path'].parent.name if attach is not None
-                                else _record_subdir(source_type))
+    # A bundle's documents stay together in the source's own folder,
+    # `documents/{type}/{slug}_{s-id}/`, so the pages of one capture are not
+    # scattered among every other source of that type (SPEC §12.1). A bundle
+    # with one document and its photos files it flat, as a single file may.
+    # Files joining an existing source follow that source's own files
+    # (`_documents_home_for_existing_source`); the one file that has to move
+    # into a new folder first is `first_move`.
+    doc_count = sum(1 for kind in asset_kinds.values() if kind == 'document')
+    first_move = None
+    if attach is not None and doc_count:
+        attach_meta = parse_frontmatter_strict(attach['old_text']) or {}
+        doc_dir, first_move = _documents_home_for_existing_source(
+            archive_root, fha_config, attach['record_path'], attach_meta,
+            attach['old_text'], sid, adding=doc_count)
+    elif doc_count > 1:
+        doc_dir = source_documents_folder(documents_root, source_type, f'{final_slug}_{sid}')
+    else:
+        doc_dir = documents_root / source_documents_type_folder(source_type)
 
     # Plan every asset's destination + inventory entry before touching disk, so a
     # collision is caught (and previewed) before any move happens.
@@ -3778,6 +4047,8 @@ def process_bundle(
             # also never land on a name it already has on disk.
             taken = {item['dest'].name.lower() for item in plan
                      if item['kind'] == 'document'}
+            if first_move is not None:
+                taken.add(first_move['dest'].name.lower())
             new_name = f'{base}{suffix}_{sid}{asset.suffix}'
             n = 2
             while new_name.lower() in taken or (attach is not None and (doc_dir / new_name).exists()):
@@ -3848,6 +4119,15 @@ def process_bundle(
         external_links=_sidecar_external_links(sidecar_meta),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
     )
+    if first_move is not None:
+        text, moved_lines = _rewrite_file_line(
+            text, first_move['old_alias'], first_move['new_alias'])
+        if moved_lines != 1:
+            raise ProcessError(
+                f'{_rel(record_path, archive_root)} lists {first_move["old_alias"]} in a way '
+                'fha cannot rewrite exactly, so it cannot be moved into the source\'s own '
+                'folder. Run `fha lint` to find the spot, fix it by hand, then process the '
+                'bundle again. Nothing was changed.')
 
     # The files the keyword goes into, so a safety-copy warning names the
     # right kind of file (PR #287).
@@ -3860,6 +4140,9 @@ def process_bundle(
                   'the source you said they belong with')
         else:
             print(f'[dry-run] Would mint {sid} for bundle {folder.name} ({len(assets)} files)')
+        if first_move is not None:
+            print(f'[dry-run] Would make the folder {_rel(doc_dir, archive_root)} for this '
+                  f'source\'s files and move {_rel(first_move["src"], archive_root)} into it')
         for item in plan:
             if item['kind'] == 'photo':
                 verb = 'move + embed SOURCE in'
@@ -3878,7 +4161,7 @@ def process_bundle(
                   'notes to its Notes')
         else:
             print(f'[dry-run] Would scaffold {_rel(record_path, archive_root)}')
-        print(f'[dry-run] Would delete the dissolved bundle folder {folder.name}')
+        print(f'[dry-run] Would remove the emptied bundle folder {folder.name}')
         return EXIT_CLEAN
 
     # Only when the bundle holds a file to keyword (a photo, or a document in
@@ -3900,8 +4183,14 @@ def process_bundle(
             created_dest_dirs.append(probe)
             probe = probe.parent
     try:
+        if first_move is not None:
+            _make_folder_for(doc_dir, undo)
+            first_src, first_dest = first_move['src'], first_move['dest']
+            first_src.rename(first_dest)
+            undo.append((f'move {first_dest.name} back to {_rel(first_src, archive_root)}',
+                         lambda s=first_src, d=first_dest: d.rename(s)))
         for item in plan:
-            item['dest'].parent.mkdir(parents=True, exist_ok=True)
+            _make_folder_for(item['dest'].parent, undo)
             src, dest = item['src'], item['dest']
             src.rename(dest)
             undo.append((f'move {dest.name} back to {src.name}',
@@ -3960,7 +4249,7 @@ def process_bundle(
         failed.extend(_run_undo(undo))
         _remove_empty_dirs(created_dest_dirs)
         if failed:
-            print(f'ERROR: bundle dissolution failed, and the rollback could not '
+            print(f'ERROR: filing the bundle failed, and the rollback could not '
                   f'finish: {e}', file=sys.stderr)
             print('Could not undo: ' + '; '.join(failed) + '.', file=sys.stderr)
             print('The archive may be inconsistent - a file may still sit in its '
@@ -3968,7 +4257,7 @@ def process_bundle(
                   'record. Run `fha doctor` to see what is off; `fha reconcile` '
                   're-ties a stranded file to its record.', file=sys.stderr)
         else:
-            print(f'ERROR: bundle dissolution failed, rolled back: {e}', file=sys.stderr)
+            print(f'ERROR: filing the bundle failed, rolled back: {e}', file=sys.stderr)
         return EXIT_FAILURE
 
     _discard_undo_copies(undo_copies)
@@ -3977,6 +4266,9 @@ def process_bundle(
     if attach is not None:
         print(f'Added {len(assets)} files from bundle {folder.name} to {sid}, '
               'the source you said they belong with')
+        if first_move is not None:
+            print(f'Made the folder {_rel(doc_dir, archive_root)} for this source\'s files '
+                  f'and moved {first_move["src"].name} into it')
     else:
         print(f'Minted {sid} for bundle {folder.name}')
     for item in plan:
@@ -4000,7 +4292,7 @@ def process_bundle(
         print(f'Listed them in {_rel(record_path, archive_root)} and added their notes to its Notes')
     else:
         print(f'Scaffolded {_rel(record_path, archive_root)} with {len(assets)} files')
-    print(f'Dissolved bundle folder {folder.name}')
+    print(f'Removed the emptied bundle folder {folder.name}')
     return EXIT_CLEAN
 
 
@@ -4923,17 +5215,18 @@ def _attach_more_engine(
         if copy:
             suffix = f'-{_slugify(copy)}{suffix}'
         new_name = f'{base}{suffix}_{sid}{more_file.suffix}'
-    # Same destination rule as process_document (TOOLING §6): a pre-filed
-    # attachment renames in place; one sitting at the documents root TOP
-    # level files WITH its source - beside a document primary (honoring
-    # whatever subfolder the human chose for it, or staying flat beside a
-    # legacy flat-filed primary), else into documents/{type}/ (the record
-    # dir name IS _record_subdir(source_type) for every scaffold path).
+    # The two pages of one letter sit together on the drive (SPEC §12.1). A
+    # pre-filed attachment renames in place; one at the documents root's top
+    # level files with its source: into the source's own folder when it has
+    # one; when its only document sits flat in its type folder, that folder
+    # is made and the first file moves in beside the new one (`first_move`);
+    # beside its documents when they sit in a folder the human made; else
+    # into documents/{type}/.
+    first_move = None
     if more_file.parent.resolve() == documents_root.resolve():
-        if _is_under(primary_path, documents_root):
-            dest_dir = primary_path.parent
-        else:
-            dest_dir = documents_root / record_path.parent.name
+        dest_dir, first_move = _documents_home_for_existing_source(
+            archive_root, fha_config, record_path, meta_for_check, record_text_for_check,
+            sid, adding=1, anchor=primary_path)
         new_path = dest_dir / new_name
     else:
         new_path = more_file.with_name(new_name)
@@ -5076,6 +5369,12 @@ def _attach_more_engine(
             + (f' (copy {copy})' if copy else '') + '. Give this one its own role or '
             f'a copy letter, e.g. `--more "{more_shown or more_file.name}" {_slugify(role)}:b`, '
             'then run it again. Nothing was changed.')
+    if first_move is not None and first_move['dest'].name.lower() == new_name.lower():
+        raise ProcessError(
+            f'{new_name} is the name this source\'s main file already has, so the two '
+            'cannot share its folder. Give this one its own role or a copy letter, e.g. '
+            f'`--more "{more_shown or more_file.name}" {_slugify(role)}:b`, then run it '
+            'again. Nothing was changed.')
 
     more_dest_display = (new_name if new_path.parent == more_file.parent
                          else _rel(new_path, archive_root))
@@ -5084,6 +5383,9 @@ def _attach_more_engine(
     if dry_run:
         if takes_keyword:
             _open_backup(archive_root, fha_config, backup, [new_path])
+        if first_move is not None:
+            print(f'[dry-run] Would make the folder {_rel(new_path.parent, archive_root)} for '
+                  f'this source\'s files and move {first_move["src"].name} into it')
         if needs_move:
             print(f'[dry-run] Would rename {more_file.name} -> {more_dest_display}')
         else:
@@ -5139,13 +5441,27 @@ def _attach_more_engine(
         print(f'ERROR: could not add files: entry to '
               f'{_rel(record_path, archive_root)}: {e}', file=sys.stderr)
         return EXIT_FAILURE
+    if first_move is not None:
+        new_text, moved_lines = _rewrite_file_line(
+            new_text, first_move['old_alias'], first_move['new_alias'])
+        if moved_lines != 1:
+            print(f'ERROR: {_rel(record_path, archive_root)} changed while this ran, so '
+                  f'{first_move["old_alias"]} could not be moved into the source\'s own '
+                  'folder. Run the same command again. Nothing was changed.', file=sys.stderr)
+            return EXIT_FAILURE
     keyword_warning: str | None = None
     undo_copies: list[Path] = []
     if takes_keyword:
         backup = _open_backup(archive_root, fha_config, backup, [new_path])
     try:
+        if first_move is not None:
+            _make_folder_for(new_path.parent, undo)
+            first_src, first_dest = first_move['src'], first_move['dest']
+            first_src.rename(first_dest)
+            undo.append((f'move {first_dest.name} back to {_rel(first_src, archive_root)}',
+                         lambda: first_dest.rename(first_src)))
         if needs_move:
-            new_path.parent.mkdir(parents=True, exist_ok=True)
+            _make_folder_for(new_path.parent, undo)
             more_file.rename(new_path)
             undo.append((f'move {new_path.name} back to {more_file.name}',
                          lambda: new_path.rename(more_file)))
@@ -5187,6 +5503,9 @@ def _attach_more_engine(
     _discard_undo_copies(undo_copies)
     if takes_keyword:
         _flush_backup_messages(backup)
+    if first_move is not None:
+        print(f'Made the folder {_rel(new_path.parent, archive_root)} for this source\'s '
+              f'files and moved {first_move["src"].name} into it')
     if needs_move:
         print(f'Renamed {more_file.name} -> {more_dest_display}')
     else:
@@ -5634,9 +5953,10 @@ def process_refile(
     so an unmatchable line refuses up front instead of rolling back. Line
     endings are preserved exactly (read_text_exact/write_text_exact_atomic).
 
-    Deliberately out of scope for v1: re-typing (`refile` moves location,
-    never `source_type`), same-root moves (reconcile's domain), and moving the
-    RECORD file between sources/{type}/ directories.
+    `new_type` (`--type`) retypes the source in the same step: the record
+    moves to `sources/{type}/` and its other documents-root files move to
+    the new type's folder with it (`_retype_document_moves`, SPEC §12.1).
+    Same-root moves stay out of scope (reconcile's domain).
 
     Returns 0 on success or dry-run, 1 when the record is not found, 3 on any
     refusal or rolled-back failure (raised as ProcessError for the CLI layer
@@ -5942,7 +6262,7 @@ def process_refile(
         if dest:
             dest_dir = _validate_dest_subpath(documents_root, dest, 'documents')
         else:
-            dest_dir = documents_root / _record_subdir(resolved_type)
+            dest_dir = documents_root / source_documents_type_folder(resolved_type)
         rec_stem = record_path.stem
         m = _FILENAME_SOURCE_ID_RE.search(rec_stem)
         slug = rec_stem[:m.start()] if m else _slugify(rec_stem)
@@ -5957,8 +6277,26 @@ def process_refile(
             suffix = f'-{_slugify(str(copy))}{suffix}'
         new_name = f'{slug}{suffix}_{sid}{src.suffix}'
 
+    # A retype carries the source's other documents to the new type's folder
+    # in the same step, and a file coming into the documents root joins the
+    # source's own folder when it has one, so its files stay together.
+    retype_moves = (_retype_document_moves(archive_root, fha_config, record_path, entries,
+                                           entry, sid, current_type, resolved_type)
+                    if resolved_type != current_type else [])
+    if to == 'documents' and not dest:
+        own_folder = source_documents_folder(documents_root, resolved_type, record_path.stem)
+        moved_to = {m['old_alias']: m['dest'] for m in retype_moves}
+        for other in entries:
+            other_alias = str(other.get('file') or '')
+            if other is entry or other_alias.replace('\\', '/').split('/', 1)[0] != 'documents':
+                continue
+            final = moved_to.get(other_alias) or resolve_path(other_alias, fha_config, archive_root)
+            if _same_dir(final.parent, own_folder) or final.parent == own_folder:
+                dest_dir = own_folder
+                break
+
     dest_path = dest_dir / new_name
-    if dest_path.exists():
+    if dest_path.exists() or any(m['dest'] == dest_path for m in retype_moves):
         raise ProcessError(
             f'destination already exists: {_rel(dest_path, archive_root)} - '
             'move or rename that file first, then re-run.')
@@ -6007,6 +6345,19 @@ def process_refile(
                 f'the record cannot move to {_rel(new_record_path, archive_root)} - '
                 'a file is already there. Move or rename it first, then re-run. '
                 'Nothing was moved.')
+    for move in retype_moves:
+        rewritten, moved_lines = _rewrite_file_line(
+            rewritten, move['old_alias'], move['new_alias'])
+        if moved_lines != 1:
+            raise ProcessError(
+                f'{record_path.name}: could not find a single files: line for '
+                f'{move["old_alias"]!r} to point at its new type\'s folder. Fix it by hand '
+                '(`fha lint` names the spot), then re-run. Nothing was moved.')
+    if _file_line_count(rewritten) != _file_line_count(old_text):
+        raise ProcessError(
+            f'{record_path.name}: rewriting the files: entries would change the '
+            'shape of its files: list, so nothing was done. Fix the entry by hand '
+            '(`fha lint` names the spot). Nothing was moved.')
 
     if to == _PHOTO_DIR:
         note = (f'Refiled {_today()}: {stored_alias} -> {new_alias} '
@@ -6022,6 +6373,9 @@ def process_refile(
         note += (f' Its type was corrected from {current_type} to {resolved_type}, '
                  f'so the record moved to sources/{_record_subdir(resolved_type)}/ '
                  'with it.')
+        if retype_moves:
+            note += (f' Its other files moved to documents/'
+                     f'{source_documents_type_folder(resolved_type)}/ too.')
 
     rew_lines = rewritten.split('\n')
     bounds = frontmatter_fence_span(rew_lines)
@@ -6085,6 +6439,9 @@ def process_refile(
                       'the record\'s files: inventory would carry the identity alone.')
         print(f'[dry-run] Would rewrite the files: entry in '
               f'{_rel(record_path, archive_root)}: {stored_alias} -> {new_alias}')
+        for move in retype_moves:
+            print(f'[dry-run] Would move {move["old_alias"]} -> {move["new_alias"]} '
+                  f'(the {resolved_type} folder, with its record)')
         if new_record_path is not None:
             print(f'[dry-run] Would retype the record {current_type} -> {resolved_type} '
                   f'and move it to {_rel(new_record_path, archive_root)}')
@@ -6130,6 +6487,7 @@ def process_refile(
     created_dirs: list[Path] = []
     record_moved = False
     file_moved = False
+    retype_moved: list[dict] = []
     keyword_warning: str | None = None
     keyword_embedded = False
     # One policy object for the whole transaction: the forward keyword write and
@@ -6151,6 +6509,15 @@ def process_refile(
 
         _move_file(src, dest_path)
         file_moved = True
+
+        for move in retype_moves:
+            probe = move['dest'].parent
+            while not probe.exists() and probe != probe.parent:
+                created_dirs.append(probe)
+                probe = probe.parent
+            move['dest'].parent.mkdir(parents=True, exist_ok=True)
+            _move_file(move['src'], move['dest'])
+            retype_moved.append(move)
 
         if embed_keyword:
             if not keyword_supported:
@@ -6239,6 +6606,18 @@ def process_refile(
                 file_home = dest_path
                 move_back_error = move_exc
 
+        # 2a. Move the files that followed the retype back to the old type's
+        #     folder. One that cannot go back is named below: its name still
+        #     carries the s-id, so `fha reconcile` re-ties it.
+        retype_stuck: list[str] = []
+        for move in reversed(retype_moved):
+            try:
+                _move_file(move['dest'], move['src'])
+                undone.append(f'moved {move["dest"].name} back to '
+                              f'{_rel(move["src"], archive_root)}')
+            except Exception:
+                retype_stuck.append(_rel(move['dest'], archive_root))
+
         # 2b. Put the record file back in its own folder before step 3 writes to
         #     it, so the restore lands on the record's real path either way. If
         #     even that fails, step 3 writes wherever the record actually is.
@@ -6282,13 +6661,18 @@ def process_refile(
 
         # 4. Drop any now-empty folders this run created (deepest first). One that
         #    still holds the stranded file simply stays - it is reported below.
-        for d in reversed(created_dirs):
+        for d in sorted(created_dirs, key=lambda p: len(p.parts), reverse=True):
             try:
                 d.rmdir()
             except OSError:
                 pass
 
         rel_record = _rel(record_home, archive_root)
+        if retype_stuck:
+            print('WARNING: these files could not be moved back and are still at '
+                  + ', '.join(retype_stuck) + f'; {rel_record} lists them where they '
+                  'were. Run `fha reconcile` to re-tie them to the record.',
+                  file=sys.stderr)
         if move_back_error is None and record_consistent:
             # File is home AND the record was restored to its pre-refile text:
             # the only state that is truly a clean, complete rollback. Both
@@ -6392,6 +6776,8 @@ def process_refile(
     if record_moved and new_record_path is not None:
         print(f'Retyped the source {current_type} -> {resolved_type} and moved its '
               f'record to {_rel(new_record_path, archive_root)}')
+    for move in retype_moved:
+        print(f'Moved {move["old_alias"]} -> {move["new_alias"]} with it')
     print('Next: run `fha index` so searches see the new location, then '
           '`fha photoindex` to refresh the photo catalog'
           + (' (this file is new to it).' if to == _PHOTO_DIR
@@ -6821,7 +7207,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('file', metavar='FILE',
                    help='Asset file to process (or the processed asset, with --more); '
-                        'a folder triages its photos, or dissolves a notes.md bundle')
+                        'a folder triages its photos, or files a notes.md bundle as one source')
     p.add_argument('--root', metavar='PATH', help='Archive root')
     p.add_argument('--type', metavar='TYPE', dest='source_type',
                    help=f'What kind of source this is, e.g. census (default: '
@@ -6946,6 +7332,8 @@ def _run_process(args: argparse.Namespace) -> int:
     except ProcessError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_ERRORS
+    if file_path is None and getattr(args, 'more', None):
+        file_path = _moved_into_source_folder(args.file, archive_root, fha_config)
     if file_path is None:
         print(f'ERROR: {path_error}', file=sys.stderr)
         return EXIT_ERRORS

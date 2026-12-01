@@ -1207,7 +1207,7 @@ reviewing them come after, through the process-source and review-claims skills.
 
 | Argument | What it does |
 |---|---|
-| `FILE` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or dissolves a notes.md bundle |
+| `FILE` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or files a notes.md bundle as one source |
 | `--root` `PATH` | Archive root |
 | `--type` `TYPE` | What kind of source this is, e.g. census (default: other). Any type but photo files the asset in the documents root whatever its extension, so a scanned record supplied as a .jpg is filed as a record. A file already in the photo library is never moved out of it: the record is typed as asked and `fha process refile` is named as the way to move the file |
 | `--title` `TITLE` | Source title (also seeds the slug) |

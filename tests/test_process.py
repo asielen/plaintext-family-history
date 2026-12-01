@@ -1346,22 +1346,30 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(len(attached), 1)
 
     def test_more_root_top_attachment_files_beside_its_primary(self) -> None:
-        # Filing symmetry (TOOLING §6): an attachment sitting at the documents root TOP
-        # level files WITH its source - beside the primary, in whatever
-        # subfolder the human chose for it - never left flat at the root.
+        # Filing symmetry (TOOLING §6, SPEC §12.1): an attachment sitting at
+        # the documents root TOP level files WITH its source. Its only file
+        # sat flat in its type folder, so the source's own folder is made and
+        # that first file moves into it beside the new one.
         page1 = self.archive / 'documents' / 'census' / 'page1.txt'
         page1.write_text('p1', encoding='utf-8')
         self.assertEqual(self._run([str(page1), '--type', 'census']), EXIT_CLEAN)
         renamed1 = next((self.archive / 'documents' / 'census').glob('*_s-*.txt'))
         sid = renamed1.stem.split('_')[-1]
+        record = next((self.archive / 'sources' / 'census').glob(f'*_{sid}.md'))
 
         loose = self.archive / 'documents' / 'loose-page.txt'
         loose.write_text('p2', encoding='utf-8')
         rc = self._run([str(renamed1), '--more', str(loose), 'page-2'])
         self.assertEqual(rc, EXIT_CLEAN)
         self.assertFalse(loose.exists())
-        attached = list((self.archive / 'documents' / 'census').glob(f'*page-2*_{sid}.txt'))
+        folder = self.archive / 'documents' / 'census' / record.stem
+        attached = list(folder.glob(f'*page-2*_{sid}.txt'))
         self.assertEqual(len(attached), 1)
+        self.assertFalse(renamed1.exists())
+        self.assertEqual((folder / renamed1.name).read_text(encoding='utf-8'), 'p1')
+        files = [f['file'] for f in read_record(record)['meta']['files']]
+        self.assertEqual(files, [f'documents/census/{record.stem}/{renamed1.name}',
+                                 f'documents/census/{record.stem}/{attached[0].name}'])
         # nothing left flat at the root top
         self.assertEqual([p for p in (self.archive / 'documents').iterdir()
                           if p.is_file()], [])
@@ -1456,8 +1464,11 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(files[0]['is_primary'], 'true')
         self.assertEqual(files[1]['role'], 'back')
         self.assertEqual(files[1]['original_filename'], 'x-00200-back.pdf')
-        attached_back = list((self.archive / 'documents' / 'census').glob('*-back_s-*.pdf'))
+        # Front and back sit together in the source's own folder (SPEC §12.1).
+        attached_back = list((self.archive / 'documents' / 'census' / record.stem)
+                             .glob('*-back_s-*.pdf'))
         self.assertEqual(len(attached_back), 1)
+        self.assertEqual(files[0]['file'].rsplit('/', 1)[0], f'documents/census/{record.stem}')
 
     def test_document_back_sibling_auto_attached_from_inbox(self) -> None:
         # Same as above, but both files staged together in inbox/ - the
@@ -1644,9 +1655,10 @@ class ProcessTestCase(unittest.TestCase):
         self._assert_inbox_holds_only_processed()
         self.assertTrue(self._parked_path(front).is_file())
         self.assertTrue(self._parked_path(back).is_file())
-        attached = list((self.archive / 'documents' / 'census').glob(f'*back*_{sid}.txt'))
-        self.assertEqual(len(attached), 1)
         record = next((self.archive / 'sources' / 'census').glob('*_s-*.md'))
+        attached = list((self.archive / 'documents' / 'census' / record.stem)
+                        .glob(f'*back*_{sid}.txt'))
+        self.assertEqual(len(attached), 1)
         files = read_record(record)['meta']['files']
         self.assertEqual(len(files), 2)
         self.assertEqual(files[1]['role'], 'back')
@@ -1892,9 +1904,10 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(rc, EXIT_CLEAN)
 
         self.assertEqual(list((self.archive / 'photos').rglob('page-2*')), [])
-        attached = list((self.archive / 'documents' / 'census').glob('*page-2*_s-*.jpg'))
-        self.assertEqual(len(attached), 1)
         record = next((self.archive / 'sources' / 'census').glob('*_s-*.md'))
+        attached = list((self.archive / 'documents' / 'census' / record.stem)
+                        .glob('*page-2*_s-*.jpg'))
+        self.assertEqual(len(attached), 1)
         files = read_record(record)['meta']['files']
         self.assertEqual(len(files), 2)
         self.assertEqual(files[1]['role'], 'page-2')
@@ -3564,7 +3577,9 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(added['record-data.json']['role'], 'site-data')
         for f in added.values():
             self.assertTrue(f['file'].endswith(f'_{sid}' + Path(f['file']).suffix), f)
-            self.assertTrue(f['file'].startswith('documents/land-record/'), f)
+            # Image 11 was filed as a two-file bundle, so the deed already has
+            # its own folder, and image 12 joins it (SPEC §12.1).
+            self.assertTrue(f['file'].startswith(f'documents/land-record/{record.stem}/'), f)
             self.assertTrue((self.archive / f['file']).is_file(), f)
         notes = after.split('## Notes', 1)[1]
         self.assertIn('Image 11 of the deed', notes)
@@ -3581,6 +3596,67 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(self._snapshot_tree(self.archive), before)
         self.assertIn(f'Would add 2 files from bundle {bundle.name} to {sid}', out.getvalue())
         self.assertNotIn('Would mint', out.getvalue())
+
+    def _flatten(self, record: Path, keep: tuple[str, ...]) -> list[Path]:
+        """Put a filed source's documents flat in its type folder, as an older
+        fha filed them, keeping only the files whose names end with `keep`."""
+        text = record.read_text(encoding='utf-8')
+        flat = []
+        for f in read_record(record)['meta']['files']:
+            path = self.archive / f['file']
+            if not f['file'].endswith(keep):
+                path.unlink()
+                text = text.replace(f'  - file: {f["file"]}\n', '  - file: gone\n')
+                continue
+            dest = self.archive / 'documents' / 'land-record' / path.name
+            path.rename(dest)
+            text = text.replace(f['file'], f'documents/land-record/{path.name}')
+            flat.append(dest)
+        # Drop the entries of the files removed above, with their keys.
+        lines, out, skip = text.split('\n'), [], False
+        for line in lines:
+            if line == '  - file: gone':
+                skip = True
+                continue
+            if skip and line.startswith('    '):
+                continue
+            skip = False
+            out.append(line)
+        record.write_text('\n'.join(out), encoding='utf-8')
+        (self.archive / 'documents' / 'land-record' / record.stem).rmdir()
+        return flat
+
+    def test_attach_to_a_source_whose_one_file_sits_flat_makes_its_folder(self) -> None:
+        # SPEC §12.1: the source's only file moves into the new folder,
+        # beside the files joining it, and its files: line follows.
+        record, sid = self._filed_film_source()
+        [data] = self._flatten(record, ('.json',))
+        bundle = self._film_bundle(12, f'attach_to: {sid}\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self._run([str(bundle)]), EXIT_CLEAN)
+        folder = self.archive / 'documents' / 'land-record' / record.stem
+        self.assertFalse(data.exists())
+        self.assertTrue((folder / data.name).is_file())
+        files = [f['file'] for f in read_record(record)['meta']['files']]
+        self.assertEqual(len(files), 3)
+        for f in files:
+            self.assertTrue(f.startswith(f'documents/land-record/{record.stem}/'), f)
+        self.assertIn('Made the folder', out.getvalue())
+
+    def test_attach_to_a_source_with_several_flat_files_moves_none_of_them(self) -> None:
+        # Files an older fha left flat are `fha reorganize`'s to tidy: the
+        # new files go beside them and nothing already filed moves.
+        record, sid = self._filed_film_source()
+        flat = self._flatten(record, ('.json', '.jpg'))
+        bundle = self._film_bundle(12, f'attach_to: {sid}\n')
+        self.assertEqual(self._run([str(bundle)]), EXIT_CLEAN)
+        for path in flat:
+            self.assertTrue(path.is_file(), path)
+        files = [f['file'] for f in read_record(record)['meta']['files']]
+        self.assertEqual(len(files), 4)
+        for f in files:
+            self.assertEqual(f.count('/'), 2, f)
 
     def test_attach_to_a_source_that_is_not_there_changes_nothing_and_says_what_to_do(self) -> None:
         bundle = self._film_bundle(12, 'attach_to: s-0a1b2c3d4e\n')
@@ -3833,7 +3909,7 @@ class ProcessTestCase(unittest.TestCase):
         names = [PurePosixPath(f['file']).name for f in files]
         self.assertEqual(len(names), 3)
         self.assertEqual(len({n.lower() for n in names}), 3, names)
-        filed = list((self.archive / 'documents' / 'newspaper').glob('*.jpg'))
+        filed = list((self.archive / 'documents' / 'newspaper' / record.stem).glob('*.jpg'))
         self.assertEqual(sorted(p.read_bytes() for p in filed),
                          [b'\xff\xd8\xff clipping', b'\xff\xd8\xff obit'])
 
@@ -4678,11 +4754,13 @@ class TypeFlagRoutingTests(unittest.TestCase):
             rc = self._run([str(bundle), '--type', 'census'])
 
         self.assertEqual(rc, EXIT_CLEAN)
-        self.assertFalse(bundle.exists(), 'the bundle folder dissolves')
-        filed = sorted(p.name for p in (self.archive / 'documents' / 'census').glob('*_s-*.jpg'))
-        self.assertEqual(len(filed), 2, filed)
+        self.assertFalse(bundle.exists(), 'the emptied inbox bundle folder goes')
         records = list((self.archive / 'sources' / 'census').glob('*_s-*.md'))
         self.assertEqual(len(records), 1)
+        # Two pages: they sit together in the source's own folder (SPEC §12.1).
+        filed = sorted(p.name for p in (self.archive / 'documents' / 'census' / records[0].stem)
+                       .glob('*_s-*.jpg'))
+        self.assertEqual(len(filed), 2, filed)
         self.assertEqual(read_record(records[0])['meta']['source_type'], 'census')
         self._assert_photos_root_untouched(renames)
         # SPEC §14: exactly one file - the first page, chosen with no hint -

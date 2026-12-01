@@ -1652,6 +1652,138 @@ class ProcessRefileTestCase(unittest.TestCase):
         self.assertIn('fha reconcile', err)
         self.assertNotIn('--type', err)
 
+    # -- a retype carries the source's other documents along (SPEC §12.1) ------
+    #
+    # A source retyped from photo to census moves to sources/census/; its
+    # transcript sitting in documents/photos/ must follow to documents/census/,
+    # or a person browsing the drive finds it under the wrong kind of record.
+
+    _RETYPE = [SID, '--file', 'portrait.jpg', '--to', 'documents', '--yes', '--type', 'census']
+
+    def _photo_source_with_documents(self, docs: dict[str, bytes]) -> tuple[Path, Path]:
+        """A photo source that also lists documents-root files (alias -> bytes)."""
+        asset = self.archive / 'photos' / '1880' / 'portrait.jpg'
+        asset.write_bytes(b'jpegbytes')
+        entries = '  - file: photos/1880/portrait.jpg\n    is_primary: true\n'
+        for alias, data in docs.items():
+            path = self.archive / alias
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            entries += f'  - file: {alias}\n    role: transcript\n'
+        record = self.archive / 'sources' / 'photos' / f'portrait_{SID}.md'
+        record.write_bytes(_record_text(entries, source_type='photo').encode('utf-8'))
+        return asset, record
+
+    def test_retype_moves_a_flat_document_to_the_new_type_folder(self) -> None:
+        self._install_photo_store()
+        alias = f'documents/photos/portrait-transcript_{SID}.md'
+        self._photo_source_with_documents({alias: b'words'})
+
+        rc, out, err = self._run_captured(self._RETYPE)
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        moved = self.archive / 'documents' / 'census' / f'portrait-transcript_{SID}.md'
+        self.assertEqual(moved.read_bytes(), b'words')
+        self.assertFalse((self.archive / alias).exists())
+        new_record = self.archive / 'sources' / 'census' / f'portrait_{SID}.md'
+        files = [e['file'] for e in read_record(new_record)['meta']['files']]
+        self.assertEqual(files, [f'documents/census/portrait_{SID.lower()}.jpg',
+                                 f'documents/census/portrait-transcript_{SID}.md'])
+        self.assertIn(f'Moved {alias} -> documents/census/portrait-transcript_{SID}.md', out)
+
+    def test_retype_keeps_a_source_folder_and_the_refiled_file_joins_it(self) -> None:
+        self._install_photo_store()
+        folder = f'documents/photos/portrait_{SID}'
+        self._photo_source_with_documents({
+            f'{folder}/portrait-transcript_{SID}.md': b'words',
+            f'{folder}/portrait-notes_{SID}.md': b'notes',
+        })
+
+        rc, _out, err = self._run_captured(self._RETYPE)
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        new_folder = self.archive / 'documents' / 'census' / f'portrait_{SID}'
+        self.assertEqual(sorted(p.name for p in new_folder.iterdir()), sorted([
+            f'portrait-transcript_{SID}.md', f'portrait-notes_{SID}.md',
+            f'portrait_{SID.lower()}.jpg']))
+        self.assertEqual(list((self.archive / folder).iterdir()), [])
+        new_record = self.archive / 'sources' / 'census' / f'portrait_{SID}.md'
+        for entry in read_record(new_record)['meta']['files']:
+            self.assertTrue(entry['file'].startswith(f'documents/census/portrait_{SID}/'), entry)
+
+    def test_retype_leaves_shared_and_hand_placed_files_where_they_are(self) -> None:
+        self._install_photo_store()
+        shared = f'documents/photos/kit-inventory_{SID}.csv'
+        hand = f'documents/photos/Grandma box/portrait-letter_{SID}.pdf'
+        self._photo_source_with_documents({shared: b'csv', hand: b'pdf'})
+        other = self.archive / 'sources' / 'photos' / 'other_s-0000000001.md'
+        other.write_bytes(_record_text(f'  - file: {shared}\n').replace(
+            f'id: {SID}', 'id: s-0000000001').encode('utf-8'))
+
+        rc, _out, err = self._run_captured(self._RETYPE)
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertTrue((self.archive / shared).is_file(), 'a shared file stays flat')
+        self.assertTrue((self.archive / hand).is_file(), 'a folder the human made is kept')
+        new_record = self.archive / 'sources' / 'census' / f'portrait_{SID}.md'
+        files = [e['file'] for e in read_record(new_record)['meta']['files']]
+        self.assertIn(shared, files)
+        self.assertIn(hand, files)
+
+    def test_retype_never_overwrites_a_file_at_the_new_place(self) -> None:
+        self._install_photo_store()
+        alias = f'documents/photos/portrait-transcript_{SID}.md'
+        self._photo_source_with_documents({alias: b'words'})
+        taken = self.archive / 'documents' / 'census' / f'portrait-transcript_{SID}.md'
+        taken.write_bytes(b'someone else')
+        before = self._snapshot_tree(self.archive)
+
+        rc, _out, err = self._run_captured(self._RETYPE)
+
+        self.assertEqual(rc, EXIT_FAILURE)
+        self.assertIn('already there', err)
+        self.assertEqual(self._snapshot_tree(self.archive), before)
+        self.assertEqual(taken.read_bytes(), b'someone else')
+
+    def test_retype_dry_run_names_the_move_and_writes_nothing(self) -> None:
+        self._install_photo_store()
+        alias = f'documents/photos/portrait-transcript_{SID}.md'
+        self._photo_source_with_documents({alias: b'words'})
+        before = self._snapshot_tree(self.archive)
+
+        rc, out, err = self._run_captured(
+            [SID, '--file', 'portrait.jpg', '--to', 'documents', '--type', 'census', '--dry-run'])
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertIn(f'Would move {alias} -> documents/census/portrait-transcript_{SID}.md', out)
+        self.assertEqual(self._snapshot_tree(self.archive), before)
+
+    def test_retype_rollback_puts_the_moved_document_back(self) -> None:
+        self._install_photo_store()
+        alias = f'documents/photos/portrait-transcript_{SID}.md'
+        asset, record = self._photo_source_with_documents({alias: b'words'})
+        before_record = record.read_bytes()
+        real_write = process.write_text_exact_atomic
+        calls = []
+
+        def failing_write(path, text):
+            # The forward write fails; the rollback's restore goes through.
+            calls.append(path)
+            if len(calls) == 1:
+                raise OSError('simulated disk full')
+            return real_write(path, text)
+
+        process.write_text_exact_atomic = failing_write
+        rc, _out, err = self._run_captured(self._RETYPE)
+
+        self.assertEqual(rc, EXIT_FAILURE)
+        self.assertIn('rolled back', err)
+        self.assertTrue((self.archive / alias).is_file())
+        self.assertTrue(asset.is_file())
+        self.assertFalse((self.archive / 'documents' / 'census'
+                          / f'portrait-transcript_{SID}.md').exists())
+        self.assertEqual(record.read_bytes(), before_record)
+
     def test_refile_into_photos_does_not_twin_a_keyword_an_older_tool_wrote(self) -> None:
         # A scan an older fha filed as a document already carries
         # `SOURCE: S-…` inside it. Carrying it into the photo library must not
