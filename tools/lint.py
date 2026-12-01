@@ -541,6 +541,13 @@ class Registry:
         # Source meta: {S-id: meta_dict}
         self.source_meta: dict[str, dict] = {}
 
+        # Every readable source record's `files:` list, id or not, duplicate
+        # id or not: [(path, meta)]. W183/W184 feed it all to the layout rule,
+        # because a scan an id-less note also lists is shared and
+        # `fha reorganize` leaves it where it is; lint must not ask him to run
+        # a reorganize that then moves nothing.
+        self.source_file_lists: list[tuple[Path, dict]] = []
+
         # Source record bodies: {S-id: body_text}, kept for W137's prose scan.
         self.source_bodies: dict[str, str] = {}
 
@@ -2146,6 +2153,7 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
         _register_unread_record_id(path, registry)
         return
     meta = rec['meta']
+    registry.source_file_lists.append((path, meta))   # W183/W184 ownership
 
     for code, msg in rec['parse_errors']:
         findings.append(Finding('E', code, path, msg))
@@ -5901,19 +5909,19 @@ def _source_folder_drift(
     file left in another type's folder after the record's type changed, or a
     single-file source's file loose at the documents root. A source can be in
     both."""
+    # Every readable record counts toward which files are shared (an id-less
+    # note or a copied record listing the same scan makes it shared, and
+    # reorganize then leaves it flat); only records with a usable id are named.
     records = []
-    paths: dict[str, Path | None] = {}
-    for sid, meta in registry.source_meta.items():
-        path = registry.source_paths.get(sid)
-        if path is None:
-            continue
-        paths[path.stem] = path
+    paths: dict[str, Path | None] = {
+        p.stem: p for p in registry.source_paths.values()}
+    for path, meta in registry.source_file_lists:
         records.append((path.stem, str(meta.get('source_type') or 'other').strip() or 'other',
                         meta.get('files') or []))
     drift: dict[str, list[tuple[Path | None, str, list[tuple[str, str]]]]] = {
         'W183': [], 'W184': []}
     for stem, layout in sorted(source_documents_layout(records).items()):
-        if not layout.moves:
+        if not layout.moves or stem not in paths:
             continue
         own_type = layout.type_folder.split('/', 1)[1]
         by_code: dict[str, list[tuple[str, str]]] = {}

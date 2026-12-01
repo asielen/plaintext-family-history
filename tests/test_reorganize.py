@@ -1693,6 +1693,45 @@ class LintSourceFolderTests(unittest.TestCase):
         self.assertEqual(linted, {p.stem for p in plan['moves']})
         self.assertEqual(linted, {f'thing_{SID_A}', f'thing_{SID_B}'})
 
+    def _linted_and_planned(self):
+        import lint
+        _found, registry = self._lint()
+        drift = lint._source_folder_drift(registry)
+        linted = {stem for entries in drift.values() for _p, stem, _m in entries}
+        plan = reorganize._plan(self.archive, load_fha_yaml(self.archive),
+                                self.archive / 'documents', Result(),
+                                group_threshold=reorganize._DEFAULT_GROUP_THRESHOLD)
+        return linted, {p.stem for p in plan['moves']}
+
+    def test_a_scan_an_id_less_note_also_lists_is_shared_for_lint_too(self) -> None:
+        # He wrote sources/census/hartley-notes.md by hand (no id yet) and
+        # listed page 1 of the census in it. Reorganize leaves page 1 flat as
+        # shared, so page 2 alone stays flat too; lint must not tell him to
+        # run a reorganize that then moves nothing.
+        a = SID_A.lower()
+        self._source(SID_A, 'census', [f'documents/census/p1_{a}.jpg',
+                                       f'documents/census/p2_{a}.jpg'])
+        (self.archive / 'sources' / 'census' / 'hartley-notes.md').write_text(
+            '---\ntitle: Hartley notes\nsource_type: census\nfiles:\n'
+            f'  - file: documents/census/p1_{a}.jpg\n'
+            '---\n\n## Claims\n```yaml\n[]\n```\n', encoding='utf-8')
+        linted, planned = self._linted_and_planned()
+        self.assertEqual(planned, set())
+        self.assertEqual(linted, planned)
+
+    def test_a_copied_record_keeping_its_id_shares_the_scans_for_lint_too(self) -> None:
+        # He copied the census record to start a new one and the copy kept
+        # the id (lint's E001). Both list the same scans, so they are shared.
+        a = SID_A.lower()
+        self._source(SID_A, 'census', [f'documents/census/p1_{a}.jpg',
+                                       f'documents/census/p2_{a}.jpg'])
+        _write_record(self.archive, SID_A, 'census',
+                      [f'documents/census/p1_{a}.jpg', f'documents/census/p2_{a}.jpg'],
+                      slug='copy')
+        linted, planned = self._linted_and_planned()
+        self.assertEqual(planned, set())
+        self.assertEqual(linted, planned)
+
 
 if __name__ == '__main__':
     unittest.main()
