@@ -6656,6 +6656,12 @@ def process_refile(
                     record_text, move['old_alias'], move['new_alias'])[0]
         else:
             record_text = reapply_newline(final_text, old_text)
+            # The refiled text points every planned retype move at the new
+            # folder; one that never happened keeps its old line.
+            for move in retype_moves:
+                if move not in retype_moved:
+                    record_text = _rewrite_file_line(
+                        record_text, move['new_alias'], move['old_alias'])[0]
         record_consistent = True
         try:
             # Atomic, same as the forward write: the rollback restore must not
@@ -6686,12 +6692,15 @@ def process_refile(
                 pass
 
         rel_record = _rel(record_home, archive_root)
-        if retype_stuck:
+        if retype_stuck and record_consistent:
             print('WARNING: these files could not be moved back and are still at '
                   + ', '.join(retype_stuck) + f'; {rel_record} lists them there, so '
-                  'nothing is lost. Move them back by hand if you like, then run '
-                  '`fha reconcile` to re-tie them to the record.',
-                  file=sys.stderr)
+                  'nothing is lost.', file=sys.stderr)
+        elif retype_stuck:
+            print('WARNING: these files could not be moved back and are still at '
+                  + ', '.join(retype_stuck) + f', but {rel_record} could not be '
+                  'updated to say so. Once the record is restored, run `fha reconcile` '
+                  'to re-tie them to it.', file=sys.stderr)
         if move_back_error is None and record_consistent:
             # File is home AND the record was restored to its pre-refile text:
             # the only state that is truly a clean, complete rollback. Both

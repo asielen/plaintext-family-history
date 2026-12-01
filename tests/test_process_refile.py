@@ -1853,6 +1853,35 @@ class ProcessRefileTestCase(unittest.TestCase):
                 self.assertTrue((self.archive / entry['file']).is_file(),
                                 f'{record.name} lists {entry["file"]}, which is not there')
 
+    def test_retype_rollback_keeps_the_old_line_for_a_transcript_that_never_moved(self) -> None:
+        # The transcript's forward move fails (a locked file), then the photo
+        # cannot go back. The record keeps the refiled text for the photo, but
+        # the transcript never left documents/photos/, so its line must too.
+        self._install_photo_store()
+        alias = f'documents/photos/portrait-transcript_{SID}.md'
+        self._photo_source_with_documents({alias: b'words'})
+        real_move = process._move_file
+
+        def locked_transcript_and_lost_drive(src, dest):
+            if Path(src).name == f'portrait-transcript_{SID}.md':
+                raise OSError('simulated locked file')
+            if Path(dest).name == 'portrait.jpg':
+                raise OSError('simulated drive disconnected during rollback')
+            return real_move(src, dest)
+
+        process._move_file = locked_transcript_and_lost_drive
+        try:
+            rc, _out, _err = self._run_captured(self._RETYPE)
+        finally:
+            process._move_file = real_move
+
+        self.assertEqual(rc, EXIT_FAILURE)
+        self.assertTrue((self.archive / alias).is_file())
+        for record in (self.archive / 'sources').rglob(f'*_{SID}.md'):
+            for entry in read_record(record)['meta']['files']:
+                self.assertTrue((self.archive / entry['file']).is_file(),
+                                f'{record.name} lists {entry["file"]}, which is not there')
+
     def test_retype_rollback_lists_a_transcript_that_could_not_go_back_where_it_is(self) -> None:
         self._install_photo_store()
         alias = f'documents/photos/portrait-transcript_{SID}.md'
