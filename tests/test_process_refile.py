@@ -1816,6 +1816,78 @@ class ProcessRefileTestCase(unittest.TestCase):
                           / f'portrait-transcript_{SID}.md').exists())
         self.assertEqual(record.read_bytes(), before_record)
 
+    def test_retype_rollback_keeps_the_transcript_where_the_record_says(self) -> None:
+        # The record write fails, then the photo cannot go back (its drive
+        # vanished). The record is re-pointed at the refiled state, so the
+        # transcript must stay at its new place too, or the record lists it
+        # where it no longer is.
+        self._install_photo_store()
+        alias = f'documents/photos/portrait-transcript_{SID}.md'
+        self._photo_source_with_documents({alias: b'words'})
+        real_write = process.write_text_exact_atomic
+        calls = []
+
+        def failing_write(path, text):
+            calls.append(path)
+            if len(calls) == 1:
+                raise OSError('simulated disk full')
+            return real_write(path, text)
+
+        real_move = process._move_file
+
+        def photo_cannot_go_back(src, dest):
+            if Path(dest).name == 'portrait.jpg':
+                raise OSError('simulated drive disconnected during rollback')
+            return real_move(src, dest)
+
+        process.write_text_exact_atomic = failing_write
+        process._move_file = photo_cannot_go_back
+        try:
+            rc, _out, _err = self._run_captured(self._RETYPE)
+        finally:
+            process._move_file = real_move
+
+        self.assertEqual(rc, EXIT_FAILURE)
+        for record in (self.archive / 'sources').rglob(f'*_{SID}.md'):
+            for entry in read_record(record)['meta']['files']:
+                self.assertTrue((self.archive / entry['file']).is_file(),
+                                f'{record.name} lists {entry["file"]}, which is not there')
+
+    def test_retype_rollback_lists_a_transcript_that_could_not_go_back_where_it_is(self) -> None:
+        self._install_photo_store()
+        alias = f'documents/photos/portrait-transcript_{SID}.md'
+        self._photo_source_with_documents({alias: b'words'})
+        real_write = process.write_text_exact_atomic
+        calls = []
+
+        def failing_write(path, text):
+            calls.append(path)
+            if len(calls) == 1:
+                raise OSError('simulated disk full')
+            return real_write(path, text)
+
+        real_move = process._move_file
+
+        def transcript_cannot_go_back(src, dest):
+            if Path(dest).name == f'portrait-transcript_{SID}.md' and 'census' in str(src):
+                raise OSError('simulated locked file during rollback')
+            return real_move(src, dest)
+
+        process.write_text_exact_atomic = failing_write
+        process._move_file = transcript_cannot_go_back
+        try:
+            rc, _out, err = self._run_captured(self._RETYPE)
+        finally:
+            process._move_file = real_move
+
+        self.assertEqual(rc, EXIT_FAILURE)
+        self.assertNotIn('Nothing was left changed', err)
+        record = self.archive / 'sources' / 'photos' / f'portrait_{SID}.md'
+        files = [e['file'] for e in read_record(record)['meta']['files']]
+        self.assertIn(f'documents/census/portrait-transcript_{SID}.md', files)
+        for entry in files:
+            self.assertTrue((self.archive / entry).is_file(), entry)
+
     def test_refile_into_photos_does_not_twin_a_keyword_an_older_tool_wrote(self) -> None:
         # A scan an older fha filed as a document already carries
         # `SOURCE: S-…` inside it. Carrying it into the photo library must not

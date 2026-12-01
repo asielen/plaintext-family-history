@@ -6616,16 +6616,22 @@ def process_refile(
                 move_back_error = move_exc
 
         # 2a. Move the files that followed the retype back to the old type's
-        #     folder. One that cannot go back is named below: its name still
-        #     carries the s-id, so `fha reconcile` re-ties it.
+        #     folder, so every line of the record step 3 writes names a file
+        #     that is really there. When the main file could not go back, the
+        #     record keeps its refiled text, so these stay at their new places
+        #     with it. One that cannot go back is written into the restored
+        #     record where it actually is, and named below.
         retype_stuck: list[str] = []
-        for move in reversed(retype_moved):
-            try:
-                _move_file(move['dest'], move['src'])
-                undone.append(f'moved {move["dest"].name} back to '
-                              f'{_rel(move["src"], archive_root)}')
-            except Exception:
-                retype_stuck.append(_rel(move['dest'], archive_root))
+        retype_left: list[dict] = []
+        if file_home == src:
+            for move in reversed(retype_moved):
+                try:
+                    _move_file(move['dest'], move['src'])
+                    undone.append(f'moved {move["dest"].name} back to '
+                                  f'{_rel(move["src"], archive_root)}')
+                except Exception:
+                    retype_stuck.append(_rel(move['dest'], archive_root))
+                    retype_left.append(move)
 
         # 2b. Put the record file back in its own folder before step 3 writes to
         #     it, so the restore lands on the record's real path either way. If
@@ -6645,6 +6651,9 @@ def process_refile(
         #    strand the record on the missing old path.
         if file_home == src:
             record_text = old_text
+            for move in retype_left:
+                record_text = _rewrite_file_line(
+                    record_text, move['old_alias'], move['new_alias'])[0]
         else:
             record_text = reapply_newline(final_text, old_text)
         record_consistent = True
@@ -6679,8 +6688,9 @@ def process_refile(
         rel_record = _rel(record_home, archive_root)
         if retype_stuck:
             print('WARNING: these files could not be moved back and are still at '
-                  + ', '.join(retype_stuck) + f'; {rel_record} lists them where they '
-                  'were. Run `fha reconcile` to re-tie them to the record.',
+                  + ', '.join(retype_stuck) + f'; {rel_record} lists them there, so '
+                  'nothing is lost. Move them back by hand if you like, then run '
+                  '`fha reconcile` to re-tie them to the record.',
                   file=sys.stderr)
         if move_back_error is None and record_consistent:
             # File is home AND the record was restored to its pre-refile text:
@@ -6713,7 +6723,7 @@ def process_refile(
                       f'-XMP-lr:HierarchicalSubject-="SOURCE: {sid}" '
                       f'-overwrite_original_in_place "{rel_home}"`, then re-run.',
                       file=sys.stderr)
-            else:
+            elif not retype_stuck:
                 print(f'Nothing was left changed in {rel_record}.', file=sys.stderr)
             return EXIT_FAILURE
 
