@@ -1,135 +1,82 @@
 #!/usr/bin/env python3
 """
-reorganize.py - fha reorganize: bulk-tidy the documents/ root (#107).
+reorganize.py - fha reorganize: bring the documents folder into line with
+SPEC §12.1 (#107, #569).
 
   fha reorganize [--root PATH] [--apply] [--yes] [--dry-run]
                  [--batch-size N] [--group-threshold N] [--limit N]
 
-The story: after a large inbox migration processes a hundred-plus new
-sources in one sitting, `documents/` ends up with several hundred files -
-some loose at the top level, some one level down - while `sources/` (one
-record per source) stays clean throughout, because nothing ever had to
-plan or perform the documents-side tidy-up. Before this tool, the fix was
-by hand: find each file's owning record, edit its `files:` path, move the
-file, and hope nothing was missed - correct but tedious and risky at the
-scale of hundreds of files (the filed issue's own case, done once by hand
-because no tool existed).
+The story: someone opening the drive in a file browser should see where one
+record ends and the next begins (SPEC §1). An archive filed under the older
+flat rule does not show that: in one archive of 5,800 sources, a five-page
+military booklet's pages sat interleaved alphabetically with two hundred
+other people's draft cards, and a record whose `source_type` was changed
+left its files behind in the old type's folder. This is the one-time (or
+occasional) cleanup; `fha process` files new material by the same rule.
 
-**Is there still a "loose at the root" problem for FRESH processing?** No -
-as of the 2026-07-22 owner decision (`process_document`/`process_bundle`/
-`process_refile` in `tools/process.py`), a document that lands directly at
-the documents root is filed straight into `documents/{type}/`, never left
-flat. This tool exists for everything that predates that fix, or that
-otherwise never got the type-folder treatment (a hand-dropped file, an
-archive migrated from elsewhere, a pre-2026-07-22 inbox run) - a one-time
-(or occasional) CLEANUP pass, not a replacement for how new sources are
-filed, which already works.
+**The rule** (SPEC §12.1, computed by `_lib.source_documents_layout` so
+`fha lint` reads the same rule without importing this tool):
 
-**The one safety property that matters more than any rule below:** a file
-already sitting inside ANY folder a human created by hand - even a shallow
-one - is presumptively deliberate and is NEVER touched, never even
-proposed. The only material this tool will move is a documents-root file
-still sitting EXACTLY where `fha process` originally placed it: flat at
-the documents root, or one level down in the type folder its OWN record's
-`source_type` maps to (`_record_subdir`, the same mapping `sources/{type}/`
-already uses). Anything else - a different folder name, a folder within a
-folder, a hand-renamed path - reads as "a human already curated this" and
-is left alone regardless of how untidy it looks by this tool's own rules.
-A false positive here (moving a human's deliberately-organized file) is
-far worse than a false negative (leaving something disorganized that a
-human would have wanted moved) - see `_plan`'s eligibility check below.
+  1. A source's OWN files are its documents-root `files:` entries whose
+     name carries its s-id and that no other record lists.
+  2. A source with `--group-threshold` (default 2) or more own files keeps
+     them in `documents/{type}/{slug}_{s-id}/` (an existing folder under its
+     type folder whose name carries the s-id is reused, and for an interview
+     an existing `documents/interviews/{interviewee}-{date}/` session
+     folder). A source with one own file sits flat in `documents/{type}/`.
+     `{type}` is the record's `source_type` folder
+     (`_lib.source_documents_type_folder`: `interview` files under
+     `interviews/`, `proof-argument` under `proofs/`).
+  3. A file several records list (one DNA inventory for several kits) stays
+     where it is. So does a file whose name carries no s-id (a per-person
+     transcript): only that file, the rest of the record still moves.
 
-**Reconciling this with SPEC §12.1's "folders are the human's projection,
-never the tool's to rearrange"** (the phrase `process.py`'s own filing
-logic uses, `_relocate_from_inbox`'s destination comment): SPEC §12.1
-itself already draws the distinction this tool relies on - describing
-`fha process refile` (the cross-root correction), it says plainly that
-moves *within* one asset root "remain free (folders are projection) and
-are healed by `fha reconcile`." A within-root move was never the tool's
-business to forbid; it is a human's business to WANT, confirm, and preview
-first. What this tool automates is only the mechanical half of that
-already-sanctioned move (finding the candidates, computing where each one
-belongs, keeping the record in sync) for the one narrow case where no
-human projection exists yet to respect - material still sitting exactly
-where a machine, not a person, put it. The eligibility rule above is what
-keeps that true in practice: the instant a file sits anywhere a human
-could plausibly have put it on purpose, it is out of scope, full stop.
-
-**The rule set (small and fixed, not a general file-organizer; issue #107
-asks for exactly this, no more):**
-
-  1. The base folder for an eligible file is `documents/{type}/`, where
-     `{type}` is the OWNING record's own `source_type` mapped through the
-     same `_record_subdir` folder-name convention `sources/{type}/` already
-     uses (so `documents/` ends up organized the same way `sources/` is -
-     one folder per source_type, `proof-argument` under `proofs/` same as
-     the records side).
-  2. A source with MORE than `--group-threshold` (default 3) ELIGIBLE files
-     gets its own subfolder instead, `documents/{type}/{slug}_{S-id}/`, so
-     one multi-page source does not turn its type folder into a second
-     flat pile.
-  3. Nothing eligible is left loose at the bare documents root once this
-     tool has run over it - rule 1 alone guarantees that.
+**What moves, and what never does.** Only FLAT files move: one at the
+documents root, or directly inside any type folder. A tool put a flat file
+there, even when its name no longer matches what `fha process` would
+produce today (the record was renamed after filing), and even when the
+type folder is another type's (the record was retyped: drift, so it moves
+to its record's current folder). A file inside any other folder, however
+shallow, is the human's arrangement (or already sits in its source folder)
+and is never moved; within-root folders are projection (SPEC §12.1) and
+`fha reconcile` re-ties them. A move never writes over a file: a target
+that already exists is skipped and named, and the rest goes ahead.
 
 **Safety, matching every other mutating `fha` verb:** dry-run is the
-default - `fha reorganize` alone only PLANS and PRINTS, nothing is ever
-written without the explicit `--apply` flag (stronger than the usual
-"pass --dry-run to preview" convention, because this can touch hundreds of
-files in one run). Every move updates the owning source's `files:` entry
-in the SAME atomic step as the physical move - `_apply_one_record` mirrors
-`fha process refile`'s own move+record-update+rollback shape (narrowed to
-the same-root case, and to `fha reconcile`'s lighter files:-only mutation:
-no Notes provenance paragraph is added, matching reconcile's own precedent
-for a same-root path change rather than refile's cross-root one - see
-`_apply_one_record`'s docstring). Application runs in bounded batches
-(`--batch-size`, default 25 files); after each batch, `fha reconcile` is
-re-run (`--dry-run`, so it only ever REPORTS, never itself "fixes"
-anything) and its warning/error count is compared against the count just
-before this batch started - a batch that leaves MORE for reconcile to
-complain about halts the whole run right there, before anything further is
-touched, and says so plainly. A batch that leaves the SAME (already
-pre-existing, not caused by this run) count alone is not this tool's
-business to fix, and the run continues - see `run_reorganize`'s docstring
-for exactly how that distinction is drawn.
+default; nothing is written without `--apply`. Every move updates the
+owning record's `files:` entry in the SAME atomic step
+(`_apply_one_record`, the shape of `fha process refile`'s
+move+record-update+rollback, narrowed to the same root and to the
+`files:` line, as `fha reconcile` does). Application runs in batches
+(`--batch-size`, default 200 files). After each batch, the records it
+touched are re-read and every `files:` entry checked on disk, with the
+moved files gone from their old places (`_unresolved_entries`); a
+regression halts the run before anything further is touched. A full
+`fha reconcile --dry-run` runs once before the first batch (a baseline
+that must run cleanly) and once after the last, not after every batch: on
+an archive of 25,000 files each run takes minutes. See `run_reorganize`.
 
 **Photos are out of scope, on purpose.** SPEC §12.1 identifies a photo by
-its embedded `SOURCE:` keyword, never by path, and `fha process refile`'s
-own docstring already states the governing principle: "fha never invents
-photo-library organization - the folder choice is yours." There is no
-"loose vs. organized" ambiguity to resolve for a photo the way there is
-for a document - a photo works correctly wherever it sits, as long as the
-keyword survives - so there is no analogous problem for this tool to fix.
-The issue also names a "related, pre-existing gap": that `fha reconcile`
-only covered documents-side paths, not a photos-side re-verification after
-a move. That gap is already closed in current code - `fha reconcile`'s
-photo pass already calls `photoindex.run_reconcile` (SOURCE:-keyword-based
-re-matching, `--with-exif` to read embedded keywords) for every archive
-that has a photo catalog (`reconcile.py`'s own docstring: "one command
-reconciles every file type"). This tool's own post-batch check runs the
-FULL `fha reconcile` (documents AND photos), so an archive's photo catalog
-gets the same re-verification as a side effect, even though reorganize
-itself never moves a photos-root file.
+its embedded `SOURCE:` keyword, never by path, and photos never move.
 
 CODE MAP
 --------
-  _record_subdir              - source_type -> documents/{type} folder name (twin of process.py's)
-  _slugify                    - lowercase-hyphenate text into a slug (twin of process.py's)
-  _filename_has_source_id     - the S-id embedded in a filed document's filename (twin of process.py's)
-  _canonical_path              - resolve a path for physical-identity comparison (duplicate-ownership guard)
-  _machine_generated_names    - every basename fha process could have produced for one files: entry
+  _filename_has_source_id     - the S-id embedded in a filed document's filename
+  _canonical_path             - resolve a path for physical-identity comparison (duplicate-ownership guard)
   _is_under                   - containment check (twin of process.py's)
   _move_file                  - move-with-copy+delete-fallback (twin of process.py's)
   _scalar_value / _rewrite_file_line / _file_line_count
-                               - value-exact `files:` line surgery (twin of process.py's)
-  _files_shape_error          - is a record's raw files: value the SPEC §13 shape? (mapping /
-                               scalar-list detector, folded into the same fail-closed path)
+                              - value-exact `files:` line surgery (twin of process.py's)
+  _files_shape_error          - is a record's raw files: value the SPEC §13 shape?
   _iter_source_records        - yield (path, meta) for every parseable sources/ record;
-                               collects unparseable-record names for _plan to fail closed on
-  _plan                       - compute the full move plan; nothing written (the survey)
+                                collects unparseable-record names for _plan to fail closed on
+  _plan                       - compute the full move plan from _lib.source_documents_layout; nothing written
   _apply_one_record           - atomic move+record-update+rollback for ONE record's files
-  _chunk_records               - group planned records into bounded batches
-  _finish_apply                - the shared final-lint-then-finalize every apply return path shares
-  run_reorganize               - engine: plan, and (with apply=True) execute in checked batches
+  _chunk_records              - group planned records into bounded batches
+  _unresolved_entries         - one record's files: entries not on disk (the per-batch check)
+  _final_reconcile_check      - the one full fha reconcile after the last batch
+  _finish_apply               - the shared final-lint-then-finalize every apply return path shares
+  run_reorganize              - engine: plan, and (with apply=True) execute in checked batches
   _cmd_reorganize / register / _standalone_main - CLI plumbing
 """
 
@@ -139,7 +86,7 @@ import argparse
 import re
 import shutil
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -152,8 +99,6 @@ from _lib import (
     FhaConfigError,
     Result,
     configure_utf8_stdout,
-    files_entry_is_main,
-    files_entry_role,
     fmt_id_display,
     format_source_type_error,
     frontmatter_fence_span,
@@ -170,18 +115,17 @@ from _lib import (
     write_text_exact_atomic,
     yaml_inline,
     safe_load_yaml,
+    SOURCE_FOLDER_MIN_FILES,
+    source_documents_layout,
 )
 
 # Orchestrator carve-out (TOOLING.md "a tool must never import another tool;
 # shared code lives in tools/_lib.py"). reconcile.py's own docstring already
 # names the exception it relies on to import photoindex: "a tool whose whole
-# job is running other tools' engines does import them; ordinary tools still
-# never do" - reconcile completes its "one command reconciles every file
-# type" contract that way. This tool's post-batch safety check IS running
-# fha reconcile's (and, at the very end, fha lint's) engine in exactly that
-# spirit - "confirms nothing broke" is only honest if it is the SAME check a
-# human would run by hand, not a hand-rolled approximation of it - so the
-# same carve-out is used here, for the same reason.
+# job is running other tools' engines does import them". This tool runs
+# fha reconcile's engine before and after the whole run, and fha lint's at the
+# very end - the SAME checks a human would run by hand - so the same
+# carve-out is used here, for the same reason.
 import lint
 import reconcile
 
@@ -189,30 +133,17 @@ configure_utf8_stdout()
 
 
 _DEFAULT_DOCUMENT_TYPE = 'other'
-_DEFAULT_GROUP_THRESHOLD = 3
-_DEFAULT_BATCH_SIZE = 25
+# SPEC §12.1: a source with two or more documents-root files of its own keeps
+# them in its own folder.
+_DEFAULT_GROUP_THRESHOLD = SOURCE_FOLDER_MIN_FILES
+# The check between batches is cheap (only the records just touched), so a
+# batch can be large; it still bounds how much moves before the next check.
+_DEFAULT_BATCH_SIZE = 200
 
 # A filename already carrying an S-id (`{slug}_{S-id}.ext`, SPEC §13) - the
 # same pattern process.py's `_FILENAME_SOURCE_ID_RE` matches, duplicated per
 # TOOLING's "tools never import tools".
 _FILENAME_SOURCE_ID_RE = re.compile(r'_(S-[0-9a-hjkmnp-tv-z]{10})$', re.I)
-
-
-def _record_subdir(source_type: str) -> str:
-    """Map a source_type to its documents/{type} folder name.
-
-    Twin of `process.py`'s own `_record_subdir` (SPEC §14): `proof-argument`
-    files under `proofs/`, matching the records side; every other type is
-    the literal type name. `photo` is included for completeness (a hand-
-    corrupted record could carry a documents-alias file while still typed
-    `photo`) but should never actually occur for a documents-root file in a
-    healthy archive - photos live under the photos root, not documents/.
-    """
-    if source_type == 'photo':
-        return 'photos'
-    if source_type == 'proof-argument':
-        return 'proofs'
-    return source_type
 
 
 def _filename_has_source_id(file_path: Path) -> str | None:
@@ -226,19 +157,6 @@ def _filename_has_source_id(file_path: Path) -> str | None:
     """
     m = _FILENAME_SOURCE_ID_RE.search(file_path.stem)
     return m.group(1).lower() if m else None
-
-
-def _slugify(text: str) -> str:
-    """Collapse arbitrary text to a lowercase-hyphenated slug (SPEC §13).
-
-    Twin of `process.py`'s own `_slugify` - needed here only to reproduce a
-    ROLE or COPY value's slug form exactly the way `fha process`/`process
-    refile`/bundle dissolution already do when they mint a `role`/`copy`
-    filename suffix (`_machine_generated_names` below).
-    """
-    text = (text or '').strip().lower()
-    slug = re.sub(r'[^a-z0-9]+', '-', text).strip('-')
-    return slug or 'source'
 
 
 def _canonical_path(path: Path) -> Path:
@@ -261,53 +179,6 @@ def _canonical_path(path: Path) -> Path:
         return path.resolve()
     except (OSError, RuntimeError):
         return path
-
-
-def _machine_generated_names(slug: str, display_sid: str, entry: dict, ext: str) -> set[str]:
-    """Every basename `fha process` (or `process refile`, or bundle
-    dissolution) could have machine-generated for THIS ONE `files:` entry
-    today - twin of `process.py`'s several filing paths, collapsed into the
-    two BASE conventions those paths actually use (P1 audit finding, PR
-    #188): a lone processed file (or its `-back` sibling, or a later `--to
-    documents` refile) is named off the RECORD's own slug (`process_
-    refile`'s own `new_name` computation: `{slug}[-{copy}][-{role}]_{S-id}
-    {ext}`); a bundle-dissolved attachment is instead named off ITS OWN
-    original filename (`process_bundle`'s per-asset `base = _slugify(asset
-    .stem)`, stored back onto the entry as `original_filename` since #59 -
-    every filing path since writes it).
-
-    Returning the SET of names either convention could have produced -
-    rather than picking one - is deliberate: nothing here can tell, after
-    the fact, which path filed a given entry, and treating a real bundle
-    attachment as "hand-renamed" merely because its name was never built
-    from the record's OWN slug would be exactly the false positive this
-    tool exists to avoid (a human's deliberately-organized-or-not file
-    mistaken for the other case). A basename outside BOTH candidates is the
-    genuinely unambiguous case: nothing `fha process` does today would ever
-    have produced it, so it reads as a human rename - excluded into
-    `excluded_human`, never touched (`_plan`'s eligibility check).
-    """
-    # The main file (`is_primary: true`, or an older record's `role:
-    # primary`) may carry a role that says what it is (`front`) yet was
-    # filed under the bare name - `process refile` names it so - while a
-    # bundle's hinted main document was filed with its role. Both count.
-    role = files_entry_role(entry)
-    role_suffixes = {f'-{_slugify(role)}'} if role else {''}
-    if role and files_entry_is_main(entry):
-        role_suffixes.add('')
-    copy = entry.get('copy')
-    suffixes = {f'-{_slugify(str(copy))}{r}' if copy else r for r in role_suffixes}
-    bases = {slug}
-    original_filename = entry.get('original_filename')
-    if original_filename:
-        bases.add(_slugify(Path(str(original_filename)).stem))
-    # A file an older `fha process` filed carries the capital-prefix spelling
-    # (`_S-2b3c…`); today's carries `_s-2b3c…` (SPEC §10). Both are a machine's
-    # name, never a human rename.
-    sid = display_sid.lower()
-    sids = {sid, sid[:1].upper() + sid[1:]}
-    return {f'{base}{suffix}_{s}{ext}'
-            for base in bases for suffix in suffixes for s in sids}
 
 
 def _is_under(path: Path, root: Path) -> bool:
@@ -550,7 +421,8 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
     Returns:
       {'moves': {record_path: [(old_alias, new_alias, old_abs, new_abs), ...]},
        'no_op_count': int,          # eligible files already exactly where they belong
-       'excluded_human': [(alias, record_name), ...],  # presumptively human-organized
+       'excluded_human': [(alias, record_name), ...],  # own files inside a subfolder: never moved
+       'left_flat': [(alias, record_name, 'shared'|'no-sid'), ...],  # not the record's own
        'problems': [str, ...],      # pre-existing drift/corruption needing a human
        'unreadable_dirs': [Path, ...],
        'unparseable_records': [str, ...]}  # malformed frontmatter/Claims - survey refused
@@ -582,40 +454,22 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
     across every parseable record's documents-alias `files:` entries, keyed
     by the RESOLVED path so two lexically different aliases naming the same
     real file (a redundant `./`, a `sub/../` detour) still collide (see
-    `_canonical_path`). A path claimed by MORE than one entry is
-    pre-existing corruption (adversarial case: two records - or two aliases
-    in the SAME record - pointing at the same physical path) - every claim
-    on it is refused into `problems`, and the file is never moved on the
-    strength of any one of them, rather than silently picking a side.
+    `_canonical_path`). Two spellings of one file in the SAME record are
+    refused into `problems`; across records the file is shared and stays.
 
-    Pass 2 - for each record, first two whole-record identity guards run
-    before any of its files are looked at: the record's frontmatter `id:`
-    must agree with the S-id its OWN filename carries (a filename/frontmatter
-    drift, `fha lint`'s E003, means this record's identity cannot be
-    trusted from the filename alone - mirrors `site.py`'s
-    `_origin_frontmatter_id_mismatches`), and its `source_type` must be a
-    real entry in `_lib.SOURCE_TYPES` (an unvalidated value is a path
-    component moments later - `_record_subdir` - and a hostile or typo'd
-    one could walk a destination outside the documents root entirely).
-    Either failing refuses the WHOLE record into `problems`, nothing of its
-    planned. For each surviving record's own documents-alias entries:
-    resolve it, confirm it is really on disk, confirm its OWN filename
-    still carries this record's S-id (the same identity-drift guard `fha
-    process refile` uses - a `files:` entry that resolves cleanly is not
-    automatically pointing at the right file), then judge ELIGIBILITY by
-    path SHAPE (depth 0 under documents/, or depth 1 in this record's OWN
-    `_record_subdir(source_type)` folder) AND by basename: the file's
-    actual name must match one of the shapes `fha process` itself could
-    have produced for this entry (`_machine_generated_names` - a lone file
-    is named off the record's own slug, a bundle attachment off its own
-    `original_filename`). Failing either check reads as "a human already
-    curated this" and goes to `excluded_human`, never touched, never even
-    proposed. Eligible files are grouped per record; a destination is
-    computed only once eligibility is settled, checked that it still lands
-    inside the documents root (belt-and-braces, given the source_type guard
-    above), and a proposed destination that already exists on disk
-    (adversarial case: a name collision for an unrelated reason) is refused
-    into `problems` rather than silently overwritten or merged.
+    Pass 2 - `_lib.source_documents_layout` applies SPEC §12.1's rule to
+    every record at once (own files, shared files, the source folder, which
+    flat files belong elsewhere). Then, per record, two whole-record guards:
+    the frontmatter `id:` must agree with the S-id the record's filename
+    carries (`fha lint`'s E003), and `source_type` must be a real entry in
+    `_lib.SOURCE_TYPES` (it becomes a path component). Either failing
+    refuses the WHOLE record into `problems`. A file named for another
+    record's s-id is drift and refused into `problems`; a shared file or one
+    whose name carries no s-id goes to `left_flat`, and an own file inside a
+    subfolder to `excluded_human` - each only that file, never the record.
+    Each remaining move must resolve inside the documents root and be on
+    disk, and its target must not exist (nor be another planned move's
+    target): a clash is refused into `problems` and nothing is overwritten.
     """
     unreadable: list[Path] = []
     for _ in walk_files(documents_root, on_error=unreadable_dir_recorder(unreadable)):
@@ -625,7 +479,7 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
         pass
     if unreadable:
         return {'moves': {}, 'no_op_count': 0, 'excluded_human': [],
-                'problems': [], 'unreadable_dirs': unreadable,
+                'left_flat': [], 'problems': [], 'unreadable_dirs': unreadable,
                 'unparseable_records': []}
 
     # Fail closed on ANY unparseable record (P1 audit finding, PR #188 third
@@ -638,7 +492,7 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
     records = list(_iter_source_records(archive_root, result, unparseable=unparseable))
     if unparseable:
         return {'moves': {}, 'no_op_count': 0, 'excluded_human': [],
-                'problems': [], 'unreadable_dirs': [],
+                'left_flat': [], 'problems': [], 'unreadable_dirs': [],
                 'unparseable_records': unparseable}
 
     # Pass 1: canonical (resolved) physical path -> owning (record, alias)
@@ -649,6 +503,7 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
     # or the second one slips through unrefused while the first one's move
     # quietly stranded it - see `_canonical_path`.
     canonical_owners: dict[Path, list[tuple[Path, str]]] = {}
+    canonical_of: dict[tuple[Path, str], tuple[Path, Path]] = {}
     for rec_path, meta in records:
         for entry in (meta.get('files') or []):
             if not isinstance(entry, dict):
@@ -656,14 +511,27 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
             alias = str(entry.get('file', '') or '').replace('\\', '/')
             if not alias or alias.split('/', 1)[0] != 'documents':
                 continue
-            canonical = _canonical_path(resolve_path(alias, fha_config, archive_root))
+            abs_path = resolve_path(alias, fha_config, archive_root)
+            canonical = _canonical_path(abs_path)
             canonical_owners.setdefault(canonical, []).append((rec_path, alias))
+            canonical_of[(rec_path, alias)] = (abs_path, canonical)
+
+    # Pass 2 input: SPEC §12.1's own-files rule over EVERY record at once
+    # (`_lib.source_documents_layout`) - a file two records list is shared
+    # and stays flat, so even a record refused below must count here.
+    layouts = source_documents_layout(
+        ((rp.stem, str(meta.get('source_type') or _DEFAULT_DOCUMENT_TYPE),
+          meta.get('files') or []) for rp, meta in records),
+        min_files=group_threshold)
 
     problems: list[str] = []
     excluded_human: list[tuple[str, str]] = []
+    left_flat: list[tuple[str, str, str]] = []
     moves: dict[Path, list[tuple[str, str, Path, Path]]] = {}
     no_op_count = 0
     planned_destinations: set[Path] = set()
+    documents_root_resolved = _canonical_path(documents_root)
+    parent_inside: dict[Path, bool] = {}
 
     for rec_path, meta in records:
         rec_stem = rec_path.stem
@@ -674,12 +542,11 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
                 'skipped (`fha lint` flags this separately).')
             continue
         # One form for both jobs since SPEC §10 made every ID all lowercase:
-        # `rec_sid` is compared against `_filename_has_source_id`'s lowercased
-        # return AND names the folder (`thing_s-2b3c...`), the same spelling
-        # `fmt_id_display` gives every other filename fha writes.
+        # `rec_sid` is compared against the frontmatter id AND names the
+        # folder (`thing_s-2b3c...`), the same spelling `fmt_id_display`
+        # gives every other filename fha writes.
         rec_sid = m.group(1).lower()
         display_sid = fmt_id_display(rec_sid)
-        slug = rec_stem[:m.start()]
 
         # Identity guard (P1 audit finding, PR #188): `rec_sid` above comes
         # ONLY from the record's own FILENAME - a record whose filename and
@@ -702,49 +569,60 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
         source_type = str(meta.get('source_type') or _DEFAULT_DOCUMENT_TYPE).strip()
         source_type = source_type or _DEFAULT_DOCUMENT_TYPE
         # Path-traversal guard (P1 audit finding, PR #188): `source_type` is
-        # a hand-editable frontmatter field, trusted below as a PATH
-        # COMPONENT (`_record_subdir`) with no other check in between. An
-        # unknown value could be a typo (an unsupported folder) or, worse,
-        # something like `../family` that walks `dest_dir` straight out of
-        # the configured documents root. Refuse the WHOLE record before any
-        # destination is computed from it - never after.
+        # a hand-editable frontmatter field that becomes a PATH COMPONENT.
+        # An unknown value could be a typo or something like `../family`
+        # that walks a destination out of the documents root. Refuse the
+        # WHOLE record before any destination is computed from it.
         if source_type not in SOURCE_TYPES:
             problems.append(
                 f'{rec_path.name}: {format_source_type_error(source_type)} Refusing to '
                 'plan any move for this record until its source_type is fixed. Not '
                 'touched.')
             continue
-        type_dir = _record_subdir(source_type)
 
-        eligible: list[tuple[str, Path]] = []
-        for entry in (meta.get('files') or []):
-            if not isinstance(entry, dict):
-                continue
-            alias = str(entry.get('file', '') or '').replace('\\', '/')
-            if not alias or alias.split('/', 1)[0] != 'documents':
-                continue
-            if str(entry.get('status', '')) == 'missing-fixture':
-                continue
+        layout = layouts.get(rec_stem)
+        if layout is None:
+            continue
+        # A file the record lists that is not its own stays where it is, and
+        # only that file: the rest of the record still gets its folder (a DNA
+        # kit's own files move even when it also lists a shared inventory or
+        # a per-person transcript whose name carries no s-id).
+        for alias in layout.shared:
+            left_flat.append((alias, rec_path.name, 'shared'))
+        for alias in layout.no_sid:
+            left_flat.append((alias, rec_path.name, 'no-sid'))
+        for alias in layout.other_sid:
+            carried = _filename_has_source_id(Path(alias))
+            problems.append(
+                f"{rec_path.name}: {alias}'s own filename carries "
+                f'{fmt_id_display(carried) if carried else "another source id"}, not '
+                f'{display_sid} - this looks like inventory drift, not a plain '
+                'reorganize candidate. Fix it by hand, then re-run. Not touched.')
+        for alias in layout.in_subfolder:
+            excluded_human.append((alias, rec_path.name))
+        no_op_count += len(layout.in_place)
 
-            abs_path = resolve_path(alias, fha_config, archive_root)
-            canonical = _canonical_path(abs_path)
+        record_pairs: list[tuple[str, str, Path, Path]] = []
+        for alias, target_alias in layout.moves:
+            # Resolved once in Pass 1: at 25,000 files every resolve counts.
+            if (rec_path, alias) not in canonical_of:
+                abs_path = resolve_path(alias, fha_config, archive_root)
+                canonical_of[(rec_path, alias)] = (abs_path, _canonical_path(abs_path))
+            abs_path, canonical = canonical_of[(rec_path, alias)]
             owners = canonical_owners.get(canonical, [])
-            if len(owners) > 1:
-                owner_names = sorted(set(p.name for p, _a in owners))
-                if len(owner_names) == 1:
-                    other_aliases = sorted(set(a for _p, a in owners if a != alias))
-                    problems.append(
-                        f'{rec_path.name}: {alias!r} and {other_aliases!r} both resolve '
-                        'to the same file, listed more than once - fix the duplicate '
-                        'files: entry by hand, then re-run. Not touched.')
-                else:
-                    problems.append(
-                        f'{alias}: listed by more than one source record '
-                        f'({", ".join(owner_names)}) - fix the duplicate files: entry by '
-                        'hand, then re-run. Not touched.')
+            if len({p for p, _a in owners}) > 1:
+                # Two spellings across records of one physical file: shared,
+                # same as the layout's own check on the written alias.
+                left_flat.append((alias, rec_path.name, 'shared'))
                 continue
-
-            if not _is_under(abs_path, documents_root):
+            if len(owners) > 1:
+                other_aliases = sorted(set(a for _p, a in owners if a != alias))
+                problems.append(
+                    f'{rec_path.name}: {alias!r} and {other_aliases!r} both resolve '
+                    'to the same file, listed more than once - fix the duplicate '
+                    'files: entry by hand, then re-run. Not touched.')
+                continue
+            if not canonical.is_relative_to(documents_root_resolved):
                 problems.append(
                     f'{rec_path.name}: {alias!r} does not resolve inside the '
                     'documents root (a `..` segment or a doubled slash?) - fix '
@@ -755,74 +633,36 @@ def _plan(archive_root: Path, fha_config: dict, documents_root: Path,
                     f'{rec_path.name}: {alias} is not on disk - run `fha reconcile` '
                     'first, then re-run. Not touched.')
                 continue
-
-            filename_sid = _filename_has_source_id(abs_path)
-            if filename_sid != rec_sid:
-                carried = fmt_id_display(filename_sid) if filename_sid else 'no source id at all'
-                problems.append(
-                    f"{rec_path.name}: {alias}'s own filename carries {carried}, not "
-                    f'{display_sid} - this looks like inventory drift, not a plain '
-                    'reorganize candidate. Fix it by hand, then re-run. Not touched.')
-                continue
-
-            rel = PurePosixPath(alias[len('documents/'):])
-            parts = rel.parts[:-1]
-            depth = len(parts)
-            shape_ok = depth == 0 or (depth == 1 and parts[0] == type_dir)
-            # Hand-renamed guard (P1 audit finding, PR #188): path SHAPE
-            # alone is not enough - a human can rename a file in place,
-            # keeping its `_S-id` suffix and its eligible folder, and that
-            # is JUST as much "a human already curated this" as moving it
-            # would be. Compare the actual basename against every shape
-            # `fha process` itself could have produced for this entry; only
-            # an EXACT match is still "sitting exactly where a machine put
-            # it" (`_machine_generated_names`).
-            if shape_ok and abs_path.name in _machine_generated_names(
-                    slug, display_sid, entry, abs_path.suffix):
-                eligible.append((alias, abs_path))
-            else:
-                excluded_human.append((alias, rec_path.name))
-
-        if not eligible:
-            continue
-
-        if len(eligible) > group_threshold:
-            dest_dir = documents_root / type_dir / f'{slug}_{display_sid}'
-        else:
-            dest_dir = documents_root / type_dir
-
-        record_pairs: list[tuple[str, str, Path, Path]] = []
-        for alias, abs_path in eligible:
-            new_abs = dest_dir / abs_path.name
-            if new_abs == abs_path:
-                no_op_count += 1
-                continue
-            if not _is_under(new_abs, documents_root):
-                # Belt-and-braces: `source_type` is already validated above,
-                # so `type_dir` can never itself carry a `..` segment - but
-                # a computed destination is cheap insurance against this
-                # exact hazard (moving a real file OUTSIDE the documents
-                # root) never being silently reintroduced by a future edit.
+            new_abs = documents_root / target_alias[len('documents/'):]
+            if new_abs.parent not in parent_inside:
+                parent_inside[new_abs.parent] = _is_under(new_abs.parent, documents_root)
+            if not parent_inside[new_abs.parent]:
+                # Belt-and-braces: `source_type` is validated above, so the
+                # type folder can never carry a `..` - but a computed
+                # destination is cheap insurance against ever moving a real
+                # file OUTSIDE the documents root.
                 problems.append(
                     f'{rec_path.name}: {alias} would compute a destination outside the '
                     'documents root - refusing. Not touched.')
                 continue
             if new_abs.exists() or new_abs in planned_destinations:
+                # Never overwrite (#569: one archive had two different images
+                # with the same name, one flat and one in a hand-made folder).
                 problems.append(
                     f'{rec_path.name}: {alias} would move to '
-                    f'{_display_path(new_abs, archive_root)}, but something is already '
-                    'there - skipped. Move or rename it by hand, then re-run.')
+                    f'{_display_path(new_abs, archive_root)}, but a different file is '
+                    'already there - skipped so neither is overwritten. Rename one of '
+                    'them by hand, then re-run.')
                 continue
-            new_alias = 'documents/' + new_abs.relative_to(documents_root).as_posix()
             planned_destinations.add(new_abs)
-            record_pairs.append((alias, new_alias, abs_path, new_abs))
+            record_pairs.append((alias, target_alias, abs_path, new_abs))
 
         if record_pairs:
             moves[rec_path] = record_pairs
 
     return {'moves': moves, 'no_op_count': no_op_count,
-            'excluded_human': excluded_human, 'problems': problems,
-            'unreadable_dirs': [], 'unparseable_records': []}
+            'excluded_human': excluded_human, 'left_flat': left_flat,
+            'problems': problems, 'unreadable_dirs': [], 'unparseable_records': []}
 
 
 def _apply_one_record(
@@ -1005,7 +845,7 @@ def _chunk_records(
 
     A single record's moves are never split across two batches (its own
     atomicity is already per-record; splitting would gain nothing and would
-    make the post-batch reconcile check's "this batch's own work" framing
+    make the per-batch check's "this batch's own work" framing
     ambiguous). A record that alone owns MORE files than `batch_size` is
     no longer handed to this function at all (P2 audit finding, Codex
     review round 5, PR #188): `run_reorganize` filters it out of
@@ -1042,6 +882,36 @@ def _issue_count(r: Result) -> int:
     return sum(1 for m in r.messages if m.level in ('warning', 'error'))
 
 
+def _unresolved_entries(record_path: Path, fha_config: dict, archive_root: Path) -> set[str]:
+    """The `files:` entries of one record that do not resolve to a file on disk.
+
+    The cheap check between batches (#569): a full `fha reconcile` takes
+    minutes on an archive of 25,000 files, so after each batch only the
+    records that batch touched are re-read and their entries looked up. An
+    unreadable record counts as one unresolved entry so a broken write can
+    never pass the check.
+    """
+    try:
+        rec = read_record(record_path)
+    except Exception:
+        return {f'<{record_path.name} could not be read>'}
+    if rec.get('parse_errors'):
+        return {f'<{record_path.name} could not be parsed>'}
+    missing: set[str] = set()
+    for entry in ((rec.get('meta') or {}).get('files') or []):
+        if not isinstance(entry, dict) or str(entry.get('status', '')) == 'missing-fixture':
+            continue
+        alias = str(entry.get('file') or '').replace('\\', '/')
+        if not alias:
+            continue
+        try:
+            if not resolve_path(alias, fha_config, archive_root).exists():
+                missing.add(alias)
+        except Exception:
+            missing.add(alias)
+    return missing
+
+
 def _finalize(result: Result) -> Result:
     """Set the exit code from the collected messages (mirrors reconcile.py's
     own `_finalize`): any error is 3, anything left needing a human is 1,
@@ -1066,8 +936,8 @@ def _reindex_reminder(result: Result, moved_total: int) -> None:
     exactly as true after a HALTED run as after a clean one. Before this
     fix, only the normal-completion path (the bottom of `run_reorganize`)
     said so; every halt branch above it (an unrecoverable rollback, a
-    post-batch reconcile crash, a post-batch reconcile error, a post-batch
-    issue-count regression) told the human only to run `fha reconcile` and
+    per-batch check finding a
+    regression) told the human only to run `fha reconcile` and
     retry `fha reorganize` - but a retry right after a halt on the FINAL
     planned batch can legitimately find nothing left to move (everything
     already moved) and finish "cleanly" without ever reaching the one
@@ -1150,38 +1020,34 @@ def run_reorganize(
     reports - nothing is ever written.
 
     The Result's `data` carries `{'status', 'planned', 'no_op',
-    'excluded_human', 'problems', 'moved', 'moved_records', 'failed',
-    'halted'}` - `moved` is a FILE count, `moved_records` the (never
-    larger) count of records that actually succeeded, distinct from how
-    many were merely attempted. Exit code follows the messages
+    'excluded_human', 'left_flat', 'problems', 'moved', 'moved_records',
+    'failed', 'halted'}` - `moved` is a FILE count, `moved_records` the
+    (never larger) count of records that actually succeeded, distinct from
+    how many were merely attempted. Exit code follows the messages
     (`_finalize`): a clean plan or clean apply is 0; pre-existing problems
     or a mid-run halt are 1; a record left in a non-obvious inconsistent
     state after a rollback that could not fully finish is 3.
 
-    **How a batch halt is decided** (the tool's own adversarial-review
-    answer to "what if fha reconcile finds a problem this run did not
-    cause"): before the FIRST batch, `fha reconcile --dry-run` is run once
-    to count how many things it already has to complain about (its own
-    warning/error message count, `_issue_count`) - call it the baseline.
-    After EVERY batch, reconcile is re-run and counted again. If the count
-    went UP compared to just before that batch, THIS batch's own moves are
-    the only thing that could have caused it (nothing else was running -
-    TOOLING.md's "single writer, no lock"), so the run halts immediately,
-    reports exactly what changed, and does not touch anything further. If
-    the count stayed the same, whatever reconcile is still unhappy about
-    was already true before this run started - not this tool's business to
-    fix, and not a reason to stop making the rest of the requested progress
-    either. Files already moved before a halt are NOT rolled back: each one
-    was its own atomic, verified transaction (`_apply_one_record`), so the
-    archive is self-consistent up to the halt point - halting stops FURTHER
-    change, it does not undo correct completed work.
+    **How a batch halt is decided** (#569: a full `fha reconcile` after
+    every batch took minutes each on a 25,000-file archive, so 16,000 files
+    would have taken days): before each batch, every `files:` entry of the
+    records in it that does not resolve on disk is noted. After the batch,
+    those records are re-read: an entry that no longer resolves, or a moved
+    file still sitting at its old path, is a regression this batch caused
+    (single writer, TOOLING §1), so the run halts there and says which. An
+    entry that was already missing before the batch is not this tool's
+    business. `fha reconcile --dry-run` (documents and photos) runs twice
+    for the whole run: once before the first batch, as a baseline that must
+    run cleanly, and once after the last, whose warning count is compared
+    with the baseline and reported. Files already moved before a halt are
+    NOT rolled back: each was its own atomic, verified transaction
+    (`_apply_one_record`), so halting stops further change only.
 
     **`--batch-size` is a real bound, not a suggestion** (P2 audit finding,
     Codex review round 5, PR #188): a record that alone owns more eligible
     files than `--batch-size` is skipped this run - reported by name, never
-    silently moved in one oversized batch - rather than exceeding the
-    number of files a human actually asked to be moved between reconcile
-    checks. Raising `--batch-size` (or simply re-running later) includes it.
+    silently moved in one oversized batch. Raising `--batch-size` (or
+    simply re-running later) includes it.
 
     **A halt after the moves reminds the human to reindex too** (P2 audit
     finding, Codex review round 5, PR #188): every halt branch below - not
@@ -1192,8 +1058,8 @@ def run_reorganize(
     own reminder.
     """
     result = Result(data={'status': 'ok', 'planned': 0, 'moved': 0, 'moved_records': 0,
-                          'failed': 0, 'no_op': 0, 'excluded_human': 0, 'problems': 0,
-                          'halted': False})
+                          'failed': 0, 'no_op': 0, 'excluded_human': 0, 'left_flat': 0,
+                          'problems': 0, 'halted': False})
 
     if is_working_copy(archive_root):
         result.data['status'] = 'working-copy'
@@ -1261,12 +1127,27 @@ def run_reorganize(
     for alias, rec_name in plan['excluded_human']:
         result.add('info',
                    f'Left in place (already organized by hand): {alias} ({rec_name})')
+    # A shared file is listed by several records; say so once per file.
+    shared_by: dict[str, list[str]] = {}
+    for alias, rec_name, why in plan['left_flat']:
+        if why == 'shared':
+            shared_by.setdefault(alias, []).append(rec_name)
+        else:
+            result.add('info',
+                       f'Left in place: {alias} ({rec_name}) - its name carries no source '
+                       "id, so it is not this record's own file.")
+    for alias, rec_names in shared_by.items():
+        result.add('info',
+                   f'Left in place: {alias} is listed by more than one source record '
+                   f'({", ".join(sorted(set(rec_names)))}), so it belongs to none of them '
+                   'alone and stays where it is.')
     for p in plan['problems']:
         result.add('warning', p)
 
     total_moves = sum(len(v) for v in plan['moves'].values())
     result.data.update({'no_op': plan['no_op_count'],
                         'excluded_human': len(plan['excluded_human']),
+                        'left_flat': len(plan['left_flat']),
                         'problems': len(plan['problems'])})
 
     if plan['no_op_count']:
@@ -1325,8 +1206,8 @@ def run_reorganize(
     # §9a, and tools/README.md all promise "N files per batch" - but a
     # single record that OWNS more eligible files than `--batch-size` used
     # to get a batch entirely its own anyway, silently exceeding the bound
-    # a human actually asked for and delaying the post-batch `fha
-    # reconcile` safety re-check until MORE files than that bound had
+    # a human actually asked for and delaying the per-batch
+    # safety check until MORE files than that bound had
     # already moved. `_chunk_records`'s per-record atomicity (a record's
     # files always move together, SPEC-consistent with `_apply_one_record`)
     # means the fix cannot be "split it" - so it is skipped instead, same
@@ -1413,34 +1294,28 @@ def run_reorganize(
     moved_records = 0
     failed_total = 0
     for batch_idx, batch in enumerate(batches, start=1):
+        # What was already unresolved before this batch is not its doing.
+        missing_before = {rp: _unresolved_entries(rp, fha_config, archive_root)
+                          for rp in batch}
+        applied: list[Path] = []
         for rp in batch:
             ok, msg, unrecoverable = _apply_one_record(rp, plan['moves'][rp])
             if ok:
+                applied.append(rp)
                 moved_total += len(plan['moves'][rp])
                 moved_records += 1
                 result.note_changed(rp)
                 # Every moved DOCUMENT, not just the rewritten record (P2
-                # audit finding, PR #188 third pass): `Result.changed` is
-                # this codebase's established contract for "which paths did
-                # this operation create/write/rename/embed into" (see e.g.
-                # `confirm.py`'s dismiss-pair rename noting both old and new
-                # path, `source.py extract`'s asset+record pair) - a
-                # headless/structured caller reading `as_dict()` needs to
-                # know which actual asset files moved, not just that some
-                # record's text changed.
+                # audit finding, PR #188 third pass): a headless caller
+                # reading `as_dict()` needs to know which files moved.
                 for _old_alias, _new_alias, _old_abs, new_abs in plan['moves'][rp]:
                     result.note_changed(new_abs)
                 result.add('info', f'Moved: {msg}')
             elif unrecoverable:
-                # An unrecoverable rollback (P1 audit finding, PR #188) must
-                # stop the WHOLE run right here - no further records in
-                # this batch, no further batches - not be folded into an
-                # ordinary warning-and-continue the way a clean failure is:
-                # this one record is left genuinely inconsistent, and
-                # letting the run keep changing OTHER records while that is
-                # true is exactly the hazard the audit named. 'error' (not
-                # 'warning') is what makes `_finalize` return exit code 3,
-                # the documented "left inconsistent" contract.
+                # An unrecoverable rollback (P1 audit finding, PR #188) stops
+                # the WHOLE run right here: this record is left genuinely
+                # inconsistent, so nothing else may change. 'error' makes
+                # `_finalize` return exit 3, the "left inconsistent" contract.
                 failed_total += 1
                 result.data.update({'moved': moved_total, 'moved_records': moved_records,
                                     'failed': failed_total, 'halted': True})
@@ -1451,104 +1326,99 @@ def run_reorganize(
                 failed_total += 1
                 result.add('warning', msg)
 
-        try:
-            check = reconcile.run_reconcile(archive_root, fha_config, dry_run=True)
-        except Exception as e:
-            # A crashed verification step must not swallow the report of
-            # what already moved (P2 audit finding, PR #188, second pass):
-            # halt exactly like a reconcile-detected regression below, but
-            # keep the accumulated moved/failed counts instead of letting
-            # the exception escape uncaught past this whole function.
-            #
-            # 'warning' (exit 1), not 'error' (exit 3) - P2 audit finding,
-            # PR #188 third pass: TOOLING §9a and tools/README.md both
-            # reserve exit 3 for a record left genuinely INCONSISTENT after
-            # an unrecoverable rollback, or for `fha reconcile` failing to
-            # run BEFORE the first batch (nothing moved yet). A crash HERE
-            # happens AFTER a batch that itself completed - every file move
-            # in it was its own verified atomic transaction
-            # (`_apply_one_record`) - so the archive is self-consistent;
-            # verification just could not finish checking it. That is the
-            # documented exit-1 "mid-run halt (the archive is left
-            # consistent either way)" case, the same as the reconcile-
-            # regression halt just below it, not the worst-case exit-3
-            # honesty a genuinely broken record deserves.
+        # The cheap check (#569): only the records this batch touched.
+        regressions: list[str] = []
+        for rp in applied:
+            newly = _unresolved_entries(rp, fha_config, archive_root) - missing_before[rp]
+            for alias in sorted(newly):
+                regressions.append(f'{rp.name} lists {alias}, which is not on disk')
+            for _old_alias, _new_alias, old_abs, _new_abs in plan['moves'][rp]:
+                if old_abs.exists():
+                    regressions.append(
+                        f'{_display_path(old_abs, archive_root)} is still at its old '
+                        f'place after moving ({rp.name})')
+        if regressions:
+            # 'warning' (exit 1), not 'error' (exit 3): nothing further is
+            # touched, and the detail names exactly what to look at.
             result.data.update({'moved': moved_total, 'moved_records': moved_records,
                                 'failed': failed_total, 'halted': True})
+            shown = '; '.join(regressions[:5])
+            if len(regressions) > 5:
+                shown += f'; and {len(regressions) - 5} more'
             result.add('warning',
-                       f'fha reconcile crashed while re-checking after batch {batch_idx} '
-                       f'({e}) - halting here. {moved_total} file(s) moved so far are '
-                       'safe (each record was updated atomically); the rest of the plan '
-                       'was not attempted. Run `fha reconcile` yourself to see what is '
-                       'happening, fix it, then re-run `fha reorganize`.')
+                       f'After batch {batch_idx} something does not add up ({shown}) - '
+                       f'halting here so nothing else changes. {moved_total} file(s) '
+                       'moved so far; the rest of the plan was not attempted. Run '
+                       '`fha reconcile` to see the detail, then re-run `fha reorganize` '
+                       'once it is clear.')
             _reindex_reminder(result, moved_total)
             return _finish_apply(result, archive_root, fha_config)
-        if any(m.level == 'error' for m in check.messages):
-            # 'warning' (exit 1), not 'error' (exit 3) - same reasoning as
-            # the crash branch just above: this batch itself already
-            # completed safely, so the archive is self-consistent even
-            # though reconcile could not finish confirming it.
-            result.data.update({'moved': moved_total, 'moved_records': moved_records,
-                                'failed': failed_total, 'halted': True})
-            result.add('warning',
-                       f'fha reconcile could not run cleanly after batch {batch_idx} - '
-                       f'halting here. {moved_total} file(s) moved so far are safe (each '
-                       'record was updated atomically); the rest of the plan was not '
-                       'attempted. Run `fha reconcile` to see the detail, fix it, then '
-                       're-run `fha reorganize`.')
-            _reindex_reminder(result, moved_total)
-            return _finish_apply(result, archive_root, fha_config)
-        cur_issue_count = _issue_count(check)
-        if cur_issue_count > prev_issue_count:
-            result.data.update({'moved': moved_total, 'moved_records': moved_records,
-                                'failed': failed_total, 'halted': True})
-            result.add('warning',
-                       f'fha reconcile found {cur_issue_count - prev_issue_count} new '
-                       f'issue(s) after batch {batch_idx} - halting here so nothing else '
-                       f'changes. {moved_total} file(s) moved so far are safe; the rest '
-                       'of the plan was not attempted. Run `fha reconcile` for the '
-                       'detail, then re-run `fha reorganize` once it is clear.')
-            _reindex_reminder(result, moved_total)
-            return _finish_apply(result, archive_root, fha_config)
-        prev_issue_count = cur_issue_count
 
     result.data.update({'moved': moved_total, 'moved_records': moved_records,
                         'failed': failed_total})
     if moved_total:
         # Only records that actually succeeded (P2 audit finding, PR #188):
-        # `len(record_order)` counted every record ATTEMPTED, including any
-        # that failed and were cleanly rolled back - a partial run's own
-        # summary must not claim a failed-and-reverted record as "moved".
+        # a failed-and-rolled-back record is not "moved".
         result.add('info',
                    f'Moved {moved_total} file(s) across {moved_records} record(s). '
                    'Run `fha index` so searches see the new locations.')
+        _final_reconcile_check(result, archive_root, fha_config, prev_issue_count)
     return _finish_apply(result, archive_root, fha_config)
+
+
+def _final_reconcile_check(result: Result, archive_root: Path, fha_config: dict,
+                           baseline_count: int) -> None:
+    """The one full `fha reconcile --dry-run` after the last batch (#569).
+
+    Reports, never halts: every batch already passed its own check, so this
+    is the whole-archive second opinion. More warnings than the baseline
+    before the run, a crash, or an error each leave a warning (exit 1)
+    naming `fha reconcile`; nothing is rolled back.
+    """
+    try:
+        check = reconcile.run_reconcile(archive_root, fha_config, dry_run=True)
+    except Exception as e:
+        result.add('warning',
+                   f'fha reconcile crashed while re-checking the archive after the last '
+                   f'batch ({e}). Every move was checked as it happened; run '
+                   '`fha reconcile` yourself to see what it trips on.')
+        return
+    if any(m.level == 'error' for m in check.messages):
+        result.add('warning',
+                   'fha reconcile could not run cleanly after the last batch. Every move '
+                   'was checked as it happened; run `fha reconcile` to see the detail.')
+        return
+    new_issues = _issue_count(check) - baseline_count
+    if new_issues > 0:
+        result.add('warning',
+                   f'fha reconcile found {new_issues} new issue(s) after reorganizing. Run '
+                   '`fha reconcile` for the detail.')
+    else:
+        result.add('info', 'fha reconcile after reorganizing: nothing new to re-tie.')
 
 
 # -- CLI ----------------------------------------------------------------------
 
 _CLI_DESCRIPTION = (
-    "Tidy the documents/ root: group loose, machine-filed documents into "
-    "documents/{type}/ (mirroring how sources/{type}/ is already organized), "
-    "and give a source with many files its own subfolder. Every source's "
-    "files: entry is updated in the same step as the physical move, so "
-    "nothing ever points at the wrong place.\n\n"
-    "Safety, read this before running with --apply: a file inside any folder "
-    "a person made by hand, however shallow, is never moved and never even "
-    "proposed as a candidate. Only material still "
-    "sitting exactly where `fha process` originally filed it (flat at the "
-    "documents root, or one level down in its own type folder) is eligible. "
-    "If you (or anyone) moved something by hand, this tool leaves it alone "
-    "on purpose: moving a file someone organized deliberately would be far "
-    "worse than leaving something untidy.\n\n"
-    "Always previews first: run with no flags (or --dry-run) to see the "
-    "full plan and change nothing. Add --apply to actually move files, in "
-    "bounded batches, re-checked with fha reconcile after each one. If "
-    "anything looks wrong afterward, the run stops right there and reports "
-    "it, without touching anything further. Photos are out of scope: SPEC "
-    "identifies a photo by its embedded keyword, never by its path, so "
-    "there is no folder to tidy; fha reconcile's own photo pass already "
-    "re-verifies photo identity after any move you make by hand."
+    "Tidy the documents folder so you can see in a file browser where one "
+    "record ends and the next begins. A source with two or more files of its "
+    "own gets its own folder, documents/{type}/{name}_{s-id}/; a source with "
+    "one file sits in documents/{type}/. A file whose record changed type "
+    "moves to the new type's folder. Every source's files: entry is updated "
+    "in the same step as the move, so nothing points at the wrong place.\n\n"
+    "What moves: only files sitting loose, at the top of the documents folder "
+    "or directly inside a type folder (census/, letter/ and so on), whose "
+    "name carries the record's source id. A file inside any other folder, "
+    "including one you made by hand, is never moved. A file several records "
+    "list (one DNA inventory for several kits) stays where it is, and so does "
+    "a file whose name carries no source id; the rest of that record still "
+    "moves. A file is never written over: if something with the same name is "
+    "already where it would go, it is skipped and named.\n\n"
+    "Always previews first: run with no flags (or --dry-run) to see the full "
+    "plan and change nothing. Add --apply to move files, in batches; after "
+    "each batch the records just changed are checked against the disk, and "
+    "if anything does not add up the run stops right there. fha reconcile "
+    "runs once before and once after the whole run. Photos are never moved."
 )
 
 
@@ -1565,18 +1435,10 @@ def _cmd_reorganize(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
 
     # Reject rather than silently rewrite (P2 audit finding, PR #188 third
-    # pass): `--batch-size 0` used to become the default 25, a negative
-    # batch size became 1, and `--group-threshold 0` became the default 3 -
-    # even though 0 has a coherent, DIFFERENT meaning a human might
-    # genuinely type: every non-empty source group exceeds the threshold,
-    # i.e. "always give a source its own subfolder, never leave 2-3 files
-    # loose in the type folder". Silently substituting the default there
-    # applies a materially different folder layout than what was actually
-    # requested, with no warning. `--group-threshold` therefore honors 0 as
-    # a real, meaningful value (only negative is rejected); `--batch-size`
-    # has no such reading for 0 or below (a batch of zero files can never
-    # make progress), so any non-positive value is rejected outright - same
-    # CLI-boundary posture as `--limit`'s own negative-value refusal below.
+    # pass): a bad number used to be replaced by the default without a word.
+    # `--group-threshold` 0 (or 1) is a real choice, "every source gets its
+    # own folder", so only a negative one is rejected; `--batch-size` has no
+    # such reading for 0 or below (a batch of zero files never progresses).
     batch_size = getattr(args, 'batch_size', None)
     batch_size = _DEFAULT_BATCH_SIZE if batch_size is None else int(batch_size)
     if batch_size < 1:
@@ -1622,7 +1484,7 @@ def _cmd_reorganize(args: argparse.Namespace) -> int:
 def register(subparsers: argparse._SubParsersAction) -> None:
     p = subparsers.add_parser(
         'reorganize',
-        help="Bulk-tidy the documents/ root (never touches a human-organized folder)",
+        help="Give each multi-file source its own documents folder (never touches a folder you made)",
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -1635,13 +1497,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument('--yes', action='store_true',
                    help='Skip the [y/N] confirmation before applying')
     p.add_argument('--batch-size', type=int, default=_DEFAULT_BATCH_SIZE, metavar='N',
-                   help=f'Files per batch before re-checking with fha reconcile '
+                   help=f'Files per batch before checking the records just changed '
                         f'(default {_DEFAULT_BATCH_SIZE})')
     p.add_argument('--group-threshold', type=int, default=_DEFAULT_GROUP_THRESHOLD, metavar='N',
-                   help='A source with more than N eligible files gets its own '
-                        f'subfolder (default {_DEFAULT_GROUP_THRESHOLD}; 0 means every '
-                        'non-empty source gets its own subfolder, never a shared type '
-                        'folder)')
+                   help='A source with N or more files of its own gets its own folder '
+                        f'(default {_DEFAULT_GROUP_THRESHOLD}, the rule in SPEC 12.1; 0 or 1 '
+                        'gives every source its own folder)')
     p.add_argument('--limit', type=int, default=None, metavar='N',
                    help='Only plan/apply the first N eligible files this run, whole '
                         'records only: a record whose own files would cross N is '

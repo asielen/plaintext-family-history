@@ -279,9 +279,10 @@ fha normalize-links          tidy citations/cross-links to the [[ ]] form (dry-r
                             has written them, so Obsidian can follow them
 fha reconcile                re-tie moved files to their records (documents by filename s-id,
                             photos via the catalog) after the human reorganizes; --dry-run first
-fha reorganize [--apply]     bulk-tidy documents/: fold loose, still-machine-filed files into
-                            documents/{type}/ (never touches a folder a human already organized
-                            by hand); dry-run by default, fha reconcile re-checked after each batch
+fha reorganize [--apply]     bring documents/ into line with SPEC 12.1: a source with 2+ files
+                            of its own gets documents/{type}/{slug}_{s-id}/, a retyped record's
+                            files follow it, shared files stay; only loose files move (never a
+                            folder a human made); dry-run by default
 fha photoindex find ...      query the photo library (never bulk-read photos/)
 fha photoindex gallery ...   the matching photos as one clickable HTML page under
                             generated/gallery/ (private, disposable, regenerate anytime)

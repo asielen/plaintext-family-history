@@ -47,7 +47,7 @@ fha doctor                    # health check: run this when stuck
 fha lint                      # "is my archive shaped right?"
 fha lint --changed            # quick check before a commit: only what changed since the last one
 fha reconcile --dry-run       # after reorganizing documents or photos: preview the re-links, run without --dry-run to apply
-fha reorganize                # preview moving loose documents/ files into type folders; add --apply --yes to do it
+fha reorganize                # preview giving each multi-file source its own documents folder; add --apply --yes to do it
 fha backup                    # dated zip beside the archive; to restore, unzip it
 fha update-tools --dry-run --repo PATH-TO-PROJECT   # preview a tools update (docs/UPDATING.md)
 fha relate p-aaaa p-bbbb      # how are these two related?

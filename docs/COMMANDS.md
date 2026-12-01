@@ -2503,14 +2503,14 @@ Read a recording's true duration and container creation timestamp
 
 ## `fha reorganize`
 
-Bulk-tidy the documents/ root (never touches a human-organized folder)
+Give each multi-file source its own documents folder (never touches a folder you made)
 
 ```text
-Tidy the documents/ root: group loose, machine-filed documents into documents/{type}/ (mirroring how sources/{type}/ is already organized), and give a source with many files its own subfolder. Every source's files: entry is updated in the same step as the physical move, so nothing ever points at the wrong place.
+Tidy the documents folder so you can see in a file browser where one record ends and the next begins. A source with two or more files of its own gets its own folder, documents/{type}/{name}_{s-id}/; a source with one file sits in documents/{type}/. A file whose record changed type moves to the new type's folder. Every source's files: entry is updated in the same step as the move, so nothing points at the wrong place.
 
-Safety, read this before running with --apply: a file inside any folder a person made by hand, however shallow, is never moved and never even proposed as a candidate. Only material still sitting exactly where `fha process` originally filed it (flat at the documents root, or one level down in its own type folder) is eligible. If you (or anyone) moved something by hand, this tool leaves it alone on purpose: moving a file someone organized deliberately would be far worse than leaving something untidy.
+What moves: only files sitting loose, at the top of the documents folder or directly inside a type folder (census/, letter/ and so on), whose name carries the record's source id. A file inside any other folder, including one you made by hand, is never moved. A file several records list (one DNA inventory for several kits) stays where it is, and so does a file whose name carries no source id; the rest of that record still moves. A file is never written over: if something with the same name is already where it would go, it is skipped and named.
 
-Always previews first: run with no flags (or --dry-run) to see the full plan and change nothing. Add --apply to actually move files, in bounded batches, re-checked with fha reconcile after each one. If anything looks wrong afterward, the run stops right there and reports it, without touching anything further. Photos are out of scope: SPEC identifies a photo by its embedded keyword, never by its path, so there is no folder to tidy; fha reconcile's own photo pass already re-verifies photo identity after any move you make by hand.
+Always previews first: run with no flags (or --dry-run) to see the full plan and change nothing. Add --apply to move files, in batches; after each batch the records just changed are checked against the disk, and if anything does not add up the run stops right there. fha reconcile runs once before and once after the whole run. Photos are never moved.
 ```
 
 | Argument | What it does |
@@ -2519,6 +2519,6 @@ Always previews first: run with no flags (or --dry-run) to see the full plan and
 | `--dry-run` | Preview the plan only and change nothing (also the default with no --apply) |
 | `--apply` | Actually move files and update records (previews only without this) |
 | `--yes` | Skip the [y/N] confirmation before applying |
-| `--batch-size` `N` | Files per batch before re-checking with fha reconcile (default 25) |
-| `--group-threshold` `N` | A source with more than N eligible files gets its own subfolder (default 3; 0 means every non-empty source gets its own subfolder, never a shared type folder) |
+| `--batch-size` `N` | Files per batch before checking the records just changed (default 200) |
+| `--group-threshold` `N` | A source with N or more files of its own gets its own folder (default 2, the rule in SPEC 12.1; 0 or 1 gives every source its own folder) |
 | `--limit` `N` | Only plan/apply the first N eligible files this run, whole records only: a record whose own files would cross N is skipped, never split (default: no cap) |

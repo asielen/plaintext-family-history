@@ -165,9 +165,9 @@ Look at the photos it lists, then edit that `file:` line to point at the right o
 
 ## Loose files at the top of my documents folder
 
-**What happened.** The tools file each new document into a folder for its type. Files can still end up loose at the top of your documents folder: ones processed by an older version of the tools, ones dropped in by hand, or ones brought over from another archive.
+**What happened.** The tools file each new document into a folder for its type, and a record with two or more files into a folder of its own. Files can still end up loose: ones processed by an older version of the tools, ones left behind in the old type's folder when a record's type was changed, ones dropped in by hand, or ones brought over from another archive.
 
-**Fix.** Ask the assistant to tidy them up, or run `fha reorganize`. It proposes the whole tidy-up at once and shows you the plan first, changing nothing; add `--apply` to do it (it asks you to confirm). It only moves files that are still exactly where a tool filed them, so anything you've already arranged by hand is left alone. Each record's list of files is updated in the same step as the move, so nothing points at the wrong place. Photos are never moved.
+**Fix.** Ask the assistant to tidy them up, or run `fha reorganize`. It proposes the whole tidy-up at once and shows you the plan first, changing nothing; add `--apply` to do it (it asks you to confirm). A record with two or more files gets a folder of its own, named after the record. It only moves files sitting loose, at the top of the documents folder or directly in a type folder, so anything you've put in a folder of your own is left alone. A file several records share stays where it is, and nothing is ever written over: if a file with the same name is already where one would go, that one is skipped and named. Each record's list of files is updated in the same step as the move, so nothing points at the wrong place. Photos are never moved.
 
 ---
 
