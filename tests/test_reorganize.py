@@ -25,7 +25,10 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import reconcile
 import reorganize
-from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, Result, load_fha_yaml, read_record
+from _lib import (
+    EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, Result, load_fha_yaml, read_record,
+    source_documents_layout, source_documents_type_folder,
+)
 
 SID_A = 'S-2b3c4d5e6f'
 SID_B = 'S-3c4d5e6f7g'
@@ -43,18 +46,18 @@ def _make_archive(tmp: Path) -> Path:
     return archive
 
 
+def _records_subdir(source_type: str) -> str:
+    """The `sources/{type}/` folder a record of this type lives in (SPEC §14)."""
+    return {'photo': 'photos', 'proof-argument': 'proofs'}.get(source_type, source_type)
+
+
 def _write_record(archive: Path, sid: str, source_type: str, aliases: list[str],
                    *, slug: str = 'thing', record_dir: str | None = None,
                    copies: list[str | None] | None = None) -> Path:
     """A minimal but complete source record naming the given documents-root
     aliases. `copies` (one per alias, or None) sets each `files:` entry's
-    `copy:` field, which the reorganize eligibility check (#188 P1 audit:
-    hand-renamed exclusion) uses to derive that entry's own machine-shaped
-    basename - `{slug}-{copy}_{sid}.ext` - so a fixture wanting more than
-    one ELIGIBLE file per record must give each one a distinct `copy` that
-    matches its alias's own basename suffix (a real multi-file record never
-    has two files both wearing the bare `{slug}_{sid}` primary name)."""
-    subdir = record_dir if record_dir is not None else reorganize._record_subdir(source_type)
+    `copy:` field."""
+    subdir = record_dir if record_dir is not None else _records_subdir(source_type)
     rec_dir = archive / 'sources' / subdir
     rec_dir.mkdir(parents=True, exist_ok=True)
     copies = copies if copies is not None else [None] * len(aliases)
@@ -175,23 +178,23 @@ class ReorganizeSurveyTests(unittest.TestCase):
         # older tool named `_S-…` keeps its own name.
         self.assertIn(f'documents/census/thing_{SID_A.lower()}/thing-{copies[0]}_{SID_A}.pdf', text)
 
-    def test_group_threshold_not_exceeded_stays_in_shared_type_folder(self) -> None:
+    def test_group_threshold_not_reached_stays_in_shared_type_folder(self) -> None:
         copies = [f'p{i}' for i in range(3)]
         aliases = [f'documents/thing-{c}_{SID_A}.pdf' for c in copies]
         for a in aliases:
             _write_file(self.archive, a)
         _write_record(self.archive, SID_A, 'census', aliases, copies=copies)
 
-        result = self._run(group_threshold=3)
+        result = self._run(group_threshold=4)
 
         text = ' '.join(m.text for m in result.messages)
         self.assertIn(f'documents/census/thing-{copies[0]}_{SID_A}.pdf', text)
         self.assertNotIn(f'documents/census/thing_{SID_A}/', text)
 
-    def test_two_records_claiming_the_same_path_refuses_both(self) -> None:
-        """Adversarial: pre-existing corruption where two DIFFERENT records'
-        files: entries point at the same physical path. Neither is moved,
-        and the survey must SAY SO rather than silently pick one."""
+    def test_a_file_two_records_list_is_shared_and_stays(self) -> None:
+        """SPEC §12.1 (#569): a file several records list (one DNA inventory
+        for several kits) belongs to none of them alone. It stays where it
+        is, said once, and it is not a problem for either record."""
         shared = f'documents/thing_{SID_A}.pdf'
         _write_file(self.archive, shared)
         _write_record(self.archive, SID_A, 'census', [shared], slug='thing')
@@ -200,10 +203,11 @@ class ReorganizeSurveyTests(unittest.TestCase):
         result = self._run()
 
         self.assertEqual(result.data['planned'], 0)
-        self.assertGreaterEqual(result.data['problems'], 1)
-        self.assertEqual(result.exit_code, EXIT_WARNINGS)
+        self.assertEqual(result.data['problems'], 0)
+        self.assertEqual(result.exit_code, EXIT_CLEAN)
         text = ' '.join(m.text for m in result.messages)
         self.assertIn('more than one source record', text)
+        self.assertEqual(text.count(f'Left in place: {shared}'), 1)
 
     def test_destination_collision_refuses_that_file_not_overwrite(self) -> None:
         """Adversarial: something unrelated already sits at the computed
@@ -489,20 +493,241 @@ class ReorganizeSurveyTests(unittest.TestCase):
         msg = ' '.join(m.text for m in result.messages)
         self.assertIn('E003', msg)
 
-    def test_hand_renamed_file_is_excluded_even_with_valid_shape(self) -> None:
-        """P1 audit finding (PR #188): a human can rename a file IN PLACE,
-        keeping its `_S-id` suffix and its eligible folder depth - path
-        SHAPE alone is not enough to call it "still sitting exactly where
-        a machine put it"; the actual basename must match what `fha
-        process` would have produced."""
+    def test_flat_file_renamed_after_filing_still_moves(self) -> None:
+        """#569: a record renamed after filing leaves its file's name no
+        longer matching what `fha process` would produce today. A file
+        loose at the top, or directly in a type folder, is never hand
+        organization, so it still moves."""
         _write_file(self.archive, f'documents/my-own-name_{SID_A}.pdf')
+        _write_file(self.archive, f'documents/census/older-title-b_{SID_A}.pdf')
         _write_record(self.archive, SID_A, 'census',
-                       [f'documents/my-own-name_{SID_A}.pdf'], slug='thing')
+                       [f'documents/my-own-name_{SID_A}.pdf',
+                        f'documents/census/older-title-b_{SID_A}.pdf'], slug='thing')
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 2)
+        self.assertEqual(result.data['excluded_human'], 0)
+        text = ' '.join(m.text for m in result.messages)
+        folder = f'documents/census/thing_{SID_A.lower()}'
+        self.assertIn(f'-> {folder}/my-own-name_{SID_A}.pdf', text)
+        self.assertIn(f'-> {folder}/older-title-b_{SID_A}.pdf', text)
+
+    def test_single_flat_file_in_its_own_type_folder_stays_whatever_its_name(self) -> None:
+        _write_file(self.archive, f'documents/census/older-title_{SID_A}.pdf')
+        _write_record(self.archive, SID_A, 'census',
+                       [f'documents/census/older-title_{SID_A}.pdf'], slug='thing')
 
         result = self._run()
 
         self.assertEqual(result.data['planned'], 0)
+        self.assertEqual(result.data['no_op'], 1)
+        self.assertEqual(result.data['excluded_human'], 0)
+
+    def test_default_threshold_gives_two_files_their_own_folder(self) -> None:
+        """SPEC §12.1: a source with more than one documents-root file has
+        its own folder - two files are enough by default."""
+        aliases = [f'documents/census/thing_{SID_A}.pdf', f'documents/census/thing-back_{SID_A}.pdf']
+        for a in aliases:
+            _write_file(self.archive, a)
+        _write_record(self.archive, SID_A, 'census', aliases)
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 2)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn(f'-> documents/census/thing_{SID_A.lower()}/thing-back_{SID_A}.pdf', text)
+
+    def test_retyped_record_files_move_to_the_new_type_folder(self) -> None:
+        """#569: when a record's source_type changes, its files stay in the
+        old type's folder. A flat file there carrying the record's s-id is
+        drift, not hand organization: it moves to the record's current
+        type folder (or its source folder there)."""
+        _write_file(self.archive, f'documents/census/thing_{SID_A}.pdf')
+        _write_record(self.archive, SID_A, 'letter', [f'documents/census/thing_{SID_A}.pdf'])
+        both = [f'documents/census/other_{SID_B}.pdf', f'documents/other-back_{SID_B}.pdf']
+        for a in both:
+            _write_file(self.archive, a)
+        _write_record(self.archive, SID_B, 'military-record', both, slug='other')
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 3)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn(f'documents/census/thing_{SID_A}.pdf -> documents/letter/thing_{SID_A}.pdf', text)
+        self.assertIn(f'-> documents/military-record/other_{SID_B.lower()}/other_{SID_B}.pdf', text)
+
+    def test_interview_files_go_to_documents_interviews(self) -> None:
+        """SPEC §12.1: the documents side of an interview is `interviews/`,
+        even though the record stays in `sources/interview/`. An older tool's
+        `documents/interview/` counts as a type folder too."""
+        _write_file(self.archive, f'documents/interview/talk_{SID_A}.txt')
+        _write_record(self.archive, SID_A, 'interview', [f'documents/interview/talk_{SID_A}.txt'],
+                       slug='talk')
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 1)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn(f'-> documents/interviews/talk_{SID_A}.txt', text)
+
+    def test_interview_session_folder_is_reused(self) -> None:
+        session = f'documents/interviews/margaret-hartley-1987-06-14/talk_{SID_A}.m4a'
+        _write_file(self.archive, session)
+        _write_file(self.archive, f'documents/interviews/talk-transcript_{SID_A}.txt')
+        _write_record(self.archive, SID_A, 'interview',
+                       [session, f'documents/interviews/talk-transcript_{SID_A}.txt'], slug='talk')
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 1)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn('-> documents/interviews/margaret-hartley-1987-06-14/'
+                      f'talk-transcript_{SID_A}.txt', text)
+
+    def test_existing_source_folder_is_reused_after_a_rename(self) -> None:
+        """A source folder made before the record was renamed keeps serving:
+        the flat file joins it rather than starting a second folder."""
+        old = f'documents/census/old-title_{SID_A.lower()}/old-title_{SID_A}.pdf'
+        _write_file(self.archive, old)
+        _write_file(self.archive, f'documents/thing-b_{SID_A}.pdf')
+        _write_record(self.archive, SID_A, 'census', [old, f'documents/thing-b_{SID_A}.pdf'])
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 1)
+        self.assertEqual(result.data['excluded_human'], 0)
+        self.assertEqual(result.data['no_op'], 1)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn(f'-> documents/census/old-title_{SID_A.lower()}/thing-b_{SID_A}.pdf', text)
+
+    def test_retype_after_the_source_folder_exists_moves_the_folder_files(self) -> None:
+        """Review finding (PR #571): a two-page booklet already in its own
+        folder under `letter/` is retyped to military-record. Its pages must
+        follow it to the new type's folder, not stay behind as "organized by
+        hand" while page 3 starts a second folder for the same record."""
+        old_dir = f'documents/letter/booklet_{SID_A.lower()}'
+        pages = [f'{old_dir}/booklet-p1_{SID_A}.jpg', f'{old_dir}/booklet-p2_{SID_A}.jpg']
+        for p in pages:
+            _write_file(self.archive, p)
+        _write_record(self.archive, SID_A, 'military-record', pages, slug='booklet')
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 2)
+        self.assertEqual(result.data['excluded_human'], 0)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn(f'-> documents/military-record/booklet_{SID_A.lower()}/booklet-p1_{SID_A}.jpg',
+                      text)
+
+    def test_files_already_in_their_source_folder_are_not_called_hand_organized(self) -> None:
+        """Review finding (PR #571): a re-run after a tidy-up must not print
+        "already organized by hand" for every file the tool itself filed."""
+        folder = f'documents/census/thing_{SID_A.lower()}'
+        both = [f'{folder}/thing_{SID_A}.pdf', f'{folder}/thing-b_{SID_A}.pdf']
+        for a in both:
+            _write_file(self.archive, a)
+        _write_record(self.archive, SID_A, 'census', both)
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 0)
+        self.assertEqual(result.data['excluded_human'], 0)
+        self.assertEqual(result.data['no_op'], 2)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertNotIn('organized by hand', text)
+
+    def test_interview_folder_holding_other_records_files_is_not_reused(self) -> None:
+        """Review finding (PR #571): a folder he keeps under interviews/ for
+        everyone's transcripts is not grandma's session folder; her recording
+        must not be moved in beside Uncle Joe's transcript."""
+        shared_dir = 'documents/interviews/transcripts'
+        _write_file(self.archive, f'{shared_dir}/grandma-transcript_{SID_A}.md')
+        _write_file(self.archive, f'documents/interview/grandma_{SID_A}.mp3')
+        _write_record(self.archive, SID_A, 'interview',
+                       [f'{shared_dir}/grandma-transcript_{SID_A}.md',
+                        f'documents/interview/grandma_{SID_A}.mp3'], slug='grandma')
+        _write_file(self.archive, f'{shared_dir}/joe-transcript_{SID_B}.md')
+        _write_record(self.archive, SID_B, 'interview',
+                       [f'{shared_dir}/joe-transcript_{SID_B}.md'], slug='joe')
+
+        result = self._run()
+
+        text = ' '.join(m.text for m in result.messages)
+        self.assertNotIn(f'-> {shared_dir}/grandma_{SID_A}.mp3', text)
+        self.assertIn(f'-> documents/interviews/grandma_{SID_A.lower()}/grandma_{SID_A}.mp3', text)
+
+    def test_missing_file_already_in_place_is_reported_not_called_tidy(self) -> None:
+        """Codex P2 (PR #571): a file listed exactly where it belongs but gone
+        from the drive must be reported, not counted as already tidy."""
+        _write_record(self.archive, SID_A, 'census', [f'documents/census/thing_{SID_A}.pdf'])
+
+        result = self._run()
+
+        self.assertEqual(result.data['no_op'], 0)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn('not on disk', text)
+        self.assertNotEqual(result.exit_code, EXIT_CLEAN)
+
+    def test_dna_record_moves_its_own_files_and_leaves_the_rest(self) -> None:
+        """#569: a DNA kit that also lists the inventory every kit shares and
+        a per-person transcript whose name carries no s-id used to be refused
+        whole. Now only those two files stay; the kit's own files group."""
+        inventory = 'documents/dna/dna-inventory.csv'
+        transcript = 'documents/dna/margaret-hartley-notes.txt'
+        _write_file(self.archive, inventory)
+        _write_file(self.archive, transcript)
+        own = [f'documents/dna/kit_{SID_A}.csv', f'documents/dna/kit-matches_{SID_A}.csv']
+        for a in own:
+            _write_file(self.archive, a)
+        _write_record(self.archive, SID_A, 'dna', own + [inventory, transcript], slug='kit')
+        _write_file(self.archive, f'documents/dna/kit2_{SID_B}.csv')
+        _write_record(self.archive, SID_B, 'dna',
+                       [f'documents/dna/kit2_{SID_B}.csv', inventory], slug='kit2')
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 2)
+        self.assertEqual(result.data['problems'], 0)
+        self.assertEqual(result.exit_code, EXIT_CLEAN)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn(f'-> documents/dna/kit_{SID_A.lower()}/kit-matches_{SID_A}.csv', text)
+        self.assertIn(f'Left in place: {transcript}', text)
+        self.assertIn(f'Left in place: {inventory} is listed by more than one', text)
+
+    def test_hand_made_subfolder_file_of_a_multi_file_source_is_kept(self) -> None:
+        nested = f'documents/census/1880 Ohio/thing_{SID_A}.pdf'
+        _write_file(self.archive, nested)
+        _write_file(self.archive, f'documents/thing-b_{SID_A}.pdf')
+        _write_record(self.archive, SID_A, 'census', [nested, f'documents/thing-b_{SID_A}.pdf'])
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 1)
         self.assertEqual(result.data['excluded_human'], 1)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn(f'-> documents/census/thing_{SID_A.lower()}/thing-b_{SID_A}.pdf', text)
+        self.assertNotIn(f'{nested} ->', text)
+
+    def test_same_name_already_in_the_source_folder_is_skipped_not_overwritten(self) -> None:
+        """#569's real clash: two different images with the same file name,
+        one flat and one already in the folder. The flat one is skipped and
+        named; the record's other file still moves."""
+        blocker = _write_file(self.archive, f'documents/census/thing_{SID_A.lower()}/thing_{SID_A}.pdf',
+                              b'the other image')
+        _write_file(self.archive, f'documents/thing_{SID_A}.pdf', b'flat image')
+        _write_file(self.archive, f'documents/thing-b_{SID_A}.pdf')
+        _write_record(self.archive, SID_A, 'census',
+                       [f'documents/thing_{SID_A}.pdf', f'documents/thing-b_{SID_A}.pdf'])
+
+        result = self._run()
+
+        self.assertEqual(result.data['planned'], 1)
+        self.assertEqual(result.data['problems'], 1)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn('already there', text)
+        self.assertIn(f'documents/thing-b_{SID_A}.pdf ->', text)
+        self.assertEqual(blocker.read_bytes(), b'the other image')
 
     def test_bundle_attachment_original_filename_still_makes_it_eligible(self) -> None:
         """A bundle-dissolved attachment is machine-named off ITS OWN
@@ -666,8 +891,9 @@ class ReorganizeApplyTests(unittest.TestCase):
         result = self._run()
 
         self.assertEqual(result.data['moved'], 2)
-        new_a1 = self.archive / 'documents' / 'census' / f'thing_{SID_A}.pdf'
-        new_a2 = self.archive / 'documents' / 'census' / f'thing-b_{SID_A}.pdf'
+        folder = self.archive / 'documents' / 'census' / f'thing_{SID_A.lower()}'
+        new_a1 = folder / f'thing_{SID_A}.pdf'
+        new_a2 = folder / f'thing-b_{SID_A}.pdf'
         self.assertTrue(new_a1.exists())
         self.assertTrue(new_a2.exists())
         changed = [str(p) for p in result.changed]
@@ -723,7 +949,7 @@ class ReorganizeApplyTests(unittest.TestCase):
         for a in aliases:
             self.assertTrue((self.archive / a).exists(),
                              f'{a} must not have moved - its record exceeds --batch-size')
-        type_dir = reorganize._record_subdir('letter')
+        type_dir = source_documents_type_folder('letter')
         new_small = self.archive / 'documents' / type_dir / f'other_{SID_B}.pdf'
         self.assertTrue(new_small.exists())
         text = ' '.join(m.text for m in result.messages)
@@ -798,7 +1024,8 @@ class ReorganizeApplyTests(unittest.TestCase):
         # stranded at its half-moved destination instead. This is exactly
         # the "genuinely inconsistent" state the whole run must halt for.
         self.assertFalse(a1.exists())
-        stranded = self.archive / 'documents' / 'census' / f'thing-a_{SID_A}.pdf'
+        stranded = (self.archive / 'documents' / 'census' / f'thing-a_{SID_A.lower()}'
+                    / f'thing-a_{SID_A}.pdf')
         self.assertTrue(stranded.exists())
         self.assertTrue(b1.exists(), 'the second record must never have been attempted')
         text = ' '.join(m.text for m in result.messages)
@@ -806,118 +1033,6 @@ class ReorganizeApplyTests(unittest.TestCase):
         self.assertIn('fha doctor', text)
         self.assertIn('fha lint after reorganizing', text,
                        'the promised final lint pass must still run after a halt')
-
-    def test_reconcile_crash_after_batch_halts_and_preserves_moved_count(self) -> None:
-        """P2 audit finding (PR #188, second pass): if the post-batch fha
-        reconcile call itself RAISES (not just reports warnings/errors
-        through its normal Result - a real crash, e.g. a SQLite error
-        reading the photo catalog), the exception must not escape uncaught
-        and lose the report of what already moved before it.
-
-        Exit code 1, not 3 (P2 audit finding, PR #188 third pass): TOOLING
-        §9a and tools/README.md both reserve exit 3 for a record left
-        genuinely inconsistent after a failed rollback, or for `fha
-        reconcile` failing to run BEFORE the first batch. This crash
-        happens AFTER batch 1 completed cleanly (each of its moves was its
-        own verified atomic transaction) - the archive is self-consistent,
-        verification just could not finish - so it is the documented exit-1
-        "mid-run halt, archive left consistent either way" case."""
-        _write_file(self.archive, f'documents/thing-a_{SID_A}.pdf')
-        _write_record(self.archive, SID_A, 'census', [f'documents/thing-a_{SID_A}.pdf'], slug='thing-a')
-        a2 = _write_file(self.archive, f'documents/thing-b_{SID_B}.pdf')
-        _write_record(self.archive, SID_B, 'letter', [f'documents/thing-b_{SID_B}.pdf'], slug='thing-b')
-
-        clean = Result(data={})
-        calls = {'n': 0}
-
-        def crashing_reconcile(archive_root, fha_config, **kw):
-            calls['n'] += 1
-            if calls['n'] == 1:
-                return clean
-            raise RuntimeError('simulated sqlite error reading the photo catalog')
-        reconcile.run_reconcile = crashing_reconcile
-
-        result = self._run(batch_size=1)
-
-        self.assertTrue(result.data['halted'])
-        self.assertEqual(result.data['moved'], 1)
-        self.assertTrue(a2.exists(), 'batch 2 must never have been attempted')
-        self.assertEqual(result.exit_code, EXIT_WARNINGS)
-        text = ' '.join(m.text for m in result.messages)
-        self.assertIn('crashed', text)
-        self.assertIn('fha lint after reorganizing', text,
-                       'the promised final lint pass must still run after a halt')
-
-    def test_reconcile_error_after_batch_halts_at_exit_one_not_three(self) -> None:
-        """P2 audit finding (PR #188, third pass): distinct from the crash
-        case above - here the post-batch `fha reconcile` call returns
-        CLEANLY but its own Result carries an error-level message (e.g. an
-        unreadable photo catalog it detected, not an exception). This used
-        to add an 'error'-level message here too, pushing `_finalize` to
-        exit 3 - the same documented-contract violation as the crash case,
-        fixed the same way: the batch that already ran is safe, so this is
-        an exit-1 halt, not an exit-3 unrecoverable state."""
-        _write_file(self.archive, f'documents/thing-a_{SID_A}.pdf')
-        _write_record(self.archive, SID_A, 'census', [f'documents/thing-a_{SID_A}.pdf'], slug='thing-a')
-        a2 = _write_file(self.archive, f'documents/thing-b_{SID_B}.pdf')
-        _write_record(self.archive, SID_B, 'letter', [f'documents/thing-b_{SID_B}.pdf'], slug='thing-b')
-
-        clean = Result(data={})
-        broken = Result(data={}, ok=False)
-        broken.add('error', 'photos: the photo catalog is unreadable')
-        calls = {'n': 0}
-
-        def flaky_reconcile(archive_root, fha_config, **kw):
-            calls['n'] += 1
-            return clean if calls['n'] == 1 else broken
-        reconcile.run_reconcile = flaky_reconcile
-
-        result = self._run(batch_size=1)
-
-        self.assertTrue(result.data['halted'])
-        self.assertEqual(result.data['moved'], 1)
-        self.assertTrue(a2.exists(), 'batch 2 must never have been attempted')
-        self.assertEqual(result.exit_code, EXIT_WARNINGS)
-        text = ' '.join(m.text for m in result.messages)
-        self.assertIn('could not run cleanly after batch', text)
-        self.assertIn('fha lint after reorganizing', text,
-                       'the promised final lint pass must still run after a halt')
-
-    def test_halt_after_moving_files_reminds_to_reindex(self) -> None:
-        """P2 audit finding (Codex review round 5, PR #188): if the FINAL
-        planned batch moves successfully but the post-batch `fha
-        reconcile` re-check then errors (or crashes), the halt path used
-        to tell the human only to run `fha reconcile` and retry `fha
-        reorganize` - but retrying right after everything already moved
-        legitimately finds NOTHING left to plan, so it can complete
-        "successfully" without ever reaching the normal-completion path's
-        own `fha index` reminder. `source_files` rows stay keyed to the
-        moved documents' OLD aliases until a human independently guesses
-        to run `fha index`. Every halt with moved_total > 0 must carry the
-        same reminder the normal-completion path already gives."""
-        _write_file(self.archive, f'documents/thing-a_{SID_A}.pdf')
-        _write_record(self.archive, SID_A, 'census', [f'documents/thing-a_{SID_A}.pdf'], slug='thing-a')
-        a2 = _write_file(self.archive, f'documents/thing-b_{SID_B}.pdf')
-        _write_record(self.archive, SID_B, 'letter', [f'documents/thing-b_{SID_B}.pdf'], slug='thing-b')
-
-        clean = Result(data={})
-        calls = {'n': 0}
-
-        def crashing_reconcile(archive_root, fha_config, **kw):
-            calls['n'] += 1
-            if calls['n'] == 1:
-                return clean
-            raise RuntimeError('simulated sqlite error reading the photo catalog')
-        reconcile.run_reconcile = crashing_reconcile
-
-        result = self._run(batch_size=1)
-
-        self.assertTrue(result.data['halted'])
-        self.assertEqual(result.data['moved'], 1)
-        self.assertTrue(a2.exists(), 'batch 2 must never have been attempted')
-        text = ' '.join(m.text for m in result.messages)
-        self.assertIn('fha index', text,
-                       'a halt with files already moved must still remind the human to reindex')
 
     def test_reindex_reminder_shown_after_unrecoverable_rollback_halt_with_prior_moves(
         self,
@@ -1041,6 +1156,34 @@ class ReorganizeApplyTests(unittest.TestCase):
         self.assertEqual(record.read_text(encoding='utf-8'), before_text)
         text = ' '.join(m.text for m in result.messages)
         self.assertIn('rolled back', text)
+        self.assertFalse((self.archive / 'documents' / 'census').exists(),
+                         'a rolled-back record must not leave an empty type folder behind')
+
+    def test_retype_removes_the_emptied_old_source_folder(self) -> None:
+        """Review finding (PR #571): after a retype moves a booklet's pages
+        out of `documents/letter/booklet_s-.../`, an empty folder named for
+        the record must not stay behind looking as if the booklet was lost.
+        A folder still holding something of his is kept."""
+        old_dir = f'documents/letter/booklet_{SID_A.lower()}'
+        pages = [f'{old_dir}/booklet-p1_{SID_A}.jpg', f'{old_dir}/booklet-p2_{SID_A}.jpg']
+        for p in pages:
+            _write_file(self.archive, p)
+        _write_record(self.archive, SID_A, 'military-record', pages, slug='booklet')
+        kept_dir = f'documents/letter/other_{SID_B.lower()}'
+        kept = [f'{kept_dir}/other-p1_{SID_B}.jpg', f'{kept_dir}/other-p2_{SID_B}.jpg']
+        for p in kept:
+            _write_file(self.archive, p)
+        _write_file(self.archive, f'{kept_dir}/my-notes.txt')
+        _write_record(self.archive, SID_B, 'census', kept, slug='other')
+
+        result = self._run()
+
+        self.assertEqual(result.data['moved'], 4)
+        self.assertFalse((self.archive / old_dir).exists(),
+                         'the emptied old source folder must be removed')
+        self.assertTrue((self.archive / kept_dir / 'my-notes.txt').exists())
+        self.assertTrue((self.archive / f'documents/military-record/booklet_{SID_A.lower()}'
+                         f'/booklet-p1_{SID_A}.jpg').exists())
 
     def test_rollback_on_record_write_failure(self) -> None:
         asset = _write_file(self.archive, f'documents/thing_{SID_A}.pdf', b'hello')
@@ -1096,25 +1239,105 @@ class ReorganizeApplyTests(unittest.TestCase):
         text = ' '.join(m.text for m in result.messages)
         self.assertIn('Moved 1 file(s) across 1 record(s)', text)
 
-    def test_batch_boundary_halts_when_reconcile_finds_a_new_issue(self) -> None:
-        """Two records, batch-size 1, so each gets its own batch. The FIRST
-        reconcile call (the baseline, before any batch) reports zero issues;
-        the call after batch 1 reports MORE - the run must halt before
-        batch 2 even starts, and batch 2's file must be untouched."""
+    def _two_single_file_records(self):
         _write_file(self.archive, f'documents/thing-a_{SID_A}.pdf')
         _write_record(self.archive, SID_A, 'census', [f'documents/thing-a_{SID_A}.pdf'], slug='thing-a')
         a2 = _write_file(self.archive, f'documents/thing-b_{SID_B}.pdf')
         _write_record(self.archive, SID_B, 'letter', [f'documents/thing-b_{SID_B}.pdf'], slug='thing-b')
+        return a2
 
-        clean = Result(data={})
+    def test_full_reconcile_runs_once_before_and_once_after_not_per_batch(self) -> None:
+        """#569: a full `fha reconcile` after every batch took minutes each on
+        a 25,000-file archive. It now runs twice for the whole run, however
+        many batches there are."""
+        self._two_single_file_records()
+        _write_file(self.archive, f'documents/thing-c_{SID_C}.pdf')
+        _write_record(self.archive, SID_C, 'census', [f'documents/thing-c_{SID_C}.pdf'], slug='thing-c')
+        calls = {'n': 0}
+
+        def counting_reconcile(archive_root, fha_config, **kw):
+            calls['n'] += 1
+            return Result(data={})
+        reconcile.run_reconcile = counting_reconcile
+
+        result = self._run(batch_size=1)
+
+        self.assertEqual(result.data['moved'], 3)
+        self.assertEqual(calls['n'], 2)
+
+    def test_final_reconcile_crash_is_reported_after_everything_moved(self) -> None:
+        """A crash in the one closing `fha reconcile` must not lose the report
+        of what moved: every batch already passed its own check, so it is a
+        warning (exit 1), never exit 3."""
+        self._two_single_file_records()
+        calls = {'n': 0}
+
+        def crashing_reconcile(archive_root, fha_config, **kw):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                return Result(data={})
+            raise RuntimeError('simulated sqlite error reading the photo catalog')
+        reconcile.run_reconcile = crashing_reconcile
+
+        result = self._run(batch_size=1)
+
+        self.assertFalse(result.data['halted'])
+        self.assertEqual(result.data['moved'], 2)
+        self.assertEqual(result.exit_code, EXIT_WARNINGS)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn('crashed', text)
+        self.assertIn('fha index', text)
+        self.assertIn('fha lint after reorganizing', text)
+
+    def test_final_reconcile_error_is_a_warning_not_exit_three(self) -> None:
+        self._two_single_file_records()
+        broken = Result(data={}, ok=False)
+        broken.add('error', 'photos: the photo catalog is unreadable')
+        calls = {'n': 0}
+
+        def flaky_reconcile(archive_root, fha_config, **kw):
+            calls['n'] += 1
+            return Result(data={}) if calls['n'] == 1 else broken
+        reconcile.run_reconcile = flaky_reconcile
+
+        result = self._run(batch_size=1)
+
+        self.assertEqual(result.data['moved'], 2)
+        self.assertEqual(result.exit_code, EXIT_WARNINGS)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn('could not run cleanly after the last batch', text)
+
+    def test_final_reconcile_new_issues_are_reported(self) -> None:
+        self._two_single_file_records()
         dirty = Result(data={})
-        dirty.add('warning', 'a brand-new problem this batch caused')
+        dirty.add('warning', 'a brand-new problem')
         calls = {'n': 0}
 
         def fake_reconcile(archive_root, fha_config, **kw):
             calls['n'] += 1
-            return clean if calls['n'] == 1 else dirty
+            return Result(data={}) if calls['n'] == 1 else dirty
         reconcile.run_reconcile = fake_reconcile
+
+        result = self._run()
+
+        self.assertEqual(result.data['moved'], 2)
+        self.assertEqual(result.exit_code, EXIT_WARNINGS)
+        self.assertIn('found 1 new issue(s) after reorganizing',
+                      ' '.join(m.text for m in result.messages))
+
+    def test_batch_check_halts_when_a_moved_file_is_not_on_disk(self) -> None:
+        """The cheap check between batches: the records a batch touched are
+        re-read and every files: entry looked up. A moved file that is not
+        where its record now says halts the run before batch 2, with the
+        reindex reminder and the closing lint pass."""
+        a2 = self._two_single_file_records()
+        real_move = reorganize._move_file
+
+        def vanishing_move(src, dest):
+            real_move(src, dest)
+            if SID_A in dest.name:
+                dest.unlink()   # something outside this run took it
+        reorganize._move_file = vanishing_move
 
         result = self._run(batch_size=1)
 
@@ -1124,10 +1347,21 @@ class ReorganizeApplyTests(unittest.TestCase):
         self.assertEqual(result.exit_code, EXIT_WARNINGS)
         text = ' '.join(m.text for m in result.messages)
         self.assertIn('halting', text)
-        # P2 audit finding (PR #188): TOOLING §9a promises a final fha lint
-        # pass runs after EITHER completion OR a halt - this halt branch
-        # used to return before ever reaching it.
+        self.assertIn(f'documents/census/thing-a_{SID_A}.pdf, which is not on disk', text)
+        self.assertIn('fha index', text)
         self.assertIn('fha lint after reorganizing', text)
+
+    def test_batch_check_ignores_an_entry_already_missing_before_the_batch(self) -> None:
+        """An entry that was missing before the batch is not this run's doing
+        and does not halt it."""
+        _write_file(self.archive, f'documents/thing-a_{SID_A}.pdf')
+        _write_record(self.archive, SID_A, 'census',
+                       [f'documents/thing-a_{SID_A}.pdf', 'photos/lost-photo.jpg'], slug='thing-a')
+
+        result = self._run()
+
+        self.assertFalse(result.data['halted'])
+        self.assertEqual(result.data['moved'], 1)
 
     def test_preexisting_reconcile_issue_does_not_halt_or_get_fixed(self) -> None:
         """Adversarial: fha reconcile already has something to complain about
@@ -1310,6 +1544,65 @@ class ReorganizeCliTests(unittest.TestCase):
 
         self.assertEqual(rc, EXIT_CLEAN)
         self.assertIn(f'documents/census/thing_{SID_A.lower()}/thing_{SID_A}.pdf', out)
+
+
+class SourceDocumentsLayoutTests(unittest.TestCase):
+    """`_lib.source_documents_layout`: the SPEC §12.1 rule `fha reorganize`
+    moves by and `fha lint` warns from. Pure: no disk."""
+
+    def _layout(self, records, **kw):
+        return source_documents_layout(
+            [(f'{slug}_{sid}', t, [{'file': a} for a in aliases])
+             for slug, sid, t, aliases in records], **kw)
+
+    def test_type_folder_names(self) -> None:
+        self.assertEqual(source_documents_type_folder('interview'), 'interviews')
+        self.assertEqual(source_documents_type_folder('proof-argument'), 'proofs')
+        self.assertEqual(source_documents_type_folder('census'), 'census')
+
+    def test_one_file_stays_flat_two_get_a_folder(self) -> None:
+        sid = SID_A.lower()
+        one = self._layout([('a', sid, 'census', [f'documents/census/a_{sid}.pdf'])])
+        self.assertIsNone(one[f'a_{sid}'].source_folder)
+        self.assertEqual(one[f'a_{sid}'].in_place, (f'documents/census/a_{sid}.pdf',))
+        two = self._layout([('a', sid, 'census',
+                             [f'documents/census/a_{sid}.pdf', f'documents/a-back_{sid}.pdf'])])
+        lay = two[f'a_{sid}']
+        self.assertEqual(lay.source_folder, f'documents/census/a_{sid}')
+        self.assertEqual(dict(lay.moves)[f'documents/a-back_{sid}.pdf'],
+                         f'documents/census/a_{sid}/a-back_{sid}.pdf')
+
+    def test_shared_files_do_not_count_toward_either_record(self) -> None:
+        a, b = SID_A.lower(), SID_B.lower()
+        lay = self._layout([
+            ('a', a, 'dna', [f'documents/dna/a_{a}.csv', 'documents/dna/Inventory.csv']),
+            ('b', b, 'dna', ['documents/dna/inventory.csv']),
+        ])[f'a_{a}']
+        self.assertEqual(lay.shared, ('documents/dna/Inventory.csv',))
+        self.assertIsNone(lay.source_folder)
+
+    def test_unknown_type_or_no_sid_gives_no_layout_but_still_shares(self) -> None:
+        a = SID_A.lower()
+        layouts = source_documents_layout([
+            (f'a_{a}', 'census', [{'file': 'documents/x_s-3c4d5e6f7g.pdf'}]),
+            ('no-id-here', 'census', [{'file': 'documents/x_s-3c4d5e6f7g.pdf'}]),
+            (f'b_{SID_B.lower()}', 'not-a-type', []),
+        ])
+        self.assertEqual(set(layouts), {f'a_{a}'})
+        self.assertEqual(layouts[f'a_{a}'].shared, ('documents/x_s-3c4d5e6f7g.pdf',))
+
+    def test_quick_enough_for_a_big_archive(self) -> None:
+        """One real archive: ~5,800 sources, ~25,000 files."""
+        import time
+        records = []
+        for i in range(6000):
+            sid = f's-{i:010d}'.replace('0', 'a').replace('1', 'b').replace('i', 'j')
+            records.append((f'r{i}_{sid}', 'census',
+                            [{'file': f'documents/census/r{i}-{p}_{sid}.jpg'} for p in range(4)]))
+        start = time.perf_counter()
+        layouts = source_documents_layout(records)
+        self.assertLess(time.perf_counter() - start, 5.0)
+        self.assertEqual(len(layouts), 6000)
 
 
 if __name__ == '__main__':
