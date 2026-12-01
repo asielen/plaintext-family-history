@@ -2511,6 +2511,8 @@ Tidy the documents folder so you can see in a file browser where one record ends
 What moves: only files whose name carries the record's source id and that sit loose, at the top of the documents folder or directly inside a type folder (census/, letter/ and so on), or inside the record's own {name}_{s-id}/ folder under another type's folder (left behind by a type change; the emptied folder is removed). The record's type decides: a record's folder you moved by hand into another type's folder is moved back, so to keep it there, change the record's source_type instead. A file inside any other folder, including one you made by hand, is never moved. A file several records list (one DNA inventory for several kits) stays where it is, and so does a file whose name carries no source id; the rest of that record still moves. A file is never written over: if something with the same name is already where it would go, it is skipped and named.
 
 Always previews first: run with no flags (or --dry-run) to see the full plan and change nothing. Add --apply to move files, in batches; after each batch the records just changed are checked against the disk, and if anything does not add up the run stops right there. fha reconcile runs once before and once after the whole run. Photos are never moved.
+
+fha lint tells you when this is worth running: W183 counts sources whose files sit loose instead of in their own folder, W184 files left outside their record's type folder.
 ```
 
 | Argument | What it does |
