@@ -188,9 +188,16 @@ class LinkWriterTests(unittest.TestCase):
         self.assertEqual(self.obs.convert_counted(text), (text, 0, []))
 
     def test_places_embeds_unknown_ids_and_names_are_left(self):
-        text = (f'[[{PLACE}|Fairview]] ![[{CENSUS}]] [[p-0000000000|Nobody]] '
+        text = (f'![[{CENSUS}]] [[p-0000000000|Nobody]] '
                 '[[Grandpa Joe]] [[h-0000000000]]')
         self.assertEqual(self.obs.convert_counted(text), (text, 0, []))
+        # A place link is left only while the place has no note or page; the
+        # example archive's Fairview has a page, which is its link target.
+        self.assertEqual(self.obs.convert_counted(f'[[{PLACE}|Fairview]]'),
+                         (f'[[fairview_{PLACE}|Fairview]]', 1, []))
+        nowhere = 'l-0000000000'
+        self.assertEqual(self.obs.convert_counted(f'[[{nowhere}|Nowhere]]'),
+                         (f'[[{nowhere}|Nowhere]]', 0, []))
 
     def test_a_claim_link_with_its_own_words_is_left_and_reported(self):
         text = f'[[{CLAIM}|the parentage claim]]'

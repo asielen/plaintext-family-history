@@ -951,7 +951,7 @@
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
-      "sha256": "7136e991f62857674c344c037c805bd79e80da234fb4b7d599bb9edb0d047811",
+      "sha256": "43e89b3fad0a978981d8811969160f3ea6fa0fac815e48582239970090836546",
       "spec_version": "2.52",
       "src": "tools/places.py"
     },
@@ -1560,7 +1560,7 @@
     {
       "path": ".fha/tools/views.py",
       "category": "operating",
-      "sha256": "eb70ed15ef775401596d62c0213ae5d68c8871c4785ee3b3644cbd9d94c080e1",
+      "sha256": "2a078c95add3cc055c4a1ff1b0582a524b3f9f3e4912b8f04d46cccd02cb0540",
       "spec_version": "2.52",
       "src": "tools/views.py"
     },
@@ -1609,7 +1609,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "7cba3c467d37540722ac5e60f7fbd1a87572110429d6bfb1636760dfdfdf0763",
+      "sha256": "65eb5c4bbb28c30aa24df0c6f7b0faf172e0b10221df2c8290f473865c11ae40",
       "spec_version": "2.52"
     },
     {
@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "3c6069cd887fe5d2cf5c520a9015c4f92a0a47c666fe282e953ed468a6808a22",
+      "sha256": "c36dceb9bcbe0cf39856f7b3677b145e0c395a8d09b6e199417ebcb39fa7afd8",
       "spec_version": "2.52",
       "src": "TOOLING.md"
     },
@@ -1720,7 +1720,7 @@
     {
       "path": "docs/USING_WITH_OBSIDIAN.md",
       "category": "operating",
-      "sha256": "3e14dfe6174bfc77568f4ed531724d8adfa6a36bf380502db5abce1b01f23700",
+      "sha256": "53d8aa72e3e59959ce532d1161f1cd533ee55ca5499db24d0d2e586372415415",
       "spec_version": "2.52"
     },
     {
