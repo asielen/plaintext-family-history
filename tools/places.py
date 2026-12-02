@@ -176,6 +176,9 @@ from _lib import (
     place_note_stem,
     place_page_list_bodies,
     render_place_page,
+    resync_place_page_rows,
+    catch_up_place_pages,
+    place_page_only_changes,
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_ERRORS,
@@ -3377,7 +3380,16 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
     pid = normalize_id(place_id)
     shown = fmt_id_display(pid)
     result.data['place_id'] = shown
-    conn = open_index_db(archive_root, _PAGE_REQUIRED_TABLES, strict=True)
+    # A page he deleted or renamed by hand is no reason to send him to `fha
+    # index` first: the index catches up on the pages alone.
+    # A dry run writes nothing, so it reads the index as it is then.
+    pages_only = False
+    if dry_run:
+        diff = place_page_only_changes(archive_root)
+        pages_only = diff is not None and any(diff.values())
+    else:
+        catch_up_place_pages(archive_root)
+    conn = open_index_db(archive_root, _PAGE_REQUIRED_TABLES, strict=not pages_only)
     if conn is None:
         # open_index_db has already said why and what to run.
         result.ok = False
@@ -3457,6 +3469,12 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
     result.data['status'] = 'ok'
     result.note_changed(path)
     result.add('info', f'{what}.', path=path)
+    # The new page counts toward the index's freshness; reading it in now
+    # keeps the very next `fha views` or `fha find` from calling it stale.
+    if resync_place_page_rows(archive_root, [path]) != 'indexed':
+        result.add('warning', 'The index could not take in the new page. Run `fha index` '
+                              'before the next `fha views` or `fha find`.',
+                   next_step='fha index')
     result.add('info',
                'Write what the place is under `## Description` and its stories under '
                '`## Stories`. The facts at the top and the lists of people, dates and '
