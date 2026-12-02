@@ -10,6 +10,11 @@ tool leaves it exactly as written. Covered:
 
   * the one formatter: an embed keeps its `!` and its own display, and gets
     no display added; picture and scan embeds are untouched;
+  * a photo put in his writing by source ID (`![[s-…|caption]]`, the family
+    site's photo form) stays in the ID form in both modes, with no W161, and
+    follows a source merge to the keeper's ID;
+  * an embed or link of Tom's research notes or a view stays on that file
+    and follows his rename to its new name;
   * the read-back an export copies through (`links_to_id_form`);
   * `fha person rename` re-points embeds in a profile and on a place page;
   * a place page's rename (`fha views places`) re-points an embed of it;
@@ -33,6 +38,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import normalize_links  # noqa: E402
 import packet  # noqa: E402
 import person  # noqa: E402
+import source  # noqa: E402
 from _lib import (  # noqa: E402
     LinkWriter,
     links_to_id_form,
@@ -101,14 +107,13 @@ class LinkWriterEmbedTests(unittest.TestCase):
 
     def test_a_record_embed_names_its_file_and_keeps_its_bang(self):
         self.assertEqual(self.obs.convert(f'![[{TOM}]]'), f'![[{TOM_STEM}]]')
-        self.assertEqual(self.obs.convert(f'![[{CENSUS}]]'), f'![[{CENSUS_STEM}]]')
         self.assertEqual(self.obs.convert(f'![[{PLACE}]]'), f'![[{PLACE_STEM}]]')
 
     def test_an_embed_keeps_its_own_display_and_heading_and_gains_none(self):
         self.assertEqual(self.obs.convert(f'![[{TOM}#Biography]]'),
                          f'![[{TOM_STEM}#Biography]]')
-        self.assertEqual(self.obs.convert(f'![[{CENSUS}|The 1880 census]]'),
-                         f'![[{CENSUS_STEM}|The 1880 census]]')
+        self.assertEqual(self.obs.convert(f'![[{CENSUS_STEM}#Notes|The 1880 census]]'),
+                         f'![[{CENSUS_STEM}#Notes|The 1880 census]]')
         self.assertEqual(self.obs.convert(f'![[hartley__tom_old_{TOM}|Tom]]'),
                          f'![[{TOM_STEM}|Tom]]')
 
@@ -147,6 +152,84 @@ class ReadBackEmbedTests(unittest.TestCase):
         event = 'e-0000000001'
         self.assertEqual(unlink_event_links(f'At the party ![[{event}]].'), 'At the party.')
         self.assertEqual(unlink_event_links(f'At ![[{event}|the party]].'), 'At the party.')
+
+
+# ── A photo put in his writing by source ID ────────────────────────────────
+
+# docs/CUSTOMIZING_SITE.md, "Putting a photo in your writing": the site shows
+# the source's photo, with the caption, from exactly this line.
+PHOTO = 's-ea61339378'
+PHOTO_EMBED = f'![[{PHOTO}|Margaret and the children on the porch, about 1901]]'
+KEEPER = 's-fa1234567b'
+RETIREE = 's-fb2345678c'
+
+
+class PhotoEmbedTests(_Tmp):
+
+    def _obsidian(self) -> Path:
+        root = _copy_example(self.tmp / 'a')
+        _set_mode(root, 'obsidian')
+        _quiet(normalize_links.run_normalize_links, root, load_fha_yaml(root), write=True)
+        return root
+
+    def test_the_formatter_leaves_a_photo_embed_by_source_id(self):
+        obs = LinkWriter(ROOT / 'example-archive', 'obsidian')
+        text = f'{PHOTO_EMBED} ![[{CENSUS}]] ![[S-EA61339378]]'
+        self.assertEqual(obs.convert_counted(text), (text, 0, []))
+
+    def test_lint_and_normalize_links_leave_it_in_both_modes(self):
+        for mode in ('obsidian', 'id'):
+            with self.subTest(mode=mode):
+                root = _copy_example(self.tmp / mode)
+                _set_mode(root, mode)
+                home = root / 'notes' / 'home.md'
+                line = '\n' + PHOTO_EMBED + '\n'
+                home.write_text(home.read_text(encoding='utf-8') + line,
+                                encoding='utf-8', newline='')
+                _quiet(normalize_links.run_normalize_links, root, load_fha_yaml(root), write=True)
+                self.assertIn(line, home.read_text(encoding='utf-8'))
+                self.assertEqual([Path(f.path).name for f in _codes(root, 'W161')], [])
+
+    def test_a_source_merge_moves_it_to_the_keeper_by_id(self):
+        root = self._obsidian()
+        note = root / 'notes' / 'photo.md'
+        note.write_text(f'# Wedding\n\n![[{RETIREE}|The wedding]]\n', encoding='utf-8', newline='')
+        result = _quiet(source.run_source_merge, root, load_fha_yaml(root), KEEPER, RETIREE)
+        self.assertEqual(result.data['status'], 'ok')
+        self.assertEqual(note.read_text(encoding='utf-8'),
+                         f'# Wedding\n\n![[{KEEPER}|The wedding]]\n')
+        self.assertEqual([Path(f.path).name for f in _codes(root, 'W161')], [])
+
+
+# ── A person's research notes or timeline shown in a note ──────────────────
+
+TOM_RESEARCH = f'hartley__thomas_edward_research_{TOM}'
+TOM_TIMELINE = f'hartley__thomas_edward_view_timeline_{TOM}'
+
+
+class CompanionEmbedTests(_Tmp):
+
+    def test_an_embed_or_link_of_a_companion_file_stays_on_it(self):
+        obs = LinkWriter(ROOT / 'example-archive', 'obsidian')
+        text = (f'![[{TOM_RESEARCH}]] ![[{TOM_TIMELINE}#1880s]] [[{TOM_RESEARCH}|his notes]] '
+                f'[[hartley__thomas_edward_view_draft-queue_{TOM}]]')
+        self.assertEqual(obs.convert_counted(text), (text, 0, []))
+
+    def test_a_person_rename_moves_it_to_the_renamed_research_file(self):
+        root = _copy_example(self.tmp / 'a')
+        _set_mode(root, 'obsidian')
+        _quiet(normalize_links.run_normalize_links, root, load_fha_yaml(root), write=True)
+        _add(root, CALVIN_PROFILE, '## Stories\n',
+             f'\n![[{TOM_RESEARCH}]]\n\nSee [[{TOM_RESEARCH}|his notes]].\n\n')
+        self.assertEqual(_codes(root, 'W161'), [])
+        result = person.run_rename(root, TOM, 'Thomas E. Hartley')
+        self.assertEqual(result.data['status'], 'ok')
+        new = f'hartley__thomas_e_research_{TOM}'
+        self.assertTrue(list(root.rglob(f'{new}.md')))
+        text = (root / CALVIN_PROFILE).read_text(encoding='utf-8')
+        self.assertIn(f'\n![[{new}]]\n', text)
+        self.assertIn(f'See [[{new}|his notes]].', text)
+        self.assertEqual(_codes(root, 'W161'), [])
 
 
 # ── Renames ──────────────────────────────────────────────────────────────────

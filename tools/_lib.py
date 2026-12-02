@@ -14976,6 +14976,13 @@ _WRITE_LINK_RE = re.compile(
     r'\[\[([^\[\]|#\r\n]+?)(#[^\[\]|\r\n]*)?(?:\|([^\[\]\r\n]*))?\]\]')
 
 
+# A person file name that ends in a companion kind (SPEC §13): 1 the kind as
+# written (`research`, `view_timeline`), 2 the person's ID.
+_PERSON_COMPANION_TAIL_RE = re.compile(
+    r'^.+?_((?:view_)?(?:' + '|'.join(sorted(map(re.escape, COMPANION_KINDS)))
+    + rf'))_({_TOKEN_ID})$', re.I)
+
+
 def _is_embed(m: re.Match) -> bool:
     """True when a `_WRITE_LINK_RE` match is written as an `![[…]]` embed."""
     return m.start() > 0 and m.string[m.start() - 1] == '!'
@@ -15040,6 +15047,8 @@ class LinkWriter:
         # Set by `rewrite_stale_stem_links(keep_stems=…)`: lowercased file
         # stems a follow-only link is left on, because a file has that name.
         self._keep_stems: set[str] = set()
+        # Set by `expect_renamed`: each record's file stem before the rename.
+        self._prior_stems: dict[str, str] | None = None
 
     @property
     def obsidian(self) -> bool:
@@ -15211,6 +15220,7 @@ class LinkWriter:
             self._stems = self._scan_stems()
         if self._survivors is None:
             self._survivors = self._scan_survivors()
+        self._prior_stems = dict(self._stems)
         only = {normalize_id(str(i)) for i in ids}
         for rid, stem in (stems or {}).items():
             rid = normalize_id(str(rid))
@@ -15279,7 +15289,9 @@ class LinkWriter:
           [[l-…]] / [[l-…|Fairview]]       → [[place_note_stem|Name]] / [[place_note_stem|Fairview]]
           [[e-…]]                          → [[event_stem|e-…]]
           [[old_stem_p-…|Tom]]             → [[person_stem|Tom]] (renamed since)
-          ![[p-…]] / ![[s-…|the letter]]   → ![[person_stem]] / ![[source_stem|the letter]]
+          ![[p-…]] / ![[old_letter_s-…|the letter]] → ![[person_stem]] / ![[source_stem|the letter]]
+          ![[s-…|On the porch]]            → unchanged (a photo for the site; a merge moves it to the keeper's ID)
+          [[old_name_research_p-…]]        → [[person_stem's research file]], not the profile
 
         The display a person wrote is kept, and so is a `#heading`. An
         `![[…]]` embed of a record is rewritten like a link and keeps its `!`;
@@ -15339,6 +15351,21 @@ class LinkWriter:
         out.append(text[last:])
         return ''.join(out), edits, unfixable
 
+    def _companion_stem(self, written: str, pid: str, stem: str) -> str | None:
+        """The current file stem of the research or view file a person link
+        written by file name names (`…_research_p-…`, `…_view_timeline_p-…`),
+        or None when it names the profile. The kind is read from the name
+        against the profile's current stem and, during a rename, its stem
+        before the rename, so Marie Timeline Hartley's own profile is never
+        taken for a timeline."""
+        lower = written.lower()
+        if lower == stem.lower() or lower == (self._prior_stems or {}).get(pid, '').lower():
+            return None
+        m = _PERSON_COMPANION_TAIL_RE.match(written)
+        if not m or normalize_id(m.group(2)) != pid:
+            return None
+        return f'{stem[:-(len(pid) + 1)]}_{m.group(1)}_{stem[-len(pid):]}'
+
     def _convert_one(self, m: re.Match, text: str, unfixable: list[str],
                      yaml_values: bool, in_table: bool) -> str | None:
         """The stem form of one link match, or None to leave it as written."""
@@ -15370,6 +15397,17 @@ class LinkWriter:
             return None
         # In a table, the separator is the escaped one Obsidian writes.
         bar = '\\|' if in_table else '|'
+        if embed and kind == 'S' and id_type_of(written) == 'S' and not _STEM_TARGET_RE.match(written):
+            # `![[s-…|caption]]` is how he puts a photo in his writing
+            # (docs/CUSTOMIZING_SITE.md): the site shows the source's picture
+            # from it, so it stays in the ID form in both modes and only
+            # follows a source merge to the record that kept the picture.
+            target = self.survivor_of(tid)
+            if target == tid:
+                return None
+            sep = '\\|' if escaped else '|'
+            shown = f'{sep}{raw_display}' if raw_display is not None else ''
+            return f'[[{fmt_id_display(target)}{fragment}{shown}]]'
         if kind == 'C':
             if display is not None:
                 unfixable.append(m.group(0))
@@ -15387,6 +15425,15 @@ class LinkWriter:
         stem = self.stem_of(target)
         if not stem:
             return None
+        companion = (self._companion_stem(written, tid, stem)
+                     if kind == 'P' and target == tid else None)
+        if companion is not None:
+            # His research notes or Tom's timeline shown in a note stay what
+            # he put there, and follow a rename to the file's new name.
+            if companion == written and (raw_display is None or escaped == in_table):
+                return None
+            return (f'[[{companion}{fragment}{bar}{raw_display}]]' if raw_display is not None
+                    else f'[[{companion}{fragment}]]')
         if written == stem and target == tid and (raw_display is None or escaped == in_table):
             return None
         quoted = (m.start() > 0 and text[m.start() - 1] == '"'

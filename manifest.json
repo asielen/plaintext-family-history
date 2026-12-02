@@ -713,7 +713,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "7ad5bc128c4d47d57ce5ef9b5755a942a2832164638887434b1d85a453a98fef",
+      "sha256": "ce7a8c260a2841d0dde12c95028d5b848f12d2eb25f854dbfd80255c9dd603d9",
       "spec_version": "2.56",
       "src": "tools/_lib.py"
     },
@@ -1652,7 +1652,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "6ba60c59c1b1378559efe63e8503605c9a3642a304995d4617d7e8917ceab824",
+      "sha256": "fd97c69b7766116ad510271895107371808ca676d00f5bde85b61f8bfe82e365",
       "spec_version": "2.56"
     },
     {
@@ -1694,14 +1694,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "9edaeb871eabe52cf0ea7e8a68bd1d2f6c5a96ea1c121762f2fe743a0c842c36",
+      "sha256": "1147d2423fca4a2bddf703d9bbcd0df4c57d15b7a52ce84721d0246d6c89f6f5",
       "spec_version": "2.56",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "e848f0f70997ef6d4b8224005243fa78d92b921606185db942f839c720f40520",
+      "sha256": "017fd1d73a696816fb2eae58da1a128bf913fc1ea1c8c3a3fdb5231920e604a2",
       "spec_version": "2.56",
       "src": "TOOLING.md"
     },
@@ -1720,7 +1720,7 @@
     {
       "path": "docs/USING_WITH_OBSIDIAN.md",
       "category": "operating",
-      "sha256": "01257d22ff718a937947bace3e8cc18d828e769f3ca05471dd1469f1675a8b64",
+      "sha256": "de56d00a06e88939a61ae1002852f2139a53f2952b52c19107ddc3ba1ab7ec1f",
       "spec_version": "2.56"
     },
     {
