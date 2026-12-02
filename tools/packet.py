@@ -199,6 +199,7 @@ CODE MAP
   Packaging
     _unique_dest_path             - collision-safe copy destination inside a packet subdirectory
     _copy_into                    - copy one file, returning the dest path or None on a missing src
+    _kept_recordings              - recordings (and files that may be) SPEC §19 keeps out of files/
     _plural_note                  - one plain "left out for privacy" README line
     _draft_note                   - one plain "draft awaiting your review left out" README line
     _private_fence_note           - one plain "notes you marked private left out" README line
@@ -281,7 +282,16 @@ from _lib import (
     open_index_db,
     path_to_alias,
     carried_living_message,
+    export_privacy,
+    is_recording_path,
+    may_be_recording,
+    link_field_refs,
+    living_carried_to_survivors,
     person_is_living,
+    person_withheld,
+    public_source_sql,
+    recording_verdict,
+    resolve_typed_ref,
     person_merge_chain,
     photoindex_status,
     read_record,
@@ -2157,6 +2167,77 @@ def _resolve_source_files(
     return out, missing
 
 
+def _kept_recordings(
+    conn: sqlite3.Connection,
+    archive_root: Path,
+    files_by_source: dict[str, list[Path]],
+) -> list[Path]:
+    """The recordings among the included sources' files that stay home.
+
+    A packet carries a recording only when it would play in public output
+    (SPEC §19, TOOLING §12 Recordings): an interview in which a living aunt
+    talks about Walter is her own voice, and a phone writes where it was
+    made into the file, so it must not go out in a cousin's packet. The
+    rule is `_lib.recording_verdict`, the one the shared site plays by,
+    asked here with the public-output answers whatever the packet's
+    --include-restricted / --include-dna flags say: those open restricted
+    records for the family, not a voice SPEC §19 keeps home.
+
+    A file that is not a known picture or document (`_lib.may_be_recording`)
+    is held to the same rule, so a dictaphone's .dss or a DVD recorder's
+    .VRO that no list of audio types has caught does not slip out. A source
+    record that cannot be read keeps its recordings home, as on the site.
+    Returned in `files_by_source` order."""
+    rec_sids = [sid for sid, paths in files_by_source.items()
+                if any(may_be_recording(p) for p in paths)]
+    if not rec_sids:
+        return []
+    privacy = export_privacy(conn, archive_root)
+    persons = {row['id']: row for row in conn.execute(
+        'SELECT id, living, merged_into FROM persons')}
+    carried = living_carried_to_survivors(conn)
+    alias_map = _resolve_map(conn)
+
+    def resolve_refs(value) -> tuple[list[str], list[str]]:
+        found: list[str] = []
+        missing: list[str] = []
+        for ref in link_field_refs(value):
+            pid = resolve_typed_ref(ref, alias_map, want='P')
+            pid = normalize_id(pid) if pid else None
+            if pid and pid in persons:
+                if pid not in found:
+                    found.append(pid)
+            elif ref not in missing:
+                missing.append(ref)
+        return found, missing
+
+    def withheld(pid: str) -> bool:
+        row = persons.get(pid)
+        return row is None or person_withheld(conn, row, privacy, persons.get, carried=carried)
+
+    kept: list[Path] = []
+    for sid in rec_sids:
+        public = False
+        srow = conn.execute(
+            f'SELECT s.path, {public_source_sql()} FROM sources s WHERE s.id = ?', (sid,)
+        ).fetchone()
+        if srow is not None and srow[0]:
+            try:
+                rec = read_record(archive_root / srow[0], on_decode_error=lambda _p: None)
+            except Exception:   # noqa: BLE001 - unreadable means nothing is shared
+                rec = None
+            if rec is not None and not rec.get('undecodable') and not rec['parse_errors']:
+                public = recording_verdict(
+                    conn, sid, rec['meta'], rec['claims'],
+                    source_shareable=bool(srow[1]) and sid not in privacy.restricted_sources,
+                    resolve_refs=resolve_refs, person_withheld=withheld,
+                    restricted_claims=privacy.restricted_claims,
+                ).public
+        if not public:
+            kept.extend(p for p in files_by_source[sid] if may_be_recording(p))
+    return kept
+
+
 def _is_image_path(p: Path) -> bool:
     return p.suffix.lower() in _IMAGE_SUFFIXES
 
@@ -3329,6 +3410,9 @@ def _packet_payload(
         )
         for item in missing_assets:
             messages.append(f'WARNING: {item}')
+        # A voice cannot be redacted: a recording SPEC §19 keeps home is not
+        # copied, and the README names it as kept in the archive.
+        kept_recordings = set(_kept_recordings(conn, archive_root, files_by_source))
 
         # A single restricted claim inside an otherwise-included source is
         # withheld from BOTH the generated timeline and the copied source
@@ -3404,10 +3488,14 @@ def _packet_payload(
                 ],
             }
 
+        # Said at the terminal too, on the preview and the real run alike:
+        # he previews first, and an interview left out should not be news
+        # only when he opens the README.
+        kept_recording_names = sorted(p.name for p in kept_recordings)
         if dry_run:
             return {
                 'status': 'dry-run', 'packet_dir': packet_dir, 'zip_path': zip_path,
-                'messages': messages,
+                'messages': messages, 'kept_recordings': kept_recording_names,
             }
 
         redaction_notes: list[str] = []
@@ -3576,6 +3664,15 @@ def _packet_payload(
             # the source-level privacy gate.
             sources_dir = packet_dir / 'sources'
             source_draft_files: list[str] = []
+            for kept in sorted(kept_recordings, key=lambda p: p.name):
+                what = ('is a recording' if is_recording_path(kept) else
+                        'may be a recording (its type is not a known picture or document)')
+                redaction_notes.append(
+                    f'{kept.name} {what}, kept in the archive and not copied '
+                    'into files/. A recording goes in a packet only when everyone heard '
+                    'on it or named by its source has died, and the archive marks it '
+                    'as cleared to share (recording_ok).'
+                )
             files_dir = packet_dir / 'files'
             for row in included_rows:
                 src_record = archive_root / row['path']
@@ -3627,6 +3724,8 @@ def _packet_payload(
                 else:
                     messages.append(f'WARNING: source record not found on disk: {src_record}')
                 for asset_path in files_by_source.get(row['id'], []):
+                    if asset_path in kept_recordings:
+                        continue
                     files_dir.mkdir(exist_ok=True)
                     _copy_into(asset_path, files_dir, messages=messages)
 
@@ -3789,7 +3888,7 @@ def _packet_payload(
                 unverified_photo_count=unverified_count, research_included=research_included,
                 research_draft_caution=research_draft_caution,
                 source_draft_files=source_draft_files,
-                has_asset_files=any(files_by_source.values()), missing_assets=missing_assets,
+                has_asset_files=any(p not in kept_recordings for paths in files_by_source.values() for p in paths), missing_assets=missing_assets,
                 redaction_notes=redaction_notes,
                 has_events=bool(packed_events),
             )
@@ -3818,7 +3917,8 @@ def _packet_payload(
                 'messages': messages,
             }
 
-        return {'status': 'ok', 'packet_dir': packet_dir, 'zip_path': zip_path, 'messages': messages}
+        return {'status': 'ok', 'packet_dir': packet_dir, 'zip_path': zip_path, 'messages': messages,
+                'kept_recordings': kept_recording_names}
     finally:
         conn.close()
 
@@ -3951,6 +4051,13 @@ def _cmd_packet(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
     if status == 'write-failed':
         return EXIT_FAILURE
+    kept = result.get('kept_recordings') or []
+    if kept and status in ('ok', 'dry-run'):
+        print(f'{len(kept)} recording(s) kept in the archive, not put in the packet '
+              '(a recording goes only when everyone heard on it or named by its '
+              'source has died, and you marked it recording_ok):')
+        for name in kept:
+            print(f'  {name}')
     if status == 'dry-run':
         print('(dry run - no changes written)')
         print(f'Would write: {_display_path(result["packet_dir"], archive_root)}')

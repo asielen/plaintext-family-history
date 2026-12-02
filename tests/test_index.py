@@ -1700,8 +1700,9 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # class was written for the 6 -> 7 bump; see IndexSchemaVersionV8BumpTests
         # and IndexSchemaVersionV9BumpTests below. Plan 19 S3 bumped 14 -> 15 for
         # source_files.is_primary; the research log's `years:` bumped 15 -> 16;
-        # event records (plan 20) bumped 16 -> 17.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 17)
+        # event records (plan 20) bumped 16 -> 17; person_variants leaving out
+        # a name marked private in another name field bumped 17 -> 18.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 18)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(
