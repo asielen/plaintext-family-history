@@ -5424,6 +5424,15 @@ def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
         new, problems = refresh_place_page(text, place, facts, bodies)
         rel = _rel_display(path, archive_root)
         for region in problems:
+            if region.startswith('unmarked:'):
+                label = _PLACE_REGION_LABELS[region.split(':', 1)[1]]
+                print(f'WARNING: {rel}: the {label} list has no GENERATED-BEGIN line, so '
+                      'it was left exactly as you have it and is no longer kept up to '
+                      f'date. To have it kept again, move anything of yours out of the '
+                      f'{label} section, delete the rest of its lines (keep the heading), '
+                      'then run `fha views places` again.', file=sys.stderr)
+                stats['skipped'] += 1
+                continue
             print(f'WARNING: {rel}: the {_PLACE_REGION_LABELS[region]} lines start with a '
                   f'GENERATED-BEGIN line that has no GENERATED-END line after it, so they '
                   f'were left exactly as they are. Put back the line '

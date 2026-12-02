@@ -394,14 +394,24 @@ class RefreshTests(_TmpCase):
         text = text.replace('## Through the years\n',
                             '## Through the years\nThe flood came in 1903.\n', 1)
         page.write_text(text, encoding='utf-8', newline='')
-        _quiet(views.run_places, root)
+        _move_coords(root)
+        _index(root)
+        res, _out, err = _loud(views.run_places, root)
+        self.assertEqual(res.exit_code, 1)
+        self.assertIn('"Through the years" list has no GENERATED-BEGIN line', err)
         new = page.read_text(encoding='utf-8')
-        self.assertIn('The flood came in 1903.', new)
-        self.assertIn('<!-- GENERATED-BEGIN timeline', new)
-        # And the next run is stable.
-        before = _tree(root)
-        _quiet(views.run_places, root)
-        self.assertEqual(_tree(root), before)
+        # His section is left exactly as it is, never doubled; the rest is current.
+        self.assertEqual(_section(new, 'Through the years'), _section(text, 'Through the years'))
+        self.assertNotIn('GENERATED-BEGIN timeline', new)
+        self.assertIn('- **Coordinates:** 39.81, -95.6', new)
+        # Deleting only the BEGIN line leaves one list, not two.
+        root2 = _archive(self.tmp, 'orphan-end')
+        page2 = root2 / PAGE
+        text2 = re.sub(r'<!-- GENERATED-BEGIN people[^\n]*\n', '',
+                       page2.read_text(encoding='utf-8'))
+        page2.write_text(text2, encoding='utf-8', newline='')
+        _quiet(views.run_places, root2)
+        self.assertEqual(page2.read_text(encoding='utf-8').count('Thomas Edward Hartley]]:'), 1)
 
     def test_a_page_with_no_title_or_purpose_block_is_still_a_page(self):
         root = _archive(self.tmp, 'notitle', 'obsidian')

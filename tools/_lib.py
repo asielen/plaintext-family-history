@@ -19463,7 +19463,9 @@ def refresh_place_page(text: str, place: dict, facts_body: str,
     `facts` region and its three lists rewritten in place, every other byte
     the owner's. A region whose BEGIN has no END is left exactly as it is
     and named in `problems` (the tool cannot tell where his text starts
-    again); the rest of the page is still refreshed. A region that would
+    again), and so is a list section with lines in it and no markers,
+    named as `unmarked:{region}`; the rest of the page is still refreshed.
+    A region that would
     change only by its date is not rewritten, so a second run writes
     nothing."""
     problems: list[str] = []
@@ -19475,10 +19477,10 @@ def refresh_place_page(text: str, place: dict, facts_body: str,
         problems.append(PLACE_FACTS_REGION)
     for name, heading in PLACE_PAGE_LIST_REGIONS:
         # Only the lines between a list's two markers are the tools'. A line
-        # he types after the last list, or under a list whose markers he
-        # deleted, stays: the region is rewritten where its markers are, and
-        # a section with his words in it and no markers gets a fresh region
-        # at its top, above them.
+        # he types after the last list stays: the region is rewritten where
+        # its markers are. A list section with lines in it and no BEGIN
+        # marker is his from then on (as a profile's summary is): it is left
+        # exactly as it is and named, never replaced and never doubled.
         found = find_generated_region(new.split('\n'), name)
         if found == 'damaged':
             problems.append(name)
@@ -19492,10 +19494,7 @@ def refresh_place_page(text: str, place: dict, facts_body: str,
         bounds = frontmatter_fence_span(lines)
         located = section_bounds(lines, (bounds[1] + 1) if bounds else 0, heading)
         if located is not None and any(ln.strip() for ln in lines[located[1]:located[2]]):
-            cr = '\r' if lines and lines[0].endswith('\r') else ''
-            region = render_generated_region(name, PLACE_PAGE_SUBCOMMAND, list_bodies[name],
-                                             notice=PLACE_LIST_NOTICE)
-            new = '\n'.join(_insert_block_at_line(lines, located[1], region, cr))
+            problems.append(f'unmarked:{name}')
             continue
         new, _created = write_generated_region(
             new, heading=heading, region_name=name, subcommand=PLACE_PAGE_SUBCOMMAND,
