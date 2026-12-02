@@ -38,11 +38,13 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import fha  # noqa: E402
 import index as index_mod  # noqa: E402
+import person  # noqa: E402
 import places  # noqa: E402
 import views  # noqa: E402
 from _lib import (  # noqa: E402
     LinkWriter,
     indexed_places,
+    link_record_files,
     place_page_list_bodies,
     is_place_page,
     load_fha_yaml,
@@ -227,17 +229,6 @@ class MakePageTests(_TmpCase):
         self.assertEqual(res.exit_code, 3)
         self.assertIn('is not a place ID', res.messages[0].text)
         self.assertFalse((root / PAGE).exists())
-
-    def test_a_page_under_an_old_name_is_not_made_twice(self):
-        root = _archive(self.tmp, 'oldname')
-        old = root / 'places' / f'fairview-town_{PLACE}.md'
-        (root / PAGE).rename(old)
-        before = _tree(root)
-        res = _quiet(places.run_place_page, root, PLACE)
-        self.assertEqual(res.exit_code, 1)
-        self.assertEqual(res.data['status'], 'exists')
-        self.assertIn(f'places/fairview-town_{PLACE}.md', res.messages[0].text)
-        self.assertEqual(_tree(root), before)
 
     def test_dry_run_writes_nothing(self):
         root = _archive(self.tmp, 'dry', keep_page=False)
@@ -513,18 +504,251 @@ class RemoveTests(_TmpCase):
         self.assertEqual((root / PAGE).read_bytes(), page)
         self.assertNotIn(str(root / PAGE), res.changed)
 
-    def test_a_page_left_under_a_renamed_places_old_name_is_kept(self):
-        root = _archive(self.tmp, 'renamed', 'obsidian')
+
+# ── Renaming a place ─────────────────────────────────────────────────────────
+
+NEW_STEM = f'fair-view_{PLACE}'
+NEW_PAGE = f'places/{NEW_STEM}.md'
+THOMAS = 'p-de957bcda1'
+THOMAS_STEM = f'hartley__thomas_edward_{THOMAS}'
+LETTER = 'notes/research/fairview-letter.md'
+
+
+def _rename_fairview(root: Path) -> None:
+    path = root / 'places' / 'places.yaml'
+    text = path.read_text(encoding='utf-8')
+    assert '  name: Fairview\n' in text
+    path.write_text(text.replace('  name: Fairview\n', '  name: Fair View\n', 1),
+                    encoding='utf-8')
+    _index(root)
+
+
+def _with_his_words(root: Path) -> str:
+    """His story on the page, and a note of his linking the page by its file name."""
+    page = root / PAGE
+    text = page.read_text(encoding='utf-8').replace(
+        '## Stories\n*(none yet)*',
+        f'## Stories\nThe depot clock ran two minutes fast, said [[{THOMAS_STEM}|Thomas]].')
+    page.write_text(text, encoding='utf-8', newline='')
+    letter = root / LETTER
+    letter.parent.mkdir(parents=True, exist_ok=True)
+    letter.write_text(f'# A letter\n\nWritten from [[{STEM}|Fairview]] in 1881.\n',
+                      encoding='utf-8')
+    return text
+
+
+class RenameTests(_TmpCase):
+
+    def test_the_page_follows_its_place_to_the_new_name(self):
+        for mode in ('id', 'obsidian'):
+            with self.subTest(mode=mode):
+                root = _archive(self.tmp, f'rename-{mode}', mode)
+                if mode == 'obsidian':
+                    _quiet(views.run_places, root)
+                mine = _with_his_words(root)
+                _rename_fairview(root)
+                res, out, err = _loud(views.run_places, root)
+                out = out.replace('\\', '/')
+                self.assertEqual(err, '')
+                self.assertIn(f'move the page for Fair View: {PAGE} -> {NEW_PAGE}', out)
+                self.assertFalse((root / PAGE).exists())
+                new = (root / NEW_PAGE).read_text(encoding='utf-8')
+                # His words byte for byte, his title kept; only the aliases follow.
+                self.assertEqual(new, mine.replace('  - "Fairview"\n', '  - "Fair View"\n', 1))
+                self.assertTrue(new.startswith(f'---\naliases:\n  - {PLACE}\n  - "Fair View"\n'))
+                self.assertIn('\n# Fairview\n', new)
+                self.assertEqual(res.data['moved'], 1)
+                # The link he wrote by file name now reaches the page.
+                self.assertEqual((root / LETTER).read_text(encoding='utf-8'),
+                                 f'# A letter\n\nWritten from [[{NEW_STEM}|Fairview]] in 1881.\n')
+                self.assertEqual(scan_place_note_stems(root).get(PLACE), NEW_STEM)
+                # No note beside it, and a second run changes nothing.
+                self.assertEqual(sorted(p.name for p in (root / 'places').glob(f'*_{PLACE}.md')),
+                                 [f'{NEW_STEM}.md'])
+                _index(root)
+                before = _tree(root)
+                res = _quiet(views.run_places, root)
+                self.assertEqual(res.exit_code, 0)
+                self.assertEqual(_tree(root), before)
+
+    def test_refresh_moves_the_page_too(self):
+        root = _archive(self.tmp, 'refresh', 'obsidian')
+        _quiet(views.run_places, root)
         page = (root / PAGE).read_bytes()
-        path = root / 'places' / 'places.yaml'
-        path.write_text(path.read_text(encoding='utf-8').replace(
-            '  name: Fairview\n', '  name: Fair View\n', 1), encoding='utf-8')
-        _index(root)
-        res, out, _err = _loud(views.run_places, root)
+        _rename_fairview(root)
+        _quiet(views.run_refresh, root)
+        self.assertFalse((root / PAGE).exists())
+        self.assertEqual((root / NEW_PAGE).read_bytes(),
+                         page.replace(b'  - "Fairview"\n', b'  - "Fair View"\n', 1))
+
+    def test_a_link_to_his_research_file_on_the_place_stays_on_it(self):
+        # His deed notes carry Fairview's ID in their file name. Moving the
+        # page must not send his link to them off to the page instead.
+        for mode in ('id', 'obsidian'):
+            with self.subTest(mode=mode):
+                root = _archive(self.tmp, f'research-{mode}', mode)
+                research = root / 'places' / f'fairview-research_{PLACE}.md'
+                research.write_text('# My deed notes\n', encoding='utf-8')
+                todo = root / 'notes' / 'research' / 'todo.md'
+                todo.parent.mkdir(parents=True, exist_ok=True)
+                mine = (f'See [[fairview-research_{PLACE}|my deed notes]] and '
+                        f'[[{STEM}|the page]].\n')
+                todo.write_text(mine, encoding='utf-8')
+                _rename_fairview(root)
+                _quiet(views.run_places, root)
+                self.assertTrue((root / NEW_PAGE).is_file())
+                self.assertEqual(todo.read_text(encoding='utf-8'),
+                                 mine.replace(f'[[{STEM}|', f'[[{NEW_STEM}|'))
+
+    def test_a_link_the_move_could_not_update_is_fixed_on_the_next_run(self):
+        # His letter was open in another program when the page moved: the
+        # run says so, and running it again, as it says, fixes the link.
+        for mode in ('id', 'obsidian'):
+            with self.subTest(mode=mode):
+                root = _archive(self.tmp, f'retry-{mode}', mode)
+                _with_his_words(root)
+                _rename_fairview(root)
+                real = views.write_text_exact_atomic
+
+                def refuse(path, text, *a, **k):
+                    if Path(path).name == Path(LETTER).name:
+                        raise PermissionError(13, 'Permission denied')
+                    return real(path, text, *a, **k)
+
+                views.write_text_exact_atomic = refuse
+                try:
+                    res, _out, err = _loud(views.run_places, root)
+                finally:
+                    views.write_text_exact_atomic = real
+                self.assertEqual(res.exit_code, 1)
+                self.assertIn('could not update the place links', err)
+                self.assertTrue((root / NEW_PAGE).is_file())
+                _index(root)
+                # The preview names the fix once, as the real run makes it.
+                _res, out, _err = _loud(views.run_places, root, dry_run=True)
+                self.assertEqual(out.replace('\\', '/').count(
+                    f'would re-point 1 place link(s) in {LETTER}'), 1)
+                _quiet(views.run_places, root)
+                self.assertEqual((root / LETTER).read_text(encoding='utf-8'),
+                                 f'# A letter\n\nWritten from [[{NEW_STEM}|Fairview]] in 1881.\n')
+
+    def test_a_link_to_the_old_note_follows_when_the_page_was_made_after_the_rename(self):
+        # He renamed Fairview, then made its page before running views: the
+        # old generated note goes, and his letter's link goes to the page.
+        root = _archive(self.tmp, 'late-page', 'obsidian', keep_page=False)
+        _quiet(views.run_places, root)
+        letter = root / LETTER
+        letter.parent.mkdir(parents=True, exist_ok=True)
+        letter.write_text(f'From [[{STEM}|Fairview]].\n', encoding='utf-8')
+        _rename_fairview(root)
+        _quiet(places.run_place_page, root, PLACE)
+        self.assertTrue((root / NEW_PAGE).is_file())
+        _quiet(views.run_places, root)
+        self.assertFalse((root / PAGE).exists())
+        self.assertEqual(letter.read_text(encoding='utf-8'), f'From [[{NEW_STEM}|Fairview]].\n')
+
+    def test_a_page_whose_name_differs_only_in_case_takes_the_places_name(self):
+        # He capitalised the file in Obsidian. On Windows that is the same
+        # file as the place's name, not "a file of his" in the way.
+        root = _archive(self.tmp, 'case')
+        page = (root / PAGE).read_bytes()
+        shouty = root / 'places' / f'Fairview_{PLACE}.md'
+        (root / PAGE).rename(shouty)
+        res, _out, err = _loud(views.run_places, root)
+        self.assertEqual(err, '')
+        self.assertEqual(res.exit_code, 0)
+        self.assertEqual(sorted(p.name for p in (root / 'places').glob(f'*_{PLACE}.md')),
+                         [f'{STEM}.md'])
         self.assertEqual((root / PAGE).read_bytes(), page)
-        self.assertFalse((root / 'places' / f'fair-view_{PLACE}.md').exists())
-        self.assertIn(f'Rename the file to fair-view_{PLACE}.md', out)
-        self.assertNotIn('remove', out)
+
+    def test_a_dry_run_says_so_and_moves_nothing(self):
+        root = _archive(self.tmp, 'dry', 'obsidian')
+        _quiet(views.run_places, root)
+        _with_his_words(root)
+        _rename_fairview(root)
+        before = _tree(root)
+        res, out, _err = _loud(views.run_places, root, dry_run=True)
+        out = out.replace('\\', '/')
+        self.assertEqual(_tree(root), before)
+        self.assertIn(f'would move the page for Fair View: {PAGE} -> {NEW_PAGE}', out)
+        self.assertIn(f'would re-point 1 place link(s) in {LETTER}', out)
+        self.assertIn(f'would update place page -> {NEW_PAGE}', out)
+        self.assertNotIn('write place note -> ' + NEW_PAGE, out)
+        self.assertEqual(res.data['moved'], 1)
+
+    def test_a_file_of_his_at_the_new_name_is_never_overwritten(self):
+        root = _archive(self.tmp, 'taken')
+        _rename_fairview(root)
+        (root / NEW_PAGE).write_text('# My Fair View notes\n', encoding='utf-8')
+        before = _tree(root)
+        res, _out, err = _loud(views.run_places, root)
+        err = err.replace('\\', '/')
+        self.assertEqual(res.exit_code, 1)
+        self.assertIn(f'{NEW_PAGE} is already there and is a file of yours', err)
+        self.assertEqual(_tree(root), before)
+
+    def test_the_generated_note_at_the_new_name_gives_way(self):
+        # A run that wrote the note under the new name while the page was
+        # elsewhere: the note is the tools' own, the page takes its place.
+        root = _archive(self.tmp, 'note', 'obsidian')
+        _quiet(views.run_places, root)
+        page = (root / PAGE).read_bytes()
+        away = self.tmp / 'away.md'
+        (root / PAGE).rename(away)
+        _rename_fairview(root)
+        _quiet(views.run_places, root)
+        self.assertIn('<!-- GENERATED by fha views places',
+                      (root / NEW_PAGE).read_text(encoding='utf-8'))
+        away.rename(root / PAGE)
+        res = _quiet(views.run_places, root)
+        self.assertEqual(res.data['moved'], 1)
+        self.assertFalse((root / PAGE).exists())
+        self.assertEqual((root / NEW_PAGE).read_bytes(),
+                         page.replace(b'  - "Fairview"\n', b'  - "Fair View"\n', 1))
+
+    def test_two_pages_for_one_place_are_both_left(self):
+        root = _archive(self.tmp, 'two')
+        shutil.copyfile(root / PAGE, root / 'places' / f'fairview-copy_{PLACE}.md')
+        _rename_fairview(root)
+        before = _tree(root)
+        res, _out, err = _loud(views.run_places, root)
+        self.assertEqual(res.exit_code, 1)
+        self.assertIn('has another page too', err)
+        self.assertEqual(_tree(root), before)
+
+    def test_places_page_points_at_views_places_for_a_page_under_an_old_name(self):
+        root = _archive(self.tmp, 'oldname')
+        _rename_fairview(root)
+        before = _tree(root)
+        res = _quiet(places.run_place_page, root, PLACE)
+        self.assertEqual(res.exit_code, 1)
+        self.assertEqual(res.data['status'], 'exists')
+        self.assertIn(f'under its old name: {PAGE}', res.messages[0].text)
+        self.assertIn('`fha views places`', res.messages[0].text)
+        self.assertEqual(_tree(root), before)
+        _quiet(views.run_places, root)
+        self.assertTrue((root / NEW_PAGE).is_file())
+
+    def test_a_person_rename_re_points_links_on_a_place_page(self):
+        root = _archive(self.tmp, 'person', 'obsidian')
+        _quiet(views.run_places, root)
+        _with_his_words(root)
+        self.assertIn(PAGE, [p.relative_to(root).as_posix() for p in link_record_files(root)])
+        res = _quiet(person.run_rename, root, THOMAS, 'Thomas Edwin Hartley')
+        self.assertEqual(res.exit_code, 0, [m.text for m in res.messages])
+        stories = _section((root / PAGE).read_text(encoding='utf-8'), 'Stories')
+        self.assertIn(f'[[hartley__thomas_edwin_{THOMAS}|Thomas]]', stories)
+        self.assertNotIn(THOMAS_STEM, stories)
+
+    def test_only_pages_join_the_link_walk(self):
+        root = _archive(self.tmp, 'walk', 'obsidian')
+        _add_home(root)
+        _index(root)
+        _quiet(views.run_places, root)
+        self.assertTrue((root / 'places' / f'{HOME_STEM}.md').is_file())
+        walked = [p.relative_to(root).as_posix() for p in link_record_files(root)
+                  if p.parent.name == 'places']
+        self.assertEqual(walked, [PAGE])
 
 
 # ── What counts as a page ───────────────────────────────────────────────────

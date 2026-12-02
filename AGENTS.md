@@ -273,7 +273,8 @@ fha views family-sheet|ahnentafel|descendants|register <p-id> --format html
                             labelled, never named; private records left out (share-and-export
                             says what each keeps out)
 fha views places             keep every place page's facts and lists current (both link
-                            modes); with links: obsidian, one generated note per place
+                            modes), moving a page to its place's new name after a rename
+                            in places.yaml; with links: obsidian, one generated note per place
                             without a page (a mirror of places.yaml, never edited; --dry-run)
 fha normalize-links          tidy citations/cross-links to the [[ ]] form (dry-run default);
                             --obsidian (on by itself when fha.yaml says links: obsidian)

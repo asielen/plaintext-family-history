@@ -11471,7 +11471,7 @@ class _SiteBuilder:
             self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
         sections = public_prose_sections(
             text, PLACE_PAGE_PUBLISHED_SECTIONS, drop_private=dp,
-            anonymize=self._prose_anonymizer if dp else None)
+            anonymize=self._prose_anonymizer if dp else None, place_page=True)
         if sections is None:
             self.messages.append(
                 f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove '

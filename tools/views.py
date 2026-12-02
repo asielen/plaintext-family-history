@@ -230,23 +230,28 @@ from _lib import (
     link_writer,          # the archive's link form (SPEC §18 link mode)
     link_mode,            # 'id' | 'obsidian' from fha.yaml's links:
     LinkWriter,
-    LINK_RECORD_DIRS,     # the record trees whose links follow a rename,
-    VENDOR_DIR,           # .fha/, where the Bases note is kept,
+    link_record_files,    # the record files (and place pages) whose links follow a rename,
+    VENDOR_DIR,          # .fha/, where the Bases note is kept,
     generated_text_differs,   # the date-masked "did anything change" test,
-    is_generated_file,
     is_place_note_path,   # places/{slug}_{l-id}.md, the place-note name (SPEC §15),
     is_owned_place_note,  # a place note views places wrote (marker after frontmatter),
     is_place_page,        # the owner's page for a place, at its note's name (SPEC §15),
     is_place_page_file,
-    indexed_places,       # places + alt names + history from the index,
+    plan_place_page_moves,  # the pages a place rename leaves under an old name,
+    move_place_page,      # rename one to its place's current name, bytes kept,
+    indexed_places,      # places + alt names + history from the index,
     place_frontmatter_lines,  # aliases:/location: of a place note or page,
     place_fact_lines,     # the registry's one-line facts about a place,
     place_facts_region_body,  # a page's `facts` region,
     place_page_list_bodies,   # a page's three lists, from the index,
     refresh_place_page,   # rewrite a page's frontmatter keys and four regions,
-    is_template_file,
-    place_note_stem,      # a place's note stem from its id and name,
+    place_note_stem,     # a place's note stem from its id and name,
     rewrite_stale_stem_links,  # re-point file-name links after a place rename,
+    resync_place_page_rows,  # keep the index fresh after a place page refresh,
+    catch_up_place_pages,    # ...and after a page deleted or renamed by hand,
+    place_page_only_changes,  # what that catch-up would read, for --dry-run,
+    existing_md_stems,    # the file names a link can still land on (left alone),
+    place_page_files,     # every place page, under whatever name it has,
     strip_link_wrapper,
     rewrite_record_links_to_stems,
     link_entry,           # `[[p-…|Name]]` - the one written form of a person link,
@@ -5224,19 +5229,143 @@ def _owned_place_note(path: Path) -> bool:
 def _place_record_files(archive_root: Path) -> list[Path]:
     """The record files whose place links follow a rename: every .md under
     people/, sources/, events/ and notes/ that is not a template or a
-    generated file (a generated file is rebuilt, never edited), so a
-    wedding's `place:` follows its town's new name too."""
-    files: list[Path] = []
-    for sub in LINK_RECORD_DIRS:
-        base = archive_root / sub
-        if base.is_dir():
-            files += [p for p in sorted(walk_files(base, suffix='.md'))
-                      if not is_template_file(p) and not is_generated_file(p)]
-    return files
+    generated file (a generated file is rebuilt, never edited), and every
+    place page, so a wedding's `place:` and the story on the family home's
+    page follow the town's new name too (`_lib.link_record_files`)."""
+    return link_record_files(archive_root)
+
+
+def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
+                           dry_run: bool = False) -> dict | None:
+    """Carry each place page to its place's new name after a rename in
+    places.yaml, in either link mode (SPEC §15): the owner who renames
+    "Fairview" to "Fair View" keeps his page, every word of it, under the
+    new name, and the links to it follow.
+
+    A page is renamed, never removed and rewritten, so its bytes are kept;
+    the pages pass that runs after this one brings its `aliases:` up to
+    date. The place's generated note at the new name gives way to it. A
+    file of the owner's at the new name, or a second page for the same
+    place, stops the move: both files are left as they are, the run names
+    them and how to settle it, and counts a skip. Every link written with
+    an old file name of a page's place (`[[fairview_l-…|Fairview]]`), in
+    the records and in other pages, is then pointed at the page, unless a
+    file of that name is there; ID-form links need nothing. Returns the tallies, or None when the index has no place
+    tables: `moved` ({l-id: new stem}, also in a dry run), `moved_from`
+    ({l-id: old path}), `held` (l-ids whose page stayed put), `targets`
+    ({l-id: page stem} whose links this pass re-points), `paths`
+    (files written), `relinked`, `links` and `skipped`."""
+    places = _registered_places(conn)
+    if places is None:
+        return None
+    planned = {p['id']: place_note_stem(p['id'], p['name']) for p in places}
+    names = {p['id']: p['name'] for p in places if p['name']}
+    stats: dict = {'moved': {}, 'moved_from': {}, 'held': set(), 'paths': [],
+                   'relinked': [], 'links': 0, 'skipped': 0}
+    would = 'would ' if dry_run else ''
+    for move in plan_place_page_moves(archive_root, planned):
+        title = names.get(move.lid) or fmt_id_display(move.lid)
+        old, new = _rel_display(move.old, archive_root), _rel_display(move.new, archive_root)
+        if move.blocked == 'pages':
+            stats['held'].add(move.lid)
+            stats['skipped'] += 1
+            others = ', '.join(_rel_display(p, archive_root) for p in move.others)
+            print(f'WARNING: {old} is a page for {title}, whose name changed, but {title} '
+                  f'has another page too ({others}), so neither was moved. Copy what you '
+                  'want to keep into one of them, delete the other, then run `fha views '
+                  'places` again.', file=sys.stderr)
+            continue
+        if move.blocked == 'taken':
+            stats['held'].add(move.lid)
+            stats['skipped'] += 1
+            print(f'WARNING: {old} is the page for {title}, whose name changed, but {new} '
+                  'is already there and is a file of yours, so neither was touched. Move or '
+                  f'rename {new}, then run `fha views places` again.', file=sys.stderr)
+            continue
+        if not dry_run:
+            try:
+                move_place_page(move)
+            except OSError as e:
+                stats['held'].add(move.lid)
+                stats['skipped'] += 1
+                print(f'WARNING: could not rename {old} to {new} '
+                      f'({getattr(e, "strerror", None) or e}); it may be open in another '
+                      'program. Close it and run `fha views places` again.', file=sys.stderr)
+                continue
+            stats['paths'] += [move.old, move.new]
+        print(f'  {would}move the page for {title}: {old} -> {new}')
+        stats['moved'][move.lid] = planned[move.lid]
+        stats['moved_from'][move.lid] = move.old
+
+    # Links naming a page's old file follow it, in either link mode: in
+    # `id` mode the tools write IDs, but a link he typed by file name
+    # still has to reach the page. Every page is looked at, not only this
+    # run's moves, so a run that could not write a record finishes the job
+    # the next time. A link naming a file that is there (his research notes
+    # on the town, carrying its ID) stays on that file.
+    targets = {}
+    for page in place_page_files(archive_root):
+        lid = page.stem.rsplit('_', 1)[-1].lower()
+        if lid in planned and lid not in stats['held']:
+            targets[lid] = planned[lid]
+    stats['targets'] = targets
+    keep: set[str] = set()
+    if targets:
+        keep = existing_md_stems(archive_root) - {
+            p.stem.strip().lower() for p in stats['moved_from'].values()}
+    stats['keep'] = keep
+    for path in _place_record_files(archive_root) if targets else []:
+        try:
+            text = read_text_exact(path)
+        except (OSError, UnicodeDecodeError):
+            continue    # lint names a record it cannot read
+        new_text, count = rewrite_stale_stem_links(text, targets, keep_stems=keep)
+        if not count:
+            continue
+        rel = _rel_display(path, archive_root)
+        if not dry_run:
+            try:
+                write_text_exact_atomic(path, new_text)
+            except OSError as e:
+                print(f'WARNING: could not update the place links in {rel} '
+                      f'({e.strerror or e}). Run `fha views places` again.', file=sys.stderr)
+                stats['skipped'] += 1
+                continue
+        print(f'  {would}re-point {count} place link(s) in {rel}')
+        stats['relinked'].append(path)
+        stats['links'] += count
+    # A moved page's words leave the index under its old name and come back
+    # under the new one, so the move alone never sends him to `fha index`.
+    if stats['moved_from'] and not dry_run:
+        stats['sync'] = resync_place_page_rows(
+            archive_root,
+            [archive_root / 'places' / f'{planned[lid]}.md' for lid in stats['moved_from']],
+            removed=list(stats['moved_from'].values()))
+    return stats
+
+
+def _pages_unsynced(*passes: dict | None) -> bool:
+    """Whether a pages pass or a page-moves pass wrote pages the index could
+    not take back in (`resync_place_page_rows`), so the run must say the
+    index is stale rather than exit clean."""
+    return any(p is not None and p.get('sync', 'indexed') != 'indexed' for p in passes)
+
+
+def _place_page_moves_summary(stats: dict, dry_run: bool) -> None:
+    """The closing lines of a page-moves pass, when a page moved or a link
+    to a page was re-pointed."""
+    if stats['moved']:
+        verb = 'Would move' if dry_run else 'Moved'
+        print(f'{verb} {len(stats["moved"])} place page(s) to their places\' new names; '
+              'nothing you wrote in them changes.')
+    if stats['relinked'] and not dry_run:
+        print(f'Re-pointed {stats["links"]} link(s) to place pages in {len(stats["relinked"])} '
+              'file(s), so the index is now out of date. Run `fha index` before the next '
+              '`fha views` or `fha find`.')
 
 
 def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
-                      dry_run: bool = False) -> dict | None:
+                      dry_run: bool = False, page_moves: dict | None = None) -> dict | None:
     """Write every place's note, remove the notes no place owns any more,
     and re-point file-name links left behind by a rename. Prints a line per
     change; returns the tallies, or None when the index has no place tables.
@@ -5246,8 +5375,10 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
       1. A generated note whose name no longer matches its place (the place
          was renamed in places.yaml) or whose place is gone is removed. A
          hand-written file in places/ is never touched: it is named and
-         left. A place's page left under the place's old name is named with
-         the file name to give it, and the place gets no note beside it.
+         left. A place's page left under the place's old name is
+         `_place_page_moves_pass`'s (`page_moves`, its tallies): one it
+         moved is the place's link target, and one it had to leave gets no
+         note beside it.
       2. Each place's note is written, except for a place that has a page
          (`_lib.is_place_page`): the page is its link target instead, and
          `_place_pages_pass` keeps it current. A note whose only change would
@@ -5272,6 +5403,7 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
     noted: dict[str, str] = {}      # l-id -> stem, for each place whose note or page is in place
     stats['noted'] = noted
     paged_elsewhere: set[str] = set()   # places whose page is under an old name
+    moved = (page_moves or {}).get('moved', {})
     would = 'would ' if dry_run else ''
 
     existing: list[Path] = []
@@ -5290,12 +5422,15 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
         rel = _rel_display(path, archive_root)
         if not _owned_place_note(path):
             if lid in planned and is_place_page_file(path):
-                # His page for a place renamed in places.yaml since: kept as
-                # it is, and no note is written beside it.
-                paged_elsewhere.add(lid)
-                print(f'  note: {rel} is the page for {names.get(lid) or fmt_id_display(lid)}, '
-                      f'whose name changed. Rename the file to {planned[lid]}.md so links '
-                      'reach it; it was left as it is.')
+                # His page for a place renamed in places.yaml since: the
+                # page-moves pass has moved it (or, in a dry run, would) or
+                # said why it could not, so no note is written beside it.
+                if lid not in moved:
+                    paged_elsewhere.add(lid)
+                if page_moves is None:
+                    print(f'  note: {rel} is the page for '
+                          f'{names.get(lid) or fmt_id_display(lid)}, whose name changed; '
+                          f'`fha views places` moves it to {planned[lid]}.md.')
                 continue
             # The owner's own file (research notes on the town, say). It is
             # never a link target and never touched, so nothing is wrong:
@@ -5322,6 +5457,11 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
         content = rewrite_record_links_to_stems(_place_note_text(place, names), links)[0]
         rel = _rel_display(path, archive_root)
         if place['id'] in paged_elsewhere and not path.exists():
+            continue
+        if place['id'] in moved:
+            # The page just moved here (or, in a dry run, would): its link
+            # target, never a note.
+            noted[place['id']] = planned[place['id']]
             continue
         if path.exists():
             if not _owned_place_note(path):
@@ -5360,12 +5500,29 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
 
     # Only links to a note that is there (or, in a dry run, would be) move:
     # a link re-pointed at a note that failed to write would lead nowhere.
-    for path in _place_record_files(archive_root) if noted else []:
+    # A moved page's links were re-pointed by the page-moves pass already.
+    # A link naming a file that is there (his research notes on the town,
+    # carrying its ID) stays on that file.
+    stale = {lid: stem for lid, stem in noted.items() if lid not in moved}
+    # In a dry run the page-moves pass wrote nothing, so its edits are made
+    # here in memory first: the preview then counts each link once, as the
+    # real run changes it.
+    pending = set()
+    if dry_run and page_moves:
+        pending = set(page_moves.get('relinked', ()))
+    keep: set[str] = set()
+    if stale:
+        keep = existing_md_stems(archive_root) - {
+            p.stem.strip().lower() for p in stats['removed']}
+    for path in _place_record_files(archive_root) if stale else []:
         try:
             text = read_text_exact(path)
         except (OSError, UnicodeDecodeError):
             continue    # lint names a record it cannot read
-        new, count = rewrite_stale_stem_links(text, noted)
+        if path in pending:
+            text = rewrite_stale_stem_links(text, page_moves['targets'],
+                                            keep_stems=page_moves['keep'])[0]
+        new, count = rewrite_stale_stem_links(text, stale, keep_stems=keep)
         if not count:
             continue
         rel = _rel_display(path, archive_root)
@@ -5389,7 +5546,8 @@ _PLACE_REGION_LABELS = {'facts': 'facts', 'people': '"Who was here"',
 
 def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
                       mode: str, place_stems: dict[str, str] | None = None,
-                      dry_run: bool = False) -> dict | None:
+                      dry_run: bool = False,
+                      moved_from: dict[str, Path] | None = None) -> dict | None:
     """Keep every place page current, in either link mode (SPEC §15): the
     owner's description and stories stay byte for byte, while the page's
     `aliases:`/`location:`, its facts lines and its "Who was here", "Through
@@ -5399,8 +5557,10 @@ def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
     line has no END line is left as it is and named, and the run counts it
     as skipped. `place_stems` is the place links' targets when the notes
     pass just planned them (a dry run has not written them); otherwise they
-    are read from places/. Returns the tallies, or None when the index has
-    no place tables."""
+    are read from places/. `moved_from` ({l-id: old path}) is where a
+    dry run's page still sits before the move it previews, so the preview
+    shows that page's update too. Returns the tallies, or None when the
+    index has no place tables."""
     places = _registered_places(conn)
     if places is None:
         return None
@@ -5410,10 +5570,13 @@ def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
     would = 'would ' if dry_run else ''
     for place in places:
         path = archive_root / 'places' / f'{place_note_stem(place["id"], place["name"])}.md'
-        if not path.is_file():
+        source = path
+        if dry_run and moved_from and place['id'] in moved_from:
+            source = moved_from[place['id']]
+        if not source.is_file():
             continue
         try:
-            text = read_text_exact(path)
+            text = read_text_exact(source)
         except (OSError, UnicodeDecodeError):
             continue    # not readable, so not known to be a page: lint names it
         if not is_place_page(path, text, place['name']):
@@ -5453,6 +5616,15 @@ def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
                 continue
         print(f'  {would}update place page -> {rel}')
         stats['written'].append(path)
+    # A page counts toward the index's freshness (his edits must reach `fha
+    # find`), so the pages just refreshed are re-read into it: the next `fha
+    # views` or `fha find` finds the index current, not stale.
+    if stats['written'] and not dry_run:
+        stats['sync'] = resync_place_page_rows(archive_root, stats['written'])
+        if stats['sync'] != 'indexed':
+            print('WARNING: the index could not take in the place pages just '
+                  'updated. Run `fha index` before the next `fha views` or `fha find`.',
+                  file=sys.stderr)
     return stats
 
 
@@ -5571,10 +5743,26 @@ def _write_obsidian_bases(archive_root: Path, dry_run: bool = False) -> list[Pat
     return written
 
 
+def _open_places_index(archive_root: Path, dry_run: bool):
+    """The index for `fha views places`. A real run has already caught up on
+    place pages changed by hand (`catch_up_place_pages`); a `--dry-run`
+    writes nothing, so when pages are all the index is behind on it reads
+    the index as it is (with the usual "may be stale" warning) rather than
+    send him to `fha index` for a run that would not need it."""
+    if dry_run:
+        diff = place_page_only_changes(archive_root)
+        if diff is not None and any(diff.values()):
+            return open_index_db(archive_root, ('persons',))
+    return _open_index_or_explain(archive_root)
+
+
 def run_places(archive_root: Path, dry_run: bool = False) -> Result:
     """`fha views places`: the place notes and place pages (SPEC §15).
 
-    In either link mode, every place page (`fha places page`) gets its
+    In either link mode, a place page left under its place's old name by a
+    rename in places.yaml is first moved to the new name, and the links
+    naming its old file follow it (`_place_page_moves_pass`). Then every
+    place page (`fha places page`) gets its
     `aliases:`/`location:`, its facts lines and its three lists rewritten
     from places.yaml and the index, the owner's own sections untouched
     (`_place_pages_pass`). With `links: obsidian` in fha.yaml it also writes
@@ -5590,6 +5778,11 @@ def run_places(archive_root: Path, dry_run: bool = False) -> Result:
     _VIEW_LINKS.clear()
     dry_run = bool(dry_run)
     places_dir = archive_root / 'places'
+    # He deleted or renamed a place page by hand (SPEC §15: deleting it
+    # undoes it). When pages are all the index is behind on, it catches up
+    # here instead of refusing until `fha index` runs.
+    if not dry_run:
+        catch_up_place_pages(archive_root)
     if link_mode(load_fha_yaml(archive_root)) != 'obsidian':
         print('Place notes are written only when fha.yaml says `links: obsidian`; '
               'no place notes were written.')
@@ -5602,56 +5795,75 @@ def run_places(archive_root: Path, dry_run: bool = False) -> Result:
         data = {'count': 0, 'mode': 'id'}
         if not any(is_place_page_file(p) for p in md_files):
             return _views_result(EXIT_CLEAN, data=data)
-        conn = _open_index_or_explain(archive_root)
+        conn = _open_places_index(archive_root, dry_run)
         if conn is None:
             return _views_result(EXIT_FAILURE)
         try:
-            pages = _place_pages_pass(conn, archive_root, mode='id', dry_run=dry_run)
+            moves = _place_page_moves_pass(conn, archive_root, dry_run=dry_run)
+            pages = (None if moves is None else
+                     _place_pages_pass(conn, archive_root, mode='id', dry_run=dry_run,
+                                       moved_from=moves['moved_from']))
         finally:
             conn.close()
-        if pages is None:
+        if moves is None or pages is None:
             print('ERROR: the index has no place tables. Run `fha index`, then '
                   '`fha views places` again.', file=sys.stderr)
             return _views_result(EXIT_FAILURE)
+        _place_page_moves_summary(moves, dry_run)
         _place_pages_summary(pages, dry_run)
         data['pages'] = len(pages['written'])
-        if pages['skipped']:
-            data['skipped'] = pages['skipped']
-        changed = [] if dry_run else [str(p) for p in pages['written']]
-        return _views_result(EXIT_WARNINGS if pages['skipped'] else EXIT_CLEAN,
+        data['moved'] = len(moves['moved'])
+        skipped = moves['skipped'] + pages['skipped']
+        if skipped:
+            data['skipped'] = skipped
+        # Pages the index could not take back in leave it behind as well.
+        stale = (bool(moves['relinked']) and not dry_run) or _pages_unsynced(moves, pages)
+        if stale:
+            data['index_stale'] = True
+        changed = [] if dry_run else [str(p) for p in
+                                      moves['paths'] + moves['relinked'] + pages['written']]
+        return _views_result(EXIT_WARNINGS if skipped or stale else EXIT_CLEAN,
                              changed=changed, data=data)
     _write_obsidian_bases(archive_root, dry_run=dry_run)
-    conn = _open_index_or_explain(archive_root)
+    conn = _open_places_index(archive_root, dry_run)
     if conn is None:
         return _views_result(EXIT_FAILURE)
     try:
-        stats = _place_notes_pass(conn, archive_root, dry_run=dry_run)
+        moves = _place_page_moves_pass(conn, archive_root, dry_run=dry_run)
+        stats = (None if moves is None else
+                 _place_notes_pass(conn, archive_root, dry_run=dry_run, page_moves=moves))
         pages = (None if stats is None else
                  _place_pages_pass(conn, archive_root, mode='obsidian',
-                                   place_stems=dict(stats['noted']), dry_run=dry_run))
+                                   place_stems=dict(stats['noted']), dry_run=dry_run,
+                                   moved_from=moves['moved_from']))
     finally:
         conn.close()
     if stats is None or pages is None:
         print('ERROR: the index has no place tables. Run `fha index`, then '
               '`fha views places` again.', file=sys.stderr)
         return _views_result(EXIT_FAILURE)
+    _place_page_moves_summary(moves, dry_run)
     _place_notes_summary(stats, dry_run)
     _place_pages_summary(pages, dry_run)
     data = {'count': len(stats['written']), 'unchanged': stats['unchanged'],
-            'removed': len(stats['removed']), 'links': stats['links'],
-            'relinked': len(stats['relinked']), 'pages': len(pages['written'])}
-    skipped = stats['skipped'] + pages['skipped']
+            'removed': len(stats['removed']), 'links': stats['links'] + moves['links'],
+            'relinked': len(stats['relinked']) + len(moves['relinked']),
+            'pages': len(pages['written']), 'moved': len(moves['moved'])}
+    skipped = moves['skipped'] + stats['skipped'] + pages['skipped']
     if skipped:
         data['skipped'] = skipped
     # A re-pointed link is an edit to a record the index read, and only a
     # rebuild re-reads everything a record feeds (its search text, its
     # citation and title columns, a question's text), so the run says the
     # index is stale rather than leave it looking current.
-    stale = bool(stats['relinked']) and not dry_run
+    # Pages the index could not take back in leave it behind as well.
+    stale = (bool(stats['relinked'] or moves['relinked']) and not dry_run) or \
+        _pages_unsynced(moves, pages)
     if stale:
         data['index_stale'] = True
     changed = [] if dry_run else [str(p) for p in
-                                  stats['written'] + stats['removed'] + stats['relinked']
+                                  moves['paths'] + moves['relinked']
+                                  + stats['written'] + stats['removed'] + stats['relinked']
                                   + pages['written']]
     code = EXIT_WARNINGS if skipped or stale else EXIT_CLEAN
     return _views_result(code, changed=changed, data=data)
@@ -6261,6 +6473,9 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
     fmt_passes: tuple[str, ...] = ('md', 'html') if fmt == 'both' else (fmt,)
     if 'md' in fmt_passes and link_mode(load_fha_yaml(archive_root)) == 'obsidian':
         _write_obsidian_bases(archive_root)
+    # A place page deleted or renamed by hand need not stop the refresh
+    # (`run_places`): the index catches up on the pages alone.
+    catch_up_place_pages(archive_root)
     conn = _open_index_or_explain(archive_root)
     if conn is None:
         return _views_result(EXIT_FAILURE)
@@ -6286,19 +6501,30 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
         place_changed: list[str] = []
         place_skipped = 0
         place_relinked = False
+        pages_unsynced = False    # place pages the index could not take back in
+        moves = None
+        if 'md' in fmt_passes:
+            # A page whose place was renamed in places.yaml moves to the new
+            # name before anything links to it (SPEC §15), in either mode.
+            moves = _place_page_moves_pass(conn, archive_root)
+            if moves is not None:
+                _place_page_moves_summary(moves, dry_run=False)
+                place_changed += [str(p) for p in moves['paths'] + moves['relinked']]
+                place_skipped += moves['skipped']
+                place_relinked = bool(moves['relinked'])
         if 'md' in fmt_passes and link_mode(load_fha_yaml(archive_root)) == 'obsidian':
-            stats = _place_notes_pass(conn, archive_root)
+            stats = _place_notes_pass(conn, archive_root, page_moves=moves)
             if stats is None:
                 print('WARNING: the index has no place tables, so no place notes were '
                       'written. Run `fha index`, then `fha views refresh` again.',
                       file=sys.stderr)
-                place_skipped = 1
+                place_skipped += 1
             else:
                 _place_notes_summary(stats, dry_run=False)
-                place_changed = [str(p) for p in
-                                 stats['written'] + stats['removed'] + stats['relinked']]
-                place_skipped = stats['skipped']
-                place_relinked = bool(stats['relinked'])
+                place_changed += [str(p) for p in
+                                  stats['written'] + stats['removed'] + stats['relinked']]
+                place_skipped += stats['skipped']
+                place_relinked = place_relinked or bool(stats['relinked'])
             _VIEW_LINKS.clear()
             # The family canvases follow the notes they point at. A skipped
             # canvas warns but never fails the refresh: `fha views canvas`
@@ -6315,6 +6541,7 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
                 _place_pages_summary(pages, dry_run=False)
                 place_changed += [str(p) for p in pages['written']]
                 place_skipped += pages['skipped']
+                pages_unsynced = _pages_unsynced(moves, pages)
 
         records = _summary_completeness_context(conn, archive_root) if 'md' in fmt_passes else None
         _per_person = [
@@ -6401,7 +6628,8 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
         # `run_places`): the batch contract's index_stale, not a clean exit.
         result = _batch_view_result(count, skipped + place_skipped,
                                     changed + place_changed, 'view',
-                                    'index_error' if place_relinked else sync)
+                                    'index_error' if place_relinked or pages_unsynced
+                                    else sync)
         if place_relinked:
             print('Run `fha index` now: the place links re-pointed above changed '
                   'records the index had read.')
@@ -8878,6 +9106,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
             'facts from places/places.yaml and its lists of who was there, what\n'
             'happened there and which records mention it, from accepted claims.\n'
             'Everything you wrote on the page is left exactly as it is.\n'
+            'A place renamed in places.yaml has its page moved to the new name,\n'
+            'with every word you wrote in it, and links to the old name follow.\n'
             'With links: obsidian in fha.yaml, also write one generated note per\n'
             'place that has no page, in places/ (places/{name}_{l-id}.md), so\n'
             'Obsidian can follow a place link and show what mentions the place.\n'

@@ -254,6 +254,20 @@ class ProseReaderTests(unittest.TestCase):
         got = public_prose_sections(text, ('Description', 'Stories'))
         self.assertEqual(got, {'Stories': 'A story.'})
 
+    def test_a_tool_list_moved_into_description_stays_off_the_site(self):
+        # He dragged the "who lived here" list up into Description; the
+        # tools' lines are not his prose and never print as it.
+        text = ('## Description\nA mill town.\n<!-- GENERATED-BEGIN people -->\n'
+                '- Alex Hartley lived here 1990-2020\n<!-- GENERATED-END people -->\n\n'
+                '## Stories\nA story.\n')
+        got = public_prose_sections(text, ('Description', 'Stories'), place_page=True)
+        self.assertEqual(got, {'Description': 'A mill town.', 'Stories': 'A story.'})
+        # A list's own heading still ends the section above it.
+        text = ('## Stories\nA story.\n\n## Who was here\n<!-- GENERATED-BEGIN people -->\n'
+                '- Alex Hartley\n<!-- GENERATED-END people -->\nnot a story\n')
+        got = public_prose_sections(text, ('Stories',), place_page=True)
+        self.assertEqual(got, {'Stories': 'A story.'})
+
     def test_a_damaged_marker_anywhere_returns_none(self):
         text = '## Description\nShown.\n\n## Research Notes\n<!-- AI-DRAFT oops\n'
         self.assertIsNone(public_prose_sections(text, ('Description',)))

@@ -115,6 +115,10 @@ from _lib import (
     PageTextCache,
     is_markup_text_file,
     read_searchable_text,
+    place_page_files,
+    place_page_id,
+    place_page_search_text,
+    read_places_registry,
     open_index_db,
     path_to_alias,
     PHOTO_EXTENSIONS,
@@ -1384,6 +1388,30 @@ def _find_text(
     if page_cache is not None:
         page_cache.close()
 
+    # Place pages (SPEC §15): the owner's own words about Fairview, never the
+    # lists the tools keep on the page, so a name that is only in a list is
+    # not a hit here. Each hit says which place the page is for.
+    page_places: dict[str, str] = {}
+    pages = place_page_files(archive_root)
+    if pages:
+        registry_rows, _problem = read_places_registry(archive_root)
+        place_names = {normalize_id(str(r.get('id', ''))): str(r.get('name') or '').strip()
+                       for r in registry_rows}
+        for p in pages:
+            rel = str(p.relative_to(archive_root))
+            lid = place_page_id(p)
+            page_places[rel] = place_names.get(lid) or fmt_id_display(lid)
+            if rel in seen_paths:
+                continue
+            try:
+                text = place_page_search_text(p.read_text(encoding='utf-8', errors='ignore'))
+            except OSError:
+                continue
+            m = pattern.search(text)
+            if m:
+                hits.append((rel, _match_context(text, m), False))
+                seen_paths.add(rel)
+
     # places/places.yaml is the record store for places (TOOLING) but isn't a
     # directory of .md files like the scan_dirs above, so it needs its own pass.
     places_path = archive_root / 'places' / 'places.yaml'
@@ -1456,6 +1484,8 @@ def _find_text(
     print(f'Found {len(hits)} result(s) for: {query!r}')
     for rel_path, context, unchecked in hits:
         label = f'  {_UNCHECKED_LABEL}' if unchecked else ''
+        if rel_path in page_places:
+            label += f'  (the page for {page_places[rel_path]})'
         print(f'\n  {rel_path}{label}')
         if context:
             print(f'    … {context} …')
