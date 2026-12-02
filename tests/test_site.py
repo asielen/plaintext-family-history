@@ -7300,7 +7300,7 @@ class HomePedigreeTests(_Base):
         # a hard-restricted source - not public. The relationships row above
         # carries this SAME claim_id (rather than the generic placeholder
         # `_seed_rel` otherwise defaults to) so the edge-specific check
-        # (`_has_public_parent_edge`, the #152-round P1 fix) can actually see
+        # (`_has_public_tie`, the #152-round P1 fix) can actually see
         # which claim backs it - the same way `fha index` always ties a
         # derived relationships row to the real claim that produced it.
         self._seed_source('s-1111111111', 'Restricted Source', restricted=1,
@@ -7326,7 +7326,7 @@ class HomePedigreeTests(_Base):
         # entry, here) satisfies that even though the parent-child tie
         # itself is backed only by a restricted claim, letting the hub's
         # sibling-candidate gate wrongly treat the hub as publicly tied to
-        # this parent. `_has_public_parent_edge` asks the narrower, correct
+        # this parent. `_has_public_tie` asks the narrower, correct
         # question - is the parent-child RELATIONSHIP itself public - so it
         # must not be fooled by the census claim's mere presence.
         self._seed_person('p-aaaaaaaaaa', 'Hub Person')
@@ -7753,6 +7753,123 @@ def _ped_link_row_collisions(svg):
                 continue                                   # shared endpoint - an intentional fork
             collisions.append(((a1, b1), (a2, b2)))
     return collisions
+
+
+class SealedParentTieTests(_Base):
+    """A parent tie the owner sealed (a restricted record) stays off the
+    shared site even when a public census names the parent and child
+    together. The census may name them both; only a record about the tie
+    itself may draw it, on every family list and chart a person page has."""
+
+    GUS, MAE, PAT, SAM = 'p-cccccccccc', 'p-mmmmmmmmmm', 'p-bbbbbbbbbb', 'p-aaaaaaaaaa'
+
+    def setUp(self):
+        super().setUp()
+        self._seed_source('s-1111111111', 'Birth register', source_type='vital')
+        self._n = 0
+
+    def _person(self, pid, name, *, born, living='false', sex='M'):
+        self._seed_person(pid, name, surname=name.split()[-1], living=living, sex=sex)
+        self._n += 1
+        self._seed_claim(f'c-b{self._n:09d}', 's-1111111111', 'birth', 'born',
+                         date_edtf=born, persons=(pid,), roles={pid: 'child'})
+
+    def _sealed_adoption(self, child, parent):
+        self._n += 1
+        sealed, census = f's-se{self._n:08d}', f's-ce{self._n:08d}'
+        self._seed_source(sealed, 'Adoption decree', source_type='vital', restricted=1)
+        self._seed_claim(f'c-se{self._n:08d}', sealed, 'relationship', 'adopted',
+                         subtype='adoptive', persons=(child, parent),
+                         roles={child: 'child', parent: 'parent'})
+        self._seed_rel(child, 'parent', parent, claim_id=f'c-se{self._n:08d}')
+        self._seed_rel(parent, 'child', child, claim_id=f'c-se{self._n:08d}')
+        self._seed_source(census, '1900 census', source_type='census')
+        self._seed_claim(f'c-ce{self._n:08d}', census, 'residence', 'listed in the household',
+                         persons=(parent, child))
+
+    def _family(self, *, sam_living='false'):
+        # Gus and Mae are married; Pat is Gus's son on the shared record.
+        # Pat's tie to Mae and Sam's tie to Gus are sealed adoptions, and a
+        # public census names each pair.
+        self._person(self.GUS, 'Gus Hartley', born='1850')
+        self._person(self.MAE, 'Mae Hartley', born='1852', sex='F')
+        self._person(self.PAT, 'Pat Hartley', born='1875')
+        self._person(self.SAM, 'Sam Hartley', born='1880', living=sam_living)
+        for a, b in ((self.GUS, self.MAE), (self.MAE, self.GUS)):
+            self._seed_rel(a, 'spouse', b)
+        self._seed_rel(self.PAT, 'parent', self.GUS)
+        self._seed_rel(self.GUS, 'child', self.PAT)
+        self._sealed_adoption(self.PAT, self.MAE)
+        self._sealed_adoption(self.SAM, self.GUS)
+
+    def _builder(self, linked=False):
+        self.conn.commit()
+        builder = site._SiteBuilder(self.conn, self.archive_root, {}, self.out_dir, linked=linked)
+        builder.prepare()
+        return builder
+
+    def test_friends_and_family_and_the_family_strip(self):
+        self._family()
+        page_dir = self.out_dir / 'persons'
+        for linked in (False, True):
+            b = self._builder(linked)
+
+            def strip(pid, group):
+                # The strip is None when it has nobody to show.
+                return str((b._person_family_strip(pid, page_dir) or {}).get(group))
+
+            sealed_shown = [
+                self.SAM in str(b._person_family(self.GUS, page_dir)),
+                self.SAM in strip(self.GUS, 'children'),
+                self.SAM in strip(self.PAT, 'siblings'),
+                self.GUS in strip(self.SAM, 'parents'),
+            ]
+            self.assertEqual(sealed_shown, [linked] * 4, linked)
+
+    def test_the_family_chart_and_who_overlapped(self):
+        self._family()
+        page_dir = self.out_dir / 'persons'
+        for linked in (False, True):
+            b = self._builder(linked)
+            wings = b._build_family_wings(self.GUS, page_dir)
+            self.assertEqual(self.SAM in [c['id'] for c in wings['children']], linked)
+            # Pat hangs under Gus alone, never under Gus and Mae as a couple.
+            pat, = [c for c in wings['children'] if c['id'] == self.PAT]
+            self.assertEqual(pat['co_parents'], [self.MAE] if linked else [])
+            rows, _ = b._build_lifespan_rows(
+                self.SAM, b._build_family_wings(self.SAM, page_dir), page_dir)
+            self.assertEqual('Gus Hartley' in [r['name'] for r in rows], linked)
+
+    def test_a_sealed_marriage_draws_no_couple_bracket_on_the_ancestor_chart(self):
+        # Pat's birth record names Gus and Mae as his parents; their only
+        # marriage record is sealed. The chart seats both parents but does
+        # not join them as a married couple.
+        self._person(self.GUS, 'Gus Hartley', born='1850')
+        self._person(self.MAE, 'Mae Hartley', born='1852', sex='F')
+        self._person(self.PAT, 'Pat Hartley', born='1875')
+        for par in (self.GUS, self.MAE):
+            self._seed_rel(self.PAT, 'parent', par)
+            self._seed_rel(par, 'child', self.PAT)
+        self._seed_source('s-se00000099', 'Marriage record', source_type='vital', restricted=1)
+        self._seed_claim('c-se00000099', 's-se00000099', 'marriage', 'married',
+                         persons=(self.GUS, self.MAE),
+                         roles={self.GUS: 'spouse', self.MAE: 'spouse'})
+        self._seed_rel(self.GUS, 'spouse', self.MAE, claim_id='c-se00000099')
+        self._seed_rel(self.MAE, 'spouse', self.GUS, claim_id='c-se00000099')
+        for linked in (False, True):
+            labels, _ = self._builder(linked)._build_ahnentafel(
+                self.PAT, 3, self.out_dir / 'persons')
+            self.assertEqual({labels[2].get('name'), labels[3].get('name')},
+                             {'Gus Hartley', 'Mae Hartley'})
+            self.assertEqual(labels[1].get('parents_married'),
+                             'confirmed' if linked else None, linked)
+
+    def test_the_home_tree_does_not_climb_a_sealed_tie(self):
+        # Sam is living, so the home tree looks above him for someone it
+        # may show. Gus is reached only by the sealed tie.
+        self._family(sam_living='true')
+        self.assertIsNone(self._builder()._apex_ancestor(self.SAM))
+        self.assertEqual(self._builder(linked=True)._apex_ancestor(self.SAM), self.GUS)
 
 
 class HomeTreePrivateCardTests(_Base):
@@ -8265,6 +8382,66 @@ class HomeTreePrivateCardTests(_Base):
         self.assertIn('>Private</textPath>', page)
         for word in ('Alex', 'p-aaaaaaaaaa', '1980'):
             self.assertNotIn(word, page)
+
+    # - a sealed tie stays home even when a public record names both -
+
+    def _sealed_adoption(self, child, parent):
+        """`child`'s only tie to `parent` is a sealed adoption record, and a
+        public census line names them both. The census may name them; it
+        must not be what draws the tie."""
+        self._n += 1
+        sealed = f's-se{self._n:08d}'
+        census = f's-ce{self._n:08d}'
+        self._seed_source(sealed, 'Adoption decree', source_type='vital', restricted=1)
+        self._seed_claim(f'c-se{self._n:08d}', sealed, 'relationship', 'adopted',
+                         subtype='adoptive', persons=(child, parent),
+                         roles={child: 'child', parent: 'parent'})
+        self._seed_rel(child, 'parent', parent, claim_id=f'c-se{self._n:08d}')
+        self._seed_rel(parent, 'child', child, claim_id=f'c-se{self._n:08d}')
+        self._seed_source(census, '1990 census', source_type='census')
+        self._seed_claim(f'c-ce{self._n:08d}', census, 'residence', 'listed in the household',
+                         persons=(parent, child))
+
+    def _sealed_child_of_the_hub(self, hub_living):
+        self._person('p-aaaaaaaaaa', 'Alex Hartley', living=hub_living, born='1950')
+        self._person('p-daaaaaaaaa', 'Pat Hartley', born='1975')       # a shown child
+        self._parent('p-daaaaaaaaa', 'p-aaaaaaaaaa')
+        self._person('p-saaaaaaaaa', 'Sam Hartley', born='1980')       # the sealed one
+        self._sealed_adoption('p-saaaaaaaaa', 'p-aaaaaaaaaa')
+        self._home()
+        self._run(linked=False)
+        ped = self._ped()
+        self.assertIn('Pat Hartley', ped)
+        self.assertNotIn('Sam Hartley', ped)
+        self.assertNotIn('p-saaaaaaaaa', ped)
+
+    def test_a_sealed_child_is_not_in_a_living_parents_family_row(self):
+        self._sealed_child_of_the_hub('true')
+
+    def test_a_sealed_child_is_not_in_a_dead_parents_family_row(self):
+        self._sealed_child_of_the_hub('false')
+
+    def _sealed_sibling_through(self, parent_living):
+        self._person('p-aaaaaaaaaa', 'Alex Hartley', living='true', born='1980')
+        self._person('p-faaaaaaaaa', 'Calvin Hartley', living=parent_living, born='1950')
+        self._parent('p-aaaaaaaaaa', 'p-faaaaaaaaa')
+        self._person('p-daaaaaaaaa', 'Pat Hartley', born='1975')       # a shown sibling
+        self._parent('p-daaaaaaaaa', 'p-faaaaaaaaa')
+        self._person('p-saaaaaaaaa', 'Sam Hartley', born='1978')       # the sealed one
+        self._sealed_adoption('p-saaaaaaaaa', 'p-faaaaaaaaa')
+        self._home()
+        self._run(linked=False)
+        ped = self._ped()
+        self.assertIn('Pat Hartley', ped)
+        self.assertEqual(ped.count('ped-sibling'), 1)
+        self.assertNotIn('Sam Hartley', ped)
+        self.assertNotIn('p-saaaaaaaaa', ped)
+
+    def test_a_sealed_child_is_not_a_sibling_through_a_living_parent(self):
+        self._sealed_sibling_through('true')
+
+    def test_a_sealed_child_is_not_a_sibling_through_a_dead_parent(self):
+        self._sealed_sibling_through('false')
 
 
 class HomeTreeExampleArchiveTests(unittest.TestCase):

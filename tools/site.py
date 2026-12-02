@@ -400,6 +400,9 @@ from _lib import (
     merge_chain,
     carried_living_message,
     living_carried_to_survivors,
+    RECORDING_SUFFIXES,
+    recording_ok_marked,
+    recording_verdict,
     restricted_with_survivors,
     merge_pointer,
     merge_survivor,
@@ -472,14 +475,9 @@ _AUDIO_TYPES = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
                 '.opus': 'audio/ogg; codecs=opus', '.flac': 'audio/flac'}
 # Every audio or video file is a recording under SPEC §19, whatever role its
 # `files:` entry gives it, so a voice the rule holds back is never named on
-# the shared site. Kept the same as `media.MEDIA_EXTENSIONS` (tools never
-# import tools; tests/test_site_recordings.py checks the two agree).
-_RECORDING_SUFFIXES = {
-    '.aac', '.aif', '.aiff', '.amr', '.flac', '.m4a', '.m4b', '.mp3', '.oga',
-    '.ogg', '.opus', '.wav', '.wma',
-    '.3gp', '.avi', '.m4v', '.mkv', '.mov', '.mp4', '.mpeg', '.mpg', '.webm',
-    '.wmv',
-}
+# the shared site. The list is `_lib.RECORDING_SUFFIXES`, shared with `fha
+# packet` (tests/test_site_recordings.py checks it against `fha media`'s).
+_RECORDING_SUFFIXES = RECORDING_SUFFIXES
 # What the shared site shows for a recording it may not play (TOOLING §12):
 # no file name, since the name often names the person interviewed.
 _RECORDING_KEPT_LABEL = 'a recording, kept in the archive'
@@ -5921,12 +5919,7 @@ class _SiteBuilder:
             if rec['parse_errors']:
                 continue
             meta = rec['meta']
-            rights = meta.get('rights')
-            # The archive's YAML reader keeps scalars as written, so YAML
-            # `true` arrives as the text "true" (index.py reads
-            # `publication_ok` the same way). "yes" or anything else is no.
-            ok = rights.get('recording_ok') if isinstance(rights, dict) else None
-            info['recording_ok'] = ok is True or ok in ('true', 'True', 'TRUE')
+            info['recording_ok'] = recording_ok_marked(meta)
             speakers, unknown_speakers = self._resolve_person_refs(meta.get('speakers'))
             info['speakers'] = speakers
             info['quotes'] = self._source_quotes(meta.get('quotes'), speakers)
@@ -5944,11 +5937,16 @@ class _SiteBuilder:
                     f'`fha find {ref}`.')
             # A quote is shared under the recording's rule less the owner's
             # yes (SPEC A.10): his words in print are ordinary cited text.
-            info['quotes_public'] = (
-                sid in self.source_pages
-                and bool(speakers) and not unknown_speakers
-                and self._recording_names_only_the_shareable(sid, meta, rec['claims'], speakers))
-            info['public'] = info['recording_ok'] and info['quotes_public']
+            # The rule itself is `_lib.recording_verdict`, shared with `fha
+            # packet`, so a packet never carries a voice the site keeps home.
+            verdict = recording_verdict(
+                self.conn, sid, meta, rec['claims'],
+                source_shareable=sid in self.source_pages,
+                resolve_refs=self._resolve_person_refs,
+                person_withheld=self._recording_person_withheld,
+                restricted_claims=self.restricted_claims)
+            info['quotes_public'] = verdict.quotes_public
+            info['public'] = verdict.public
         for sids_of in self.speaker_sources.values():
             sids_of.sort(key=lambda s: (self.source_meta[s]['date_min'] or '9999', s))
 
@@ -5998,41 +5996,11 @@ class _SiteBuilder:
                 missing.append(ref)
         return found, missing
 
-    def _recording_names_only_the_shareable(self, sid: str, meta: dict, claims: list,
-                                            speakers: list[str]) -> bool:
-        """True when every person this recording's source names (speakers,
-        `people:`, and everyone on its claims, as written in the record and
-        as the index resolved them) can be shown on the shared site, and
-        no claim on it is marked restricted."""
-        refs: list = [meta.get('people')]
-        for claim in claims:
-            if not isinstance(claim, dict):
-                continue
-            if _is_restricted_value(claim.get('restricted')):
-                return False
-            refs.append(claim.get('persons'))
-            roles = claim.get('roles')
-            if isinstance(roles, dict):
-                refs.extend(roles.values())
-        named = list(speakers)
-        for value in refs:
-            found, missing = self._resolve_person_refs(value)
-            if missing:
-                return False
-            named.extend(found)
-        for (pid,) in self.conn.execute(
-                'SELECT person_id FROM source_people WHERE source_id = ? UNION '
-                'SELECT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id '
-                'WHERE c.source_id = ?', (sid, sid)):
-            named.append(pid)
-        for (cid,) in self.conn.execute('SELECT id FROM claims WHERE source_id = ?', (sid,)):
-            if normalize_id(str(cid)) in self.restricted_claims:
-                return False
-        for pid in named:
-            row = self.person_meta.get(pid)
-            if row is None or self._person_is_redacted(row):
-                return False
-        return True
+    def _recording_person_withheld(self, pid: str) -> bool:
+        """`recording_verdict`'s person test: an id the index does not hold,
+        or one the shared site withholds (`_person_is_redacted`)."""
+        row = self.person_meta.get(pid)
+        return row is None or self._person_is_redacted(row)
 
     def _recording_is_public(self, sid: str) -> bool:
         """Whether this source's recordings may play on this build: always in
@@ -9656,8 +9624,8 @@ class _SiteBuilder:
         (accepted, not restricted, not on a restricted or DNA source) and not
         withheld for a living person's sake (SPEC §21); a record kept because
         it only names a living godparent is fine, as the row names only the
-        relative. Each tie must rest on a publishable claim, the rule the
-        Family section uses (`_has_public_parent_edge`), and no tie may run
+        relative. Each tie must rest on a publishable claim about that tie,
+        the rule the family lists and charts use (`_tie_row_shown`), and no tie may run
         through a restricted or by-request person. A tie may run through a
         living or unknown parent, who is never named (owner decision D16,
         the rule the relationship line follows): her brother is her brother
@@ -9931,27 +9899,32 @@ class _SiteBuilder:
             return False
         return not self._source_hard_restricted(source_id)
 
-    def _has_public_parent_edge(self, child_pid: str, parent_pid: str) -> bool:
-        """Return True if the SPECIFIC parent-child relationship edge - not just
-        any claim naming both people, about anything - has at least one public
-        backing claim.
+    def _tie_row_shown(self, a: str, b: str, r) -> bool:
+        """May a shared build draw the tie that `relationships` row `r`
+        records from `a` to `b`?
 
-        `_has_public_claim` answers a broader question (is there ANY publishable
-        claim connecting these two people) that a completely unrelated public
-        claim - a shared census entry, a residence record - can satisfy even
-        when the parent-child tie itself is evidenced only by a restricted
-        claim. A parent-slot / sibling-eligibility check needs the narrower
-        answer: is THIS relationship - the one about to be shown - itself
-        backed by something public (site.py Codex review, PR #152 round, P1)."""
-        rows = self.conn.execute(
-            "SELECT r.claim_id, c.source_id, c.status FROM relationships r "
-            "LEFT JOIN claims c ON r.claim_id = c.id "
-            "WHERE r.person_id = ? AND r.rel = 'parent' AND r.other_id = ?",
-            (child_pid, parent_pid),
-        ).fetchall()
-        return any(
-            self._claim_row_is_publishable(r['claim_id'], r['source_id'], r['status'])
-            for r in rows)
+        A tie is judged by the record behind that tie itself. A public census
+        line naming a father and a child must not draw a parent tie the owner
+        sealed: the census may name them both, but only a record about the
+        tie says they are parent and child. `_has_public_claim` asks the wider
+        question (is any record naming the pair publishable), so it is asked
+        only for a row with no claim behind it (a tie written straight into
+        a person's record), where there is no tie record to judge.
+
+        Every place the site draws a family tie asks this one rule, so the
+        tree explorer, the home tree, the family chart and the family lists
+        cannot disagree about a tie. The caller handles `--linked` (which
+        shows every tie)."""
+        if r['status'] is None:
+            return self._has_public_claim(a, b)
+        return self._claim_row_is_publishable(r['claim_id'], r['source_id'], r['status'])
+
+    def _has_public_tie(self, a: str, rel: str, b: str) -> bool:
+        """Whether some `rel` tie from `a` to `b` (`parent`, `child`,
+        `spouse`, ...) may be drawn on a shared build: any one of the records
+        behind that tie passes `_tie_row_shown`."""
+        return any(self._tie_row_shown(a, b, r)
+                   for r in self._tree_relationship_rows(a, rel) if r['other_id'] == b)
 
     def _is_living_tagged_photo(self, alias_path: str) -> bool:
         """Return True when any person tagged to this photo in the catalog is living/unknown.
@@ -10111,9 +10084,10 @@ class _SiteBuilder:
                 meta = self.person_meta.get(r['other_id'])
                 if meta and self._person_is_redacted(meta):
                     continue
-                # Omit relationships whose only evidence is from withheld sources
-                # (restricted, DNA, publication_ok=false, or living-linked).
-                if not self._has_public_claim(pid, r['other_id']):
+                # Omit a tie whose own records are all withheld (restricted,
+                # DNA, publication_ok=false), even when a public record names
+                # the pair.
+                if not self._has_public_tie(pid, r['rel'], r['other_id']):
                     continue
             by_rel.setdefault(r['rel'], []).append(self._person_link(r['other_id'], page_dir))
         groups = []
@@ -10135,12 +10109,13 @@ class _SiteBuilder:
                 'ORDER BY other_id',
                 (person, rel))]
 
-        def links(ids, evidence_with):
+        def links(ties):
+            # `ties` is (other, from, rel): the tie from `from` to `other`
+            # that puts `other` on the strip, judged by its own records.
             out, seen = [], set()
-            for oid, ev in ids:
+            for oid, ev, rel in ties:
                 if oid == pid or oid in seen:
                     continue
-                seen.add(oid)
                 meta = self.person_meta.get(oid)
                 if not self.linked:
                     # A stub (no meta row) has no page and no known living
@@ -10149,29 +10124,28 @@ class _SiteBuilder:
                         continue
                     if self._person_is_redacted(meta):
                         continue
-                    if not self._has_public_claim(ev, oid):
+                    if not self._has_public_tie(ev, rel, oid):
                         continue
+                seen.add(oid)
                 out.append(self._markup(self._person_link(oid, page_dir)))
             return out
 
         parent_ids = edge(pid, 'parent')
         child_ids = edge(pid, 'child')
         spouse_ids = edge(pid, 'spouse')
-        parents = links([(p, pid) for p in parent_ids], None)
-        children = links([(c, pid) for c in child_ids], None)
-        spouses = links([(s, pid) for s in spouse_ids], None)
+        parents = links([(p, pid, 'parent') for p in parent_ids])
+        children = links([(c, pid, 'child') for c in child_ids])
+        spouses = links([(s, pid, 'spouse') for s in spouse_ids])
 
-        sib_pairs, sib_seen = [], set()
+        sib_ties = []
         for par in parent_ids:
             pm = self.person_meta.get(par)
             if not self.linked and ((pm and self._person_is_redacted(pm))
-                                    or not self._has_public_claim(pid, par)):
+                                    or not self._has_public_tie(pid, 'parent', par)):
                 continue
-            for k in edge(par, 'child'):
-                if k != pid and k not in sib_seen:
-                    sib_seen.add(k)
-                    sib_pairs.append((k, par))     # evidence is the shared parent
-        siblings = links(sib_pairs, None)
+            # The tie that makes a sibling is the shared parent's tie to them.
+            sib_ties.extend((k, par, 'child') for k in edge(par, 'child'))
+        siblings = links(sib_ties)
 
         groups = {'parents': parents, 'spouses': spouses, 'siblings': siblings, 'children': children}
         if self.workbench:
@@ -10190,7 +10164,7 @@ class _SiteBuilder:
             # without the skip the strip would show that person twice.
             claim_backed = {'parents': set(parent_ids),
                             'spouses': set(spouse_ids),
-                            'siblings': sib_seen,
+                            'siblings': {k for k, _, _ in sib_ties if k != pid},
                             'children': set(child_ids)}
             hyp_groups = self._person_hypothesis_ties(pid, page_dir,
                                                       skip=claim_backed)
@@ -11886,21 +11860,13 @@ class _SiteBuilder:
 
     def _has_public_child(self, pid: str) -> bool:
         """Whether `pid` has a recorded child the shared site may show: the
-        claim behind THAT child link is publishable (`_claim_row_is_publishable`,
-        never pair-wide: a shared public census or address must not vouch for
-        a parent-child tie the owner kept private), and the child is not
-        restricted or by-request (anyone on their merge chain). A link with
-        no claim row behind it is judged as the site's other walks judge one."""
-        for r in self.conn.execute(
-                "SELECT r.other_id, r.claim_id, c.id, c.source_id, c.status "
-                "FROM relationships r LEFT JOIN claims c ON c.id = r.claim_id "
-                "WHERE r.person_id = ? AND r.rel = 'child'",
-                (pid,)):
-            child = r[0]
-            if r[2] is None:
-                if not self._has_public_claim(pid, child):
-                    continue
-            elif not self._claim_row_is_publishable(r[2], r[3], r[4]):
+        record behind THAT child link is publishable (`_tie_row_shown`: a
+        shared public census or address must not vouch for a parent-child
+        tie the owner kept private), and the child is not restricted or
+        by-request (anyone on their merge chain)."""
+        for r in self._tree_relationship_rows(pid, 'child'):
+            child = r['other_id']
+            if not self._tie_row_shown(pid, child, r):
                 continue
             meta = self.person_meta.get(child)
             chain = self._merge_chain(meta) if meta is not None else []
@@ -12074,7 +12040,7 @@ class _SiteBuilder:
         far end of SOME parent edge - it is the far end of a specific tie,
         and that tie must itself be publishable, exactly like every other
         ancestor/descendant walk in this file (`_build_ahnentafel`,
-        `_build_tree_data`) already requires via `_has_public_claim`. Without
+        `_build_tree_data`) already requires via `_has_public_tie`. Without
         this, a parent tie backed only by a restricted claim or a claim
         sourced exclusively from a hard-restricted source (DNA/by-request/
         publication_ok:false) - the exact case that mechanism exists to keep
@@ -12104,7 +12070,7 @@ class _SiteBuilder:
                     other = r['other_id']
                     if other in seen:
                         continue
-                    if not self.linked and not self._has_public_claim(cur, other):
+                    if not self.linked and not self._has_public_tie(cur, 'parent', other):
                         continue
                     # A restricted or by-request ancestor is left out of the
                     # home tree, and the search does not climb past them
@@ -12232,14 +12198,10 @@ class _SiteBuilder:
                 return True
             if card_kind(b) == 'omit':
                 return False
-            # Each tie is judged by its own records, never pair-wide: a
-            # census line naming both must not publish a parent tie the
-            # owner sealed, or hang the sealed child under a Private card
-            # (PR #495 review). A tie with no claim row behind it is judged
-            # as the site's other walks judge one.
-            if r['status'] is None:
-                return self._has_public_claim(a, b)
-            return self._claim_row_is_publishable(r['claim_id'], r['source_id'], r['status'])
+            # Each tie is judged by its own records: a census line naming
+            # both must not publish a parent tie the owner sealed, or hang
+            # the sealed child under a Private card.
+            return self._tie_row_shown(a, b, r)
 
         def add_tie(store: dict, a: str, b: str, etype: str, r) -> None:
             tie = store.get((a, b, etype))
@@ -12488,7 +12450,7 @@ class _SiteBuilder:
             if not self.linked:
                 ometa = self.person_meta.get(other)
                 if (ometa is None or self._person_is_redacted(ometa)
-                        or not self._has_public_claim(pid, other)):
+                        or not self._has_public_tie(pid, 'parent', other)):
                     continue
             entry = self._chart_entry(other, page_dir)
             if entry['redacted'] or other in seen:
@@ -12590,7 +12552,10 @@ class _SiteBuilder:
         person-flag never creates an edge in the first place, and an
         accepted NEGATED marriage claim ("these two did NOT marry") is
         explicitly excluded from ever creating one - so both read back here
-        as no evidence with no extra negation-checking code needed.
+        as no evidence with no extra negation-checking code needed. On a
+        shared build the marriage must be one the site may draw
+        (`_has_public_tie`): a sealed marriage draws no bracket, even when a
+        public birth record names the pair as parents.
 
         Returns 'hypothesis' (workbench only - unsourced ties never publish)
         when no accepted relationship exists but EITHER person's own record
@@ -12607,7 +12572,7 @@ class _SiteBuilder:
         row = self.conn.execute(
             "SELECT 1 FROM relationships WHERE person_id = ? AND rel = 'spouse' "
             "AND other_id = ? LIMIT 1", (pid1, pid2)).fetchone()
-        if row is not None:
+        if row is not None and (self.linked or self._has_public_tie(pid1, 'spouse', pid2)):
             return 'confirmed'
         if not self.workbench:
             return None
@@ -12731,30 +12696,23 @@ class _SiteBuilder:
                 other = r['other_id']
                 # A deceased ancestor without a page (stub) still fills its slot as a
                 # name (unlinked); only a living/unknown/restricted ancestor stays a
-                # blank redaction, and a no-public-claim edge is skipped.
+                # blank redaction. Each row is judged by its own record, so
+                # a restricted birth record cannot seat a parent through a
+                # public adoption or census naming the pair. --linked shows
+                # every edge, same as everywhere else on this page.
                 ometa = self.person_meta.get(other)
                 if not self.linked and private_cards:
-                    if (self._tree_card_kind(other) == 'omit'
-                            or not self._has_public_claim(pid, other)):
+                    if self._tree_card_kind(other) == 'omit':
                         continue
-                elif not self.linked and (ometa is None or self._person_is_redacted(ometa)
-                                          or not self._has_public_claim(pid, other)):
+                elif not self.linked and (ometa is None or self._person_is_redacted(ometa)):
+                    continue
+                if not self.linked and not self._tie_row_shown(pid, other, r):
                     continue
                 subtype = (r['subtype'] or '').strip().lower() or None
                 entry = parent_rows.setdefault(
                     other, {'sex': (r['sex'] or '').upper(), 'genetic': False,
                             'confidence': None})
-                # P1 (Codex review, PR #152 round): a pair can carry BOTH a
-                # public non-genetic claim (adoptive) and a restricted genetic
-                # one - the pair-wide `_has_public_claim` check just above lets
-                # `other` into the pedigree via the public adoptive claim, but
-                # that must not also let THIS row's restricted genetic subtype
-                # set the flag; only a row whose OWN claim is itself
-                # publishable may mark the tie genetic. --linked shows every
-                # edge, same as everywhere else on this page.
-                if is_genetic_parent_subtype(subtype) and (
-                        self.linked or self._claim_row_is_publishable(
-                            r['claim_id'], r['source_id'], r['status'])):
+                if is_genetic_parent_subtype(subtype):
                     entry['genetic'] = True
                     # How well the tie is proven: the strongest claim that
                     # seats this parent (chart plan 08-6).
@@ -13013,14 +12971,14 @@ class _SiteBuilder:
                 other = r['other_id']
                 if other == pid:
                     continue
+                if not self.linked and not self._has_public_tie(pid, rel, other):
+                    continue
                 if not self.linked and private_cards:
-                    if (self._tree_card_kind(other) == 'omit'
-                            or not self._has_public_claim(pid, other)):
+                    if self._tree_card_kind(other) == 'omit':
                         continue
                 elif not self.linked:
                     ometa = self.person_meta.get(other)
-                    if (ometa is None or self._person_is_redacted(ometa)
-                            or not self._has_public_claim(pid, other)):
+                    if ometa is None or self._person_is_redacted(ometa):
                         continue
                 entry = (self._tree_card_entry(other, page_dir) if private_cards
                          else self._chart_entry(other, page_dir))
@@ -13080,13 +13038,16 @@ class _SiteBuilder:
         # redacted - the spouse list already excludes redacted people) falls
         # back to hanging off the subject alone, which is also the privacy-safe
         # rendering: it never hints at who the withheld parent is.
+        # A co-parent counts only through a tie the build may draw: a child
+        # hung under a couple tells the reader whose child it is.
         for ch in children:
             ch['co_parents'] = [
                 r['other_id'] for r in self.conn.execute(
                     "SELECT DISTINCT other_id FROM relationships "
                     "WHERE person_id = ? AND rel = 'parent' "
                     "ORDER BY other_id", (ch['id'],))
-                if r['other_id'] != pid
+                if r['other_id'] != pid and (
+                    self.linked or self._has_public_tie(ch['id'], 'parent', r['other_id']))
             ]
         result = {'spouses': spouses, 'children': children}
         if include_siblings:
@@ -13109,7 +13070,7 @@ class _SiteBuilder:
         Gated like an ancestor slot, not like a spouse/child: standalone mode
         drops a candidate who is redacted (living/unknown/restricted), OR
         whose OWN parent-child claim (linking them to the shared parent) is
-        hard-restricted - the same `_has_public_claim` check `_build_ahnentafel`
+        hard-restricted - the same `_has_public_tie` check `_build_ahnentafel`
         runs for a parent slot, applied here from the shared parent's side
         since hub and sibling rarely share a claim naming them TOGETHER (each
         child's birth/baptism is usually its own separate record). Dropped
@@ -13148,15 +13109,9 @@ class _SiteBuilder:
             "SELECT DISTINCT other_id FROM relationships WHERE person_id = ? AND rel = 'parent'",
             (pid,))]
         if not self.linked:
-            # P1 (Codex review, PR #152 round): `_has_public_claim` asks "is
-            # ANY claim connecting these two people public, about anything" -
-            # an unrelated public claim (a shared census entry, a residence
-            # record) could satisfy it even while the hub's OWN parent-child
-            # tie to `p` is backed only by a restricted claim, defeating the
-            # whole point of gating siblings on the hub's own public tie.
-            # `_has_public_parent_edge` asks the narrower, correct question:
-            # is the parent-child relationship itself publicly backed.
-            parent_ids = [p for p in parent_ids if self._has_public_parent_edge(pid, p)]
+            # The hub's own tie to `p`, judged by its own records: a census
+            # naming them both does not make a sealed tie public.
+            parent_ids = [p for p in parent_ids if self._has_public_tie(pid, 'parent', p)]
             if private_cards:
                 # A by-request or restricted parent is left out of the home
                 # tree, and so is every sibling reached only through them.
@@ -13187,7 +13142,7 @@ class _SiteBuilder:
                         continue
                 elif ometa is None or self._person_is_redacted(ometa):
                     continue
-                if not any(self._has_public_claim(par, other) for par in via_parents):
+                if not any(self._has_public_tie(par, 'child', other) for par in via_parents):
                     continue
             entry = (self._tree_card_entry(other, page_dir) if private_cards
                      else self._chart_entry(other, page_dir))
