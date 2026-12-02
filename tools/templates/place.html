@@ -19,6 +19,12 @@
     <a href="#" data-wb-open-file="places/places.yaml">open file</a>
     <span class="wb-sep">&middot;</span>
     <span>entry <code>{{ place.display_id }}</code></span>
+    {% if place.page_file %}
+    <span class="wb-sep">&middot;</span>
+    <span>page:</span>
+    <code>{{ place.page_file }}</code>
+    <a href="#" data-wb-open-file="{{ place.page_file }}">open file</a>
+    {% endif %}
   </div>
   {% endif %}
 
@@ -47,6 +53,20 @@
     <iframe src="{{ place.map_embed_url }}" title="Map of {{ place.name }}"
             loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
   </div>
+  {% endif %}
+
+  {#- The owner's own words from the place's page (SPEC §15): Description,
+      Biography and Stories, drafts and private notes already cut by the
+      shared reader; Research Notes never reaches the site. -#}
+  {% for s in place.prose %}
+  <h2>{{ s.heading }}</h2>
+  {{ s.html }}
+  {% endfor %}
+  {% if place.prose_sources %}
+  <h3>Sources for the text above</h3>
+  <ol class="footnotes">
+    {% for s in place.prose_sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
+  </ol>
   {% endif %}
 
   {% if place.history or workbench %}
