@@ -177,13 +177,33 @@ class PacketRecordingTests(_Base):
                 self.build(overwrite=True)
                 self.assert_kept_home(name)
 
+    def test_a_type_it_cannot_place_is_held_to_the_recording_rule(self):
+        # A dictaphone's .dss, a DVD recorder's .VRO: no list of audio types
+        # is ever complete, so a file that is not a known document or picture
+        # goes only when a recording on that source would.
+        self.person(LIVE, 'Carol Hartley', living='true')
+        for ext in ('.dss', '.DS2', '.msv', '.3ga', '.VRO', '.m2v', '.spx', '.qcp', ''):
+            with self.subTest(ext=ext):
+                name = f'aunt-carol{ext}'
+                self.source(speakers=(LIVE,), files=[
+                    self.asset(f'documents/interviews/{SESSION}/{name}')])
+                self.build(overwrite=True)
+                self.assert_kept_home(name)
+
+    def test_a_type_it_cannot_place_goes_when_the_recording_would(self):
+        name = 'walter.dss'
+        self.source(files=[self.asset(f'documents/interviews/{SESSION}/{name}')])
+        self.build()
+        self.assertIn(name, self.shipped())
+
     def test_a_scan_and_a_letter_still_go(self):
-        files = [self.asset(f'documents/interviews/{SESSION}/{n}')
-                 for n in ('letter.pdf', 'photo.jpg', 'notes.txt', 'tree.ged')]
+        names = ('letter.pdf', 'notes.txt', 'photo.jpg', 'scan.TIF', 'tree.ged', 'will.docx')
+        files = [self.asset(f'documents/interviews/{SESSION}/{n}') for n in names]
         self.person(LIVE, 'Carol Hartley', living='true')
         self.source(speakers=(LIVE,), files=files)
         self.build()
-        self.assertEqual(self.shipped(), ['letter.pdf', 'notes.txt', 'photo.jpg', 'tree.ged'])
+        self.assertEqual(self.shipped(), sorted(names))
+        self.assertNotIn('kept in the archive', self.readme())
 
     def test_the_preview_names_the_recording_that_will_stay_home(self):
         # He previews before the real run (share-and-export), so the preview

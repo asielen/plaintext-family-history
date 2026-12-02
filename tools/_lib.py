@@ -17208,6 +17208,30 @@ def is_recording_path(path: str | Path) -> bool:
     return bool(kind) and kind.split('/', 1)[0] in ('audio', 'video')
 
 
+# Files known to hold no sound or moving picture: pictures, scans, and
+# written or typed documents. Anything else on a source might be a recording
+# in a type no list has caught yet (a dictaphone's .dss, a DVD recorder's
+# .VRO), so `may_be_recording` sends it through the recording rule.
+DOCUMENT_SUFFIXES = {
+    # pictures and scans
+    '.bmp', '.gif', '.heic', '.heif', '.jp2', '.jpeg', '.jpg', '.png', '.svg',
+    '.tif', '.tiff', '.webp',
+    # written and typed documents
+    '.csv', '.djvu', '.doc', '.docx', '.eml', '.epub', '.ged', '.htm', '.html',
+    '.json', '.md', '.mht', '.mhtml', '.msg', '.odp', '.ods', '.odt', '.pdf',
+    '.ppt', '.pptx', '.rtf', '.srt', '.tsv', '.txt', '.vtt', '.xls', '.xlsx',
+    '.xml', '.xps', '.yaml', '.yml',
+}
+
+
+def may_be_recording(path: str | Path) -> bool:
+    """True unless this file is known to hold no recording: a gate that lets
+    files leave the archive (`fha packet`) holds anything else to SPEC §19,
+    failing closed on a type it cannot place. `is_recording_path` says
+    whether it is known to BE one."""
+    return is_recording_path(path) or Path(str(path)).suffix.lower() not in DOCUMENT_SUFFIXES
+
+
 class RecordingVerdict(NamedTuple):
     """`recording_verdict`'s answer for one source.
 

@@ -199,7 +199,7 @@ CODE MAP
   Packaging
     _unique_dest_path             - collision-safe copy destination inside a packet subdirectory
     _copy_into                    - copy one file, returning the dest path or None on a missing src
-    _kept_recordings              - recordings SPEC §19 keeps out of files/ (_lib.recording_verdict)
+    _kept_recordings              - recordings (and files that may be) SPEC §19 keeps out of files/
     _plural_note                  - one plain "left out for privacy" README line
     _draft_note                   - one plain "draft awaiting your review left out" README line
     _private_fence_note           - one plain "notes you marked private left out" README line
@@ -284,6 +284,7 @@ from _lib import (
     carried_living_message,
     export_privacy,
     is_recording_path,
+    may_be_recording,
     link_field_refs,
     living_carried_to_survivors,
     person_is_living,
@@ -2182,10 +2183,13 @@ def _kept_recordings(
     --include-restricted / --include-dna flags say: those open restricted
     records for the family, not a voice SPEC §19 keeps home.
 
-    A source record that cannot be read keeps its recordings home, as on
-    the site. Returned in `files_by_source` order."""
+    A file that is not a known picture or document (`_lib.may_be_recording`)
+    is held to the same rule, so a dictaphone's .dss or a DVD recorder's
+    .VRO that no list of audio types has caught does not slip out. A source
+    record that cannot be read keeps its recordings home, as on the site.
+    Returned in `files_by_source` order."""
     rec_sids = [sid for sid, paths in files_by_source.items()
-                if any(is_recording_path(p) for p in paths)]
+                if any(may_be_recording(p) for p in paths)]
     if not rec_sids:
         return []
     privacy = export_privacy(conn, archive_root)
@@ -2230,7 +2234,7 @@ def _kept_recordings(
                     restricted_claims=privacy.restricted_claims,
                 ).public
         if not public:
-            kept.extend(p for p in files_by_source[sid] if is_recording_path(p))
+            kept.extend(p for p in files_by_source[sid] if may_be_recording(p))
     return kept
 
 
@@ -3661,8 +3665,10 @@ def _packet_payload(
             sources_dir = packet_dir / 'sources'
             source_draft_files: list[str] = []
             for kept in sorted(kept_recordings, key=lambda p: p.name):
+                what = ('is a recording' if is_recording_path(kept) else
+                        'may be a recording (its type is not a known picture or document)')
                 redaction_notes.append(
-                    f'{kept.name} is a recording, kept in the archive and not copied '
+                    f'{kept.name} {what}, kept in the archive and not copied '
                     'into files/. A recording goes in a packet only when everyone heard '
                     'on it or named by its source has died, and the archive marks it '
                     'as cleared to share (recording_ok).'
