@@ -321,6 +321,21 @@ class ConfirmDraftOnPlacePageTests(unittest.TestCase):
         self.assertNotEqual(result.exit_code, EXIT_CLEAN)
         self.assertIn('not a registered place', ' '.join(m.text for m in result.messages))
 
+    def test_a_broken_registry_says_so_instead_of_not_registered(self):
+        # A typo in places.yaml must not read as "Fairview is not a place".
+        registry = self.root / 'places' / 'places.yaml'
+        registry.write_text(registry.read_text(encoding='utf-8') + '\n- id: [oops\n',
+                            encoding='utf-8')
+        before = self.path.read_bytes()
+        for dry_run in (False, True):
+            result = confirm.run_accept_draft(self.root, person_id=FAIRVIEW, dry_run=dry_run)
+            text = ' '.join(m.text for m in result.messages)
+            self.assertNotEqual(result.exit_code, EXIT_CLEAN)
+            self.assertNotIn('not a registered place', text)
+            self.assertIn('places.yaml has a problem', text)
+            self.assertIn('fha lint', text)
+        self.assertEqual(self.path.read_bytes(), before)
+
 
 if __name__ == '__main__':
     unittest.main()

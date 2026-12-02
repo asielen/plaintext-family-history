@@ -2018,7 +2018,13 @@ def _accept_draft_in_source(
     sid = normalize_id(source_id)
     result.data['person_id'] = fmt_id_display(sid)
     if place:
-        rows, _error = read_places_registry(archive_root)
+        rows, error = read_places_registry(archive_root)
+        if error is not None:
+            # A typo in places.yaml must not read as "this is not a place":
+            # he is sent to fix the file, not to look the place up.
+            return _fail(result, 'registry-error',
+                         f'places/places.yaml has a problem: {error}. Run `fha lint` to '
+                         f'find and fix it, then accept {fmt_id_display(sid)}\'s drafts again.')
         names = {normalize_id(str(r.get('id', ''))): r.get('name') for r in rows}
         if sid not in names:
             return _notfound(result,
