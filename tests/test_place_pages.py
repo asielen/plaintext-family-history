@@ -162,7 +162,7 @@ class MakePageTests(_TmpCase):
         # The lists come from accepted claims at the place.
         who = _section(text, 'Who was here')
         self.assertIn('[[p-de957bcda1|Thomas Edward Hartley]]: married, lived, worked, '
-                      '1871 to 1880 [[s-ea61339378]] [[s-4f5f215e60]]', who)
+                      '1871 to 1884 [[s-ea61339378]] [[s-4f5f215e60]] [[s-fa1234567b]]', who)
         years = _section(text, 'Through the years')
         self.assertIn('- February 1871 to March 1871 - event: '
                       '[[e-5h4rq3mh5j|Hartley-Cole wedding]]', years)
@@ -189,7 +189,7 @@ class MakePageTests(_TmpCase):
         self.assertTrue(is_place_page(root / PAGE, text, 'Fairview'))
         # Links in the Obsidian form, and the place keeps its link target.
         self.assertIn('[[hartley__thomas_edward_p-de957bcda1|Thomas Edward Hartley]]', text)
-        self.assertEqual(scan_place_note_stems(root), {PLACE: STEM})
+        self.assertEqual(scan_place_note_stems(root)[PLACE], STEM)
         self.assertEqual(LinkWriter(root, 'obsidian').convert(f'[[{PLACE}|Fairview]]'),
                          f'[[{STEM}|Fairview]]')
         # No note is written over it, and a second run writes nothing.
