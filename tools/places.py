@@ -3401,16 +3401,16 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
         converting = False
         # His page left under the place's old name (renamed in places.yaml)
         # is still its page: a second, empty one beside it would split his
-        # writing in two.
+        # writing in two. `fha views places` moves it to the new name.
         for other in sorted((archive_root / 'places').glob(f'*_{shown}.md')):
             if other != path and is_place_page_file(other):
                 old = other.relative_to(archive_root).as_posix()
                 return result_fail(
                     result, 'exists',
-                    f'{title} already has a page under an older name: {old}. Rename it '
-                    f'to {path.name} rather than making a second page; '
-                    '`fha views places` then keeps its lists up to date.',
-                    exit_code=EXIT_WARNINGS, level='warning')
+                    f'{title} already has a page under its old name: {old}. Run '
+                    f'`fha views places`, which moves it to {path.name} with everything '
+                    'you wrote in it, rather than making a second page.',
+                    exit_code=EXIT_WARNINGS, level='warning', next_step='fha views places')
         if path.exists():
             try:
                 existing = read_text_exact(path)
