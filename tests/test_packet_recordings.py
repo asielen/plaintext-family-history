@@ -196,6 +196,19 @@ class PacketRecordingTests(_Base):
         self.build()
         self.assertIn(name, self.shipped())
 
+    def test_scans_and_tree_files_on_a_dead_mans_record_still_go(self):
+        # Windows saves a downloaded JPEG as .jfif; a camera's raw scan is a
+        # .NEF or .dng; a family-tree program writes .gedcom or .ftm. None of
+        # these is a recording, and none may be held back as one.
+        names = ('census-1910.jfif', 'census-1910.jpe', 'portrait.NEF', 'portrait.dng',
+                 'portrait.cr2', 'family-tree.gedcom', 'tree.ftm', 'tree.gramps',
+                 'letter.pages', 'letter.wpd', 'page.xhtml', 'portrait.xmp')
+        files = [self.asset(f'documents/interviews/{SESSION}/{n}') for n in names]
+        self.source(speakers=None, recording_ok=None, files=files)
+        self.build()
+        self.assertEqual(self.shipped(), sorted(names))
+        self.assertNotIn('kept in the archive', self.readme())
+
     def test_a_scan_and_a_letter_still_go(self):
         names = ('letter.pdf', 'notes.txt', 'photo.jpg', 'scan.TIF', 'tree.ged', 'will.docx')
         files = [self.asset(f'documents/interviews/{SESSION}/{n}') for n in names]

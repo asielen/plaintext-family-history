@@ -17212,15 +17212,18 @@ def is_recording_path(path: str | Path) -> bool:
 # written or typed documents. Anything else on a source might be a recording
 # in a type no list has caught yet (a dictaphone's .dss, a DVD recorder's
 # .VRO), so `may_be_recording` sends it through the recording rule.
-DOCUMENT_SUFFIXES = {
-    # pictures and scans
-    '.bmp', '.gif', '.heic', '.heif', '.jp2', '.jpeg', '.jpg', '.png', '.svg',
-    '.tif', '.tiff', '.webp',
+DOCUMENT_SUFFIXES = set(PHOTO_EXTENSIONS) | {
+    # pictures and scans (and a photo editor's sidecar), past PHOTO_EXTENSIONS:
+    # Windows saves a downloaded JPEG as .jfif
+    '.aae', '.jfif', '.jp2', '.jpe', '.svg', '.webp', '.xmp',
     # written and typed documents
-    '.csv', '.djvu', '.doc', '.docx', '.eml', '.epub', '.ged', '.htm', '.html',
-    '.json', '.md', '.mht', '.mhtml', '.msg', '.odp', '.ods', '.odt', '.pdf',
-    '.ppt', '.pptx', '.rtf', '.srt', '.tsv', '.txt', '.vtt', '.xls', '.xlsx',
-    '.xml', '.xps', '.yaml', '.yml',
+    '.csv', '.djvu', '.doc', '.docx', '.eml', '.epub', '.htm', '.html', '.json',
+    '.key', '.md', '.mht', '.mhtml', '.msg', '.numbers', '.odp', '.ods', '.odt',
+    '.oxps', '.pages', '.pdf', '.ppt', '.pptx', '.ps', '.rtf', '.srt', '.tsv',
+    '.txt', '.vtt', '.wpd', '.wps', '.xhtml', '.xls', '.xlsx', '.xml', '.xps',
+    '.yaml', '.yml',
+    # family-tree program files
+    '.ftm', '.gdz', '.ged', '.gedcom', '.gramps',
 }
 
 
