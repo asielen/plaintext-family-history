@@ -17159,6 +17159,122 @@ def export_tie_ok(conn: sqlite3.Connection, row, privacy: ExportPrivacy, lookup,
     return True
 
 
+# ── Recordings (SPEC §19) ─────────────────────────────────────────────────────
+# A voice cannot be redacted the way a name can. The shared site and a packet
+# for a relative both ask `recording_verdict` whether a source's recordings
+# may leave the archive, so a cousin's packet never carries an aunt's voice
+# that the site would keep home.
+
+# Every audio or video file is a recording under SPEC §19, whatever role its
+# `files:` entry gives it. Kept the same as `media.MEDIA_EXTENSIONS` (tools
+# never import tools; tests/test_site_recordings.py and
+# tests/test_packet_recordings.py check the two agree).
+RECORDING_SUFFIXES = {
+    '.aac', '.aif', '.aiff', '.amr', '.flac', '.m4a', '.m4b', '.mp3', '.oga',
+    '.ogg', '.opus', '.wav', '.wma',
+    '.3gp', '.avi', '.m4v', '.mkv', '.mov', '.mp4', '.mpeg', '.mpg', '.webm',
+    '.wmv',
+}
+
+
+def is_recording_path(path: str | Path) -> bool:
+    """True when this file is a recording under SPEC §19 (`RECORDING_SUFFIXES`)."""
+    return Path(str(path)).suffix.lower() in RECORDING_SUFFIXES
+
+
+class RecordingVerdict(NamedTuple):
+    """`recording_verdict`'s answer for one source.
+
+    `recording_ok`: the owner said yes (`rights: recording_ok: true`).
+    `quotes_public`: the rule less the owner's yes, which is what a quote
+    needs (SPEC A.10). `public`: the recordings may play or be copied."""
+    recording_ok: bool
+    quotes_public: bool
+    public: bool
+
+
+def recording_ok_marked(meta: dict) -> bool:
+    """Whether a source says `rights: recording_ok: true` (SPEC A.6).
+
+    The archive's YAML reader keeps scalars as written, so YAML `true`
+    arrives as the text "true" (index.py reads `publication_ok` the same
+    way). "yes" or anything else is no."""
+    rights = meta.get('rights')
+    ok = rights.get('recording_ok') if isinstance(rights, dict) else None
+    return ok is True or ok in ('true', 'True', 'TRUE')
+
+
+def recording_verdict(conn: sqlite3.Connection, sid: str, meta: dict, claims: list, *,
+                      source_shareable: bool, resolve_refs, person_withheld,
+                      restricted_claims: set[str]) -> RecordingVerdict:
+    """Whether a source's recordings may leave the archive (SPEC §19).
+
+    Public only when all of these hold: the source may be shared
+    (`source_shareable`, the caller's §21 answer); `rights: recording_ok`
+    is YAML `true`; `speakers:` lists at least one person and every one
+    resolves; and nobody the source names, as a speaker, on `people:`, or
+    on any of its claims (whatever their status, as written in the record
+    and as the index resolved them) is withheld or unresolved. A name that
+    resolves to nobody counts as living (SPEC A.10). A claim on the source
+    marked `restricted` also holds the recording back: the recording is
+    that fact's evidence, and playing it would publish what the marker
+    keeps home.
+
+    `meta` and `claims` are the source record as `read_record` gave them;
+    a caller that could not read the record shares nothing and need not
+    ask. `resolve_refs(value)` returns (person ids found in the index,
+    references that found nobody) for a people-valued field.
+    `person_withheld(pid)` is True for a living, unknown or restricted
+    person, merges followed both ways, and for an id the index does not
+    hold. `restricted_claims` holds the normalized ids of claims marked
+    restricted in their records."""
+    recording_ok = recording_ok_marked(meta)
+    speakers, unknown_speakers = resolve_refs(meta.get('speakers'))
+    quotes_public = (
+        source_shareable and bool(speakers) and not unknown_speakers
+        and _recording_names_only_the_shareable(
+            conn, sid, meta, claims, speakers, resolve_refs=resolve_refs,
+            person_withheld=person_withheld, restricted_claims=restricted_claims))
+    return RecordingVerdict(recording_ok, quotes_public, recording_ok and quotes_public)
+
+
+def _recording_names_only_the_shareable(conn: sqlite3.Connection, sid: str, meta: dict,
+                                        claims: list, speakers: list[str], *, resolve_refs,
+                                        person_withheld, restricted_claims: set[str]) -> bool:
+    """True when every person this recording's source names (speakers,
+    `people:`, and everyone on its claims, as written in the record and
+    as the index resolved them) may be shown, and no claim on it is
+    marked restricted."""
+    refs: list = [meta.get('people')]
+    for claim in claims:
+        if not isinstance(claim, dict):
+            continue
+        if _export_marker_withholds(claim.get('restricted')):
+            return False
+        refs.append(claim.get('persons'))
+        roles = claim.get('roles')
+        if isinstance(roles, dict):
+            refs.extend(roles.values())
+    named = list(speakers)
+    for value in refs:
+        found, missing = resolve_refs(value)
+        if missing:
+            return False
+        named.extend(found)
+    for (pid,) in conn.execute(
+            'SELECT person_id FROM source_people WHERE source_id = ? UNION '
+            'SELECT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id '
+            'WHERE c.source_id = ?', (sid, sid)):
+        named.append(pid)
+    for (cid,) in conn.execute('SELECT id FROM claims WHERE source_id = ?', (sid,)):
+        if normalize_id(str(cid)) in restricted_claims:
+            return False
+    for pid in named:
+        if person_withheld(pid):
+            return False
+    return True
+
+
 # What a shared copy does with one claim, judged by the people it names
 # (SPEC §21). The values `claim_people_verdict` returns:
 #   CLAIM_SHOWN     names nobody the copy withholds: shown as written
