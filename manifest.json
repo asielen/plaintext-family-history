@@ -713,7 +713,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "8b36df2a6d26bebe5914f94d228dfc910c03466bbdb8f9a8702f92f3625b798d",
+      "sha256": "b5738368c139671aca71f09b0c17076d008099faa31f74714e03c85a1eb20419",
       "spec_version": "2.54",
       "src": "tools/_lib.py"
     },
@@ -951,7 +951,7 @@
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
-      "sha256": "ff88d685cb581ecab2014008543c6a2e06dfe4b0fb2669078604308ad8a68e89",
+      "sha256": "3f3ec3dedaaa51f42e5304221da9235a54da66fd01e60ef958982d300ab30a0f",
       "spec_version": "2.54",
       "src": "tools/places.py"
     },
@@ -1560,7 +1560,7 @@
     {
       "path": ".fha/tools/views.py",
       "category": "operating",
-      "sha256": "6b7c6012f93fd4c1e511f272c95004a752de4a552c984cdc52e4a23658d1f10d",
+      "sha256": "a1174576ce64dbd4bf6f561522b938ce4e226ec11bd52d0b9068d8cf9255ef5f",
       "spec_version": "2.54",
       "src": "tools/views.py"
     },
@@ -1609,7 +1609,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "d45d4c3104228ed4ab8a6d3aa34fdd44e4089cc96b4b35f3dbe0c96c37eafaf4",
+      "sha256": "dbf94bf95073048bc98f18dcb89d43c4de7a461a45c2acf5818d696dd75c3157",
       "spec_version": "2.54"
     },
     {
@@ -1634,7 +1634,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "e40546f7ce545cec0a3fafbd7a43c2985bd77053aeffc625755ea523f48bf2b1",
+      "sha256": "180f855d72c15c56fe9c73140796286133da71830f012f4b95f8c8c77bceedd1",
       "spec_version": "2.54"
     },
     {
@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "4579b92b46ed207b500112d8c0fe549ba3b06fc11dcce5a16cd77598f398e385",
+      "sha256": "f95e82879c75d3e93da0e6a1b08619acd8883e520f99aa6aa0e4b040b6c12f9e",
       "spec_version": "2.54",
       "src": "TOOLING.md"
     },
@@ -1720,7 +1720,7 @@
     {
       "path": "docs/USING_WITH_OBSIDIAN.md",
       "category": "operating",
-      "sha256": "179e38d95691ad99134fb54617f1318e131cf9443be1b4df09b7bc6739b132b0",
+      "sha256": "dd8cd81c7fb99d1c82ec3e63e848821de310012543bf86e2291669d48808ddb8",
       "spec_version": "2.54"
     },
     {

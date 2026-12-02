@@ -15024,6 +15024,9 @@ class LinkWriter:
         self._only: set[str] | None = None
         self._old_stems: dict[str, str] = {}
         self._follow_only = False
+        # Set by `rewrite_stale_stem_links(keep_stems=…)`: lowercased file
+        # stems a follow-only link is left on, because a file has that name.
+        self._keep_stems: set[str] = set()
 
     @property
     def obsidian(self) -> bool:
@@ -15339,6 +15342,10 @@ class LinkWriter:
             return None
         if self._follow_only and not _STEM_TARGET_RE.match(written):
             return None
+        if self._follow_only and written.strip().lower() in self._keep_stems:
+            # A link to a file that is there, his own research notes on the
+            # town carrying its ID say, stays on that file.
+            return None
         # In a table, the separator is the escaped one Obsidian writes.
         bar = '\\|' if in_table else '|'
         if kind == 'C':
@@ -15517,6 +15524,88 @@ def place_page_files(archive_root: str | Path) -> list[Path]:
     return [p for p in found if is_place_page_file(p)]
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    """True when two names reach one file (a change of case on Windows)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+class PlacePageMove(NamedTuple):
+    """One place page whose place was renamed in places.yaml, so its file
+    must follow (SPEC §15). `blocked` is None when the move can go ahead,
+    'taken' when a file of the owner's already has the new name, and
+    'pages' when the place has more than one page (`others` names the
+    rest); a blocked page is left where it is."""
+    lid: str
+    old: Path
+    new: Path
+    blocked: str | None = None
+    others: tuple[Path, ...] = ()
+
+
+def plan_place_page_moves(archive_root: str | Path,
+                          stems: dict[str, str]) -> list[PlacePageMove]:
+    """The place pages whose file name is no longer their place's, given
+    `stems` ({l-id: current note stem} for every registered place).
+
+    When the owner renames the farm in places.yaml, the page he wrote about
+    it has to carry the new name, or links and Obsidian's search stop
+    finding it. A page whose place is gone from the registry is not moved
+    (lint names it). The place's generated note at the new name is the
+    tools' own and gives way to the page; any other file there is the
+    owner's and is never overwritten, so the move is blocked."""
+    root = Path(archive_root)
+    pages: dict[str, list[Path]] = {}
+    for path in place_page_files(root):
+        parsed = parse_filename(path)
+        if parsed:
+            pages.setdefault(normalize_id(parsed['id_str']), []).append(path)
+    moves: list[PlacePageMove] = []
+    for lid, paths in sorted(pages.items()):
+        stem = stems.get(lid)
+        if stem is None:
+            continue
+        target = root / 'places' / f'{stem}.md'
+        stale = [p for p in paths if p.stem != stem]
+        if not stale:
+            continue
+        if len(paths) > 1:
+            for p in stale:
+                moves.append(PlacePageMove(lid, p, target, 'pages',
+                                           tuple(o for o in paths if o != p)))
+            continue
+        # A page whose name differs only in case (he capitalised it in
+        # Obsidian) is, on Windows, the very file at the new name: it is
+        # renamed to the place's spelling, not reported as in the way.
+        taken = ((target.exists() or target.is_symlink())
+                 and not is_owned_place_note(target)
+                 and not _same_file(stale[0], target))
+        moves.append(PlacePageMove(lid, stale[0], target, 'taken' if taken else None))
+    return moves
+
+
+def move_place_page(move: PlacePageMove) -> None:
+    """Rename one place page to its place's current name, every byte kept.
+    The place's generated note at the new name is removed first (it is
+    rebuilt from places.yaml and holds nothing of the owner's). Raises
+    FileExistsError rather than replace any other file there, and OSError
+    when the file system refuses."""
+    if move.blocked:
+        raise FileExistsError(str(move.new))
+    if _same_file(move.old, move.new):
+        os.rename(move.old, move.new)    # a change of case only
+        return
+    if move.new.exists() and is_owned_place_note(move.new):
+        move.new.unlink()
+    if move.new.exists() or move.new.is_symlink():
+        raise FileExistsError(str(move.new))
+    # os.rename, never a copy and delete: the file keeps its bytes, its
+    # dates and its place in any sync tool's history.
+    os.rename(move.old, move.new)
+
+
 def is_place_note_path(path: str | Path, archive_root: str | Path) -> bool:
     """True for a file named like a place note, directly in places/."""
     path = Path(path)
@@ -15526,13 +15615,30 @@ def is_place_note_path(path: str | Path, archive_root: str | Path) -> bool:
     return bool(parsed and parsed.get('id_type') == 'L')
 
 
-def rewrite_stale_stem_links(text: str, stems: dict[str, str]) -> tuple[str, int]:
+def existing_md_stems(archive_root: str | Path) -> set[str]:
+    """The lowercased stems of every Markdown file in the archive (hidden
+    folders left out): the names a file-name link can still land on, so a
+    stale-link rewrite never sends a link away from a file that is there."""
+    found: set[str] = set()
+    for dirpath, dirnames, filenames in os.walk(archive_root):
+        dirnames[:] = [d for d in dirnames if not d.startswith('.')]
+        for name in filenames:
+            if name.lower().endswith('.md'):
+                found.add(name[:-3].strip().lower())
+    return found
+
+
+def rewrite_stale_stem_links(text: str, stems: dict[str, str], *,
+                             keep_stems: set[str] | None = None) -> tuple[str, int]:
     """(new text, links re-pointed): every link already written with a file
     name (`[[old-name_l-…|Fairview]]`) whose ID is in `stems` but whose name
     is no longer `stems[id]` now names the current file. The display, a
     `#heading` and the table `\\|` stay as written, and ID-form links are left
     alone: this follows a rename, it does not convert an archive (that is
-    `fha normalize-links --obsidian`).
+    `fha normalize-links --obsidian`). A link written with a name in
+    `keep_stems` (lowercased, from `existing_md_stems`) is left: a file of
+    that name is there, his research notes on the town carrying its ID say,
+    and the link is his way to it.
 
     It is the rename rewrite every renaming verb uses
     (`rewrite_record_links_to_stems` through `LinkWriter.expect_renamed`, in
@@ -15543,6 +15649,7 @@ def rewrite_stale_stem_links(text: str, stems: dict[str, str]) -> tuple[str, int
         return text, 0
     links = LinkWriter(None, 'obsidian', stems={}, claim_sources={}, names={}, survivors={})
     links.expect_renamed(stems.keys(), stems=stems, follow_only=True)
+    links._keep_stems = set(keep_stems or ())
     new, count, _worded = rewrite_record_links_to_stems(text, links)
     return new, count
 

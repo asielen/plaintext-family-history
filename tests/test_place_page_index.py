@@ -294,12 +294,33 @@ class FreshnessTests(_TmpCase):
         self.assertNotEqual(res.exit_code, 3)
         self.assertTrue(_fresh(self.root))
 
-    def test_a_page_renamed_by_hand_is_read_under_its_new_name(self):
+    def test_a_page_renamed_by_hand_goes_back_to_its_name_and_the_index_follows(self):
         _index(self.root)
         moved = f'places/fairview-depot_{PLACE}.md'
         (self.root / PAGE).rename(self.root / moved)
         res = _quiet(views.run_places, self.root)
         self.assertNotEqual(res.exit_code, 3)
+        # The run moves it back to its place's name (SPEC §15).
+        self.assertTrue((self.root / PAGE).is_file())
+        self.assertTrue(_fresh(self.root))
+        with _db(self.root) as conn:
+            hits = [r[0] for r in conn.execute(
+                "SELECT path FROM notes_fts WHERE notes_fts MATCH 'depot'")]
+        self.assertEqual(hits, [PAGE_ROW])
+
+    def test_a_page_moved_after_a_rename_leaves_the_index_fresh(self):
+        # He renames Fairview in places.yaml and runs `fha index`; `fha views
+        # places` moves the page to its new name and the index stays current.
+        reg = self.root / 'places' / 'places.yaml'
+        reg.write_text(reg.read_text(encoding='utf-8').replace(
+            f'id: {PLACE}\n  name: Fairview\n', f'id: {PLACE}\n  name: Fair View\n'),
+            encoding='utf-8')
+        _index(self.root)
+        res = _quiet(views.run_places, self.root)
+        moved = f'places/fair-view_{PLACE}.md'
+        self.assertTrue((self.root / moved).is_file())
+        self.assertFalse((self.root / PAGE).exists())
+        self.assertFalse(res.data.get('index_stale'), res.data)
         self.assertTrue(_fresh(self.root))
         with _db(self.root) as conn:
             hits = [r[0] for r in conn.execute(
