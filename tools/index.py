@@ -90,6 +90,7 @@ from _lib import (
     relationship_claim_parties,
     role_meaning,
     parse_filename,
+    place_marker_text,
     person_file_kind,
     read_events,
     read_record,
@@ -337,6 +338,11 @@ CREATE TABLE IF NOT EXISTS relationships(
 );
 
 -- places: registry places from places/places.yaml.
+-- `restricted` keeps the entry's `restricted:` value as written ('true',
+-- 'false', a type such as 'by-request'), NULL when the entry has no such key:
+-- an explicit `false` keeps an address's derived restriction off (SPEC §15),
+-- which a missing key does not, so the two must stay apart.
+-- `_lib.restricted_places` reads it.
 CREATE TABLE IF NOT EXISTS places(
   id TEXT PRIMARY KEY,
   name TEXT,
@@ -344,7 +350,8 @@ CREATE TABLE IF NOT EXISTS places(
   within TEXT,
   lat REAL,
   lon REAL,
-  notes TEXT
+  notes TEXT,
+  restricted TEXT
 );
 -- place_names: alternate names for each registered place.
 CREATE TABLE IF NOT EXISTS place_names(place_id TEXT, alt_name TEXT);
@@ -841,10 +848,10 @@ def _index_places(conn: sqlite3.Connection, archive_root: Path) -> list[str]:
             warnings.append(coord_warning)
         notes_text = str(place.get('notes') or '').strip()
         conn.execute(
-            'INSERT OR REPLACE INTO places(id, name, hierarchy, within, lat, lon, notes) '
-            'VALUES (?,?,?,?,?,?,?)',
+            'INSERT OR REPLACE INTO places(id, name, hierarchy, within, lat, lon, notes, restricted) '
+            'VALUES (?,?,?,?,?,?,?,?)',
             (pid, place.get('name'), place.get('hierarchy'), place.get('within'),
-             lat, lon, notes_text or None),
+             lat, lon, notes_text or None, place_marker_text(place.get('restricted'))),
         )
         # Place research notes are prose like any other note, so they join
         # notes_fts too - the JSON/workbench search reads text hits ONLY from

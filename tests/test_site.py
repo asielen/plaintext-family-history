@@ -15052,8 +15052,10 @@ class GravesTests(_Base):
         without = self._run()['pages']
         self._seed_burial('c-1111111111', 'p-aaaaaaaaaa', place_id='l-2222222222')
         # The cemetery has coordinates, so the burial also puts a pin on the
-        # family map: graves.html and map.html are both new.
-        self.assertEqual(self._run()['pages'], without + 2)
+        # family map: graves.html and map.html are both new. The cemetery
+        # gets its own page too: with nothing at it before, it read as an
+        # empty address and had none (SPEC §15).
+        self.assertEqual(self._run()['pages'], without + 3)
         self.assertTrue((self.out_dir / 'graves.html').is_file())
         self.assertTrue((self.out_dir / 'map.html').is_file())
 

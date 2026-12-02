@@ -166,7 +166,8 @@ class PlaceNoteTests(unittest.TestCase):
         _index(self.root)
         res = _quiet(views.run_places, self.root)
         self.assertEqual(res.exit_code, 0)
-        self.assertEqual(res.data['count'], 2)
+        # Fairview, its two addresses and the home `_add_home` registers.
+        self.assertEqual(res.data['count'], 4)
         text = (self.root / NOTE).read_text(encoding='utf-8')
         # Frontmatter first (Obsidian reads aliases: only there), then the
         # GENERATED header, then the title and the purpose block.
@@ -253,7 +254,7 @@ class PlaceNoteTests(unittest.TestCase):
         res = _quiet(views.run_places, self.root)
         self.assertEqual(res.exit_code, 0)
         self.assertEqual(res.data['count'], 0)
-        self.assertEqual(res.data['unchanged'], 1)
+        self.assertEqual(res.data['unchanged'], 3)   # Fairview and its two addresses
         self.assertEqual(_tree(self.root), before)
         self.assertIn('on 2026-01-02', note.read_text(encoding='utf-8'))
         # A real change in places.yaml is written.

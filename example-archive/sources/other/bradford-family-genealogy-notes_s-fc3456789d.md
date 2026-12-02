@@ -118,6 +118,28 @@ created: 2026-06-14
   place_text: Fairview, Breton County, Kansas
   information: primary
   evidence: direct
+
+- value: Carol Anne Simmons and Alex James Bradford lived at 88 Elm Street (about 1980)
+  id: c-krtbvpfxx1
+  place: l-n97978c2y1
+  type: residence
+  persons:
+    - "[[p-3c4d5e6f7g|Carol Anne Simmons]]"
+    - "[[p-0a1b2c3d4e|Alex James Bradford]]"
+  date: 1980~
+  status: accepted
+  reviewed: 2026-12-02
+  reviewed_by: human
+  confidence: high
+  notes: >
+    Only living people are recorded at this address, so the shared site gives it no page
+    or map pin without any marker.
+  roles:
+    head: p-3c4d5e6f7g
+    household_member: p-0a1b2c3d4e
+  place_text: 88 Elm Street, Fairview, Kansas
+  information: primary
+  evidence: direct
 ```
 
 ## Notes
