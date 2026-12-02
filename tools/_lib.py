@@ -15661,18 +15661,12 @@ def generated_region_line_mask(lines: list[str]) -> list[bool]:
         if not lines[k].strip().startswith('<!-- GENERATED-BEGIN'):
             k += 1
             continue
-        # Its own END line, before any other region begins (an unnamed
-        # marker closes on any END line).
-        m = _ANY_REGION_BEGIN_RE.match(lines[k])
+        # Its own END line, so a region nested inside it stays inside it (an
+        # unnamed marker closes on any END line).
+        m = _ANY_REGION_BEGIN_RE.match(lines[k].rstrip('\r\n'))
         end_re = (_region_marker_res(m.group(1))[1] if m
                   else re.compile(r'^\s*<!--\s*GENERATED-END'))
-        end = None
-        for j in range(k + 1, len(lines)):
-            if end_re.match(lines[j]):
-                end = j
-                break
-            if lines[j].strip().startswith('<!-- GENERATED-BEGIN'):
-                break
+        end = next((j for j in range(k + 1, len(lines)) if end_re.match(lines[j])), None)
         if end is None:
             end = next((j for j in range(k + 1, len(lines))
                         if _LEVEL2_HEADING_ONLY_RE.match(lines[j].rstrip('\r\n'))),

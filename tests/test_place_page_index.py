@@ -137,6 +137,20 @@ class ProseTests(_TmpCase):
         self.assertNotIn('Thomas Edward Hartley', prose)
         self.assertIn('depot clock', prose)
 
+    def test_region_mask_odd_markers_written_by_hand(self):
+        from _lib import generated_region_line_mask as mask
+        # An unnamed marker closes on its END line, newline or not.
+        lines = ['x\n', '<!-- GENERATED-BEGIN -->\n', 'g\n', '<!-- GENERATED-END -->\n',
+                 'mine [[p-3]]\n']
+        self.assertEqual(mask(lines), [False, True, True, True, False])
+        # A region nested in another ends with the outer one.
+        lines = ['<!-- GENERATED-BEGIN a -->\n', '<!-- GENERATED-BEGIN b -->\n', 'g\n',
+                 '<!-- GENERATED-END b -->\n', '<!-- GENERATED-END a -->\n', 'mine\n']
+        self.assertEqual(mask(lines), [True] * 5 + [False])
+        # With its END line lost, a region stops at the next section.
+        lines = ['<!-- GENERATED-BEGIN a -->\n', 'g\n', '## Notes\n', 'mine\n']
+        self.assertEqual(mask(lines), [True, True, False, False])
+
     def test_search_text_leaves_out_the_frontmatter(self):
         self.assertNotIn('Fairview City', place_page_search_text(self.page_text()))
 
