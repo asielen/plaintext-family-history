@@ -306,6 +306,37 @@ class FreshnessTests(_TmpCase):
                 "SELECT path FROM notes_fts WHERE notes_fts MATCH 'depot'")]
         self.assertEqual(len(hits), 1, hits)
 
+    def test_a_dry_run_after_a_page_edit_previews_like_the_real_run(self):
+        _index(self.root)
+        self.write_page(self.page_text().replace('depot clock', 'station clock'))
+        _push_mtime_ahead(self.root / PAGE)
+        db = self.root / '.cache' / 'index.sqlite'
+        before = db.stat().st_mtime
+        res = _quiet(views.run_places, self.root, dry_run=True)
+        self.assertNotEqual(res.exit_code, 3)
+        self.assertEqual(db.stat().st_mtime, before)
+        res = _quiet(places.run_place_page, self.root, PLACE, dry_run=True)
+        self.assertNotEqual(res.exit_code, 3)
+        self.assertEqual(db.stat().st_mtime, before)
+
+    def test_a_claim_he_cites_on_the_page_opens_its_source(self):
+        # As after `fha index`: the cited claim is an alias of its source.
+        _index(self.root)
+        with _db(self.root) as conn:
+            had = conn.execute("SELECT COUNT(*) FROM aliases WHERE alias = 'c-9r4t7y2b6h'"
+                               ).fetchone()[0]
+        self.write_page(self.page_text().replace(
+            'set their own by it.', 'set their own by it [[c-9r4t7y2b6h]].'))
+        _push_mtime_ahead(self.root / PAGE)
+        _quiet(views.run_places, self.root)
+        with _db(self.root) as conn:
+            caught = sorted(conn.execute('SELECT alias, canonical_id, kind FROM aliases'))
+        _index(self.root)
+        with _db(self.root) as conn:
+            full = sorted(conn.execute('SELECT alias, canonical_id, kind FROM aliases'))
+        self.assertEqual(had, 0)
+        self.assertEqual(caught, full)
+
     def test_another_records_edit_still_needs_fha_index(self):
         # Only the pages are caught up: an edited person record still stales
         # the index, so `fha views places` still refuses.

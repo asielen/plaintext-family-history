@@ -249,6 +249,7 @@ from _lib import (
     rewrite_stale_stem_links,  # re-point file-name links after a place rename,
     resync_place_page_rows,  # keep the index fresh after a place page refresh,
     catch_up_place_pages,    # ...and after a page deleted or renamed by hand,
+    place_page_only_changes,  # what that catch-up would read, for --dry-run,
     strip_link_wrapper,
     rewrite_record_links_to_stems,
     link_entry,           # `[[p-…|Name]]` - the one written form of a person link,
@@ -5582,6 +5583,19 @@ def _write_obsidian_bases(archive_root: Path, dry_run: bool = False) -> list[Pat
     return written
 
 
+def _open_places_index(archive_root: Path, dry_run: bool):
+    """The index for `fha views places`. A real run has already caught up on
+    place pages changed by hand (`catch_up_place_pages`); a `--dry-run`
+    writes nothing, so when pages are all the index is behind on it reads
+    the index as it is (with the usual "may be stale" warning) rather than
+    send him to `fha index` for a run that would not need it."""
+    if dry_run:
+        diff = place_page_only_changes(archive_root)
+        if diff is not None and any(diff.values()):
+            return open_index_db(archive_root, ('persons',))
+    return _open_index_or_explain(archive_root)
+
+
 def run_places(archive_root: Path, dry_run: bool = False) -> Result:
     """`fha views places`: the place notes and place pages (SPEC §15).
 
@@ -5618,7 +5632,7 @@ def run_places(archive_root: Path, dry_run: bool = False) -> Result:
         data = {'count': 0, 'mode': 'id'}
         if not any(is_place_page_file(p) for p in md_files):
             return _views_result(EXIT_CLEAN, data=data)
-        conn = _open_index_or_explain(archive_root)
+        conn = _open_places_index(archive_root, dry_run)
         if conn is None:
             return _views_result(EXIT_FAILURE)
         try:
@@ -5640,7 +5654,7 @@ def run_places(archive_root: Path, dry_run: bool = False) -> Result:
         return _views_result(EXIT_WARNINGS if pages['skipped'] or page_stale else EXIT_CLEAN,
                              changed=changed, data=data)
     _write_obsidian_bases(archive_root, dry_run=dry_run)
-    conn = _open_index_or_explain(archive_root)
+    conn = _open_places_index(archive_root, dry_run)
     if conn is None:
         return _views_result(EXIT_FAILURE)
     try:

@@ -30380,10 +30380,21 @@ def resync_place_page_rows(
                         cur = conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, search))
                         fts_rowids.setdefault(rel, []).append(cur.lastrowid)
+                    rows = citation_rows(place_page_prose_lines(text), alias_map)
                     conn.executemany(
                         'INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
-                        [(t, k, rel, n) for t, k, n in
-                         citation_rows(place_page_prose_lines(text), alias_map)])
+                        [(t, k, rel, n) for t, k, n in rows])
+                    # A claim he cites on the page opens its source, as after
+                    # a full build (index `_register_cited_claim_aliases`):
+                    # one alias row per cited claim, added once.
+                    for cid in sorted({t for t, k, _n in rows if k == 'C'}):
+                        conn.execute(
+                            "INSERT INTO aliases(alias, canonical_id, kind) "
+                            "SELECT ?, LOWER(TRIM(source_id)), 'claim' FROM claims "
+                            "WHERE id = ? AND TRIM(COALESCE(source_id, '')) != '' "
+                            "AND NOT EXISTS (SELECT 1 FROM aliases "
+                            "WHERE alias = ? AND kind = 'claim')",
+                            (cid, cid, cid))
                     try:
                         mtimes[Path(rel).as_posix()] = path.stat().st_mtime
                     except OSError:
@@ -30395,6 +30406,22 @@ def resync_place_page_rows(
     if mtimes:
         update_path_manifest(index_manifest_path(archive_root), mtimes)
     return 'index_error' if had_error else 'indexed'
+
+
+def place_page_only_changes(archive_root: Path) -> dict[str, list[str]] | None:
+    """The `manifest_diff` of the index's records when every path in it is a
+    place page's (possibly empty), else None: another record changed, or
+    there is no usable manifest. What `catch_up_place_pages` would re-read,
+    and what a `--dry-run` asks to know it may preview on the index as is."""
+    archive_root = Path(archive_root)
+    stored = read_path_manifest(index_manifest_path(archive_root))
+    if stored is None:
+        return None
+    diff = manifest_diff(stored, record_path_manifest(archive_root))
+    changed = diff['added'] + diff['removed'] + diff['modified']
+    if not all(is_place_note_path(archive_root / rel, archive_root) for rel in changed):
+        return None
+    return diff
 
 
 def catch_up_place_pages(archive_root: Path) -> str:
@@ -30414,15 +30441,11 @@ def catch_up_place_pages(archive_root: Path) -> str:
     other record changed, or there is no usable manifest; nothing done) or
     what `resync_place_page_rows` returned on failure."""
     archive_root = Path(archive_root)
-    stored = read_path_manifest(index_manifest_path(archive_root))
-    if stored is None:
+    diff = place_page_only_changes(archive_root)
+    if diff is None:
         return 'not_pages_only'
-    diff = manifest_diff(stored, record_path_manifest(archive_root))
-    changed = diff['added'] + diff['removed'] + diff['modified']
-    if not changed:
+    if not any(diff.values()):
         return 'fresh'
-    if not all(is_place_note_path(archive_root / rel, archive_root) for rel in changed):
-        return 'not_pages_only'
     status = resync_place_page_rows(
         archive_root, [archive_root / rel for rel in diff['added'] + diff['modified']],
         removed=[archive_root / rel for rel in diff['removed']])

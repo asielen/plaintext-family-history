@@ -178,6 +178,7 @@ from _lib import (
     render_place_page,
     resync_place_page_rows,
     catch_up_place_pages,
+    place_page_only_changes,
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_ERRORS,
@@ -3381,9 +3382,14 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
     result.data['place_id'] = shown
     # A page he deleted or renamed by hand is no reason to send him to `fha
     # index` first: the index catches up on the pages alone.
-    if not dry_run:
+    # A dry run writes nothing, so it reads the index as it is then.
+    pages_only = False
+    if dry_run:
+        diff = place_page_only_changes(archive_root)
+        pages_only = diff is not None and any(diff.values())
+    else:
         catch_up_place_pages(archive_root)
-    conn = open_index_db(archive_root, _PAGE_REQUIRED_TABLES, strict=True)
+    conn = open_index_db(archive_root, _PAGE_REQUIRED_TABLES, strict=not pages_only)
     if conn is None:
         # open_index_db has already said why and what to run.
         result.ok = False
