@@ -65,18 +65,22 @@ from _lib import (
     INDEX_SCHEMA_VERSION,
     person_public_variants,
     TEXT_COMPANION_ROLES,
-    extract_tokens,
     TRANSCRIPT_TEXT_SUFFIXES,
     FhaConfigError,
     Message,
     Result,
     carries_person_record_fields,
     edtf_bounds, edtf_bounds_or_blank,
-    extract_wikilinks,
     id_type_of,
     is_merged_meta,
     is_template_file,
     is_place_note_path,
+    is_place_page,
+    citation_rows,
+    place_page_files,
+    place_page_prose_lines,
+    place_page_search_text,
+    resolve_map_from_aliases,
     is_valid_id,
     is_working_copy,
     link_field_refs,
@@ -699,28 +703,9 @@ def _resolve_map_from_aliases(
     conn: sqlite3.Connection,
     record_types: tuple[str, ...] | None = None,
 ) -> dict[str, str]:
-    """Build the read-time resolve map `alias → canonical_id` from the aliases
-    table. Clash-aware: an alias naming ≥2 distinct records is omitted, so a bare
-    ambiguous name never silently resolves (SPEC §7) - the linter flags it.
-
-    `record_types` filters by the canonical TARGET's type prefix ('P', 'L', ...)
-    BEFORE clash detection - this is the full-build/upsert equivalence contract
-    (round-2 finding 8). The full rebuild snapshots its claim/frontmatter-link
-    map at a moment when only persons and places are in the table; the upsert
-    reads a table where every other record's aliases survive, so without the
-    filter a source alias (say a source hand-aliased 'Ken Smith') clashed the
-    person 'Ken Smith' out of the upsert's map and silently dropped the
-    claim_persons/source_people rows the full build keeps. Filtering to
-    ('P', 'L') makes both maps identical by construction, and the filter runs
-    before clash detection so an out-of-scope alias can never veto an
-    in-scope name. The citation scans pass None on purpose - they resolve
-    source stems and on-demand C-ids too."""
-    idx: dict[str, set[str]] = {}
-    for alias, cid in conn.execute('SELECT alias, canonical_id FROM aliases'):
-        if record_types is not None and id_type_of(cid) not in record_types:
-            continue
-        idx.setdefault(alias, set()).add(cid)
-    return {a: next(iter(ids)) for a, ids in idx.items() if len(ids) == 1}
+    """`_lib.resolve_map_from_aliases`: the alias → ID map, clash-aware, with
+    the full-build/upsert `record_types` contract documented there."""
+    return resolve_map_from_aliases(conn, record_types)
 
 
 def _resolve_link_field(value: object, alias_map: dict[str, str] | None) -> list[str]:
@@ -1879,6 +1864,29 @@ def _index_notes(conn: sqlite3.Connection, archive_root: Path, on_error=None,
             _index_research_log_block(conn, content, None, rel_path, whole_file=True)
 
 
+def _index_place_pages(conn: sqlite3.Connection, archive_root: Path) -> int:
+    """places/ pages → notes_fts (SPEC §15): the owner's title and sections,
+    so `fha find --text "depot clock"` finds the Fairview page. The facts,
+    the three lists the tools keep, the purpose block and the `*(none yet)*`
+    of an empty section are left out (`_lib.place_page_search_text`), so a
+    word that is only in a list never makes the page a hit. A generated
+    place note is not a page and is not read. Returns the pages read."""
+    count = 0
+    for path in place_page_files(archive_root):
+        try:
+            text = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue    # lint names a file it cannot read
+        if not is_place_page(path, text):
+            continue
+        count += 1
+        search = place_page_search_text(text)
+        if search:
+            conn.execute('INSERT INTO notes_fts(path, content) VALUES (?,?)',
+                         (str(path.relative_to(archive_root)), search))
+    return count
+
+
 def _index_capture_log(conn: sqlite3.Connection, archive_root: Path,
                        on_decode_error=None) -> None:
     """Read the old capture log into search_log.
@@ -2062,6 +2070,7 @@ def _index_citations(
     # is real archive content and must still be scanned.
     packet_out_root = archive_root / 'out'
     cited_cids: set[str] = set()
+    pages = set(place_page_files(archive_root))
     for path in walk_files(archive_root, suffix='.md', on_error=on_error):
         if '.cache' in path.parts:
             continue
@@ -2070,9 +2079,13 @@ def _index_citations(
         # A place note (Obsidian link mode, SPEC §15) mirrors places.yaml,
         # which is read as data, not prose: its links are not citations, and
         # the index must read the same whether `fha views places` has run.
-        if is_place_note_path(path, archive_root):
+        # A place page is the owner's: its prose is scanned, its lists are not
+        # (`_index_citations_for_file`). Any other file of his named with the
+        # place's ID is neither, as before.
+        if is_place_note_path(path, archive_root) and path not in pages:
             continue
-        cited_cids |= _index_citations_for_file(conn, path, archive_root, alias_map)
+        cited_cids |= _index_citations_for_file(conn, path, archive_root, alias_map,
+                                                place_page=path in pages)
 
     _register_cited_claim_aliases(conn, cited_cids)
 
@@ -2082,49 +2095,32 @@ def _index_citations_for_file(
     path: Path,
     archive_root: Path,
     alias_map: dict[str, str] | None = None,
+    place_page: bool = False,
 ) -> set[str]:
     """Scan one .md file for citation tokens, inserting one citations row per
     occurrence (resolved canonical ID), and return the set of C-ids it cites.
 
     Shared by the full scan and the incremental upsert so both record citations
-    - ID tokens and resolved name/stem wikilinks - identically. The caller turns
-    the returned C-ids into on-demand source aliases via
-    `_register_cited_claim_aliases`."""
+    - ID tokens and resolved name/stem wikilinks - identically
+    (`_lib.citation_rows`). The caller turns the returned C-ids into on-demand
+    source aliases via `_register_cited_claim_aliases`.
+
+    With `place_page`, only the owner's prose is scanned
+    (`_lib.place_page_prose_lines`): the page's lists name a source for every
+    claim at the place, and counting them would make his Fairview page look
+    as if it cites every record in the town."""
     if is_template_file(path):
         return set()   # `_TEMPLATE.*` placeholder tokens are not citations
     try:
-        lines = path.read_text(encoding='utf-8', errors='ignore').splitlines()
+        text = path.read_text(encoding='utf-8', errors='ignore')
     except OSError:
         return set()
+    lines = place_page_prose_lines(text) if place_page else text.splitlines()
     rel = str(path.relative_to(archive_root))
-    cited_cids: set[str] = set()
-    for lineno, line in enumerate(lines, start=1):
-        for token, _disp, _frag, _span in extract_tokens(line):
-            kind = token[0].upper()
-            if kind == 'C':
-                cited_cids.add(token)
-            conn.execute(
-                'INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
-                (token, kind, rel, lineno),
-            )
-        # Name/stem wikilinks resolve through the alias map to the record's
-        # canonical ID. ID-shaped targets (a file-stem target reads as its ID)
-        # are skipped here, already handled by the token pass above, so
-        # `[[S-…]]` is never double-counted.
-        if alias_map:
-            for target, _disp, _frag, _span in extract_wikilinks(line):
-                if id_type_of(target):
-                    continue
-                resolved = resolve_ref(target, alias_map)
-                if not resolved:
-                    continue
-                if resolved.startswith('c-'):
-                    cited_cids.add(resolved)
-                conn.execute(
-                    'INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
-                    (resolved, resolved[0].upper(), rel, lineno),
-                )
-    return cited_cids
+    rows = citation_rows(lines, alias_map)
+    conn.executemany('INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
+                     [(token, kind, rel, lineno) for token, kind, lineno in rows])
+    return {token for token, kind, _n in rows if kind == 'C'}
 
 
 def _register_cited_claim_aliases(conn: sqlite3.Connection, cited_cids: set[str]) -> None:
@@ -2549,6 +2545,9 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False) -> 
 
             # Notes FTS
             _index_notes(conn, archive_root, on_error, on_decode_error)
+
+            # Place pages' prose (SPEC §15), never their lists
+            _index_place_pages(conn, archive_root)
 
             # Old capture logs (read-only; new captures are in research-log.md)
             _index_capture_log(conn, archive_root, on_decode_error)

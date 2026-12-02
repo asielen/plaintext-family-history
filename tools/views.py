@@ -247,6 +247,7 @@ from _lib import (
     is_template_file,
     place_note_stem,      # a place's note stem from its id and name,
     rewrite_stale_stem_links,  # re-point file-name links after a place rename,
+    resync_place_page_rows,  # keep the index fresh after a place page refresh,
     strip_link_wrapper,
     rewrite_record_links_to_stems,
     link_entry,           # `[[p-…|Name]]` - the one written form of a person link,
@@ -5453,6 +5454,15 @@ def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
                 continue
         print(f'  {would}update place page -> {rel}')
         stats['written'].append(path)
+    # A page counts toward the index's freshness (his edits must reach `fha
+    # find`), so the pages just refreshed are re-read into it: the next `fha
+    # views` or `fha find` finds the index current, not stale.
+    if stats['written'] and not dry_run:
+        stats['sync'] = resync_place_page_rows(archive_root, stats['written'])
+        if stats['sync'] != 'indexed':
+            print('WARNING: the index could not take in the place pages just '
+                  'updated. Run `fha index` before the next `fha views` or `fha find`.',
+                  file=sys.stderr)
     return stats
 
 

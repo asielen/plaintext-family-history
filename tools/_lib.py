@@ -15503,6 +15503,20 @@ def scan_place_note_stems(archive_root: str | Path) -> dict[str, str]:
     return stems
 
 
+def place_page_files(archive_root: str | Path) -> list[Path]:
+    """Every place page in places/, under whatever name it has now (a page
+    left under a renamed place's old name included), sorted. Generated
+    notes and the owner's other files there are left out: only a page
+    carries prose whose links follow a rename."""
+    folder = Path(archive_root) / 'places'
+    try:
+        found = sorted(p for p in folder.iterdir()
+                       if p.suffix.lower() == '.md' and p.is_file())
+    except OSError:
+        return []
+    return [p for p in found if is_place_page_file(p)]
+
+
 def is_place_note_path(path: str | Path, archive_root: str | Path) -> bool:
     """True for a file named like a place note, directly in places/."""
     path = Path(path)
@@ -15833,9 +15847,11 @@ def link_record_files(archive_root: str | Path) -> list[Path]:
     """Every record file whose prose and frontmatter carry links a person
     wrote or a tool keeps: `.md` files under people/, sources/, events/ and
     notes/, without the `_TEMPLATE` teaching files and GENERATED views (`fha
-    views` rebuilds those). The walk `fha normalize-links` and the rename
+    views` rebuilds those), and the place pages in places/ (never the
+    generated place notes). The walk `fha normalize-links` and the rename
     verbs share, so a renamed person or a merged source never leaves a
-    wedding's record pointing at a file that is gone (SPEC §18)."""
+    wedding's record, or the story on the family home's page, pointing at a
+    file that is gone (SPEC §18)."""
     root = Path(archive_root)
     out: list[Path] = []
     for sub in LINK_RECORD_DIRS:
@@ -15846,7 +15862,7 @@ def link_record_files(archive_root: str | Path) -> list[Path]:
             if is_template_file(path) or is_generated_file(path):
                 continue
             out.append(path)
-    return out
+    return out + place_page_files(root)
 
 
 def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: Iterable[str], *,
@@ -19515,6 +19531,66 @@ def refresh_place_page(text: str, place: dict, facts_body: str,
     return new, problems
 
 
+# ── A place page's prose, as the index and lint read it (SPEC §15, Part IV) ──
+# The owner searches for "depot clock" and finds his Fairview page; a source
+# he cites in its description shows as cited there, while the hundreds of
+# `[[s-…]]` the tools put in its lists never make the page look like it cites
+# every record in the town. The index's search text, its citation scan, lint's
+# link checks and `fha find`'s live scan all read a page through these.
+
+_ANY_REGION_BEGIN_RE = re.compile(r'^\s*<!--\s*GENERATED-BEGIN\s+(\S+?)(?:\s|-->)')
+PLACE_PAGE_PLACEHOLDER = '*(none yet)*'
+_PLACE_LIST_HEADINGS = frozenset(f'## {h}' for _n, h in PLACE_PAGE_LIST_REGIONS)
+
+
+def place_page_prose_lines(text: str) -> list[str]:
+    """The page's lines (`text.splitlines()`, so line numbers stay the
+    file's own) with every line that is not the owner's writing blanked:
+    each GENERATED-BEGIN/END region, markers and all; the headings of the
+    three lists the tools own; the purpose block; and the `*(none yet)*` a
+    new page holds in an empty section. A region whose BEGIN line has no END
+    line is blanked up to the next `## ` heading (or the end), the way an
+    export cuts it: what follows a damaged marker may be the tools' lines.
+    Frontmatter is left as it is, for the caller to keep or drop."""
+    lines = text.splitlines()
+    out = list(lines)
+    i = 0
+    while i < len(lines):
+        m = _ANY_REGION_BEGIN_RE.match(lines[i])
+        if not m:
+            stripped = lines[i].strip()
+            if (stripped in (PLACE_PAGE_PURPOSE_BLOCK, PLACE_PAGE_PLACEHOLDER)
+                    or ' '.join(stripped.split()) in _PLACE_LIST_HEADINGS):
+                out[i] = ''
+            i += 1
+            continue
+        _begin_re, end_re = _region_marker_res(m.group(1))
+        end = next((j for j in range(i + 1, len(lines)) if end_re.match(lines[j])), None)
+        if end is None:
+            end = next((j for j in range(i + 1, len(lines))
+                        if _LEVEL2_HEADING_ONLY_RE.match(lines[j])), len(lines)) - 1
+        for j in range(i, end + 1):
+            out[j] = ''
+        i = end + 1
+    return out
+
+
+def place_page_search_text(text: str) -> str:
+    """What `fha find --text` searches on a place page: the title and the
+    owner's own sections (`place_page_prose_lines`), without the frontmatter."""
+    lines = place_page_prose_lines(text.lstrip(_BOM))
+    span = frontmatter_fence_span(lines)
+    body = '\n'.join(lines[span[1] + 1:] if span else lines)
+    return re.sub(r'\n{3,}', '\n\n', body).strip()
+
+
+def place_page_id(path: str | Path) -> str:
+    """The l-id a place page belongs to: the one its file name carries
+    (which `is_place_page` has checked against its first alias)."""
+    parsed = parse_filename(Path(path)) or {}
+    return normalize_id(str(parsed.get('id_str') or ''))
+
+
 # ── Single-file HTML rendering (views companions + photoindex gallery) ─────────
 # The standalone-page shell is shared by `fha views --format html` and `fha
 # photoindex gallery`: both inline the same design/view.css subset, both load a
@@ -19929,8 +20005,20 @@ def _newest_md_mtime(dirs, keep=None) -> float:
 # The record folders `fha index` reads `.md` records from, so the folders
 # whose edits make the index stale. `events/` joined with SPEC 2.47 (§15a):
 # an owner who adds a guest to the wedding must see it in `fha find` without
-# wondering why the index still says it is fresh.
-INDEXED_RECORD_DIRS = ('sources', 'people', 'notes', 'events')
+# wondering why the index still says it is fresh. `places/` counts only its
+# place pages (SPEC §15): the owner's words on the Fairview page are searched,
+# while the generated notes are built from places.yaml, which votes itself.
+INDEXED_RECORD_DIRS = ('sources', 'people', 'notes', 'events', 'places')
+
+
+def _indexed_record_file(path: Path, archive_root: Path) -> bool:
+    """Whether an `.md` file under INDEXED_RECORD_DIRS counts toward the
+    index's freshness: in places/ only a place page does; elsewhere every
+    file but a generated companion (`_is_generated_companion`)."""
+    places_dir = archive_root / 'places'
+    if path.is_relative_to(places_dir):
+        return is_place_note_path(path, archive_root) and is_place_page_file(path)
+    return not _is_generated_companion(path, archive_root)
 
 
 def newest_record_mtime_with_unreadable_dirs(archive_root: Path) -> tuple[float, list[Path]]:
@@ -19950,7 +20038,7 @@ def newest_record_mtime_with_unreadable_dirs(archive_root: Path) -> tuple[float,
     """
     dirs = [archive_root / d for d in INDEXED_RECORD_DIRS]
     files, unreadable_dirs = _md_file_mtimes(
-        dirs, keep=lambda p: not _is_generated_companion(p, archive_root))
+        dirs, keep=lambda p: _indexed_record_file(p, archive_root))
     max_mtime = max((mtime for _p, mtime in files), default=0.0)
     if unreadable_dirs:
         max_mtime = max(max_mtime, time.time())
@@ -19971,7 +20059,8 @@ def newest_record_mtime_with_unreadable_dirs(archive_root: Path) -> tuple[float,
 
 
 def newest_record_mtime(archive_root: Path) -> float:
-    """Max mtime (epoch seconds) across sources/people/notes .md files and places/places.yaml.
+    """Max mtime (epoch seconds) across the record .md files (sources/,
+    people/, notes/, events/ and the place pages in places/) and places/places.yaml.
 
     Used as the freshness baseline for index.sqlite and photos.sqlite: if the
     cache is older than this, it is stale.  Returns 0.0 on a brand-new archive
@@ -19986,6 +20075,10 @@ def newest_record_mtime(archive_root: Path) -> float:
     exist (person_files), which the next ordinary rebuild picks up. The
     exclusion is deliberately narrow - see `_is_generated_companion`: only a
     real generated file, in the place the generators write it, loses its vote.
+    A place page votes and a generated place note does not
+    (`_indexed_record_file`); `fha views places` re-reads the pages it
+    refreshes into the index (`resync_place_page_rows`), so its own writes
+    leave the index fresh.
 
     The research log (`notes/research-log.md`) votes as a notes/ file: the
     index replays it into `search_log`, so an entry that arrived another way -
@@ -20164,7 +20257,7 @@ def record_path_manifest(archive_root: str | Path) -> dict[str, float]:
     archive_root = Path(archive_root)
     dirs = [archive_root / d for d in INDEXED_RECORD_DIRS]
     files, _unreadable = _md_file_mtimes(
-        dirs, keep=lambda p: not _is_generated_companion(p, archive_root))
+        dirs, keep=lambda p: _indexed_record_file(p, archive_root))
     manifest = {_manifest_relpath(p, archive_root): m for p, m in files}
     for extra in (archive_root / 'places' / 'places.yaml', archive_root / 'fha.yaml',
                   capture_log_path(archive_root)):
@@ -30159,6 +30252,130 @@ def resync_person_profile_rows(
     if resynced_mtimes:
         update_path_manifest(index_manifest_path(archive_root), resynced_mtimes)
     return 'index_error' if had_read_error else 'indexed'
+
+
+def resolve_map_from_aliases(
+    conn: sqlite3.Connection,
+    record_types: tuple[str, ...] | None = None,
+) -> dict[str, str]:
+    """Build the read-time resolve map `alias → canonical_id` from the aliases
+    table. Clash-aware: an alias naming ≥2 distinct records is omitted, so a bare
+    ambiguous name never silently resolves (SPEC §7) - the linter flags it.
+
+    `record_types` filters by the canonical TARGET's type prefix ('P', 'L', ...)
+    BEFORE clash detection - this is the full-build/upsert equivalence contract
+    (round-2 finding 8). The full rebuild snapshots its claim/frontmatter-link
+    map at a moment when only persons and places are in the table; the upsert
+    reads a table where every other record's aliases survive, so without the
+    filter a source alias (say a source hand-aliased 'Ken Smith') clashed the
+    person 'Ken Smith' out of the upsert's map and silently dropped the
+    claim_persons/source_people rows the full build keeps. Filtering to
+    ('P', 'L') makes both maps identical by construction, and the filter runs
+    before clash detection so an out-of-scope alias can never veto an
+    in-scope name. The citation scans pass None on purpose - they resolve
+    source stems and on-demand C-ids too."""
+    idx: dict[str, set[str]] = {}
+    for alias, cid in conn.execute('SELECT alias, canonical_id FROM aliases'):
+        if record_types is not None and id_type_of(cid) not in record_types:
+            continue
+        idx.setdefault(alias, set()).add(cid)
+    return {a: next(iter(ids)) for a, ids in idx.items() if len(ids) == 1}
+
+
+def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
+                  ) -> list[tuple[str, str, int]]:
+    """(canonical id, kind letter, line number) for every citation in `lines`,
+    numbered from 1: each ID token (`[[S-…]]`, legacy `[S-…]`), and each
+    name or file-name wikilink the alias map resolves to a record. The one
+    scan behind the index's `citations` rows, for a full build, one source's
+    upsert and a place page re-read after `fha views places`, so all three
+    record the same rows. ID-shaped wikilink targets are left to the token
+    pass, so `[[S-…]]` is never counted twice; an unresolved name link is an
+    ordinary note link, not a citation."""
+    rows: list[tuple[str, str, int]] = []
+    for lineno, line in enumerate(lines, start=1):
+        for token, _disp, _frag, _span in extract_tokens(line):
+            rows.append((token, token[0].upper(), lineno))
+        if alias_map:
+            for target, _disp, _frag, _span in extract_wikilinks(line):
+                if id_type_of(target):
+                    continue
+                resolved = resolve_ref(target, alias_map)
+                if resolved:
+                    rows.append((resolved, resolved[0].upper(), lineno))
+    return rows
+
+
+def resync_place_page_rows(
+    archive_root: Path, paths: list[Path] | tuple[Path, ...],
+) -> str:
+    """Re-read place pages the tools just wrote into the index: each page's
+    search text in `notes_fts` and its prose citations, so the index stays as
+    current as the file and the next `fha find` or `fha views` does not call
+    it out of date.
+
+    A page counts toward the index's freshness (an owner's edit to his
+    Fairview page must reach `fha find --text`), so a refresh of its lists by
+    `fha views places`, or a new page from `fha places page`, would otherwise
+    leave the index looking stale after every run, though nothing the owner
+    wrote changed. This write, like `resync_person_profile_rows`, lands after
+    the page's, so the index file is newer than the page again, and the path
+    manifest takes the page's new time. The lists themselves are never
+    indexed (`place_page_prose_lines`), so rewriting them changes no search
+    text; the citation rows are re-read because their line numbers can move.
+
+    Returns 'indexed', 'index_absent' (no usable index: the caller says to
+    run `fha index`) or 'index_error' (a page would not read, or the write
+    failed: that page's rows are the old ones and the caller must say so)."""
+    paths = [Path(p) for p in paths]
+    if not paths:
+        return 'indexed'
+    archive_root = Path(archive_root)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    status, _detail = sqlite_cache_schema_status(
+        db_path, INDEX_SCHEMA_VERSION, ('persons', 'sources', 'claims'))
+    if status not in ('fresh', 'stale'):
+        return 'index_absent'
+    had_error = False
+    mtimes: dict[str, float] = {}
+    try:
+        conn = sqlite3.connect(str(db_path))
+        try:
+            with conn:
+                conn.execute('BEGIN IMMEDIATE')
+                fts_rowids = notes_fts_rowids_by_path(conn)
+                alias_map = resolve_map_from_aliases(conn)
+                for path in paths:
+                    try:
+                        rel = str(path.relative_to(archive_root))
+                        text = read_text_exact(path)
+                    except (ValueError, OSError, UnicodeDecodeError):
+                        had_error = True
+                        continue
+                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
+                    if not is_place_page(path, text):
+                        continue
+                    search = place_page_search_text(text)
+                    if search:
+                        cur = conn.execute(
+                            'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, search))
+                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
+                    conn.executemany(
+                        'INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
+                        [(t, k, rel, n) for t, k, n in
+                         citation_rows(place_page_prose_lines(text), alias_map)])
+                    try:
+                        mtimes[Path(rel).as_posix()] = path.stat().st_mtime
+                    except OSError:
+                        pass
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return 'index_error'
+    if mtimes:
+        update_path_manifest(index_manifest_path(archive_root), mtimes)
+    return 'index_error' if had_error else 'indexed'
 
 
 # ── Connected facts (fha views draft-queue; TOOLING §14b) ─────────────────────

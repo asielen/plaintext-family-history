@@ -232,6 +232,7 @@ class MakePageTests(_TmpCase):
         root = _archive(self.tmp, 'oldname')
         old = root / 'places' / f'fairview-town_{PLACE}.md'
         (root / PAGE).rename(old)
+        _index(root)    # a page moved by hand is an edit the index must see
         before = _tree(root)
         res = _quiet(places.run_place_page, root, PLACE)
         self.assertEqual(res.exit_code, 1)
@@ -482,6 +483,7 @@ class RemoveTests(_TmpCase):
         root = _archive(self.tmp, 'del-obs', 'obsidian')
         _quiet(views.run_places, root)
         (root / PAGE).unlink()
+        _index(root)    # the page's words leave `fha find` with it
         res = _quiet(views.run_places, root)
         self.assertEqual(res.exit_code, 0)
         self.assertEqual(res.data['count'], 1)

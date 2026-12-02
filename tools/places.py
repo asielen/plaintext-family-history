@@ -176,6 +176,7 @@ from _lib import (
     place_note_stem,
     place_page_list_bodies,
     render_place_page,
+    resync_place_page_rows,
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_ERRORS,
@@ -3457,6 +3458,12 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
     result.data['status'] = 'ok'
     result.note_changed(path)
     result.add('info', f'{what}.', path=path)
+    # The new page counts toward the index's freshness; reading it in now
+    # keeps the very next `fha views` or `fha find` from calling it stale.
+    if resync_place_page_rows(archive_root, [path]) != 'indexed':
+        result.add('warning', 'The index could not take in the new page. Run `fha index` '
+                              'before the next `fha views` or `fha find`.',
+                   next_step='fha index')
     result.add('info',
                'Write what the place is under `## Description` and its stories under '
                '`## Stories`. The facts at the top and the lists of people, dates and '
