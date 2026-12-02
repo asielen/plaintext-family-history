@@ -18425,16 +18425,38 @@ def public_prose_sections(text: str | None, headings: Iterable[str], *,
                           ) -> dict[str, str] | None:
     """{heading: the section as a copy may print it} for each of `headings`
     with prose left in it, or None when a damaged AI marker anywhere in
-    `text` withholds them all (SPEC §16c). Drafts and fences are cut on the
-    whole text before any section is read, so a fence opened above a
-    heading still holds below it, as on a profile."""
-    whole = public_prose(text, drop_private=drop_private)
-    if whole is None:
+    `text` withholds them all (SPEC §16c).
+
+    A note he keeps under `## Research Notes` stays home even when he fenced
+    that heading: sections are found in the text as he wrote it, every `## `
+    line ending one, and only then are drafts and fences cut inside each.
+    Cutting first would delete a fenced heading and slide the notes under it
+    into the section above. The cut ranges are still worked out on the whole
+    text, so a fence opened above a heading holds below it, as on a profile."""
+    src = text or ''
+    if withhold_private_and_drafts(src, drop_private=drop_private)[1] is not None:
         return None
+    if not drop_private and '<!--' in src:
+        src = _PRIVATE_MARK_RE.sub('', src)       # the owner's copy keeps fenced words
+    draft_cuts = _draft_cuts(src) if 'AI-DRAFT' in src else []
+    fences = private_fence_spans(src) if drop_private else []
+    ends = [m.start() for m in re.finditer(r'^##[ \t]', src, re.M)] + [len(src)]
+
+    def _clip(cuts: list[tuple[int, int]], lo: int, hi: int) -> list[tuple[int, int]]:
+        return [(max(cs, lo) - lo, min(ce, hi) - lo) for cs, ce in cuts if ce > lo and cs < hi]
+
     out: dict[str, str] = {}
     for heading in headings:
-        body = prose_section(whole, heading)
-        if body is not None and anonymize is not None:
+        m = re.search(r'^##[ \t]+' + re.escape(heading) + r'[ \t]*\r?\n', src, re.M | re.I)
+        if not m:
+            continue
+        lo = m.end()
+        hi = next(e for e in ends if e >= lo)
+        body = _cut_out(src[lo:hi], _clip(draft_cuts, lo, hi), _clip(fences, lo, hi))
+        body = _BLANK_RUN_RE.sub('\n\n', _PRIVATE_MARK_RE.sub('', body)).strip()
+        if not body or body in _PROSE_PLACEHOLDERS:
+            continue
+        if anonymize is not None:
             body = anonymize(body).strip()
         if body:
             out[heading] = body

@@ -232,6 +232,28 @@ class ProseReaderTests(unittest.TestCase):
         got = public_prose_sections(text, ('Description', 'Biography', 'Stories'))
         self.assertEqual(got, {'Description': 'Shown.'})
 
+    def test_a_fence_over_the_research_notes_heading_keeps_the_notes_home(self):
+        # He fences the heading and his first note, thinking that hides the
+        # lot; the note after the fence is still a research note, not a story.
+        text = ('## Stories\nA story.\n\n<!-- private -->\n## Research Notes\n'
+                '- first note\n<!-- /private -->\n- may be the wrong Thomas\n')
+        got = public_prose_sections(text, ('Description', 'Biography', 'Stories'))
+        self.assertEqual(got, {'Stories': 'A story.'})
+        linked = public_prose_sections(text, ('Stories',), drop_private=False)
+        self.assertEqual(linked, {'Stories': 'A story.'})
+
+    def test_a_fence_from_one_section_into_the_next_still_hides_its_text(self):
+        text = ('## Description\nShown.\n<!-- private -->\nkept home\n\n## Stories\n'
+                'also home\n<!-- /private -->\nA story.\n\n## Research Notes\n- note\n')
+        got = public_prose_sections(text, ('Description', 'Stories'))
+        self.assertEqual(got, {'Description': 'Shown.', 'Stories': 'A story.'})
+
+    def test_a_draft_still_empties_its_section(self):
+        text = ('## Description\nDrafted.\n<!-- AI-DRAFT by agent -->\n\n'
+                '## Stories\nA story.\n\n## Research Notes\n- note\n')
+        got = public_prose_sections(text, ('Description', 'Stories'))
+        self.assertEqual(got, {'Stories': 'A story.'})
+
     def test_a_damaged_marker_anywhere_returns_none(self):
         text = '## Description\nShown.\n\n## Research Notes\n<!-- AI-DRAFT oops\n'
         self.assertIsNone(public_prose_sections(text, ('Description',)))
