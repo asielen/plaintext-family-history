@@ -124,6 +124,9 @@ Photos may have been kept on a separate drive; if one is missing, that drive is 
 ## The other folders
 
 - `places/places.yaml`: every place, with its `l-` code and, where known, its map position.
+- `places/fairview_l-7c1a9f4e22.md`: Fairview's own page, what the town was and its
+  stories. Its last lists (who was here, what happened there, the records) are kept up
+  to date by the tools from the records.
 - `events/`: one file per family event given a record of its own (the Hartley-Cole wedding,
   James Bradford's funeral, a Bradford-Hartley reunion). Its top part says what it was,
   whose event it was (`subjects:`; `none` means it belonged to everyone there), who was there

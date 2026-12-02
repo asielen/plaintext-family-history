@@ -5,7 +5,8 @@ description: >
   biography". Pulls the person's draft queue (accepted claims not yet cited in the profile) and drafts
   prose that cites every factual sentence, wrapped in `<!-- AI-DRAFT … -->` markers. Facts come only from
   `accepted` claims; links only from verified IDs; existing human text is never overwritten. Acceptance is
-  the human's, via `fha confirm draft`.
+  the human's, via `fha confirm draft`. Also drafts a place's biography on its place page ("write up the
+  family farm"), from accepted claims at the place.
 ---
 
 # write-biography
@@ -14,7 +15,7 @@ description: >
 
 ## When this runs
 
-"Draft Margaret's bio", "write up Thomas", "extend this profile now that the census is in." Always scoped to one person.
+"Draft Margaret's bio", "write up Thomas", "extend this profile now that the census is in." Always scoped to one person, or to one place: "write up the house on 5th Street" drafts a place biography (see "A place's biography" below).
 
 ## Voice: two styles, one citation contract
 
@@ -107,6 +108,16 @@ Extending an existing biography keeps the register already on the page unless th
    ```
    Turn each check that is not met into one plain sentence and offer a next step for it ("There's no death record yet. Want me to suggest where to look?"), which hands off to `research-next`. This is said in the conversation only: nothing about the gaps goes into the biography, and nothing is written as a question unless he asks one (SPEC §17b).
 
+## A place's biography
+
+A place that matters to the family (the house they held for forty years, the cemetery with six relatives in it) can have its own page, `places/{slug}_{l-id}.md` (SPEC §15), with a `## Biography` for its history in order. The contract above holds unchanged; only the sources of facts and the file differ.
+
+1. **Find the page.** `fha places page <l-id> --dry-run` says "already has a page" and names the file, or previews making one. Make one only on his yes (`fha places page <l-id>`).
+2. **Take the facts from the page's own lists.** Run `fha index`, then `fha views places`, so they are current, and read `## Who was here` and `## Through the years`. Those lists hold accepted claims and event records at the place and at places inside it, each line with its `[[s-…]]`. Use nothing else as fact: a claim at the town is not a fact about a house in it. An event line is a grouping, not a fact: its title and date come from the event record, which holds no fact of its own, so open the event (`fha find e-…`) and write only what its accepted member claims say. Verify each link with `fha find`, as in step 3 of the flow.
+3. **Write under `## Biography`.** The heading is not scaffolded: add it after `## Description` and before `## Stories`. Paragraphs in order of time, every factual sentence cited, the same voice rules, the same AI-DRAFT marker at the end of the block (name it a place biography in the marker note). Never write inside the GENERATED regions (the facts under the title and the three lists) or the purpose block, and leave the human's own paragraphs as they are.
+4. **Privacy.** Do not name a living or restricted person in the prose; a link to one is anonymized on the site, but a name typed as text is not. A place marked `restricted:` (or inside one) has no page on the shared site, so say that the biography stays at home. A place the site leaves off only because nothing published is recorded there gets its page, and this biography, once a published record lands there; say so rather than promising it stays home.
+5. **Record the pass and accept.** Record the AI pass on the source records you drew from (step 5 of the flow). After he accepts: `fha confirm draft <l-id> --dry-run`, then `fha confirm draft <l-id>`. Then `fha index` and `fha lint`.
+
 ## Guardrails
 
 - No fact from a `suggested` claim; no unverified `[[p-…]]`/`[[s-…]]` link; no edit below a GENERATED header; no overwrite of human text.
@@ -120,6 +131,7 @@ Extending an existing biography keeps the register already on the page unless th
 
 ## Done when
 
+- A place biography on `example-archive` uses only lines from its page's `## Who was here` and `## Through the years`, cites each fact, sits in AI-DRAFT markers under `## Biography`, and leaves the page's GENERATED regions as `fha views places` wrote them.
 - Drafting a bio in a session on `example-archive` pulls from `fha views draft-queue`, cites every factual sentence with a **verified** `[[s-…]]`, wraps new prose in `<!-- AI-DRAFT … -->` markers, and leaves any existing human text untouched.
 - Every `[[p-…]]`/`[[s-…]]` resolves: post-run `fha lint` shows no **E004**.
 - Acceptance flips markers via `fha confirm draft`, not by hand-editing.
