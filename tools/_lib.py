@@ -16937,8 +16937,9 @@ def restricted_places(conn: sqlite3.Connection, *,
     or when any place above it by `within:` does (a room inside a private
     house is private too). An address, a place with a `within:` parent and no
     place inside it, is also restricted with no marker when nothing tied to
-    it would be published: no claim at it, and no source holding a claim at it
-    or naming it in `places:`. That keeps a living cousin's house off a shared
+    it would be published: no claim at it, and no source naming it in
+    `places:`. A source that publishes for other people does not count
+    through a withheld claim at the address. That keeps a living cousin's house off a shared
     site with nothing to remember. The test cannot tell a house from a city
     registered before anything inside it, so `restricted: false` on the entry
     turns the address rule off for that place. A place holding other places is
@@ -16974,13 +16975,15 @@ def restricted_places(conn: sqlite3.Connection, *,
     for lid in sorted(within):
         if lid in out or not within[lid] or lid in holders or marker[lid] is not None:
             continue
-        claims = conn.execute('SELECT id, source_id FROM claims WHERE place_id = ?',
-                              (lid,)).fetchall()
-        sources = {r[1] for r in claims if r[1]}
-        sources.update(r[0] for r in conn.execute(
-            'SELECT source_id FROM source_places WHERE place_id = ?', (lid,)) if r[0])
-        if any(claim_publishes(r[0]) for r in claims):
+        # Only the people matter: a claim counts when it publishes itself. A
+        # census that publishes for the dead does not make a living cousin's
+        # address public through her own withheld claim, so a source counts
+        # only when it names the address in its `places:` frontmatter.
+        if any(claim_publishes(r[0]) for r in conn.execute(
+                'SELECT id FROM claims WHERE place_id = ?', (lid,))):
             continue
+        sources = {r[0] for r in conn.execute(
+            'SELECT source_id FROM source_places WHERE place_id = ?', (lid,)) if r[0]}
         if any(source_publishes(sid) for sid in sorted(sources)):
             continue
         out[lid] = PlaceRestriction(PLACE_DERIVED, lid)
@@ -16998,8 +17001,9 @@ def place_restriction_words(restriction: PlaceRestriction,
     if restriction.reason == PLACE_INHERITED:
         return (f'It is inside {name_of(restriction.via)}, which is marked restricted '
                 'in places/places.yaml.')
-    return ('Only living or private people are recorded here, so it reads as a '
-            'private address. If this is a town and not an address, add '
+    return ('Nothing recorded here would be published (only living or private '
+            'people, or nothing yet), so it reads as a private address. If this is '
+            'a town, a church or another public place and not an address, add '
             '`restricted: false` to it in places/places.yaml.')
 
 

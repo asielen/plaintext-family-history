@@ -5771,10 +5771,11 @@ class _SiteBuilder:
             if len(derived) > _DERIVED_PLACES_NAMED:
                 shown += f' and {len(derived) - _DERIVED_PLACES_NAMED} more'
             self.place_notes.append(
-                f'{len(derived)} place(s) have no page on the shared site because only living '
-                f'or private people are recorded there: {shown}. If one is a town and not an '
-                'address, add `restricted: false` to its entry in places/places.yaml and '
-                'build again.')
+                f'{len(derived)} place(s) have no page on the shared site because nothing '
+                f'recorded there would be published (only living or private people, or '
+                f'nothing yet): {shown}. If one is a town, a church or another public place '
+                'and not an address, add `restricted: false` to its entry in '
+                'places/places.yaml and build again.')
 
     def _public_twin(self) -> '_SiteBuilder':
         """A shared-build twin of this linked builder, with only its privacy

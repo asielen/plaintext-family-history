@@ -163,7 +163,7 @@ class LinkedPreviewTests(unittest.TestCase):
         self.assertIn('marked restricted', marked)
         living = (self.out / 'places' / f'{LIVING_ONLY}.html').read_text(encoding='utf-8')
         self.assertIn('Not on the shared site.', living)
-        self.assertIn('Only living or private people are recorded here', living)
+        self.assertIn('Nothing recorded here would be published', living)
         self.assertIn('restricted: false', living)
         fairview = (self.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
         self.assertNotIn('Not on the shared site.', fairview)
@@ -209,6 +209,30 @@ class ChangedArchiveTests(unittest.TestCase):
         self.assertTrue((self.out / 'places' / f'{LIVING_ONLY}.html').exists())
         self.assertFalse((self.out / 'places' / f'{MARKED}.html').exists())
         self.assertNotIn('88 Elm St', ' '.join(res['notes'] or []))
+
+    def test_a_living_cousins_claim_in_a_published_source_does_not_give_the_address_a_page(self):
+        # The Hartley notes publish for Thomas; a living Bradford's address
+        # claim written in the same notes must not put 88 Elm St on the site.
+        _add_claim(self.root, THOMAS_SOURCE, (
+            '- value: Alex James Bradford lives at 88 Elm Street\n'
+            f'  id: c-b0000000be\n  place: {LIVING_ONLY}\n  type: residence\n'
+            '  persons:\n    - "[[p-0a1b2c3d4e|Alex James Bradford]]"\n'
+            '  date: 2020\n  status: accepted\n  reviewed: 2026-12-02\n'
+            '  roles:\n    subject: p-0a1b2c3d4e\n'))
+        res = _build(self.root, self.out)
+        self.assertFalse((self.out / 'places' / f'{LIVING_ONLY}.html').exists())
+        self.assertNotIn(LIVING_ONLY, _all_text(self.out))
+        self.assertIn('88 Elm St', ' '.join(res['notes'] or []))
+
+    def test_an_empty_church_is_not_said_to_hold_living_people(self):
+        _add_places(self.root, f'- id: l-b0000000bf\n  name: Fairview Chapel\n  within: {FAIRVIEW}\n')
+        res = _build(self.root, self.out)
+        self.assertFalse((self.out / 'places' / 'l-b0000000bf.html').exists())
+        notes = ' '.join(res['notes'] or [])
+        self.assertIn('Fairview Chapel', notes)
+        self.assertNotIn('because only living', notes)     # not a claim about who is there
+        self.assertIn('or nothing yet', notes)
+        self.assertIn('a church', notes)
 
     def test_restricted_false_keeps_a_leaf_place_with_only_living_people(self):
         path = self.root / 'places' / 'places.yaml'
@@ -283,7 +307,10 @@ class ReaderTests(unittest.TestCase):
         self.conn.execute("INSERT INTO source_places VALUES ('s-public', 'l-house00001')")
         self.assertEqual(self.read()['l-house00001'].reason, _lib.PLACE_DERIVED)
         self.assertNotIn('l-house00001', self.read(sources={'s-public'}))
-        self.assertNotIn('l-house00001', self.read(sources={'s-living'}))
+        # Only the people matter: a source that publishes for other people
+        # does not make an address public through a claim that is withheld.
+        self.assertEqual(self.read(sources={'s-living'})['l-house00001'].reason,
+                         _lib.PLACE_DERIVED)
 
     def test_a_place_holding_another_is_never_caught_by_the_address_rule(self):
         self.place('l-state00001')
