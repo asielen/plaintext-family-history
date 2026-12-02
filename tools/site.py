@@ -400,6 +400,9 @@ from _lib import (
     merge_chain,
     carried_living_message,
     living_carried_to_survivors,
+    RECORDING_SUFFIXES,
+    recording_ok_marked,
+    recording_verdict,
     restricted_with_survivors,
     merge_pointer,
     merge_survivor,
@@ -472,14 +475,9 @@ _AUDIO_TYPES = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
                 '.opus': 'audio/ogg; codecs=opus', '.flac': 'audio/flac'}
 # Every audio or video file is a recording under SPEC §19, whatever role its
 # `files:` entry gives it, so a voice the rule holds back is never named on
-# the shared site. Kept the same as `media.MEDIA_EXTENSIONS` (tools never
-# import tools; tests/test_site_recordings.py checks the two agree).
-_RECORDING_SUFFIXES = {
-    '.aac', '.aif', '.aiff', '.amr', '.flac', '.m4a', '.m4b', '.mp3', '.oga',
-    '.ogg', '.opus', '.wav', '.wma',
-    '.3gp', '.avi', '.m4v', '.mkv', '.mov', '.mp4', '.mpeg', '.mpg', '.webm',
-    '.wmv',
-}
+# the shared site. The list is `_lib.RECORDING_SUFFIXES`, shared with `fha
+# packet` (tests/test_site_recordings.py checks it against `fha media`'s).
+_RECORDING_SUFFIXES = RECORDING_SUFFIXES
 # What the shared site shows for a recording it may not play (TOOLING §12):
 # no file name, since the name often names the person interviewed.
 _RECORDING_KEPT_LABEL = 'a recording, kept in the archive'
@@ -5921,12 +5919,7 @@ class _SiteBuilder:
             if rec['parse_errors']:
                 continue
             meta = rec['meta']
-            rights = meta.get('rights')
-            # The archive's YAML reader keeps scalars as written, so YAML
-            # `true` arrives as the text "true" (index.py reads
-            # `publication_ok` the same way). "yes" or anything else is no.
-            ok = rights.get('recording_ok') if isinstance(rights, dict) else None
-            info['recording_ok'] = ok is True or ok in ('true', 'True', 'TRUE')
+            info['recording_ok'] = recording_ok_marked(meta)
             speakers, unknown_speakers = self._resolve_person_refs(meta.get('speakers'))
             info['speakers'] = speakers
             info['quotes'] = self._source_quotes(meta.get('quotes'), speakers)
@@ -5944,11 +5937,16 @@ class _SiteBuilder:
                     f'`fha find {ref}`.')
             # A quote is shared under the recording's rule less the owner's
             # yes (SPEC A.10): his words in print are ordinary cited text.
-            info['quotes_public'] = (
-                sid in self.source_pages
-                and bool(speakers) and not unknown_speakers
-                and self._recording_names_only_the_shareable(sid, meta, rec['claims'], speakers))
-            info['public'] = info['recording_ok'] and info['quotes_public']
+            # The rule itself is `_lib.recording_verdict`, shared with `fha
+            # packet`, so a packet never carries a voice the site keeps home.
+            verdict = recording_verdict(
+                self.conn, sid, meta, rec['claims'],
+                source_shareable=sid in self.source_pages,
+                resolve_refs=self._resolve_person_refs,
+                person_withheld=self._recording_person_withheld,
+                restricted_claims=self.restricted_claims)
+            info['quotes_public'] = verdict.quotes_public
+            info['public'] = verdict.public
         for sids_of in self.speaker_sources.values():
             sids_of.sort(key=lambda s: (self.source_meta[s]['date_min'] or '9999', s))
 
@@ -5998,41 +5996,11 @@ class _SiteBuilder:
                 missing.append(ref)
         return found, missing
 
-    def _recording_names_only_the_shareable(self, sid: str, meta: dict, claims: list,
-                                            speakers: list[str]) -> bool:
-        """True when every person this recording's source names (speakers,
-        `people:`, and everyone on its claims, as written in the record and
-        as the index resolved them) can be shown on the shared site, and
-        no claim on it is marked restricted."""
-        refs: list = [meta.get('people')]
-        for claim in claims:
-            if not isinstance(claim, dict):
-                continue
-            if _is_restricted_value(claim.get('restricted')):
-                return False
-            refs.append(claim.get('persons'))
-            roles = claim.get('roles')
-            if isinstance(roles, dict):
-                refs.extend(roles.values())
-        named = list(speakers)
-        for value in refs:
-            found, missing = self._resolve_person_refs(value)
-            if missing:
-                return False
-            named.extend(found)
-        for (pid,) in self.conn.execute(
-                'SELECT person_id FROM source_people WHERE source_id = ? UNION '
-                'SELECT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id '
-                'WHERE c.source_id = ?', (sid, sid)):
-            named.append(pid)
-        for (cid,) in self.conn.execute('SELECT id FROM claims WHERE source_id = ?', (sid,)):
-            if normalize_id(str(cid)) in self.restricted_claims:
-                return False
-        for pid in named:
-            row = self.person_meta.get(pid)
-            if row is None or self._person_is_redacted(row):
-                return False
-        return True
+    def _recording_person_withheld(self, pid: str) -> bool:
+        """`recording_verdict`'s person test: an id the index does not hold,
+        or one the shared site withholds (`_person_is_redacted`)."""
+        row = self.person_meta.get(pid)
+        return row is None or self._person_is_redacted(row)
 
     def _recording_is_public(self, sid: str) -> bool:
         """Whether this source's recordings may play on this build: always in
