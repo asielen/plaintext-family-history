@@ -306,6 +306,8 @@ Bring every place page (made with `fha places page`) up to date: its
 facts from places/places.yaml and its lists of who was there, what
 happened there and which records mention it, from accepted claims.
 Everything you wrote on the page is left exactly as it is.
+A place renamed in places.yaml has its page moved to the new name,
+with every word you wrote in it, and links to the old name follow.
 With links: obsidian in fha.yaml, also write one generated note per
 place that has no page, in places/ (places/{name}_{l-id}.md), so
 Obsidian can follow a place link and show what mentions the place.

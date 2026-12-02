@@ -15503,6 +15503,86 @@ def scan_place_note_stems(archive_root: str | Path) -> dict[str, str]:
     return stems
 
 
+def place_page_files(archive_root: str | Path) -> list[Path]:
+    """Every place page in places/, under whatever name it has now (a page
+    left under a renamed place's old name included), sorted. Generated
+    notes and the owner's other files there are left out: only a page
+    carries prose whose links follow a rename."""
+    folder = Path(archive_root) / 'places'
+    try:
+        found = sorted(p for p in folder.iterdir()
+                       if p.suffix.lower() == '.md' and p.is_file())
+    except OSError:
+        return []
+    return [p for p in found if is_place_page_file(p)]
+
+
+class PlacePageMove(NamedTuple):
+    """One place page whose place was renamed in places.yaml, so its file
+    must follow (SPEC §15). `blocked` is None when the move can go ahead,
+    'taken' when a file of the owner's already has the new name, and
+    'pages' when the place has more than one page (`others` names the
+    rest); a blocked page is left where it is."""
+    lid: str
+    old: Path
+    new: Path
+    blocked: str | None = None
+    others: tuple[Path, ...] = ()
+
+
+def plan_place_page_moves(archive_root: str | Path,
+                          stems: dict[str, str]) -> list[PlacePageMove]:
+    """The place pages whose file name is no longer their place's, given
+    `stems` ({l-id: current note stem} for every registered place).
+
+    When the owner renames the farm in places.yaml, the page he wrote about
+    it has to carry the new name, or links and Obsidian's search stop
+    finding it. A page whose place is gone from the registry is not moved
+    (lint names it). The place's generated note at the new name is the
+    tools' own and gives way to the page; any other file there is the
+    owner's and is never overwritten, so the move is blocked."""
+    root = Path(archive_root)
+    pages: dict[str, list[Path]] = {}
+    for path in place_page_files(root):
+        parsed = parse_filename(path)
+        if parsed:
+            pages.setdefault(normalize_id(parsed['id_str']), []).append(path)
+    moves: list[PlacePageMove] = []
+    for lid, paths in sorted(pages.items()):
+        stem = stems.get(lid)
+        if stem is None:
+            continue
+        target = root / 'places' / f'{stem}.md'
+        stale = [p for p in paths if p.stem != stem]
+        if not stale:
+            continue
+        if len(paths) > 1:
+            for p in stale:
+                moves.append(PlacePageMove(lid, p, target, 'pages',
+                                           tuple(o for o in paths if o != p)))
+            continue
+        taken = (target.exists() or target.is_symlink()) and not is_owned_place_note(target)
+        moves.append(PlacePageMove(lid, stale[0], target, 'taken' if taken else None))
+    return moves
+
+
+def move_place_page(move: PlacePageMove) -> None:
+    """Rename one place page to its place's current name, every byte kept.
+    The place's generated note at the new name is removed first (it is
+    rebuilt from places.yaml and holds nothing of the owner's). Raises
+    FileExistsError rather than replace any other file there, and OSError
+    when the file system refuses."""
+    if move.blocked:
+        raise FileExistsError(str(move.new))
+    if move.new.exists() and is_owned_place_note(move.new):
+        move.new.unlink()
+    if move.new.exists() or move.new.is_symlink():
+        raise FileExistsError(str(move.new))
+    # os.rename, never a copy and delete: the file keeps its bytes, its
+    # dates and its place in any sync tool's history.
+    os.rename(move.old, move.new)
+
+
 def is_place_note_path(path: str | Path, archive_root: str | Path) -> bool:
     """True for a file named like a place note, directly in places/."""
     path = Path(path)
@@ -15833,9 +15913,11 @@ def link_record_files(archive_root: str | Path) -> list[Path]:
     """Every record file whose prose and frontmatter carry links a person
     wrote or a tool keeps: `.md` files under people/, sources/, events/ and
     notes/, without the `_TEMPLATE` teaching files and GENERATED views (`fha
-    views` rebuilds those). The walk `fha normalize-links` and the rename
+    views` rebuilds those), and the place pages in places/ (never the
+    generated place notes). The walk `fha normalize-links` and the rename
     verbs share, so a renamed person or a merged source never leaves a
-    wedding's record pointing at a file that is gone (SPEC §18)."""
+    wedding's record, or the story on the family home's page, pointing at a
+    file that is gone (SPEC §18)."""
     root = Path(archive_root)
     out: list[Path] = []
     for sub in LINK_RECORD_DIRS:
@@ -15846,7 +15928,7 @@ def link_record_files(archive_root: str | Path) -> list[Path]:
             if is_template_file(path) or is_generated_file(path):
                 continue
             out.append(path)
-    return out
+    return out + place_page_files(root)
 
 
 def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: Iterable[str], *,
