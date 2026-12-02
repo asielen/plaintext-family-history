@@ -42,15 +42,16 @@ The family remembered it as a place where everyone knew the depot clock, and set
 
 *(Written by `fha views places` from accepted claims. It is rewritten on every refresh, so do not edit it here.)*
 
-- [[p-cd795c61e0|Margaret A. Cole]]: married, lived, 1871 to 1880 [[s-ea61339378]] [[s-4f5f215e60]]
-- [[p-de957bcda1|Thomas Edward Hartley]]: married, lived, worked, 1871 to 1880 [[s-ea61339378]] [[s-4f5f215e60]]
+- [[p-cd795c61e0|Margaret A. Cole]]: married, lived, 1871 to 1884 [[s-ea61339378]] [[s-4f5f215e60]] [[s-fa1234567b]]
+- [[p-de957bcda1|Thomas Edward Hartley]]: married, lived, worked, 1871 to 1884 [[s-ea61339378]] [[s-4f5f215e60]] [[s-fa1234567b]]
 - [[p-c4b26bb4bc|Ethel Hartley]]: lived, 1880 [[s-4f5f215e60]]
 - [[p-83e768cacb|Frances Hartley]]: lived, 1880 [[s-4f5f215e60]]
 - [[p-fa7541e871|Calvin George Hartley]]: married, 1898 to 1903 [[s-fb2345678c]] [[s-ha06hegpmx]]
 - [[p-8h9jkambne|Harriet Frances Webb]]: married, 1898 [[s-fb2345678c]]
 - [[p-nf819w33dy|Louisa May Denton]]: married, 1903 [[s-ha06hegpmx]]
 - [[p-2b3c4d5e6f|James Robert Bradford]]: married, born, worked, buried, 1955 to 2015 [[s-fc3456789d]] [[s-fd4567890e]] [[s-fe5678901f]]
-- [[p-3c4d5e6f7g|Carol Anne Simmons]]: married, 1979 [[s-fc3456789d]]
+- [[p-0a1b2c3d4e|Alex James Bradford]]: lived, 1979 [[s-fc3456789d]]
+- [[p-3c4d5e6f7g|Carol Anne Simmons]]: married, lived, 1979 [[s-fc3456789d]]
 
 <!-- GENERATED-END people -->
 
@@ -62,10 +63,12 @@ The family remembered it as a place where everyone knew the depot clock, and set
 - February 1871 to March 1871 - event: [[e-5h4rq3mh5j|Hartley-Cole wedding]] [[s-ea61339378]] [[s-fa1234567b]]
 - June 1880 - residence: [[p-de957bcda1|Thomas Edward Hartley]], [[p-cd795c61e0|Margaret A. Cole]], [[p-c4b26bb4bc|Ethel Hartley]], [[p-83e768cacb|Frances Hartley]] - Hartley household residing in Fairview, Kansas (1880) [[s-4f5f215e60]]
 - June 1880 - occupation: [[p-de957bcda1|Thomas Edward Hartley]] - Thomas Hartley - occupation: bookkeeper, Plains Junction Railroad [[s-4f5f215e60]]
+- about 1885 - residence: [[p-de957bcda1|Thomas Edward Hartley]], [[p-cd795c61e0|Margaret A. Cole]] - Thomas Edward Hartley and Margaret A. Cole lived at 214 North 5th Street from about 1885 @ [[l-t5dgrd3rxj|214 N 5th St]] [[s-fa1234567b]]
 - 22 April 1898 - marriage: [[p-fa7541e871|Calvin George Hartley]], [[p-8h9jkambne|Harriet Frances Webb]] - Calvin George Hartley married Harriet Frances Webb, 22 April 1898, Fairview, Kansas [[s-fb2345678c]]
 - 10 September 1903 - marriage: [[p-fa7541e871|Calvin George Hartley]], [[p-nf819w33dy|Louisa May Denton]] - Calvin George Hartley married Louisa May Denton, 10 September 1903, Fairview, Kansas [[s-ha06hegpmx]]
 - 15 March 1955 - birth: [[p-2b3c4d5e6f|James Robert Bradford]] - James Robert Bradford born 15 March 1955, Fairview, Breton County, Kansas [[s-fd4567890e]]
 - 1978 to 2012 - occupation: [[p-2b3c4d5e6f|James Robert Bradford]] - James Bradford - occupation: history teacher, then principal, Fairview Consolidated High School [[s-fe5678901f]]
+- about 1980 - residence: [[p-3c4d5e6f7g|Carol Anne Simmons]], [[p-0a1b2c3d4e|Alex James Bradford]] - Carol Anne Simmons and Alex James Bradford lived at 88 Elm Street (about 1980) @ [[l-n97978c2y1|88 Elm St]] [[s-fc3456789d]]
 - 14 June 1979 - marriage: [[p-2b3c4d5e6f|James Robert Bradford]], [[p-3c4d5e6f7g|Carol Anne Simmons]] - James Robert Bradford married Carol Anne Simmons, 14 June 1979, Fairview, Kansas [[s-fc3456789d]]
 - about July 1985 - event: [[e-ghwvgcn0g7|Bradford and Hartley family reunion]]
 - 9 November 2015 - event: [[e-p2kzccfeth|Funeral of James Robert Bradford]] [[s-fe5678901f]]
@@ -81,7 +84,8 @@ The family remembered it as a place where everyone knew the depot clock, and set
 
 - 1880 U.S. Census - Hartley household, Fairview, Kansas [[s-4f5f215e60]] - 2 claims here
 - Birth certificate - James Robert Bradford, 1955 [[s-fd4567890e]] - 1 claim here
-- Bradford family genealogy notes - handwritten, undated [[s-fc3456789d]] - 1 claim here
+- Bradford family genealogy notes - handwritten, undated [[s-fc3456789d]] - 2 claims here
+- Hartley family notes - typescript, circa 1940 [[s-fa1234567b]] - 1 claim here
 - Marriage certificate - Calvin Hartley & Harriet Webb, 1898 [[s-fb2345678c]] - 1 claim here
 - Marriage certificate - Calvin Hartley & Louisa Denton, 1903 [[s-ha06hegpmx]] - 1 claim here
 - Marriage notice - Thomas Hartley & Margaret Cole, 1871 [[s-ea61339378]] - 1 claim here
