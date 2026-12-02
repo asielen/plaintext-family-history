@@ -532,6 +532,16 @@ class LintTests(_TmpCase):
         self.assertEqual(len(w189), 1)
         self.assertIn(f'begin with {PLACE}', w189[0].message)
 
+    def test_a_page_in_the_wrong_encoding_gets_no_aliases_warning(self):
+        # Lint could not read it, so it names the encoding (W128), not his
+        # aliases, which are fine.
+        (self.root / PAGE).write_bytes(
+            self.page_text().replace('depot clock', 'café clock').encode('cp1252'))
+        findings = _lint(self.root)
+        self.assertEqual([f for f in _codes(findings, 'W189') if f.path.endswith(STEM + '.md')],
+                         [])
+        self.assertTrue([f for f in _codes(findings, 'W128') if f.path.endswith(STEM + '.md')])
+
     def test_his_own_notes_file_named_with_the_id_is_fine(self):
         (self.root / 'places' / f'fairview-research_{PLACE}.md').write_text(
             '# My Fairview research\n', encoding='utf-8')

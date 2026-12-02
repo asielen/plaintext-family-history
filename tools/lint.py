@@ -1105,6 +1105,12 @@ def _check_place_pages(registry: Registry, findings: list[Finding]) -> None:
         path = root / 'places' / f'{place_note_stem(lid, place.get("name"))}.md'
         if path in paged or not path.is_file() or is_owned_place_note(path):
             continue
+        # A page lint could not read (saved as cp1252, say) is named under
+        # W128 with the real fix; its aliases may be fine, so no W189 here.
+        try:
+            read_text_exact(path)
+        except (OSError, UnicodeDecodeError):
+            continue
         findings.append(Finding('W', 'W189', path,
             f'This file has the page name for {place.get("name") or fmt_id_display(lid)}, '
             f'but its frontmatter `aliases:` do not begin with {fmt_id_display(lid)}, so the '
