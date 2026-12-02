@@ -164,6 +164,43 @@ class PacketRecordingTests(_Base):
         self.assert_kept_home(f'{SESSION}-video_{SID}.mp4')
         self.assertNotIn('files/', self.readme().split('Contents:')[1].split('photos/')[0])
 
+    def test_a_camcorder_or_dvd_video_of_a_living_aunt_stays_home(self):
+        # SPEC §19: a recording is ANY audio or video file, not only the
+        # types `fha media` imports. A camcorder .MTS or a DVD .VOB filed by
+        # hand is still her face and voice.
+        self.person(LIVE, 'Carol Hartley', living='true')
+        for ext in ('.MTS', '.m2ts', '.VOB', '.caf', '.3g2', '.flv'):
+            with self.subTest(ext=ext):
+                name = f'reunion-2009{ext}'
+                self.source(speakers=(LIVE,), files=[
+                    self.asset(f'documents/interviews/{SESSION}/{name}')])
+                self.build(overwrite=True)
+                self.assert_kept_home(name)
+
+    def test_a_scan_and_a_letter_still_go(self):
+        files = [self.asset(f'documents/interviews/{SESSION}/{n}')
+                 for n in ('letter.pdf', 'photo.jpg', 'notes.txt', 'tree.ged')]
+        self.person(LIVE, 'Carol Hartley', living='true')
+        self.source(speakers=(LIVE,), files=files)
+        self.build()
+        self.assertEqual(self.shipped(), ['letter.pdf', 'notes.txt', 'photo.jpg', 'tree.ged'])
+
+    def test_the_preview_names_the_recording_that_will_stay_home(self):
+        # He previews before the real run (share-and-export), so the preview
+        # has to say an interview will be left out, not just the README after.
+        self.person(LIVE, 'Carol Hartley', living='true')
+        self.source(speakers=(LIVE, ASKER))
+        quiet = io.StringIO()
+        with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+            index_mod.build_index(self.root, load_fha_yaml(self.root))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = packet._standalone_main(['--root', str(self.root), GRANDPA, '-o', str(self.out),
+                                '--no-photos', '--dry-run'])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn(f'{SESSION}_{SID}.m4a', out.getvalue())
+        self.assertIn('kept in the archive', out.getvalue())
+
 
 class RecordingSuffixTests(unittest.TestCase):
     def test_the_shared_recording_types_match_fha_media(self):

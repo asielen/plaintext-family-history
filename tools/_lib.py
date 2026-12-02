@@ -17177,9 +17177,35 @@ RECORDING_SUFFIXES = {
 }
 
 
+# Audio and video types `fha media` does not import but a keeper can still
+# file by hand: a camcorder's .MTS, a DVD's .VOB, an old Flash video.
+# SPEC §19 says ANY audio or video file is a recording, so a gate that lets a
+# file out must not treat one of these as a document.
+_OTHER_RECORDING_SUFFIXES = {
+    '.3g2', '.3gpp', '.aifc', '.ape', '.asf', '.au', '.caf', '.dv', '.divx',
+    '.f4v', '.flv', '.m2t', '.m2ts', '.m4r', '.mka', '.mod', '.mts', '.mxf',
+    '.ogv', '.qt', '.ra', '.rm', '.rmvb', '.snd', '.tod', '.ts', '.vob',
+    '.weba', '.wv',
+}
+_BUILTIN_MIMETYPES = None
+
+
 def is_recording_path(path: str | Path) -> bool:
-    """True when this file is a recording under SPEC §19 (`RECORDING_SUFFIXES`)."""
-    return Path(str(path)).suffix.lower() in RECORDING_SUFFIXES
+    """True when this file is a recording under SPEC §19: any audio or video
+    file. `RECORDING_SUFFIXES`, the other known types, and anything Python's
+    own (built-in, not the machine's) type table calls audio or video.
+
+    For a gate that decides what may LEAVE the archive (`fha packet`): an
+    odd type it cannot place is read as a document, so the lists lean wide."""
+    global _BUILTIN_MIMETYPES
+    suffix = Path(str(path)).suffix.lower()
+    if suffix in RECORDING_SUFFIXES or suffix in _OTHER_RECORDING_SUFFIXES:
+        return True
+    if _BUILTIN_MIMETYPES is None:
+        import mimetypes
+        _BUILTIN_MIMETYPES = mimetypes.MimeTypes()
+    kind, _enc = _BUILTIN_MIMETYPES.guess_type('x' + suffix) if suffix else (None, None)
+    return bool(kind) and kind.split('/', 1)[0] in ('audio', 'video')
 
 
 class RecordingVerdict(NamedTuple):

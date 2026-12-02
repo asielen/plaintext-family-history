@@ -3484,10 +3484,14 @@ def _packet_payload(
                 ],
             }
 
+        # Said at the terminal too, on the preview and the real run alike:
+        # he previews first, and an interview left out should not be news
+        # only when he opens the README.
+        kept_recording_names = sorted(p.name for p in kept_recordings)
         if dry_run:
             return {
                 'status': 'dry-run', 'packet_dir': packet_dir, 'zip_path': zip_path,
-                'messages': messages,
+                'messages': messages, 'kept_recordings': kept_recording_names,
             }
 
         redaction_notes: list[str] = []
@@ -3907,7 +3911,8 @@ def _packet_payload(
                 'messages': messages,
             }
 
-        return {'status': 'ok', 'packet_dir': packet_dir, 'zip_path': zip_path, 'messages': messages}
+        return {'status': 'ok', 'packet_dir': packet_dir, 'zip_path': zip_path, 'messages': messages,
+                'kept_recordings': kept_recording_names}
     finally:
         conn.close()
 
@@ -4040,6 +4045,13 @@ def _cmd_packet(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
     if status == 'write-failed':
         return EXIT_FAILURE
+    kept = result.get('kept_recordings') or []
+    if kept and status in ('ok', 'dry-run'):
+        print(f'{len(kept)} recording(s) kept in the archive, not put in the packet '
+              '(a recording goes only when everyone heard on it or named by its '
+              'source has died, and you marked it recording_ok):')
+        for name in kept:
+            print(f'  {name}')
     if status == 'dry-run':
         print('(dry run - no changes written)')
         print(f'Would write: {_display_path(result["packet_dir"], archive_root)}')
