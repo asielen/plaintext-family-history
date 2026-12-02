@@ -576,6 +576,14 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 means "last changed": a rewrite differing only there is skipped
 #    notes_fts_rowids_by_path, delete_notes_fts_path - drop one file's search rows by rowid
 #
+#  Restricted places (SPEC §15): no page, link or pin for a private address
+#    place_marker_text         - a registry `restricted:` value as the index keeps it
+#    place_marker_withholds    - does that value restrict the place
+#    restricted_places         - THE reader: every restricted place and why (marked,
+#                                 inherited through `within:`, or an address with
+#                                 nothing publishable tied to it)
+#    place_restriction_words   - that reason in the owner's words, for his own copies
+#
 #  Export privacy (shared by exporters that are not the site: gedcom, printed reports)
 #    ExportPrivacy, export_privacy - what the record files withhold, read once:
 #                                 restricted people/sources/claims + unreadable files
@@ -3437,7 +3445,9 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # 18: `person_variants` leaves out a name another name field marks private
 # (`person_public_variants`, SPEC §9). A v17 index can still hold that name as
 # public, where the WikiTree export and photo name matching would use it.
-INDEX_SCHEMA_VERSION = 18
+# 19: places.restricted, the registry's `restricted:` value as written (SPEC
+# §15). A v18 index has no column, so a marked address would get a site page.
+INDEX_SCHEMA_VERSION = 19
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -16919,6 +16929,130 @@ def extract_wikilinks(text: str) -> list[tuple[str, str | None, str | None, tupl
         if target:
             out.append((target, disp, frag, m.span()))
     return out
+
+
+# ── Restricted places (SPEC §15, §19) ─────────────────────────────────────────
+# A relative's current address can sit in the registry without the shared site
+# gathering the people around it. For a place, the connection is what stays
+# private, never the words: the name may be written anywhere, but a public copy
+# gives a restricted place no page, link, map pin or search entry. One reader
+# decides which places those are, and every surface asks it (SPEC §15).
+
+PLACE_MARKED = 'marked'          # its own `restricted:` marker
+PLACE_INHERITED = 'inherited'    # it sits `within:` a marked place
+PLACE_DERIVED = 'derived'        # an address with nothing publishable tied to it
+
+
+class PlaceRestriction(NamedTuple):
+    """Why one place is restricted. `reason` is `PLACE_MARKED`,
+    `PLACE_INHERITED` or `PLACE_DERIVED`; `via` is the l-id whose marker
+    restricts it (the place itself, unless inherited)."""
+    reason: str
+    via: str
+
+
+def place_marker_text(value: Any) -> str | None:
+    """A registry entry's `restricted:` value as the index keeps it: 'true',
+    'false', a type word as written, or None when the entry has no value.
+
+    A blank `restricted:` reads as no key. An explicit `false` is kept as
+    'false', since it means something a missing key does not: the owner says
+    this place is public, so the address rule must leave it alone."""
+    if value is None:
+        return None
+    if value is True:
+        return 'true'
+    if value is False:
+        return 'false'
+    text = str(value).strip()
+    return text or None
+
+
+def place_marker_withholds(value: Any) -> bool:
+    """True when a place's `restricted:` value restricts it. Any value but
+    `false` does, a type word or a damaged value included (fail closed, as
+    for every other marker, SPEC §19)."""
+    text = place_marker_text(value)
+    return text is not None and text.lower() != 'false'
+
+
+def restricted_places(conn: sqlite3.Connection, *,
+                      claim_publishes: Callable[[str], bool],
+                      source_publishes: Callable[[str], bool]) -> dict[str, PlaceRestriction]:
+    """Every restricted place in the index, with the reason (SPEC §15).
+
+    A place is restricted when its own entry carries a `restricted:` marker,
+    or when any place above it by `within:` does (a room inside a private
+    house is private too). An address, a place with a `within:` parent and no
+    place inside it, is also restricted with no marker when nothing tied to
+    it would be published: no claim at it, and no source naming it in
+    `places:`. A source that publishes for other people does not count
+    through a withheld claim at the address. That keeps a living cousin's house off a shared
+    site with nothing to remember. The test cannot tell a house from a city
+    registered before anything inside it, so `restricted: false` on the entry
+    turns the address rule off for that place. A place holding other places is
+    never restricted this way.
+
+    Whether a claim or a source would be published is the caller's rule, not
+    this reader's: the site knows who is living, which records are marked and
+    how a claim naming a living godparent is shown. It passes those decisions
+    in as `claim_publishes(claim_id)` and `source_publishes(source_id)`, which
+    are asked only about places the address rule could catch, so a caller may
+    make them expensive to build on first use."""
+    within: dict[str, str | None] = {}
+    marker: dict[str, str | None] = {}
+    for row in conn.execute('SELECT id, within, restricted FROM places'):
+        lid = normalize_id(str(row[0] or ''))
+        if not lid:
+            continue
+        within[lid] = normalize_id(str(row[1])) if row[1] else None
+        marker[lid] = row[2]
+
+    out: dict[str, PlaceRestriction] = {}
+    for lid in within:
+        seen: set[str] = set()
+        cur: str | None = lid
+        while cur and cur in within and cur not in seen:
+            seen.add(cur)
+            if place_marker_withholds(marker[cur]):
+                out[lid] = PlaceRestriction(PLACE_MARKED if cur == lid else PLACE_INHERITED, cur)
+                break
+            cur = within[cur]
+
+    holders = {w for w in within.values() if w}
+    for lid in sorted(within):
+        if lid in out or not within[lid] or lid in holders or marker[lid] is not None:
+            continue
+        # Only the people matter: a claim counts when it publishes itself. A
+        # census that publishes for the dead does not make a living cousin's
+        # address public through her own withheld claim, so a source counts
+        # only when it names the address in its `places:` frontmatter.
+        if any(claim_publishes(r[0]) for r in conn.execute(
+                'SELECT id FROM claims WHERE place_id = ?', (lid,))):
+            continue
+        sources = {r[0] for r in conn.execute(
+            'SELECT source_id FROM source_places WHERE place_id = ?', (lid,)) if r[0]}
+        if any(source_publishes(sid) for sid in sorted(sources)):
+            continue
+        out[lid] = PlaceRestriction(PLACE_DERIVED, lid)
+    return out
+
+
+def place_restriction_words(restriction: PlaceRestriction,
+                            name_of: Callable[[str], str]) -> str:
+    """Why a place is kept off the shared site, in the owner's words, for his
+    own working copies (the linked preview and the workbench). A place caught
+    by the address rule also says how to put it back, since that is where he
+    will notice a town gone from the shared site."""
+    if restriction.reason == PLACE_MARKED:
+        return 'It is marked restricted in places/places.yaml.'
+    if restriction.reason == PLACE_INHERITED:
+        return (f'It is inside {name_of(restriction.via)}, which is marked restricted '
+                'in places/places.yaml.')
+    return ('Nothing recorded here would be published (only living or private '
+            'people, or nothing yet), so it reads as a private address. If this is '
+            'a town, a church or another public place and not an address, add '
+            '`restricted: false` to it in places/places.yaml.')
 
 
 # ── Export privacy (shared by exporters that are not the site) ────────────────

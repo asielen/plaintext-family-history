@@ -67,7 +67,7 @@ Every record has a code: a letter, a dash, and ten letters and digits. The lette
 | `reviewed` | the date a person made that decision |
 | `notes` | the reasoning and context behind the fact |
 | `anchor` | where in the source: a page, a line, or a time in a recording |
-| `restricted` | keep this fact out of anything shared outside the family |
+| `restricted` | keep this fact out of anything shared outside the family (on a place: no page or map pin on the family website) |
 <!-- /claim-keys -->
 
 ## Where the files really are: `fha.yaml` and `roots:`

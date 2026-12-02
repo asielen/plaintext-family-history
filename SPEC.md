@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.53, 2026-12-02**
+**Version 2.54, 2026-12-02**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -844,7 +844,7 @@ location: [39.5644, -95.1209]  # tool-maintained, when the place has coords
 
 **Restricted places.** A registry entry may carry `restricted` (§19). For a place, what stays private is the **connection**, never the words: a claim's wording and `place_text`, a source's title and a transcript may name the place, and are published as written. Public output gives a restricted place no page, no link, no map pin, no search entry and no list that gathers people at it, and uses none of its coordinates: a person's pin falls to the first place above it (by `within:`) that is not restricted and has coordinates. A claim at the place shows the place's name as written, unlinked; on the page of a place that contains it, its line is shown at that place. A place `within:` a restricted place is restricted too.
 
-An **address**, a place that sits `within:` another and has no place inside it, is also restricted with no marker when nothing tied to it may be published: none of the claims at it, and none of the sources with a claim at it or naming it in `places:`. So an address where only living or restricted people are recorded stays off a shared site by itself. The test cannot tell a house from a town entered with a `within:` link (which Appendix A.9 says to leave out) and nothing inside it yet, so `restricted: false` on the entry turns the derived rule off for that one place. It does not lift a restriction inherited from the place it sits `within:`. A place that holds other places is never restricted this way.
+An **address**, a place that sits `within:` another and has no place inside it, is also restricted with no marker when nothing tied to it may be published: none of the claims at it, and none of the sources naming it in `places:`. So an address where only living or restricted people are recorded stays off a shared site by itself. The test cannot tell a house from a town entered with a `within:` link (which Appendix A.9 says to leave out) and nothing inside it yet, so `restricted: false` on the entry turns the derived rule off for that one place. It does not lift a restriction inherited from the place it sits `within:`. A place that holds other places is never restricted this way.
 
 ```yaml
 - id: l-9e2210ab44
