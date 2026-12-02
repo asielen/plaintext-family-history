@@ -15646,6 +15646,25 @@ def table_line_mask(lines: list[str]) -> list[bool]:
     return mask
 
 
+def generated_region_line_mask(lines: list[str]) -> list[bool]:
+    """True for each line of a GENERATED-BEGIN/END region, markers included:
+    the lists on a place page, a profile's `## Sources`. `fha views`
+    rebuilds them, so a link tidy-up must leave them as written, or each
+    refresh would undo it and the next tidy-up would ask again. The same rule
+    the stem rewrite keeps (`_link_line_kinds`)."""
+    mask = [False] * len(lines)
+    in_region = False
+    for k, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith('<!-- GENERATED-BEGIN'):
+            in_region = True
+        if in_region:
+            mask[k] = True
+            if stripped.startswith('<!-- GENERATED-END'):
+                in_region = False
+    return mask
+
+
 def _link_line_kinds(lines: list[str]) -> list[str]:
     """How each line of a record file takes links, for the stem rewrite:
     'yaml' (a frontmatter value), 'prose' (body text), 'table' (a row of a

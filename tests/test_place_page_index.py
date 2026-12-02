@@ -343,7 +343,8 @@ class FreshnessTests(_TmpCase):
         _set_mode(self.root, 'obsidian')
         _index(self.root)
         (self.root / PAGE).unlink()
-        person = next((self.root / 'people').rglob('*_p-*.md'))
+        # His own profile, not a generated view (those never stale the index).
+        person = next((self.root / 'people').rglob('hartley__thomas_edward_p-de957bcda1.md'))
         person.write_text(person.read_text(encoding='utf-8') + '\nMore.\n', encoding='utf-8')
         _push_mtime_ahead(person)
         res = _quiet(views.run_places, self.root)
@@ -405,6 +406,23 @@ class LintTests(_TmpCase):
         w161 = [f for f in _codes(_lint(self.root), 'W161') if f.path.endswith(STEM + '.md')]
         self.assertEqual(len(w161), 1)
         self.assertIn('3 link(s)', w161[0].message)
+
+    def test_normalize_links_tidies_his_prose_and_leaves_the_lists(self):
+        # A name link the tools copied into the facts (from places.yaml's
+        # notes) is theirs: a tidy-up there would be undone by the next
+        # refresh. One he wrote in his description is tidied.
+        import normalize_links
+        self.write_page(self.page_text()
+                        .replace('<!-- GENERATED-END facts -->',
+                                 'Kept by [[Thomas Edward Hartley]].\n<!-- GENERATED-END facts -->')
+                        .replace('set their own by it.',
+                                 'set their own by it, [[Thomas Edward Hartley]] too.'))
+        _index(self.root)
+        _quiet(normalize_links.run_normalize_links, self.root, load_fha_yaml(self.root),
+               write=True)
+        text = self.page_text()
+        self.assertIn('Kept by [[Thomas Edward Hartley]].', text)
+        self.assertIn('[[p-de957bcda1|Thomas Edward Hartley]] too.', text)
 
     def test_two_pages_for_one_place(self):
         shutil.copy(self.root / PAGE, self.root / 'places' / f'fairview-town_{PLACE}.md')
