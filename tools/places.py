@@ -177,6 +177,7 @@ from _lib import (
     place_page_list_bodies,
     render_place_page,
     resync_place_page_rows,
+    catch_up_place_pages,
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_ERRORS,
@@ -3378,6 +3379,10 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
     pid = normalize_id(place_id)
     shown = fmt_id_display(pid)
     result.data['place_id'] = shown
+    # A page he deleted or renamed by hand is no reason to send him to `fha
+    # index` first: the index catches up on the pages alone.
+    if not dry_run:
+        catch_up_place_pages(archive_root)
     conn = open_index_db(archive_root, _PAGE_REQUIRED_TABLES, strict=True)
     if conn is None:
         # open_index_db has already said why and what to run.

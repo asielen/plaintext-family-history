@@ -30337,7 +30337,7 @@ def resync_place_page_rows(
     if status not in ('fresh', 'stale'):
         return 'index_absent'
     had_error = False
-    mtimes: dict[str, float] = {}
+    mtimes: dict[str, float | None] = {}
     try:
         conn = sqlite3.connect(str(db_path))
         try:
@@ -30348,13 +30348,21 @@ def resync_place_page_rows(
                 for path in paths:
                     try:
                         rel = str(path.relative_to(archive_root))
-                        text = read_text_exact(path)
-                    except (ValueError, OSError, UnicodeDecodeError):
+                    except ValueError:
+                        had_error = True
+                        continue
+                    gone = not path.exists()
+                    try:
+                        text = '' if gone else read_text_exact(path)
+                    except (OSError, UnicodeDecodeError):
                         had_error = True
                         continue
                     delete_notes_fts_path(conn, fts_rowids, rel)
                     conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
-                    if not is_place_page(path, text):
+                    if gone or not is_place_page(path, text):
+                        # A page deleted or renamed by hand, or no longer a
+                        # page: its rows go, and the manifest forgets it.
+                        mtimes[Path(rel).as_posix()] = None
                         continue
                     search = place_page_search_text(text)
                     if search:
@@ -30376,6 +30384,37 @@ def resync_place_page_rows(
     if mtimes:
         update_path_manifest(index_manifest_path(archive_root), mtimes)
     return 'index_error' if had_error else 'indexed'
+
+
+def catch_up_place_pages(archive_root: Path) -> str:
+    """Bring the index up to date with place pages changed by hand, when they
+    are the only thing it is behind on.
+
+    He deletes the Fairview page to go back to the generated note, and SPEC
+    §15 promises the next `fha views places` writes the note again. A page
+    counts toward the index's freshness, so without this the deletion stales
+    the index and the view refuses until he runs `fha index`. When the path
+    manifest says the only records added, changed or gone since the last
+    build are place pages, their rows are re-read (or dropped) here, exactly
+    as a full build would read them; any other change is left for `fha
+    index`, so an edited person or source still stales the index.
+
+    Returns 'fresh' (nothing to do), 'caught_up', 'not_pages_only' (some
+    other record changed, or there is no usable manifest; nothing done) or
+    what `resync_place_page_rows` returned on failure."""
+    archive_root = Path(archive_root)
+    stored = read_path_manifest(index_manifest_path(archive_root))
+    if stored is None:
+        return 'not_pages_only'
+    diff = manifest_diff(stored, record_path_manifest(archive_root))
+    changed = diff['added'] + diff['removed'] + diff['modified']
+    if not changed:
+        return 'fresh'
+    paths = [archive_root / rel for rel in changed]
+    if not all(is_place_note_path(p, archive_root) for p in paths):
+        return 'not_pages_only'
+    status = resync_place_page_rows(archive_root, paths)
+    return 'caught_up' if status == 'indexed' else status
 
 
 # ── Connected facts (fha views draft-queue; TOOLING §14b) ─────────────────────

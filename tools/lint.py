@@ -993,7 +993,9 @@ def _check_obsidian_links(registry: Registry, findings: list[Finding]) -> None:
                 'it as [[source file name#Claims|c-…]] and put the words beside it.'))
 
 
-_PAGE_TITLE_RE = re.compile(r'^#(?!#)\s*(.*?)\s*#*\s*$')
+# A Markdown H1 needs a space after the `#`: `#todo` is an Obsidian tag in
+# his notes, not a title, and must never be read as one (W188).
+_PAGE_TITLE_RE = re.compile(r'^#[ \t]+(.*?)\s*#*\s*$')
 
 
 def _place_page_aliases_wanted(lid: str, place: dict) -> list[str]:
@@ -1008,10 +1010,17 @@ def _place_page_aliases_wanted(lid: str, place: dict) -> list[str]:
 
 
 def _place_page_title(text: str) -> str | None:
-    """A page's H1, the first `# ` line after its frontmatter; None without one."""
+    """A page's H1, the first `# ` line after its frontmatter and outside a
+    code block; None without one."""
     lines = text.lstrip('\ufeff').splitlines()
     span = frontmatter_fence_span(lines)
+    in_code = False
     for line in lines[(span[1] + 1) if span else 0:]:
+        if line.lstrip().startswith(('```', '~~~')):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
         m = _PAGE_TITLE_RE.match(line)
         if m and m.group(1):
             return m.group(1)

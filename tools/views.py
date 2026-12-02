@@ -248,6 +248,7 @@ from _lib import (
     place_note_stem,      # a place's note stem from its id and name,
     rewrite_stale_stem_links,  # re-point file-name links after a place rename,
     resync_place_page_rows,  # keep the index fresh after a place page refresh,
+    catch_up_place_pages,    # ...and after a page deleted or renamed by hand,
     strip_link_wrapper,
     rewrite_record_links_to_stems,
     link_entry,           # `[[p-…|Name]]` - the one written form of a person link,
@@ -5600,6 +5601,11 @@ def run_places(archive_root: Path, dry_run: bool = False) -> Result:
     _VIEW_LINKS.clear()
     dry_run = bool(dry_run)
     places_dir = archive_root / 'places'
+    # He deleted or renamed a place page by hand (SPEC §15: deleting it
+    # undoes it). When pages are all the index is behind on, it catches up
+    # here instead of refusing until `fha index` runs.
+    if not dry_run:
+        catch_up_place_pages(archive_root)
     if link_mode(load_fha_yaml(archive_root)) != 'obsidian':
         print('Place notes are written only when fha.yaml says `links: obsidian`; '
               'no place notes were written.')
@@ -5627,8 +5633,11 @@ def run_places(archive_root: Path, dry_run: bool = False) -> Result:
         data['pages'] = len(pages['written'])
         if pages['skipped']:
             data['skipped'] = pages['skipped']
+        page_stale = pages.get('sync', 'indexed') != 'indexed'
+        if page_stale:
+            data['index_stale'] = True
         changed = [] if dry_run else [str(p) for p in pages['written']]
-        return _views_result(EXIT_WARNINGS if pages['skipped'] else EXIT_CLEAN,
+        return _views_result(EXIT_WARNINGS if pages['skipped'] or page_stale else EXIT_CLEAN,
                              changed=changed, data=data)
     _write_obsidian_bases(archive_root, dry_run=dry_run)
     conn = _open_index_or_explain(archive_root)
@@ -5657,7 +5666,9 @@ def run_places(archive_root: Path, dry_run: bool = False) -> Result:
     # rebuild re-reads everything a record feeds (its search text, its
     # citation and title columns, a question's text), so the run says the
     # index is stale rather than leave it looking current.
-    stale = bool(stats['relinked']) and not dry_run
+    # Pages the index could not take in back leave it behind as well.
+    stale = (bool(stats['relinked']) and not dry_run) or \
+        pages.get('sync', 'indexed') != 'indexed'
     if stale:
         data['index_stale'] = True
     changed = [] if dry_run else [str(p) for p in
@@ -6271,6 +6282,9 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
     fmt_passes: tuple[str, ...] = ('md', 'html') if fmt == 'both' else (fmt,)
     if 'md' in fmt_passes and link_mode(load_fha_yaml(archive_root)) == 'obsidian':
         _write_obsidian_bases(archive_root)
+    # A place page deleted or renamed by hand need not stop the refresh
+    # (`run_places`): the index catches up on the pages alone.
+    catch_up_place_pages(archive_root)
     conn = _open_index_or_explain(archive_root)
     if conn is None:
         return _views_result(EXIT_FAILURE)
@@ -6296,6 +6310,7 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
         place_changed: list[str] = []
         place_skipped = 0
         place_relinked = False
+        pages_unsynced = False    # place pages the index could not take back in
         if 'md' in fmt_passes and link_mode(load_fha_yaml(archive_root)) == 'obsidian':
             stats = _place_notes_pass(conn, archive_root)
             if stats is None:
@@ -6325,6 +6340,7 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
                 _place_pages_summary(pages, dry_run=False)
                 place_changed += [str(p) for p in pages['written']]
                 place_skipped += pages['skipped']
+                pages_unsynced = pages.get('sync', 'indexed') != 'indexed'
 
         records = _summary_completeness_context(conn, archive_root) if 'md' in fmt_passes else None
         _per_person = [
@@ -6411,7 +6427,8 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
         # `run_places`): the batch contract's index_stale, not a clean exit.
         result = _batch_view_result(count, skipped + place_skipped,
                                     changed + place_changed, 'view',
-                                    'index_error' if place_relinked else sync)
+                                    'index_error' if place_relinked or pages_unsynced
+                                    else sync)
         if place_relinked:
             print('Run `fha index` now: the place links re-pointed above changed '
                   'records the index had read.')
