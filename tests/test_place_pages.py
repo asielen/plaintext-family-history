@@ -600,6 +600,34 @@ class RenameTests(_TmpCase):
                 self.assertEqual(todo.read_text(encoding='utf-8'),
                                  mine.replace(f'[[{STEM}|', f'[[{NEW_STEM}|'))
 
+    def test_a_link_the_move_could_not_update_is_fixed_on_the_next_run(self):
+        # His letter was open in another program when the page moved: the
+        # run says so, and running it again, as it says, fixes the link.
+        for mode in ('id', 'obsidian'):
+            with self.subTest(mode=mode):
+                root = _archive(self.tmp, f'retry-{mode}', mode)
+                _with_his_words(root)
+                _rename_fairview(root)
+                real = views.write_text_exact_atomic
+
+                def refuse(path, text, *a, **k):
+                    if Path(path).name == Path(LETTER).name:
+                        raise PermissionError(13, 'Permission denied')
+                    return real(path, text, *a, **k)
+
+                views.write_text_exact_atomic = refuse
+                try:
+                    res, _out, err = _loud(views.run_places, root)
+                finally:
+                    views.write_text_exact_atomic = real
+                self.assertEqual(res.exit_code, 1)
+                self.assertIn('could not update the place links', err)
+                self.assertTrue((root / NEW_PAGE).is_file())
+                _index(root)
+                _quiet(views.run_places, root)
+                self.assertEqual((root / LETTER).read_text(encoding='utf-8'),
+                                 f'# A letter\n\nWritten from [[{NEW_STEM}|Fairview]] in 1881.\n')
+
     def test_a_page_whose_name_differs_only_in_case_takes_the_places_name(self):
         # He capitalised the file in Obsidian. On Windows that is the same
         # file as the place's name, not "a file of his" in the way.

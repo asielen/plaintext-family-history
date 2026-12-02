@@ -247,6 +247,8 @@ from _lib import (
     refresh_place_page,   # rewrite a page's frontmatter keys and four regions,
     place_note_stem,     # a place's note stem from its id and name,
     rewrite_stale_stem_links,  # re-point file-name links after a place rename,
+    existing_md_stems,    # the file names a link can still land on (left alone),
+    place_page_files,     # every place page, under whatever name it has,
     strip_link_wrapper,
     rewrite_record_links_to_stems,
     link_entry,           # `[[p-…|Name]]` - the one written form of a person link,
@@ -5243,9 +5245,9 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
     file of the owner's at the new name, or a second page for the same
     place, stops the move: both files are left as they are, the run names
     them and how to settle it, and counts a skip. Every link written with
-    the page's old file name (`[[fairview_l-…|Fairview]]`), in the records
-    and in other pages, is then pointed at the new one; ID-form links need
-    nothing. Returns the tallies, or None when the index has no place
+    an old file name of a page's place (`[[fairview_l-…|Fairview]]`), in
+    the records and in other pages, is then pointed at the page, unless a
+    file of that name is there; ID-form links need nothing. Returns the tallies, or None when the index has no place
     tables: `moved` ({l-id: new stem}, also in a dry run), `moved_from`
     ({l-id: old path}), `held` (l-ids whose page stayed put), `paths`
     (files written), `relinked`, `links` and `skipped`."""
@@ -5291,17 +5293,27 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
         stats['moved'][move.lid] = planned[move.lid]
         stats['moved_from'][move.lid] = move.old
 
-    # Links naming the page's old file follow it, in either link mode: in
+    # Links naming a page's old file follow it, in either link mode: in
     # `id` mode the tools write IDs, but a link he typed by file name
-    # still has to reach the page.
-    for path in _place_record_files(archive_root) if stats['moved'] else []:
+    # still has to reach the page. Every page is looked at, not only this
+    # run's moves, so a run that could not write a record finishes the job
+    # the next time. A link naming a file that is there (his research notes
+    # on the town, carrying its ID) stays on that file.
+    targets = {}
+    for page in place_page_files(archive_root):
+        lid = page.stem.rsplit('_', 1)[-1].lower()
+        if lid in planned and lid not in stats['held']:
+            targets[lid] = planned[lid]
+    keep: set[str] = set()
+    if targets:
+        keep = existing_md_stems(archive_root) - {
+            p.stem.strip().lower() for p in stats['moved_from'].values()}
+    for path in _place_record_files(archive_root) if targets else []:
         try:
             text = read_text_exact(path)
         except (OSError, UnicodeDecodeError):
             continue    # lint names a record it cannot read
-        new_text, count = rewrite_stale_stem_links(
-            text, stats['moved'],
-            from_stems={lid: p.stem for lid, p in stats['moved_from'].items()})
+        new_text, count = rewrite_stale_stem_links(text, targets, keep_stems=keep)
         if not count:
             continue
         rel = _rel_display(path, archive_root)
@@ -5320,14 +5332,14 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
 
 
 def _place_page_moves_summary(stats: dict, dry_run: bool) -> None:
-    """The closing lines of a page-moves pass, when a page moved."""
-    if not stats['moved']:
-        return
-    verb = 'Would move' if dry_run else 'Moved'
-    print(f'{verb} {len(stats["moved"])} place page(s) to their places\' new names; '
-          'nothing you wrote in them changes.')
+    """The closing lines of a page-moves pass, when a page moved or a link
+    to a page was re-pointed."""
+    if stats['moved']:
+        verb = 'Would move' if dry_run else 'Moved'
+        print(f'{verb} {len(stats["moved"])} place page(s) to their places\' new names; '
+              'nothing you wrote in them changes.')
     if stats['relinked'] and not dry_run:
-        print(f'Re-pointed {stats["links"]} link(s) to them in {len(stats["relinked"])} '
+        print(f'Re-pointed {stats["links"]} link(s) to place pages in {len(stats["relinked"])} '
               'file(s), so the index is now out of date. Run `fha index` before the next '
               '`fha views` or `fha find`.')
 
@@ -5469,13 +5481,19 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
     # Only links to a note that is there (or, in a dry run, would be) move:
     # a link re-pointed at a note that failed to write would lead nowhere.
     # A moved page's links were re-pointed by the page-moves pass already.
+    # A link naming a file that is there (his research notes on the town,
+    # carrying its ID) stays on that file.
     stale = {lid: stem for lid, stem in noted.items() if lid not in moved}
+    keep: set[str] = set()
+    if stale:
+        keep = existing_md_stems(archive_root) - {
+            p.stem.strip().lower() for p in stats['removed']}
     for path in _place_record_files(archive_root) if stale else []:
         try:
             text = read_text_exact(path)
         except (OSError, UnicodeDecodeError):
             continue    # lint names a record it cannot read
-        new, count = rewrite_stale_stem_links(text, stale)
+        new, count = rewrite_stale_stem_links(text, stale, keep_stems=keep)
         if not count:
             continue
         rel = _rel_display(path, archive_root)

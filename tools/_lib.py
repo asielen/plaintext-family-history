@@ -15024,9 +15024,9 @@ class LinkWriter:
         self._only: set[str] | None = None
         self._old_stems: dict[str, str] = {}
         self._follow_only = False
-        # Set by `rewrite_stale_stem_links(from_stems=…)`: {id: lowercased old
-        # stem}; a link to one of these IDs moves only when written with it.
-        self._follow_from: dict[str, str] | None = None
+        # Set by `rewrite_stale_stem_links(keep_stems=…)`: lowercased file
+        # stems a follow-only link is left on, because a file has that name.
+        self._keep_stems: set[str] = set()
 
     @property
     def obsidian(self) -> bool:
@@ -15342,10 +15342,9 @@ class LinkWriter:
             return None
         if self._follow_only and not _STEM_TARGET_RE.match(written):
             return None
-        if (self._follow_from is not None and tid in self._follow_from
-                and written.strip().lower() != self._follow_from[tid]):
-            # A link to his own file that carries the same ID (his research
-            # notes on the town, say) stays on that file.
+        if self._follow_only and written.strip().lower() in self._keep_stems:
+            # A link to a file that is there, his own research notes on the
+            # town carrying its ID say, stays on that file.
             return None
         # In a table, the separator is the escaped one Obsidian writes.
         bar = '\\|' if in_table else '|'
@@ -15616,17 +15615,30 @@ def is_place_note_path(path: str | Path, archive_root: str | Path) -> bool:
     return bool(parsed and parsed.get('id_type') == 'L')
 
 
+def existing_md_stems(archive_root: str | Path) -> set[str]:
+    """The lowercased stems of every Markdown file in the archive (hidden
+    folders left out): the names a file-name link can still land on, so a
+    stale-link rewrite never sends a link away from a file that is there."""
+    found: set[str] = set()
+    for dirpath, dirnames, filenames in os.walk(archive_root):
+        dirnames[:] = [d for d in dirnames if not d.startswith('.')]
+        for name in filenames:
+            if name.lower().endswith('.md'):
+                found.add(name[:-3].strip().lower())
+    return found
+
+
 def rewrite_stale_stem_links(text: str, stems: dict[str, str], *,
-                             from_stems: dict[str, str] | None = None) -> tuple[str, int]:
+                             keep_stems: set[str] | None = None) -> tuple[str, int]:
     """(new text, links re-pointed): every link already written with a file
     name (`[[old-name_l-…|Fairview]]`) whose ID is in `stems` but whose name
     is no longer `stems[id]` now names the current file. The display, a
     `#heading` and the table `\\|` stay as written, and ID-form links are left
     alone: this follows a rename, it does not convert an archive (that is
-    `fha normalize-links --obsidian`). With `from_stems` ({id: old stem}), a
-    link to one of those IDs moves only when written with that old stem
-    (any case), so a link to another file of his that carries the ID, his
-    research notes on the town say, stays where he pointed it.
+    `fha normalize-links --obsidian`). A link written with a name in
+    `keep_stems` (lowercased, from `existing_md_stems`) is left: a file of
+    that name is there, his research notes on the town carrying its ID say,
+    and the link is his way to it.
 
     It is the rename rewrite every renaming verb uses
     (`rewrite_record_links_to_stems` through `LinkWriter.expect_renamed`, in
@@ -15637,9 +15649,7 @@ def rewrite_stale_stem_links(text: str, stems: dict[str, str], *,
         return text, 0
     links = LinkWriter(None, 'obsidian', stems={}, claim_sources={}, names={}, survivors={})
     links.expect_renamed(stems.keys(), stems=stems, follow_only=True)
-    if from_stems is not None:
-        links._follow_from = {normalize_id(str(k)): str(v).strip().lower()
-                              for k, v in from_stems.items()}
+    links._keep_stems = set(keep_stems or ())
     new, count, _worded = rewrite_record_links_to_stems(text, links)
     return new, count
 
