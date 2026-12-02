@@ -83,7 +83,7 @@
     {
       "path": ".agents/skills/place-research/SKILL.md",
       "category": "operating",
-      "sha256": "3503af4e4b64b6272b33e440d47a389c47c3624eb8ada594bc33e74529ef09d4",
+      "sha256": "875075f358ccab83fc20f8ea7da019734a186ff4828631083f0faba541fb4529",
       "spec_version": "2.55",
       "src": ".claude/skills/place-research/SKILL.md"
     },
@@ -188,7 +188,7 @@
     {
       "path": ".agents/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "8d8d54eec2bbe48876dc83c1453cdafde46516d7dab06c4336f83c59bc811283",
+      "sha256": "0aa266eea00407210743e508a70711e6ea3318f6ec36977a609b85f3d72aea61",
       "spec_version": "2.55",
       "src": ".claude/skills/write-biography/SKILL.md"
     },
@@ -268,7 +268,7 @@
     {
       "path": ".claude/skills/place-research/SKILL.md",
       "category": "operating",
-      "sha256": "3503af4e4b64b6272b33e440d47a389c47c3624eb8ada594bc33e74529ef09d4",
+      "sha256": "875075f358ccab83fc20f8ea7da019734a186ff4828631083f0faba541fb4529",
       "spec_version": "2.55"
     },
     {
@@ -358,7 +358,7 @@
     {
       "path": ".claude/skills/write-biography/SKILL.md",
       "category": "operating",
-      "sha256": "8d8d54eec2bbe48876dc83c1453cdafde46516d7dab06c4336f83c59bc811283",
+      "sha256": "0aa266eea00407210743e508a70711e6ea3318f6ec36977a609b85f3d72aea61",
       "spec_version": "2.55"
     },
     {
@@ -1609,7 +1609,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "20856dd937adad39f52661d36c9370fc29de391e20db7f6dabbcfcf45e79f87b",
+      "sha256": "fd60a0354395539fd63c2fec4e7ac9b37bbf5b358c8447a7a194152e52019e06",
       "spec_version": "2.55"
     },
     {
@@ -1628,7 +1628,7 @@
     {
       "path": "docs/CHEATSHEET.md",
       "category": "operating",
-      "sha256": "5a2db117fe8d97647c75ad24ba1e6fa8430c41b1db35f5ae7fdf17cd4006acc1",
+      "sha256": "8824482000edefd7cafab5eedecb088b0e1f16d5a4672a3a3ea58b219978c18d",
       "spec_version": "2.55"
     },
     {
@@ -1694,7 +1694,7 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "f217ed186ed6748791bb86745056ab594f5bcb474a6280488ed25378096857e6",
+      "sha256": "8c69612fe1f50fa269b192fb70fa9cba3aec2c18117e6e2dae0218834bd0f236",
       "spec_version": "2.55",
       "src": "SPEC.md"
     },
@@ -1720,7 +1720,7 @@
     {
       "path": "docs/USING_WITH_OBSIDIAN.md",
       "category": "operating",
-      "sha256": "99cfdbe6324b7a26a2e9e2e22b9e8edc81fa0844e9c4e795428bd173f7c673ab",
+      "sha256": "4a41bdf38be4de90a7f7b4fa4546dd3a32f3bf1c3386591f404a30393d868cd8",
       "spec_version": "2.55"
     },
     {

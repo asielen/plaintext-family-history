@@ -59,7 +59,9 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
    ```
    Background prose cites loosely (a county history, a general reference); a fact about the family still cites its `[[s-…]]` from an accepted claim. Show him the text, then offer `fha confirm draft <l-id> --dry-run` and run it without `--dry-run` only when he accepts. Never edit the marker by hand.
 
-   **A restricted place** (`restricted:` in its registry entry, or one the family site leaves off because only living or private people are recorded there) can have a page like any other. Say plainly that what you write stays at home: the family site gives the place no page, so none of it publishes. Never add or remove `restricted:` yourself.
+   The site leaves a draft out together with an unmarked paragraph directly above it, until he accepts it (`write-biography` guardrails), so keep the marker tight against your own block and write around his paragraphs rather than in the middle of them.
+
+   **A restricted place** can have a page like any other. A place marked `restricted:` in its registry entry, or one inside such a place, gets no page on the family site, so say plainly that what you write on it stays at home. A place the site leaves off only because nothing published is recorded there (an address where only living or private people are recorded) is different: once a published record lands there, its page and its accepted prose go on the site. Say so, keep living relatives' names out of the prose, and if he wants the place kept home for good, tell him to add `restricted: true` to its entry in `places/places.yaml`. Never add or remove `restricted:` yourself.
 
 3. **Where a recurring unlinked place-text needs a registry entry, propose it and let the tool write it.**
    ```
