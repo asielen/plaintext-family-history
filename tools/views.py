@@ -5310,6 +5310,7 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
     if targets:
         keep = existing_md_stems(archive_root) - {
             p.stem.strip().lower() for p in stats['moved_from'].values()}
+    stats['keep'] = keep
     for path in _place_record_files(archive_root) if targets else []:
         try:
             text = read_text_exact(path)
@@ -5485,10 +5486,13 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
     # A moved page's links were re-pointed by the page-moves pass already.
     # A link naming a file that is there (his research notes on the town,
     # carrying its ID) stays on that file.
-    # The page-moves pass already re-pointed the links to every page it
-    # looked at (`targets`), so a dry run does not count them twice.
-    paged = set(moved) | set((page_moves or {}).get('targets', {}))
-    stale = {lid: stem for lid, stem in noted.items() if lid not in paged}
+    stale = {lid: stem for lid, stem in noted.items() if lid not in moved}
+    # In a dry run the page-moves pass wrote nothing, so its edits are made
+    # here in memory first: the preview then counts each link once, as the
+    # real run changes it.
+    pending = set()
+    if dry_run and page_moves:
+        pending = set(page_moves.get('relinked', ()))
     keep: set[str] = set()
     if stale:
         keep = existing_md_stems(archive_root) - {
@@ -5498,6 +5502,9 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
             text = read_text_exact(path)
         except (OSError, UnicodeDecodeError):
             continue    # lint names a record it cannot read
+        if path in pending:
+            text = rewrite_stale_stem_links(text, page_moves['targets'],
+                                            keep_stems=page_moves['keep'])[0]
         new, count = rewrite_stale_stem_links(text, stale, keep_stems=keep)
         if not count:
             continue

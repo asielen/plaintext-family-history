@@ -632,6 +632,21 @@ class RenameTests(_TmpCase):
                 self.assertEqual((root / LETTER).read_text(encoding='utf-8'),
                                  f'# A letter\n\nWritten from [[{NEW_STEM}|Fairview]] in 1881.\n')
 
+    def test_a_link_to_the_old_note_follows_when_the_page_was_made_after_the_rename(self):
+        # He renamed Fairview, then made its page before running views: the
+        # old generated note goes, and his letter's link goes to the page.
+        root = _archive(self.tmp, 'late-page', 'obsidian', keep_page=False)
+        _quiet(views.run_places, root)
+        letter = root / LETTER
+        letter.parent.mkdir(parents=True, exist_ok=True)
+        letter.write_text(f'From [[{STEM}|Fairview]].\n', encoding='utf-8')
+        _rename_fairview(root)
+        _quiet(places.run_place_page, root, PLACE)
+        self.assertTrue((root / NEW_PAGE).is_file())
+        _quiet(views.run_places, root)
+        self.assertFalse((root / PAGE).exists())
+        self.assertEqual(letter.read_text(encoding='utf-8'), f'From [[{NEW_STEM}|Fairview]].\n')
+
     def test_a_page_whose_name_differs_only_in_case_takes_the_places_name(self):
         # He capitalised the file in Obsidian. On Windows that is the same
         # file as the place's name, not "a file of his" in the way.
