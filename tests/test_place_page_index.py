@@ -292,6 +292,20 @@ class FreshnessTests(_TmpCase):
                 "SELECT path FROM notes_fts WHERE notes_fts MATCH 'depot'")]
         self.assertEqual(hits, [str(Path(moved))])
 
+    def test_a_page_whose_name_changed_only_in_case_keeps_the_index_fresh(self):
+        # He capitalised the file in Obsidian. On Windows the old name still
+        # opens it, and the index must not keep both spellings.
+        _index(self.root)
+        shouty = self.root / 'places' / f'Fairview_{PLACE}.md'
+        (self.root / PAGE).rename(shouty)
+        res = _quiet(views.run_places, self.root)
+        self.assertNotEqual(res.exit_code, 3)
+        self.assertTrue(_fresh(self.root))
+        with _db(self.root) as conn:
+            hits = [r[0] for r in conn.execute(
+                "SELECT path FROM notes_fts WHERE notes_fts MATCH 'depot'")]
+        self.assertEqual(len(hits), 1, hits)
+
     def test_another_records_edit_still_needs_fha_index(self):
         # Only the pages are caught up: an edited person record still stales
         # the index, so `fha views places` still refuses.

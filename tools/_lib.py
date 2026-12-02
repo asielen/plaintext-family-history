@@ -30308,6 +30308,7 @@ def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
 
 def resync_place_page_rows(
     archive_root: Path, paths: list[Path] | tuple[Path, ...],
+    removed: list[Path] | tuple[Path, ...] = (),
 ) -> str:
     """Re-read place pages the tools just wrote into the index: each page's
     search text in `notes_fts` and its prose citations, so the index stays as
@@ -30324,11 +30325,17 @@ def resync_place_page_rows(
     indexed (`place_page_prose_lines`), so rewriting them changes no search
     text; the citation rows are re-read because their line numbers can move.
 
+    `removed` names pages that left a name (deleted, or moved or renamed
+    to another): their rows and manifest entries are dropped before `paths`
+    are read, without looking at the disk, since on Windows a name that
+    differs only in case still opens the moved file.
+
     Returns 'indexed', 'index_absent' (no usable index: the caller says to
     run `fha index`) or 'index_error' (a page would not read, or the write
     failed: that page's rows are the old ones and the caller must say so)."""
     paths = [Path(p) for p in paths]
-    if not paths:
+    removed = [Path(p) for p in removed]
+    if not paths and not removed:
         return 'indexed'
     archive_root = Path(archive_root)
     db_path = archive_root / '.cache' / 'index.sqlite'
@@ -30345,23 +30352,27 @@ def resync_place_page_rows(
                 conn.execute('BEGIN IMMEDIATE')
                 fts_rowids = notes_fts_rowids_by_path(conn)
                 alias_map = resolve_map_from_aliases(conn)
-                for path in paths:
+                for path in removed:
                     try:
                         rel = str(path.relative_to(archive_root))
                     except ValueError:
                         had_error = True
                         continue
-                    gone = not path.exists()
+                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
+                    mtimes[Path(rel).as_posix()] = None
+                for path in paths:
                     try:
-                        text = '' if gone else read_text_exact(path)
-                    except (OSError, UnicodeDecodeError):
+                        rel = str(path.relative_to(archive_root))
+                        text = read_text_exact(path)
+                    except (ValueError, OSError, UnicodeDecodeError):
                         had_error = True
                         continue
                     delete_notes_fts_path(conn, fts_rowids, rel)
                     conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
-                    if gone or not is_place_page(path, text):
-                        # A page deleted or renamed by hand, or no longer a
-                        # page: its rows go, and the manifest forgets it.
+                    if not is_place_page(path, text):
+                        # No longer a page (its `aliases:` lost the ID): its
+                        # rows go, and the manifest forgets it.
                         mtimes[Path(rel).as_posix()] = None
                         continue
                     search = place_page_search_text(text)
@@ -30410,10 +30421,11 @@ def catch_up_place_pages(archive_root: Path) -> str:
     changed = diff['added'] + diff['removed'] + diff['modified']
     if not changed:
         return 'fresh'
-    paths = [archive_root / rel for rel in changed]
-    if not all(is_place_note_path(p, archive_root) for p in paths):
+    if not all(is_place_note_path(archive_root / rel, archive_root) for rel in changed):
         return 'not_pages_only'
-    status = resync_place_page_rows(archive_root, paths)
+    status = resync_place_page_rows(
+        archive_root, [archive_root / rel for rel in diff['added'] + diff['modified']],
+        removed=[archive_root / rel for rel in diff['removed']])
     return 'caught_up' if status == 'indexed' else status
 
 
