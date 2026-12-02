@@ -5092,6 +5092,11 @@ def _place_tie_when(word: str, spans: list) -> str:
     if word in _PLACE_STAY_TIES:
         los = [lo for lo, _hi in spans if lo is not None]
         his = [hi for _lo, hi in spans if hi is not None]
+        if los and his:
+            # "Before 1900" and "from 1905" together read 1900-1905, never
+            # backwards: the span runs from the earliest known year to the latest.
+            years = los + his
+            return _place_span_text(min(years), max(years))
         return _place_span_text(min(los) if los else None, max(his) if his else None)
     texts = []
     for lo, hi in sorted(spans, key=lambda s: (s[0] is None and s[1] is None,

@@ -247,6 +247,12 @@ class TieYearTests(unittest.TestCase):
                          '1898, 1903')
         self.assertEqual(site._place_tie_when('buried', [(None, None)]), '')
 
+    def test_a_stay_before_one_year_and_after_a_later_one_never_reads_backwards(self):
+        # "lived there before 1900" and "lived there from 1905" span 1900-1905,
+        # not "1905-1900".
+        self.assertEqual(site._place_tie_when('lived', [(None, 1900), (1905, None)]),
+                         '1900–1905')
+
 
 if __name__ == '__main__':
     unittest.main()
