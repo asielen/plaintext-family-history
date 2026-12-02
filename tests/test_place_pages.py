@@ -42,6 +42,8 @@ import places  # noqa: E402
 import views  # noqa: E402
 from _lib import (  # noqa: E402
     LinkWriter,
+    indexed_places,
+    place_page_list_bodies,
     is_place_page,
     load_fha_yaml,
     scan_place_note_stems,
@@ -364,6 +366,21 @@ class RefreshTests(_TmpCase):
         self.assertNotIn('(undated) - event: [[e-5h4rq3mh5j', years)
         self.assertRegex(years, r'- \S.* 1871 - event: \[\[e-5h4rq3mh5j')
         self.assertLess(years.index('e-5h4rq3mh5j'), years.index('June 1880'))
+        # A member claim that says it did NOT happen in 1870 never dates it.
+        import sqlite3
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        try:
+            member = conn.execute("SELECT claim_id FROM event_claims WHERE LOWER(event_id) = "
+                                  "'e-5h4rq3mh5j' ORDER BY claim_id LIMIT 1").fetchone()[0]
+            conn.execute("UPDATE claims SET negated = 1, date_edtf = '1870', "
+                         "date_min = '1870-01-01', date_max = '1870-12-31' WHERE id = ?",
+                         (member,))
+            conn.commit()
+            bodies = place_page_list_bodies(conn, PLACE, indexed_places(conn))
+        finally:
+            conn.close()
+        line = next(ln for ln in bodies['timeline'].split('\n') if 'e-5h4rq3mh5j' in ln)
+        self.assertNotIn('1870', line)
 
     def test_words_typed_after_the_last_list_are_kept(self):
         root = _archive(self.tmp, 'eof')

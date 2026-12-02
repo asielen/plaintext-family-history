@@ -19315,6 +19315,7 @@ def place_page_list_bodies(conn: sqlite3.Connection, lid: str,
                 first = conn.execute(
                     'SELECT date_edtf, date_min, date_max FROM claims '
                     f'WHERE LOWER(id) IN ({mmarks}) AND status = \'accepted\' '
+                    'AND COALESCE(negated, 0) = 0 '
                     "AND date_edtf IS NOT NULL AND date_edtf != '' "
                     'ORDER BY date_min, id LIMIT 1', members).fetchone()
                 if first:
