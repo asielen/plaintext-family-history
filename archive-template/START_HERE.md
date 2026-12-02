@@ -85,6 +85,7 @@ Here `photos/1880/portrait.jpg` is the file `D:/Family Photos/1880/portrait.jpg`
 ## The other folders
 
 - `places/places.yaml`: every place, with its `l-` code and, where known, its map position.
+- `places/`, beside it, where present: a page for a place someone chose to write about (a house, a cemetery), named after the place and its `l-` code. It holds what the place was and its stories; its last lists (`## Who was here`, `## Through the years`, `## Sources`) are kept up to date by the tools from the records.
 - `events/`, where present: one file per family event that was given a record of its own (a wedding, a funeral, a reunion). Its top part says what it was (`title:`, `kind:`, `date:`, `place:`), whose event it was (`subjects:`; `none` means it belonged to everyone there), who was there (`people:`) and the records that describe it (`sources:`, `claims:`). Below that, `## Story` tells the day once, citing the sources like a biography. An event proves nothing by itself; the facts are in its sources.
 - `notes/`: research notes. `notes/questions.md` holds open questions and working answers; `notes/research-log.md` lists searches already made, including the ones that found nothing; `notes/surnames/`, where present, holds notes about a family name.
 - `inbox/`: new material waiting to be filed.

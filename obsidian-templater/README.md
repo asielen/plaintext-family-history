@@ -12,7 +12,7 @@ This pack is a convenience and is **not part of the archive itself.** It lives o
 | `new-source.md` | A source record (`title`, `source_type`, `## Claims`, `## Notes`) |
 | `graph.json` | A sample Obsidian graph config (dim `people/stubs/`, brighten curated) |
 
-There is no `new-place.md`: places live in the single `places/places.yaml` registry (SPEC §15) rather than one file per place, so there is nothing to template.
+There is no `new-place.md`: places live in the single `places/places.yaml` registry (SPEC §15), and a place's own page is made by `fha places page <l-id>`, so there is nothing to template.
 
 ## Install
 

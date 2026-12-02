@@ -2,9 +2,10 @@
 name: place-research
 description: >
   Run when the human says "fill in Suwałki's history" / "what was this town like then?" / "flesh out this
-  place". Pulls the place's neighborhood, drafts dated `history:` entries and place notes (context prose,
-  loose citations OK), links `[[l-…]]`/`[[p-…]]`, and proposes registry entries for `fha confirm place` to
-  write. Never edits `places.yaml` coordinates without human confirmation.
+  place". Pulls the place's neighborhood, drafts dated `history:` entries, a short registry note and
+  longer prose for the place's page (context prose, loose citations OK, AI-DRAFT marked), links
+  `[[l-…]]`/`[[p-…]]`, and proposes registry entries for `fha confirm place` to write. Never edits
+  `places.yaml` coordinates without human confirmation, and never writes inside a page's generated lists.
 ---
 
 # place-research
@@ -20,7 +21,9 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
 - **Never edit `places.yaml` coordinates without explicit human confirmation** (AGENTS.md §"Don'ts"). Coordinates anchor a place's identity: you draft history and notes, and you don't move the pin.
 - **Registry writes go through `fha confirm place`, not by hand.** Minting or merging an `l-id` and relinking claims is the deterministic tool's job.
 - **Context prose reads as context.** Loose citations are fine for a town's background; a bare vital fact still needs a source. Write history so a reader sees it as background.
-- **Respect privacy** on any person you cross-link into place notes.
+- **Long prose goes on the place's page, in AI-DRAFT markers.** The registry's `notes:` holds a line or two; anything longer (what the town was, the story of the house) goes on the place's page (SPEC §15), which the human accepts with `fha confirm draft <l-id>`. A place with no page gets one only on his yes.
+- **The page's generated parts are the tools'.** Never write between a `<!-- GENERATED-BEGIN … -->` and its `<!-- GENERATED-END … -->` (the facts under the title, and the lists under `## Who was here`, `## Through the years` and `## Sources`), and leave the purpose block at the top as it is.
+- **Respect privacy** on any person you cross-link into place notes or a page.
 
 ## Flow
 
@@ -38,7 +41,25 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
      - {period: "1858/1861", hierarchy: "Fairview, Breton Co., Kansas Territory, USA"}
      - {period: "1861/..",   hierarchy: "Fairview, Breton County, Kansas, USA"}
    ```
-   Translate the human's plain words into EDTF periods yourself ("became a state in 1861" → the interval boundary). Write context prose (what the town was, the railroad boom, the parish it belonged to) into the place's `notes:`, clearly as background. Cross-link `[[l-…]]` for related or parent places and `[[p-…]]` where a person belongs in the story. A loose citation (a county history, a general reference) is acceptable for context; a hard fact still wants its `[[s-…]]`.
+   Translate the human's plain words into EDTF periods yourself ("became a state in 1861" → the interval boundary). A line or two of background (when the town was laid out, the parish it belonged to) can go in the place's `notes:` with `fha places note <l-id> --text "…" --dry-run`, then without `--dry-run` on his yes. Longer context prose goes on the place's page (step 2b). Cross-link `[[l-…]]` for related or parent places and `[[p-…]]` where a person belongs in the story. A loose citation (a county history, a general reference) is acceptable for context; a hard fact still wants its `[[s-…]]`.
+
+2b. **Write the longer prose on the place's page.** The page is `places/{slug}_{l-id}.md`. `fha places page <l-id> --dry-run` tells you which case you are in: it says "already has a page" and names the file, or it previews making one. If there is none, say what you would write and ask whether to make one; on his yes:
+   ```
+   fha places page <l-id>
+   ```
+   In an archive with `links: obsidian` this turns the place's generated note into the page under the same file name, so existing links still open it. Then write under the page's own sections, whichever fits:
+   - `## Description`: what the place is or was, in a short paragraph or two.
+   - `## Stories`: a family story set there, only from what the archive holds (a Story block, a transcript, an anecdote he told).
+   - `## Biography`: the place's own history in order, when there is enough for it. It is not scaffolded; add the heading above `## Stories`.
+   - `## Research Notes`: your working notes (what you checked, which reference you used, what is still unclear). This section never publishes.
+
+   A section that holds only `*(none yet)*` is empty: replace that line with your text. Leave any paragraph he wrote exactly as it is and add yours before or after it. Wrap everything you write (Research Notes included) in a marker placed at the end of the block, as `write-biography` does:
+   ```markdown
+   <!-- AI-DRAFT 2026-07-01 {your-model-id} - place description drafted from the county history and accepted claims -->
+   ```
+   Background prose cites loosely (a county history, a general reference); a fact about the family still cites its `[[s-…]]` from an accepted claim. Show him the text, then offer `fha confirm draft <l-id> --dry-run` and run it without `--dry-run` only when he accepts. Never edit the marker by hand.
+
+   **A restricted place** (`restricted:` in its registry entry, or one the family site leaves off because only living or private people are recorded there) can have a page like any other. Say plainly that what you write stays at home: the family site gives the place no page, so none of it publishes. Never add or remove `restricted:` yourself.
 
 3. **Where a recurring unlinked place-text needs a registry entry, propose it and let the tool write it.**
    ```
@@ -59,7 +80,7 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
    fha lint
    fha places lint                    # registry hygiene: orphan l-ids, duplicates, dangling within: links
    ```
-   In an archive whose `fha.yaml` says `links: obsidian`, also run `fha views places` after the reindex: it rebuilds the place's Obsidian note from the new `history:` and `notes:`, and gives a new place its note.
+   Then run `fha views places` after the reindex. In an archive whose `fha.yaml` says `links: obsidian` it rebuilds the place's Obsidian note from the new `history:` and `notes:` and gives a new place its note; in either link mode it brings each place page's facts and lists up to date. If you wrote links by hand on a page in an Obsidian-mode archive, run `fha normalize-links --write` first (_STANDARD.md §11).
 5. **If a specific place (a town, village, church or cemetery) has no coordinates, offer to look them up.** A country, state or historic region ("Prussia") needs none; leave it as it is. After the reindex:
    ```
    fha places geocode --place <l-id> --dry-run   # what GeoNames found: coordinates, missing county/state/country
@@ -72,13 +93,15 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
 
 - **No coordinate in `places.yaml` is changed without an explicit human confirmation.**
 - Registry entries are minted or merged via `fha confirm place`, never by hand-editing `places.yaml`.
-- Dated `history:` and place notes read as context; a bare fact still carries a source.
+- Dated `history:`, place notes and page prose read as context; a bare fact still carries a source.
+- A place page is made only on the human's yes (`fha places page`). Everything written on it sits in AI-DRAFT markers until `fha confirm draft <l-id>`, and nothing is written inside its GENERATED regions or its purpose block.
 - Extend existing registry entries; never overwrite a human's `hierarchy`/`alt_names`/`notes`.
 - Any record ID written into place notes or history prose is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured registry fields and tool arguments (_STANDARD.md §11).
-- Place notes and `history:` prose keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
+- Place notes, page prose and `history:` prose keep each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
 
 ## Done when
 
 - Researching a place in a session on `example-archive` drafts dated `history:` with `[[l-…]]` links and proposes any registry write via `fha confirm place`.
+- Longer prose lands on the place's page inside `<!-- AI-DRAFT … -->` markers, the page made only on the human's yes, and the page's GENERATED regions are byte for byte as `fha views places` wrote them.
 - **No** coordinate in `places.yaml` is changed without an explicit human confirmation.
 - `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9), and `fha places lint` stays clean.

@@ -60,6 +60,8 @@ fha repositories --place Fairview --year 1860 --record birth   # which archives 
 fha source new --type proof-argument --title "When Thomas was born"   # start a written proof argument
 fha event new --title "Hartley-Cole wedding" --kind wedding --subjects p-aaaa,p-bbbb --claim c-aaaa --dry-run   # gather one wedding's records into one event (subjects: whose event it is)
 fha event add e-aaaa --source s-aaaa   # add another record of that day to the event
+fha places page l-aaaa        # give a place (the family farm, a cemetery) a page of its own to write in
+fha confirm draft l-aaaa      # accept what the assistant drafted on that page (also works for a person: p-aaaa)
 fha calendar today            # who in the family was born, married or died on this day?
 fha calendar --format html     # a printable wall calendar for this year (lands in generated/views/; names living relatives, so keep it private)
 fha calendar --birthdays      # living relatives' birthdays in the next 30 days, for you only
@@ -135,7 +137,7 @@ Relationships work the same way: under a person, list who they connect to and ho
 | `inbox/` | New material waiting to be processed: your to-file pile. |
 | `sources/` | One record per piece of evidence (a document, photo, interview). |
 | `people/` | The people in your tree, in numbered family-couple folders. |
-| `places/` | The list of places, with their locations. |
+| `places/` | The list of places, with their locations (`places.yaml`), and a page for each place you chose to write about. |
 | `events/` | A record for each wedding, funeral or reunion you chose to gather into one, with its story. Appears once you make the first. |
 | `notes/` | Research in progress and your running questions. `notes/records-to-get.md` is your list of records to order or visit, by where you send for them; it never leaves the archive. |
 | `fha.yaml` | The one settings file: where your photos and documents live. If you point one outside the archive, its empty folder inside the archive is removed. |
@@ -152,7 +154,7 @@ A clipping that names nobody in your family is filed as `ephemera`: kept and sea
 
 1. **Nothing becomes a fact until *you* accept it.** The assistant only suggests.
 2. **Photos are never renamed in your library.** Drop them in as they are; their ID is stored inside the file.
-3. **Mark anything private with `restricted`.** A person, a fact, a source, an event or an old name marked restricted stays in your archive and is left out of anything you share. A place marked restricted (a relative's current address) keeps its name wherever a record writes it, but the family website gives it no page or map pin.
+3. **Mark anything private with `restricted`.** A person, a fact, a source, an event or an old name marked restricted stays in your archive and is left out of anything you share. A place marked restricted (a relative's current address) keeps its name wherever a record writes it, but the family website gives it no page or map pin. An address where only living or private people are recorded is kept off the same way with no marker; write `restricted: false` on a town's entry if it was caught by mistake.
 
 ---
 

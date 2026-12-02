@@ -238,7 +238,7 @@ Make a backup at the end of any session where you added something you'd hate to 
 | `inbox/` | New material waiting to be processed: your to-file pile. |
 | `sources/` | One record per piece of evidence (a document, a photo, an interview). |
 | `people/` | The people in your tree, in numbered family-couple folders. |
-| `places/` | The list of places, with their locations. |
+| `places/` | The list of places, with their locations (`places.yaml`), and a page for each place you chose to write about. |
 | `events/` | One record for each wedding, funeral or reunion you chose to gather into one, with its story. It appears once you make the first. |
 | `notes/` | Research in progress and your running list of questions. |
 | `fha.yaml` | The one settings file: where your photos and documents live. |

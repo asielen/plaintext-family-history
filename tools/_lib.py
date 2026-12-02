@@ -19169,8 +19169,8 @@ def write_marker_region(
 
 PLACE_PAGE_SUBCOMMAND = 'fha views places'
 PLACE_FACTS_REGION = 'facts'
-# (region name, the `## ` heading it fills), in page order. These three
-# sections belong to the tools whole (SPEC §15).
+# (region name, the `## ` heading it fills), in page order. Only the lines
+# between each list's markers are the tools' (SPEC §15).
 PLACE_PAGE_LIST_REGIONS: tuple[tuple[str, str], ...] = (
     ('people', 'Who was here'),
     ('timeline', 'Through the years'),
