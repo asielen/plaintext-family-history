@@ -47,7 +47,8 @@ THOMAS = 'p-de957bcda1'
 MARKED_COORDS = ('39.812', '-95.604', '-95.605')
 LIVING_COORDS = ('39.795', '-95.591')
 THOMAS_SOURCE = 'sources/other/hartley-family-notes_s-fa1234567b.md'
-BRADFORD_SOURCE = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
+CENSUS_SOURCE = 'sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md'
+BRADFORD_SOURCE ='sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
 
 
 def _copy_example(dest: Path) -> Path:
@@ -211,18 +212,31 @@ class ChangedArchiveTests(unittest.TestCase):
         self.assertNotIn('88 Elm St', ' '.join(res['notes'] or []))
 
     def test_a_living_cousins_claim_in_a_published_source_does_not_give_the_address_a_page(self):
-        # The Hartley notes publish for Thomas; a living Bradford's address
-        # claim written in the same notes must not put 88 Elm St on the site.
-        _add_claim(self.root, THOMAS_SOURCE, (
-            '- value: Alex James Bradford lives at 88 Elm Street\n'
-            f'  id: c-b0000000be\n  place: {LIVING_ONLY}\n  type: residence\n'
+        # The 1880 census keeps its page for Thomas (dead) even though it
+        # names living Alex in his household. Alex's own address claim in the
+        # same census must not put his house on the site.
+        _add_places(self.root, f'- id: l-b0000000c2\n  name: Oak Street house\n'
+                               f'  within: {FAIRVIEW}\n  coords: [39.7222, -95.4222]\n')
+        _add_claim(self.root, CENSUS_SOURCE, (
+            '- value: Thomas Edward Hartley household, with Alex James Bradford\n'
+            f'  id: c-b0000000d1\n  place: {FAIRVIEW}\n  type: census\n'
+            '  persons:\n    - "[[p-de957bcda1|Thomas Edward Hartley]]"\n'
+            '    - "[[p-0a1b2c3d4e|Alex James Bradford]]"\n'
+            '  date: 1880\n  status: accepted\n  reviewed: 2026-12-02\n'
+            '  roles:\n    head: p-de957bcda1\n    household_member: p-0a1b2c3d4e\n'))
+        _add_claim(self.root, CENSUS_SOURCE, (
+            '- value: Alex James Bradford lives on Oak Street\n'
+            '  id: c-b0000000d2\n  place: l-b0000000c2\n  type: residence\n'
             '  persons:\n    - "[[p-0a1b2c3d4e|Alex James Bradford]]"\n'
             '  date: 2020\n  status: accepted\n  reviewed: 2026-12-02\n'
             '  roles:\n    subject: p-0a1b2c3d4e\n'))
         res = _build(self.root, self.out)
-        self.assertFalse((self.out / 'places' / f'{LIVING_ONLY}.html').exists())
-        self.assertNotIn(LIVING_ONLY, _all_text(self.out))
-        self.assertIn('88 Elm St', ' '.join(res['notes'] or []))
+        self.assertTrue((self.out / 'sources' / 's-4f5f215e60.html').exists())  # census publishes
+        self.assertFalse((self.out / 'places' / 'l-b0000000c2.html').exists())
+        text = _all_text(self.out)
+        self.assertNotIn('l-b0000000c2', text)
+        self.assertNotIn('39.7222', text)
+        self.assertIn('Oak Street house', ' '.join(res['notes'] or []))
 
     def test_an_empty_church_is_not_said_to_hold_living_people(self):
         _add_places(self.root, f'- id: l-b0000000bf\n  name: Fairview Chapel\n  within: {FAIRVIEW}\n')
