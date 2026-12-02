@@ -85,9 +85,9 @@
   {% endif %}
 
   {% if place.people %}
-  <h2>People associated</h2>
-  <ul>
-    {% for p in place.people %}<li>{{ p.html }} <span class="note">{{ p.count }} record{{ '' if p.count == 1 else 's' }}</span></li>{% endfor %}
+  <h2>Who was here</h2>
+  <ul class="place-people">
+    {% for p in place.people %}<li>{{ p.html }}{% if p.ties %}: {{ p.ties }}{% endif %}{% if p.sources_html %} <span class="note">({{ p.sources_html }})</span>{% endif %}</li>{% endfor %}
   </ul>
   {% endif %}
 
@@ -109,6 +109,25 @@
   </table>
   {% else %}
   <p class="empty">No events recorded at this place yet.</p>
+  {% endif %}
+
+  {% if place.photos %}
+  <h2>Photographs</h2>
+  <div class="photo-strip">
+    {% for p in place.photos %}
+    <figure>
+      {% if p.href %}<a href="{{ p.full_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ p.href }}" alt="{{ p.caption or place.name }}"></a>{% endif %}
+      {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
+    </figure>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if place.sources %}
+  <h2>Sources</h2>
+  <ul class="place-sources">
+    {% for s in place.sources %}<li>{{ s }}</li>{% endfor %}
+  </ul>
   {% endif %}
 </article>
 {% endblock %}
