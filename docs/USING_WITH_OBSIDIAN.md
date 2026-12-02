@@ -41,6 +41,8 @@ To turn it on:
 
 From then on, every tool that writes a link writes it by file name. `fha lint` reports any link Obsidian cannot follow (warning W161): an ID link typed by hand, or a file name a rename has since changed. The fix it names is the same command, `fha normalize-links --obsidian --write`.
 
+A record shown inside a note with `![[…]]` (an embed, like `![[hartley__thomas_edward_p-de957bcda1]]`) counts as a link to that record: lint checks it, `fha normalize-links --obsidian` writes it by file name, a rename updates it, and an export reads it back to the ID form, so a living relative's file name does not travel out with it. An embed of Tom's research notes or his timeline stays on that file, and follows his rename to its new name. Embeds of pictures, scans and recordings (`![[farm.jpg]]`) are never changed, and neither is a photo you put in your writing by its source's ID for the family site (`![[s-ea61339378|Margaret on the porch]]`, see CUSTOMIZING_SITE.md): it keeps that form, and lint does not warn about it.
+
 A few links stay as they are in this mode:
 
 - **A place with no note yet** keeps the ID form, `[[l-…|Fairview]]`, until `fha views places` writes its note.

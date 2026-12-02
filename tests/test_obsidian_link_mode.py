@@ -187,8 +187,8 @@ class LinkWriterTests(unittest.TestCase):
         text = f'[[{TOM_STEM}|Tom]] [[{CLAIM_STEM}|{CLAIM}]]'
         self.assertEqual(self.obs.convert_counted(text), (text, 0, []))
 
-    def test_places_embeds_unknown_ids_and_names_are_left(self):
-        text = (f'![[{CENSUS}]] [[p-0000000000|Nobody]] '
+    def test_places_pictures_unknown_ids_and_names_are_left(self):
+        text = (f'![[{CENSUS_STEM}.jpg]] [[p-0000000000|Nobody]] '
                 '[[Grandpa Joe]] [[h-0000000000]]')
         self.assertEqual(self.obs.convert_counted(text), (text, 0, []))
         # A place link is left only while the place has no note or page; the
@@ -231,10 +231,10 @@ class ReadingBackTests(unittest.TestCase):
     def test_links_to_id_form_reads_file_names_back(self):
         text = (f'[[{TOM_STEM}|Tom]] [[{CENSUS_STEM}|{CENSUS}]] [[{CENSUS_STEM}#Notes]] '
                 f'[[{CLAIM_STEM}#Claims|{CLAIM}]] [[{TOM}|Tom]] [[{PLACE}|Fairview]] '
-                f'![[{CENSUS_STEM}]] [[my_notes]]')
+                f'![[{CENSUS_STEM}]] ![[{CENSUS_STEM}.jpg]] [[my_notes]]')
         self.assertEqual(links_to_id_form(text), (
             f'[[{TOM}|Tom]] [[{CENSUS}]] [[{CENSUS}#Notes]] [[{CLAIM}]] [[{TOM}|Tom]] '
-            f'[[{PLACE}|Fairview]] ![[{CENSUS_STEM}]] [[my_notes]]'))
+            f'[[{PLACE}|Fairview]] ![[{CENSUS}]] ![[{CENSUS_STEM}.jpg]] [[my_notes]]'))
 
 
 class RecordRewriteTests(unittest.TestCase):

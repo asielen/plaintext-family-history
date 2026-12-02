@@ -209,12 +209,16 @@ def _rewrite_wikilinks(
     form. ID-target links are already canonical and left alone, and so is a
     file-stem target (`[[hartley__thomas_edward_p-…|Tom]]`), which carries its
     ID at the end; an ambiguous name is collected (for the caller to report)
-    and left exactly as written."""
+    and left exactly as written. So is an `![[…]]` embed: `![[Fairview]]`
+    shows the file of that name inside his note, and Obsidian finds an
+    embed by its file name only, so an ID would break it."""
     edits = 0
     ambiguous: list[str] = []
 
     def repl(m: re.Match) -> str:
         nonlocal edits
+        if m.start() > 0 and text[m.start() - 1] == '!':
+            return m.group(0)
         target, _display = link_parts(m.group(1), m.group(3))
         if id_type_of(target):
             return m.group(0)   # already an ID or file-stem link: leave it

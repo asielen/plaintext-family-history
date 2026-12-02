@@ -14964,12 +14964,28 @@ def link_mode(fha_config: dict | None) -> str:
     return link_mode_setting(fha_config)[0]
 
 
-# A double-bracket link on one line, not an `![[…]]` embed: 1 target,
-# 2 `#fragment` (with its `#`), 3 display. Inside a table Obsidian writes the
-# separator as `\|`; the backslash then ends group 1 or 2, and
-# `_split_written_link` takes it off.
+# A double-bracket link on one line: 1 target, 2 `#fragment` (with its `#`),
+# 3 display. Inside a table Obsidian writes the separator as `\|`; the
+# backslash then ends group 1 or 2, and `_split_written_link` takes it off.
+# An `![[…]]` embed matches too, its `!` just outside the match, so every
+# rewrite keeps it: Tom's profile shown inside a note is a link to his record
+# and follows his rename like any other (SPEC §18). Only a target that is a
+# record's ID or file stem is ever rewritten, so a picture or a scan
+# (`![[census_s-….jpg]]`, which ends in `.jpg`, not in an ID) is left as written.
 _WRITE_LINK_RE = re.compile(
-    r'(?<!!)\[\[([^\[\]|#\r\n]+?)(#[^\[\]|\r\n]*)?(?:\|([^\[\]\r\n]*))?\]\]')
+    r'\[\[([^\[\]|#\r\n]+?)(#[^\[\]|\r\n]*)?(?:\|([^\[\]\r\n]*))?\]\]')
+
+
+# A person file name that ends in a companion kind (SPEC §13): 1 the kind as
+# written (`research`, `view_timeline`), 2 the person's ID.
+_PERSON_COMPANION_TAIL_RE = re.compile(
+    r'^.+?_((?:view_)?(?:' + '|'.join(sorted(map(re.escape, COMPANION_KINDS)))
+    + rf'))_({_TOKEN_ID})$', re.I)
+
+
+def _is_embed(m: re.Match) -> bool:
+    """True when a `_WRITE_LINK_RE` match is written as an `![[…]]` embed."""
+    return m.start() > 0 and m.string[m.start() - 1] == '!'
 
 
 def _split_written_link(m: re.Match) -> tuple[str, str, str | None, bool]:
@@ -15031,6 +15047,8 @@ class LinkWriter:
         # Set by `rewrite_stale_stem_links(keep_stems=…)`: lowercased file
         # stems a follow-only link is left on, because a file has that name.
         self._keep_stems: set[str] = set()
+        # Set by `expect_renamed`: each record's file stem before the rename.
+        self._prior_stems: dict[str, str] | None = None
 
     @property
     def obsidian(self) -> bool:
@@ -15202,6 +15220,7 @@ class LinkWriter:
             self._stems = self._scan_stems()
         if self._survivors is None:
             self._survivors = self._scan_survivors()
+        self._prior_stems = dict(self._stems)
         only = {normalize_id(str(i)) for i in ids}
         for rid, stem in (stems or {}).items():
             rid = normalize_id(str(rid))
@@ -15270,8 +15289,14 @@ class LinkWriter:
           [[l-…]] / [[l-…|Fairview]]       → [[place_note_stem|Name]] / [[place_note_stem|Fairview]]
           [[e-…]]                          → [[event_stem|e-…]]
           [[old_stem_p-…|Tom]]             → [[person_stem|Tom]] (renamed since)
+          ![[p-…]] / ![[old_letter_s-…|the letter]] → ![[person_stem]] / ![[source_stem|the letter]]
+          ![[s-…|On the porch]]            → unchanged (a photo for the site; a merge moves it to the keeper's ID)
+          [[old_name_research_p-…]]        → [[person_stem's research file]], not the profile
 
-        The display a person wrote is kept, and so is a `#heading`. A link
+        The display a person wrote is kept, and so is a `#heading`. An
+        `![[…]]` embed of a record is rewritten like a link and keeps its `!`;
+        it never gains a display. An embed of a picture or any other file is
+        left as written: its target ends in a file extension, not an ID. A link
         with no display gets the person's or place's name, or the source's
         or event's ID (SPEC §18). Never an event's title: it can name a
         living guest, and the shared outputs print a link's display as
@@ -15326,19 +15351,39 @@ class LinkWriter:
         out.append(text[last:])
         return ''.join(out), edits, unfixable
 
+    def _companion_stem(self, written: str, pid: str, stem: str) -> str | None:
+        """The current file stem of the research or view file a person link
+        written by file name names (`…_research_p-…`, `…_view_timeline_p-…`),
+        or None when it names the profile. The kind is read from the name
+        against the profile's current stem and, during a rename, its stem
+        before the rename, so Marie Timeline Hartley's own profile is never
+        taken for a timeline."""
+        lower = written.lower()
+        if lower == stem.lower() or lower == (self._prior_stems or {}).get(pid, '').lower():
+            return None
+        m = _PERSON_COMPANION_TAIL_RE.match(written)
+        if not m or normalize_id(m.group(2)) != pid:
+            return None
+        return f'{stem[:-(len(pid) + 1)]}_{m.group(1)}_{stem[-len(pid):]}'
+
     def _convert_one(self, m: re.Match, text: str, unfixable: list[str],
                      yaml_values: bool, in_table: bool) -> str | None:
         """The stem form of one link match, or None to leave it as written."""
         written, fragment, raw_display, escaped = _split_written_link(m)
         tid, display = link_parts(written, raw_display)
         kind = id_type_of(tid)
+        # An embed shows the record inside his note, where Obsidian ignores
+        # link words, so it keeps the display it was written with and never
+        # gains one (a claim embed still takes the claim form, below).
+        embed = _is_embed(m)
         if kind is None and written.lower() in self._old_stems:
             # `[[old name]]`: Obsidian followed it by the file name a verb is
             # replacing. The words it showed stay as its display.
             tid = self._old_stems[written.lower()]
             kind = id_type_of(tid)
-            display = display if display is not None else written
-            raw_display = display
+            if not embed:
+                display = display if display is not None else written
+                raw_display = display
         if kind not in ('P', 'S', 'C', 'L', 'E'):
             return None
         tid = normalize_id(tid)
@@ -15352,6 +15397,17 @@ class LinkWriter:
             return None
         # In a table, the separator is the escaped one Obsidian writes.
         bar = '\\|' if in_table else '|'
+        if embed and kind == 'S' and id_type_of(written) == 'S' and not _STEM_TARGET_RE.match(written):
+            # `![[s-…|caption]]` is how he puts a photo in his writing
+            # (docs/CUSTOMIZING_SITE.md): the site shows the source's picture
+            # from it, so it stays in the ID form in both modes and only
+            # follows a source merge to the record that kept the picture.
+            target = self.survivor_of(tid)
+            if target == tid:
+                return None
+            sep = '\\|' if escaped else '|'
+            shown = f'{sep}{raw_display}' if raw_display is not None else ''
+            return f'[[{fmt_id_display(target)}{fragment}{shown}]]'
         if kind == 'C':
             if display is not None:
                 unfixable.append(m.group(0))
@@ -15369,11 +15425,20 @@ class LinkWriter:
         stem = self.stem_of(target)
         if not stem:
             return None
+        companion = (self._companion_stem(written, tid, stem)
+                     if kind == 'P' and target == tid else None)
+        if companion is not None:
+            # His research notes or Tom's timeline shown in a note stay what
+            # he put there, and follow a rename to the file's new name.
+            if companion == written and (raw_display is None or escaped == in_table):
+                return None
+            return (f'[[{companion}{fragment}{bar}{raw_display}]]' if raw_display is not None
+                    else f'[[{companion}{fragment}]]')
         if written == stem and target == tid and (raw_display is None or escaped == in_table):
             return None
         quoted = (m.start() > 0 and text[m.start() - 1] == '"'
                   and m.end() < len(text) and text[m.end()] == '"')
-        if self._follow_only:
+        if self._follow_only or embed:
             shown = raw_display
             return f'[[{stem}{fragment}{bar}{shown}]]' if shown is not None else f'[[{stem}{fragment}]]'
         if display is None and (quoted or not yaml_values):
@@ -15896,7 +15961,12 @@ def links_to_id_form(text: str, drop_names: Any = None) -> str:
     of them; the packet passes the people it withholds, with every name
     they have carried): the stem form fills in a person's name where the ID
     form had none, and the copy must not gain it, even after a rename has
-    left the filled-in name an old one."""
+    left the filled-in name an old one.
+
+    An `![[…]]` embed of a record reads back the same way and keeps its `!`
+    (`![[bradford__alex_james_p-…]]` → `![[p-…]]`), since its file name
+    names the person just as a link's does. An embed of a picture or any
+    other file (`![[census_s-….jpg]]`) is copied as written."""
     if '_' not in text or '[[' not in text:
         return text
     drop = drop_names if drop_names is not None else {}
@@ -18777,8 +18847,9 @@ def unlink_event_links(text: str, shown: Callable[[str], bool] = _NO_EVENT_IS_SH
     way a typed name does (§18). A bare `[[e-…]]`, or one whose link text is
     only a code (`[[stem|e-…]]`, what Obsidian mode writes), has no words of
     its own, so it is dropped whole, with the space before it, so no double space or
-    stray gap before a full stop is left. `shown(e_id)` says which events the
-    copy links; the default is none. Links to other records are untouched."""
+    stray gap before a full stop is left. An `![[e-…]]` embed goes the same
+    way, its `!` with it. `shown(e_id)` says which events the copy links; the
+    default is none. Links to other records are untouched."""
     if not text or not ID_RE.search(text):
         return text
     text = _tidy_spaced_event_links(text, shown)
@@ -18789,6 +18860,9 @@ def unlink_event_links(text: str, shown: Callable[[str], bool] = _NO_EVENT_IS_SH
         if id_type_of(tid) != 'E' or shown(normalize_id(tid)):
             continue
         before = text[pos:start]
+        if before.endswith('!'):
+            # An `![[e-…]]` embed: its `!` goes with it, or the reader sees a stray one.
+            before = before[:-1]
         if skip_lead:
             before = before.lstrip(' \t')
         skip_lead = False
