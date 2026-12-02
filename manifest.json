@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.52",
-  "generated": "2026-12-01",
+  "generated": "2026-12-02",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -111,7 +111,7 @@
     {
       "path": ".agents/skills/research-next/SKILL.md",
       "category": "operating",
-      "sha256": "4941866c20d49c58503a9ec3521af7e87b2b46d01897d1854060b586f44d4955",
+      "sha256": "b03acdbe9f2faa661b3c82cdd85a84bb212f558657eafda8aa3a2d2540fb1ea1",
       "spec_version": "2.52",
       "src": ".claude/skills/research-next/SKILL.md"
     },
@@ -139,7 +139,7 @@
     {
       "path": ".agents/skills/today/SKILL.md",
       "category": "operating",
-      "sha256": "3839075fee15437f109a2442d62d477856e4c8d84f9cdd37b7ef394bcdb046ef",
+      "sha256": "bc34b598a69aea7b10b39fe0f72b8bdc385b843ae3103c2116b935f5af1cfecb",
       "spec_version": "2.52",
       "src": ".claude/skills/today/SKILL.md"
     },
@@ -292,7 +292,7 @@
     {
       "path": ".claude/skills/research-next/SKILL.md",
       "category": "operating",
-      "sha256": "4941866c20d49c58503a9ec3521af7e87b2b46d01897d1854060b586f44d4955",
+      "sha256": "b03acdbe9f2faa661b3c82cdd85a84bb212f558657eafda8aa3a2d2540fb1ea1",
       "spec_version": "2.52"
     },
     {
@@ -316,7 +316,7 @@
     {
       "path": ".claude/skills/today/SKILL.md",
       "category": "operating",
-      "sha256": "3839075fee15437f109a2442d62d477856e4c8d84f9cdd37b7ef394bcdb046ef",
+      "sha256": "bc34b598a69aea7b10b39fe0f72b8bdc385b843ae3103c2116b935f5af1cfecb",
       "spec_version": "2.52"
     },
     {
@@ -1609,7 +1609,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "843b41b2e79ab99cba3860d3cbbd5770106a56d8be455686107ccfe92729c751",
+      "sha256": "8bc99e65f7efc62ee5a04f5f72975cda48e9a491a386a4b7673796fec2f8bba6",
       "spec_version": "2.52"
     },
     {
@@ -1694,7 +1694,7 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "ede24d0e1f14d423064c6f7a8cacdb4a573e2229c846f0b55ab83f06d90d811e",
+      "sha256": "de0c067f8283c08b81d87a49ffde6d9036866c1df66aa0ca04c0aaeba8d3d912",
       "spec_version": "2.52",
       "src": "SPEC.md"
     },
@@ -1780,7 +1780,7 @@
     {
       "path": "notes/questions.md",
       "category": "skeleton",
-      "sha256": "79dcbd0453b8ae78aa0c1d144c9ecfe5a249d4e564b5e21325e7ad0c900b51f5",
+      "sha256": "f0a0441a7ab55cf7c874be647f3fbfe83134effd1da14099b5aab0d7a4fd0987",
       "spec_version": "2.52",
       "src": "archive-template/notes/questions.md"
     },

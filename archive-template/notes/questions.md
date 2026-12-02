@@ -17,7 +17,7 @@ A guess only you make is a working answer. Anything someone else says (a family 
 - origin: human            # who raised it: human, or a tool that spotted a conflict
 - status: open             # open -> answered [[s-...]] (same as resolved), or closed (not pursuing)
 - refs: [p-__________]     # the people, sources, or claims this is about (their codes)
-- ask: Aunt Rose           # optional: who could answer it (search "- ask: Aunt Rose" before you call her)
+- ask: __________         # optional: who could answer it, by name (Aunt Rose) or code; search "- ask:" before you call
 - priority: high           # optional: high, normal or low (no line means normal)
 - id: h-__________         # from here down: only once you have a working answer
 - guess: Daniel Cole and Ruth Ames of Easton, New York

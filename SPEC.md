@@ -993,7 +993,7 @@ An entry is an `## Q:` heading, then one markdown list line per field. The `- ` 
 - `origin:`: `human` | `tool` | `agent`; machine questions are marked at birth.
 - `status:`: `open` · `answered [[s-…]]` · `resolved` · `closed (not pursuing)`. `answered` and `resolved` mean the same, and either may carry the link that settled it. Closing without an answer is a legitimate, recordable research outcome. The status is the question's; a guess that proved wrong is recorded in `context:` (§17a), not here.
 - `refs:`: a bracketed list of bare IDs, `[p-…, c-…]`, naming who and what the question is about.
-- `ask:`: optional; who can answer it, as a name or a person ID (`Aunt Rose`, `p-…`, `owner`). A question only a living relative can settle is put to her on the next call or visit, and `grep "^- ask: Aunt Rose"` lists everything to ask her.
+- `ask:`: optional; who can answer it, as a name or a person ID (`Aunt Rose`, `p-…`, `owner`). A question only a living relative can settle is put to her on the next call or visit, and a search for `- ask: Aunt Rose` (and her person ID, when she has one) lists what to ask her.
 - `priority:`: optional; `high` | `normal` | `low`. Absent means `normal`.
 - `id:`, `guess:`, `basis:`, `verify:`: present once the question has a working answer (step 2 of the ladder). The `h-` id is added with the guess and never changes or is reused; the people in `refs:` are the people the working answer is about.
 - `context:`: dated, origin-attributed findings indented beneath it and appended over time.
