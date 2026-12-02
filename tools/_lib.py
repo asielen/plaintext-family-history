@@ -15453,7 +15453,11 @@ def is_place_page(path: str | Path, text: str, name: object = _UNSET_NAME) -> bo
     lid = normalize_id(parsed['id_str'])
     if name is not _UNSET_NAME and path.stem != place_note_stem(lid, name):
         return False
-    if is_generated_text(text, after_frontmatter=True):
+    # A page whose title and purpose block he deleted opens with its facts
+    # region's `<!-- GENERATED-BEGIN` line: a region, not a whole-file header,
+    # so it is still his page.
+    if (is_generated_text(text, after_frontmatter=True)
+            and not is_generated_text(text, prefix='<!-- GENERATED-', after_frontmatter=True)):
         return False
     meta = parse_frontmatter_strict(text.lstrip(_BOM))
     aliases = meta.get('aliases') if isinstance(meta, dict) else None
@@ -19190,9 +19194,35 @@ def place_family(lid: str, places: list[dict]) -> list[str]:
     return out
 
 
-def _place_year(date_min: object) -> int | None:
-    text = str(date_min or '')[:4]
-    return int(text) if len(text) == 4 and text.isdigit() else None
+def place_tie_years(date_edtf, date_min, date_max) -> tuple[int | None, int | None]:
+    """The earliest and latest year one claim puts a person at a place, each
+    None where unknown, so a page or the site never shows "about 1885" as
+    1884 or "before 1890" as "1 to 1890". "About 1900" reads as 1900, not
+    1899 to 1901: a single date known to within a couple of years is its own
+    year, while a range ("1900/1910") keeps both ends. One rule for the
+    place page's lists and the site's place pages."""
+    if not date_edtf or not str(date_edtf).strip():
+        return None, None
+    try:
+        lo, hi = int(str(date_min)[:4]), int(str(date_max)[:4])
+    except (TypeError, ValueError):
+        return None, None
+    lo_y = lo if lo > 1 else None
+    hi_y = hi if hi < 9999 else None
+    text = str(date_edtf)
+    if lo_y and hi_y and hi_y - lo_y <= 2 and '/' not in text and '..' not in text:
+        m = re.match(r'(\d{4})', text)
+        if m:
+            return int(m.group(1)), int(m.group(1))
+    return lo_y, hi_y
+
+
+def _place_sort_key(date_edtf, date_min, date_max) -> str:
+    """A timeline line's place in order: by the year a reader sees ("about
+    1980" after "14 June 1979"), then by the exact date."""
+    lo, hi = place_tie_years(date_edtf, date_min, date_max)
+    year = lo if lo is not None else hi
+    return f'{year if year is not None else 9999:04d} {date_min or "9999"}'
 
 
 def _place_page_link(rid: str, name: object) -> str:
@@ -19224,10 +19254,11 @@ def place_page_list_bodies(conn: sqlite3.Connection, lid: str,
     marks = ','.join('?' * len(family))
     accepted = ("c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
                 f'AND LOWER(c.place_id) IN ({marks})')
-    claims = [dict(zip(('id', 'type', 'date_edtf', 'date_min', 'place_id', 'value',
-                        'source_id'), tuple(r)))
+    claims = [dict(zip(('id', 'type', 'date_edtf', 'date_min', 'date_max', 'place_id',
+                        'value', 'source_id'), tuple(r)))
               for r in conn.execute(
-                  'SELECT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.value, '
+                  'SELECT c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.place_id, '
+                  'c.value, '
                   f'c.source_id FROM claims c WHERE {accepted} ORDER BY c.id', family)]
     people_of: dict[str, list[tuple[str, object]]] = {}
     for r in conn.execute(
@@ -19265,7 +19296,7 @@ def place_page_list_bodies(conn: sqlite3.Connection, lid: str,
     in_event: set[str] = set()
     try:
         for r in conn.execute(
-                'SELECT id, title, date_edtf, date_min, place_id FROM events '
+                'SELECT id, title, date_edtf, date_min, date_max, place_id FROM events '
                 "WHERE COALESCE(restricted, 0) = 0 AND subjects IN ('list', 'none') "
                 f'AND LOWER(place_id) IN ({marks}) ORDER BY id', family):
             eid = normalize_id(str(r[0]))
@@ -19275,7 +19306,8 @@ def place_page_list_bodies(conn: sqlite3.Connection, lid: str,
                 'SELECT source_id FROM event_sources WHERE LOWER(event_id) = ? '
                 'ORDER BY source_id', (eid,))]
             events.append({'id': eid, 'title': r[1], 'date_edtf': r[2], 'date_min': r[3],
-                           'place_id': r[4], 'sources': list(dict.fromkeys(sources))})
+                           'date_max': r[4], 'place_id': r[5],
+                           'sources': list(dict.fromkeys(sources))})
             in_event.update(members)
     except sqlite3.Error:
         events = []     # an index from before events
@@ -19291,9 +19323,8 @@ def place_page_list_bodies(conn: sqlite3.Connection, lid: str,
                                        str(c['type'] or 'named').replace('_', ' '))
             if tie not in entry['ties']:
                 entry['ties'].append(tie)
-            year = _place_year(c['date_min'])
-            if year is not None:
-                entry['years'].append(year)
+            entry['years'] += [y for y in place_tie_years(
+                c['date_edtf'], c['date_min'], c['date_max']) if y is not None]
             sid = normalize_id(str(c['source_id']))
             if sid not in entry['sources']:
                 entry['sources'].append(sid)
@@ -19320,7 +19351,8 @@ def place_page_list_bodies(conn: sqlite3.Connection, lid: str,
                 f' - event: {_place_page_link(ev["id"], ev["title"])}{where(ev["place_id"])}')
         if ev['sources']:
             line += ' ' + ' '.join(cite(s) for s in ev['sources'])
-        rows.append((str(ev['date_min'] or '9999'), ev['id'], line))
+        rows.append((_place_sort_key(ev['date_edtf'], ev['date_min'], ev['date_max']),
+                     ev['id'], line))
     for c in claims:
         if normalize_id(str(c['id'])) in in_event:
             continue
@@ -19334,7 +19366,8 @@ def place_page_list_bodies(conn: sqlite3.Connection, lid: str,
         if value:
             line += f' - {value}' if subjects else f' {value}'
         line += f'{where(c["place_id"])} {cite(c["source_id"])}'
-        rows.append((str(c['date_min'] or '9999'), normalize_id(str(c['id'])), line))
+        rows.append((_place_sort_key(c['date_edtf'], c['date_min'], c['date_max']),
+                     normalize_id(str(c['id'])), line))
     timeline_lines = [r[2] for r in sorted(rows)]
 
     # ## Sources
@@ -19441,8 +19474,28 @@ def refresh_place_page(text: str, place: dict, facts_body: str,
     if status == 'damaged':
         problems.append(PLACE_FACTS_REGION)
     for name, heading in PLACE_PAGE_LIST_REGIONS:
-        if find_generated_region(new.split('\n'), name) == 'damaged':
+        # Only the lines between a list's two markers are the tools'. A line
+        # he types after the last list, or under a list whose markers he
+        # deleted, stays: the region is rewritten where its markers are, and
+        # a section with his words in it and no markers gets a fresh region
+        # at its top, above them.
+        found = find_generated_region(new.split('\n'), name)
+        if found == 'damaged':
             problems.append(name)
+            continue
+        if found is not None:
+            new, _status = write_marker_region(
+                new, region_name=name, subcommand=PLACE_PAGE_SUBCOMMAND,
+                body=list_bodies[name], notice=PLACE_LIST_NOTICE, create=False)
+            continue
+        lines = new.split('\n')
+        bounds = frontmatter_fence_span(lines)
+        located = section_bounds(lines, (bounds[1] + 1) if bounds else 0, heading)
+        if located is not None and any(ln.strip() for ln in lines[located[1]:located[2]]):
+            cr = '\r' if lines and lines[0].endswith('\r') else ''
+            region = render_generated_region(name, PLACE_PAGE_SUBCOMMAND, list_bodies[name],
+                                             notice=PLACE_LIST_NOTICE)
+            new = '\n'.join(_insert_block_at_line(lines, located[1], region, cr))
             continue
         new, _created = write_generated_region(
             new, heading=heading, region_name=name, subcommand=PLACE_PAGE_SUBCOMMAND,

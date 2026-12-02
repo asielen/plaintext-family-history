@@ -162,7 +162,7 @@ class MakePageTests(_TmpCase):
         # The lists come from accepted claims at the place.
         who = _section(text, 'Who was here')
         self.assertIn('[[p-de957bcda1|Thomas Edward Hartley]]: married, lived, worked, '
-                      '1871 to 1884 [[s-ea61339378]] [[s-4f5f215e60]] [[s-fa1234567b]]', who)
+                      '1871 to 1885 [[s-ea61339378]] [[s-4f5f215e60]] [[s-fa1234567b]]', who)
         years = _section(text, 'Through the years')
         self.assertIn('- February 1871 to March 1871 - event: '
                       '[[e-5h4rq3mh5j|Hartley-Cole wedding]]', years)
@@ -225,6 +225,17 @@ class MakePageTests(_TmpCase):
         self.assertEqual(res.exit_code, 3)
         self.assertIn('is not a place ID', res.messages[0].text)
         self.assertFalse((root / PAGE).exists())
+
+    def test_a_page_under_an_old_name_is_not_made_twice(self):
+        root = _archive(self.tmp, 'oldname')
+        old = root / 'places' / f'fairview-town_{PLACE}.md'
+        (root / PAGE).rename(old)
+        before = _tree(root)
+        res = _quiet(places.run_place_page, root, PLACE)
+        self.assertEqual(res.exit_code, 1)
+        self.assertEqual(res.data['status'], 'exists')
+        self.assertIn(f'places/fairview-town_{PLACE}.md', res.messages[0].text)
+        self.assertEqual(_tree(root), before)
 
     def test_dry_run_writes_nothing(self):
         root = _archive(self.tmp, 'dry', keep_page=False)
@@ -324,6 +335,88 @@ class RefreshTests(_TmpCase):
         self.assertEqual(_section(new, 'Who was here'), _section(text, 'Who was here'))
         self.assertEqual(_section(new, 'Description'), _section(text, 'Description'))
         self.assertIn('- **Coordinates:** 39.81, -95.6', new)
+
+    def test_a_fuzzy_date_reads_as_its_own_year(self):
+        # "About 1885" is 1885, not 1884; "before 1890" is not "1 to ...".
+        root = _archive(self.tmp, 'years')
+        text = (root / PAGE).read_text(encoding='utf-8')
+        who = _section(text, 'Who was here')
+        self.assertIn('[[p-0a1b2c3d4e|Alex James Bradford]]: lived, 1980', who)
+        self.assertRegex(who, r'Margaret A\. Cole\]\]: married, lived, 1871 to 1885 ')
+        census = next((root / 'sources' / 'census').glob('1880-census-fairview*'))
+        ctext = census.read_text(encoding='utf-8')
+        census.write_text(re.sub(r"(?m)^(  date: )'?1880-06(-\d\d)?'?$", r"\g<1>'../1890'",
+                                 ctext, count=1), encoding='utf-8')
+        _index(root)
+        _quiet(views.run_places, root)
+        who = _section((root / PAGE).read_text(encoding='utf-8'), 'Who was here')
+        self.assertNotRegex(who, r', 1 to ')
+
+    def test_words_typed_after_the_last_list_are_kept(self):
+        root = _archive(self.tmp, 'eof')
+        page = root / PAGE
+        text = page.read_text(encoding='utf-8') + '\nAunt Rose says the depot burned in 1911.\n'
+        page.write_text(text, encoding='utf-8', newline='')
+        _move_coords(root)
+        _add_home(root)
+        _index(root)
+        res = _quiet(views.run_places, root)
+        self.assertEqual(res.exit_code, 0)
+        new = page.read_text(encoding='utf-8')
+        self.assertIn('- **Coordinates:** 39.81, -95.6', new)
+        self.assertTrue(new.endswith('<!-- GENERATED-END sources -->\n\n'
+                                     'Aunt Rose says the depot burned in 1911.\n'))
+
+    def test_a_notepad_saved_page_stays_crlf(self):
+        root = _archive(self.tmp, 'crlf')
+        page = root / PAGE
+        text = page.read_text(encoding='utf-8').rstrip('\n').replace('\n', '\r\n')
+        self.assertIn('[[s-4f5f215e60]] - 2 claims here', text)
+        text = text.replace('[[s-4f5f215e60]] - 2 claims here', '[[s-4f5f215e60]] - 9 claims here')
+        page.write_bytes(text.encode('utf-8'))    # CRLF, no final newline
+        _move_coords(root)
+        _add_home(root)
+        _index(root)
+        _quiet(views.run_places, root)
+        new = page.read_bytes().decode('utf-8')
+        self.assertIn('- **Coordinates:** 39.81, -95.6', new)
+        self.assertIn('[[s-4f5f215e60]] - 2 claims here', new)
+        self.assertNotRegex(new, r'(?<!\r)\n')
+        before = _tree(root)
+        _quiet(views.run_places, root)
+        self.assertEqual(_tree(root), before)
+
+    def test_a_list_whose_markers_were_deleted_keeps_his_words(self):
+        root = _archive(self.tmp, 'nomarks')
+        page = root / PAGE
+        text = page.read_text(encoding='utf-8')
+        text = re.sub(r'<!-- GENERATED-(BEGIN|END) timeline[^\n]*\n', '', text)
+        text = text.replace('## Through the years\n',
+                            '## Through the years\nThe flood came in 1903.\n', 1)
+        page.write_text(text, encoding='utf-8', newline='')
+        _quiet(views.run_places, root)
+        new = page.read_text(encoding='utf-8')
+        self.assertIn('The flood came in 1903.', new)
+        self.assertIn('<!-- GENERATED-BEGIN timeline', new)
+        # And the next run is stable.
+        before = _tree(root)
+        _quiet(views.run_places, root)
+        self.assertEqual(_tree(root), before)
+
+    def test_a_page_with_no_title_or_purpose_block_is_still_a_page(self):
+        root = _archive(self.tmp, 'notitle', 'obsidian')
+        page = root / PAGE
+        text = page.read_text(encoding='utf-8')
+        start = text.index('# Fairview')
+        text = text[:start] + text[text.index('<!-- GENERATED-BEGIN facts'):]
+        page.write_text(text, encoding='utf-8', newline='')
+        self.assertTrue(is_place_page(page, text, 'Fairview'))
+        self.assertEqual(scan_place_note_stems(root)[PLACE], STEM)
+        _move_coords(root)
+        _index(root)
+        res = _quiet(views.run_places, root)
+        self.assertEqual(res.exit_code, 0)
+        self.assertIn('- **Coordinates:** 39.81, -95.6', page.read_text(encoding='utf-8'))
 
     def test_a_facts_begin_with_no_end_is_left_alone(self):
         root = _archive(self.tmp, 'damaged-facts')

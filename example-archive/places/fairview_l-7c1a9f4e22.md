@@ -42,16 +42,16 @@ The family remembered it as a place where everyone knew the depot clock, and set
 
 *(Written by `fha views places` from accepted claims. It is rewritten on every refresh, so do not edit it here.)*
 
-- [[p-cd795c61e0|Margaret A. Cole]]: married, lived, 1871 to 1884 [[s-ea61339378]] [[s-4f5f215e60]] [[s-fa1234567b]]
-- [[p-de957bcda1|Thomas Edward Hartley]]: married, lived, worked, 1871 to 1884 [[s-ea61339378]] [[s-4f5f215e60]] [[s-fa1234567b]]
+- [[p-cd795c61e0|Margaret A. Cole]]: married, lived, 1871 to 1885 [[s-ea61339378]] [[s-4f5f215e60]] [[s-fa1234567b]]
+- [[p-de957bcda1|Thomas Edward Hartley]]: married, lived, worked, 1871 to 1885 [[s-ea61339378]] [[s-4f5f215e60]] [[s-fa1234567b]]
 - [[p-c4b26bb4bc|Ethel Hartley]]: lived, 1880 [[s-4f5f215e60]]
 - [[p-83e768cacb|Frances Hartley]]: lived, 1880 [[s-4f5f215e60]]
 - [[p-fa7541e871|Calvin George Hartley]]: married, 1898 to 1903 [[s-fb2345678c]] [[s-ha06hegpmx]]
 - [[p-8h9jkambne|Harriet Frances Webb]]: married, 1898 [[s-fb2345678c]]
 - [[p-nf819w33dy|Louisa May Denton]]: married, 1903 [[s-ha06hegpmx]]
 - [[p-2b3c4d5e6f|James Robert Bradford]]: married, born, worked, buried, 1955 to 2015 [[s-fc3456789d]] [[s-fd4567890e]] [[s-fe5678901f]]
-- [[p-0a1b2c3d4e|Alex James Bradford]]: lived, 1979 [[s-fc3456789d]]
-- [[p-3c4d5e6f7g|Carol Anne Simmons]]: married, lived, 1979 [[s-fc3456789d]]
+- [[p-3c4d5e6f7g|Carol Anne Simmons]]: married, lived, 1979 to 1980 [[s-fc3456789d]]
+- [[p-0a1b2c3d4e|Alex James Bradford]]: lived, 1980 [[s-fc3456789d]]
 
 <!-- GENERATED-END people -->
 
@@ -68,8 +68,8 @@ The family remembered it as a place where everyone knew the depot clock, and set
 - 10 September 1903 - marriage: [[p-fa7541e871|Calvin George Hartley]], [[p-nf819w33dy|Louisa May Denton]] - Calvin George Hartley married Louisa May Denton, 10 September 1903, Fairview, Kansas [[s-ha06hegpmx]]
 - 15 March 1955 - birth: [[p-2b3c4d5e6f|James Robert Bradford]] - James Robert Bradford born 15 March 1955, Fairview, Breton County, Kansas [[s-fd4567890e]]
 - 1978 to 2012 - occupation: [[p-2b3c4d5e6f|James Robert Bradford]] - James Bradford - occupation: history teacher, then principal, Fairview Consolidated High School [[s-fe5678901f]]
-- about 1980 - residence: [[p-3c4d5e6f7g|Carol Anne Simmons]], [[p-0a1b2c3d4e|Alex James Bradford]] - Carol Anne Simmons and Alex James Bradford lived at 88 Elm Street (about 1980) @ [[l-n97978c2y1|88 Elm St]] [[s-fc3456789d]]
 - 14 June 1979 - marriage: [[p-2b3c4d5e6f|James Robert Bradford]], [[p-3c4d5e6f7g|Carol Anne Simmons]] - James Robert Bradford married Carol Anne Simmons, 14 June 1979, Fairview, Kansas [[s-fc3456789d]]
+- about 1980 - residence: [[p-3c4d5e6f7g|Carol Anne Simmons]], [[p-0a1b2c3d4e|Alex James Bradford]] - Carol Anne Simmons and Alex James Bradford lived at 88 Elm Street (about 1980) @ [[l-n97978c2y1|88 Elm St]] [[s-fc3456789d]]
 - about July 1985 - event: [[e-ghwvgcn0g7|Bradford and Hartley family reunion]]
 - 9 November 2015 - event: [[e-p2kzccfeth|Funeral of James Robert Bradford]] [[s-fe5678901f]]
 

@@ -231,14 +231,14 @@ class LinkedFarmPageTests(unittest.TestCase):
 
 class TieYearTests(unittest.TestCase):
     def test_about_a_year_reads_as_that_year(self):
-        self.assertEqual(site._place_tie_years('1885~', '1884-01-01', '1886-12-31'), (1885, 1885))
+        self.assertEqual(site.place_tie_years('1885~', '1884-01-01', '1886-12-31'), (1885, 1885))
 
     def test_a_range_keeps_both_ends(self):
-        self.assertEqual(site._place_tie_years('1900/1910', '1900-01-01', '1910-12-31'),
+        self.assertEqual(site.place_tie_years('1900/1910', '1900-01-01', '1910-12-31'),
                          (1900, 1910))
 
     def test_an_undated_claim_has_no_years(self):
-        self.assertEqual(site._place_tie_years('', '', ''), (None, None))
+        self.assertEqual(site.place_tie_years('', '', ''), (None, None))
 
     def test_a_stay_is_one_span_and_events_keep_their_dates(self):
         self.assertEqual(site._place_tie_when('lived', [(1880, 1880), (1885, 1885)]),

@@ -325,6 +325,7 @@ from _lib import (
     _chart_year, _chart_bare_year,
     claim_date_order_sql,
     place_hierarchy_at,
+    place_tie_years,   # a claim's years at a place, as the place page shows them
     _place_country,
     census_country_key,
     COMPLETENESS_CHECK_LABELS,
@@ -5062,27 +5063,6 @@ _PLACE_TIE_WORDS = {'residence': 'lived', 'birth': 'born', 'marriage': 'married'
 # Ties that last (a stay, a job, a schooling), shown as one span of years;
 # every other tie is a day's event, shown by its own dates.
 _PLACE_STAY_TIES = frozenset({'lived', 'census', 'occupation', 'education', 'military'})
-
-
-def _place_tie_years(date_edtf, date_min, date_max) -> tuple[int | None, int | None]:
-    """The earliest and latest year one claim puts a person at a place, each
-    None where unknown. "About 1900" reads as 1900, not 1899 to 1901: a
-    single date known to within a couple of years is its own year, while a
-    range ("1900/1910") keeps both ends."""
-    if not date_edtf or not str(date_edtf).strip():
-        return None, None
-    try:
-        lo, hi = int(str(date_min)[:4]), int(str(date_max)[:4])
-    except (TypeError, ValueError):
-        return None, None
-    lo_y = lo if lo > 1 else None
-    hi_y = hi if hi < 9999 else None
-    text = str(date_edtf)
-    if lo_y and hi_y and hi_y - lo_y <= 2 and '/' not in text and '..' not in text:
-        year = _search_year(text)
-        if year:
-            return int(year), int(year)
-    return lo_y, hi_y
 
 
 def _place_tie_when(word: str, spans: list) -> str:
@@ -11402,7 +11382,7 @@ class _SiteBuilder:
                     'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
                     'ORDER BY position', (c['id'],)))
             about = set(claim_subjects(c['type'], pairs))
-            lo, hi = _place_tie_years(c['date_edtf'], c['date_min'], c['date_max'])
+            lo, hi = place_tie_years(c['date_edtf'], c['date_min'], c['date_max'])
             tie = _PLACE_TIE_WORDS.get(c['type'], c['type'] or 'record')
             sid = normalize_id(str(c['source_id'])) if c['source_id'] else None
             for pid in self._shown_claim_people(c['id']):

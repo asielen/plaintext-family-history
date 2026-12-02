@@ -170,6 +170,7 @@ from _lib import (
     indexed_places,
     is_owned_place_note,
     is_place_page,
+    is_place_page_file,
     link_writer,
     place_facts_region_body,
     place_note_stem,
@@ -3398,6 +3399,18 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
         result.data['path'] = str(path)
         title = place['name'] or shown
         converting = False
+        # His page left under the place's old name (renamed in places.yaml)
+        # is still its page: a second, empty one beside it would split his
+        # writing in two.
+        for other in sorted((archive_root / 'places').glob(f'*_{shown}.md')):
+            if other != path and is_place_page_file(other):
+                old = other.relative_to(archive_root).as_posix()
+                return result_fail(
+                    result, 'exists',
+                    f'{title} already has a page under an older name: {old}. Rename it '
+                    f'to {path.name} rather than making a second page; '
+                    '`fha views places` then keeps its lists up to date.',
+                    exit_code=EXIT_WARNINGS, level='warning')
         if path.exists():
             try:
                 existing = read_text_exact(path)
