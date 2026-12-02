@@ -434,6 +434,9 @@ class ContentTests(_Base):
         self.seed_couple()
         self.place(KANSAS, 'Kansas')
         self.place(ELM_CREEK, 'Elm Creek', within=KANSAS, alt=('Ulmenbach',))
+        # Nothing is recorded at Elm Creek, so without `restricted: false` it
+        # would read as a private address and have no page (SPEC §15).
+        self.conn.execute("UPDATE places SET restricted = 'false' WHERE id = ?", (ELM_CREEK,))
         self.source('s-cccccccccc', '1880 census, Elm Creek', date='1880-06')
         self.source('s-dddddddddd', 'Family notes, circa 1940', date='1940~')
         self.build()

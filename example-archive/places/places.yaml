@@ -18,3 +18,12 @@
     - {period: 1858/1861, hierarchy: 'Fairview, Breton Co., Kansas Territory, USA'}
   notes: |
     2026-06-12: A fictional town, laid out on the Kansas River in the 1850s; the Plains Junction Railroad reached it about 1869.
+- id: l-t5dgrd3rxj
+  name: 214 N 5th St
+  within: l-7c1a9f4e22
+  coords: [39.8123, -95.6045]
+  restricted: true
+- id: l-n97978c2y1
+  name: 88 Elm St
+  within: l-7c1a9f4e22
+  coords: [39.7951, -95.5912]

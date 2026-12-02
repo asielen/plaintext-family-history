@@ -70,7 +70,7 @@ that turns the result into exit codes and stdout. Tests drive `run_site`
 against a synthetic index without touching the real archive.
 
 REDACTION IS COMPUTED ONCE, UP FRONT. `_SiteBuilder` decides the set of
-person/source pages that will exist *before* rendering any page, so every
+person/source/place pages that will exist *before* rendering any page, so every
 token-swap and every cross-link consults the same authoritative set: a page
 is linked iff it is in that set. A page that isn't generated is never linked
 to (the link/page symmetry rule, enforced here from the start).
@@ -224,6 +224,10 @@ CODE MAP
   Builder
     _SiteBuilder               - holds conn, mode, maps, page sets, jinja env
       .prepare                 - load persons/sources, decide which pages exist
+      ._decide_places          - ask `_lib.restricted_places` which places a shared
+                                 build holds back (SPEC §15); the linked preview
+                                 asks a shared twin (`_public_twin`) and marks them
+      ._public_place           - a restricted place walked up to the first public one
       ._load_open_questions    - index open '## Q:' blocks by referenced person
                                  id (#117; linked-or-workbench, see build_person_page)
       ._claim_is_own_vital     - is this vital claim a record OF this person,
@@ -346,6 +350,10 @@ from _lib import (
     read_events,
     unlink_event_links,
     claim_people_verdict,
+    PLACE_DERIVED,
+    PlaceRestriction,
+    place_restriction_words,
+    restricted_places,
     claim_subjects,
     claim_role_pairs,
     SOURCE_TYPES,
@@ -680,6 +688,10 @@ _DESCENDANT_TREE_MAX_HOPS = 500
 # The family map's panel names this many people per pin, most placed there
 # first, and counts the rest; the place page lists everyone.
 _MAP_PEOPLE_PER_PIN = 12
+
+# The `fha site` run names this many of the places the address rule held back
+# (SPEC §15) and counts the rest.
+_DERIVED_PLACES_NAMED = 10
 
 # Redaction display strings (M8 UX bar: redacted content is named, never a blank).
 _LIVING_LABEL = 'Living Person'
@@ -5193,6 +5205,9 @@ class _SiteBuilder:
         # leaves the site complete and asks nothing of the human, so it must
         # not turn a clean build into "finished with warnings" (exit 1).
         self.cache_notes: list[str] = []
+        # Lines about places a shared build held back by the address rule
+        # (SPEC §15): told, never a warning, since nothing is wrong.
+        self.place_notes: list[str] = []
         # Saved web pictures from earlier builds (standalone only - the linked
         # preview points at the originals and makes no derivatives at all).
         self.derivative_cache: _DerivativeCache | None = (
@@ -5334,6 +5349,10 @@ class _SiteBuilder:
         self.person_pages: set[str] = set()   # normalized pids that get a page
         self.source_pages: set[str] = set()   # normalized sids that get a page
         self.place_pages: set[str] = set()    # normalized lids that get a page
+        # l-id -> why a shared build holds the place back (`_lib.restricted_places`,
+        # SPEC §15), decided once in prepare(). A shared build gives these no
+        # page; the linked preview and workbench mark them with the reason.
+        self.place_restrictions: dict[str, PlaceRestriction] = {}
         # e-id -> what the shared reader lets this build show of the event
         # (`_lib.public_event_view`, SPEC §21a), decided once at the end of
         # prepare(). Every surface that shows an event reads it from here and
@@ -5487,21 +5506,7 @@ class _SiteBuilder:
 
     def prepare(self) -> None:
         """Load metadata and decide which pages exist under the active mode."""
-        for row in self.conn.execute(
-            'SELECT id, name, surname, sex, living, tier, status, merged_into, path FROM persons'
-        ):
-            self.person_meta[row['id']] = row
-        for row in self.conn.execute(
-            'SELECT id, title, source_type, date_edtf, date_min, repository, source_class, '
-            'restricted, publication_ok, status, path FROM sources'
-        ):
-            self.source_meta[row['id']] = row
-        for row in self.conn.execute(
-            'SELECT id, name, hierarchy, within, lat, lon, notes FROM places'
-        ):
-            self.place_meta[row['id']] = row
-            self.place_names[row['id']] = row['name'] or ''
-
+        self._load_meta()
         # Read the claim/person/name-level `restricted` markers from the record
         # files (the index carries none of them) before deciding which pages
         # exist, so the predicates below see a restricted person/source. Skipped
@@ -5540,6 +5545,65 @@ class _SiteBuilder:
                 if value and value not in self.alias_map:
                     self.alias_map[value] = rid
 
+        # The linked preview asks a public twin which places a shared build
+        # would hold back, before registering its own SQL functions over the
+        # twin's (`_decide_places`).
+        if self.linked:
+            self._decide_places()
+        self._decide_privacy()
+        if not self.linked:
+            self._decide_places()
+        for pid, row in self.person_meta.items():
+            if (row['tier'] or '') != 'curated' and not self.workbench:
+                continue          # stubs/connections get no standalone page (TOOLING §12);
+                                  # the WORKBENCH gives every recorded person a page so a
+                                  # stub is viewable and editable in the editing interface
+                                  # (owner decision, live review 2026-07-16) - published
+                                  # and plain --linked output stay curated-only.
+            if row['merged_into'] and not self.workbench:
+                continue          # a merged duplicate is a redirect, not a life: its
+                                  # old id shows the survivor (#237, `_shown_row`)
+            if self.linked or not self._person_is_redacted(row):
+                self.person_pages.add(pid)
+
+        self._load_recordings()
+
+        # linked-or-workbench (build_person_page): parsing/indexing every
+        # open question is skipped entirely on a standalone (public) build,
+        # where the section never renders. A `## Q:` block still carries no
+        # `restricted:` field of its own (issue #117 follow-up, unresolved as
+        # of this fix), but `--linked` is this codebase's own established
+        # boundary for "real content, not yet safe to publish" - the same
+        # trust boundary `drop_private=not self.linked` and
+        # `_person_is_redacted` already rely on - so a `## Q:` block gets the
+        # same treatment rather than a narrower, workbench-only carve-out.
+        if self.linked:
+            self._load_open_questions()
+
+        self._open_photos()
+        self._load_events()
+
+    def _load_meta(self) -> None:
+        """Read the persons, sources and places rows every decision starts from."""
+        for row in self.conn.execute(
+            'SELECT id, name, surname, sex, living, tier, status, merged_into, path FROM persons'
+        ):
+            self.person_meta[row['id']] = row
+        for row in self.conn.execute(
+            'SELECT id, title, source_type, date_edtf, date_min, repository, source_class, '
+            'restricted, publication_ok, status, path FROM sources'
+        ):
+            self.source_meta[row['id']] = row
+        for row in self.conn.execute(
+            'SELECT id, name, hierarchy, within, lat, lon, notes FROM places'
+        ):
+            self.place_meta[row['id']] = row
+            self.place_names[row['id']] = row['name'] or ''
+
+    def _decide_privacy(self) -> None:
+        """Decide who and which sources a shared build withholds, and register
+        the SQL functions (`fha_person_redacted`, `fha_claim_withheld`) the
+        claim filters read. A linked build registers open ones."""
         # Every person the shared snapshot withholds, decided once by
         # `_person_is_redacted` (merges followed) and handed to SQL as
         # `fha_person_redacted(id)`, so the queries below and the claim
@@ -5666,39 +5730,93 @@ class _SiteBuilder:
                 if not self.linked and sid in source_living:
                     continue
                 self.source_pages.add(sid)
-        # Places are never themselves redacted (a place is not a living person);
-        # every registry place gets a page, and the person links inside it follow
-        # the same redaction rule as everywhere else.
-        self.place_pages.update(self.place_meta)
-        for pid, row in self.person_meta.items():
-            if (row['tier'] or '') != 'curated' and not self.workbench:
-                continue          # stubs/connections get no standalone page (TOOLING §12);
-                                  # the WORKBENCH gives every recorded person a page so a
-                                  # stub is viewable and editable in the editing interface
-                                  # (owner decision, live review 2026-07-16) - published
-                                  # and plain --linked output stay curated-only.
-            if row['merged_into'] and not self.workbench:
-                continue          # a merged duplicate is a redirect, not a life: its
-                                  # old id shows the survivor (#237, `_shown_row`)
-            if self.linked or not self._person_is_redacted(row):
-                self.person_pages.add(pid)
 
-        self._load_recordings()
+    def _decide_places(self) -> None:
+        """Ask the shared reader which places a shared build holds back
+        (`_lib.restricted_places`, SPEC §15), and so which get a page.
 
-        # linked-or-workbench (build_person_page): parsing/indexing every
-        # open question is skipped entirely on a standalone (public) build,
-        # where the section never renders. A `## Q:` block still carries no
-        # `restricted:` field of its own (issue #117 follow-up, unresolved as
-        # of this fix), but `--linked` is this codebase's own established
-        # boundary for "real content, not yet safe to publish" - the same
-        # trust boundary `drop_private=not self.linked` and
-        # `_person_is_redacted` already rely on - so a `## Q:` block gets the
-        # same treatment rather than a narrower, workbench-only carve-out.
+        A shared build gives a restricted place no page, which unlinks its
+        name everywhere that checks `place_pages`. The owner's linked preview
+        and workbench keep every place's page and mark the restricted ones
+        with the reason, so the address rule needs to know what a shared
+        build would publish: a public twin of this builder answers, built
+        only if some address could be caught (`_public_twin`)."""
         if self.linked:
-            self._load_open_questions()
+            twin: list[_SiteBuilder] = []
 
-        self._open_photos()
-        self._load_events()
+            def judge() -> '_SiteBuilder':
+                if not twin:
+                    twin.append(self._public_twin())
+                return twin[0]
+            self.place_restrictions = restricted_places(
+                self.conn,
+                claim_publishes=lambda cid: judge()._claim_publishes(cid),
+                source_publishes=lambda sid: sid in judge().source_pages)
+            self.place_pages.update(self.place_meta)
+            return
+        self.place_restrictions = restricted_places(
+            self.conn, claim_publishes=self._claim_publishes,
+            source_publishes=self.source_pages.__contains__)
+        self.place_pages.update(lid for lid in self.place_meta
+                                if lid not in self.place_restrictions)
+        # A town registered before any house inside it reads as an address,
+        # so the run names every place the address rule held back: that is
+        # where the owner notices a town gone from the shared site.
+        derived = sorted((self.place_names.get(lid) or fmt_id_display(lid)
+                          for lid, r in self.place_restrictions.items()
+                          if r.reason == PLACE_DERIVED and lid in self.place_meta),
+                         key=lambda n: fold_accents(n).lower())
+        if derived:
+            shown = ', '.join(derived[:_DERIVED_PLACES_NAMED])
+            if len(derived) > _DERIVED_PLACES_NAMED:
+                shown += f' and {len(derived) - _DERIVED_PLACES_NAMED} more'
+            self.place_notes.append(
+                f'{len(derived)} place(s) have no page on the shared site because nothing '
+                f'recorded there would be published (only living or private people, or '
+                f'nothing yet): {shown}. If one is a town, a church or another public place '
+                'and not an address, add `restricted: false` to its entry in '
+                'places/places.yaml and build again.')
+
+    def _public_twin(self) -> '_SiteBuilder':
+        """A shared-build twin of this linked builder, with only its privacy
+        decided, so the linked preview can say which addresses a shared build
+        would hold back. It registers its SQL functions on the same
+        connection, so it must run before this builder registers its own."""
+        twin = _SiteBuilder(self.conn, self.archive_root, self.fha_config, self.out_dir,
+                            linked=False, picture_pool=False)
+        twin._load_meta()
+        twin._load_restriction_markers()
+        twin._decide_privacy()
+        return twin
+
+    def _claim_publishes(self, cid: str) -> bool:
+        """Would a shared build show this claim on its place's page? The place
+        page's own filters: accepted, not a confirmed absence, not withheld for
+        who it names, not marked restricted, its source not intentionally
+        private. Asked by the address rule of `_lib.restricted_places`."""
+        row = self.conn.execute(
+            'SELECT status, COALESCE(negated, 0) AS negated, source_id FROM claims WHERE id = ?',
+            (cid,)).fetchone()
+        if row is None or row['status'] != 'accepted' or row['negated']:
+            return False
+        if self._claim_verdicts.get(cid) == CLAIM_WITHHELD:
+            return False
+        if normalize_id(str(cid)) in self.restricted_claims:
+            return False
+        return not self._source_hard_restricted(row['source_id'])
+
+    def _public_place(self, lid: str | None) -> str | None:
+        """The place a shared build may show for `lid`: itself, else the first
+        place above it by `within:` that is not restricted, else None. Places
+        inherit restriction downward, so everything above that one is public
+        too. The linked preview shows every place as it is."""
+        seen: set[str] = set()
+        while lid and lid in self.place_meta and lid not in seen:
+            if self.linked or lid not in self.place_restrictions:
+                return lid
+            seen.add(lid)
+            lid = self.place_meta[lid]['within']
+        return None
 
     def _load_events(self) -> None:
         """Ask the shared reader, once, which events this build may show and
@@ -8796,8 +8914,13 @@ class _SiteBuilder:
         """Where a place is on the map: its own coordinates, else those of the
         first place it sits `within:` that has some. A cemetery nobody has
         pinned still sends a visitor to its town. Returns (lat, lon, the
-        l-id that gave them), or None."""
+        l-id that gave them), or None.
+
+        A shared build never uses a restricted place's coordinates (SPEC
+        §15): the walk starts at the first place above it that is not
+        restricted, so a pin for a private address lands on its town."""
         seen: set[str] = set()
+        lid = self._public_place(lid)
         while lid and lid in self.place_meta and lid not in seen:
             seen.add(lid)
             row = self.place_meta[lid]
@@ -8831,9 +8954,13 @@ class _SiteBuilder:
     def _grave_place(self, burial: sqlite3.Row, page_dir: Path) -> dict | None:
         """Where one picked burial is, for the person page and the graves
         list: the registered place with its hierarchy and links, or the
-        words the claim was written with. None when it names no place."""
+        words the claim was written with. None when it names no place.
+
+        A restricted place (SPEC §15) is treated as written words, so the
+        graves list gathers nobody under it and gives it no map or directions."""
         lid = burial['place_id']
-        if lid and lid in self.place_meta:
+        restricted = bool(lid) and lid in self.place_meta and self._public_place(lid) != lid
+        if lid and lid in self.place_meta and not restricted:
             coords = self._place_coords(lid)
             name = self.place_names.get(lid) or fmt_id_display(lid)
             hierarchy = self._place_hierarchy(lid)
@@ -8854,6 +8981,8 @@ class _SiteBuilder:
                 out.update(self._map_links(coords[0], coords[1], 16))
             return out
         text = _scrub_internal_encoding(burial['place_text'] or '').strip()
+        if not text and restricted:
+            text = self.place_names.get(lid) or ''
         if not text:
             return None
         return {'key': None, 'name': text, 'hierarchy': '', 'registered': False,
@@ -9011,7 +9140,11 @@ class _SiteBuilder:
                 if self._map_traveller(pid):
                     lives.setdefault(pid, []).append((c, coords[2] if coords else None))
             if coords is None:
-                unmapped[c['place_id']] = unmapped.get(c['place_id'], 0) + 1
+                # Listed under the first place a shared build may show, so a
+                # restricted address is never named in the list (SPEC §15).
+                shown = self._public_place(c['place_id'])
+                if shown is not None:
+                    unmapped[shown] = unmapped.get(shown, 0) + 1
                 continue
             pin = pins.setdefault(coords[2], {'events': 0, 'people': {}})
             pin['events'] += 1
@@ -11145,6 +11278,19 @@ class _SiteBuilder:
         modern = (meta['hierarchy'] if meta is not None else '') or ''
         return then if then != modern else ''
 
+    def _row_place_html(self, place_id: str | None, page_lid: str, page_dir: Path):
+        """The "at ..." label of one row on a place's page: empty when the
+        row happened at the page's own place, else the place within it where
+        it did. A row at a restricted place is labelled at the first place
+        above it a shared build may show, so a town's page never lists who
+        lived at a private address (SPEC §15)."""
+        if not place_id or place_id not in self.place_meta:
+            return ''
+        shown = self._public_place(place_id)
+        if shown is None or shown == page_lid:
+            return ''
+        return self._markup(self.render_token(fmt_id_display(shown), page_dir))
+
     def build_place_page(self, lid: str) -> None:
         """Render one place page (TOOLING §12): name, coords (an embedded
         OpenStreetMap view plus the plain map link - owner decision, review
@@ -11247,8 +11393,7 @@ class _SiteBuilder:
                 'unconfirmed': c['status'] == 'suggested',
                 'parked': c['reviewed'] or '',
                 'kind': 'event',
-                'at_html': (self._markup(self.render_token(fmt_id_display(c['place_id']), page_dir))
-                            if c['place_id'] != lid and c['place_id'] in self.place_meta else ''),
+                'at_html': self._row_place_html(c['place_id'], lid, page_dir),
                 'then_name': self._then_name(c, lid),
                 '_sort': self._chronology_key(c['date_edtf'], c['date_min'], c['date_max'], 1),
             })
@@ -11270,8 +11415,7 @@ class _SiteBuilder:
                 'source_html': self._markup(', '.join(
                     self._source_link(s, page_dir) for s in view.sources if s in self.source_meta)),
                 'status': 'accepted', 'confidence': '', 'unconfirmed': False, 'parked': '',
-                'at_html': (self._markup(self.render_token(fmt_id_display(view.place), page_dir))
-                            if view.place != lid else ''),
+                'at_html': self._row_place_html(view.place, lid, page_dir),
                 'then_name': '',
                 '_sort': self._chronology_key(date, lo, hi, 1),
             })
@@ -11302,10 +11446,12 @@ class _SiteBuilder:
                 continue
             people.append({'html': self._markup(self._person_link(person_id, page_dir)), 'count': count})
 
+        # A restricted place inside this one is left off the list, so the
+        # town's page never points at a private address (SPEC §15).
         micro = []
         for r in self.conn.execute('SELECT id FROM places WHERE within = ? ORDER BY id', (lid,)):
             child = r['id']
-            if child in self.place_meta:
+            if child in self.place_meta and self._public_place(child) == child:
                 micro.append(self._markup(self.render_token(fmt_id_display(child), page_dir)))
 
         # The registry's `notes:` prose - reference context (SPEC §15, loose
@@ -11327,8 +11473,14 @@ class _SiteBuilder:
                         e, render, embed, drop_private=not self.linked, keep_event=self._event_public)), 'raw': e}
                     for e in split_log_entries(notes_raw)]
 
+        # The owner's own copies keep a restricted place's page and say why a
+        # shared build leaves it out (SPEC §15).
+        restriction = self.place_restrictions.get(lid) if self.linked else None
         ctx = {
             'display_id': fmt_id_display(lid), 'name': row['name'] or fmt_id_display(lid),
+            'restricted_note': (place_restriction_words(
+                restriction, lambda x: self.place_names.get(x) or fmt_id_display(x))
+                if restriction is not None else ''),
             'hierarchy': row['hierarchy'] or '', 'map_url': map_url,
             'map_embed_url': map_embed_url,
             'alt_names': alt_names, 'history': history, 'claims': claims,
@@ -14890,7 +15042,8 @@ def _site_payload(
                       'reset_preview' key: the existing files/subtrees a real
                       rebuild would first remove from the output dir
       'ok'          - built; 'messages' non-empty means finished with warnings.
-                      Carries an extra 'notes' key: plain lines about the
+                      Carries an extra 'notes' key: plain lines about places
+                      the address rule held back and about the
                       saved-picture cache (`_DerivativeCache.notes`) that
                       need nothing from the human, so - like 'reset_preview'
                       - they live beside 'messages', not in it, and never
@@ -14971,7 +15124,7 @@ def _site_payload(
             )
             return {'status': 'reset-failed', 'messages': [msg], 'out_dir': out_dir, 'pages': 0}
         return {'status': 'ok', 'messages': builder.messages, 'out_dir': out_dir, 'pages': pages,
-                'notes': builder.cache_notes}
+                'notes': builder.place_notes + builder.cache_notes}
     finally:
         builder.close()
         conn.close()

@@ -73,6 +73,28 @@ created: 2026-06-14
     parent: [p-fa7541e871, p-8h9jkambne]
   information: secondary
   evidence: direct
+
+- value: Thomas Edward Hartley and Margaret A. Cole lived at 214 North 5th Street from about 1885
+  id: c-t2f0d81jne
+  place: l-t5dgrd3rxj
+  type: residence
+  persons:
+    - "[[p-de957bcda1|Thomas Edward Hartley]]"
+    - "[[p-cd795c61e0|Margaret A. Cole]]"
+  date: 1885~
+  status: accepted
+  reviewed: 2026-12-02
+  reviewed_by: human
+  confidence: medium
+  notes: >
+    The family home. The place is marked restricted in the registry, so the shared site
+    names the address on Thomas's timeline but gives it no page or map pin.
+  roles:
+    head: p-de957bcda1
+    household_member: p-cd795c61e0
+  place_text: 214 North 5th Street, Fairview, Kansas
+  information: secondary
+  evidence: direct
 ```
 
 ## Notes
