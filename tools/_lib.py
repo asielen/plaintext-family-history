@@ -19790,6 +19790,7 @@ def refresh_place_page(text: str, place: dict, facts_body: str,
 # link checks and `fha find`'s live scan all read a page through these.
 
 _ANY_REGION_BEGIN_RE = re.compile(r'^\s*<!--\s*GENERATED-BEGIN\s+(\S+?)(?:\s|-->)')
+_ANY_REGION_END_RE = re.compile(r'^\s*<!--\s*GENERATED-END\b')
 PLACE_PAGE_PLACEHOLDER = '*(none yet)*'
 _PLACE_LIST_HEADINGS = frozenset(f'## {h}' for _n, h in PLACE_PAGE_LIST_REGIONS)
 
@@ -19802,13 +19803,28 @@ def place_page_prose_lines(text: str) -> list[str]:
     new page holds in an empty section. A region whose BEGIN line has no END
     line is blanked up to the next `## ` heading (or the end), the way an
     export cuts it: what follows a damaged marker may be the tools' lines.
-    Frontmatter is left as it is, for the caller to keep or drop."""
+    An END line with no BEGIN above it is blanked back to the `## ` heading
+    or region above it, for the same reason. Frontmatter is left as it is,
+    for the caller to keep or drop."""
     lines = text.splitlines()
     out = list(lines)
     i = 0
+    after_last = 0      # first line after the last region or heading seen
     while i < len(lines):
         m = _ANY_REGION_BEGIN_RE.match(lines[i])
         if not m:
+            if _ANY_REGION_END_RE.match(lines[i]):
+                # He deleted a list's heading and BEGIN line but kept the
+                # list: everything back to the heading or region above it
+                # may be the tools' lines (living relatives at the place,
+                # with their sources), so none of it reads as his prose.
+                for j in range(after_last, i + 1):
+                    out[j] = ''
+                after_last = i + 1
+                i += 1
+                continue
+            if _LEVEL2_HEADING_ONLY_RE.match(lines[i]):
+                after_last = i + 1
             stripped = lines[i].strip()
             if (stripped in (PLACE_PAGE_PURPOSE_BLOCK, PLACE_PAGE_PLACEHOLDER)
                     or ' '.join(stripped.split()) in _PLACE_LIST_HEADINGS):
@@ -19823,6 +19839,7 @@ def place_page_prose_lines(text: str) -> list[str]:
         for j in range(i, end + 1):
             out[j] = ''
         i = end + 1
+        after_last = i
     return out
 
 

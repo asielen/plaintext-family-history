@@ -268,6 +268,15 @@ class ProseReaderTests(unittest.TestCase):
         got = public_prose_sections(text, ('Stories',), place_page=True)
         self.assertEqual(got, {'Stories': 'A story.'})
 
+    def test_a_list_whose_begin_line_was_deleted_stays_off_the_site(self):
+        # He deleted the "Who was here" heading and the BEGIN line under it;
+        # the list itself is still the tools' lines, not his story.
+        text = ('## Stories\nThe depot clock story.\n\n'
+                '- Alex Hartley: lived, 1980\n<!-- GENERATED-END people -->\n'
+                'Written after the list.\n')
+        got = public_prose_sections(text, ('Stories',), place_page=True)
+        self.assertEqual(got, {'Stories': 'Written after the list.'})
+
     def test_a_damaged_marker_anywhere_returns_none(self):
         text = '## Description\nShown.\n\n## Research Notes\n<!-- AI-DRAFT oops\n'
         self.assertIsNone(public_prose_sections(text, ('Description',)))
