@@ -348,6 +348,19 @@ class BothBackendsKeepTheHumanNameTests(unittest.TestCase):
         self.assertEqual(len(lint_w), 1)
         self.assertIn('-> [Ethel + Harold + Louise + Mrs. Doe]', lint_w[0].message)
 
+    def test_a_name_private_in_one_field_and_public_in_another_stays_private(self) -> None:
+        # Marked private in name_at_birth:, repeated unmarked in
+        # name_variants: - the private mark wins (SPEC §9), in both backends.
+        both = ("name_at_birth: {value: Henry C. Hartley, restricted: true}\n"
+                "name_variants: [Henry C. Hartley]\n")
+        root = _build(f'{BASE} [Ethel + Louise + Henry + Mrs. Doe]', harold_variants=both)
+        issues = _views_w103(root)
+        self.assertEqual(len(issues), 1)
+        self.assertIn('[Ethel + Harold + Louise + Mrs. Doe]', issues[0]['new_name'])
+        lint_w = _lint_w103(root)
+        self.assertEqual(len(lint_w), 1)
+        self.assertIn('-> [Ethel + Harold + Louise + Mrs. Doe]', lint_w[0].message)
+
     def test_fix_renames_to_the_reconciled_list(self) -> None:
         root = _build(f'{BASE} [Ethel + Fanny + Henry + Mrs. Doe]')
         index_mod.build_index(root, load_fha_yaml(root))

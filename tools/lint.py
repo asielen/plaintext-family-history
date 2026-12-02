@@ -192,10 +192,12 @@ from _lib import (
     is_genetic_parent_subtype,
     nonbirth_bracket_label,
     normalize_living,
-    public_name_variants,
+    person_public_variants,
     merge_aliases_into_frontmatter,
     person_alias_mirror,
     person_restricted_names,
+    person_other_name_entries,
+    same_name_key,
     alias_entry_key,
     sync_person_aliases,
     yaml_alias_entry,
@@ -408,6 +410,8 @@ configure_utf8_stdout()
 #    _check_records_to_get       - W182: a notes/records-to-get.md line the tools
 #                                   cannot read (no person, no heading, a stamp
 #                                   with no date)
+#    _check_name_marked_private  - W185: a person's name: is the text the record
+#                                   marks private in another name field
 #    _check_source_folders       - W183/W184: one summary each for sources whose
 #                                   documents `fha reorganize` would move (loose
 #                                   multi-file sources; files left in another
@@ -2835,8 +2839,7 @@ def _check_bracket_lists(registry: Registry, findings: list[Finding]) -> None:
                     label = nonbirth_bracket_label(s)
                     if label:
                         break
-            names = [name] + public_name_variants(
-                registry.person_meta.get(cpid, {}).get('name_variants'))
+            names = [name] + person_public_variants(registry.person_meta.get(cpid, {}))
             derived_entries.append((bracket_given_name(name), label, names))
         # Keeps a still-true hand-written token ("Louise" for Ada Louise) -
         # the shared rule, so lint and views agree on every folder.
@@ -3284,6 +3287,46 @@ def _person_alias_gaps(meta: dict, pid: str) -> tuple[list[str], bool]:
     return missing, bool((restricted - public) & present)
 
 
+def _name_marked_private_field(meta: dict) -> str | None:
+    """The other-name field that marks this person's own `name:` private, or
+    None. Compared by `same_name_key` (case, Unicode form and runs of spaces
+    ignored), as `person_public_variants` compares; the first such field in
+    record order is named."""
+    name = same_name_key(meta.get('name') or '')
+    if not name or name == 'unknown':
+        return None
+    for field, value, marker in person_other_name_entries(meta):
+        if marker not in (None, False, '', 'false') and same_name_key(value) == name:
+            return field
+    return None
+
+
+def _check_name_marked_private(registry: Registry, findings: list[Finding]) -> None:
+    """W185: a person's `name:` is the same text the record marks private in
+    `name_variants:`, `name_at_birth:`, `married_name:` or `also_known_as:`.
+
+    Every page, export and folder shows `name:`, so the private mark on the
+    other field does nothing, and the record contradicts itself. Only the
+    owner knows which is right (the name should stay private, or it is fine
+    to share), so this names both fields and both fixes and changes nothing.
+    A merged record shows its survivor everywhere, never its own `name:`, so
+    it is skipped."""
+    for pid, meta in registry.person_meta.items():
+        if is_merged_meta(meta):
+            continue
+        field = _name_marked_private_field(meta)
+        if not field:
+            continue
+        path = registry.person_profile_paths.get(pid, [Path(pid)])[0]
+        findings.append(Finding('W', 'W185', path,
+            f'name: is the same name this record marks private (restricted) in '
+            f'{field}:. Every page and export shows name:, so the private mark does '
+            f'nothing. If the name should stay private, give the person the name '
+            f'they are known by: `fha person rename {fmt_id_display(pid)} "Name"` '
+            f'(add --dry-run to preview). If it is fine to share, take '
+            f'`restricted:` off that {field}: entry.'))
+
+
 def _alias_checks(registry: Registry, findings: list[Finding]) -> None:
     """The alias-layer maintenance + integrity checks (Pass 2).
 
@@ -3292,6 +3335,8 @@ def _alias_checks(registry: Registry, findings: list[Finding]) -> None:
         public other names (SPEC §9, §18), or holds a restricted one as
         plain text.
         `fha lint --fix-aliases` brings each one into step.
+      - W185 a person's `name:` is a name the record marks private in another
+        name field (`_check_name_marked_private`).
       - W112 latent clash: one string names ≥2 records, but nothing links by it
         yet - normal in genealogy (same-name people), just a heads-up.
       - W113 active clash: a real `[[John Smith]]` (prose) or `people: [[John
@@ -3328,6 +3373,8 @@ def _alias_checks(registry: Registry, findings: list[Finding]) -> None:
             findings.append(Finding('W', 'W111', path,
                 f"aliases: is missing this record's own ID {fmt_id_display(sid)}. Run "
                 '`fha lint --fix-aliases` (add --dry-run to preview).'))
+
+    _check_name_marked_private(registry, findings)
 
     # W112 / W113 - name/stem clashes.
     clashes = alias_clashes(_alias_records(registry))

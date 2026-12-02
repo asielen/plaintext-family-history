@@ -63,6 +63,7 @@ from _lib import (
     EXIT_WARNINGS,
     ID_RE,
     INDEX_SCHEMA_VERSION,
+    person_public_variants,
     TEXT_COMPANION_ROLES,
     extract_tokens,
     TRANSCRIPT_TEXT_SUFFIXES,
@@ -1273,26 +1274,20 @@ def _index_person(
             ),
         )
         # Restricted variants (deadnames, SPEC §18) go into aliases for internal
-        # link resolution only - they must not enter person_variants, which feeds
-        # public rendering paths (WikiTree fold forms, search display, etc.).
-        # Single pass over the raw list (entries are still dicts or strings here);
-        # deriving public_variants from the already-flattened all_variants strings
-        # would break the isinstance check needed to detect the restricted flag.
+        # link resolution only. person_variants feeds public rendering paths
+        # (WikiTree fold forms, photo name matching, folder brackets), so it
+        # holds only names no name field marks private: a prior name marked
+        # restricted in `name_at_birth:` stays out even where `name_variants:`
+        # repeats it unmarked (SPEC §9, the rule `aliases:` follows too).
         all_variants: list[str] = []
-        public_variants: list[str] = []
         for _v in (meta.get('name_variants') or []):
             if isinstance(_v, dict):
                 _val = _v.get('value')
-                if not _val:
-                    continue
-                all_variants.append(_val)
-                if not _is_restricted_value(_v.get('restricted')):
-                    public_variants.append(_val)
+                if _val:
+                    all_variants.append(_val)
             else:
-                _s = str(_v)
-                all_variants.append(_s)
-                public_variants.append(_s)
-        for v in public_variants:
+                all_variants.append(str(_v))
+        for v in person_public_variants(meta):
             conn.execute('INSERT INTO person_variants(person_id, variant) VALUES (?,?)', (pid, v))
         # Register this person's resolution surface: the P-id (so `[[P-…]]`
         # resolves), any hand-typed `aliases:` stems, the display name, and
