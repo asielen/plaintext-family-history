@@ -265,6 +265,14 @@ from _lib import (
     parse_question_blocks,
     parse_filename,
     read_places_registry,
+    is_place_page,
+    place_frontmatter_lines,
+    place_note_stem,
+    place_page_files,
+    place_page_id,
+    place_page_prose_lines,
+    is_owned_place_note,
+    parse_frontmatter_strict,
     read_record,
     read_text_exact,
     read_text_or_report,
@@ -412,6 +420,9 @@ configure_utf8_stdout()
 #                                   with no date)
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
+#    _check_place_pages          - W186-W189: place pages (SPEC §15) out of step
+#                                   with places.yaml: two for one place, a place
+#                                   gone, a title unlike the name, stale aliases:
 #    _check_source_folders       - W183/W184: one summary each for sources whose
 #                                   documents `fha reorganize` would move (loose
 #                                   multi-file sources; files left in another
@@ -503,6 +514,10 @@ class Registry:
         # lowercased place name or alt_name -> the L-ids that carry it, so
         # an event's `place: "[[Fairview]]"` resolves as the index reads it.
         self.place_names: dict[str, set[str]] = {}
+        # L-id -> its places.yaml row, for the place page checks (W186-W189).
+        self.place_rows: dict[str, dict] = {}
+        # Every place page in places/ (SPEC §15), with its text as read.
+        self.place_pages: list[tuple[Path, str]] = []
         self.hypothesis_ids: set[str] = set()      # H-ids
         # Event records (SPEC §15a), every file under events/ as
         # `_lib.read_event` read it, readable or not; and E-id -> the files
@@ -948,30 +963,160 @@ def _check_obsidian_links(registry: Registry, findings: list[Finding]) -> None:
         return
     links = _link_writer_for(registry)
     fix = 'fha normalize-links --obsidian --write'
+    files: list[Path] = []
     for sub in LINK_RECORD_DIRS:
         base = registry.archive_root / sub
         if not base.is_dir():
             continue
-        for path in sorted(walk_files(base, suffix='.md')):
-            if is_template_file(path) or _is_generated_file(path):
-                continue
-            try:
-                text = read_text_exact(path)
-            except (OSError, UnicodeDecodeError):
-                continue    # W128 / W123 report an unreadable file
-            if '[[' not in text:
-                continue
-            _new, count, worded = rewrite_record_links_to_stems(text, links)
-            if count:
-                findings.append(Finding('W', 'W161', path,
-                    f'{count} link(s) here name an ID or an old file name, so Obsidian '
-                    'cannot follow them (fha.yaml says links: obsidian). Fix: '
-                    f'`{fix}` points each one at the file it means.'))
-            for link in worded:
-                findings.append(Finding('W', 'W161', path,
-                    f'{link} links a claim with words of its own, which Obsidian cannot '
-                    'follow and which the stem form cannot keep. Fix it by hand: write '
-                    'it as [[source file name#Claims|c-…]] and put the words beside it.'))
+        files += [path for path in sorted(walk_files(base, suffix='.md'))
+                  if not (is_template_file(path) or _is_generated_file(path))]
+    # A place page's prose takes links like any record (SPEC §15); its lists
+    # are skipped by the rewrite itself, as every GENERATED region is.
+    files += [path for path, _text in registry.place_pages]
+    for path in files:
+        try:
+            text = read_text_exact(path)
+        except (OSError, UnicodeDecodeError):
+            continue    # W128 / W123 report an unreadable file
+        if '[[' not in text:
+            continue
+        _new, count, worded = rewrite_record_links_to_stems(text, links)
+        if count:
+            findings.append(Finding('W', 'W161', path,
+                f'{count} link(s) here name an ID or an old file name, so Obsidian '
+                'cannot follow them (fha.yaml says links: obsidian). Fix: '
+                f'`{fix}` points each one at the file it means.'))
+        for link in worded:
+            findings.append(Finding('W', 'W161', path,
+                f'{link} links a claim with words of its own, which Obsidian cannot '
+                'follow and which the stem form cannot keep. Fix it by hand: write '
+                'it as [[source file name#Claims|c-…]] and put the words beside it.'))
+
+
+# A Markdown H1 needs a space after the `#`: `#todo` is an Obsidian tag in
+# his notes, not a title, and must never be read as one (W188).
+_PAGE_TITLE_RE = re.compile(r'^#[ \t]+(.*?)\s*#*\s*$')
+
+
+def _place_page_aliases_wanted(lid: str, place: dict) -> list[str]:
+    """The `aliases:` `fha views places` keeps on a place's page: the ID,
+    then the name and alt names (`_lib.place_frontmatter_lines`)."""
+    alts = place.get('alt_names')
+    lines = place_frontmatter_lines({
+        'id': lid, 'name': place.get('name'), 'lat': None, 'lon': None,
+        'alt_names': [str(a) for a in alts] if isinstance(alts, list) else []})
+    loaded = yaml.safe_load('\n'.join(lines)) or {}
+    return [str(a) for a in loaded.get('aliases') or []]
+
+
+def _place_page_title(text: str) -> str | None:
+    """A page's H1, the first `# ` line after its frontmatter and outside a
+    code block; None without one."""
+    lines = text.lstrip('\ufeff').splitlines()
+    span = frontmatter_fence_span(lines)
+    in_code = False
+    for line in lines[(span[1] + 1) if span else 0:]:
+        if line.lstrip().startswith(('```', '~~~')):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        m = _PAGE_TITLE_RE.match(line)
+        if m and m.group(1):
+            return m.group(1)
+    return None
+
+
+def _check_place_pages(registry: Registry, findings: list[Finding]) -> None:
+    """W186-W189: a place page (SPEC §15) out of step with the registry.
+
+    The owner keeps his writing about the Hartley house on its page, and the
+    tools find the page by the place's ID in its file name and `aliases:`.
+    Each check names what went wrong and the one step that puts it right;
+    none of them touches the page, and a page is never removed.
+
+      W186  two pages for one place: the tools keep one current, and the
+            other's words drift out of sight.
+      W187  a page whose place is no longer in places.yaml: nothing keeps it
+            current and no link reaches it. Never removed; only reported.
+      W188  the page's title no longer matches the place's name (case and
+            spacing aside). The title is his, so only noted.
+      W189  `aliases:` out of step with places.yaml (`fha views places`
+            rewrites them), or a file at the page's own name whose
+            `aliases:` do not begin with the place's ID, so the tools do not
+            treat it as the page."""
+    root = registry.archive_root
+
+    def shown(path: Path) -> str:
+        try:
+            return path.relative_to(root).as_posix()
+        except ValueError:
+            return str(path)
+
+    by_place: dict[str, list[Path]] = {}
+    for path, text in registry.place_pages:
+        lid = place_page_id(path)
+        by_place.setdefault(lid, []).append(path)
+        place = registry.place_rows.get(lid)
+        if place is None:
+            findings.append(Finding('W', 'W187', path,
+                f'This is the page for {fmt_id_display(lid)}, which is no longer in '
+                'places/places.yaml, so nothing keeps its lists current and no link reaches '
+                'it. It is never removed. If the place was merged or renumbered, move your '
+                "writing to that place's page (`fha places page <l-id>` makes one); if it "
+                'was removed by mistake, put it back in places.yaml.'))
+            continue
+        name = ' '.join(str(place.get('name') or '').split())
+        title = _place_page_title(text)
+        if name and title and ' '.join(title.split()).casefold() != name.casefold():
+            findings.append(Finding('W', 'W188', path,
+                f'The page\'s title "# {title}" no longer matches the place\'s name in '
+                f'places.yaml, "{name}". The title is yours: change it to the name if the '
+                'place was renamed, or leave it if you meant it.'))
+        meta = parse_frontmatter_strict(text.lstrip('\ufeff')) or {}
+        have = meta.get('aliases')
+        have = [str(a) for a in (have if isinstance(have, list) else [have])]
+        want = _place_page_aliases_wanted(lid, place)
+        # The ID compares without case, as every ID does (SPEC §7).
+        if ([normalize_id(have[0])] + have[1:] if have else have) != \
+                [normalize_id(want[0])] + want[1:]:
+            findings.append(Finding('W', 'W189', path,
+                f'The page\'s `aliases:` ({", ".join(have)}) are out of step with '
+                f'places.yaml ({", ".join(want)}), so Obsidian may not suggest the page '
+                'under its current names. `fha views places` rewrites them.'))
+
+    for lid, paths in sorted(by_place.items()):
+        if len(paths) < 2:
+            continue
+        place = registry.place_rows.get(lid)
+        current = (root / 'places' / f'{place_note_stem(lid, place.get("name"))}.md'
+                   if place else None)
+        extra = sorted(paths, key=lambda p: (p == current, str(p)))
+        name = (place or {}).get('name') or fmt_id_display(lid)
+        findings.append(Finding('W', 'W186', extra[0],
+            f'{name} has {len(paths)} pages: {", ".join(shown(p) for p in sorted(paths))}. '
+            f'The tools keep only {shown(current) if current else "one"} current. Move your '
+            'writing from the others into it, then delete them.'))
+
+    # A file at a registered place's own page name that is not its page
+    # (and not the generated note): its `aliases:` lost the place's ID.
+    paged = {p for p, _t in registry.place_pages}
+    for lid, place in sorted(registry.place_rows.items()):
+        path = root / 'places' / f'{place_note_stem(lid, place.get("name"))}.md'
+        if path in paged or not path.is_file() or is_owned_place_note(path):
+            continue
+        # A page lint could not read (saved as cp1252, say) is named under
+        # W128 with the real fix; its aliases may be fine, so no W189 here.
+        try:
+            read_text_exact(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        findings.append(Finding('W', 'W189', path,
+            f'This file has the page name for {place.get("name") or fmt_id_display(lid)}, '
+            f'but its frontmatter `aliases:` do not begin with {fmt_id_display(lid)}, so the '
+            "tools do not treat it as the place's page: its lists are not kept and links "
+            f'do not reach it. If it is the page, make {fmt_id_display(lid)} the first line '
+            'under `aliases:`; if not, rename it.'))
 
 
 def _never_mintable(path: Path) -> bool:
@@ -1396,6 +1541,7 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
         pid = normalize_id(str(place.get('id', '')))
         if pid and pid.startswith('l-'):
             registry.place_ids.add(pid)
+            registry.place_rows.setdefault(pid, place)
             registry.all_record_ids[pid] = places_path
             within = normalize_id(strip_link_wrapper(str(place.get('within') or '')))
             if within:
@@ -1490,6 +1636,16 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             for m in ID_RE.finditer(text):
                 if m.group(1).upper() == 'H':
                     registry.hypothesis_ids.add(normalize_id(m.group(0)))
+
+    # Place pages (SPEC §15): the owner's prose is link-checked like any
+    # record's; the lists the tools keep on the page are not his to fix, so
+    # only `place_page_prose_lines` is read, with the file's own line numbers.
+    for path in place_page_files(archive_root):
+        text = read_text_or_report(path, on_decode_error=on_decode_error)
+        if text is None or not is_place_page(path, text):
+            continue
+        registry.place_pages.append((path, text))
+        _collect_token_refs('\n'.join(place_page_prose_lines(text)), path, registry)
 
     # W146: one h-id written on two working answers. SPEC §7: an h-id is
     # never reused - with two, `fha find` and the report show only one guess
@@ -3947,6 +4103,10 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W161: with `links: obsidian`, a link Obsidian cannot follow.
     _check_obsidian_links(registry, findings)
     registry.lap('obsidian links')
+
+    # W186-W189: place pages out of step with places.yaml (SPEC §15).
+    _check_place_pages(registry, findings)
+    registry.lap('place pages')
 
     # E001: duplicate person profiles
     for pid, paths in registry.person_profile_paths.items():

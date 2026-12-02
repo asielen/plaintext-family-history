@@ -86,6 +86,7 @@ from _lib import (
     yaml_link_item,
     yaml_list_link_text,
     code_line_mask,
+    generated_region_line_mask,
     split_yaml_comment,
     written_link_display,
     id_type_of,
@@ -540,7 +541,11 @@ def normalize_text(
     # Code (the claims block, a fenced or indented example) is left as
     # written; each run of prose lines between code is rewritten as one.
     lines = body.splitlines(keepends=True)
-    code = code_line_mask(lines)
+    # A GENERATED region (a place page's lists, a profile's ## Sources) is
+    # rebuilt by `fha views`; rewriting its links would be undone on the next
+    # refresh and asked for again, so it is kept as written, like code.
+    code = [c or g for c, g in zip(code_line_mask(lines),
+                                   generated_region_line_mask(lines))]
     k = 0
     while k < len(lines):
         j = k
