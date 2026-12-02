@@ -96,6 +96,14 @@ class PublicVariantsHelperTests(unittest.TestCase):
                 'name_variants': ['ruth petrowska ', 'Ruthie Cole']}
         self.assertEqual(_lib.person_public_variants(meta), ['Ruthie Cole'])
 
+    def test_a_pasted_accent_or_a_doubled_space_is_the_same_name(self) -> None:
+        # Text pasted from a Mac or a PDF can store the accent as a separate
+        # mark; a hand-typed copy can carry two spaces. Same name either way.
+        for copy in ('Zoe\u0308 Petrowska', 'Zo\u00eb  Petrowska'):
+            meta = {'name_at_birth': {'value': 'Zo\u00eb Petrowska', 'restricted': 'true'},
+                    'name_variants': [copy, 'Zoe Cole']}
+            self.assertEqual(_lib.person_public_variants(meta), ['Zoe Cole'], repr(copy))
+
     def test_with_nothing_private_every_public_variant_stays(self) -> None:
         meta = {'name_at_birth': 'Ruth Petrowska',
                 'name_variants': ['Ruth Petrowska', {'value': 'R. Cole', 'restricted': 'false'}]}
@@ -135,6 +143,16 @@ class WikitreeTests(unittest.TestCase):
         self.assertNotIn('[[Cole-12|Ruth Petrowska]]', res['text'])
         self.assertIn('[[Cole-12|Ruth Cole]]', res['text'])
 
+    def test_a_pasted_copy_of_the_private_name_is_not_her_link_text(self) -> None:
+        names = ('name_at_birth: {value: "Zo\u00eb Petrowska", restricted: true}\n'
+                 'name_variants:\n  - "Zoe\u0308 Petrowska"\n')
+        root = _archive(self, names,
+                        walter_bio='He married Zoe\u0308 Petrowska [[p-aaaaaaaaa1]] in 1920.')
+        _index(root)
+        self.assertEqual(_variants(root, RUTH), [])
+        res = wikitree.run_wikitree(root, WALTER)
+        self.assertNotIn('|Zoe\u0308 Petrowska]]', res['text'])
+
     def test_a_public_variant_still_folds_into_her_link(self) -> None:
         root = _archive(self, DUAL, walter_bio='He married Ruthie Cole [[p-aaaaaaaaa1]] in 1920.')
         _index(root)
@@ -166,6 +184,13 @@ class LintW185Tests(unittest.TestCase):
         found = self._w185(root)
         self.assertEqual(len(found), 1)
         self.assertIn('name_variants:', found[0].message)
+
+    def test_a_doubled_space_or_pasted_accent_still_counts(self) -> None:
+        for name, stored in (('Ruth  Petrowska', 'Ruth Petrowska'),
+                             ('Zoe\u0308 Petrowska', 'Zo\u00eb Petrowska')):
+            root = _archive(self, f'name_at_birth: {{value: "{stored}", restricted: true}}\n',
+                            ruth_name=f'"{name}"')
+            self.assertEqual(len(self._w185(root)), 1, repr(name))
 
     def test_a_different_private_name_is_not_reported(self) -> None:
         root = _archive(self, DUAL)

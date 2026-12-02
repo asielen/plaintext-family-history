@@ -197,6 +197,7 @@ from _lib import (
     person_alias_mirror,
     person_restricted_names,
     person_other_name_entries,
+    same_name_key,
     alias_entry_key,
     sync_person_aliases,
     yaml_alias_entry,
@@ -3288,13 +3289,14 @@ def _person_alias_gaps(meta: dict, pid: str) -> tuple[list[str], bool]:
 
 def _name_marked_private_field(meta: dict) -> str | None:
     """The other-name field that marks this person's own `name:` private, or
-    None. Matched as `person_restricted_names` matches (case and outer spaces
-    ignored); the first such field in record order is named."""
-    name = str(meta.get('name') or '').strip().lower()
+    None. Compared by `same_name_key` (case, Unicode form and runs of spaces
+    ignored), as `person_public_variants` compares; the first such field in
+    record order is named."""
+    name = same_name_key(meta.get('name') or '')
     if not name or name == 'unknown':
         return None
     for field, value, marker in person_other_name_entries(meta):
-        if marker not in (None, False, '', 'false') and value.lower() == name:
+        if marker not in (None, False, '', 'false') and same_name_key(value) == name:
             return field
     return None
 

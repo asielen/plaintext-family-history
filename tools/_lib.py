@@ -552,6 +552,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    person_alias_mirror       : the names a person's aliases: carries: name + public other names
 #    person_restricted_names   : the restricted other names that never sit in aliases:
 #    person_public_variants    : public name_variants no name field marks private (person_variants)
+#    same_name_key             : one name compared across copies (NFC, spaces collapsed, lower case)
 #    yaml_alias_entry          : one aliases: entry quoted for a YAML flow list
 #    flow_list_close           : where a one-line YAML flow list closes (not in a comment)
 #    merge_aliases_into_frontmatter: append missing entries to an aliases: list, in place
@@ -1023,12 +1024,20 @@ def person_public_variants(meta: dict) -> list[str]:
     same text listed plainly in `name_variants:`; every reader of
     `person_variants` (the WikiTree export, the photo index's name matching,
     folder brackets) takes it as a public name, so the unmarked copy is left
-    out here. This is the rule `person_alias_mirror` applies to `aliases:`,
-    matched the same way (`person_restricted_names`: case and outer spaces
-    ignored)."""
-    private = person_restricted_names(meta)
+    out here. This is the rule `person_alias_mirror` applies to `aliases:`.
+    Two copies count as one name by `same_name_key`, so a copy pasted with
+    its accent as a separate mark, or typed with two spaces, is caught too."""
+    private = {same_name_key(v) for v in person_restricted_names(meta)}
     return [v for v in public_name_variants(meta.get('name_variants'))
-            if v.strip().lower() not in private]
+            if same_name_key(v) not in private]
+
+
+def same_name_key(text: str) -> str:
+    """A name as two copies of it are compared for "the same name": one
+    Unicode form (an accent pasted from a Mac or a PDF arrives as a separate
+    mark), runs of spaces collapsed, lower case. `find._name_key` is the
+    same rule."""
+    return ' '.join(unicodedata.normalize('NFC', str(text)).split()).lower()
 
 
 def _bracket_words(text: str) -> set[str]:
