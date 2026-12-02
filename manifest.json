@@ -1628,7 +1628,7 @@
     {
       "path": "docs/CHEATSHEET.md",
       "category": "operating",
-      "sha256": "8824482000edefd7cafab5eedecb088b0e1f16d5a4672a3a3ea58b219978c18d",
+      "sha256": "e0d4b535d1120994f76fb95833823b45ed5a82526fac54c1c9d64d536d5404d1",
       "spec_version": "2.55"
     },
     {
@@ -1720,7 +1720,7 @@
     {
       "path": "docs/USING_WITH_OBSIDIAN.md",
       "category": "operating",
-      "sha256": "bc536ba89413477375299b9269d63ff66852ab9cfeb915948a7b3c0477dcce66",
+      "sha256": "57d9d1b4dd74aa1b27fd24bdc56121182ee45f6f17c051f64fe42e48f4d3543e",
       "spec_version": "2.55"
     },
     {
