@@ -2,11 +2,11 @@
 name: research-next
 description: >
   Run when the human asks "where should I look for X?" / "what's next on the Hartleys?" / "what should I
-  research?". Checks the research log FIRST, then combines open questions, working answers, and the
+  research?" / "what should I ask Aunt Rose when I see her?". Checks the research log FIRST, then combines open questions, working answers, and the
   gaps `fha report` computes with historical context (which record sets exist for the era/place, where
   they're held) into concrete, ranked research leads. May write a guess as a working answer on a question
   the human asked, credited `(agent)` on its dated context line; it writes leads and working answers, never claims. Logs any executed search back to
-  `notes/research-log.md`.
+  `notes/research-log.md`. Lists the open questions a relative could answer from their `ask:` lines.
 ---
 
 # research-next
@@ -24,6 +24,7 @@ The archive already knows what it doesn't know: open questions, working answers 
 - **Log-aware, always.** Check the research log **before** proposing anything. Never re-propose a search already logged unless its nil has aged past the re-run horizon (default **18 months**, because collections grow). An `unavailable` or `requested` entry is still to do, never a reason to skip a lead.
 - **Log executed searches back.** When the human actually runs a lead you proposed, append the entry to `notes/research-log.md` (date, question, repository, collection, the years searched when limited, terms, result; SPEC §17c).
 - **Write it down before handing back** (_STANDARD.md §7): any working answer goes into the archive, in its question entry in the person's research file or `notes/questions.md`, and is not left in the chat.
+- **Who to ask and how much it matters are his.** Never write `ask:` or `priority:` on a question yourself. You may propose one in a dated `context:` line (`2026-07-01 (agent): proposed ask: Aunt Rose, who grew up on the farm`). When he says who could answer it ("Aunt Rose would know") or how much it matters ("that one's the most important"), offer to write `- ask: Aunt Rose` or `- priority: high` (or `low`) under its `refs:` line, and write it on his yes.
 - **Offer sharing, never set it.** When an open question is one a relative might answer (a family story, a name only an older cousin would know), you may offer once to add `- share: family` so it appears on the shared site's questions page (SPEC §17b). Write it only on his yes; like `status:`, it is his to set.
 - **A nil is a statement about one search.** A logged nil is never written as a claim with `evidence: negative` or `negated: true`, and never said as "there is no record", until the lead also knows the record would have been made, survives for that place and those years, and could have been found by the search that was run (AGENTS.md §"You cannot conclude absence from a search").
 - **A lead that costs money or a trip goes on his list, on his yes.** `notes/records-to-get.md` (SPEC §17d) is his one list of records to order, request or visit. Offer to put such a lead there; never write it unasked, except that an unattended run may add a new line without asking (the `records-to-get` skill's one exception) and names it when it reports back.
@@ -90,10 +91,13 @@ The archive already knows what it doesn't know: open questions, working answers 
    ```
    Write `years:` whenever the search was limited to some years, translating his words ("1911 through 1925" becomes `1911/1925`). A logged nil is a result: it stops the next session from re-running the same search over the same years. When the search could not be run at all (the archive was closed, the records are lost, the site was down), log it as `result: unavailable (why)`: that is still to do and says nothing about whether the record exists. A request sent by letter or form is `result: requested (sent to whom)` until the answer comes back.
 
+**"What should I ask Aunt Rose on Sunday?"** Search `notes/questions.md` and the research files under `people/` (`…_research_p-….md`) for `- ask:` lines naming her (try her person code too when she has one, and a shorter form of the name, since he may have written `Rose`). List the open ones (`status: open`), `priority: high` first, then those with no priority or `normal`, then `low`, each as the question in plain words with the one thing she might remember. Add a question he did not tag only as a suggestion ("she might also know…"), and offer to tag it. Skip answered and closed questions. Writing her answer down afterwards is processing an interview, not this skill.
+
 ## Guardrails
 
 - Leads and working answers only. **Never** a claim (no source, no claim).
 - A computed gap is never written as a question; a question entry exists because the human asked it or because it carries a working answer.
+- `ask:`, `priority:` and `share:` are written only on his yes; a proposal goes in a dated `context:` line.
 - Log-aware: no lead duplicates a recent logged nil (within the 18-month horizon); state "already searched (date)" before proposing.
 - A working answer is the question entry's `id`/`guess`/`basis`/`verify` lines on a question the human asked (`origin:` stays the question's origin; the guess is credited `(agent)` on its dated `context:` line), `status: open`, in the research file or `notes/questions.md`. It never goes into a source's `## Claims`.
 - Executed searches are logged in `notes/research-log.md` (including nils), since nothing said in the chat carries over to the next session.

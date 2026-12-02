@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.51, 2026-11-30**
+**Version 2.52, 2026-12-01**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -980,6 +980,8 @@ An entry is an `## Q:` heading, then one markdown list line per field. The `- ` 
 - origin: human
 - status: open
 - refs: [p-cd795c61e0]
+- ask: Aunt Rose
+- priority: high
 - id: h-4f20aa91c3
 - guess: Daniel Cole and Ruth Ames of Easton, New York
 - basis: the only Cole household in Easton in 1850 with a Margaret of the right age
@@ -991,9 +993,13 @@ An entry is an `## Q:` heading, then one markdown list line per field. The `- ` 
 - `origin:`: `human` | `tool` | `agent`; machine questions are marked at birth.
 - `status:`: `open` · `answered [[s-…]]` · `resolved` · `closed (not pursuing)`. `answered` and `resolved` mean the same, and either may carry the link that settled it. Closing without an answer is a legitimate, recordable research outcome. The status is the question's; a guess that proved wrong is recorded in `context:` (§17a), not here.
 - `refs:`: a bracketed list of bare IDs, `[p-…, c-…]`, naming who and what the question is about.
+- `ask:`: optional; who can answer it, as a name or a person ID (`Aunt Rose`, `p-…`, `owner`). A question only a living relative can settle is put to her on the next call or visit, and a search for `- ask: Aunt Rose` (and her person ID, when she has one) lists what to ask her.
+- `priority:`: optional; `high` | `normal` | `low`. Absent means `normal`.
 - `id:`, `guess:`, `basis:`, `verify:`: present once the question has a working answer (step 2 of the ladder). The `h-` id is added with the guess and never changes or is reused; the people in `refs:` are the people the working answer is about.
 - `context:`: dated, origin-attributed findings indented beneath it and appended over time.
 - `share:`: optional; `family` marks a question the human is willing to show relatives (the shared site's questions page, `TOOLING.md` §12). Only its heading and `refs:` are shared; the working answer and `context:` never leave the archive. Absent means the question stays in the working archive. Like `status:`, it is the human's to set.
+
+`ask:`, `priority:` and `share:` are the human's to set. Tooling may propose a value for one of them in a `context:` line, and writes the field only when he says so. `ask:` often names a living relative, so neither it nor `priority:` leaves the archive: the questions page shows only a question's heading and `refs:`. A tool that reads questions may ignore both.
 
 Tooling may propose answers and closures and append context; status changes require human confirmation.
 
