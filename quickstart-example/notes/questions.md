@@ -3,6 +3,8 @@
 ## Q: What were the names of Maria Rivera's parents?
 - origin: human
 - status: open
+- ask: Aunt Carol
+- priority: high
 - context:
   - (Sam, today) Maria was born a Garcia (see [[Maria Garcia]]) but I have no
     record naming her parents. Aunt Carol might know. Started a stub for the

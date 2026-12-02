@@ -93,6 +93,18 @@ class QuestionsPageTests(_QBase):
         for secret in ('SECRETGUESS', 'SECRETBASIS', 'SECRETVERIFY', 'SECRETCONTEXT'):
             self.assertNotIn(secret, html)
 
+    def test_who_to_ask_and_priority_never_appear(self):
+        # SPEC §17b: `ask:` often names a living relative, and neither it nor
+        # `priority:` leaves the archive; the page shows heading and refs only.
+        self.config(ON)
+        self.questions(q('Where was Anne born?', refs=[ME],
+                         extra='- ask: Aunt SECRETASK\n- priority: high\n'))
+        self.build()
+        html = self.page('questions.html')
+        self.assertIn('Where was Anne born?', html)
+        self.assertNotIn('SECRETASK', html)
+        self.assertNotIn('priority', html.lower())
+
     def test_a_ref_to_a_living_person_drops_the_question(self):
         self.config(ON)
         self.questions(q('Who married Liv?', refs=[ME, LIVE]),

@@ -75,7 +75,7 @@ One narrow exception exists: the **owner** may explicitly decide that a skill en
 Anything worth keeping is written into archive records in SPEC formats **before the skill hands back**:
 
 - claims into source files;
-- questions and their working answers into `notes/questions.md` or the person's research file, which is created the first time something is written to it (SPEC §16b). A working answer is the question entry with `id:`, `guess:`, `basis:` and `verify:` added, never a separate object (SPEC §17a, §17b);
+- questions and their working answers into `notes/questions.md` or the person's research file, which is created the first time something is written to it (SPEC §16b). A working answer is the question entry with `id:`, `guess:`, `basis:` and `verify:` added, never a separate object (SPEC §17a, §17b). A question's `ask:` (who could answer it), `priority:` (`high`, `normal` or `low`) and `share:` are the human's: a skill may propose one in a dated `context:` line and writes the field only on his yes;
 - discoveries via `fha confirm discovery`;
 - searches into `notes/research-log.md`.
 

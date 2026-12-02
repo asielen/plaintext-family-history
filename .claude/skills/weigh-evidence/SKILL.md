@@ -100,7 +100,7 @@ Records disagree all the time: a census age is rounded, a death certificate's in
    fha confirm xref <c-a> <c-b> --as contradicts --dry-run
    fha confirm xref <c-a> <c-b> --as contradicts
    ```
-   Offer `research-next` with the deciding record as its top lead.
+   Offer `research-next` with the deciding record as its top lead. When what would decide it is a living relative's memory rather than a record, say so in the context line (`proposed ask: Aunt Rose`); the `- ask:` line itself is written only when he says yes.
 
 8. **Hand off to the gate.** The concluded claim goes to `review-claims` like any drafted claim. Tell him the argument stays marked as a draft until he has read it and says it is his; then:
    ```
