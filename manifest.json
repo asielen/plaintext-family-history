@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "21bf6c9acac452378eea03212b3363771a1cc436072622023db8b4e63394abac",
+      "sha256": "85fc6a8bcca5f493f167be0e138e9d4d4135573e485d40e27e910bbd16ccb89e",
       "spec_version": "2.55",
       "src": "TOOLING.md"
     },
@@ -1720,7 +1720,7 @@
     {
       "path": "docs/USING_WITH_OBSIDIAN.md",
       "category": "operating",
-      "sha256": "c8f1d4a033ee78eba02b6c508a101c3fd72035a793a21e264c6841d301d70598",
+      "sha256": "bc536ba89413477375299b9269d63ff66852ab9cfeb915948a7b3c0477dcce66",
       "spec_version": "2.55"
     },
     {
