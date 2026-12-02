@@ -197,6 +197,17 @@ class IndexTests(_TmpCase):
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM notes_fts WHERE path = ?',
                                           (PAGE_ROW,)).fetchone()[0], 0)
 
+    def test_a_page_saved_in_the_wrong_encoding_is_named(self):
+        # A Windows editor saved it as cp1252: the build says so and how to
+        # fix it, rather than drop his page from search without a word.
+        (self.root / PAGE).write_bytes(
+            self.page_text().replace('depot clock', 'café clock').encode('cp1252'))
+        result = _quiet(index_mod.build_index, self.root, load_fha_yaml(self.root))
+        self.assertEqual(result.exit_code, 1)
+        text = '\n'.join(m.text for m in result.messages).replace('\\', '/')
+        self.assertIn(STEM, text)
+        self.assertIn('UTF-8', text)
+
     def test_find_text_finds_the_page_and_names_the_place(self):
         _index(self.root)
         code, out = _loud(find._text_search, 'depot clock', self.root,

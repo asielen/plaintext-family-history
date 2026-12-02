@@ -1864,7 +1864,8 @@ def _index_notes(conn: sqlite3.Connection, archive_root: Path, on_error=None,
             _index_research_log_block(conn, content, None, rel_path, whole_file=True)
 
 
-def _index_place_pages(conn: sqlite3.Connection, archive_root: Path) -> int:
+def _index_place_pages(conn: sqlite3.Connection, archive_root: Path,
+                       on_decode_error=None) -> int:
     """places/ pages → notes_fts (SPEC §15): the owner's title and sections,
     so `fha find --text "depot clock"` finds the Fairview page. The facts,
     the three lists the tools keep, the purpose block and the `*(none yet)*`
@@ -1875,7 +1876,14 @@ def _index_place_pages(conn: sqlite3.Connection, archive_root: Path) -> int:
     for path in place_page_files(archive_root):
         try:
             text = path.read_text(encoding='utf-8')
-        except (OSError, UnicodeDecodeError):
+        except UnicodeDecodeError:
+            # Saved as cp1252 by a Windows editor: the build names it with
+            # the re-save fix, as it does an undecodable note, rather than
+            # let his page drop out of search without a word.
+            if on_decode_error is not None:
+                on_decode_error(path)
+            continue
+        except OSError:
             continue    # lint names a file it cannot read
         if not is_place_page(path, text):
             continue
@@ -2547,7 +2555,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False) -> 
             _index_notes(conn, archive_root, on_error, on_decode_error)
 
             # Place pages' prose (SPEC §15), never their lists
-            _index_place_pages(conn, archive_root)
+            _index_place_pages(conn, archive_root, on_decode_error)
 
             # Old capture logs (read-only; new captures are in research-log.md)
             _index_capture_log(conn, archive_root, on_decode_error)
