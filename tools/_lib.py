@@ -567,7 +567,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    living_carried_to_survivors - survivors a living/unknown tombstone holds as living
 #    living_tombstones_of      - the merged records holding one survivor back, for messages
 #    strip_unaccepted_drafts   - drop AI-DRAFT prose + AI markers pre-publication (fail-closed)
-#    transcript_review_state   - has a human checked this transcript against the
+#    public_prose, public_prose_sections - prose (an event story, a place page's
+#                                 sections) as a copy may print it; None on a damaged marker
+#    prose_person_anonymizer   - linked living/restricted people read as [Living Person] etc.
+#    place_page_path           - a place's page file, when it has one (SPEC §15)
+#    transcript_review_state  - has a human checked this transcript against the
 #                                 picture? unreviewed | verified | unmarked | damaged
 #    transcript_text_is_unchecked - that state collapsed to the one question a
 #                                 consumer asks (damaged counts as unchecked)
@@ -15477,6 +15481,15 @@ def is_place_page_file(path: str | Path, name: object = _UNSET_NAME) -> bool:
     return is_place_page(path, text, name)
 
 
+def place_page_path(archive_root: str | Path, lid: str, name: object) -> Path | None:
+    """The page of the place `lid`, registered as `name`, when it has one:
+    the file at the place's own note name that `is_place_page` accepts
+    (SPEC §15). A generated note, a file of his own with the place's ID in
+    its name, or a page still under an old name of the place is not it."""
+    path = Path(archive_root) / 'places' / f'{place_note_stem(lid, name)}.md'
+    return path if path.is_file() and is_place_page_file(path, name) else None
+
+
 def scan_place_note_stems(archive_root: str | Path) -> dict[str, str]:
     """{l-id: note stem} for each registered place whose own file is in
     places/: the file named `place_note_stem(l-id, name)` that is either
@@ -18237,6 +18250,28 @@ def _event_marker_opens(value: Any, audience: str, include_restricted: bool,
     return include_restricted
 
 
+def _person_shown_as(rules: EventPrivacyRules, audience: str, include_restricted: bool,
+                     include_dna: bool) -> Callable[[str], str]:
+    """How one copy shows each person: `_EV_SHOWN`, `_EV_LIVING` (on the
+    site, a living or unknown person) or `_EV_RESTRICTED` (a marker this
+    copy does not open), remembered per person for that copy."""
+    cache: dict[str, str] = {}
+
+    def shown_as(pid: str) -> str:
+        if pid not in cache:
+            marker = rules.person_restriction(pid)
+            if _event_marker_type(marker) is not None and not _event_marker_opens(
+                    marker, audience, include_restricted, include_dna):
+                cache[pid] = _EV_RESTRICTED
+            elif audience == EVENT_AUDIENCE_SITE and rules.person_living(pid):
+                cache[pid] = _EV_LIVING
+            else:
+                cache[pid] = _EV_SHOWN
+        return cache[pid]
+
+    return shown_as
+
+
 def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: str,
                         include_restricted: bool,
                         include_dna: bool) -> tuple[str | None, PublicEvent | None]:
@@ -18260,19 +18295,7 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
     if any(field == 'subjects' for field, _raw in links.unresolved):
         return 'a person in `subjects:` names nobody, so counts as living', None
 
-    cache: dict[str, str] = {}
-
-    def shown_as(pid: str) -> str:
-        if pid not in cache:
-            marker = rules.person_restriction(pid)
-            if _event_marker_type(marker) is not None and not _event_marker_opens(
-                    marker, audience, include_restricted, include_dna):
-                cache[pid] = _EV_RESTRICTED
-            elif audience == EVENT_AUDIENCE_SITE and rules.person_living(pid):
-                cache[pid] = _EV_LIVING
-            else:
-                cache[pid] = _EV_SHOWN
-        return cache[pid]
+    shown_as = _person_shown_as(rules, audience, include_restricted, include_dna)
 
     for pid in links.subjects:
         state = shown_as(pid)
@@ -18342,15 +18365,80 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
 def _event_public_story(story: str, rules: EventPrivacyRules,
                         shown_as: Callable[[str], str]) -> str | None:
     """The story a shared copy may print, or None when a damaged AI-DRAFT
-    marker withholds it (SPEC §16c, §21a).
+    marker withholds it (SPEC §16c, §21a): `public_prose`, with every link
+    to a person the copy does not show anonymized (`_event_anonymize_links`)."""
+    return public_prose(story, drop_private=True,
+                        anonymize=lambda text: _event_anonymize_links(text, rules, shown_as))
 
-    Drafts and private fences are cut first, in one pass. Then every link to
-    a person the copy does not show is anonymized (`_event_anonymize_links`).
-    Names typed as plain words are left as written (SPEC §18)."""
-    text, problem = withhold_private_and_drafts(story or '', drop_private=True)
+
+# ── Published prose: an event's story, a place page's sections ───────────────
+# A relative reading the family site sees the wedding's story and the Fairview
+# page's description as the owner wrote them, minus what he kept back: drafts
+# nobody accepted, fenced private notes, and the names of living or restricted
+# relatives he linked. One reader cuts all three, so an event and a place page
+# can never disagree about what a shared copy prints.
+
+def public_prose(text: str | None, *, drop_private: bool = True,
+                 anonymize: Callable[[str], str] | None = None) -> str | None:
+    """`text` as a copy may print it, or None when a damaged AI marker
+    withholds it all (SPEC §16c). Unaccepted drafts and, with
+    `drop_private`, private fences are cut in one pass
+    (`withhold_private_and_drafts`); `anonymize` then rewrites what is left
+    (a shared site passes `prose_person_anonymizer`). Names typed as plain
+    words are left as written (SPEC §18)."""
+    cut, problem = withhold_private_and_drafts(text or '', drop_private=drop_private)
     if problem is not None:
         return None
-    return _event_anonymize_links(text, rules, shown_as)
+    return anonymize(cut) if anonymize is not None else cut
+
+
+def prose_person_anonymizer(rules: EventPrivacyRules, *,
+                            audience: str = EVENT_AUDIENCE_SITE) -> Callable[[str], str]:
+    """The anonymizer an event's story gets, for other prose a shared copy
+    prints: a linked living or unknown person reads `[Living Person]`, a
+    linked restricted one `[Restricted Person]` (SPEC §21a). Make one per
+    copy; it remembers how it shows each person."""
+    shown_as = _person_shown_as(rules, audience, False, False)
+    return lambda text: _event_anonymize_links(text, rules, shown_as)
+
+
+_PROSE_SECTION_RE = r'^##[ \t]+{name}[ \t]*\r?\n(.*?)(?=^##[ \t]|\Z)'
+# What a new section holds until he writes in it: read as an empty section.
+_PROSE_PLACEHOLDERS = frozenset({'*(none yet)*', '(none yet)'})
+
+
+def prose_section(text: str | None, heading: str) -> str | None:
+    """The body of `text`'s `## {heading}` section (case aside), stripped,
+    up to the next `## ` heading; None when the section is missing, empty or
+    holds only the `*(none yet)*` a new page or profile is made with."""
+    m = re.search(_PROSE_SECTION_RE.format(name=re.escape(heading)), text or '',
+                  re.S | re.M | re.I)
+    if not m:
+        return None
+    body = m.group(1).strip()
+    return None if not body or body in _PROSE_PLACEHOLDERS else body
+
+
+def public_prose_sections(text: str | None, headings: Iterable[str], *,
+                          drop_private: bool = True,
+                          anonymize: Callable[[str], str] | None = None
+                          ) -> dict[str, str] | None:
+    """{heading: the section as a copy may print it} for each of `headings`
+    with prose left in it, or None when a damaged AI marker anywhere in
+    `text` withholds them all (SPEC §16c). Drafts and fences are cut on the
+    whole text before any section is read, so a fence opened above a
+    heading still holds below it, as on a profile."""
+    whole = public_prose(text, drop_private=drop_private)
+    if whole is None:
+        return None
+    out: dict[str, str] = {}
+    for heading in headings:
+        body = prose_section(whole, heading)
+        if body is not None and anonymize is not None:
+            body = anonymize(body).strip()
+        if body:
+            out[heading] = body
+    return out
 
 
 def _event_anonymize_links(text: str, rules: EventPrivacyRules,
@@ -19056,6 +19144,9 @@ PLACE_PAGE_LIST_REGIONS: tuple[tuple[str, str], ...] = (
 # The owner's sections a new page opens with, in order. `## Biography` is
 # optional and never scaffolded (SPEC §15).
 PLACE_PAGE_PROSE_SECTIONS: tuple[str, ...] = ('Description', 'Stories', 'Research Notes')
+# The owner's sections the family site shows, in page order; `## Research
+# Notes` stays in the archive (SPEC §15, Part IV).
+PLACE_PAGE_PUBLISHED_SECTIONS: tuple[str, ...] = ('Description', 'Biography', 'Stories')
 PLACE_FACTS_NOTICE = ('*(Written by `fha views places` from places/places.yaml. To '
                       'change these lines, change the place there.)*')
 PLACE_LIST_NOTICE = ('*(Written by `fha views places` from accepted claims. It is '

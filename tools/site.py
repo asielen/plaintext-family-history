@@ -355,6 +355,10 @@ from _lib import (
     PlaceRestriction,
     place_restriction_words,
     restricted_places,
+    PLACE_PAGE_PUBLISHED_SECTIONS,
+    place_page_path,
+    prose_person_anonymizer,
+    public_prose_sections,
     claim_subjects,
     claim_role_pairs,
     SOURCE_TYPES,
@@ -5532,10 +5536,14 @@ class _SiteBuilder:
         self._tree_edges_cache: dict[tuple[str, str], list] = {}
         # Per-person-page footnote registry: cited sources become numbered
         # footnotes (superscripts inline, names listed at the bottom) instead of
-        # raw [S-id] chips. None outside a person page (e.g. place pages), where
-        # a source instead renders as a plain named link. Reset per person page.
+        # raw [S-id] chips. Also on for an event's story and a place page's
+        # prose; None elsewhere (a place page's lists, say), where a source
+        # renders as a plain named link. Reset per page.
         self._footnotes: dict[str, int] | None = None
         self._footnote_seq: list[str] = []
+        # A shared build's anonymizer for place-page prose (made on first use,
+        # after prepare(), from the same rules the event pages use).
+        self._prose_anonymizer = None
 
         if jinja2 is not None:
             self.env = jinja2.Environment(
@@ -7953,21 +7961,7 @@ class _SiteBuilder:
         for sid in view.sources:      # every member record, cited or not, is listed
             if sid in self.source_meta and sid in self.source_pages:
                 self._footnote_number(sid)
-        sources: list[dict] = []
-        for sid in self._footnote_seq:
-            if sid == _RESTRICTED_FN:
-                sources.append({'num': self._footnotes[sid], 'html': self._markup(
-                    f'<span class="redacted">{_RESTRICTED_LABEL}</span>')})
-                continue
-            row = self.source_meta.get(sid)
-            if row is None:
-                continue
-            title = _escape(row['title'] or fmt_id_display(sid))
-            if sid in self.source_pages:
-                href = html.escape(_rel_href(self.sources_dir / _page_filename(sid), page_dir),
-                                   quote=True)
-                title = f'<a href="{href}">{title}</a>'
-            sources.append({'num': self._footnotes[sid], 'html': self._markup(title)})
+        sources = self._footnote_list(page_dir)
 
         photos = []
         for _sid, path in view.photos:
@@ -9975,6 +9969,13 @@ class _SiteBuilder:
             if not self.linked and sid not in self.source_pages:
                 continue
             self._footnote_number(sid)          # ensure every person-source is numbered
+        return self._footnote_list(page_dir)
+
+    def _footnote_list(self, page_dir: Path) -> list[dict]:
+        """The numbered sources list under a page's footnoted prose, in
+        citation order, as [{'num', 'html'}]: each source's title, linked
+        when it has a page, and the one shared "restricted" entry for every
+        withheld source (its identity and count never show)."""
         out: list[dict] = []
         for sid in (self._footnote_seq or []):
             if sid == _RESTRICTED_FN:      # the single shared "restricted source" entry
@@ -11440,6 +11441,59 @@ class _SiteBuilder:
             out.append(self._markup(title))
         return out
 
+    def _place_page_prose(self, lid: str, name: object, page_dir: Path) -> dict:
+        """What a relative reads about the place in the owner's own words:
+        the `## Description`, `## Biography` and `## Stories` of its place
+        page (SPEC §15, Part IV), as {'page_file', 'sections', 'sources'}.
+
+        `sections` is [{'heading', 'html'}] for each section with prose left
+        once the shared reader (`_lib.public_prose_sections`) has cut
+        unaccepted drafts and, on a shared build, private fences and linked
+        living or restricted people, exactly as an event's story is cut.
+        `## Research Notes` is never read. A damaged AI marker anywhere on
+        the page withholds every section, with one warning naming the file
+        (SPEC §16c). Citations become numbered footnotes, `sources`, as on a
+        person page. A place with no page has none of this. `page_file` is
+        the page's archive path, for the workbench's open-file strip."""
+        out: dict = {'page_file': None, 'sections': [], 'sources': []}
+        path = place_page_path(self.archive_root, lid, name)
+        if path is None:
+            return out
+        rel = path.relative_to(self.archive_root).as_posix()
+        out['page_file'] = rel
+        try:
+            text = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError) as e:
+            self.messages.append(f'WARNING: could not read {rel} ({e}); skipping its prose.')
+            return out
+        dp = not self.linked
+        if dp and self._prose_anonymizer is None:
+            self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
+        sections = public_prose_sections(
+            text, PLACE_PAGE_PUBLISHED_SECTIONS, drop_private=dp,
+            anonymize=self._prose_anonymizer if dp else None)
+        if sections is None:
+            self.messages.append(
+                f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove '
+                'the draft, then rebuild. Until then this place\'s Description, Biography '
+                'and Stories are withheld from the site.')
+            return out
+        self._footnotes = {}
+        self._footnote_seq = []
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
+        for heading, body in sections.items():
+            # Fences are already cut on a shared build; the owner's copies
+            # keep the fenced words and drop only the fence markers.
+            html_text = _prose_to_html(body, render, embed, drop_private=dp,
+                                       keep_event=self._event_public)
+            if html_text:
+                out['sections'].append({'heading': heading, 'html': self._markup(html_text)})
+        out['sources'] = self._footnote_list(page_dir)
+        self._footnotes = None
+        self._footnote_seq = []
+        return out
+
     def build_place_page(self, lid: str) -> None:
         """Render one place page (TOOLING §12): name, coords (an embedded
         OpenStreetMap view plus the plain map link - owner decision, review
@@ -11453,6 +11507,9 @@ class _SiteBuilder:
         person."""
         row = self.place_meta[lid]
         page_dir = self.places_dir
+        # The owner's own words about the place come first, their citations
+        # numbered as on a person page; the lists below cite by name.
+        prose = self._place_page_prose(lid, row['name'], page_dir)
         self._footnotes = None        # place-page sources render as named links, not footnotes
 
         lat, lon = row['lat'], row['lon']
@@ -11635,6 +11692,8 @@ class _SiteBuilder:
             'people': people, 'sources': sources, 'photos': photos,
             'micro': micro, 'notes_html': notes_html,
             'notes_entries': notes_entries,
+            'page_file': prose['page_file'], 'prose': prose['sections'],
+            'prose_sources': prose['sources'],
             # Workbench-only prefills (template gates on `workbench`): the
             # current values in exactly the plain shapes the edit modals and
             # `fha places set` speak - "lat, lon", one alias per line (a

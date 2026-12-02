@@ -74,7 +74,8 @@ THE WRITE-BACKS
   discovery  - append a dated entry (with `[S-]`/`[P-]` refs) to
                `notes/discoveries.md`, the durable research-wins log
                `fha report` §0 leads with.
-  draft      - flip a profile's `<!-- AI-DRAFT … -->` markers to
+  draft      - flip the `<!-- AI-DRAFT … -->` markers in a profile, a source
+               or event record's body, or a place page to
                `<!-- AI-ACCEPTED … (accepted DATE) -->` (AGENTS.md: draft prose
                carries the marker until the human accepts it). Provenance is
                preserved, not erased - the original date/model stay in the marker.
@@ -257,6 +258,8 @@ from _lib import (
     event_candidate_key,
     event_candidates,
     find_event_record_path,
+    place_page_path,
+    read_places_registry,
     load_not_events,
     write_new_event,
 )
@@ -2000,20 +2003,37 @@ _AI_DRAFT_RE = re.compile(r'<!--(\s*)AI-DRAFT\b(.*?)-->', re.S)
 
 def _accept_draft_in_source(
     archive_root: Path, source_id: str, result: Result, *, dry_run: bool,
-    event: bool = False,
+    event: bool = False, place: bool = False,
 ) -> Result:
-    """Accept the AI drafts in a source record's body (a proof argument), or
-    with `event` in an event record's body (its story, SPEC §15a).
+    """Accept the AI drafts in a source record's body (a proof argument),
+    with `event` in an event record's body (its story, SPEC §15a), or with
+    `place` in a place's page (its description or history, SPEC §15).
 
-    He can mark a written argument or a drafted wedding story as his own once
-    he has read it, the same way he marks a biography. Only markers in the
-    body count: the frontmatter and the `## Claims` fence are never touched
-    (a claim is accepted with `fha claim`, not here). A damaged marker refuses
-    and names its line.
+    He can mark a written argument, a drafted wedding story or the history
+    of the family's house as his own once he has read it, the same way he
+    marks a biography. Only markers in the body count: the frontmatter and
+    the `## Claims` fence are never touched (a claim is accepted with `fha
+    claim`, not here). A damaged marker refuses and names its line.
     """
     sid = normalize_id(source_id)
     result.data['person_id'] = fmt_id_display(sid)
-    if event:
+    if place:
+        rows, _error = read_places_registry(archive_root)
+        names = {normalize_id(str(r.get('id', ''))): r.get('name') for r in rows}
+        if sid not in names:
+            return _notfound(result,
+                             f'{fmt_id_display(sid)} is not a registered place in '
+                             f'{archive_root / "places" / "places.yaml"}.',
+                             next_step='fha find ' + fmt_id_display(sid))
+        record = place_page_path(archive_root, sid, names[sid])
+        if record is None:
+            return _notfound(result,
+                             f'{fmt_id_display(sid)} has no place page, so it has no '
+                             'drafts to accept. A place page is made with `fha places '
+                             f'page {fmt_id_display(sid)}`.',
+                             next_step='fha places page ' + fmt_id_display(sid))
+        noun = 'place page'
+    elif event:
         record = find_event_record_path(archive_root, sid)
         folder = archive_root / 'events'
         noun = 'event record'
@@ -2132,11 +2152,14 @@ def run_accept_draft(
     if is_valid_id(person_id) and id_type_of(person_id) == 'E':
         return _accept_draft_in_source(archive_root, person_id, result, dry_run=dry_run,
                                        event=True)
+    if is_valid_id(person_id) and id_type_of(person_id) == 'L':
+        return _accept_draft_in_source(archive_root, person_id, result, dry_run=dry_run,
+                                       place=True)
     if not (is_valid_id(person_id) and id_type_of(person_id) == 'P'):
         return _fail(result, 'invalid-id',
-                     f'{person_id!r} is not a valid person, source or event ID. p-ids look '
-                     'like p-2b3c4d5e6f; s-ids look like s-2b3c4d5e6f; e-ids look like '
-                     'e-5h4rq3mh5j.')
+                     f'{person_id!r} is not a valid person, source, event or place ID. '
+                     'p-ids look like p-2b3c4d5e6f; s-ids look like s-2b3c4d5e6f; e-ids '
+                     'look like e-5h4rq3mh5j; l-ids look like l-7c1a9f4e22.')
     pid = normalize_id(person_id)
     result.data['person_id'] = fmt_id_display(pid)
 
@@ -4502,11 +4525,11 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
     se_p.set_defaults(func=_cmd_search)
 
     dr_p = subs.add_parser(
-        'draft', help='Accept AI-DRAFT prose markers in a person profile, a source record '
-                      'or an event record')
-    dr_p.add_argument('person_id', metavar='p-id|s-id|e-id',
-                      help='The person profile, source record (a proof argument) or event '
-                           'record whose drafts to accept.')
+        'draft', help='Accept AI-DRAFT prose markers in a person profile, a source record, '
+                      'an event record or a place page')
+    dr_p.add_argument('person_id', metavar='p-id|s-id|e-id|l-id',
+                      help='The person profile, source record (a proof argument), event '
+                           'record or place page whose drafts to accept.')
     dr_p.add_argument('--dry-run', action='store_true', dest='dry_run',
                       help='Preview the change without writing.')
     root_arg(dr_p)
@@ -4539,7 +4562,7 @@ Write down a suggestion you've decided to accept.
   fha confirm event <c-id|day> --title TEXT --subjects P-IDS|none [--kind TEXT]   (or: --dismiss)
   fha confirm discovery "<text>"
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
-  fha confirm draft <p-id|s-id|e-id>
+  fha confirm draft <p-id|s-id|e-id|l-id>
   fha confirm merge <p-merged> --into <p-survivor> --reason "<why>"
 
 Each verb writes one kind of decision you have made into the records: a
