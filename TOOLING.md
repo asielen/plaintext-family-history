@@ -127,7 +127,8 @@ CREATE TABLE persons(id TEXT PRIMARY KEY, name TEXT NOT NULL, surname TEXT, sex 
   no_known_marriages INTEGER DEFAULT 0, no_known_children INTEGER DEFAULT 0,
   birth TEXT, death TEXT,  -- provisional unsourced estimates (§9)
   path TEXT NOT NULL);
-CREATE TABLE person_variants(person_id TEXT, variant TEXT);
+CREATE TABLE person_variants(person_id TEXT, variant TEXT);  -- public name_variants only: a
+  -- value any name field marks restricted stays out, even where another repeats it unmarked
 CREATE TABLE person_face_tags(person_id TEXT, tag TEXT);
 CREATE TABLE person_files(person_id TEXT, kind TEXT, path TEXT, generated INTEGER DEFAULT 0,
   PRIMARY KEY(person_id, kind));  -- profile | research | timeline | draft-queue
@@ -327,6 +328,7 @@ Severity: E = error, W = warning. `--with-exif` marks the slower checks that rea
 | W182 | W | A line of `notes/records-to-get.md` the tools cannot read (`_lib.parse_records_to_get`): a top-level list item (`-`, `*`, `+` or `1.`) with no person before its colon, a line above every `## ` heading, or a capitalised `DONE` or `REQUESTED` with no readable `yyyy-mm-dd` after it (the word in another case counts as a stamp only with a date). Also the file itself unreadable, and a source whose `original:` (A.6) cannot be read: a key other than `repository`/`locator`/`cost`/`obtained`, no `repository`, `original: yes`, or a list (`_lib.source_original_problem`). One finding per problem, naming the line or source and the fix. Report only. `fha install` ships the file with a header and a commented example and no lines; `update-tools` adds it to an archive that has none and never overwrites one. `fha packet` leaves `original:` out of the source copies it ships. | §17d, A.6 |
 | W183 | W | Sources with two or more files of their own that sit loose in their type folder (or at the documents root) instead of together in `documents/{type}/{slug}_{s-id}/`, so in a file browser one record runs into the next. Read from `files:` lines by `_lib.source_documents_layout`, the rule `fha reorganize` moves by, so a source is counted exactly when reorganize's plan moves one of its files for this reason (a missing file or a taken target, which only a look at the disk finds, reorganize then names instead); nothing on disk is opened. ONE finding for the archive: how many sources and files, three examples (the record and one planned move) and "and N more". Names `fha reorganize`. Report only. | §12.1 |
 | W184 | W | Sources with files outside their record's type folder: left in another type's folder (or its old source folder there) after `source_type` changed, or a single file loose at the documents root. Same rule, same one-finding summary and fix as W183. A source can be in both. Report only. | §12.1 |
+| W185 | W | A person's `name:` is the same text (compared without case) that the record marks restricted in `name_variants:`, `name_at_birth:`, `married_name:` or `also_known_as:`. Every page and export shows `name:`, so the private mark does nothing. Names both fields and both fixes: `fha person rename` to the name the person is known by, or take `restricted:` off the other entry. A merged record is skipped. Report only. | §9, §19 |
 | PL001 | E | A claim's `place:` names an unknown place ID. | §15 |
 | PL002 | W | Two places share a name or alt name. | §15 |
 | PL003 | E | A `within:` link to an unknown place. | §15 |
@@ -1117,7 +1119,7 @@ Four checks, all previewed. `--fix` applies 1-3, `--fix-promote` applies 4, `--r
 
 **1. Bracket lists and couple name (W103).**
 - Refresh `[child, …]` annotations from accepted `relationship` claims; mark non-birth children (`(adopted)`, `(step)`, `(foster)`, …); add cross-links for occupants homed in a lower folder (`Thomas Hartley (also #128 - see 040)`).
-- Claims decide who is listed; the human decides the token. A hand-written token is kept when every word belongs to that child's `name:` or public `name_variants:`. Tokens are assigned over the whole list at once, so the most survive and `[John + John Henry]` stays distinct. Lint and views share this logic.
+- Claims decide who is listed; the human decides the token. A hand-written token is kept when every word belongs to that child's `name:` or public `name_variants:` (a value that any name field marks restricted is not public, even where `name_variants:` repeats it unmarked). Tokens are assigned over the whole list at once, so the most survive and `[John + John Henry]` stays distinct. Lint and views share this logic.
 - Default token: first given name, skipping a leading title (a title before one word stays: `Mrs. Lowe`); `Mrs. <husband> <surname>` → `Mrs. <surname>`; `Jr.`-style suffix dropped, `van der`-style particle kept; a bare title only if it is the child's own default.
 - Propose the missing `+ second spouse` in the base name (SPEC §12.2), add-only: the couple has exactly two members, the base has no `+`, and the text exactly matches one partner's name. Never rewrite an existing `+ …`; never guess.
 

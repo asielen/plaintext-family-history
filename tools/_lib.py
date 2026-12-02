@@ -551,6 +551,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #  Alias resolution / publication guards
 #    person_alias_mirror       : the names a person's aliases: carries: name + public other names
 #    person_restricted_names   : the restricted other names that never sit in aliases:
+#    person_public_variants    : public name_variants no name field marks private (person_variants)
 #    yaml_alias_entry          : one aliases: entry quoted for a YAML flow list
 #    flow_list_close           : where a one-line YAML flow list closes (not in a comment)
 #    merge_aliases_into_frontmatter: append missing entries to an aliases: list, in place
@@ -997,11 +998,10 @@ def _bracket_given_name_raw(full_name: str) -> str:
 def public_name_variants(raw: Any) -> list[str]:
     """A person's `name_variants:` minus the restricted ones, as plain strings.
 
-    The same rule `fha index` applies when it fills `person_variants` (SPEC §18):
-    an entry is a bare string or a `{value:, restricted:}` mapping, and any
-    `restricted` value other than absent/false withholds it. Lint uses this so
-    its W103 twin reads exactly the names views reads from `person_variants` -
-    and so a private former name never comes back into a folder name."""
+    An entry is a bare string or a `{value:, restricted:}` mapping, and any
+    `restricted` value other than absent/false withholds it (SPEC §18). This
+    reads one field only; `person_public_variants` also drops a value that
+    another name field marks private, and is what the index and lint use."""
     out: list[str] = []
     for v in (raw if isinstance(raw, list) else []):
         if isinstance(v, dict):
@@ -1011,6 +1011,24 @@ def public_name_variants(raw: Any) -> list[str]:
         elif v:
             out.append(str(v))
     return out
+
+
+def person_public_variants(meta: dict) -> list[str]:
+    """A person's public `name_variants:` values that no name field marks
+    private: what `fha index` writes to `person_variants` and what lint's W103
+    twin reads.
+
+    A name marked restricted anywhere stays private everywhere (SPEC §9). The
+    owner may mark a prior name private in `name_at_birth:` and still have the
+    same text listed plainly in `name_variants:`; every reader of
+    `person_variants` (the WikiTree export, the photo index's name matching,
+    folder brackets) takes it as a public name, so the unmarked copy is left
+    out here. This is the rule `person_alias_mirror` applies to `aliases:`,
+    matched the same way (`person_restricted_names`: case and outer spaces
+    ignored)."""
+    private = person_restricted_names(meta)
+    return [v for v in public_name_variants(meta.get('name_variants'))
+            if v.strip().lower() not in private]
 
 
 def _bracket_words(text: str) -> set[str]:
@@ -3407,7 +3425,10 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # 17 (plan 20): event records (SPEC §15a) - the `events`, `event_people`,
 # `event_sources` and `event_claims` tables. A v16 index has none of them, so
 # a wedding the owner filed would be missing from `fha find`; bump to rebuild.
-INDEX_SCHEMA_VERSION = 17
+# 18: `person_variants` leaves out a name another name field marks private
+# (`person_public_variants`, SPEC §9). A v17 index can still hold that name as
+# public, where the WikiTree export and photo name matching would use it.
+INDEX_SCHEMA_VERSION = 18
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).

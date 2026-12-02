@@ -238,7 +238,8 @@ class ReadEventTests(_EventArchive):
 
 class IndexEventTests(_EventArchive):
     def test_schema_version_bumped(self) -> None:
-        self.assertEqual(INDEX_SCHEMA_VERSION, 17)
+        # Events arrived in v17; any later bump keeps them.
+        self.assertGreaterEqual(INDEX_SCHEMA_VERSION, 17)
 
     def test_event_rows_with_derived_people_and_sources(self) -> None:
         conn = self.build()
