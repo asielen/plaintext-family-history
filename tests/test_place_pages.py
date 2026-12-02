@@ -581,6 +581,39 @@ class RenameTests(_TmpCase):
         self.assertEqual((root / NEW_PAGE).read_bytes(),
                          page.replace(b'  - "Fairview"\n', b'  - "Fair View"\n', 1))
 
+    def test_a_link_to_his_research_file_on_the_place_stays_on_it(self):
+        # His deed notes carry Fairview's ID in their file name. Moving the
+        # page must not send his link to them off to the page instead.
+        for mode in ('id', 'obsidian'):
+            with self.subTest(mode=mode):
+                root = _archive(self.tmp, f'research-{mode}', mode)
+                research = root / 'places' / f'fairview-research_{PLACE}.md'
+                research.write_text('# My deed notes\n', encoding='utf-8')
+                todo = root / 'notes' / 'research' / 'todo.md'
+                todo.parent.mkdir(parents=True, exist_ok=True)
+                mine = (f'See [[fairview-research_{PLACE}|my deed notes]] and '
+                        f'[[{STEM}|the page]].\n')
+                todo.write_text(mine, encoding='utf-8')
+                _rename_fairview(root)
+                _quiet(views.run_places, root)
+                self.assertTrue((root / NEW_PAGE).is_file())
+                self.assertEqual(todo.read_text(encoding='utf-8'),
+                                 mine.replace(f'[[{STEM}|', f'[[{NEW_STEM}|'))
+
+    def test_a_page_whose_name_differs_only_in_case_takes_the_places_name(self):
+        # He capitalised the file in Obsidian. On Windows that is the same
+        # file as the place's name, not "a file of his" in the way.
+        root = _archive(self.tmp, 'case')
+        page = (root / PAGE).read_bytes()
+        shouty = root / 'places' / f'Fairview_{PLACE}.md'
+        (root / PAGE).rename(shouty)
+        res, _out, err = _loud(views.run_places, root)
+        self.assertEqual(err, '')
+        self.assertEqual(res.exit_code, 0)
+        self.assertEqual(sorted(p.name for p in (root / 'places').glob(f'*_{PLACE}.md')),
+                         [f'{STEM}.md'])
+        self.assertEqual((root / PAGE).read_bytes(), page)
+
     def test_a_dry_run_says_so_and_moves_nothing(self):
         root = _archive(self.tmp, 'dry', 'obsidian')
         _quiet(views.run_places, root)

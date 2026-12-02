@@ -5299,7 +5299,9 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
             text = read_text_exact(path)
         except (OSError, UnicodeDecodeError):
             continue    # lint names a record it cannot read
-        new_text, count = rewrite_stale_stem_links(text, stats['moved'])
+        new_text, count = rewrite_stale_stem_links(
+            text, stats['moved'],
+            from_stems={lid: p.stem for lid, p in stats['moved_from'].items()})
         if not count:
             continue
         rel = _rel_display(path, archive_root)

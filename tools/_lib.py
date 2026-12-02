@@ -15024,6 +15024,9 @@ class LinkWriter:
         self._only: set[str] | None = None
         self._old_stems: dict[str, str] = {}
         self._follow_only = False
+        # Set by `rewrite_stale_stem_links(from_stems=…)`: {id: lowercased old
+        # stem}; a link to one of these IDs moves only when written with it.
+        self._follow_from: dict[str, str] | None = None
 
     @property
     def obsidian(self) -> bool:
@@ -15339,6 +15342,11 @@ class LinkWriter:
             return None
         if self._follow_only and not _STEM_TARGET_RE.match(written):
             return None
+        if (self._follow_from is not None and tid in self._follow_from
+                and written.strip().lower() != self._follow_from[tid]):
+            # A link to his own file that carries the same ID (his research
+            # notes on the town, say) stays on that file.
+            return None
         # In a table, the separator is the escaped one Obsidian writes.
         bar = '\\|' if in_table else '|'
         if kind == 'C':
@@ -15517,6 +15525,14 @@ def place_page_files(archive_root: str | Path) -> list[Path]:
     return [p for p in found if is_place_page_file(p)]
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    """True when two names reach one file (a change of case on Windows)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 class PlacePageMove(NamedTuple):
     """One place page whose place was renamed in places.yaml, so its file
     must follow (SPEC §15). `blocked` is None when the move can go ahead,
@@ -15561,7 +15577,12 @@ def plan_place_page_moves(archive_root: str | Path,
                 moves.append(PlacePageMove(lid, p, target, 'pages',
                                            tuple(o for o in paths if o != p)))
             continue
-        taken = (target.exists() or target.is_symlink()) and not is_owned_place_note(target)
+        # A page whose name differs only in case (he capitalised it in
+        # Obsidian) is, on Windows, the very file at the new name: it is
+        # renamed to the place's spelling, not reported as in the way.
+        taken = ((target.exists() or target.is_symlink())
+                 and not is_owned_place_note(target)
+                 and not _same_file(stale[0], target))
         moves.append(PlacePageMove(lid, stale[0], target, 'taken' if taken else None))
     return moves
 
@@ -15574,6 +15595,9 @@ def move_place_page(move: PlacePageMove) -> None:
     when the file system refuses."""
     if move.blocked:
         raise FileExistsError(str(move.new))
+    if _same_file(move.old, move.new):
+        os.rename(move.old, move.new)    # a change of case only
+        return
     if move.new.exists() and is_owned_place_note(move.new):
         move.new.unlink()
     if move.new.exists() or move.new.is_symlink():
@@ -15592,13 +15616,17 @@ def is_place_note_path(path: str | Path, archive_root: str | Path) -> bool:
     return bool(parsed and parsed.get('id_type') == 'L')
 
 
-def rewrite_stale_stem_links(text: str, stems: dict[str, str]) -> tuple[str, int]:
+def rewrite_stale_stem_links(text: str, stems: dict[str, str], *,
+                             from_stems: dict[str, str] | None = None) -> tuple[str, int]:
     """(new text, links re-pointed): every link already written with a file
     name (`[[old-name_l-…|Fairview]]`) whose ID is in `stems` but whose name
     is no longer `stems[id]` now names the current file. The display, a
     `#heading` and the table `\\|` stay as written, and ID-form links are left
     alone: this follows a rename, it does not convert an archive (that is
-    `fha normalize-links --obsidian`).
+    `fha normalize-links --obsidian`). With `from_stems` ({id: old stem}), a
+    link to one of those IDs moves only when written with that old stem
+    (any case), so a link to another file of his that carries the ID, his
+    research notes on the town say, stays where he pointed it.
 
     It is the rename rewrite every renaming verb uses
     (`rewrite_record_links_to_stems` through `LinkWriter.expect_renamed`, in
@@ -15609,6 +15637,9 @@ def rewrite_stale_stem_links(text: str, stems: dict[str, str]) -> tuple[str, int
         return text, 0
     links = LinkWriter(None, 'obsidian', stems={}, claim_sources={}, names={}, survivors={})
     links.expect_renamed(stems.keys(), stems=stems, follow_only=True)
+    if from_stems is not None:
+        links._follow_from = {normalize_id(str(k)): str(v).strip().lower()
+                              for k, v in from_stems.items()}
     new, count, _worded = rewrite_record_links_to_stems(text, links)
     return new, count
 
