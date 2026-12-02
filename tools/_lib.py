@@ -15650,18 +15650,36 @@ def generated_region_line_mask(lines: list[str]) -> list[bool]:
     """True for each line of a GENERATED-BEGIN/END region, markers included:
     the lists on a place page, a profile's `## Sources`. `fha views`
     rebuilds them, so a link tidy-up must leave them as written, or each
-    refresh would undo it and the next tidy-up would ask again. The same rule
-    the stem rewrite keeps (`_link_line_kinds`)."""
+    refresh would undo it and the next tidy-up would ask again. The stem
+    rewrite keeps the same rule (`_link_line_kinds`). A BEGIN line with no
+    END line covers only up to the next `## ` heading, as
+    `place_page_prose_lines` reads it, so a lost END line never hides the
+    rest of his writing from the tidy-up."""
     mask = [False] * len(lines)
-    in_region = False
-    for k, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith('<!-- GENERATED-BEGIN'):
-            in_region = True
-        if in_region:
-            mask[k] = True
-            if stripped.startswith('<!-- GENERATED-END'):
-                in_region = False
+    k = 0
+    while k < len(lines):
+        if not lines[k].strip().startswith('<!-- GENERATED-BEGIN'):
+            k += 1
+            continue
+        # Its own END line, before any other region begins (an unnamed
+        # marker closes on any END line).
+        m = _ANY_REGION_BEGIN_RE.match(lines[k])
+        end_re = (_region_marker_res(m.group(1))[1] if m
+                  else re.compile(r'^\s*<!--\s*GENERATED-END'))
+        end = None
+        for j in range(k + 1, len(lines)):
+            if end_re.match(lines[j]):
+                end = j
+                break
+            if lines[j].strip().startswith('<!-- GENERATED-BEGIN'):
+                break
+        if end is None:
+            end = next((j for j in range(k + 1, len(lines))
+                        if _LEVEL2_HEADING_ONLY_RE.match(lines[j].rstrip('\r\n'))),
+                       len(lines)) - 1
+        for j in range(k, end + 1):
+            mask[j] = True
+        k = end + 1
     return mask
 
 
@@ -15689,18 +15707,10 @@ def _link_line_kinds(lines: list[str]) -> list[str]:
     body = lines[i:]
     code = code_line_mask(body)
     table = table_line_mask(body)
-    in_region = False
-    for k, line in enumerate(body):
-        stripped = line.strip()
-        if code[k]:
+    region = generated_region_line_mask(body)
+    for k in range(len(body)):
+        if code[k] or region[k]:
             kinds[i + k] = 'skip'
-            continue
-        if stripped.startswith('<!-- GENERATED-BEGIN'):
-            in_region = True
-        if in_region:
-            kinds[i + k] = 'skip'
-            if stripped.startswith('<!-- GENERATED-END'):
-                in_region = False
             continue
         if table[k]:
             kinds[i + k] = 'table'

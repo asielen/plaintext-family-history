@@ -424,6 +424,17 @@ class LintTests(_TmpCase):
         self.assertIn('Kept by [[Thomas Edward Hartley]].', text)
         self.assertIn('[[p-de957bcda1|Thomas Edward Hartley]] too.', text)
 
+    def test_a_lost_end_line_hides_only_its_own_section_from_normalize(self):
+        import normalize_links
+        self.write_page(self.page_text()
+                        .replace('<!-- GENERATED-END facts -->\n', '')
+                        .replace('set their own by it.',
+                                 'set their own by it, [[Thomas Edward Hartley]] too.'))
+        _index(self.root)
+        _quiet(normalize_links.run_normalize_links, self.root, load_fha_yaml(self.root),
+               write=True)
+        self.assertIn('[[p-de957bcda1|Thomas Edward Hartley]] too.', self.page_text())
+
     def test_two_pages_for_one_place(self):
         shutil.copy(self.root / PAGE, self.root / 'places' / f'fairview-town_{PLACE}.md')
         w186 = _codes(_lint(self.root), 'W186')
