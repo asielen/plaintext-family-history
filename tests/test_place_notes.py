@@ -87,6 +87,9 @@ def _loud(fn, *args, **kwargs):
 def _copy_example(dest: Path) -> Path:
     shutil.copytree(ROOT / 'example-archive', dest,
                     ignore=shutil.ignore_patterns('generated', '.cache'))
+    # These tests follow Fairview's generated note; the example archive's
+    # page for Fairview (test_place_pages.py) would take the note's place.
+    (dest / 'places' / 'fairview_l-7c1a9f4e22.md').unlink()
     return dest
 
 

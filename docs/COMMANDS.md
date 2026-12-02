@@ -199,8 +199,9 @@ Build always-current summary pages from your records.
   fha views summary <p-id>         Born / Died / Married / Parents / Children
                                    lines under the person's name
   fha views draft-queue <p-id>     Accepted facts not yet written into the bio
-  fha views places                 One note per place, for Obsidian
-                                   (only with links: obsidian in fha.yaml)
+  fha views places                 Keep place pages up to date, and write
+                                   one note per place for Obsidian (notes
+                                   only with links: obsidian in fha.yaml)
   fha views canvas [p-id]          An Obsidian canvas per direct-line family
                                    (only with links: obsidian in fha.yaml)
   fha views refresh                Rebuild every view for all curated people
@@ -298,16 +299,20 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 
 ### `fha views places`
 
-Write one note per place in places/, for Obsidian (links: obsidian only).
+Keep place pages up to date, and write one note per place for Obsidian.
 
 ```text
-With links: obsidian in fha.yaml, write one generated note per place
-in places/ (places/{name}_{l-id}.md), built from places/places.yaml,
-so Obsidian can follow a place link and show what mentions the place.
+Bring every place page (made with `fha places page`) up to date: its
+facts from places/places.yaml and its lists of who was there, what
+happened there and which records mention it, from accepted claims.
+Everything you wrote on the page is left exactly as it is.
+With links: obsidian in fha.yaml, also write one generated note per
+place that has no page, in places/ (places/{name}_{l-id}.md), so
+Obsidian can follow a place link and show what mentions the place.
 A place renamed in places.yaml gets a note under its new name, the old
 note is removed, and links to the old name are pointed at the new one.
 places.yaml stays the record; edit the place there, never the note.
-With links: id (the default) nothing is written.
+With links: id (the default) no note is written.
 Requires a fresh .cache/index.sqlite (run `fha index` first).
 ```
 
@@ -483,8 +488,8 @@ draft-queue, and any old couple-folder sources-index.md) from the
 people/ tree, single-file HTML views under generated/views/, and the
 place notes Obsidian link mode writes in places/. Uses the <!-- GENERATED
 … --> whole-file header as the sole signal, file by file; never touches
-profiles or manually authored files, including a profile whose own
-## Sources section is a GENERATED-BEGIN/END region: that region is
+profiles, place pages or manually authored files, including a profile
+whose own ## Sources section is a GENERATED-BEGIN/END region: that region is
 rewritten in place by `fha views sources-index`, never deleted by this
 command, because ownership here is judged by a FILE's first line, and a
 profile's first line is always its frontmatter fence, never a region
@@ -503,8 +508,9 @@ Regenerate all content views for every curated person.
 ```text
 Regenerate timeline and draft-queue for every curated person, and
 refresh every person's own ## Sources section and summary lines
-(stubs included). With links: obsidian in fha.yaml, the place notes
-are rebuilt first, as `fha views places` does.
+(stubs included), and every place page's facts and lists. With
+links: obsidian in fha.yaml, the place notes are rebuilt first, as
+`fha views places` does.
 --format html regenerates the standalone generated/views/ pages
 instead; --format both writes the two sets in one pass.
 Requires a fresh .cache/index.sqlite (run `fha index` first).
@@ -991,10 +997,11 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places note l-id --text "..."  Append a dated research note to the place
   fha places edit-note l-id --old-text "..." --text "..."  Rewrite one existing note
                                      (--old-text is the note's whole paragraph)
+  fha places page l-id [--dry-run]   Give a place a page of its own to write in
 
 "Am I spelling this town three different ways?", "which place should become a
 real entry?", "fill in the coordinates for these towns", "move the pin",
-"note what I found out about this town."
+"note what I found out about this town", "I want to write up the family home."
 ```
 
 | Argument | What it does |
@@ -1089,6 +1096,20 @@ Rewrite one existing research note on a place; the other notes are untouched. --
 | `--text` `TEXT` | The corrected note text. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
+
+### `fha places page`
+
+Give a place a page of its own to write in
+
+```text
+Make the page for one place: places/{name}_{l-id}.md, a file of your own for what the place is, its stories and your working notes. The facts at the top and the lists of who was there, what happened there and which records mention it are kept up to date by `fha views places`. In Obsidian link mode the place's generated note becomes the page, so links to it still work. A page already there is never overwritten.
+```
+
+| Argument | What it does |
+|---|---|
+| `l-id` | The place to make the page for. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Say what would be written, and write nothing. |
 
 ## `fha gedcom`
 

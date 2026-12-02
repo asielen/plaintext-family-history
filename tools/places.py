@@ -10,6 +10,7 @@ human-directed registry edits (TOOLING §10, SPEC §15).
   fha places geocode [--place L-id] [--all] [--offline] [--root PATH]
   fha places set l-id [--coords "LAT, LON"] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
   fha places note l-id --text TEXT [--dry-run]
+  fha places page l-id [--dry-run]
 
 `fha places lint` checks `places/places.yaml` (via the index's `places`/
 `place_names`/`place_history` tables) plus `claims.place_id` for registry
@@ -114,6 +115,10 @@ CODE MAP
     _new_place_block, _register_table      : a new places.yaml block; the one list shown
     run_register_candidates                : fha places candidates --register: one list, one yes
 
+  Place page (page)
+    run_place_page                         - scaffold a place's page, or turn its generated
+                                             note into one (SPEC §15); builders in _lib
+
   Registry write-backs (set / note)
     _key_span, _set_block_key              - one key's span within a block; replace/insert
     _parse_coords_text, _parse_history_lines - human-typed field values → stored shapes
@@ -125,7 +130,7 @@ CODE MAP
 
   CLI
     _cmd_places_lint, _cmd_places_candidates, _cmd_places_link, _cmd_places_geocode,
-    _cmd_places_set, _cmd_places_note, register, _standalone_main
+    _cmd_places_set, _cmd_places_note, _cmd_places_page, register, _standalone_main
 """
 
 from __future__ import annotations
@@ -162,6 +167,14 @@ from _lib import (
     place_first_key,
     prepare_place_registry,
     read_places_registry,
+    indexed_places,
+    is_owned_place_note,
+    is_place_page,
+    link_writer,
+    place_facts_region_body,
+    place_note_stem,
+    place_page_list_bodies,
+    render_place_page,
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_ERRORS,
@@ -202,6 +215,8 @@ configure_utf8_stdout()
 _LINT_REQUIRED_TABLES = ('places', 'place_names', 'place_history', 'claims')
 _CANDIDATES_REQUIRED_TABLES = ('claims', 'places')
 _GEOCODE_REQUIRED_TABLES = ('places', 'place_names')
+_PAGE_REQUIRED_TABLES = ('places', 'place_names', 'place_history', 'claims',
+                         'claim_persons', 'persons', 'sources')
 
 _GPS_CLUSTER_RADIUS_M = 150.0
 _EARTH_RADIUS_M = 6371000.0
@@ -3335,6 +3350,108 @@ def run_place_note(
                                new_text, summary, dry_run)
 
 
+# ── Place page (SPEC §15) ─────────────────────────────────────────────────────
+# The owner who wants to write up the family home asks for its page once; the
+# page is his from then on, and `fha views places` keeps its facts and lists
+# current. Nothing else ever creates one.
+
+def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> Result:
+    """`fha places page <l-id>`: give a place its page; return a Result.
+
+    Writes `places/{slug}_{l-id}.md` in either link mode: the place's
+    `aliases:` and `location:`, its name as the title, the purpose block,
+    the facts region, empty `## Description`, `## Stories` and `## Research
+    Notes` sections, and the `## Who was here`, `## Through the years` and
+    `## Sources` lists filled from the index (`_lib.render_place_page`). In
+    Obsidian link mode the place's generated note is turned into the page,
+    under the same name, so every link to it still lands. A page already
+    there is never overwritten, and neither is any other file of the
+    owner's at that name."""
+    result = Result(data={'status': None, 'place_id': None, 'path': None})
+    if not (is_valid_id(place_id) and id_type_of(place_id) == 'L'):
+        return result_fail(result, 'refused',
+                           f'{place_id!r} is not a place ID. Place IDs look like '
+                           'l-7c1a9f4e22: an l, a dash and 10 characters. '
+                           '`fha find` with the place\'s name shows its ID.')
+    pid = normalize_id(place_id)
+    shown = fmt_id_display(pid)
+    result.data['place_id'] = shown
+    conn = open_index_db(archive_root, _PAGE_REQUIRED_TABLES, strict=True)
+    if conn is None:
+        # open_index_db has already said why and what to run.
+        result.ok = False
+        result.exit_code = EXIT_FAILURE
+        result.data['status'] = 'no-index'
+        return result
+    try:
+        places = indexed_places(conn) or []
+        place = next((p for p in places if p['id'] == pid), None)
+        if place is None:
+            return result_fail(
+                result, 'not-found',
+                f'{shown} is not a registered place, so it cannot have a page. Check the '
+                f'ID with `fha find {shown}`. If you have just added it to '
+                'places/places.yaml, run `fha index` first.',
+                exit_code=EXIT_WARNINGS, level='warning', next_step=f'fha find {shown}')
+        path = archive_root / 'places' / f'{place_note_stem(pid, place["name"])}.md'
+        rel = path.relative_to(archive_root).as_posix()
+        result.data['path'] = str(path)
+        title = place['name'] or shown
+        converting = False
+        if path.exists():
+            try:
+                existing = read_text_exact(path)
+            except (OSError, UnicodeDecodeError) as e:
+                return result_fail(result, 'refused',
+                                   f'cannot read {rel} ({getattr(e, "strerror", None) or e}); '
+                                   'it was left as it is.')
+            if is_place_page(path, existing, place['name']):
+                return result_fail(
+                    result, 'exists',
+                    f'{title} already has a page: {rel}. It is yours to write in; '
+                    '`fha views places` keeps its lists up to date.',
+                    exit_code=EXIT_WARNINGS, level='warning')
+            if not is_owned_place_note(path):
+                return result_fail(
+                    result, 'refused',
+                    f'{rel} is already there and it is not the generated note for '
+                    f'{title}, so it was left as it is. Move or rename it, then run '
+                    f'`fha places page {shown}` again.')
+            converting = True
+        links = link_writer(archive_root)
+        names = {p['id']: p['name'] for p in places if p['name']}
+        facts = links.convert(place_facts_region_body(place, names))
+        bodies = {k: links.convert(v) for k, v in
+                  place_page_list_bodies(conn, pid, places).items()}
+    finally:
+        conn.close()
+    text = render_place_page(place, facts, bodies)
+    what = (f'Turn the generated note {rel} into the page for {title}' if converting
+            else f'Write the page for {title}: {rel}')
+    if dry_run:
+        result.data['status'] = 'dry-run'
+        result.add('info', f'[dry-run] {what}.')
+        result.add('info', '[dry-run] No file written. Run it again without --dry-run '
+                           'to make the page.')
+        return result
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_text_exact_atomic(path, text)
+    except OSError as e:
+        return result_fail(result, 'refused',
+                           f'cannot write {rel} ({e.strerror or e}). Check the file is not '
+                           'open in another program, then run this again.')
+    result.data['status'] = 'ok'
+    result.note_changed(path)
+    result.add('info', f'{what}.', path=path)
+    result.add('info',
+               'Write what the place is under `## Description` and its stories under '
+               '`## Stories`. The facts at the top and the lists of people, dates and '
+               'sources are kept up to date by `fha views places` (and `fha views '
+               'refresh`).', next_step='fha views places')
+    return result
+
+
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 def _cmd_places_lint(args: argparse.Namespace) -> int:
@@ -3510,6 +3627,14 @@ def _cmd_places_note(args: argparse.Namespace) -> int:
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
+def _cmd_places_page(args: argparse.Namespace) -> int:
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    return _emit_place_result(run_place_page(
+        archive_root, args.place_id, dry_run=bool(getattr(args, 'dry_run', False))))
+
+
 def _cmd_places_edit_note(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
@@ -3532,10 +3657,11 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places note l-id --text "..."  Append a dated research note to the place
   fha places edit-note l-id --old-text "..." --text "..."  Rewrite one existing note
                                      (--old-text is the note's whole paragraph)
+  fha places page l-id [--dry-run]   Give a place a page of its own to write in
 
 "Am I spelling this town three different ways?", "which place should become a
 real entry?", "fill in the coordinates for these towns", "move the pin",
-"note what I found out about this town.\""""
+"note what I found out about this town", "I want to write up the family home.\""""
 
 
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -3649,6 +3775,22 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
                              help='Preview the change without writing.')
     edit_note_p.set_defaults(func=_cmd_places_edit_note)
 
+    page_p = deferred.add_parser(
+        'page', help='Give a place a page of its own to write in',
+        description=('Make the page for one place: places/{name}_{l-id}.md, a file of '
+                     'your own for what the place is, its stories and your working '
+                     'notes. The facts at the top and the lists of who was there, what '
+                     'happened there and which records mention it are kept up to date by '
+                     '`fha views places`. In Obsidian link mode the place\'s generated note '
+                     'becomes the page, so links to it still work. A page already there is '
+                     'never overwritten.'))
+    page_p.add_argument('place_id', metavar='l-id', help='The place to make the page for.')
+    page_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
+                        help='Archive root (auto-detected if omitted).')
+    page_p.add_argument('--dry-run', action='store_true', dest='dry_run',
+                        help='Say what would be written, and write nothing.')
+    page_p.set_defaults(func=_cmd_places_page)
+
     # Bare `fha places` (no verb) is a usage error, not a tool failure: exit 2,
     # matching `fha person`/`fha confirm` (audit flag 15).
     p.set_defaults(func=lambda a: p.print_help() or EXIT_ERRORS)
@@ -3711,6 +3853,12 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     edit_note_p.add_argument('--root', metavar='PATH')
     edit_note_p.add_argument('--dry-run', action='store_true', dest='dry_run')
     edit_note_p.set_defaults(func=_cmd_places_edit_note)
+
+    page_p = subs.add_parser('page')
+    page_p.add_argument('place_id', metavar='l-id')
+    page_p.add_argument('--root', metavar='PATH')
+    page_p.add_argument('--dry-run', action='store_true', dest='dry_run')
+    page_p.set_defaults(func=_cmd_places_page)
 
     args = parser.parse_args(argv)
     if not getattr(args, 'func', None):

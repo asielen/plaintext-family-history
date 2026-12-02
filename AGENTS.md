@@ -257,6 +257,8 @@ fha places set <l-id> --coords|--aka|--history …   human-directed place regist
                             (each field a full replace; dry-run diff first)
 fha places note <l-id> --text …                    append a dated research note to a place
 fha places edit-note <l-id> --old-text … --text …  rewrite ONE existing place note
+fha places page <l-id> [--dry-run]                 give a place its own page to write in (the
+                            owner's; `fha views places` keeps its facts and lists current)
 fha process <file|folder>   process an original into a Source (documents: rename,
                             plus the SOURCE: keyword where the format holds one;
                             photos: NEVER rename, keyword only; + record scaffold;
@@ -270,8 +272,9 @@ fha views family-sheet|ahnentafel|descendants|register <p-id> --format html
                             printable pages to hand a relative: living relatives counted or
                             labelled, never named; private records left out (share-and-export
                             says what each keeps out)
-fha views places             with links: obsidian, one generated note per place in places/
-                            (a mirror of places.yaml, never edited; --dry-run)
+fha views places             keep every place page's facts and lists current (both link
+                            modes); with links: obsidian, one generated note per place
+                            without a page (a mirror of places.yaml, never edited; --dry-run)
 fha normalize-links          tidy citations/cross-links to the [[ ]] form (dry-run default);
                             --obsidian (on by itself when fha.yaml says links: obsidian)
                             points person, source and claim links at the record's file,

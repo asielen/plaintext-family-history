@@ -236,6 +236,14 @@ from _lib import (
     is_generated_file,
     is_place_note_path,   # places/{slug}_{l-id}.md, the place-note name (SPEC §15),
     is_owned_place_note,  # a place note views places wrote (marker after frontmatter),
+    is_place_page,        # the owner's page for a place, at its note's name (SPEC §15),
+    is_place_page_file,
+    indexed_places,       # places + alt names + history from the index,
+    place_frontmatter_lines,  # aliases:/location: of a place note or page,
+    place_fact_lines,     # the registry's one-line facts about a place,
+    place_facts_region_body,  # a page's `facts` region,
+    place_page_list_bodies,   # a page's three lists, from the index,
+    refresh_place_page,   # rewrite a page's frontmatter keys and four regions,
     is_template_file,
     place_note_stem,      # a place's note stem from its id and name,
     rewrite_stale_stem_links,  # re-point file-name links after a place rename,
@@ -378,12 +386,14 @@ def _views_result(
 #    _tree_to_dot                 - serialize traversal to GraphViz DOT
 #    _cmd_tree                    - CLI handler: traversal + output
 #
-#  Place notes  (run_places; Obsidian link mode only, SPEC §15)
+#  Place notes and pages  (run_places, SPEC §15)
 #    _registered_places           - places + alt names + history from the index
 #    _place_note_text             - one note: frontmatter aliases, header, registry facts
 #    _owned_place_note            - views marker on the first line after the frontmatter
 #    _place_record_files          - records whose file-name place links follow a rename
 #    _place_notes_pass            - remove stale notes, write notes, re-point links
+#                                   (Obsidian mode; a place with a page gets no note)
+#    _place_pages_pass            - rewrite each page's frontmatter keys and regions (both modes)
 #    _place_notes_summary         - the closing lines
 #    run_places, _cmd_places      - engine and CLI handler
 #
@@ -5171,33 +5181,8 @@ def _cmd_draft_queue(args: argparse.Namespace) -> int:
 # every refresh.
 
 
-def _registered_places(conn: sqlite3.Connection) -> list[dict] | None:
-    """Every registered place from the index, with its alt names and dated
-    history in places.yaml order; None when the index has no place tables
-    (built by an older tool: `fha index` adds them)."""
-    try:
-        rows = conn.execute(
-            'SELECT id, name, hierarchy, within, lat, lon, notes FROM places ORDER BY id'
-        ).fetchall()
-        alts: dict[str, list[str]] = {}
-        for r in conn.execute('SELECT place_id, alt_name FROM place_names ORDER BY rowid'):
-            alts.setdefault(r['place_id'], []).append(str(r['alt_name']))
-        history: dict[str, list[tuple]] = {}
-        for r in conn.execute(
-                'SELECT place_id, period_edtf, hierarchy FROM place_history ORDER BY rowid'):
-            history.setdefault(r['place_id'], []).append((r['period_edtf'], r['hierarchy']))
-    except sqlite3.Error:
-        return None
-    places = []
-    for r in rows:
-        name = ' '.join(str(r['name']).split()) if r['name'] else ''
-        places.append({
-            'id': normalize_id(r['id']), 'name': name or None,
-            'hierarchy': r['hierarchy'], 'within': r['within'],
-            'lat': r['lat'], 'lon': r['lon'], 'notes': r['notes'],
-            'alt_names': alts.get(r['id'], []), 'history': history.get(r['id'], []),
-        })
-    return places
+# The index's places, shared with `fha places page` (`_lib.indexed_places`).
+_registered_places = indexed_places
 
 
 def _place_note_text(place: dict, names: dict[str, str]) -> str:
@@ -5206,40 +5191,14 @@ def _place_note_text(place: dict, names: dict[str, str]) -> str:
     Frontmatter `aliases:` carries the place's ID, name and alt names, so
     Obsidian suggests the note when any of them is typed after `[[`, and a
     place with coordinates gets `location:` there, which Obsidian's map views
-    read, so it shows on a map. The body
-    is what places.yaml says: the hierarchy, the place it sits inside, the
-    coordinates, the other names, the dated history and the notes. A field
-    the registry leaves out is left out here too."""
-    lid = place['id']
-    shown = fmt_id_display(lid)
-    title = place['name'] or shown
-    aliases: list[str] = []
-    for a in [place['name'], *place['alt_names']]:
-        a = ' '.join(str(a or '').split())
-        if a and a not in aliases and a.lower() != shown:
-            aliases.append(a)
-    out = ['---\n', 'aliases:\n', f'  - {shown}\n']
-    out += [f'  - {json.dumps(a, ensure_ascii=False)}\n' for a in aliases]
-    # Obsidian's map views (the Maps view of Bases, the Map View plugin) read
-    # `location:`, so a mapped place shows on a map. Same numbers as the
-    # Coordinates line below, so the two never disagree.
-    if place['lat'] is not None and place['lon'] is not None:
-        out.append(f'location: [{place["lat"]}, {place["lon"]}]\n')
-    out += ['---\n', _gen_header('places'), f'# {title}\n', _purpose_block_md('places')]
-
-    facts: list[str] = []
-    if place['hierarchy']:
-        facts.append(f'- **Place:** {place["hierarchy"]}')
-    if place['within']:
-        within = normalize_id(strip_link_wrapper(str(place['within'])))
-        if within in names:
-            facts.append(f'- **Inside:** [[{fmt_id_display(within)}|{names[within]}]]')
-        else:
-            facts.append(f'- **Inside:** {place["within"]}')
-    if place['lat'] is not None and place['lon'] is not None:
-        facts.append(f'- **Coordinates:** {place["lat"]}, {place["lon"]}')
-    if place['alt_names']:
-        facts.append(f'- **Also called:** {", ".join(place["alt_names"])}')
+    read, so it shows on a map (`_lib.place_frontmatter_lines`, shared with a
+    place page). The body is what places.yaml says: the hierarchy, the place
+    it sits inside, the coordinates, the other names, the dated history and
+    the notes. A field the registry leaves out is left out here too."""
+    title = place['name'] or fmt_id_display(place['id'])
+    out = ['---\n', *(f'{ln}\n' for ln in place_frontmatter_lines(place)), '---\n',
+           _gen_header('places'), f'# {title}\n', _purpose_block_md('places')]
+    facts = place_fact_lines(place, names)
     if facts:
         out.append('\n' + '\n'.join(facts) + '\n')
     if place['history']:
@@ -5287,9 +5246,12 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
       1. A generated note whose name no longer matches its place (the place
          was renamed in places.yaml) or whose place is gone is removed. A
          hand-written file in places/ is never touched: it is named and
-         left.
-      2. Each place's note is written. A note whose only change would be the
-         date in its header is left alone, so a refresh on a new day
+         left. A place's page left under the place's old name is named with
+         the file name to give it, and the place gets no note beside it.
+      2. Each place's note is written, except for a place that has a page
+         (`_lib.is_place_page`): the page is its link target instead, and
+         `_place_pages_pass` keeps it current. A note whose only change would
+         be the date in its header is left alone, so a refresh on a new day
          rewrites nothing.
       3. Every link written with a place note's file name that is no longer
          current (`[[old-name_l-…|Fairview]]`) is re-pointed at the current
@@ -5307,7 +5269,9 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
     places_dir = archive_root / 'places'
     stats = {'written': [], 'unchanged': 0, 'removed': [], 'skipped': 0,
              'relinked': [], 'links': 0}
-    noted: dict[str, str] = {}      # l-id -> stem, for each place whose note is in place
+    noted: dict[str, str] = {}      # l-id -> stem, for each place whose note or page is in place
+    stats['noted'] = noted
+    paged_elsewhere: set[str] = set()   # places whose page is under an old name
     would = 'would ' if dry_run else ''
 
     existing: list[Path] = []
@@ -5325,6 +5289,14 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
             continue
         rel = _rel_display(path, archive_root)
         if not _owned_place_note(path):
+            if lid in planned and is_place_page_file(path):
+                # His page for a place renamed in places.yaml since: kept as
+                # it is, and no note is written beside it.
+                paged_elsewhere.add(lid)
+                print(f'  note: {rel} is the page for {names.get(lid) or fmt_id_display(lid)}, '
+                      f'whose name changed. Rename the file to {planned[lid]}.md so links '
+                      'reach it; it was left as it is.')
+                continue
             # The owner's own file (research notes on the town, say). It is
             # never a link target and never touched, so nothing is wrong:
             # say what it is once, and carry on.
@@ -5349,11 +5321,20 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
         path = places_dir / f'{planned[place["id"]]}.md'
         content = rewrite_record_links_to_stems(_place_note_text(place, names), links)[0]
         rel = _rel_display(path, archive_root)
+        if place['id'] in paged_elsewhere and not path.exists():
+            continue
         if path.exists():
             if not _owned_place_note(path):
+                if is_place_page_file(path, place['name']):
+                    # The place's page: its link target, kept current by
+                    # `_place_pages_pass`, never a note.
+                    noted[place['id']] = planned[place['id']]
+                    continue
                 print(f'WARNING: skipped the note for {fmt_id_display(place["id"])}: '
                       f'{rel} has no GENERATED header, so it is yours. Move or delete '
-                      'it, then run `fha views places` again.', file=sys.stderr)
+                      'it, then run `fha views places` again. (If it is meant as the '
+                      "place's page, its frontmatter `aliases:` must begin with "
+                      f'{fmt_id_display(place["id"])}.)', file=sys.stderr)
                 stats['skipped'] += 1
                 continue
             try:
@@ -5400,6 +5381,79 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
         stats['relinked'].append(path)
         stats['links'] += count
     return stats
+
+
+_PLACE_REGION_LABELS = {'facts': 'facts', 'people': '"Who was here"',
+                        'timeline': '"Through the years"', 'sources': '"Sources"'}
+
+
+def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
+                      mode: str, place_stems: dict[str, str] | None = None,
+                      dry_run: bool = False) -> dict | None:
+    """Keep every place page current, in either link mode (SPEC §15): the
+    owner's description and stories stay byte for byte, while the page's
+    `aliases:`/`location:`, its facts lines and its "Who was here", "Through
+    the years" and "Sources" lists are rewritten from places.yaml and the
+    index (`_lib.refresh_place_page`). A page whose lists would not change
+    is not written, so a second run writes nothing. A region whose BEGIN
+    line has no END line is left as it is and named, and the run counts it
+    as skipped. `place_stems` is the place links' targets when the notes
+    pass just planned them (a dry run has not written them); otherwise they
+    are read from places/. Returns the tallies, or None when the index has
+    no place tables."""
+    places = _registered_places(conn)
+    if places is None:
+        return None
+    links = LinkWriter(archive_root, mode, place_stems=place_stems)
+    names = {p['id']: p['name'] for p in places if p['name']}
+    stats = {'written': [], 'unchanged': 0, 'skipped': 0}
+    would = 'would ' if dry_run else ''
+    for place in places:
+        path = archive_root / 'places' / f'{place_note_stem(place["id"], place["name"])}.md'
+        if not path.is_file():
+            continue
+        try:
+            text = read_text_exact(path)
+        except (OSError, UnicodeDecodeError):
+            continue    # not readable, so not known to be a page: lint names it
+        if not is_place_page(path, text, place['name']):
+            continue
+        facts = links.convert(place_facts_region_body(place, names))
+        bodies = {k: links.convert(v) for k, v in
+                  place_page_list_bodies(conn, place['id'], places).items()}
+        new, problems = refresh_place_page(text, place, facts, bodies)
+        rel = _rel_display(path, archive_root)
+        for region in problems:
+            print(f'WARNING: {rel}: the {_PLACE_REGION_LABELS[region]} lines start with a '
+                  f'GENERATED-BEGIN line that has no GENERATED-END line after it, so they '
+                  f'were left exactly as they are. Put back the line '
+                  f'`<!-- GENERATED-END {region} -->` where they end (or delete the BEGIN '
+                  'line), then run `fha views places` again.', file=sys.stderr)
+            stats['skipped'] += 1
+        if new == text:
+            stats['unchanged'] += 1
+            continue
+        if not dry_run:
+            try:
+                write_text_exact_atomic(path, reapply_newline(new, text))
+            except OSError as e:
+                print(f'WARNING: could not update {rel} ({e.strerror or e}); it may be open '
+                      'in another program. Close it and run `fha views places` again.',
+                      file=sys.stderr)
+                stats['skipped'] += 1
+                continue
+        print(f'  {would}update place page -> {rel}')
+        stats['written'].append(path)
+    return stats
+
+
+def _place_pages_summary(stats: dict, dry_run: bool) -> None:
+    """The closing line of a place-pages pass, when the archive has pages."""
+    if not stats['written'] and not stats['unchanged']:
+        return
+    verb = 'Would update' if dry_run else 'Updated'
+    print(f'{verb} {len(stats["written"])} place page(s); {stats["unchanged"]} already '
+          'up to date.')
 
 
 def _place_notes_summary(stats: dict, dry_run: bool) -> None:
@@ -5509,47 +5563,77 @@ def _write_obsidian_bases(archive_root: Path, dry_run: bool = False) -> list[Pat
 
 
 def run_places(archive_root: Path, dry_run: bool = False) -> Result:
-    """`fha views places`: the place notes for Obsidian link mode (SPEC §15).
+    """`fha views places`: the place notes and place pages (SPEC §15).
 
-    With `links: obsidian` in fha.yaml, writes one generated note per
-    registered place in places/, removes the notes a rename or a removed
-    place left behind, and re-points file-name links to a renamed place's
-    note (`_place_notes_pass`). In `id` mode it writes nothing at all: there
-    the tools write place links as IDs, so a note would have no links to
-    receive. `--dry-run` prints the same lines and writes nothing.
+    In either link mode, every place page (`fha places page`) gets its
+    `aliases:`/`location:`, its facts lines and its three lists rewritten
+    from places.yaml and the index, the owner's own sections untouched
+    (`_place_pages_pass`). With `links: obsidian` in fha.yaml it also writes
+    one generated note per registered place that has no page, removes the
+    notes a rename or a removed place left behind, and re-points file-name
+    links to a renamed place's note (`_place_notes_pass`). In `id` mode no
+    note is written: there the tools write place links as IDs, so a note
+    would have no links to receive. `--dry-run` prints the same lines and
+    writes nothing.
 
     Exit codes: 0 done (or nothing to do), 1 something was skipped (each
     skip printed its reason and fix), 3 no usable index."""
     _VIEW_LINKS.clear()
     dry_run = bool(dry_run)
+    places_dir = archive_root / 'places'
     if link_mode(load_fha_yaml(archive_root)) != 'obsidian':
         print('Place notes are written only when fha.yaml says `links: obsidian`; '
-              'nothing was written.')
-        leftover = [p for p in ((archive_root / 'places').glob('*.md')
-                                if (archive_root / 'places').is_dir() else [])
+              'no place notes were written.')
+        md_files = sorted(places_dir.glob('*.md')) if places_dir.is_dir() else []
+        leftover = [p for p in md_files
                     if is_place_note_path(p, archive_root) and _owned_place_note(p)]
         if leftover:
             print(f'{len(leftover)} place note(s) from Obsidian mode are still in places/. '
                   '`fha views clean` removes them.')
-        return _views_result(EXIT_CLEAN, data={'count': 0, 'mode': 'id'})
+        data = {'count': 0, 'mode': 'id'}
+        if not any(is_place_page_file(p) for p in md_files):
+            return _views_result(EXIT_CLEAN, data=data)
+        conn = _open_index_or_explain(archive_root)
+        if conn is None:
+            return _views_result(EXIT_FAILURE)
+        try:
+            pages = _place_pages_pass(conn, archive_root, mode='id', dry_run=dry_run)
+        finally:
+            conn.close()
+        if pages is None:
+            print('ERROR: the index has no place tables. Run `fha index`, then '
+                  '`fha views places` again.', file=sys.stderr)
+            return _views_result(EXIT_FAILURE)
+        _place_pages_summary(pages, dry_run)
+        data['pages'] = len(pages['written'])
+        if pages['skipped']:
+            data['skipped'] = pages['skipped']
+        changed = [] if dry_run else [str(p) for p in pages['written']]
+        return _views_result(EXIT_WARNINGS if pages['skipped'] else EXIT_CLEAN,
+                             changed=changed, data=data)
     _write_obsidian_bases(archive_root, dry_run=dry_run)
     conn = _open_index_or_explain(archive_root)
     if conn is None:
         return _views_result(EXIT_FAILURE)
     try:
         stats = _place_notes_pass(conn, archive_root, dry_run=dry_run)
+        pages = (None if stats is None else
+                 _place_pages_pass(conn, archive_root, mode='obsidian',
+                                   place_stems=dict(stats['noted']), dry_run=dry_run))
     finally:
         conn.close()
-    if stats is None:
+    if stats is None or pages is None:
         print('ERROR: the index has no place tables. Run `fha index`, then '
               '`fha views places` again.', file=sys.stderr)
         return _views_result(EXIT_FAILURE)
     _place_notes_summary(stats, dry_run)
+    _place_pages_summary(pages, dry_run)
     data = {'count': len(stats['written']), 'unchanged': stats['unchanged'],
             'removed': len(stats['removed']), 'links': stats['links'],
-            'relinked': len(stats['relinked'])}
-    if stats['skipped']:
-        data['skipped'] = stats['skipped']
+            'relinked': len(stats['relinked']), 'pages': len(pages['written'])}
+    skipped = stats['skipped'] + pages['skipped']
+    if skipped:
+        data['skipped'] = skipped
     # A re-pointed link is an edit to a record the index read, and only a
     # rebuild re-reads everything a record feeds (its search text, its
     # citation and title columns, a question's text), so the run says the
@@ -5558,8 +5642,9 @@ def run_places(archive_root: Path, dry_run: bool = False) -> Result:
     if stale:
         data['index_stale'] = True
     changed = [] if dry_run else [str(p) for p in
-                                  stats['written'] + stats['removed'] + stats['relinked']]
-    code = EXIT_WARNINGS if stats['skipped'] or stale else EXIT_CLEAN
+                                  stats['written'] + stats['removed'] + stats['relinked']
+                                  + pages['written']]
+    code = EXIT_WARNINGS if skipped or stale else EXIT_CLEAN
     return _views_result(code, changed=changed, data=data)
 
 
@@ -5927,7 +6012,8 @@ def run_clean(archive_root: Path, dry_run: bool = False) -> Result:
       2. single-file `.html` views (and any stray `.md`) under generated/views/;
       3. place notes in places/ (`{slug}_{l-id}.md`, Obsidian link mode),
          whose marker is the first line after their frontmatter. They carry
-         no index rows, so nothing else needs cleaning up.
+         no index rows, so nothing else needs cleaning up. A place's page
+         has no such marker and is never removed.
     Hand-authored files are never touched in either place.  Removed paths are
     recorded in `changed`; under --dry-run nothing is deleted, both sweeps are
     listed, and `changed` stays empty.
@@ -6018,7 +6104,9 @@ def run_clean(archive_root: Path, dry_run: bool = False) -> Result:
 
     # Third sweep: the place notes Obsidian link mode writes in places/
     # (SPEC §15). Their marker follows the frontmatter, so ownership is
-    # judged there; places.yaml and any hand-written file stay.
+    # judged there; places.yaml and any hand-written file stay, and so does
+    # a place's page: it has no GENERATED header, only regions inside it,
+    # so the owner's write-up of the family home is never swept away.
     place_found: list[Path] = []
     places_dir = archive_root / 'places'
     if places_dir.is_dir():
@@ -6133,8 +6221,9 @@ def _cmd_clean(args: argparse.Namespace) -> int:
 
 def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
     """Regenerate every curated person's view files, and every person's two
-    in-profile regions (## Sources, the summary lines - stubs included);
-    return a Result (prints inline).
+    in-profile regions (## Sources, the summary lines - stubs included),
+    and every place page's facts and lists (`_place_pages_pass`); return a
+    Result (prints inline).
 
     Written files are recorded in `changed`; the per-file progress lines stay
     byte-for-byte as before.
@@ -6207,6 +6296,16 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
             # says what to fix.
             canvas_stats = _canvas_pass(conn, archive_root)
             changed += [str(p) for p in canvas_stats['written'] + canvas_stats['removed']]
+
+        # Place pages, in either link mode (SPEC §15): the owner's prose is
+        # kept, the facts and the three lists are brought up to date.
+        if 'md' in fmt_passes:
+            pages = _place_pages_pass(conn, archive_root,
+                                      mode=link_mode(load_fha_yaml(archive_root)))
+            if pages is not None:
+                _place_pages_summary(pages, dry_run=False)
+                place_changed += [str(p) for p in pages['written']]
+                place_skipped += pages['skipped']
 
         records = _summary_completeness_context(conn, archive_root) if 'md' in fmt_passes else None
         _per_person = [
@@ -8637,8 +8736,9 @@ Build always-current summary pages from your records.
   fha views summary <p-id>         Born / Died / Married / Parents / Children
                                    lines under the person's name
   fha views draft-queue <p-id>     Accepted facts not yet written into the bio
-  fha views places                 One note per place, for Obsidian
-                                   (only with links: obsidian in fha.yaml)
+  fha views places                 Keep place pages up to date, and write
+                                   one note per place for Obsidian (notes
+                                   only with links: obsidian in fha.yaml)
   fha views canvas [p-id]          An Obsidian canvas per direct-line family
                                    (only with links: obsidian in fha.yaml)
   fha views refresh                Rebuild every view for all curated people
@@ -8763,15 +8863,19 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── places ────────────────────────────────────────────────────────────────
     pl = vsubs.add_parser(
         'places',
-        help='Write one note per place in places/, for Obsidian (links: obsidian only).',
+        help='Keep place pages up to date, and write one note per place for Obsidian.',
         description=(
-            'With links: obsidian in fha.yaml, write one generated note per place\n'
-            'in places/ (places/{name}_{l-id}.md), built from places/places.yaml,\n'
-            'so Obsidian can follow a place link and show what mentions the place.\n'
+            'Bring every place page (made with `fha places page`) up to date: its\n'
+            'facts from places/places.yaml and its lists of who was there, what\n'
+            'happened there and which records mention it, from accepted claims.\n'
+            'Everything you wrote on the page is left exactly as it is.\n'
+            'With links: obsidian in fha.yaml, also write one generated note per\n'
+            'place that has no page, in places/ (places/{name}_{l-id}.md), so\n'
+            'Obsidian can follow a place link and show what mentions the place.\n'
             'A place renamed in places.yaml gets a note under its new name, the old\n'
             'note is removed, and links to the old name are pointed at the new one.\n'
             'places.yaml stays the record; edit the place there, never the note.\n'
-            'With links: id (the default) nothing is written.\n'
+            'With links: id (the default) no note is written.\n'
             'Requires a fresh .cache/index.sqlite (run `fha index` first).'
         ),
     )
@@ -8971,8 +9075,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
             'people/ tree, single-file HTML views under generated/views/, and the\n'
             'place notes Obsidian link mode writes in places/. Uses the <!-- GENERATED\n'
             '… --> whole-file header as the sole signal, file by file; never touches\n'
-            'profiles or manually authored files, including a profile whose own\n'
-            '## Sources section is a GENERATED-BEGIN/END region: that region is\n'
+            'profiles, place pages or manually authored files, including a profile\n'
+            'whose own ## Sources section is a GENERATED-BEGIN/END region: that region is\n'
             'rewritten in place by `fha views sources-index`, never deleted by this\n'
             'command, because ownership here is judged by a FILE\'s first line, and a\n'
             "profile's first line is always its frontmatter fence, never a region\n"
@@ -8991,8 +9095,9 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         description=(
             'Regenerate timeline and draft-queue for every curated person, and\n'
             'refresh every person\'s own ## Sources section and summary lines\n'
-            '(stubs included). With links: obsidian in fha.yaml, the place notes\n'
-            'are rebuilt first, as `fha views places` does.\n'
+            "(stubs included), and every place page's facts and lists. With\n"
+            'links: obsidian in fha.yaml, the place notes are rebuilt first, as\n'
+            '`fha views places` does.\n'
             '--format html regenerates the standalone generated/views/ pages\n'
             'instead; --format both writes the two sets in one pass.\n'
             'Requires a fresh .cache/index.sqlite (run `fha index` first).'
@@ -9065,7 +9170,7 @@ def register_standalone(subs: argparse._SubParsersAction) -> None:
     cl.add_argument('--dry-run', action='store_true', dest='dry_run', help='List what would be removed without writing.')
     cl.set_defaults(func=_cmd_clean)
 
-    pl = subs.add_parser('places', help='Write one note per place in places/, for Obsidian (links: obsidian only).')
+    pl = subs.add_parser('places', help='Keep place pages up to date, and write one note per place for Obsidian.')
     pl.add_argument('--dry-run', action='store_true', dest='dry_run',
                     help='Show what would be written, removed and re-pointed, without writing.')
     pl.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
