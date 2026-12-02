@@ -15427,16 +15427,67 @@ def is_owned_place_note(path: str | Path) -> bool:
     return is_generated_text(text, prefix=PLACE_NOTE_MARKER, after_frontmatter=True)
 
 
+_UNSET_NAME = object()
+
+
+def is_place_page(path: str | Path, text: str, name: object = _UNSET_NAME) -> bool:
+    """True when the file at `path`, holding `text`, is a place's page
+    (SPEC §15): the house the family held for forty years, written up by the
+    owner, in the place's own file in places/.
+
+    A page sits directly in places/ under a note's name (`{slug}_{l-id}.md`),
+    its frontmatter `aliases:` begin with that l-id, and it has no whole-file
+    GENERATED header (the generated note has one; a page never does). With
+    `name` given (the place's registry name) the file must also bear that
+    place's current note name, as SPEC §15 requires of a page; without it
+    only the shape is checked, which is how a page left under a renamed
+    place's old name is recognised. A research file the owner named with the
+    place's ID (`fairview-research_l-….md`) has no such `aliases:` and is
+    never one."""
+    path = Path(path)
+    if path.suffix.lower() != '.md' or path.parent.name != 'places':
+        return False
+    parsed = parse_filename(path)
+    if not parsed or parsed.get('id_type') != 'L':
+        return False
+    lid = normalize_id(parsed['id_str'])
+    if name is not _UNSET_NAME and path.stem != place_note_stem(lid, name):
+        return False
+    # A page whose title and purpose block he deleted opens with its facts
+    # region's `<!-- GENERATED-BEGIN` line: a region, not a whole-file header,
+    # so it is still his page.
+    if (is_generated_text(text, after_frontmatter=True)
+            and not is_generated_text(text, prefix='<!-- GENERATED-', after_frontmatter=True)):
+        return False
+    meta = parse_frontmatter_strict(text.lstrip(_BOM))
+    aliases = meta.get('aliases') if isinstance(meta, dict) else None
+    if isinstance(aliases, str):
+        aliases = [aliases]
+    if not isinstance(aliases, list) or not aliases:
+        return False
+    return normalize_id(strip_link_wrapper(str(aliases[0]))) == lid
+
+
+def is_place_page_file(path: str | Path, name: object = _UNSET_NAME) -> bool:
+    """`is_place_page` for a file on disk. An unreadable file is not one."""
+    try:
+        text = Path(path).read_text(encoding='utf-8', errors='ignore')
+    except OSError:
+        return False
+    return is_place_page(path, text, name)
+
+
 def scan_place_note_stems(archive_root: str | Path) -> dict[str, str]:
-    """{l-id: note stem} for each registered place whose own note is in
-    places/: the file named `place_note_stem(l-id, name)` that carries the
-    place-note header.
+    """{l-id: note stem} for each registered place whose own file is in
+    places/: the file named `place_note_stem(l-id, name)` that is either
+    the generated place note or the place's page (`is_place_page`), so a
+    place link keeps naming the same file when its note becomes a page.
 
     Only that file counts. A file the owner made with the place's ID in its
     name (`fairview-research_l-….md`), or an old note left by a rename, is
     never a link target: if it were, `fha views places` and `fha
     normalize-links` would point the same links at two different files in
-    turn. With no note of its own, a place link keeps the ID form."""
+    turn. With no note or page of its own, a place link keeps the ID form."""
     stems: dict[str, str] = {}
     root = Path(archive_root)
     rows, _error = read_places_registry(root)
@@ -15446,7 +15497,8 @@ def scan_place_note_stems(archive_root: str | Path) -> dict[str, str]:
             continue
         stem = place_note_stem(lid, row.get('name'))
         path = root / 'places' / f'{stem}.md'
-        if path.is_file() and is_owned_place_note(path):
+        if path.is_file() and (is_owned_place_note(path)
+                               or is_place_page_file(path, row.get('name'))):
             stems[lid] = stem
     return stems
 
@@ -18775,6 +18827,7 @@ def render_generated_region(
 
 def write_generated_region(
     text: str, *, heading: str, region_name: str, subcommand: str, body: str,
+    notice: str | None = None, position: str = 'first',
 ) -> tuple[str, bool]:
     """Rewrite a `## {heading}` section as one GENERATED-BEGIN/END region -
     in place if the heading already exists (whatever else was in that
@@ -18796,14 +18849,17 @@ def write_generated_region(
     the only difference is the date in the BEGIN marker, `text` comes back
     unchanged (`generated_text_differs`), so the caller writes nothing and
     the date keeps saying when the list last changed.
+
+    `position='eof'` creates a missing heading at the end of the file
+    instead: a place page's three lists sit after the owner's own sections.
     """
     lines = text.split('\n')
     bounds = frontmatter_fence_span(lines)
     body_start = (bounds[1] + 1) if bounds else 0
     cr = '\r' if lines and lines[0].endswith('\r') else ''
-    region_text = render_generated_region(region_name, subcommand, body)
+    region_text = render_generated_region(region_name, subcommand, body, notice=notice)
     new_lines, created, _old = replace_section_content(
-        lines, body_start, heading, region_text, cr, position='first')
+        lines, body_start, heading, region_text, cr, position=position)
     new_text = '\n'.join(new_lines)
     if not generated_text_differs(text, new_text):
         return text, False
@@ -18907,19 +18963,41 @@ def write_summary_region(text: str, body: str, extra: str = '') -> tuple[str, st
     A new region goes right after the title and the purpose blockquote under
     it, before anything else in the profile's opening. An existing region is
     rewritten where it stands."""
-    lines = text.split('\n')
-    bounds = frontmatter_fence_span(lines)
-    body_start = (bounds[1] + 1) if bounds else 0
-    cr = '\r' if lines and lines[0].endswith('\r') else ''
     shown = body or '*(No accepted birth, death, marriage or family facts yet.)*'
     extra = extra.strip('\n')
     if extra:
         shown = f'{shown}\n{extra}'
-    region = render_generated_region(
-        SUMMARY_REGION, SUMMARY_SUBCOMMAND, shown, notice=SUMMARY_NOTICE)
+    return write_marker_region(
+        text, region_name=SUMMARY_REGION, subcommand=SUMMARY_SUBCOMMAND,
+        body=shown, notice=SUMMARY_NOTICE, hand_written_re=SUMMARY_LABEL_RE,
+        create=bool(body))
+
+
+def write_marker_region(
+    text: str, *, region_name: str, subcommand: str, body: str,
+    notice: str | None = None, hand_written_re: re.Pattern | None = None,
+    create: bool = True,
+) -> tuple[str, str]:
+    """Write one GENERATED-BEGIN/END region found by its markers, not by a
+    `## ` heading: the lines under a record's title, such as a profile's
+    summary or a place page's `facts` (SPEC §21b). Returns (new_text,
+    status), status as `write_summary_region` documents it.
+
+    The owner sees his own words left exactly as he wrote them: a BEGIN with
+    no END is 'damaged' and nothing is written, since the tool cannot tell
+    where his text starts again, and lines matching `hand_written_re` in the
+    opening with no markers are his ('hand-written'). An existing region is
+    rewritten where it stands, and left alone ('unchanged') when only its
+    date would change. A missing one goes right after the title and the
+    purpose blockquote under it, unless `create` is False ('empty')."""
+    lines = text.split('\n')
+    bounds = frontmatter_fence_span(lines)
+    body_start = (bounds[1] + 1) if bounds else 0
+    cr = '\r' if lines and lines[0].endswith('\r') else ''
+    region = render_generated_region(region_name, subcommand, body, notice=notice)
     region_lines = [f'{ln}{cr}' for ln in region.split('\n')]
 
-    found = find_generated_region(lines, SUMMARY_REGION, body_start)
+    found = find_generated_region(lines, region_name, body_start)
     if found == 'damaged':
         return text, 'damaged'
     if found is not None:
@@ -18933,9 +19011,10 @@ def write_summary_region(text: str, body: str, extra: str = '') -> tuple[str, st
 
     first_section = next((i for i in range(body_start, len(lines))
                           if _LEVEL2_HEADING_ONLY_RE.match(lines[i])), len(lines))
-    if any(SUMMARY_LABEL_RE.search(ln) for ln in lines[body_start:first_section]):
+    if hand_written_re is not None and any(
+            hand_written_re.search(ln) for ln in lines[body_start:first_section]):
         return text, 'hand-written'
-    if not body:
+    if not create:
         return text, 'empty'
 
     at = body_start
@@ -18951,6 +19030,489 @@ def write_summary_region(text: str, body: str, extra: str = '') -> tuple[str, st
                 look += 1
             at = look
     return '\n'.join(_insert_block_at_line(lines, at, region, cr)), 'written'
+
+
+# ── Place notes and place pages: shared builders (SPEC §15, §21b) ────────────
+# The owner who writes up the family home in Obsidian or a plain editor keeps
+# his description and stories, while the tools keep the place's facts and the
+# lists of who was there, what happened and which records mention it current.
+# A place's file in places/ is either the generated note (whole file is the
+# tools', `fha views places` in Obsidian mode) or the page (the owner's, made
+# once by `fha places page`), never both. Both open with the same frontmatter
+# and registry lines, built here so `fha views` and `fha places` (tools never
+# import tools) cannot drift. A page carries four GENERATED-BEGIN/END regions:
+# `facts` under the title (found by its markers, `write_marker_region`) and
+# three whole `## ` sections after the owner's own (`write_generated_region`).
+
+PLACE_PAGE_SUBCOMMAND = 'fha views places'
+PLACE_FACTS_REGION = 'facts'
+# (region name, the `## ` heading it fills), in page order. These three
+# sections belong to the tools whole (SPEC §15).
+PLACE_PAGE_LIST_REGIONS: tuple[tuple[str, str], ...] = (
+    ('people', 'Who was here'),
+    ('timeline', 'Through the years'),
+    ('sources', 'Sources'),
+)
+# The owner's sections a new page opens with, in order. `## Biography` is
+# optional and never scaffolded (SPEC §15).
+PLACE_PAGE_PROSE_SECTIONS: tuple[str, ...] = ('Description', 'Stories', 'Research Notes')
+PLACE_FACTS_NOTICE = ('*(Written by `fha views places` from places/places.yaml. To '
+                      'change these lines, change the place there.)*')
+PLACE_LIST_NOTICE = ('*(Written by `fha views places` from accepted claims. It is '
+                     'rewritten on every refresh, so do not edit it here.)*')
+PLACE_PAGE_PURPOSE_BLOCK = (
+    "> **This place's page - yours to write.** What the place is or was, its "
+    "stories and your working notes. The lines under this note and the "
+    "`## Who was here`, `## Through the years` and `## Sources` lists are "
+    "written by `fha views places` from `places/places.yaml` and accepted "
+    "claims, so never edit them by hand: change the place in places.yaml, or "
+    "the claim on its source record. Everything else here is yours; "
+    "`## Research Notes` is never published."
+)
+# The labels of the facts lines: a page whose owner deleted the markers but
+# kept these lines owns them, and no second copy is written above them.
+_PLACE_FACT_LABEL_RE = re.compile(
+    r'\*\*(Place|Inside|Coordinates|Also called|Names over time|Notes):\*\*')
+# The word `## Who was here` ties a person to the place with, by claim type.
+_PLACE_TIE_WORDS = {
+    'residence': 'lived', 'birth': 'born', 'baptism': 'baptized',
+    'marriage': 'married', 'divorce': 'divorced', 'death': 'died',
+    'burial': 'buried', 'occupation': 'worked',
+}
+
+
+def indexed_places(conn: sqlite3.Connection) -> list[dict] | None:
+    """Every registered place from the index, with its alt names and dated
+    history in places.yaml order; None when the index has no place tables
+    (built by an older tool: `fha index` adds them)."""
+    try:
+        rows = conn.execute(
+            'SELECT id, name, hierarchy, within, lat, lon, notes FROM places ORDER BY id'
+        ).fetchall()
+        alts: dict[str, list[str]] = {}
+        for r in conn.execute('SELECT place_id, alt_name FROM place_names ORDER BY rowid'):
+            alts.setdefault(r[0], []).append(str(r[1]))
+        history: dict[str, list[tuple]] = {}
+        for r in conn.execute(
+                'SELECT place_id, period_edtf, hierarchy FROM place_history ORDER BY rowid'):
+            history.setdefault(r[0], []).append((r[1], r[2]))
+    except sqlite3.Error:
+        return None
+    places = []
+    for r in rows:
+        rid, name, hierarchy, within, lat, lon, notes = tuple(r)
+        name = ' '.join(str(name).split()) if name else ''
+        places.append({
+            'id': normalize_id(rid), 'name': name or None,
+            'hierarchy': hierarchy, 'within': within,
+            'lat': lat, 'lon': lon, 'notes': notes,
+            'alt_names': alts.get(rid, []), 'history': history.get(rid, []),
+        })
+    return places
+
+
+def place_frontmatter_lines(place: dict) -> list[str]:
+    """The tool-maintained frontmatter keys of a place's note or page, one
+    line each with no newline: `aliases:` (the ID, then the name and alt
+    names, so Obsidian suggests the file when any of them is typed after
+    `[[`) and, for a place with coordinates, `location: [lat, lon]`, which
+    Obsidian's map views read."""
+    shown = fmt_id_display(place['id'])
+    aliases: list[str] = []
+    for a in [place['name'], *place['alt_names']]:
+        a = ' '.join(str(a or '').split())
+        if a and a not in aliases and a.lower() != shown:
+            aliases.append(a)
+    out = ['aliases:', f'  - {shown}']
+    out += [f'  - {json.dumps(a, ensure_ascii=False)}' for a in aliases]
+    # Same numbers as the Coordinates line, so the two never disagree.
+    if place['lat'] is not None and place['lon'] is not None:
+        out.append(f'location: [{place["lat"]}, {place["lon"]}]')
+    return out
+
+
+def place_fact_lines(place: dict, names: dict[str, str]) -> list[str]:
+    """The registry's one-line facts about a place, as bullets: hierarchy,
+    the place it sits inside (linked), coordinates and other names. A field
+    the registry leaves out is left out here too."""
+    facts: list[str] = []
+    if place['hierarchy']:
+        facts.append(f'- **Place:** {place["hierarchy"]}')
+    if place['within']:
+        within = normalize_id(strip_link_wrapper(str(place['within'])))
+        if within in names:
+            facts.append(f'- **Inside:** [[{fmt_id_display(within)}|{names[within]}]]')
+        else:
+            facts.append(f'- **Inside:** {place["within"]}')
+    if place['lat'] is not None and place['lon'] is not None:
+        facts.append(f'- **Coordinates:** {place["lat"]}, {place["lon"]}')
+    if place['alt_names']:
+        facts.append(f'- **Also called:** {", ".join(place["alt_names"])}')
+    return facts
+
+
+def place_facts_region_body(place: dict, names: dict[str, str]) -> str:
+    """What a place page's `facts` region says: the note's registry lines,
+    with the dated history and the `notes:` under labels rather than `## `
+    headings, since a heading inside the region would end it for every
+    section reader."""
+    lines = place_fact_lines(place, names)
+    if place['history']:
+        lines.append('- **Names over time:**')
+        for period, hierarchy in place['history']:
+            when = humanize_edtf(period) if period else ''
+            what = hierarchy or ''
+            lines.append(f'  - {when}: {what}' if when and what else f'  - {when or what}')
+    notes = str(place['notes'] or '').strip()
+    if notes:
+        # A line opening `#` would read as a heading and end the region.
+        shown = '\n'.join(('\\' + ln) if ln.lstrip().startswith('#') else ln
+                          for ln in notes.split('\n'))
+        lines += ['', '**Notes:**', '', shown]
+    if not lines:
+        return '*(places/places.yaml says nothing more about this place yet.)*'
+    return '\n'.join(lines)
+
+
+def place_family(lid: str, places: list[dict]) -> list[str]:
+    """`lid` and every place `within:` it, at any depth: the places whose
+    records a place's page gathers (SPEC §15). Each place once, even in a
+    registry whose `within:` links loop."""
+    children: dict[str, list[str]] = {}
+    for p in places:
+        if p['within']:
+            parent = normalize_id(strip_link_wrapper(str(p['within'])))
+            children.setdefault(parent, []).append(p['id'])
+    out: list[str] = []
+    todo = [normalize_id(lid)]
+    while todo:
+        pid = todo.pop(0)
+        if pid in out:
+            continue
+        out.append(pid)
+        todo += sorted(children.get(pid, []))
+    return out
+
+
+def place_tie_years(date_edtf, date_min, date_max) -> tuple[int | None, int | None]:
+    """The earliest and latest year one claim puts a person at a place, each
+    None where unknown, so a page or the site never shows "about 1885" as
+    1884 or "before 1890" as "1 to 1890". "About 1900" reads as 1900, not
+    1899 to 1901: a single date known to within a couple of years is its own
+    year, while a range ("1900/1910") keeps both ends. One rule for the
+    place page's lists and the site's place pages."""
+    if not date_edtf or not str(date_edtf).strip():
+        return None, None
+    try:
+        lo, hi = int(str(date_min)[:4]), int(str(date_max)[:4])
+    except (TypeError, ValueError):
+        return None, None
+    lo_y = lo if lo > 1 else None
+    hi_y = hi if hi < 9999 else None
+    text = str(date_edtf)
+    if lo_y and hi_y and hi_y - lo_y <= 2 and '/' not in text and '..' not in text:
+        m = re.match(r'(\d{4})', text)
+        if m:
+            return int(m.group(1)), int(m.group(1))
+    return lo_y, hi_y
+
+
+def _place_sort_key(date_edtf, date_min, date_max) -> str:
+    """A timeline line's place in order: by the year a reader sees ("about
+    1980" after "14 June 1979"), then by the exact date."""
+    lo, hi = place_tie_years(date_edtf, date_min, date_max)
+    year = lo if lo is not None else hi
+    return f'{year if year is not None else 9999:04d} {date_min or "9999"}'
+
+
+def _place_page_link(rid: str, name: object) -> str:
+    entry = link_entry(rid, name)
+    return entry if entry.startswith('[[') else f'[[{entry}]]'
+
+
+def place_page_list_bodies(conn: sqlite3.Connection, lid: str,
+                           places: list[dict]) -> dict[str, str]:
+    """{region name: body} for a place page's three lists, in the ID link
+    form (the caller converts them to the archive's form), from the index.
+
+    Only accepted, unnegated claims count (SPEC §15), at the place or any
+    place inside it; a line from a place inside it names that place.
+
+      people:   each person the claim is about, what ties them (lived, born,
+                married, died, buried, or the claim's type), the span of
+                years and the sources;
+      timeline: one dated list of the claims and the event records at the
+                place (an event that is not restricted and says whose it
+                is), each citing its sources; a claim an event gathers is
+                told by the event's line;
+      sources:  every source with an accepted claim there or naming the
+                place in its `places:`, with its claim count, photos under
+                their own label."""
+    family = place_family(lid, places)
+    here = normalize_id(lid)
+    pnames = {p['id']: p['name'] for p in places if p['name']}
+    marks = ','.join('?' * len(family))
+    accepted = ("c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+                f'AND LOWER(c.place_id) IN ({marks})')
+    claims = [dict(zip(('id', 'type', 'date_edtf', 'date_min', 'date_max', 'place_id',
+                        'value', 'source_id'), tuple(r)))
+              for r in conn.execute(
+                  'SELECT c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.place_id, '
+                  'c.value, '
+                  f'c.source_id FROM claims c WHERE {accepted} ORDER BY c.id', family)]
+    people_of: dict[str, list[tuple[str, object]]] = {}
+    for r in conn.execute(
+            'SELECT cp.claim_id, cp.person_id, cp.role FROM claim_persons cp '
+            f'JOIN claims c ON c.id = cp.claim_id WHERE {accepted} '
+            'ORDER BY cp.claim_id, cp.position', family):
+        people_of.setdefault(r[0], []).append((normalize_id(str(r[1])), r[2]))
+    persons = {normalize_id(str(r[0])): (r[1], r[2]) for r in conn.execute(
+        'SELECT id, name, merged_into FROM persons')}
+
+    def survivor(pid: str) -> str:
+        seen = {pid}
+        while persons.get(pid) and persons[pid][1]:
+            nxt = normalize_id(strip_link_wrapper(str(persons[pid][1])))
+            if nxt in seen:
+                break
+            seen.add(nxt)
+            pid = nxt
+        return pid
+
+    def person_link(pid: str) -> str:
+        return _place_page_link(pid, (persons.get(pid) or (None, None))[0])
+
+    def where(place_id: object) -> str:
+        pid = normalize_id(str(place_id or ''))
+        if not pid or pid == here:
+            return ''
+        return f' @ {_place_page_link(pid, pnames.get(pid))}'
+
+    def cite(sid: object) -> str:
+        return f'[[{fmt_id_display(str(sid))}]]'
+
+    # Events at the place that a shared copy could ever show.
+    events: list[dict] = []
+    in_event: set[str] = set()
+    try:
+        for r in conn.execute(
+                'SELECT id, title, date_edtf, date_min, date_max, place_id FROM events '
+                "WHERE COALESCE(restricted, 0) = 0 AND subjects IN ('list', 'none') "
+                f'AND LOWER(place_id) IN ({marks}) ORDER BY id', family):
+            eid = normalize_id(str(r[0]))
+            members = [normalize_id(str(x[0])) for x in conn.execute(
+                'SELECT claim_id FROM event_claims WHERE LOWER(event_id) = ?', (eid,))]
+            sources = [normalize_id(str(x[0])) for x in conn.execute(
+                'SELECT source_id FROM event_sources WHERE LOWER(event_id) = ? '
+                'ORDER BY source_id', (eid,))]
+            ev = {'id': eid, 'title': r[1], 'date_edtf': r[2], 'date_min': r[3],
+                  'date_max': r[4], 'place_id': r[5], 'sources': list(dict.fromkeys(sources))}
+            if not ev['date_edtf'] and members:
+                # A wedding whose event record has no `date:` yet still sits
+                # where its records put it, as on the person's timeline: the
+                # earliest dated accepted claim it gathers.
+                mmarks = ','.join('?' * len(members))
+                first = conn.execute(
+                    'SELECT date_edtf, date_min, date_max FROM claims '
+                    f'WHERE LOWER(id) IN ({mmarks}) AND status = \'accepted\' '
+                    'AND COALESCE(negated, 0) = 0 '
+                    "AND date_edtf IS NOT NULL AND date_edtf != '' "
+                    'ORDER BY date_min, id LIMIT 1', members).fetchone()
+                if first:
+                    ev.update(date_edtf=first[0], date_min=first[1], date_max=first[2])
+            events.append(ev)
+            in_event.update(members)
+    except sqlite3.Error:
+        events = []     # an index from before events
+
+    # ## Who was here
+    who: dict[str, dict] = {}
+    for c in claims:
+        pairs = claim_role_pairs(people_of.get(c['id'], []))
+        for pid in claim_subjects(c['type'], pairs):
+            pid = survivor(pid)
+            entry = who.setdefault(pid, {'ties': [], 'years': [], 'sources': []})
+            tie = _PLACE_TIE_WORDS.get(str(c['type'] or '').lower(),
+                                       str(c['type'] or 'named').replace('_', ' '))
+            if tie not in entry['ties']:
+                entry['ties'].append(tie)
+            entry['years'] += [y for y in place_tie_years(
+                c['date_edtf'], c['date_min'], c['date_max']) if y is not None]
+            sid = normalize_id(str(c['source_id']))
+            if sid not in entry['sources']:
+                entry['sources'].append(sid)
+
+    def who_order(pid: str):
+        years = who[pid]['years']
+        return (min(years) if years else 9999,
+                str((persons.get(pid) or ('', None))[0] or '').lower(), pid)
+
+    people_lines = []
+    for pid in sorted(who, key=who_order):
+        entry = who[pid]
+        line = f'- {person_link(pid)}: {", ".join(entry["ties"])}'
+        if entry['years']:
+            lo, hi = min(entry['years']), max(entry['years'])
+            line += f', {lo}' if lo == hi else f', {lo} to {hi}'
+        line += ' ' + ' '.join(cite(s) for s in entry['sources'])
+        people_lines.append(line)
+
+    # ## Through the years
+    rows: list[tuple[str, str, str]] = []
+    for ev in events:
+        line = (f'- {humanize_edtf(ev["date_edtf"]) if ev["date_edtf"] else "(undated)"}'
+                f' - event: {_place_page_link(ev["id"], ev["title"])}{where(ev["place_id"])}')
+        if ev['sources']:
+            line += ' ' + ' '.join(cite(s) for s in ev['sources'])
+        rows.append((_place_sort_key(ev['date_edtf'], ev['date_min'], ev['date_max']),
+                     ev['id'], line))
+    for c in claims:
+        if normalize_id(str(c['id'])) in in_event:
+            continue
+        subjects = [survivor(p) for p in claim_subjects(
+            c['type'], claim_role_pairs(people_of.get(c['id'], [])))]
+        line = (f'- {humanize_edtf(c["date_edtf"]) if c["date_edtf"] else "(undated)"}'
+                f' - {str(c["type"] or "claim").replace("_", " ")}:')
+        if subjects:
+            line += ' ' + ', '.join(person_link(p) for p in dict.fromkeys(subjects))
+        value = ' '.join(str(c['value'] or '').split())
+        if value:
+            line += f' - {value}' if subjects else f' {value}'
+        line += f'{where(c["place_id"])} {cite(c["source_id"])}'
+        rows.append((_place_sort_key(c['date_edtf'], c['date_min'], c['date_max']),
+                     normalize_id(str(c['id'])), line))
+    timeline_lines = [r[2] for r in sorted(rows)]
+
+    # ## Sources
+    counts: dict[str, int] = {}
+    for c in claims:
+        sid = normalize_id(str(c['source_id']))
+        counts[sid] = counts.get(sid, 0) + 1
+    try:
+        for r in conn.execute(
+                f'SELECT source_id FROM source_places WHERE LOWER(place_id) IN ({marks})',
+                family):
+            counts.setdefault(normalize_id(str(r[0])), 0)
+    except sqlite3.Error:
+        pass
+    groups: dict[str, list[tuple[str, str]]] = {'records': [], 'photos': []}
+    if counts:
+        smarks = ','.join('?' * len(counts))
+        for r in conn.execute(
+                f'SELECT id, title, source_type FROM sources WHERE LOWER(id) IN ({smarks})',
+                list(counts)):
+            sid = normalize_id(str(r[0]))
+            n = counts[sid]
+            said = (f'{n} claim here' if n == 1 else f'{n} claims here') if n else 'names this place'
+            title = ' '.join(str(r[1] or '').split()) or fmt_id_display(sid)
+            kind = 'photos' if str(r[2] or '').lower() == 'photo' else 'records'
+            groups[kind].append((title.lower() + sid, f'- {title} {cite(sid)} - {said}'))
+    source_parts = []
+    for label, kind in (('Records', 'records'), ('Photos', 'photos')):
+        if groups[kind]:
+            source_parts.append('\n'.join([f'**{label}**', ''] +
+                                          [ln for _k, ln in sorted(groups[kind])]))
+
+    return {
+        'people': '\n'.join(people_lines) or '*(No accepted claims at this place yet.)*',
+        'timeline': '\n'.join(timeline_lines) or '*(Nothing dated at this place yet.)*',
+        'sources': '\n\n'.join(source_parts) or '*(No sources about this place yet.)*',
+    }
+
+
+def render_place_page(place: dict, facts_body: str, list_bodies: dict[str, str]) -> str:
+    """A new place page (SPEC §15): the tool-maintained frontmatter, the
+    place's name as the title, the purpose block, the `facts` region, the
+    owner's empty sections and the three generated lists, ending in one
+    newline. The bodies come already in the archive's link form."""
+    title = place['name'] or fmt_id_display(place['id'])
+    out = ['---', *place_frontmatter_lines(place), '---', '', f'# {title}', '',
+           PLACE_PAGE_PURPOSE_BLOCK, '',
+           render_generated_region(PLACE_FACTS_REGION, PLACE_PAGE_SUBCOMMAND,
+                                   facts_body, notice=PLACE_FACTS_NOTICE), '']
+    for heading in PLACE_PAGE_PROSE_SECTIONS:
+        out += [f'## {heading}', '*(none yet)*', '']
+    for name, heading in PLACE_PAGE_LIST_REGIONS:
+        out += [f'## {heading}',
+                render_generated_region(name, PLACE_PAGE_SUBCOMMAND, list_bodies[name],
+                                        notice=PLACE_LIST_NOTICE), '']
+    return '\n'.join(out).rstrip('\n') + '\n'
+
+
+def set_place_page_frontmatter(text: str, place: dict) -> str:
+    """`text` with its `aliases:` and `location:` keys rewritten from the
+    registry and every other frontmatter line left as the owner wrote it.
+    `location:` is removed when the place has no coordinates any more.
+    Unchanged text comes back as the same string."""
+    lines = text.split('\n')
+    span = frontmatter_fence_span(lines)
+    if span is None:
+        return text
+    cr = '\r' if lines[0].endswith('\r') else ''
+    wanted = place_frontmatter_lines(place)
+    alias_lines = [f'{ln}{cr}' for ln in wanted if not ln.startswith('location:')]
+    loc_lines = [f'{ln}{cr}' for ln in wanted if ln.startswith('location:')]
+    start, end = span[0] + 1, span[1]
+    block = _fm_key_block(lines, start, end, 'aliases')
+    if block is None:
+        lines[start:start] = alias_lines
+        alias_end = start + len(alias_lines)
+    else:
+        lines[block[0]:block[1]] = alias_lines
+        alias_end = block[0] + len(alias_lines)
+    end = frontmatter_fence_span(lines)[1]
+    loc = _fm_key_block(lines, start, end, 'location')
+    if loc is not None:
+        lines[loc[0]:loc[1]] = loc_lines
+    elif loc_lines:
+        lines[alias_end:alias_end] = loc_lines
+    new = '\n'.join(lines)
+    return text if new == text else new
+
+
+def refresh_place_page(text: str, place: dict, facts_body: str,
+                       list_bodies: dict[str, str]) -> tuple[str, list[str]]:
+    """(new text, problems) for one place page: its frontmatter keys, its
+    `facts` region and its three lists rewritten in place, every other byte
+    the owner's. A region whose BEGIN has no END is left exactly as it is
+    and named in `problems` (the tool cannot tell where his text starts
+    again), and so is a list section with lines in it and no markers,
+    named as `unmarked:{region}`; the rest of the page is still refreshed.
+    A region that would
+    change only by its date is not rewritten, so a second run writes
+    nothing."""
+    problems: list[str] = []
+    new = set_place_page_frontmatter(text, place)
+    new, status = write_marker_region(
+        new, region_name=PLACE_FACTS_REGION, subcommand=PLACE_PAGE_SUBCOMMAND,
+        body=facts_body, notice=PLACE_FACTS_NOTICE, hand_written_re=_PLACE_FACT_LABEL_RE)
+    if status == 'damaged':
+        problems.append(PLACE_FACTS_REGION)
+    for name, heading in PLACE_PAGE_LIST_REGIONS:
+        # Only the lines between a list's two markers are the tools'. A line
+        # he types after the last list stays: the region is rewritten where
+        # its markers are. A list section with lines in it and no BEGIN
+        # marker is his from then on (as a profile's summary is): it is left
+        # exactly as it is and named, never replaced and never doubled.
+        found = find_generated_region(new.split('\n'), name)
+        if found == 'damaged':
+            problems.append(name)
+            continue
+        if found is not None:
+            new, _status = write_marker_region(
+                new, region_name=name, subcommand=PLACE_PAGE_SUBCOMMAND,
+                body=list_bodies[name], notice=PLACE_LIST_NOTICE, create=False)
+            continue
+        lines = new.split('\n')
+        bounds = frontmatter_fence_span(lines)
+        located = section_bounds(lines, (bounds[1] + 1) if bounds else 0, heading)
+        if located is not None and any(ln.strip() for ln in lines[located[1]:located[2]]):
+            problems.append(f'unmarked:{name}')
+            continue
+        new, _created = write_generated_region(
+            new, heading=heading, region_name=name, subcommand=PLACE_PAGE_SUBCOMMAND,
+            body=list_bodies[name], notice=PLACE_LIST_NOTICE, position='eof')
+    return new, problems
 
 
 # ── Single-file HTML rendering (views companions + photoindex gallery) ─────────
