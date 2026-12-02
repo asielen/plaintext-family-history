@@ -7840,6 +7840,30 @@ class SealedParentTieTests(_Base):
                 self.SAM, b._build_family_wings(self.SAM, page_dir), page_dir)
             self.assertEqual('Gus Hartley' in [r['name'] for r in rows], linked)
 
+    def test_a_sealed_marriage_draws_no_couple_bracket_on_the_ancestor_chart(self):
+        # Pat's birth record names Gus and Mae as his parents; their only
+        # marriage record is sealed. The chart seats both parents but does
+        # not join them as a married couple.
+        self._person(self.GUS, 'Gus Hartley', born='1850')
+        self._person(self.MAE, 'Mae Hartley', born='1852', sex='F')
+        self._person(self.PAT, 'Pat Hartley', born='1875')
+        for par in (self.GUS, self.MAE):
+            self._seed_rel(self.PAT, 'parent', par)
+            self._seed_rel(par, 'child', self.PAT)
+        self._seed_source('s-se00000099', 'Marriage record', source_type='vital', restricted=1)
+        self._seed_claim('c-se00000099', 's-se00000099', 'marriage', 'married',
+                         persons=(self.GUS, self.MAE),
+                         roles={self.GUS: 'spouse', self.MAE: 'spouse'})
+        self._seed_rel(self.GUS, 'spouse', self.MAE, claim_id='c-se00000099')
+        self._seed_rel(self.MAE, 'spouse', self.GUS, claim_id='c-se00000099')
+        for linked in (False, True):
+            labels, _ = self._builder(linked)._build_ahnentafel(
+                self.PAT, 3, self.out_dir / 'persons')
+            self.assertEqual({labels[2].get('name'), labels[3].get('name')},
+                             {'Gus Hartley', 'Mae Hartley'})
+            self.assertEqual(labels[1].get('parents_married'),
+                             'confirmed' if linked else None, linked)
+
     def test_the_home_tree_does_not_climb_a_sealed_tie(self):
         # Sam is living, so the home tree looks above him for someone it
         # may show. Gus is reached only by the sealed tie.

@@ -12584,7 +12584,10 @@ class _SiteBuilder:
         person-flag never creates an edge in the first place, and an
         accepted NEGATED marriage claim ("these two did NOT marry") is
         explicitly excluded from ever creating one - so both read back here
-        as no evidence with no extra negation-checking code needed.
+        as no evidence with no extra negation-checking code needed. On a
+        shared build the marriage must be one the site may draw
+        (`_has_public_tie`): a sealed marriage draws no bracket, even when a
+        public birth record names the pair as parents.
 
         Returns 'hypothesis' (workbench only - unsourced ties never publish)
         when no accepted relationship exists but EITHER person's own record
@@ -12601,7 +12604,7 @@ class _SiteBuilder:
         row = self.conn.execute(
             "SELECT 1 FROM relationships WHERE person_id = ? AND rel = 'spouse' "
             "AND other_id = ? LIMIT 1", (pid1, pid2)).fetchone()
-        if row is not None:
+        if row is not None and (self.linked or self._has_public_tie(pid1, 'spouse', pid2)):
             return 'confirmed'
         if not self.workbench:
             return None
