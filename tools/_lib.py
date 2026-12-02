@@ -19804,10 +19804,26 @@ def place_page_prose_lines(text: str) -> list[str]:
     line is blanked up to the next `## ` heading (or the end), the way an
     export cuts it: what follows a damaged marker may be the tools' lines.
     An END line with no BEGIN above it is blanked back to the `## ` heading
-    or region above it, for the same reason. Frontmatter is left as it is,
-    for the caller to keep or drop."""
+    or region above it, for the same reason (`place_page_orphan_region_ends`
+    names those lines, so a copy can say why his words went missing).
+    Frontmatter is left as it is, for the caller to keep or drop."""
+    return _place_page_scan(text)[0]
+
+
+def place_page_orphan_region_ends(text: str) -> list[int]:
+    """The 1-based line numbers of GENERATED-END lines on a place page with
+    no BEGIN line above them. Each one costs him the writing back to the
+    heading above it (`place_page_prose_lines`), so the site build names the
+    line: putting the list's BEGIN line back gives him his words again."""
+    return _place_page_scan(text)[1]
+
+
+def _place_page_scan(text: str) -> tuple[list[str], list[int]]:
+    """`place_page_prose_lines` and `place_page_orphan_region_ends` in one
+    walk, so the two never disagree about what a region is."""
     lines = text.splitlines()
     out = list(lines)
+    orphans: list[int] = []
     i = 0
     after_last = 0      # first line after the last region or heading seen
     while i < len(lines):
@@ -19820,6 +19836,7 @@ def place_page_prose_lines(text: str) -> list[str]:
                 # with their sources), so none of it reads as his prose.
                 for j in range(after_last, i + 1):
                     out[j] = ''
+                orphans.append(i + 1)
                 after_last = i + 1
                 i += 1
                 continue
@@ -19840,7 +19857,7 @@ def place_page_prose_lines(text: str) -> list[str]:
             out[j] = ''
         i = end + 1
         after_last = i
-    return out
+    return out, orphans
 
 
 def place_page_search_text(text: str) -> str:

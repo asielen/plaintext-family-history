@@ -359,6 +359,7 @@ from _lib import (
     place_page_path,
     prose_person_anonymizer,
     public_prose_sections,
+    place_page_orphan_region_ends,
     claim_subjects,
     claim_role_pairs,
     SOURCE_TYPES,
@@ -11472,6 +11473,14 @@ class _SiteBuilder:
         sections = public_prose_sections(
             text, PLACE_PAGE_PUBLISHED_SECTIONS, drop_private=dp,
             anonymize=self._prose_anonymizer if dp else None, place_page=True)
+        for line_no in place_page_orphan_region_ends(text):
+            # His writing above a list whose opening line went missing is held
+            # back with the list; say where, so he can put the line back.
+            self.messages.append(
+                f'WARNING: {rel} line {line_no} ends a list the tools keep, but the list\'s '
+                '`<!-- GENERATED-BEGIN … -->` line above it is missing. Everything from the '
+                'heading above down to that line is kept off the site until the BEGIN line '
+                'is put back (or the list and its END line are deleted).')
         if sections is None:
             self.messages.append(
                 f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove '

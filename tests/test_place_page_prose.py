@@ -222,6 +222,23 @@ class DamagedMarkerTests(unittest.TestCase):
             self.assertNotIn('<h2>Description</h2>', page)
             self.assertTrue(any(FAIRVIEW_PAGE in m and 'damaged' in m for m in res['messages']))
 
+    def test_a_list_missing_its_opening_line_is_named_in_the_build(self):
+        # His story above the list is held back with it; the build says
+        # which line to repair so he can get it back.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _copy_example(Path(tmp))
+            _write_fairview(root, description='Good words here.\n',
+                            stories='The depot clock story.\n\n- Alex Hartley: lived, 1980\n'
+                                    '<!-- GENERATED-END people -->\n')
+            out = Path(tmp) / 'site'
+            res = _build(root, out)
+            page = (out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
+            self.assertIn('Good words here', page)
+            self.assertNotIn('Alex Hartley: lived', page)
+            self.assertNotIn('GENERATED-END', page)
+            self.assertTrue(any(FAIRVIEW_PAGE in m and 'GENERATED-BEGIN' in m and 'line' in m
+                                for m in res['messages']), res['messages'])
+
 
 class ProseReaderTests(unittest.TestCase):
     """`_lib.public_prose_sections`, the reader events and place pages share."""
