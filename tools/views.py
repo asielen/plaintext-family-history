@@ -5249,7 +5249,8 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
     the records and in other pages, is then pointed at the page, unless a
     file of that name is there; ID-form links need nothing. Returns the tallies, or None when the index has no place
     tables: `moved` ({l-id: new stem}, also in a dry run), `moved_from`
-    ({l-id: old path}), `held` (l-ids whose page stayed put), `paths`
+    ({l-id: old path}), `held` (l-ids whose page stayed put), `targets`
+    ({l-id: page stem} whose links this pass re-points), `paths`
     (files written), `relinked`, `links` and `skipped`."""
     places = _registered_places(conn)
     if places is None:
@@ -5304,6 +5305,7 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
         lid = page.stem.rsplit('_', 1)[-1].lower()
         if lid in planned and lid not in stats['held']:
             targets[lid] = planned[lid]
+    stats['targets'] = targets
     keep: set[str] = set()
     if targets:
         keep = existing_md_stems(archive_root) - {
@@ -5483,7 +5485,10 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
     # A moved page's links were re-pointed by the page-moves pass already.
     # A link naming a file that is there (his research notes on the town,
     # carrying its ID) stays on that file.
-    stale = {lid: stem for lid, stem in noted.items() if lid not in moved}
+    # The page-moves pass already re-pointed the links to every page it
+    # looked at (`targets`), so a dry run does not count them twice.
+    paged = set(moved) | set((page_moves or {}).get('targets', {}))
+    stale = {lid: stem for lid, stem in noted.items() if lid not in paged}
     keep: set[str] = set()
     if stale:
         keep = existing_md_stems(archive_root) - {

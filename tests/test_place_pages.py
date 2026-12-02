@@ -624,6 +624,10 @@ class RenameTests(_TmpCase):
                 self.assertIn('could not update the place links', err)
                 self.assertTrue((root / NEW_PAGE).is_file())
                 _index(root)
+                # The preview names the fix once, as the real run makes it.
+                _res, out, _err = _loud(views.run_places, root, dry_run=True)
+                self.assertEqual(out.replace('\\', '/').count(
+                    f'would re-point 1 place link(s) in {LETTER}'), 1)
                 _quiet(views.run_places, root)
                 self.assertEqual((root / LETTER).read_text(encoding='utf-8'),
                                  f'# A letter\n\nWritten from [[{NEW_STEM}|Fairview]] in 1881.\n')
