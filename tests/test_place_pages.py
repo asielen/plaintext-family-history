@@ -352,6 +352,19 @@ class RefreshTests(_TmpCase):
         who = _section((root / PAGE).read_text(encoding='utf-8'), 'Who was here')
         self.assertNotRegex(who, r', 1 to ')
 
+    def test_an_event_with_no_date_sits_where_its_records_put_it(self):
+        root = _archive(self.tmp, 'undated-event')
+        ev = root / 'events' / 'hartley-cole-wedding_e-5h4rq3mh5j.md'
+        text = ev.read_text(encoding='utf-8')
+        self.assertIn('date: 1871-02/1871-03\n', text)
+        ev.write_text(text.replace('date: 1871-02/1871-03\n', '', 1), encoding='utf-8')
+        _index(root)
+        _quiet(views.run_places, root)
+        years = _section((root / PAGE).read_text(encoding='utf-8'), 'Through the years')
+        self.assertNotIn('(undated) - event: [[e-5h4rq3mh5j', years)
+        self.assertRegex(years, r'- \S.* 1871 - event: \[\[e-5h4rq3mh5j')
+        self.assertLess(years.index('e-5h4rq3mh5j'), years.index('June 1880'))
+
     def test_words_typed_after_the_last_list_are_kept(self):
         root = _archive(self.tmp, 'eof')
         page = root / PAGE

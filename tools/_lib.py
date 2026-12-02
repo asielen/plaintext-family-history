@@ -19305,9 +19305,21 @@ def place_page_list_bodies(conn: sqlite3.Connection, lid: str,
             sources = [normalize_id(str(x[0])) for x in conn.execute(
                 'SELECT source_id FROM event_sources WHERE LOWER(event_id) = ? '
                 'ORDER BY source_id', (eid,))]
-            events.append({'id': eid, 'title': r[1], 'date_edtf': r[2], 'date_min': r[3],
-                           'date_max': r[4], 'place_id': r[5],
-                           'sources': list(dict.fromkeys(sources))})
+            ev = {'id': eid, 'title': r[1], 'date_edtf': r[2], 'date_min': r[3],
+                  'date_max': r[4], 'place_id': r[5], 'sources': list(dict.fromkeys(sources))}
+            if not ev['date_edtf'] and members:
+                # A wedding whose event record has no `date:` yet still sits
+                # where its records put it, as on the person's timeline: the
+                # earliest dated accepted claim it gathers.
+                mmarks = ','.join('?' * len(members))
+                first = conn.execute(
+                    'SELECT date_edtf, date_min, date_max FROM claims '
+                    f'WHERE LOWER(id) IN ({mmarks}) AND status = \'accepted\' '
+                    "AND date_edtf IS NOT NULL AND date_edtf != '' "
+                    'ORDER BY date_min, id LIMIT 1', members).fetchone()
+                if first:
+                    ev.update(date_edtf=first[0], date_min=first[1], date_max=first[2])
+            events.append(ev)
             in_event.update(members)
     except sqlite3.Error:
         events = []     # an index from before events
