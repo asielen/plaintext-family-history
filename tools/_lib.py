@@ -14964,12 +14964,21 @@ def link_mode(fha_config: dict | None) -> str:
     return link_mode_setting(fha_config)[0]
 
 
-# A double-bracket link on one line, not an `![[…]]` embed: 1 target,
-# 2 `#fragment` (with its `#`), 3 display. Inside a table Obsidian writes the
-# separator as `\|`; the backslash then ends group 1 or 2, and
-# `_split_written_link` takes it off.
+# A double-bracket link on one line: 1 target, 2 `#fragment` (with its `#`),
+# 3 display. Inside a table Obsidian writes the separator as `\|`; the
+# backslash then ends group 1 or 2, and `_split_written_link` takes it off.
+# An `![[…]]` embed matches too, its `!` just outside the match, so every
+# rewrite keeps it: Tom's profile shown inside a note is a link to his record
+# and follows his rename like any other (SPEC §18). Only a target that is a
+# record's ID or file stem is ever rewritten, so a picture or a scan
+# (`![[census_s-….jpg]]`, which ends in `.jpg`, not in an ID) is left as written.
 _WRITE_LINK_RE = re.compile(
-    r'(?<!!)\[\[([^\[\]|#\r\n]+?)(#[^\[\]|\r\n]*)?(?:\|([^\[\]\r\n]*))?\]\]')
+    r'\[\[([^\[\]|#\r\n]+?)(#[^\[\]|\r\n]*)?(?:\|([^\[\]\r\n]*))?\]\]')
+
+
+def _is_embed(m: re.Match) -> bool:
+    """True when a `_WRITE_LINK_RE` match is written as an `![[…]]` embed."""
+    return m.start() > 0 and m.string[m.start() - 1] == '!'
 
 
 def _split_written_link(m: re.Match) -> tuple[str, str, str | None, bool]:
@@ -15270,8 +15279,12 @@ class LinkWriter:
           [[l-…]] / [[l-…|Fairview]]       → [[place_note_stem|Name]] / [[place_note_stem|Fairview]]
           [[e-…]]                          → [[event_stem|e-…]]
           [[old_stem_p-…|Tom]]             → [[person_stem|Tom]] (renamed since)
+          ![[p-…]] / ![[s-…|the letter]]   → ![[person_stem]] / ![[source_stem|the letter]]
 
-        The display a person wrote is kept, and so is a `#heading`. A link
+        The display a person wrote is kept, and so is a `#heading`. An
+        `![[…]]` embed of a record is rewritten like a link and keeps its `!`;
+        it never gains a display. An embed of a picture or any other file is
+        left as written: its target ends in a file extension, not an ID. A link
         with no display gets the person's or place's name, or the source's
         or event's ID (SPEC §18). Never an event's title: it can name a
         living guest, and the shared outputs print a link's display as
@@ -15332,13 +15345,18 @@ class LinkWriter:
         written, fragment, raw_display, escaped = _split_written_link(m)
         tid, display = link_parts(written, raw_display)
         kind = id_type_of(tid)
+        # An embed shows the record inside his note, where Obsidian ignores
+        # link words, so it keeps the display it was written with and never
+        # gains one (a claim embed still takes the claim form, below).
+        embed = _is_embed(m)
         if kind is None and written.lower() in self._old_stems:
             # `[[old name]]`: Obsidian followed it by the file name a verb is
             # replacing. The words it showed stay as its display.
             tid = self._old_stems[written.lower()]
             kind = id_type_of(tid)
-            display = display if display is not None else written
-            raw_display = display
+            if not embed:
+                display = display if display is not None else written
+                raw_display = display
         if kind not in ('P', 'S', 'C', 'L', 'E'):
             return None
         tid = normalize_id(tid)
@@ -15373,7 +15391,7 @@ class LinkWriter:
             return None
         quoted = (m.start() > 0 and text[m.start() - 1] == '"'
                   and m.end() < len(text) and text[m.end()] == '"')
-        if self._follow_only:
+        if self._follow_only or embed:
             shown = raw_display
             return f'[[{stem}{fragment}{bar}{shown}]]' if shown is not None else f'[[{stem}{fragment}]]'
         if display is None and (quoted or not yaml_values):
@@ -15896,7 +15914,12 @@ def links_to_id_form(text: str, drop_names: Any = None) -> str:
     of them; the packet passes the people it withholds, with every name
     they have carried): the stem form fills in a person's name where the ID
     form had none, and the copy must not gain it, even after a rename has
-    left the filled-in name an old one."""
+    left the filled-in name an old one.
+
+    An `![[…]]` embed of a record reads back the same way and keeps its `!`
+    (`![[bradford__alex_james_p-…]]` → `![[p-…]]`), since its file name
+    names the person just as a link's does. An embed of a picture or any
+    other file (`![[census_s-….jpg]]`) is copied as written."""
     if '_' not in text or '[[' not in text:
         return text
     drop = drop_names if drop_names is not None else {}
@@ -18777,8 +18800,9 @@ def unlink_event_links(text: str, shown: Callable[[str], bool] = _NO_EVENT_IS_SH
     way a typed name does (§18). A bare `[[e-…]]`, or one whose link text is
     only a code (`[[stem|e-…]]`, what Obsidian mode writes), has no words of
     its own, so it is dropped whole, with the space before it, so no double space or
-    stray gap before a full stop is left. `shown(e_id)` says which events the
-    copy links; the default is none. Links to other records are untouched."""
+    stray gap before a full stop is left. An `![[e-…]]` embed goes the same
+    way, its `!` with it. `shown(e_id)` says which events the copy links; the
+    default is none. Links to other records are untouched."""
     if not text or not ID_RE.search(text):
         return text
     text = _tidy_spaced_event_links(text, shown)
@@ -18789,6 +18813,9 @@ def unlink_event_links(text: str, shown: Callable[[str], bool] = _NO_EVENT_IS_SH
         if id_type_of(tid) != 'E' or shown(normalize_id(tid)):
             continue
         before = text[pos:start]
+        if before.endswith('!'):
+            # An `![[e-…]]` embed: its `!` goes with it, or the reader sees a stray one.
+            before = before[:-1]
         if skip_lead:
             before = before.lstrip(' \t')
         skip_lead = False
