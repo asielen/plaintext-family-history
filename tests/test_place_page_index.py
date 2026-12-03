@@ -75,6 +75,12 @@ def _db(root: Path) -> sqlite3.Connection:
     return sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
 
 
+def _undated(text: str) -> str:
+    # The refresh stamps today's date on each list's GENERATED-BEGIN line;
+    # compare pages with that date masked so the test passes on any day.
+    return re.sub(r'(<!-- GENERATED-BEGIN [^>]*? on )\d{4}-\d{2}-\d{2}', r'\1DATE', text)
+
+
 def _fresh(root: Path) -> bool:
     return find._index_is_fresh(root)
 
@@ -92,12 +98,6 @@ def _lint(root: Path) -> list:
 
 def _codes(findings, code: str) -> list:
     return [f for f in findings if f.code == code]
-
-
-def _undated(text: str) -> str:
-    """A place page without the day its lists were written, so a refresh run
-    on a later day than the example archive's still compares equal."""
-    return re.sub(r'(by fha views places on )\d{4}-\d{2}-\d{2}', r'\1DAY', text)
 
 
 class _TmpCase(unittest.TestCase):
