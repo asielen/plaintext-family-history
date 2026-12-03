@@ -812,6 +812,26 @@ def _restricted_name_refs(conn: sqlite3.Connection, archive_root: Path, text: st
             variant_cache[pid] = values
         return variant_cache[pid]
 
+    # A bare [[Zoë  Quenby]] typed with two spaces, or with its accent as a
+    # separate mark, names the same person as the private name the index
+    # holds, so the alias table is also read by `same_name_key` (built once,
+    # only when a name-link needs it).
+    alias_by_key: dict[str, set[str]] | None = None
+
+    def _alias_candidates(target: str, key: str) -> list[str]:
+        nonlocal alias_by_key
+        ids = [row['canonical_id'] for row in conn.execute(
+            'SELECT canonical_id FROM aliases WHERE alias = ? COLLATE NOCASE',
+            (target,),
+        ).fetchall()]
+        if alias_by_key is None:
+            alias_by_key = {}
+            for row in conn.execute('SELECT alias, canonical_id FROM aliases').fetchall():
+                alias_by_key.setdefault(same_name_key(row['alias'] or ''), set()).add(
+                    row['canonical_id'])
+        ids += sorted(alias_by_key.get(key, set()) - set(ids))
+        return ids
+
     flagged: list[tuple[str, str]] = []
     seen: set[str] = set()
     for m in _WIKILINK_TARGET_RE.finditer(text):
@@ -832,11 +852,7 @@ def _restricted_name_refs(conn: sqlite3.Connection, archive_root: Path, text: st
         # name each of them. (A `break` after the first match here once
         # silently dropped the rest of the list - round-2 finding 19/X4.)
         matched_ids: set[str] = set()
-        for row in conn.execute(
-            'SELECT canonical_id FROM aliases WHERE alias = ? COLLATE NOCASE',
-            (target,),
-        ).fetchall():
-            cid = row['canonical_id']
+        for cid in _alias_candidates(target, key):
             if not cid or id_type_of(cid) != 'P' or cid in matched_ids:
                 continue
             variants = _restricted_variants(cid)

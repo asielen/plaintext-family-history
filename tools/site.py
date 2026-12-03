@@ -7049,6 +7049,14 @@ class _SiteBuilder:
         if kind is None:
             # A name/stem wikilink target - resolve through the alias map.
             resolved = self.alias_map.get(strip_link_wrapper(token).lower())
+            if not resolved:
+                # [[Zoë  Quenby]] typed with two spaces, or with its accent as a
+                # separate mark, still links to the person whose private name it
+                # is (shown by their public name), not "Living Person". The
+                # private names sit in alias_map as `same_name_key` gives them.
+                key = same_name_key(strip_link_wrapper(token))
+                if any(key in values for values in self.restricted_names.values()):
+                    resolved = self.alias_map.get(key)
             if resolved:
                 pid, kind = resolved, id_type_of(resolved)
             else:

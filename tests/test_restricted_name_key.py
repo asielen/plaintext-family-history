@@ -150,7 +150,8 @@ class WikiTreeTests(unittest.TestCase):
         self.addCleanup(conn.close)
         for label, copy in COPIES:
             for body in (f'As a girl she was [[{PID}|{copy}]].',
-                         f'As a girl she was [[Thomas Edward Hartley|{copy}]].'):
+                         f'As a girl she was [[Thomas Edward Hartley|{copy}]].',
+                         f'As a girl she was [[{copy}]].'):
                 with self.subTest(label, body=body):
                     flagged = wikitree._restricted_name_refs(conn, arch, body)
                     self.assertEqual(len(flagged), 1, flagged)
@@ -177,6 +178,39 @@ class SiteTests(unittest.TestCase):
                                              path.name)
                 finally:
                     case.tearDown()
+
+    def test_a_link_typed_as_a_copy_names_the_dead_man_not_living_person(self):
+        # His prose says [[Zoë  Quenby]] with two spaces for the birth name he
+        # marked private: the shared site shows his own name, linked, never
+        # "Living Person" for a man long dead, and never the private name.
+        import test_site_search as base
+        fha_site = base.site     # tools/site.py, not the standard library's `site`
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for label, copy in COPIES:
+            with self.subTest(label):
+                arch = tmp / label.replace(' ', '_')
+                shutil.copytree(ROOT / 'example-archive', arch,
+                                ignore=shutil.ignore_patterns('.cache', 'generated'))
+                rec = next(arch.rglob(f'hartley__thomas_edward_{PID}.md'))
+                text = rec.read_text(encoding='utf-8')
+                text = text.replace(
+                    'name_variants: [T. E. Hartley]\n',
+                    'name_variants: [T. E. Hartley]\n'
+                    f'name_at_birth: {{value: {PRIVATE}, restricted: true}}\n', 1)
+                text = text.replace('## Biography\n',
+                                    f'## Biography\n\nAs a child he was [[{copy}]] at home.\n', 1)
+                rec.write_text(text, encoding='utf-8')
+                out = arch / 'site-out'
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    index.build_index(arch, {})
+                    fha_site.run_site(arch, out)
+                page = next(out.rglob(f'*{PID}*.html')).read_text(encoding='utf-8')
+                shown = page.split('As a child he was ', 1)[1].split(' at home', 1)[0]
+                self.assertIn('Thomas Edward Hartley', shown)
+                self.assertNotIn('Living Person', shown)
+                self.assertNotIn('Quenby', shown)
 
 
 class MergeTests(unittest.TestCase):

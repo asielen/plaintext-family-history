@@ -1217,7 +1217,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "bc0a771693d472ff544eb50a2706948a12c717a6d318daca8fe9fdf970bb5dab",
+      "sha256": "aa3d0662ba450a4bccab5f9d38d2a8e7a79793e31dce82edb1c476a4650ee16f",
       "spec_version": "2.56",
       "src": "tools/site.py"
     },
@@ -1567,7 +1567,7 @@
     {
       "path": ".fha/tools/wikitree.py",
       "category": "operating",
-      "sha256": "92f2d48bc58c8aed06267e0ded3ae1dcbcf36d6a6c5ffc19508a6a509096a805",
+      "sha256": "ba809c440321e5c7b242b234909aeb5841284e1e1efcc08d3af94700a972001d",
       "spec_version": "2.56",
       "src": "tools/wikitree.py"
     },
