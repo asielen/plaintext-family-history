@@ -162,9 +162,10 @@ GUIDE_FIXES = {
         'September 1752 may use Old Style dating where the year began on March 25 (not January 1). '
         'A date written as "February 10, 1731" in Old Style is "February 10, 1732" in New Style.',
         'Britain and its colonies switched from the Julian to the Gregorian calendar in 1752, '
-        'dropping 11 days: 2 September 1752 was followed by 14 September. Dates before then may use '
-        'Old Style dating, where the year began on March 25 (not January 1) and the calendar ran '
-        '11 days behind (10 days before 1700). A date written as "February 10, 1731" in Old Style (often written '
+        'dropping 11 days: 2 September 1752 was followed by 14 September. Dates before then are '
+        'Old Style, with the calendar 11 days behind (10 days before March 1700). Until 1752 the '
+        'year also began on March 25, not January 1: 1751 ended on 31 December, and 1752 began on '
+        '1 January. A date written as "February 10, 1731" in Old Style (often written '
         '"February 10, 1731/32") is February 21, 1732 in New Style: one year later and 11 days on.',
     )],
     'scotland': [(

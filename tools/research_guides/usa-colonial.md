@@ -57,7 +57,7 @@ Hereditary societies vet and publish member lineages, which serve as compiled (s
 Colonial records have no standardized spelling. The same person may appear as Thomas, Tomas, Thom., or Thommas in different records. Search broadly.
 
 ### Calendar Change
-Britain and its colonies switched from the Julian to the Gregorian calendar in 1752, dropping 11 days: 2 September 1752 was followed by 14 September. Dates before then may use Old Style dating, where the year began on March 25 (not January 1) and the calendar ran 11 days behind (10 days before 1700). A date written as "February 10, 1731" in Old Style (often written "February 10, 1731/32") is February 21, 1732 in New Style: one year later and 11 days on.
+Britain and its colonies switched from the Julian to the Gregorian calendar in 1752, dropping 11 days: 2 September 1752 was followed by 14 September. Dates before then are Old Style, with the calendar 11 days behind (10 days before March 1700). Until 1752 the year also began on March 25, not January 1: 1751 ended on 31 December, and 1752 began on 1 January. A date written as "February 10, 1731" in Old Style (often written "February 10, 1731/32") is February 21, 1732 in New Style: one year later and 11 days on.
 
 ### "Junior" and "Senior"
 In colonial records, these designations indicate the older and younger man of the same name in a community, not necessarily father and son. As the older man died, "Junior" might become the unmarked name.

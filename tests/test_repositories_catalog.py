@@ -347,6 +347,29 @@ class GuideFileTests(unittest.TestCase):
                 br.check_guide_fixes({'usa-vital-records': SAMPLE_GUIDE})
             br.check_guide_fixes({'scotland': SAMPLE_GUIDE})
 
+    def test_a_rebuild_missing_a_corrected_guide_stops_and_writes_nothing(self):
+        # The maintainer's rebuild must stop, not ship a guide list where a fix silently lapsed.
+        import contextlib
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / 'guides').mkdir()
+            (tmp / 'guides' / 'usa-vital-records.md').write_text(SAMPLE_GUIDE, encoding='utf-8')
+            (tmp / 'mcp.json').write_text(json.dumps(SAMPLE_MCP), encoding='utf-8')
+            out, guides_out = tmp / 'repositories.json', tmp / 'out'
+            fixes = {'scotland': [('old-style dates', 'a', 'b')]}
+            err = io.StringIO()
+            with mock.patch.object(br, 'GUIDE_FIXES', fixes), mock.patch.object(br, 'OUT', out), \
+                    mock.patch.object(br, 'GUIDES_OUT', guides_out), contextlib.redirect_stderr(err):
+                code = br.main(['--mcp', str(tmp / 'mcp.json'), '--mcp-commit', 'c',
+                                '--mcp-checked', '2026-11-15', '--guides', str(tmp / 'guides'),
+                                '--guides-commit', 'd'])
+            self.assertEqual(code, 2)
+            self.assertIn('GUIDE_FIXES', err.getvalue())
+            self.assertFalse(out.exists())
+            self.assertFalse(guides_out.exists())
+
 
 class BuildTests(unittest.TestCase):
     def build(self, mcp=SAMPLE_MCP, guides=None):
@@ -559,6 +582,11 @@ class ShippedGuideTests(unittest.TestCase):
         colonial = (GUIDES / 'usa-colonial.md').read_text(encoding='utf-8')
         self.assertIn('February 21, 1732', colonial)
         self.assertNotIn('"February 10, 1732"', colonial)
+        # The year-start change came on 1 January 1752, not with the September switch:
+        # a colonial "10 February 1752" is already 1752.
+        calendar = colonial.split('### Calendar Change', 1)[1].split('###', 1)[0]
+        self.assertIn('1752 began on 1 January', calendar)
+        self.assertNotIn('Dates before then may use Old Style dating, where the year began', calendar)
         # Scotland: the year began on 1 January from 1600, so 15 Feb 1740 stays 1740.
         scotland = (GUIDES / 'scotland.md').read_text(encoding='utf-8')
         line = next(ln for ln in scotland.splitlines() if ln.startswith('- **Old Style dates.**'))
