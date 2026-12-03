@@ -2495,7 +2495,7 @@ def _place_leading_name_end(place_label: str) -> int | None:
 _EXIF_UPRIGHT = ({2: Image.FLIP_LEFT_RIGHT, 3: Image.ROTATE_180, 4: Image.FLIP_TOP_BOTTOM,
                   5: Image.TRANSPOSE, 6: Image.ROTATE_270, 7: Image.TRANSVERSE,
                   8: Image.ROTATE_90} if _PIL_AVAILABLE else {})
-_FACE_WIDEN = 1.3   # a face crop shows a little hair and shoulder, not just the face
+_FACE_WIDEN = 1.56  # a face crop shows hair and shoulders, not just the face (owner: 20% more room than the first 1.3)
 
 
 def _face_box(area: tuple[float, float, float, float], size: tuple[int, int]) -> tuple[int, int, int, int]:
@@ -2504,7 +2504,7 @@ def _face_box(area: tuple[float, float, float, float], size: tuple[int, int]) ->
 
     `area` is a photo tool's face region as fractions of the picture: centre
     x, centre y, width, height (MWG `Area`, `unit: normalized`). The box is
-    the region widened by 30% each way, made square on its longer side and
+    the region widened by 56% each way, made square on its longer side and
     slid back inside the picture when it overhangs an edge (shrunk only when
     the picture is smaller than the square)."""
     cx, cy, w, h = area
@@ -3005,7 +3005,10 @@ class _DerivativeCache:
             'format': suffix.lower(),
         }
         if crop is not None:
-            fields['crop'] = ','.join(f'{v:.5f}' for v in crop)
+            # The margin is part of the crop: widening it must cut every
+            # face again, not reuse a tight one made before (whole pictures keep
+            # their notes, so only the few face crops are remade).
+            fields['crop'] = ','.join(f'{v:.5f}' for v in crop) + f'x{_FACE_WIDEN}'
         return fields
 
     @staticmethod
