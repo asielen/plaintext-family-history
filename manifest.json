@@ -881,7 +881,7 @@
     {
       "path": ".fha/tools/gedcom_import.py",
       "category": "operating",
-      "sha256": "fde046c49847584711c65f0c8e5cafca7db6ef130d424d69acf4e9f32e0c0c6c",
+      "sha256": "67c779b19dfaaecbcb22c0d00a1d9d5415467730753d7d99d779ba4cc6487ccf",
       "spec_version": "2.56",
       "src": "tools/gedcom_import.py"
     },
@@ -1140,7 +1140,7 @@
     {
       "path": ".fha/tools/research_guides/scotland.md",
       "category": "operating",
-      "sha256": "92d648881cb901673b33a0f519a2992c3c544eec6b30096cae348411fda8b09d",
+      "sha256": "3bdc5e432f12c3fb7e95ec4cc5bc99ae55e5622d2201b72080fbb5ae309d54df",
       "spec_version": "2.56",
       "src": "tools/research_guides/scotland.md"
     },
@@ -1168,7 +1168,7 @@
     {
       "path": ".fha/tools/research_guides/usa-colonial.md",
       "category": "operating",
-      "sha256": "dd33d97bb3ac62296c066b9ff371db51ad888bcd226a90b12190ef82446904af",
+      "sha256": "ce5775688f726cc9048bda17f8f1d80e68fc6ec9c9e2bb7614b9f14bbbd20239",
       "spec_version": "2.56",
       "src": "tools/research_guides/usa-colonial.md"
     },
@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "08ab4ccb1fafb54bafd00a5f8c13906f5fcc9e27c093503d7bbefb2722b73405",
+      "sha256": "f61542a656272341cbb4c518b392246ff4d5a2b173efeced8c2416d25d74baf3",
       "spec_version": "2.56",
       "src": "TOOLING.md"
     },

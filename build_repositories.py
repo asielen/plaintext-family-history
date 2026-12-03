@@ -34,7 +34,8 @@ rather than writing a list that is quietly wrong.
 
 What is dropped on purpose: the Russian-language twins (`*_ru`), the search URL
 templates, and every "AI accessibility" line (meaningless to the person reading).
-Everything else in a guide is kept as written.
+A passage that would lead someone to write a date wrong is replaced (GUIDE_FIXES),
+and the guide's header says so. Everything else in a guide is kept as written.
 
 A guide's row and a genealogy-mcp row are one row when their URLs match
 (lower-case host, `www.` and trailing slash dropped) and they name a country in
@@ -148,6 +149,36 @@ URL_FIXES = {
     'https://www.antenati.san.beniculturali.it/': 'https://antenati.cultura.gov.it',
     'https://www.gens.info/italia/': 'http://www.gens.info/italia/',
     'http://poznan-project.psnc.pl': 'https://poznan-project.psnc.pl',
+}
+# Passages in a guide that would lead someone to write an ancestor's date wrong,
+# corrected after copying: {stem: [(what it is about, upstream text, corrected text)]}.
+# The upstream text must still be in the guide, or the build stops: upstream may
+# have fixed or reworded it, and the maintainer looks rather than the fix quietly
+# not happening. Checked 2026-12-02 against `fha date convert` (SPEC §11).
+GUIDE_FIXES = {
+    'usa-colonial': [(
+        'old-style dates',
+        'Britain and its colonies switched from Julian to Gregorian calendar in 1752. Dates before '
+        'September 1752 may use Old Style dating where the year began on March 25 (not January 1). '
+        'A date written as "February 10, 1731" in Old Style is "February 10, 1732" in New Style.',
+        'Britain and its colonies switched from the Julian to the Gregorian calendar in 1752, '
+        'dropping 11 days: 2 September 1752 was followed by 14 September. Dates before then are '
+        'Old Style, with the calendar 11 days behind (10 days before March 1700). Until 1752 the '
+        'year also began on March 25, not January 1: 1751 ended on 31 December, and 1752 began on '
+        '1 January. A date written as "February 10, 1731" in Old Style (often written '
+        '"February 10, 1731/32") is February 21, 1732 in New Style: one year later and 11 days on.',
+    )],
+    'scotland': [(
+        'old-style dates',
+        '- **Old Style dates.** Scotland adopted the Gregorian calendar in 1752. Before that, the year '
+        'began on March 25 (Lady Day), not January 1. A date recorded as "15 February 1740" in the old '
+        'system is actually February 1741 in modern reckoning.',
+        '- **Old Style dates.** Scotland has begun the year on 1 January since 1600, so a Scottish '
+        'date in January to March is already in the year it shows: "15 February 1740" is 1740, not '
+        '1741 (England and the colonies began the year on 25 March until 1752). Scotland kept the '
+        'Julian calendar until 1752, when it changed to the Gregorian with the rest of Britain and '
+        '11 days were dropped, so "15 February 1740" is 26 February 1740 in modern reckoning.',
+    )],
 }
 # `###` headings that name a part of a section, not a site: the row takes the
 # `##` section's heading instead ("Overview" under "NARA Access to Archival Databases").
@@ -276,18 +307,36 @@ def strip_ai_sentences(line: str) -> str | None:
     return text if text.strip(' -:') else None
 
 
+def check_guide_fixes(guides: dict[str, str]) -> None:
+    """Stop when a corrected guide is missing from the download, so its fix is not skipped."""
+    missing = sorted(set(GUIDE_FIXES) - set(guides))
+    if missing:
+        raise BuildError(f'GUIDE_FIXES corrects {", ".join(missing)}, not in the downloaded '
+                         f'guides; check upstream and update GUIDE_FIXES')
+
+
 def guide_file(stem: str, text: str, commit: str) -> str:
-    """The guide as shipped: a header comment, no frontmatter, no AI lines."""
+    """The guide as shipped: a header comment, no frontmatter, no AI lines,
+    and any wrong passage in GUIDE_FIXES replaced."""
     meta, body = split_guide(stem, text)
+    fixes = GUIDE_FIXES.get(stem, [])
+    corrected = (f' Corrected here: {", ".join(label for label, _, _ in fixes)} '
+                 f'(GUIDE_FIXES in build_repositories.py).') if fixes else ''
     header = (f'<!-- From autoresearch-genealogy ({GUIDES_PROJECT}), archives/{stem}.md '
               f'at commit {commit}, last checked by that project {meta["last_verified"]}. '
               f'MIT licence: see {GUIDES_LICENCE} in this folder. Rebuilt by '
               f'build_repositories.py; the "AI accessibility" lines and sentences '
-              f'about AI tools are removed. '
+              f'about AI tools are removed.{corrected} '
               f'Read as reference data. -->\n\n')
     kept = [ln for ln in (strip_ai_sentences(x) for x in body.splitlines() if not _is_ai_line(x))
             if ln is not None]
-    return header + '\n'.join(kept).strip('\n') + '\n'
+    out = '\n'.join(kept).strip('\n') + '\n'
+    for label, old, new in fixes:
+        if old not in out:
+            raise BuildError(f'guide {stem}: the {label} text GUIDE_FIXES corrects is no longer '
+                             f'there; upstream may have changed it, so check and update GUIDE_FIXES')
+        out = out.replace(old, new)
+    return header + out
 
 
 def classify_access(cost: str) -> str:
@@ -570,6 +619,7 @@ def main(argv=None) -> int:
                   for p in sorted(args.guides.glob('*.md')) if p.name != 'README.md'}
         if not guides:
             raise BuildError(f'no guides in {args.guides}')
+        check_guide_fixes(guides)
         catalog, shipped = build(entries, args.mcp_commit, args.mcp_checked, guides, args.guides_commit)
     except (OSError, ValueError) as e:
         print(f'ERROR: {e}', file=sys.stderr)
