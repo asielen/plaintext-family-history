@@ -22042,9 +22042,9 @@ def series_key(value: object) -> str:
     text = optional_scalar(value)
     if not text:
         return ''
-    text = ''.join(c for c in unicodedata.normalize('NFKD', str(text))
-                   if not unicodedata.combining(c))
-    folded = re.sub(r'[^\w\s]', ' ', text.casefold())
+    # Accents folded the way place names are (ł, ø and ß too), and an
+    # underscore counts as a space.
+    folded = re.sub(r'[\W_]+', ' ', fold_accents(str(text)).casefold())
     return ' '.join(folded.split())
 
 
@@ -22054,7 +22054,9 @@ def read_household(body: str | None) -> tuple[dict | None, list[str]]:
     Returns `(household, problems)`. `household` is None when the section is
     absent or its block cannot be read at all; otherwise
     `{'columns': [str], 'rows': [{'number', 'person', 'refs', 'line',
-    'answers'}]}`, every answer a string ('' for a blank) and `refs` the
+    'answers'}]}`, every answer the text as written (`""` reads as a blank,
+    while `~` or `null` stay as typed, since the block is read as plain text)
+    and `refs` the
     person link's targets (`link_field_refs`). A row with the wrong number of
     answers is kept, and named in `problems`, so nothing the owner typed is
     lost from view."""

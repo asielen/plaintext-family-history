@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.57",
-  "generated": "2026-12-02",
+  "generated": "2026-12-03",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -734,7 +734,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "3c2bae8954a14d99b970b54fe19987747f175bdd1222288ded1b7edc4f6e96ac",
+      "sha256": "6e5ee10bd2d7ee423e17d3c5a25af15ad1ef0d182a0c35f921d6ac26604c4225",
       "spec_version": "2.57",
       "src": "tools/_lib.py"
     },
@@ -1722,7 +1722,7 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "2275ab3d2dee240ded1f0a1efcd1f9edb2cfed2119069120f5d1801631c534ae",
+      "sha256": "b914beb9054c68dbe2d2e06fa1cbd008e8b9eb1ac516d141f2594f844156b73c",
       "spec_version": "2.57",
       "src": "SPEC.md"
     },

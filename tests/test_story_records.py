@@ -119,6 +119,8 @@ class ReaderTests(unittest.TestCase):
     def test_series_names_compare_case_spacing_and_punctuation_aside(self):
         self.assertEqual(_lib.series_key('Hartley  Reunions!'), _lib.series_key('hartley reunions'))
         self.assertEqual(_lib.series_key('Reunión'), _lib.series_key('Reunion'))
+        self.assertEqual(_lib.series_key('Łódź reunions'), _lib.series_key('Lodz reunions'))
+        self.assertEqual(_lib.series_key('Hartley_reunions'), _lib.series_key('Hartley reunions'))
         self.assertEqual(_lib.series_key(None), '')
 
     def test_household_answers_are_kept_as_the_enumerator_wrote_them(self):
