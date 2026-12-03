@@ -57,6 +57,13 @@ class ParseAskAndPriorityTests(unittest.TestCase):
         self.assertEqual(question_priority('normal'), 'normal')
         self.assertIsNone(question_priority('urgent'))
 
+    def test_template_comment_after_the_word_is_ignored(self):
+        # The questions template ships `- priority: high   # optional: ...`;
+        # a copy that keeps the explanation is still a high-priority question.
+        self.assertEqual(question_priority(
+            'high           # optional: high, normal or low (no line means normal)'), 'high')
+        self.assertEqual(question_priority('# optional: high, normal or low'), 'normal')
+
 
 class _Archive(unittest.TestCase):
     def setUp(self) -> None:
@@ -183,6 +190,10 @@ class LintPriorityTests(_Archive):
         self.questions(q('A?', priority='High'), q('B?', priority='normal'),
                        q('C?', priority='low'), q('D?'))
         self.research(q('E?', priority='LOW'))
+        self.assertEqual(self.w190(), [])
+
+    def test_a_line_copied_from_the_template_is_fine(self):
+        self.questions(q('T?', priority='high           # optional: high, normal or low'))
         self.assertEqual(self.w190(), [])
 
 
