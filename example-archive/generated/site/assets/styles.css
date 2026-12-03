@@ -76,10 +76,6 @@
   --link-hover:     #8c1d17;
   --focus-ring:     var(--ink);
 
-  /* — Trees and charts only: men, women (unknown sex is --surface) — */
-  --male:           #dce8f6;
-  --female:         #e9def2;
-
   /* — Chart categories: the fan's grandparent lines and the heritage
        chart's countries. Not a general palette. — */
   --clay: #b9785a;  --sage: #7f8d68;  --ochre: #c49a48;  --rose: #bf8a86;
@@ -136,10 +132,13 @@
 }
 
 /* Dark: the same roles, darker values. Follows the reader's device setting.
-   A colour changed in custom.css applies here too, so give it a dark value
-   inside the same media query there (docs/CUSTOMIZING_SITE.md). */
+   The selector is `html:root`, one step stronger than a plain `:root`, so a
+   light colour set in custom.css (a cream page, a dark green link) does not
+   carry into dark mode and leave white text on a cream page. To set a colour
+   for dark screens too, custom.css repeats this media query with the same
+   `html:root` selector (docs/CUSTOMIZING_SITE.md). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  html:root {
     --page:           #101010;
     --paper:          #1a1a1a;
     --surface:        #232323;
@@ -151,8 +150,6 @@
     --rule-strong:    #5a5a58;
     --accent:         #ff8f85;
     --link-hover:     #ffb3ab;
-    --male:           #22364c;
-    --female:         #382a47;
     --clay: #9a6248;  --sage: #66745a;  --ochre: #9a7a3a;  --rose: #9a6e6b;
     --navy: #4a6080;  --crimson: #8a4249;  --warm-grey: #77736c;
     --status-accepted-fg:  #86c7a3;
@@ -247,15 +244,21 @@ img { max-width: 100%; height: auto; }
 .site-nav a:hover { color: var(--link); }
 .site-nav a[aria-current="page"] { font-weight: 700; box-shadow: 0 2px 0 var(--ink); }
 
-/* The banner (site.hero on the home page). The sheet rides up over its foot.
-   With no picture set, the band is plain space. */
-.site-hero { position: relative; margin: 0; height: clamp(7.5rem, 22vw, 15.625rem);
+/* The banner (site.hero on the home page). The sheet rides up over its foot,
+   so the band keeps that strip clear in its bottom padding. The picture sits
+   behind; the owner's title and tagline sit in the flow at the top right, so
+   a long tagline or a narrow phone makes the band taller instead of sliding
+   the words under the sheet. With no picture set, the band is plain space. */
+.site-hero { position: relative; margin: 0; min-height: clamp(7.5rem, 22vw, 15.625rem);
+             display: flex; justify-content: flex-end; align-items: flex-start;
+             padding: var(--space-3) var(--space-4) calc(var(--sheet-overlap) + var(--space-3));
              background: var(--surface-sunken); overflow: hidden; }
-.site-hero img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.site-hero-default { height: 6rem; background: none; }
-.site-hero-text { position: absolute; top: var(--space-3); right: var(--space-4); max-width: 60%;
+.site-hero img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.site-hero-default { min-height: 6rem; background: none; }
+.site-hero-text { position: relative; max-width: 60%;
                   text-align: right; background: color-mix(in srgb, var(--paper) 88%, transparent);
                   padding: var(--space-2) var(--space-3); }
+@media (max-width: 32rem) { .site-hero-text { max-width: 100%; } }
 .site-hero-title { font-family: var(--font-serif); font-style: italic; font-size: var(--text-lg); }
 .site-hero-tagline { font-style: italic; font-size: var(--text-sm); color: var(--muted); }
 
@@ -886,9 +889,13 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .wb-add-hint, audio, .play-from, .contribute { display: none !important; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
-  :root { --page: #fff; --paper: #fff; --surface: #f6f5f2; --surface-sunken: #e6e4df;
+  html:root { --page: #fff; --paper: #fff; --surface: #f6f5f2; --surface-sunken: #e6e4df;
           --ink: #000; --ink-soft: #222; --muted: #444; --rule: #ccc; --rule-strong: #999;
-          --accent: #000; --link-hover: #000; color-scheme: light; }
+          --accent: #000; --link-hover: #000; color-scheme: light;
+          --status-accepted-fg: #2e7d4f; --status-review-fg: #7a5a12;
+          --status-suggested-fg: #34506e; --status-rejected-fg: #444;
+          --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
+          --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e; }
   html, body { background: #fff; color: #000; }
   body { font-size: 11pt; }
   .site-header { padding: 0 0 var(--space-3); border-bottom: var(--rule-heavy); margin-bottom: var(--space-4); }

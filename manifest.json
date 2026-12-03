@@ -97,7 +97,7 @@
     {
       "path": ".agents/skills/reconcile-site-edits/SKILL.md",
       "category": "operating",
-      "sha256": "684a21ab9df7c407f842bbcf9fec8e1485828b63571bc57ad4231e1aeab6f5d4",
+      "sha256": "7919b8e4ca5ea0c67af1dc1bb7dd77a1069bf3b3001b4e2c972dc303ce5e6f66",
       "spec_version": "2.56",
       "src": ".claude/skills/reconcile-site-edits/SKILL.md"
     },
@@ -280,7 +280,7 @@
     {
       "path": ".claude/skills/reconcile-site-edits/SKILL.md",
       "category": "operating",
-      "sha256": "684a21ab9df7c407f842bbcf9fec8e1485828b63571bc57ad4231e1aeab6f5d4",
+      "sha256": "7919b8e4ca5ea0c67af1dc1bb7dd77a1069bf3b3001b4e2c972dc303ce5e6f66",
       "spec_version": "2.56"
     },
     {
@@ -601,56 +601,56 @@
     {
       "path": ".fha/design/custom.css",
       "category": "skeleton",
-      "sha256": "a390d9a485f73c29098531a625417b7dced46ac5c5b8e784d660103ca838d2a9",
+      "sha256": "058b9041e982cd0363a70a2093957c99d4bcb3d2df54fbe43cbdc0a8bd80643d",
       "spec_version": "2.56",
       "src": "design/custom.css"
     },
     {
       "path": ".fha/design/design-system.html",
       "category": "operating",
-      "sha256": "319d77860dc4e79879f7b3ab52b8c64f15f38babac04cb70d2f893ac2abdbed0",
+      "sha256": "51ca9bc57fb85a2cf69e79508f599cf3b45533492167fb4d147932cc49dbdea8",
       "spec_version": "2.56",
       "src": "design/design-system.html"
     },
     {
       "path": ".fha/design/fonts/lato-400-latin-ext.woff2",
       "category": "operating",
-      "sha256": "8b9fc9737043f88c1a9a7195c27a239bd329cc33d928ffb67736c61ae7a1dbbd",
+      "sha256": "242a29dce38f0afb975e69231c77943c01feb54e12494c53d557c3b6cea10d72",
       "spec_version": "2.56",
       "src": "design/fonts/lato-400-latin-ext.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-400-latin.woff2",
       "category": "operating",
-      "sha256": "918b7dc3e2e2d015c16ce08b57bcb64d2253bafc1707658f361e72865498e537",
+      "sha256": "e6b8347e34dfb8bedabe14251ae6420d0ae1f1d2a182b1eda201c6fc1fc03a60",
       "spec_version": "2.56",
       "src": "design/fonts/lato-400-latin.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-400i-latin-ext.woff2",
       "category": "operating",
-      "sha256": "077a69d5b698467f49de34980815c848fecb40e35f4b3969b42a703b8b916953",
+      "sha256": "b8f0a685d7b1277b0fa4f1d85a6de22f2208548c0cadb080510723afef2d4cf3",
       "spec_version": "2.56",
       "src": "design/fonts/lato-400i-latin-ext.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-400i-latin.woff2",
       "category": "operating",
-      "sha256": "bca1d88ada544d9c80872d4da27133fab6d347361fa26e932b47ec9559088fd0",
+      "sha256": "976a1eb873b97438e7dfad926cdc787218f1f9f3706bad83a0db3cdceb5eb37b",
       "spec_version": "2.56",
       "src": "design/fonts/lato-400i-latin.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-700-latin-ext.woff2",
       "category": "operating",
-      "sha256": "3a5797f440bc67b59830cad81e59a71011e35cb45ed7f747b61a69b0a9b0d6ae",
+      "sha256": "6ba907795d7793c6fa80574eac12a9dc6a394889756d802046f7e5917d1d5a70",
       "spec_version": "2.56",
       "src": "design/fonts/lato-700-latin-ext.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-700-latin.woff2",
       "category": "operating",
-      "sha256": "c447dd7677b419db7b21dbdfc6277c7816a913ffda76fd2e52702df538de0e49",
+      "sha256": "f00b3f1b81e3d37347153c9320b87a31ca257e089f08f67909d6264d7ca83549",
       "spec_version": "2.56",
       "src": "design/fonts/lato-700-latin.woff2"
     },
@@ -671,7 +671,7 @@
     {
       "path": ".fha/design/fonts/licenses/README.txt",
       "category": "operating",
-      "sha256": "a79928d3e3c9dc101c7747aaa9ea3200734d61b6c22dea581efadb7b4652a6a8",
+      "sha256": "5a4ad82e4dae9a4fe30eca89c616245982b2dd3bf058f0f45a6695c0c910f4c9",
       "spec_version": "2.56",
       "src": "design/fonts/licenses/README.txt"
     },
@@ -706,7 +706,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "01c16f98ca6120a0076a05d8af4cb57370838dca51dba18f3dd7a568362bf910",
+      "sha256": "37b43d23450d7089f3f901b09b805a4bea31698936c804295048da77fb56bf3d",
       "spec_version": "2.56",
       "src": "design/styles.css"
     },
@@ -720,7 +720,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "0e1a2f1e53b27fa82e12cf563afbf994f92e1dc80654f5bbbaa80edb1a7b484f",
+      "sha256": "2b3d0ea4042daa1d1dc53ebf5424cca30cb1fd780508bb716ee3ee5585256ade",
       "spec_version": "2.56",
       "src": "docs/DESIGN.md"
     },
@@ -1462,7 +1462,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-save-chart.js",
       "category": "operating",
-      "sha256": "631e795531de6a5b32e4dba1da8c999a5b8261be9ba00cded952dbd3e90998ce",
+      "sha256": "97f4dcabf94ac9f120022dd5ad1195140963ce8c6c2a5d69eb080f1c58bc841c",
       "spec_version": "2.56",
       "src": "tools/templates/vendor/fha-save-chart.js"
     },
@@ -1674,7 +1674,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "e28dc52583b24239df2b382d1e20667ad1eea8804fbc16de8835f11ac00e6cf1",
+      "sha256": "b67b578a53c8093d96353254e94c38f09affbd5a829ecc1cc3251aa867452a97",
       "spec_version": "2.56"
     },
     {

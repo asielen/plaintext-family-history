@@ -83,6 +83,26 @@ class SaveChartScriptTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_saved_chart_sits_on_the_sheet_it_is_drawn_on(self):
+        # The chart sits on the white sheet, inside the grey page: a saved
+        # picture takes the sheet's colour, not the page's, and falls back to
+        # white when nothing around the chart has a colour of its own.
+        code = ("var c=require(process.argv[1]);"
+                "function n(bg,parent){return {nodeType:1,bg:bg,parentNode:parent};}"
+                "var body=n('rgb(242, 241, 238)',null);"
+                "var main=n('rgb(255, 255, 255)',body);"
+                "var wrap=n('rgba(0, 0, 0, 0)',main);"
+                "var svg=n('rgba(0, 0, 0, 0)',wrap);"
+                "var style=function(x){return {backgroundColor:x.bg};};"
+                "var got=c.backgroundUnder(svg,style);"
+                "if(got!=='rgb(255, 255, 255)')throw new Error('saved on '+got);"
+                "var bare=n('transparent',null);"
+                "if(c.backgroundUnder(n('rgba(0, 0, 0, 0)',bare),style)!=='#ffffff')throw new Error('fallback');")
+        r = subprocess.run(['node', '-e', code, str(SAVE_JS)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class ChartTagTests(unittest.TestCase):
     def test_tag_adds_the_name_to_the_root_svg_only(self):
         out = site._tag_chart('<svg class="x"><svg></svg></svg>', 'a-b')

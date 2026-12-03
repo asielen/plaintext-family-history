@@ -80,15 +80,15 @@ You don't need to touch this file to have a good-looking site. It comes with a c
 
 The names you can change are listed in DESIGN.md under "Tokens". The main ones: `--paper` is the white page itself, `--page` the grey around it, `--ink` the text, `--accent` the links, and `--font-serif` and `--font-sans` the two typefaces (headings and stories, then facts and lists).
 
-**Dark screens.** On a phone or computer set to dark mode, the site turns dark by itself. A colour you set in `custom.css` is used in dark mode too, so a dark green link chosen for a white page can be hard to read on a dark one. Give it a second value for dark screens:
+**Dark screens.** On a phone or computer set to dark mode, the site turns dark by itself, and your colours from `:root { … }` are set aside there so the page stays readable. To pick a colour for dark screens too, add a second block like this one, with `html:root` (not `:root`) inside it:
 
 ```css
 @media (prefers-color-scheme: dark) {
-  :root { --accent: #9fc29a; }   /* a lighter green for dark screens */
+  html:root { --accent: #9fc29a; }   /* a lighter green for dark screens */
 }
 ```
 
-**If your `custom.css` already sets things.** Colours set with `--paper`, `--accent`, `--ink`, `--muted` and the other names in DESIGN.md work as they say. `--paper` is the white page itself, so a cream `--paper` gives a cream page. A rule that names a typeface the site does not ship (Fraunces or Literata, for example) falls back to Georgia unless that font is installed on the reader's computer; set `--font-serif` and `--font-sans` instead.
+**If your `custom.css` already sets things.** Colours set with `--paper`, `--accent`, `--ink`, `--muted` and the other names in DESIGN.md work as they say. `--paper` is the white page itself, so a cream `--paper` gives a cream page (on light screens; dark mode keeps its own dark page). A rule that names a typeface the site does not ship (Fraunces or Literata, for example) falls back to Georgia unless that font is installed on the reader's computer; set `--font-serif` and `--font-sans` instead.
 
 **Where to find it.** In an archive set up with `fha install`, the site design lives in the hidden `.fha/` folder with the tools, so the file is `.fha/design/custom.css`. (An archive whose tools sit at the top level instead has it at `design/custom.css`.) An update never overwrites it.
 

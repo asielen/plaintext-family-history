@@ -14,7 +14,7 @@ Where those two files sit depends on which copy you're in. In the project repo t
 
 The test for any new element is whether a careful person building their own family's website would do it. App vocabulary fails that test: pills, stamps, filled badges, drop shadows, monospace labels, dashboards. Relatives should read the page as a family's history, not as a database.
 
-Colour is black, white and one red. Pale blue and lilac appear only in family trees and charts.
+Colour is black, white and one red.
 
 The site's principles, which every page follows:
 
@@ -71,16 +71,12 @@ All visual decisions are CSS custom properties in the `:root` block at the top o
 | `--muted` | `#62666b` | `#a6a6a6` | captions, labels |
 | `--rule` | `#dcdcda` | `#343434` | row dividers |
 | `--rule-strong` | `#b8b8b4` | `#5a5a58` | outlines, chart connectors |
-| `--surface` | `#f6f5f2` | `#232323` | panels: open questions, claims; a tree box of unknown sex |
+| `--surface` | `#f6f5f2` | `#232323` | panels: open questions, claims; tree boxes |
 | `--surface-sunken` | `#dcd9d3` | `#343230` | where a photo or scan is missing |
 | `--accent` / `--link` | `#b3261e` | `#ff8f85` | links, map pins, conflict marks |
 | `--status-accepted-fg` | `#2e7d4f` | `#86c7a3` | agreeing and accepted claims |
-| `--male` | `#dce8f6` | `#22364c` | men in trees and charts |
-| `--female` | `#e9def2` | `#382a47` | women in trees and charts |
 
 **The red is the only accent.** It carries links, map pins and conflict marks. Don't add a second.
-
-**Blue and lilac are for trees and charts only.** A person of unknown sex gets a neutral `--surface` box. A tree box always carries its name and dates, so the tint is never the only signal.
 
 **Chart categories.** `--branch-1..7` (drawn from `--clay --sage --ochre --navy --rose --crimson --warm-grey`) colour the ancestor fan's grandparent lines and the heritage chart's countries. They are not a general palette and appear nowhere else.
 
@@ -187,7 +183,7 @@ The stylesheet also keeps `.fha-tree-edge-social` as an alias for `-legal`. The 
 
 The site follows the reader's device: on a device set to dark, the same page appears in the dark values in the Colour table. Only colour tokens change (`@media (prefers-color-scheme: dark)` in `styles.css` section 2), so nothing moves. There is no switch on the page.
 
-A colour set in `custom.css` applies in both modes, because `custom.css` is linked last and wins. Give it a dark value too (see Customizing).
+The dark values are set on `html:root`, one step stronger than a plain `:root`. So a colour set in `custom.css` the usual way (`:root { … }`) changes the light page only, and dark mode stays readable: a cream page or a dark green link chosen for white paper never ends up behind light dark-mode text. To choose a colour for dark screens as well, `custom.css` repeats the media query with the same selector, `@media (prefers-color-scheme: dark) { html:root { … } }` (see Customizing). Printing sets white paper and black ink the same way, whatever the screen's theme.
 
 ---
 
@@ -219,7 +215,7 @@ Put overrides in `custom.css` (`.fha/design/custom.css` in an installed archive;
   --font-serif: "Iowan Old Style", Georgia, serif;  /* your own heading face       */
 }
 @media (prefers-color-scheme: dark) {
-  :root { --accent: #9fc29a; }                      /* the same green, for dark    */
+  html:root { --accent: #9fc29a; }                      /* the same green, for dark    */
 }
 
 h2 { font-weight: 900; }                            /* reach past tokens if needed */
@@ -231,7 +227,7 @@ The archive's **name** (masthead and page titles) is not a CSS concern. Set it i
 
 ## Do and don't
 
-**Do:** keep one red accent; keep blue and lilac in trees and charts; put a small heading on the thick rule and divide its rows with light rules; let space and a large heading separate sections; write controls as plain words; put a word beside every icon; name things plainly.
+**Do:** keep one red accent; put a small heading on the thick rule and divide its rows with light rules; let space and a large heading separate sections; write controls as plain words; put a word beside every icon; name things plainly.
 
 **Don't:** add pills, stamps, filled badges, drop shadows, gradients or monospace labels; round anything but image cards and tree boxes; add a second accent or spread the chart colours across the interface; set small labels in letterspaced capitals; draw an icon with no word beside it or pull in an icon library; load web fonts from a CDN, add a JavaScript framework or a build step; or write copy that describes the design's own "warmth."
 

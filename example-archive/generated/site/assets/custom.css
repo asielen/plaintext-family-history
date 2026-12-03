@@ -13,7 +13,7 @@
        --font-serif: "Iowan Old Style", Georgia, serif;  // your own heading face
      }
      @media (prefers-color-scheme: dark) {
-       :root { --accent: #9fc29a; }              // the same green, for dark screens
+       html:root { --accent: #9fc29a; }              // the same green, for dark screens
      }
 
      h2 { font-weight: 900; }                    // reach past tokens if needed

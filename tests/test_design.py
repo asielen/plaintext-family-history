@@ -70,6 +70,21 @@ class FontTests(unittest.TestCase):
                 with self.subTest(face=face, subset=subset):
                     self.assertRegex(css, rf"font-family:'{face}'[^}}]*-{subset}\.woff2")
 
+    def test_every_face_draws_central_european_letters(self):
+        # Polish, Czech, Hungarian, Romanian and Turkish names (Dvořák,
+        # Wróblewska, Kőrösi, Ştefan) must come out in one typeface, not with
+        # a letter or two in the computer's fallback font. A letter a font
+        # lacks draws as its placeholder box, the same as a private-use code
+        # point no font defines.
+        from PIL import ImageFont
+        letters = 'čřťďňůőűğşţăąęłśżźćńŁŚŻșțİ'
+        for path in sorted(FONTS.glob('*-latin-ext.woff2')):
+            font = ImageFont.truetype(str(path), 48)
+            missing_box = bytes(font.getmask(''))
+            missing = [c for c in letters if bytes(font.getmask(c)) == missing_box]
+            with self.subTest(path.name):
+                self.assertEqual(missing, [], f'{path.name} has no {"".join(missing)}')
+
     def test_each_face_has_its_licence_beside_it(self):
         lic = FONTS / 'licenses'
         readme = (lic / 'README.txt').read_text(encoding='utf-8')
@@ -108,6 +123,30 @@ class DarkModeTests(unittest.TestCase):
             with self.subTest(token):
                 self.assertRegex(block, rf'{token}:\s*#')
 
+    def test_dark_outranks_an_owners_light_colours(self):
+        # An owner's custom.css from before dark mode sets `:root { --paper:
+        # cream }`. If dark mode lost to it, a dark-mode phone would show the
+        # dark mode's white text on his cream page. The dark tokens sit on a
+        # selector stronger than :root, so his light colours stay light-only.
+        css = _rules_only(_css())
+        dark = css[css.index('@media (prefers-color-scheme: dark)'):]
+        self.assertRegex(dark[:dark.index('{', dark.index('{') + 1) + 1], r'html:root\s*\{')
+        start = css.rfind('@media print')
+        printed = _block_after(css[start:], '@media print')
+        self.assertRegex(printed, r'html:root\s*\{')
+
+    def test_print_resets_every_colour_a_dark_screen_changes(self):
+        # Printing from a phone in dark mode still gives white paper with
+        # readable ink: every colour token the dark block sets is set again
+        # for print, so no pale dark-mode ink (a status word) reaches paper.
+        css = _rules_only(_css())
+        dark = _block_after(css, '@media (prefers-color-scheme: dark)')
+        start = css.rfind('@media print')
+        printed = _block_after(css[start:], '@media print')
+        for token in sorted(set(re.findall(r'(--[\w-]+)\s*:', dark))):
+            with self.subTest(token):
+                self.assertRegex(printed, re.escape(token) + r'\s*:')
+
     def test_print_is_black_on_white_whatever_the_screen(self):
         css = _css()
         start = css.rfind('@media print')
@@ -118,6 +157,33 @@ class DarkModeTests(unittest.TestCase):
         for sel in ('.site-hero', '.btn', '.site-search', '.site-nav'):
             with self.subTest(sel):
                 self.assertIn(sel, hidden)
+
+
+def _rule(css: str, selector: str) -> str:
+    """The declarations of the first rule whose selector is exactly `selector`."""
+    m = re.search(r'(?:^|\})\s*' + re.escape(selector) + r'\s*\{([^}]*)\}', _rules_only(css), re.M)
+    return m.group(1) if m else ''
+
+
+class BannerTests(unittest.TestCase):
+    """The white page rides up over the banner. A title or tagline the owner
+    set (site.hero, with or without a photo) stays readable above it."""
+
+    def test_banner_text_is_in_the_flow_so_the_banner_grows_to_fit_it(self):
+        text = _rule(_css(), '.site-hero-text')
+        self.assertTrue(text, '.site-hero-text rule not found')
+        self.assertNotRegex(text, r'position:\s*absolute')
+
+    def test_banner_keeps_the_overlap_clear_below_its_text(self):
+        hero = _rule(_css(), '.site-hero')
+        self.assertRegex(hero, r'padding[^;]*var\(--sheet-overlap\)')
+        self.assertNotRegex(hero, r'(?<![-\w])height:')
+        default = _rule(_css(), '.site-hero-default')
+        self.assertNotRegex(default, r'(?<![-\w])height:')
+
+    def test_banner_picture_sits_behind_the_text(self):
+        img = _rule(_css(), '.site-hero img')
+        self.assertRegex(img, r'position:\s*absolute')
 
 
 class IconTests(unittest.TestCase):

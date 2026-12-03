@@ -87,7 +87,7 @@
   <!-- ===================== COLOUR ===================== -->
   <section class="ds-section" id="color">
     <h2>Colour</h2>
-    <p>Black, white and one red. Blue and lilac appear only in trees and charts.
+    <p>Black, white and one red.
        Every token has a dark value, used when the reader's device is set to dark.</p>
     <div class="ds-swatches">
       <div class="swatch"><div class="chip" style="background:var(--paper)"></div><div class="m"><span class="name">Sheet</span><span class="hex">--paper #ffffff</span><span class="role">the page</span></div></div>
@@ -99,8 +99,6 @@
       <div class="swatch"><div class="chip" style="background:var(--surface-sunken)"></div><div class="m"><span class="name">Placeholder</span><span class="hex">--surface-sunken #dcd9d3</span><span class="role">missing picture</span></div></div>
       <div class="swatch"><div class="chip" style="background:var(--accent)"></div><div class="m"><span class="name">Red</span><span class="hex">--accent #b3261e</span><span class="role">links, pins, conflicts</span></div></div>
       <div class="swatch"><div class="chip" style="background:var(--status-accepted-fg)"></div><div class="m"><span class="name">Green</span><span class="hex">--status-accepted-fg #2e7d4f</span><span class="role">agreeing claims</span></div></div>
-      <div class="swatch"><div class="chip" style="background:var(--male)"></div><div class="m"><span class="name">Pale blue</span><span class="hex">--male #dce8f6</span><span class="role">men, trees only</span></div></div>
-      <div class="swatch"><div class="chip" style="background:var(--female)"></div><div class="m"><span class="name">Lilac</span><span class="hex">--female #e9def2</span><span class="role">women, trees only</span></div></div>
     </div>
     <p class="u-label">Chart categories (fan and heritage chart only)</p>
     <div class="ds-swatches">
@@ -307,7 +305,7 @@
   --accent: #3e4a3a;               /* bottle-green links          */
 }
 @media (prefers-color-scheme: dark) {
-  :root { --accent: #9fc29a; }     /* the same green, for dark    */
+  html:root { --accent: #9fc29a; }     /* the same green, for dark    */
 }</code></pre>
   </section>
 

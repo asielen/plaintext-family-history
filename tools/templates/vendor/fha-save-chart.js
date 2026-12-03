@@ -132,6 +132,18 @@
     });
   }
 
+  // The colour the chart is drawn on: the nearest box around it that has a
+  // background of its own (the page's white sheet), so the saved picture
+  // looks like the chart on the page rather than the grey around the sheet.
+  function backgroundUnder(el, styleOf) {
+    styleOf = styleOf || function (n) { return global.getComputedStyle(n); };
+    for (var node = el; node && node.nodeType === 1; node = node.parentNode) {
+      var bg = styleOf(node).backgroundColor;
+      if (bg && bg !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(bg)) return bg;
+    }
+    return '#ffffff';
+  }
+
   function buildCopy(live) {
     var vb = viewBoxOf(live);
     if (!vb) return null;
@@ -145,8 +157,7 @@
     copy.setAttribute('viewBox', vb.join(' '));
     copy.setAttribute('width', String(Math.ceil(vb[2])));
     copy.setAttribute('height', String(Math.ceil(vb[3])));
-    var bg = global.getComputedStyle(global.document.body).backgroundColor;
-    if (!bg || bg === 'transparent' || /rgba\(.*,\s*0\)$/.test(bg)) bg = '#ffffff';
+    var bg = backgroundUnder(live);
     var rect = global.document.createElementNS(SVGNS, 'rect');
     rect.setAttribute('x', String(vb[0]));
     rect.setAttribute('y', String(vb[1]));
@@ -247,7 +258,7 @@
     return built ? svgText(built.svg) : null;
   }
 
-  var api = { attach: attach, pngScale: pngScale, svgFor: svgFor };
+  var api = { attach: attach, pngScale: pngScale, svgFor: svgFor, backgroundUnder: backgroundUnder };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (global.document) {
     global.FhaSaveChart = api;
