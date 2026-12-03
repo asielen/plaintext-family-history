@@ -643,6 +643,20 @@ class WikitreeRenderTests(unittest.TestCase):
         self.assertNotIn('data-date="1900-01-01"', text)
         self.assertIn('data-date="1875-01-01"', text)
 
+    def test_a_withheld_claim_does_not_hand_its_sentence_a_sibling_claims_place(self):
+        # Review of the fix above: the marriage source also records John's
+        # own residence in Fairview the same year. Leaving out the private
+        # wedding must not stamp the residence's town on the wedding
+        # sentence - a source with two dated, placed claims gets no span.
+        conn = self._reopen()
+        _add_claim(conn, 'c-0000000007', 'residence', ['p-0000000001'],
+                   date_edtf='1900', place_text='Fairview', source_id='s-0000000002')
+        conn.commit(); conn.close()
+        text = self._marriage_also_names('p-0000000005', 'Ada Smith', 'false',
+                                         'restricted: by-request\n')
+        self.assertNotIn('data-loc="Fairview"', text)
+        self.assertNotIn('data-date="1900-01-01"', text)
+
     def test_a_marriage_naming_a_public_relative_keeps_its_place_and_date(self):
         # Control: a dead, unrestricted second person changes nothing.
         text = self._marriage_also_names('p-0000000005', 'Ada Smith', 'false', '')

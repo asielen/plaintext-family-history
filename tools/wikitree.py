@@ -449,12 +449,16 @@ def _spacetime_index(conn: sqlite3.Connection, pid: str,
         """,
         (pid,),
     ).fetchall()
-    rows = [r for r in rows if not _claim_restricted(r, privacy)
-            and _claim_verdict(conn, privacy, r['id'], r['type']) != CLAIM_WITHHELD]
-
     by_source: dict[str, list[sqlite3.Row]] = {}
     for r in rows:
         by_source.setdefault(r['source_id'], []).append(r)
+    # Count before withholding: a source with two dated, placed claims gets
+    # no span even when one is private, or the other's town would be
+    # stamped on the private one's sentence.
+    by_source = {sid: claims for sid, claims in by_source.items()
+                 if len(claims) == 1 and not _claim_restricted(claims[0], privacy)
+                 and _claim_verdict(conn, privacy, claims[0]['id'], claims[0]['type'])
+                 != CLAIM_WITHHELD}
 
     place_cache: dict[str, str] = {}
     out: dict[str, tuple[str, str]] = {}

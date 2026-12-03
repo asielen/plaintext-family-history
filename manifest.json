@@ -1567,7 +1567,7 @@
     {
       "path": ".fha/tools/wikitree.py",
       "category": "operating",
-      "sha256": "a5489be6d4ba3cc98203f83630011deafb01bc8e5389ba92ece309566a20532f",
+      "sha256": "6cab8313c8ddfe4d85fb2d5d62a123deacc21b2d433f8d49f17ff5a5d2f2d861",
       "spec_version": "2.56",
       "src": "tools/wikitree.py"
     },
