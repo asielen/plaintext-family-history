@@ -2039,6 +2039,67 @@ _CRLF_SOURCE = (
     '0 TRLR\n')
 
 
+_PERSON_SOURCES = (
+    '0 HEAD\n1 SOUR Test\n1 CHAR UTF-8\n'
+    '0 @I1@ INDI\n1 NAME Rose /Hartley/\n'
+    '2 SOUR @S2@\n'
+    '2 SOUR Hartley Family Bible\n'
+    '1 SEX F\n'
+    '1 BIRT\n2 DATE 12 JAN 1878\n'
+    '1 SOUR @S1@\n2 PAGE Fairview Township, page 4\n'
+    '1 SOUR Hartley Family Bible\n'
+    '0 @I2@ INDI\n1 NAME Thomas /Hartley/\n'
+    '1 SOUR @S1@\n'
+    '0 @S1@ SOUR\n1 TITL 1880 United States Federal Census\n'
+    '0 @S2@ SOUR\n1 TITL Kansas State Census, 1885\n'
+    '0 TRLR\n')
+
+
+class PersonAndNameSourcesTestCase(_ArchiveCase):
+    """Many trees cite a source on the person as a whole, or on the name,
+    rather than on one event. Those titles are his research leads too (#450):
+    they reach the imported tree's list of cited sources, pointer and inline
+    alike, and are no longer counted as lines the importer did not read."""
+
+    def _ged(self) -> Path:
+        p = Path(self._tmp.name) / 'person-sources.ged'
+        p.write_bytes(_PERSON_SOURCES.encode('utf-8'))
+        return p
+
+    def _plan(self):
+        return gedcom_import.build_plan(self.archive, self.config, self._ged())
+
+    def test_person_and_name_sources_reach_the_leads(self) -> None:
+        plan = self._plan()
+        self.assertEqual(dict(plan.cited_sources), {
+            '1880 United States Federal Census': 2,   # Rose and Thomas
+            'Hartley Family Bible': 2,                # Rose's name and Rose
+            'Kansas State Census, 1885': 1,           # Rose's name
+        })
+
+    def test_they_are_not_counted_as_unread(self) -> None:
+        plan = self._plan()
+        tags = dict(plan.unread_top)
+        self.assertNotIn('SOUR', tags)
+        # The page under a citation is still not read, as under an event.
+        self.assertEqual(tags.get('PAGE'), 1)
+
+    def test_no_claim_carries_them(self) -> None:
+        plan = self._plan()
+        (birth,) = [c for c in plan.claims if c.claim_type == 'birth']
+        self.assertIsNone(birth.notes)
+        self.assertEqual(birth.confidence, 'low')
+
+    def test_the_source_record_lists_them(self) -> None:
+        result, _out, err = self._run(self._ged(), apply=True)
+        self.assertTrue(result.data['applied'], err)
+        record = next((self.archive / 'sources' / 'other').glob('*.md'))
+        text = record.read_text(encoding='utf-8')
+        self.assertIn('This export cites 3 databases/collections.', text)
+        self.assertIn('- 1880 United States Federal Census (cited 2 times)', text)
+        self.assertIn('- Kansas State Census, 1885 (cited 1 time)', text)
+
+
 class AdversarialFixtureTestCase(_ArchiveCase):
     """Files from other programs arrive without surprises. The four files in
     adversarial/ are copied from another project (MIT; see its README); the
@@ -2134,8 +2195,10 @@ class AdversarialFixtureTestCase(_ArchiveCase):
         tags = dict(plan.unread_top)
         self.assertIn('_VENDOR', tags)
         self.assertIn('OBJE', tags)
-        # A person-level SOUR is counted, not read (issue #450 asks to read it).
-        self.assertIn('SOUR', tags)
+        # A source cited on the person as a whole is read (#450), so it is
+        # not in the not-read tally; it is in his research leads instead.
+        self.assertNotIn('SOUR', tags)
+        self.assertIn(('Fictional Archive Catalogue', 1), plan.cited_sources)
         self._applied_lints_clean(ADVERSARIAL / 'preserve-extensions.ged')
 
     def test_xref_source_a_dangling_child_warns_and_text_is_not_a_link(self) -> None:
@@ -2383,6 +2446,24 @@ class ReimportPlanTestCase(_ReimportCase):
         self.assertEqual(result.data['new_people'], 0)
         self.assertEqual(result.data['unmatched'], [])
         self.assertEqual(result.data['same'], 23)
+        self.assertEqual(result.data['claims'], 0)
+        self.assertEqual(result.data['questions'], 0)
+        self.assertIn('Nothing new', out)
+        self.assertEqual(_tree_digest(self.archive), before)
+
+    def test_sources_on_the_person_or_name_plan_no_change(self) -> None:
+        # The earlier import never listed a person's or a name's sources
+        # (#450). A newer download citing them changes no statement, so the
+        # plan still says nothing is new.
+        ged = self._edited(
+            'small-person-sources.ged', SMALL,
+            ('1 DATE 1 JUL 2026', '1 DATE 1 JUL 2027'),
+            ('1 NAME Rose /Hartley/\n', '1 NAME Rose /Hartley/\n2 SOUR @S1@\n'),
+            ('1 NAME Thomas /Hartley/\n',
+             '1 NAME Thomas /Hartley/\n1 SOUR Hartley Family Bible\n'))
+        before = _tree_digest(self.archive)
+        result, out, _err = self._run(ged)
+        self.assertEqual(result.data['mode'], 'update')
         self.assertEqual(result.data['claims'], 0)
         self.assertEqual(result.data['questions'], 0)
         self.assertIn('Nothing new', out)

@@ -1729,7 +1729,7 @@ Renders a curated profile to the user's extended WikiTree dialect (e.g. Hartley-
 
 **Writes:** the `.ged` copied into `documents/gedcom/` as one source (`sources/other/`, `source_type: other`, `subtype: gedcom`, `source_class: derivative`); each individual a stub in `people/stubs/` (provisional `birth:`/`death:`, extra NAMEs as `name_variants:`, the name and variants mirrored into `aliases:`); each assertion a `suggested` claim, `confidence: low` (`medium` with a GEDCOM citation), `anchor: "line N"`. `OBJE`/`FILE` image links are matched against the photo catalog (same path, else same file name, a variant group counting once) and listed in the plan and the source's `## Notes`; `tag-person` is offered per photo after apply. Web links are counted by host. Nothing is written to photos.
 
-`SOUR` titles go to claim `notes:` and the record's `## Notes`, never minted. `PLAC` → `place_text:` only. Nothing is `accepted`.
+`SOUR` titles (a pointer resolved to its record's `TITL`) are listed as research leads in the record's `## Notes`, never minted. A citation on an event also goes to that claim's `notes:`; one on the person as a whole (`1 SOUR`) or on a name (`2 SOUR` under `NAME`) goes to the list only. `PLAC` → `place_text:` only. Nothing is `accepted`.
 
 **Contract:**
 - Dry-run default. `--plan-out FILE` writes the uncapped plan (refused inside the archive except `out/`), before any apply write.
