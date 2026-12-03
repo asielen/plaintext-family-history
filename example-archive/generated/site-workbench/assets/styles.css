@@ -170,7 +170,9 @@
 /* Light, on request: "Save as a picture" sets data-fha-light on the page
    while it copies a chart on a dark screen, so the saved picture comes out
    on white paper with dark ink, ready to print. The values are print's
-   (section 10). */
+   (section 10). The --branch-N chart colours are left alone in both: they
+   point at the light named colours set here, so an owner's own retint of
+   them (custom.css :root) still reaches paper. */
 html:root[data-fha-light] {
   --page: #fff; --paper: #fff; --surface: #f6f5f2; --surface-sunken: #e6e4df;
   --ink: #000; --ink-soft: #222; --muted: #444; --rule: #ccc; --rule-strong: #999;
@@ -179,9 +181,6 @@ html:root[data-fha-light] {
   --status-suggested-fg: #34506e; --status-rejected-fg: #444;
   --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
   --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
-  --branch-1: var(--clay); --branch-2: var(--sage); --branch-3: var(--ochre);
-  --branch-4: var(--navy); --branch-5: var(--rose); --branch-6: var(--crimson);
-  --branch-7: var(--warm-grey);
   color-scheme: light;
 }
 
@@ -924,9 +923,6 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
     --status-suggested-fg: #34506e; --status-rejected-fg: #444;
     --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
     --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
-    --branch-1: var(--clay); --branch-2: var(--sage); --branch-3: var(--ochre);
-    --branch-4: var(--navy); --branch-5: var(--rose); --branch-6: var(--crimson);
-    --branch-7: var(--warm-grey);
     color-scheme: light;
   }
   html, body { background: #fff; color: #000; }

@@ -170,17 +170,27 @@ class DarkModeTests(unittest.TestCase):
         printed = _block_after(_block_after(css[start:], '@media print'), 'html:root')
         tokens = lambda b: set(re.findall(r'(--[\w-]+)\s*:', b))
         self.assertEqual(tokens(on_request), tokens(printed))
-        self.assertTrue(self._light_colour_tokens() <= tokens(printed))
+        # Every colour is reset for paper except the --branch-N chart
+        # colours: they point at the named colours reset here, so an owner's
+        # light retint of them (custom.css :root) still prints.
+        branch = {f'--branch-{n}' for n in range(1, 8)}
+        self.assertTrue(self._light_colour_tokens() - branch <= tokens(printed))
+        self.assertFalse(branch & tokens(printed))
 
     def test_print_resets_every_colour_a_dark_screen_changes(self):
         # Printing from a phone in dark mode still gives white paper with
         # readable ink: every colour token the dark block sets is set again
         # for print, so no pale dark-mode ink (a status word) reaches paper.
+        # The --branch-N chart colours are the exception: in the dark block
+        # they point at the named colours (--clay, …), which print resets, so
+        # they print light while an owner's own retint of them still prints.
         css = _rules_only(_css())
         dark = _block_after(css, '@media (prefers-color-scheme: dark)')
         start = css.rfind('@media print')
         printed = _block_after(css[start:], '@media print')
-        for token in sorted(set(re.findall(r'(--[\w-]+)\s*:', dark))):
+        for n in range(1, 8):
+            self.assertRegex(dark, rf'--branch-{n}:\s*var\(--[a-z-]+\)')
+        for token in sorted(set(re.findall(r'(--[\w-]+)\s*:', dark)) - {f'--branch-{n}' for n in range(1, 8)}):
             with self.subTest(token):
                 self.assertRegex(printed, re.escape(token) + r'\s*:')
 
