@@ -1039,7 +1039,7 @@ def person_public_variants(meta: dict) -> list[str]:
     out here. This is the rule `person_alias_mirror` applies to `aliases:`.
     Two copies count as one name by `same_name_key`, so a copy pasted with
     its accent as a separate mark, or typed with two spaces, is caught too."""
-    private = {same_name_key(v) for v in person_restricted_names(meta)}
+    private = person_restricted_names(meta)
     return [v for v in public_name_variants(meta.get('name_variants'))
             if same_name_key(v) not in private]
 
@@ -16451,11 +16451,15 @@ def _person_other_names(meta: dict) -> list[tuple[str, bool]]:
 
 
 def person_restricted_names(meta: dict) -> set[str]:
-    """Lowercased values of every restricted entry in a person's other-name
-    fields (`name_variants`, `name_at_birth`, `married_name`,
-    `also_known_as`). These never sit in `aliases:`, and no public export
-    prints them."""
-    return {v.lower() for v, restricted in _person_other_names(meta) if restricted}
+    """Every restricted entry in a person's other-name fields
+    (`name_variants`, `name_at_birth`, `married_name`, `also_known_as`), as
+    `same_name_key` gives it. These never sit in `aliases:`, and no public
+    export prints them.
+
+    A copy he typed with two spaces, or pasted with its accent as a separate
+    mark, is the same private name, so every caller compares a copy through
+    `same_name_key` too."""
+    return {same_name_key(v) for v, restricted in _person_other_names(meta) if restricted}
 
 
 def person_alias_mirror(meta: dict) -> list[str]:
@@ -16476,9 +16480,10 @@ def person_alias_mirror(meta: dict) -> list[str]:
     seen: set[str] = set()
     name = meta.get('name')
     others = _person_other_names(meta)
-    private = {v.lower() for v, restricted in others if restricted}
+    private = person_restricted_names(meta)
     candidates = [str(name).strip()] if name else []
-    candidates += [v for v, restricted in others if not restricted and v.lower() not in private]
+    candidates += [v for v, restricted in others
+                   if not restricted and same_name_key(v) not in private]
     for value in candidates:
         key = value.lower()
         if not value or key == 'unknown' or key in seen:
@@ -16702,7 +16707,8 @@ def _merge_aliases_unchecked(
 
 
 def _remove_aliases_unchecked(fm_text: str, drop: set[str]) -> tuple[str, list[str]]:
-    """Remove the `aliases:` entries whose value (lowercased) is in `drop`.
+    """Remove the `aliases:` entries whose value, as `same_name_key` gives
+    it, is in `drop`.
 
     Used only for the privacy rule: a name variant that is restricted never
     sits in `aliases:` as plain text. A one-line
@@ -16726,8 +16732,8 @@ def _remove_aliases_unchecked(fm_text: str, drop: set[str]) -> tuple[str, list[s
             return fm_text, []
         if not isinstance(items, list):
             return fm_text, []
-        keep = [i for i in items if alias_entry_key(i) not in drop]
-        removed = [i for i in items if alias_entry_key(i) in drop]
+        keep = [i for i in items if same_name_key(alias_entry_key(i)) not in drop]
+        removed = [i for i in items if same_name_key(alias_entry_key(i)) in drop]
         if not all(isinstance(i, str) for i in keep):
             return fm_text, []   # a kept entry this rewrite could not write back as it was
         if not removed:
@@ -16755,7 +16761,7 @@ def _remove_aliases_unchecked(fm_text: str, drop: set[str]) -> tuple[str, list[s
             value = safe_load_yaml(im.group(2))
         except yaml.YAMLError:
             value = None
-        if isinstance(value, (str, list)) and alias_entry_key(value) in drop:
+        if isinstance(value, (str, list)) and same_name_key(alias_entry_key(value)) in drop:
             removed.append(value)
         else:
             out_parts.append(im.group(0))
@@ -16851,9 +16857,9 @@ def sync_person_aliases(text: str) -> tuple[str, list[str], list[str]]:
     nl = '\r\n' if '\r\n' in fm.group(0) else '\n'
     inner = fm.group(1)
     mirror = person_alias_mirror(meta)
-    wanted = {v.lower() for v in mirror}
+    wanted = {same_name_key(v) for v in mirror}
     drop_keys = person_restricted_names(meta) - wanted
-    drop_keys.discard(normalize_id(pid))
+    drop_keys.discard(same_name_key(normalize_id(pid)))
     inner, removed = _remove_aliases_from_frontmatter(inner, drop_keys)
     inner, added = merge_aliases_into_frontmatter(inner, pid, mirror, nl, id_first=True)
     if not removed and not added:

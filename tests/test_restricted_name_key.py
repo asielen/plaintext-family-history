@@ -1,0 +1,208 @@
+"""
+test_restricted_name_key.py: a name he marked private stays private when
+another copy of it is typed with a doubled space or pasted with its accent
+as a separate mark (#582).
+
+`Zoë Quenby` marked private in `name_at_birth:` and the same name listed
+again elsewhere as `Zoe` + combining diaeresis, or as `Zoë  Quenby`, is one
+name to him. Every check that compares a copy against the names
+`_lib.person_restricted_names` returns compares by `_lib.same_name_key`
+(one Unicode form, runs of spaces collapsed, lower case): the alias mirror
+and W111, `fha lint --fix-aliases`, the merge, the WikiTree name-link check,
+the family site and the packet. What is shown is unchanged.
+"""
+
+import contextlib
+import io
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+import index           # noqa: E402
+import lint            # noqa: E402
+import packet          # noqa: E402
+import wikitree        # noqa: E402
+from _lib import (     # noqa: E402
+    person_alias_mirror,
+    person_restricted_names,
+    read_record,
+    sync_person_aliases,
+)
+
+PID = 'p-de957bcda1'
+PRIVATE = 'Zoë Quenby'                 # as he marked it private (one character ë)
+DECOMPOSED = 'Zoë Quenby'             # the accent pasted as a separate mark
+DOUBLED = 'Zoë  Quenby'                # typed with two spaces
+COPIES = (('decomposed accent', DECOMPOSED), ('doubled space', DOUBLED))
+
+
+def _person(aliases: str, extra: str = '') -> str:
+    return ('---\n'
+            f'id: {PID}\n'
+            f'{aliases}'
+            'name: Thomas Edward Hartley\n'
+            f'name_at_birth: {{value: {PRIVATE}, restricted: true}}\n'
+            f'{extra}'
+            'living: false\n'
+            'tier: curated\n'
+            '---\n\n## Biography\n')
+
+
+class SharedRuleTests(unittest.TestCase):
+
+    def test_restricted_names_are_returned_as_one_key(self):
+        for label, copy in COPIES:
+            with self.subTest(label):
+                meta = {'name_variants': [{'value': copy, 'restricted': True}]}
+                self.assertEqual(person_restricted_names(meta), {'zoë quenby'})
+
+    def test_a_plain_copy_never_joins_the_alias_mirror(self):
+        for label, copy in COPIES:
+            with self.subTest(label):
+                meta = {'name': 'Thomas Edward Hartley',
+                        'name_at_birth': {'value': PRIVATE, 'restricted': True},
+                        'name_variants': [copy, 'T. E. Hartley']}
+                self.assertEqual(person_alias_mirror(meta),
+                                 ['Thomas Edward Hartley', 'T. E. Hartley'])
+
+
+class AliasTests(unittest.TestCase):
+    """W111 and `fha lint --fix-aliases`."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / 'fha.yaml').write_text('roots:\n  documents: documents\n',
+                                            encoding='utf-8')
+        self.people = self.root / 'people' / 'stubs'
+        self.people.mkdir(parents=True)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_fix_aliases_takes_a_copy_out(self):
+        for label, copy in COPIES:
+            with self.subTest(label):
+                text = _person(f'aliases: [{PID}, Thomas Edward Hartley, {copy}]\n')
+                new, added, removed = sync_person_aliases(text)
+                self.assertEqual(removed, [copy])
+                self.assertEqual(added, [])
+                self.assertNotIn('Quenby', new.split('name_at_birth')[0])
+
+    def test_w111_reports_a_copy_and_fix_aliases_clears_it(self):
+        for label, copy in COPIES:
+            with self.subTest(label):
+                path = self.people / f'hartley__thomas_edward_{PID}.md'
+                path.write_text(
+                    _person(f'aliases: [{PID}, Thomas Edward Hartley, {copy}]\n'),
+                    encoding='utf-8')
+                found = [m for m in lint.run_lint(self.root, {}).messages
+                         if m.code == 'W111']
+                self.assertEqual(len(found), 1)
+                self.assertIn('restricted name', found[0].text)
+                self.assertNotIn('Quenby', found[0].text)
+                lint.run_lint(self.root, {}, fix_aliases=True)
+                self.assertEqual(read_record(path)['meta']['aliases'],
+                                 [PID, 'Thomas Edward Hartley'])
+
+
+class PacketTests(unittest.TestCase):
+
+    def test_an_alias_copy_leaves_with_the_private_name(self):
+        for label, copy in COPIES:
+            with self.subTest(label):
+                text = _person(f'aliases:\n  - {PID}\n  - Thomas Edward Hartley\n'
+                               f'  - {copy}\n  - "[[{copy}]]"\n')
+                out = packet._redact_profile_text(
+                    text, include_restricted=False, include_dna=False)
+                self.assertIsNotNone(out)
+                self.assertNotIn('Quenby', out[0])
+                self.assertIn('Thomas Edward Hartley', out[0])
+
+
+class WikiTreeTests(unittest.TestCase):
+
+    def test_a_link_showing_a_copy_blocks_the_export(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        arch = tmp / 'arch'
+        shutil.copytree(ROOT / 'example-archive', arch,
+                        ignore=shutil.ignore_patterns('.cache'))
+        rec = next(arch.rglob(f'hartley__thomas_edward_{PID}.md'))
+        text = rec.read_text(encoding='utf-8')
+        self.assertIn('name_variants: [T. E. Hartley]\n', text)
+        rec.write_text(text.replace(
+            'name_variants: [T. E. Hartley]\n',
+            'name_variants: [T. E. Hartley]\n'
+            f'name_at_birth: {{value: {PRIVATE}, restricted: true}}\n', 1),
+            encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index.build_index(arch, {})
+        conn = sqlite3.connect(arch / '.cache' / 'index.sqlite')
+        conn.row_factory = sqlite3.Row
+        self.addCleanup(conn.close)
+        for label, copy in COPIES:
+            for body in (f'As a girl she was [[{PID}|{copy}]].',
+                         f'As a girl she was [[Thomas Edward Hartley|{copy}]].'):
+                with self.subTest(label, body=body):
+                    flagged = wikitree._restricted_name_refs(conn, arch, body)
+                    self.assertEqual(len(flagged), 1, flagged)
+
+
+class SiteTests(unittest.TestCase):
+
+    def test_a_plain_copy_is_not_on_the_shared_site(self):
+        import test_site_search as base
+        for label, copy in COPIES:
+            with self.subTest(label):
+                case = base._Base('setUp')
+                case.setUp()
+                try:
+                    case.person(base.MARGARET, 'Margaret Cole', extra=(
+                        f'name_at_birth: {{value: {PRIVATE}, restricted: true}}\n'
+                        f'also_known_as: [{copy}]\n'
+                        f'name_variants: [{copy}, Maggie Cole]\n'))
+                    case.build()
+                    self.assertIn('magie', case.person_entry('Margaret Cole')['t'].split())
+                    for path in case.out.rglob('*'):
+                        if path.suffix in ('.html', '.js', '.json'):
+                            self.assertNotIn('quenb', path.read_text(encoding='utf-8').lower(),
+                                             path.name)
+                finally:
+                    case.tearDown()
+
+
+class MergeTests(unittest.TestCase):
+
+    def test_a_copy_in_the_merged_records_aliases_stays_off_the_survivor(self):
+        import test_confirm_merge as base
+        for label, copy in COPIES:
+            with self.subTest(label):
+                case = base.MergeArchiveTests('setUp')
+                case.setUp()
+                try:
+                    text = case.merged_path.read_text(encoding='utf-8')
+                    text = text.replace(
+                        'aliases: [P-bbbbbbbbbb, Thos. Hartley, Tommy]',
+                        f'aliases: [P-bbbbbbbbbb, Thos. Hartley, Tommy, {copy}]\n'
+                        f'also_known_as:\n  - {{value: {PRIVATE}, restricted: true}}')
+                    case.merged_path.write_text(text, encoding='utf-8')
+                    result = base.run_merge(case.root)
+                    self.assertEqual(result['status'], 'ok')
+                    aliases = [str(a) for a in
+                               read_record(case.survivor_path)['meta']['aliases']]
+                    self.assertIn('Tommy', aliases)
+                    self.assertFalse(any('Quenby' in a for a in aliases), aliases)
+                finally:
+                    case.tearDown()
+
+
+if __name__ == '__main__':
+    unittest.main()
