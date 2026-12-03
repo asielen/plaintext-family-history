@@ -75,6 +75,12 @@ def _db(root: Path) -> sqlite3.Connection:
     return sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
 
 
+def _undated(text: str) -> str:
+    # The refresh stamps today's date on each list's GENERATED-BEGIN line;
+    # compare pages with that date masked so the test passes on any day.
+    return re.sub(r'(<!-- GENERATED-BEGIN [^>]*? on )\d{4}-\d{2}-\d{2}', r'\1DATE', text)
+
+
 def _fresh(root: Path) -> bool:
     return find._index_is_fresh(root)
 
@@ -265,7 +271,7 @@ class FreshnessTests(_TmpCase):
         self.assertTrue(_fresh(self.root))
         res = _quiet(views.run_places, self.root)
         self.assertEqual(res.exit_code, 0)
-        self.assertEqual(self.page_text(), text)
+        self.assertEqual(_undated(self.page_text()), _undated(text))
         self.assertTrue(_fresh(self.root))
         self.assertLessEqual(newest_record_mtime(self.root),
                              (self.root / '.cache' / 'index.sqlite').stat().st_mtime)
@@ -279,7 +285,7 @@ class FreshnessTests(_TmpCase):
         self.write_page(re.sub(r'(?m)^- June 1880 - occupation:.*\n', '', text))
         _index(self.root)
         _quiet(views.run_refresh, self.root)
-        self.assertEqual(self.page_text(), text)
+        self.assertEqual(_undated(self.page_text()), _undated(text))
         self.assertTrue(_fresh(self.root))
 
     def test_deleting_the_page_then_views_places_brings_the_note_back(self):
