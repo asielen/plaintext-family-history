@@ -15926,6 +15926,17 @@ class PersonPageHeadAuditTests(_Base):
         self.assertNotIn('[[', summary)
         self.assertIn('Living Person', summary)
 
+    def test_a_source_cited_only_in_the_summary_is_in_the_sources_list(self):
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill',
+                          frontmatter_extra='summary: Railroad worker [[s-2222222222]].')
+        self._seed_source('s-2222222222', 'Railroad pay ledger')
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        summary = re.search(r'<p class="person-summary">(.*?)</p>', html, re.S).group(1)
+        num = re.search(r'href="#fn-(\d+)"', summary).group(1)
+        self.assertIn(f'<li id="fn-{num}">', html)
+        self.assertIn('Railroad pay ledger', html.split('id="records"', 1)[1])
+
     def test_last_checked_never_comes_from_a_hidden_record(self):
         self._seed_person(self.PID, 'Ezra Quill', surname='Quill')
         self._seed_source('s-1111111111', 'Census', people=(self.PID,))

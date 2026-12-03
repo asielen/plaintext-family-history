@@ -8032,6 +8032,16 @@ class _SiteBuilder:
         # footnote number.
         recordings = self._person_recordings(pid, page_dir)
         quote = self._person_quote(pid, page_dir, {r['audio_id'] for r in recordings})
+        # The owner's summary line sits right under the name, so it is
+        # rendered next, before anything else takes a footnote number: a
+        # source cited only there still gets its entry in the Sources list.
+        # It goes through the page's own link reader, so a linked living or
+        # restricted relative is anonymized as in the biography (SPEC §21a).
+        name = row['name'] or fmt_id_display(pid)
+        alt_names, tags, summary_line = self._person_header_meta(pid, name)
+        summary_line_html = (self._markup(_inline_html(
+            summary_line, lambda tok, disp=None: self.render_token(tok, page_dir, disp)))
+            if summary_line else None)
         summary = self._person_summary(pid, page_dir)
         (biography_html, stories_html, research_html, biography_raw,
          stories_entries, research_entries) = self._person_prose(row, page_dir)
@@ -8056,8 +8066,6 @@ class _SiteBuilder:
         sources = self._person_sources(pid, page_dir)
         family = self._person_family(pid, page_dir)
         photos = self._person_photos(pid, page_dir)
-        name = row['name'] or fmt_id_display(pid)
-        alt_names, tags, summary_line = self._person_header_meta(pid, name)
         vitals = self._vitals_cached(pid)
         # Show died or buried, never both (#606): a burial row stays only
         # when no death is known.
@@ -8168,12 +8176,7 @@ class _SiteBuilder:
             # owner's summary, and a page with almost nothing on it says so.
             'years': _chart_lifespan(vitals, ' to '),
             'age_text': _age_at_death_text(vitals),
-            # The summary renders through the page's own link reader, so a
-            # linked living or restricted relative is anonymized there as in
-            # the biography (SPEC §21a), never shown by name or ID.
-            'summary_line': (self._markup(_inline_html(
-                summary_line, lambda tok, disp=None: self.render_token(tok, page_dir, disp)))
-                if summary_line else None),
+            'summary_line': summary_line_html,
             # A birth or later name keeps its word (née, later); the other
             # spellings read "also recorded as".
             'alt_labelled': [a for a in alt_names if a.split(' ', 1)[0] in ('né', 'née', 'later')],
