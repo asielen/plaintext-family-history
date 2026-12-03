@@ -85,6 +85,17 @@ def _scandir_denying(unreadable: Path):
     return scandir
 
 
+# Owner decision on #622: "Hand picked photos should show no matter what."
+# A photo placed by hand (an embed, a profile_photo:, site.hero) ships where
+# it was put, with a build warning naming the photo, the place and why.
+HAND_PICKED_WARNING = 'because you placed it there'
+
+
+def hand_picked_warnings(res, photo: str, why: str = '') -> list[str]:
+    return [m for m in res['messages']
+            if HAND_PICKED_WARNING in m and photo in m and why in m]
+
+
 class _Base(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -3253,11 +3264,11 @@ class ParallelPictureTests(_Base):
 
     def test_a_withheld_or_living_picture_never_reaches_a_worker(self):
         # On the candidate lists: a living person's photo on a published
-        # source page, and a restricted source's scan named as the home
-        # banner. Both are refused by their gates before any picture is made.
+        # source page, and a restricted source's scan. Both are refused by
+        # their gates before any picture is made. (A banner placed by hand
+        # would ship by the owner's choice, #622, so none is set here.)
         (self.archive_root / 'fha.yaml').write_text(
-            'roots:\n  photos: photos\nsite:\n  picture_workers: 2\n'
-            '  hero: photos/1880/private.png\n', encoding='utf-8')
+            'roots:\n  photos: photos\nsite:\n  picture_workers: 2\n', encoding='utf-8')
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe', living='true')
         self._image('photos/1880/private.png', colour=(1, 2, 3))
         self._image('photos/1890/jane.png', colour=(4, 5, 6))
@@ -3960,31 +3971,33 @@ class LivingPhotoCheckUnavailableTests(_Base):
                    for p in self.out_dir.rglob('*')
                    if p.is_file() and p.suffix in ('.html', '.json', '.js'))
 
-    def _check_out_of_date_catalog_withholds(self, kind):
+    def _check_out_of_date_catalog_ships_by_hand_and_warns(self, kind):
         # The catalog was last built before Larry was marked living, but it
-        # already knew the photo shows him. The source pages withhold such a
-        # photo; this picture must be withheld the same way.
+        # already knew the photo shows him. The owner placed this picture by
+        # hand, so it ships (owner decision on #622) - and the build says it
+        # shows someone living, which proves the out-of-date catalog was read.
         self._seed_one_picture(kind)
         self._stale_catalog_knowing([('photos/1950/reunion.png', 'p-aaaaaaaaaa')])
         res = self._run(linked=False)
-        self.assertFalse(self._picture_published(), res['messages'])
-        # Nothing went out unchecked, so there is nothing to warn about.
-        self.assertEqual(self._warnings(res), [], res['messages'])
+        self.assertTrue(self._picture_published(), res['messages'])
+        self.assertTrue(hand_picked_warnings(res, 'reunion.png', 'shows someone living'),
+                        res['messages'])
+        # A picture went out checked only against the old catalog, and the
+        # build says that too.
+        self.assertEqual(len(self._warnings(res)), 1, res['messages'])
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
-    def test_an_out_of_date_catalog_withholds_a_living_persons_hero(self):
-        self._check_out_of_date_catalog_withholds('hero')
+    def test_an_out_of_date_catalog_ships_a_hand_placed_hero_showing_a_living_person(self):
+        self._check_out_of_date_catalog_ships_by_hand_and_warns('hero')
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
-    def test_an_out_of_date_catalog_withholds_a_living_persons_embed(self):
-        self._check_out_of_date_catalog_withholds('embed')
+    def test_an_out_of_date_catalog_ships_a_hand_placed_embed_showing_a_living_person(self):
+        self._check_out_of_date_catalog_ships_by_hand_and_warns('embed')
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
-    def test_an_out_of_date_catalog_withholds_a_living_persons_profile_photo(self):
-        # The photo is someone else's portrait - Grandpa, who died - but Larry
-        # is in it too. Larry's own portrait is already withheld; this one
-        # must be as well.
-        self._check_out_of_date_catalog_withholds('profile')
+    def test_an_out_of_date_catalog_ships_a_chosen_portrait_showing_a_living_person(self):
+        # The photo is Grandpa's portrait (he died), and Larry is in it too.
+        self._check_out_of_date_catalog_ships_by_hand_and_warns('profile')
 
     def _check_no_catalog_publishes_and_warns(self, kind):
         # Owner decision 2026-08-16, the same as for source files: with no
@@ -4027,10 +4040,11 @@ class LivingPhotoCheckUnavailableTests(_Base):
         self.assertNotIn('only against the tags it held', warnings[0])
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
-    def test_a_hero_written_as_a_source_id_is_withheld_like_the_source_page_file(self):
+    def test_a_hero_written_as_a_source_id_ships_but_the_source_page_still_withholds(self):
         # `hero: S-…` finds its picture through the source's files, not the
         # catalog. The source page leaves that file out because the
-        # out-of-date catalog says Larry is in it; the hero must too.
+        # out-of-date catalog says Larry is in it; the hero was placed by
+        # hand, so it ships with a warning (owner decision on #622).
         self._seed_one_picture('hero', ref='S-1111111111')
         self._seed_source('s-1111111111', 'Reunion photo', source_type='photo')
         self.conn.execute(
@@ -4041,10 +4055,15 @@ class LivingPhotoCheckUnavailableTests(_Base):
         self.assertIn('image omitted - tagged to a living person',
                       self._read('sources/s-1111111111.html'))
         media = self.out_dir / 'media'
-        self.assertEqual([p.name for p in media.rglob('*') if p.is_file()]
-                         if media.is_dir() else [], [], res['messages'])
-        self.assertNotIn('media/', self._read('index.html'))
-        self.assertEqual(self._warnings(res), [], res['messages'])
+        built = [p.relative_to(media).as_posix() for p in media.rglob('*') if p.is_file()]
+        self.assertTrue([b for b in built if b.startswith('hero/')], built)
+        self.assertFalse([b for b in built if not b.startswith('hero/')], built)
+        self.assertIn('media/hero/', self._read('index.html'))
+        self.assertTrue(hand_picked_warnings(res, 'reunion.png', 'shows someone living'),
+                        res['messages'])
+        # A picture went out checked only against the old catalog, and the
+        # build says that too.
+        self.assertEqual(len(self._warnings(res)), 1, res['messages'])
 
 
 class SourcePortraitTests(_Base):
@@ -14063,32 +14082,33 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
     def _media(out: Path) -> list[str]:
         return sorted(p.name for p in (out / 'media').rglob('*') if p.is_file())
 
-    def _assert_withheld_after_marking_living(self, stem: str) -> None:
-        # Before: the picture was published, so this test is looking at a
-        # path that really does publish it.
+    def _assert_ships_where_placed_after_marking_living(self, stem: str, subdir: str) -> None:
+        # Before: the picture was published.
         self.assertEqual(self.before['status'], 'ok', self.before['messages'])
         self.assertTrue(any(n.startswith(stem + '_') for n in self.media_before),
                         self.media_before)
         # The state the bug needs: the catalog is out of date, not absent.
         self.assertEqual(self.catalog_status, 'stale')
-        # After: gone from media/ and from every page. A source page may
-        # still name the file as text beside "image omitted" - the picture
-        # is what must not publish, so look for its derivative and any link.
+        # After: the owner placed it by hand, so it ships where it was put
+        # (owner decision on #622), and the build says it shows someone
+        # living - which proves the out-of-date catalog was read. Every
+        # automatic use (a strip, a source page's own image) still drops it.
         self.assertEqual(self.after['status'], 'ok', self.after['messages'])
-        self.assertFalse([n for n in self.media_after if n.startswith(stem + '_')],
-                         self.media_after)
-        self.assertNotIn(stem + '_', self.pages_after)
-        self.assertNotIn(f'/{stem}.', self.pages_after)
-        self.assertNotIn(f'"{stem}.', self.pages_after)
+        self.assertTrue(hand_picked_warnings(self.after, f'{stem}.jpg', 'shows someone living'),
+                        self.after['messages'])
+        self.assertIn(f'media/{subdir}/{stem}_', self.pages_after)
+        self.assertNotIn(f'media/people/{stem}_', self.pages_after)
+        self.assertNotIn(self.FRANCES, '\n'.join(
+            m for m in self.after['messages'] if HAND_PICKED_WARNING in m))
 
-    def test_the_homepage_hero_is_withheld(self):
-        self._assert_withheld_after_marking_living(self.HERO)
+    def test_the_homepage_hero_ships_with_a_warning(self):
+        self._assert_ships_where_placed_after_marking_living(self.HERO, 'hero')
 
-    def test_a_homepage_embed_is_withheld(self):
-        self._assert_withheld_after_marking_living(self.EMBED)
+    def test_a_homepage_embed_ships_with_a_warning(self):
+        self._assert_ships_where_placed_after_marking_living(self.EMBED, 'embeds')
 
-    def test_another_persons_profile_photo_that_shows_her_is_withheld(self):
-        self._assert_withheld_after_marking_living(self.PROFILE)
+    def test_another_persons_chosen_portrait_that_shows_her_ships_with_a_warning(self):
+        self._assert_ships_where_placed_after_marking_living(self.PROFILE, 'profiles')
 
     def test_the_build_says_the_check_used_the_out_of_date_catalog(self):
         # The other profile photos still publish, checked only against the
@@ -14105,8 +14125,11 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
 # Pillow; without it nothing is published, so there is nothing to withhold.
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
 class WithheldSourcePictureTests(unittest.TestCase):
-    """A photo filed with a source the shareable site leaves out never shows
-    up as the hero, an embed or a portrait instead (#236 audit; SPEC §21).
+    """A photo filed with a source the shareable site leaves out shows as the
+    hero, an embed or a portrait when the owner placed it there, with a
+    warning, and opens nothing else: the source keeps no page (owner decision
+    on #622, SPEC §21 "Photos the owner placed by hand"; #236 audit for how
+    the source is recognised).
 
     On a copy of the example archive, a snapshot filed as a private source
     (`rights: publication_ok: false`) is named as the homepage hero, embedded
@@ -14183,54 +14206,55 @@ class WithheldSourcePictureTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls._tmp.cleanup()
 
-    def _assert_not_published(self, state, subdir):
+    def _assert_published_where_placed(self, state, subdir):
         status, res, media, pages = self.builds[state]
         self.assertEqual(status, state)
         self.assertEqual(res['status'], 'ok', res['messages'])
-        # The source's own page is withheld - the rule being tested.
+        # The source's own page is still withheld, and nothing links it.
         self.assertNotIn(f'sources/{self.SID.lower()}.html', pages)
-        self.assertEqual([m for m in media if m.startswith(f'media/{subdir}/{self.STEM}_')], [],
-                         media)
-        self.assertEqual(sorted(n for n, t in pages.items() if f'{self.STEM}_' in t), [])
+        self.assertFalse([n for n, t in pages.items() if f'{self.SID.lower()}.html' in t])
+        self.assertTrue([m for m in media if m.startswith(f'media/{subdir}/{self.STEM}_')],
+                        media)
+        self.assertTrue(hand_picked_warnings(res, self.STEM, 'record is kept off'),
+                        res['messages'])
 
-    def test_the_hero_is_withheld_with_a_fresh_catalog(self):
-        self._assert_not_published('fresh', 'hero')
+    def test_the_hero_ships_where_placed_with_a_fresh_catalog(self):
+        self._assert_published_where_placed('fresh', 'hero')
 
-    def test_the_hero_is_withheld_with_an_out_of_date_catalog(self):
-        self._assert_not_published('stale', 'hero')
+    def test_the_hero_ships_where_placed_with_an_out_of_date_catalog(self):
+        self._assert_published_where_placed('stale', 'hero')
 
-    def test_the_hero_is_withheld_with_no_catalog(self):
-        self._assert_not_published('absent', 'hero')
+    def test_the_hero_ships_where_placed_with_no_catalog(self):
+        self._assert_published_where_placed('absent', 'hero')
 
-    def test_an_embed_is_withheld_with_a_fresh_catalog(self):
-        self._assert_not_published('fresh', 'embeds')
+    def test_an_embed_ships_where_placed_with_a_fresh_catalog(self):
+        self._assert_published_where_placed('fresh', 'embeds')
 
-    def test_an_embed_is_withheld_with_an_out_of_date_catalog(self):
-        self._assert_not_published('stale', 'embeds')
+    def test_an_embed_ships_where_placed_with_an_out_of_date_catalog(self):
+        self._assert_published_where_placed('stale', 'embeds')
 
-    def test_an_embed_is_withheld_with_no_catalog(self):
-        self._assert_not_published('absent', 'embeds')
+    def test_an_embed_ships_where_placed_with_no_catalog(self):
+        self._assert_published_where_placed('absent', 'embeds')
 
-    def test_a_profile_photo_is_withheld_with_a_fresh_catalog(self):
-        self._assert_not_published('fresh', 'profiles')
+    def test_a_profile_photo_ships_where_placed_with_a_fresh_catalog(self):
+        self._assert_published_where_placed('fresh', 'profiles')
 
-    def test_a_profile_photo_is_withheld_with_an_out_of_date_catalog(self):
-        self._assert_not_published('stale', 'profiles')
+    def test_a_profile_photo_ships_where_placed_with_an_out_of_date_catalog(self):
+        self._assert_published_where_placed('stale', 'profiles')
 
-    def test_a_profile_photo_is_withheld_with_no_catalog(self):
-        self._assert_not_published('absent', 'profiles')
+    def test_a_profile_photo_ships_where_placed_with_no_catalog(self):
+        self._assert_published_where_placed('absent', 'profiles')
 
-    def test_the_tree_data_carries_no_portrait_from_it(self):
-        # The portrait also travels in the family tree's data file, which the
-        # page assertions above read too; this pins that the tree is built
-        # and still holds Thomas, just without that picture.
+    def test_the_tree_data_carries_the_chosen_portrait(self):
+        # The portrait also travels in the family tree's data file: the
+        # owner chose it, so the tree shows it beside Thomas.
         for state in ('fresh', 'stale', 'absent'):
             with self.subTest(state=state):
                 pages = self.builds[state][3]
                 tree = pages.get(f'data/tree_{self.THOMAS.lower()}_descendants.json')
                 self.assertIsNotNone(tree, sorted(pages))
                 self.assertIn(self.THOMAS.lower(), tree)
-                self.assertNotIn(self.STEM, tree)
+                self.assertIn(self.STEM, tree)
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
@@ -14284,15 +14308,25 @@ class MergedDuplicatePhotoTests(_Base):
              **photoindex_record_manifest(self.archive_root)})
 
     def _published(self):
+        """Pictures of the photo the site picked itself (strips, faces); the
+        homepage embed is placed by hand and ships regardless (#622)."""
         media = self.out_dir / 'media'
         return sorted(p.relative_to(self.out_dir).as_posix() for p in media.rglob('*')
-                      if p.is_file() and 'reunion' in p.name) if media.is_dir() else []
+                      if p.is_file() and 'reunion' in p.name
+                      and '/embeds/' not in p.as_posix()) if media.is_dir() else []
 
-    def test_the_embed_is_withheld_with_a_fresh_catalog(self):
+    def _assert_seen_as_living(self, res):
+        # The hand-placed embed ships, and its warning says the photo shows
+        # someone living: proof the merge was followed to Larry.
+        self.assertTrue(hand_picked_warnings(res, 'reunion.png', 'shows someone living'),
+                        res['messages'])
+
+    def test_the_embed_ships_and_is_seen_as_his_with_a_fresh_catalog(self):
         self._catalog(fresh=True)
         res = self._run(linked=False)
         self.assertEqual(self._published(), [], res['messages'])
-        self.assertNotIn('reunion', self._read('index.html'))
+        self._assert_seen_as_living(res)
+        self.assertNotIn('Larry', self._read('index.html'))
 
     def test_the_deceased_relatives_photo_strip_leaves_it_out(self):
         self._catalog(fresh=True)
@@ -14300,10 +14334,11 @@ class MergedDuplicatePhotoTests(_Base):
         self.assertEqual(self._published(), [], res['messages'])
         self.assertNotIn('reunion', self._read('persons/p-bbbbbbbbbb.html'))
 
-    def test_the_embed_is_withheld_with_an_out_of_date_catalog(self):
+    def test_the_embed_ships_and_is_seen_as_his_with_an_out_of_date_catalog(self):
         self._catalog(fresh=False)
         res = self._run(linked=False)
         self.assertEqual(self._published(), [], res['messages'])
+        self._assert_seen_as_living(res)
 
     def test_the_merge_is_followed_through_a_chain_to_the_survivor(self):
         # Merged twice: dup -> an older duplicate -> Larry.
@@ -14315,6 +14350,7 @@ class MergedDuplicatePhotoTests(_Base):
         self._catalog(fresh=True)
         res = self._run(linked=False)
         self.assertEqual(self._published(), [], res['messages'])
+        self._assert_seen_as_living(res)
 
     def test_a_photo_strip_leaves_out_a_photo_filed_with_a_withheld_source(self):
         # The same source rule reaches the strips: the catalog row has no
@@ -14344,6 +14380,7 @@ class MergedDuplicatePhotoTests(_Base):
         self._catalog(fresh=True)
         res = self._run(linked=False)
         self.assertEqual(self._published(), [], res['messages'])
+        self._assert_seen_as_living(res)
         self.assertTrue(any('loops back on itself' in m and 'merged_into:' in m
                             for m in res['messages']), res['messages'])
 
@@ -14562,8 +14599,10 @@ class MergedDuplicateNameTests(_Base):
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
 class WithheldSourcePathFormTests(_Base):
-    """A private source's picture stays out however its `files:` entry spells
-    the path (#236 delta audit).
+    """A private source's picture is recognised however its `files:` entry
+    spells the path (#236 delta audit). Placed by hand as a homepage embed, it
+    ships (owner decision on #622), and the warning saying its record is kept
+    off the site is the proof it was recognised.
 
     The source check compares the file itself, not the text a record wrote:
     `photos/./x`, `photos/sub/../x` and a path through a junction or link
@@ -14607,11 +14646,12 @@ class WithheldSourcePathFormTests(_Base):
         os.utime(self.archive_root / '.cache' / 'photos.sqlite', (far_future, far_future))
 
     def _assert_withheld(self, stem: str) -> None:
+        """Recognised as the private source's file: shipped where placed,
+        with the warning, and the source still has no page."""
         res = self._run(linked=False)
-        media = self.out_dir / 'media'
-        built = [p.name for p in media.rglob('*') if p.is_file()] if media.is_dir() else []
-        self.assertEqual([n for n in built if n.startswith(stem + '_')], [], res['messages'])
-        self.assertNotIn(stem + '_', self._read('index.html'))
+        self.assertTrue(hand_picked_warnings(res, stem, 'record is kept off'), res['messages'])
+        self.assertFalse((self.out_dir / 'sources' / 's-9999999999.html').exists())
+        self.assertNotIn('s-9999999999', self._read('index.html'))
 
     def _dot(self, *, fresh):
         self._seed('photos/./reunion.png', 'reunion.png',
@@ -14758,11 +14798,26 @@ class SameNameHoldIsExplainedTests(_Base):
                 self.assertNotIn(self.TITLE, text, f)
                 self.assertNotIn('left out of the site', text, f)
 
-    def test_a_hero_held_back_by_a_same_name_file_says_why(self):
-        self._check_explained('hero')
+    def _check_hand_placed_ships(self, kind):
+        # Placed by hand, the same-name doubt does not hold it back (#622):
+        # it ships with the hand-placed warning instead of the hold message,
+        # and still says nothing about the private source.
+        self._seed(kind)
+        res = self._run(linked=False)
+        self.assertTrue(self._published('reunion'), res['messages'])
+        self.assertTrue(hand_picked_warnings(res, 'reunion.png', 'record is kept off'),
+                        res['messages'])
+        self.assertFalse([m for m in res['messages'] if 'left out of the site' in m],
+                         res['messages'])
+        for m in res['messages']:
+            self.assertNotIn(self.TITLE, m)
+            self.assertNotIn('9999999999', m)
 
-    def test_an_embed_held_back_by_a_same_name_file_says_why(self):
-        self._check_explained('embed')
+    def test_a_hero_with_a_same_name_doubt_ships_with_a_warning(self):
+        self._check_hand_placed_ships('hero')
+
+    def test_an_embed_with_a_same_name_doubt_ships_with_a_warning(self):
+        self._check_hand_placed_ships('embed')
 
     def test_a_strip_photo_held_back_by_a_same_name_file_says_why(self):
         self._check_explained('strip')

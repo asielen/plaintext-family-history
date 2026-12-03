@@ -301,10 +301,11 @@ face_tags: ["Thomas Edward Hartley"]   # optional: EXACT face/people-tag strings
 profile_photo: hartley-portrait-1895.jpg   # optional; the person's main portrait - shown on their
                                  # profile page and as a small square in the family tree. A filename,
                                  # path, or the photo's s-id, resolved leniently through the photo
-                                 # index (§20) so it survives Lightroom moves. Same export privacy
-                                 # gate as the photo strip: a portrait that co-depicts a living person,
-                                 # or whose source is withheld, is dropped from public output (§19).
-                                 # Choosing it is the mark: it needs no `PUBLISH:` keyword (§21).
+                                 # index (§20) so it survives Lightroom moves. Choosing it is the
+                                 # owner's decision: it needs no `PUBLISH:` keyword, and public output
+                                 # shows it on this person's page and cards even when it shows a living
+                                 # person or comes from a withheld source, with a build warning (§21,
+                                 # "Photos the owner placed by hand"). A living person has no page there.
 sex: M                           # optional; birth-assigned where a record states it; M | F | intersex | unknown
                                  #   (write `unknown` to say it is not known)
 living: false                    # required; true | false | unknown - drives export redaction (§19)
@@ -1251,7 +1252,7 @@ An AI photo-categorization pipeline (a separate tool, not part of this kit) is a
 Generated output that leaves the archive falls into two categories with different binding privacy rules: **public output**, meant for redistribution beyond the family, and **private export**, a family-facing copy that stays within the family but is gathered outside the archive's own access controls.
 
 **Public output, living-person redaction (mandatory):**
-- Any person whose `living` flag is `true` or `unknown` is redacted: their name is replaced with "Living Person" (never with a surname, which says who they are related to), and the photos naming them are withheld.
+- Any person whose `living` flag is `true` or `unknown` is redacted: their name is replaced with "Living Person" (never with a surname, which says who they are related to), and the photos naming them are withheld (except a photo the owner placed by hand, below).
 - A recording plays only under §19's rule: the owner said yes, and everyone heard on it or named by its source has died and is not restricted. Every other recording is withheld.
 - A claim naming a living person is withheld when it is that person's own event, since its date and place are their birthday or wedding: the `child` on a birth or baptism, the `deceased` on a death or burial, a `spouse` on a marriage or divorce (§8.3), and on such a claim anyone named with no role. It is also withheld when it is a `relationship` claim, or when everyone it is about is living: the people under `subject`, `head` or `household_member`, or everyone it names when it names none of those.
 - Any other claim naming a living person is kept, since it may be central to a deceased person's story: a baptism with a living godparent, a census of a household with a living child. Its kind, date and place are shown with the deceased people it is about. The living people are not named, linked, listed or labelled on it, and its own wording, which usually names everyone on the record, is not shown. It adds no one to a chart, the family tree, the calendar, or any list of the family.
@@ -1261,18 +1262,20 @@ Generated output that leaves the archive falls into two categories with differen
 - In a shared site's family trees, a living or unknown adult is drawn as a card reading "Private" with nothing else on it, so the tree keeps its shape; a living person not known to be an adult is left out. The relationship line and family-tree number may be worked out through ties to people the page does not show; those people are never named.
 
 **Public output, restricted material (mandatory):**
-- Anything carrying `restricted` (a source, a claim, a person, a name, or an event record) is never included in any public output. A restricted source's claim contributions (dates, vitals) may appear only if an unrestricted co-source also establishes the same fact independently; a restricted claim, person, or name is withheld (a restricted name is rendered as the person's unrestricted display name). A claim naming a restricted person in any part is withheld whole, whatever else it names.
+- Anything carrying `restricted` (a source, a claim, a person, a name, or an event record) is never included in any public output, except that a photo the owner placed by hand still shows where it was placed (below). A restricted source's claim contributions (dates, vitals) may appear only if an unrestricted co-source also establishes the same fact independently; a restricted claim, person, or name is withheld (a restricted name is rendered as the person's unrestricted display name). A claim naming a restricted person in any part is withheld whole, whatever else it names.
 - A narrative (§17e) is published only when it says `share: true` and carries no `restricted`, and then under the prose rule of §21a: linked living and restricted people are anonymized, drafts and private fences dropped.
 - A restricted place (§15) follows the connection rule instead: its name may appear anywhere, and public output gives it no page, link, map pin, search entry or list of the people at it, and none of its coordinates.
 - DNA evidence always carries `restricted: true`. No DNA-derived conclusions appear in public output without an additional, independent non-DNA source establishing the same fact.
 
 **Public output, which photos the family site shows (mandatory):** a photo that is not evidence is a choice, and the owner makes it, so a snapshot of a cousin's wedding never goes out only because the grandmother is in it.
 - A photo used as a source, and every document, is shown under the rules above. It needs no mark.
-- A photo put into a page's writing (`![[s-…]]`, or the picture's own file name) or chosen in `fha.yaml` or a record (`site: hero`, `profile_photo:`) is shown where it was put, under the rules above. Choosing it is the mark.
+- A photo put into a page's writing (`![[s-…]]`, or the picture's own file name) or chosen in `fha.yaml` or a record (`site: hero`, `profile_photo:`) is shown where it was put. Choosing it is the mark, and the next paragraph says what else choosing it decides.
 - Any other photo is shown only when it is marked `PUBLISH: Family Site` (§20 rule 9), and only where it has a place: the page of a person in it (a bare `p-` keyword or a face tag), a "Connected to" group on the page of a person it is `RELATED:` to, the page of an event or place it is `RELATED:` to, or a gallery album listed in `site: albums:`. A marked photo with none of these is not shown, and lint says so.
 - An automatic portrait, a face cut from a photo when no `profile_photo:` is chosen, is cut only from a photo the site may show.
-- A photo marked `RELATED:` to a living, unknown or restricted person is withheld wherever the site picks photos itself (strips, galleries, an automatic portrait, a source's own page), as a photo showing them is: the keyword names them. A photo the owner placed by hand (in writing, as `profile_photo:` or as `site: hero`) still ships, since placing it was the decision; the build warns, naming the photo and where it was placed, and lint warns too (W197). This applies to the `RELATED:` tie only: a hand-placed photo showing a living, unknown or restricted person, or one from a withheld source, stays out as above.
+- A photo marked `RELATED:` to a living, unknown or restricted person is withheld wherever the site picks photos itself (strips, galleries, an automatic portrait, a source's own page, an event's or place's photos), as a photo showing them is: the keyword names them.
 - `site: photos: all` in `fha.yaml` (§12) shows every photo that has a place, marked or not; every other rule in this section still applies.
+
+**Photos the owner placed by hand (the owner's choice).** A photo the owner placed, by embedding it in a page's writing (`![[s-…]]` or the picture's own file name), as a person's `profile_photo:`, or as `site: hero`, shows there on the shared site even when it shows a living, unknown or restricted person, is marked `RELATED:` to one, or comes from a source the site withholds. Placing it is the decision, and the archive does not second-guess it. The exception is the picture alone, in the place it was put, as the usual web copy with its hidden location and camera data removed: it opens no page, name, link, list or count for anyone or anything the rules above withhold, and the photo's caption on the page is the one the owner wrote. Every such photo gets a build warning that names the photo, where it was placed and why it would otherwise be held back, never the person, and lint warns too (W197), so the owner can take it out. Every photo the site picks itself keeps every rule above.
 
 **Scope (what "public output" covers):**
 - `fha site`: the static HTML snapshot (not its `--linked` local preview).

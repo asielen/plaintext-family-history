@@ -302,18 +302,24 @@ class LintSitePhotoTests(unittest.TestCase):
 
 
 GARDEN = 's-7777777777'
+SECRET = 's-8888888888'
 HAND_PICKED = {
-    # The four ways the owner places a photo by hand, each marked RELATED: to
-    # living Livia (her house, say) but not showing her.
-    'hp-embed': ([], [f'RELATED: {LIVIA}'], None),
-    'hp-source': ([], [f'RELATED: {LIVIA}'], GARDEN),
-    'hp-portrait': ([], [f'RELATED: {LIVIA}'], None),
-    'hp-hero': ([], [f'RELATED: {LIVIA}'], None),
-    # Automatic choices still withhold on the same tie.
-    'hp-strip': ([THOMAS], ['PUBLISH: Family Site', f'RELATED: {LIVIA}'], None),
-    # A photo SHOWING Livia stays off even when placed by hand.
-    'hp-depicted': ([LIVIA], ['PUBLISH: Family Site'], None),
+    # Each way the owner places a photo by hand, each with a reason the
+    # shared site would otherwise hold it back.
+    'hp-embed': ([], [f'RELATED: {LIVIA}'], None),          # tied to living Livia
+    'hp-depicted': ([LIVIA], [], None),                      # shows Livia
+    'hp-source': ([LIVIA], [], GARDEN),                      # shows Livia, by code
+    'hp-secret': ([], [], SECRET),                           # restricted record
+    'hp-portrait': ([LIVIA], [], None),                      # shows Livia
+    'hp-hero': ([LIVIA], [f'RELATED: {LIVIA}'], None),      # both
+    # Automatic choices keep every hold: a strip photo showing her, and one
+    # tied to her.
+    'hp-strip': ([THOMAS, LIVIA], ['PUBLISH: Family Site'], None),
+    'hp-strip-related': ([THOMAS], ['PUBLISH: Family Site', f'RELATED: {LIVIA}'], None),
 }
+SHOWS = 'shows someone living'
+TIED = 'RELATED:'
+KEPT_OFF = 'record is kept off the shared site'
 
 
 def _hand_picked_archive(root: Path) -> None:
@@ -323,20 +329,25 @@ def _hand_picked_archive(root: Path) -> None:
         encoding='utf-8')
     tep._source(root, GARDEN, 'Garden scan', 'photo', [THOMAS],
                 extra='files:\n  - file: photos/hp-source.jpg\n    role: front\n')
+    tep._source(root, SECRET, 'Sealed snapshot', 'photo', [THOMAS],
+                extra='restricted: true\nfiles:\n  - file: photos/hp-secret.jpg\n    role: front\n')
     thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
     text = thomas.read_text(encoding='utf-8').replace(
         'tier: curated\n', 'tier: curated\nprofile_photo: hp-portrait.jpg\n', 1)
     thomas.write_text(text + (
         '\n## Biography\nThomas kept a garden.\n\n![[hp-embed.jpg|The house]]\n\n'
-        f'![[{GARDEN}|The garden]]\n\n![[hp-depicted.jpg|Livia]]\n'), encoding='utf-8')
+        f'![[{GARDEN}|The garden]]\n\n![[hp-depicted.jpg|A visit]]\n\n'
+        f'![[{SECRET}|An old snapshot]]\n'), encoding='utf-8')
 
 
 @unittest.skipUnless(_PIL, 'Pillow not installed')
-class HandPickedRelatedTests(unittest.TestCase):
-    """Owner decision on #622: a photo placed by hand (an embed, a
-    `profile_photo:`, `site.hero`) ships even when it is marked RELATED: to a
-    living person, and the build warns; a strip still withholds it, and a
-    photo SHOWING a living person stays off however it was placed."""
+class HandPickedPhotoTests(unittest.TestCase):
+    """Owner decision on #622: "Hand picked photos should show no matter
+    what." A photo placed by hand (an embed, a `profile_photo:`, `site.hero`)
+    ships even when it shows a living person, is tied RELATED: to one, or
+    comes from a record kept off the site, and the build warns. It opens
+    nothing else: no page, name or link for anyone withheld. Strips and the
+    source's own page keep every hold."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -358,54 +369,72 @@ class HandPickedRelatedTests(unittest.TestCase):
             builder.run()
         cls.messages = list(builder.messages)
         cls.media = [p.name for p in (cls.out / 'media').rglob('*') if p.is_file()]
+        cls.files = {p.relative_to(cls.out).as_posix() for p in cls.out.rglob('*') if p.is_file()}
 
     def shipped(self, stem: str) -> bool:
         return any(name.startswith(stem + '_') or name.startswith(stem + '.')
                    for name in self.media)
 
-    def warning(self, stem: str, use: str) -> list[str]:
+    def warning(self, stem: str, use: str, why: str) -> list[str]:
         return [m for m in self.messages
-                if m.startswith('WARNING') and f'{stem}.jpg' in m and 'RELATED:' in m and use in m]
-
-    def test_an_embedded_file_ships_with_a_warning(self):
-        self.assertTrue(self.shipped('hp-embed'), self.media)
-        self.assertIn('hp-embed', self.page_thomas())
-        self.assertTrue(self.warning('hp-embed', f'persons/{THOMAS}.html'), self.messages)
-
-    def test_a_source_embedded_by_its_code_ships_with_a_warning(self):
-        self.assertTrue(self.shipped(GARDEN), self.media)   # named by the code it was placed with
-        self.assertTrue(self.warning('hp-source', f'persons/{THOMAS}.html'), self.messages)
-
-    def test_a_chosen_portrait_ships_with_a_warning(self):
-        self.assertTrue(self.shipped('hp-portrait'), self.media)
-        self.assertTrue(self.warning('hp-portrait', 'profile_photo:'), self.messages)
-
-    def test_the_banner_ships_with_a_warning(self):
-        self.assertTrue(self.shipped('hp-hero'), self.media)
-        self.assertTrue(self.warning('hp-hero', 'site: hero'), self.messages)
-
-    def test_the_warning_never_names_the_living_person(self):
-        for m in self.messages:
-            if 'RELATED:' in m:
-                self.assertNotIn(LIVIA, m)
-                self.assertNotIn('Livia', m)
-
-    def test_a_strip_photo_related_to_a_living_person_is_still_withheld(self):
-        self.assertFalse(self.shipped('hp-strip'), self.media)
-
-    def test_the_source_page_itself_still_withholds_it(self):
-        # The source page picks its own image automatically, so the tie holds it back.
-        page = (self.out / 'sources' / f'{GARDEN}.html').read_text(encoding='utf-8')
-        self.assertIn('image omitted', page)
-
-    def test_a_photo_showing_a_living_person_stays_off_even_by_hand(self):
-        self.assertFalse(self.shipped('hp-depicted'), self.media)
+                if m.startswith('WARNING') and stem in m and use in m and why in m]
 
     def page_thomas(self) -> str:
         return (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
 
+    def test_an_embedded_file_tied_to_a_living_person_ships_with_a_warning(self):
+        self.assertTrue(self.shipped('hp-embed'), self.media)
+        self.assertTrue(self.warning('hp-embed', f'persons/{THOMAS}.html', TIED), self.messages)
 
-class HandPickedRelatedLintTests(unittest.TestCase):
+    def test_an_embedded_file_showing_a_living_person_ships_with_a_warning(self):
+        self.assertTrue(self.shipped('hp-depicted'), self.media)
+        self.assertTrue(self.warning('hp-depicted', f'persons/{THOMAS}.html', SHOWS),
+                        self.messages)
+
+    def test_a_source_embedded_by_its_code_showing_a_living_person_ships_with_a_warning(self):
+        self.assertTrue(self.shipped(GARDEN), self.media)   # named by the code it was placed with
+        self.assertTrue(self.warning('hp-source', f'persons/{THOMAS}.html', SHOWS), self.messages)
+
+    def test_a_photo_from_a_restricted_record_ships_where_placed_with_a_warning(self):
+        self.assertTrue(self.shipped(SECRET), self.media)
+        self.assertTrue(self.warning('hp-secret', f'persons/{THOMAS}.html', KEPT_OFF), self.messages)
+        # ...and opens nothing: the record still has no page and no link.
+        self.assertNotIn(f'sources/{SECRET}.html', self.files)
+        self.assertNotIn(f'{SECRET}.html', self.page_thomas())
+
+    def test_a_chosen_portrait_showing_a_living_person_ships_with_a_warning(self):
+        self.assertTrue(self.shipped('hp-portrait'), self.media)
+        self.assertTrue(self.warning('hp-portrait', 'profile_photo:', SHOWS), self.messages)
+
+    def test_the_banner_showing_a_living_person_ships_with_a_warning(self):
+        self.assertTrue(self.shipped('hp-hero'), self.media)
+        self.assertTrue(self.warning('hp-hero', 'site: hero', SHOWS), self.messages)
+
+    def test_no_name_or_link_of_the_living_person_appears(self):
+        page = self.page_thomas()
+        self.assertNotIn(f'{LIVIA}.html', page)
+        self.assertNotIn('Livia', page)
+        self.assertNotIn(f'persons/{LIVIA}.html', self.files)
+        for m in self.messages:
+            if 'because you placed it there' in m:
+                self.assertNotIn(LIVIA, m)
+                self.assertNotIn('Livia', m)
+
+    def test_the_picture_is_the_stripped_web_copy(self):
+        self.assertFalse([f for f in self.files if f.endswith('/hp-depicted.jpg')], self.files)
+
+    def test_a_strip_photo_showing_a_living_person_is_still_withheld(self):
+        self.assertFalse(self.shipped('hp-strip'), self.media)
+
+    def test_a_strip_photo_related_to_a_living_person_is_still_withheld(self):
+        self.assertFalse(self.shipped('hp-strip-related'), self.media)
+
+    def test_the_source_page_itself_still_withholds_it(self):
+        page = (self.out / 'sources' / f'{GARDEN}.html').read_text(encoding='utf-8')
+        self.assertIn('image omitted', page)
+
+
+class HandPickedLintTests(unittest.TestCase):
 
     def test_each_hand_picked_use_gets_a_warning(self):
         with tempfile.TemporaryDirectory() as d:
@@ -416,10 +445,11 @@ class HandPickedRelatedLintTests(unittest.TestCase):
             w197 = [f for f in findings if f.code == 'W197']
             text = ' '.join(f.message for f in w197)
             self.assertTrue(all(f.severity == 'W' for f in w197))
-            for ref in ('hp-hero.jpg', 'hp-portrait.jpg', 'hp-embed.jpg', GARDEN):
+            for ref in ('hp-hero.jpg', 'hp-portrait.jpg', 'hp-embed.jpg', 'hp-depicted.jpg',
+                        GARDEN, SECRET):
                 self.assertIn(ref, text)
             self.assertNotIn('hp-strip', text)
-            self.assertNotIn('hp-depicted', text)
+            self.assertNotIn(LIVIA, text)
 
 
 if __name__ == '__main__':

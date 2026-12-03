@@ -6268,7 +6268,8 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
     source, nobody tagged in it, no `RELATED:` record, no listed album);
     W195 a `site: albums:` name no published photo carries; W196 a
     `RELATED:` keyword that names no person, event or place in the archive;
-    W197 a hand-picked photo marked `RELATED:` to a living or private person."""
+    W197 a hand-picked photo that shows or is tied to a living or private
+    person, or comes from a record kept off the site."""
     db = registry.archive_root / '.cache' / 'photos.sqlite'
     if not db.is_file():
         return
@@ -6281,7 +6282,9 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
                 "SELECT path, group_id, source_id FROM photos WHERE path NOT LIKE 'MISSING:%' "
                 'ORDER BY path').fetchall()
             keyword_rows = conn.execute('SELECT path, keyword FROM photo_keywords').fetchall()
-            people_rows = conn.execute('SELECT DISTINCT path FROM photo_people').fetchall()
+            people_refs = conn.execute(
+                'SELECT DISTINCT path, person_ref FROM photo_people').fetchall()
+            people_rows = sorted({(path,) for path, _ref in people_refs})
         finally:
             conn.close()
     except sqlite3.Error:
@@ -6337,7 +6340,7 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
             '--related <code>` or `--album <name>` (an album the site shows is listed in '
             'fha.yaml under `site: albums:`), or take the mark off with '
             '`fha photoindex publish --remove`.'))
-    _check_hand_picked_related(registry, findings, photo_rows, keyword_rows)
+    _check_hand_picked_related(registry, findings, photo_rows, keyword_rows, people_refs)
     fha_yaml = registry.archive_root / 'fha.yaml'
     for key, name in sorted(listed.items()):
         if key not in used_albums:
@@ -6361,23 +6364,45 @@ def _private_person(meta) -> bool:
     return living != 'false' or (restricted not in (None, False, 'false', ''))
 
 
+def _source_kept_off(meta) -> bool:
+    """A source the shared site never gives a page: restricted, DNA, or
+    `rights: publication_ok: false` (SPEC §21). The site holds back more
+    (a source whose claims name a living person); lint names the plain cases."""
+    if not isinstance(meta, dict):
+        return False
+    if meta.get('restricted') not in (None, False, 'false', ''):
+        return True
+    if str(meta.get('source_type') or '').lower() == 'dna':
+        return True
+    rights = meta.get('rights')
+    return isinstance(rights, dict) and rights.get('publication_ok') in (False, 'false', 'no')
+
+
 def _check_hand_picked_related(registry: Registry, findings: list[Finding],
-                               photo_rows, keyword_rows) -> None:
+                               photo_rows, keyword_rows, people_refs) -> None:
     """W197: a photo the owner placed by hand (an embed in writing, a
-    `profile_photo:`, `site.hero`) is marked `RELATED:` to a living, unknown
-    or private person. The shared site still shows it, as the owner chose it
-    (owner decision on #622); this warning is how the owner hears about it."""
+    `profile_photo:`, `site.hero`) shows a living, unknown or private person,
+    is marked `RELATED:` to one, or comes from a record the shared site keeps
+    off. The site still shows it where it was placed (owner decision on
+    #622: "Hand picked photos should show no matter what"); this warning is
+    how the owner hears about it. It never names the person."""
     by_path = {path: (group_id or path, source_id) for path, group_id, source_id in photo_rows}
-    related: dict[str, set[str]] = {}
+    private = {pid for pid, meta in registry.person_meta.items() if _private_person(meta)}
+    reasons: dict[str, set[str]] = {}
     for path, keyword in keyword_rows:
         target = related_keyword_target(keyword)
-        if path in by_path and target and target.startswith('p-'):
-            related.setdefault(by_path[path][0], set()).add(target)
-    if not related:
-        return
-    private = {pid for pid, meta in registry.person_meta.items() if _private_person(meta)}
-    risky = {g for g, pids in related.items() if pids & private}
-    if not risky:
+        if path in by_path and target in private:
+            reasons.setdefault(by_path[path][0], set()).add(
+                'is marked RELATED: to someone living, whose status is unknown, or who is '
+                'kept private')
+    for path, pid in people_refs:
+        if path in by_path and normalize_id(str(pid or '')) in private:
+            reasons.setdefault(by_path[path][0], set()).add(
+                'shows someone living, whose status is unknown, or who is kept private')
+    for path, (group, sid) in by_path.items():
+        if sid and _source_kept_off(registry.source_meta.get(normalize_id(sid))):
+            reasons.setdefault(group, set()).add('comes from a record kept off the shared site')
+    if not reasons:
         return
 
     def groups_for(ref: str) -> set[str]:
@@ -6417,15 +6442,13 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
             uses.append((m.group(1), where, 'a picture placed in the writing'))
     seen: set[tuple[str, str]] = set()
     for ref, where, what in uses:
-        if groups_for(ref) & risky and (ref, str(where)) not in seen:
+        why = set().union(*(reasons.get(g, set()) for g in groups_for(ref)))
+        if why and (ref, str(where)) not in seen:
             seen.add((ref, str(where)))
             findings.append(Finding('W', 'W197', where,
-                f'{what} uses the photo {ref}, which is marked RELATED: to someone living, '
-                'whose status is unknown, or who is kept private. The shared site shows it '
-                'anyway, because you placed it there by hand. If that tie should stay '
-                'private, use another photo or take the mark off with '
-                '`fha photoindex publish <photo> --remove --related <code>`.'))
-
+                f'{what} uses the photo {ref}, which ' + ' and '.join(sorted(why)) + '. '
+                'The shared site shows it there anyway, because you placed it by hand. '
+                'If it should stay private, use another photo.'))
 
 def _photo_finding_path(registry: Registry, alias: str) -> Path | str:
     """Where a photo finding points: the file on disk when its alias

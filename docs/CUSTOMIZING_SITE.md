@@ -66,7 +66,7 @@ site:
 - **`photos`** and **`albums`** decide which photos the shareable site shows, beyond your records' own photos. See "Which photos the family site shows" below.
 - **`statistics`** (off unless set to `true`) adds a "Family statistics" page, linked from the homepage under People. It says how long the family lived and how old they were when they married, by century of birth, how many children families had, the commonest first names and surnames, and, for the direct line from the person the homepage chart centres on, how many ancestors are known in each generation (when that person is you and you're living, the line starts with your parents). It uses the middle figure (the median), not an average, so one very long life doesn't skew it, and it counts only dates known to within a couple of years. A figure from fewer than three people says "Too few to say." Living relatives and anyone you marked private are never counted, even in the private preview.
 
-The photo you name in `image` is handled like every other photo on the site: a web-sized copy is made, its hidden location and camera data is removed, and if it shows a living person it's left out of the shareable version.
+The photo you name in `image` gets a web-sized copy with its hidden location and camera data removed. Because you chose it, it goes on the shareable version even if it shows someone living or comes from a private record; the build warns you when it does, so you can pick another.
 
 ### 3. The look: `.fha/design/custom.css`
 
@@ -139,7 +139,7 @@ In `notes/home.md` (and other writing), you can place a specific photo using the
 ![[s-ea61339378|Margaret and the children on the porch, about 1901]]
 ```
 
-The part before the `|` is the photo's source ID; the part after is the caption. When you build, the site shows the photo with that caption. Like the banner photo, it gets a web-sized copy with the hidden data removed, and a photo showing a living person is left out of the shareable version. If you don't know a photo's ID, ask the assistant: "put the porch photo on the homepage" is enough.
+The part before the `|` is the photo's source ID; the part after is the caption. When you build, the site shows the photo with that caption. Like the banner photo, it gets a web-sized copy with the hidden data removed, and because you placed it, it shows even if someone living is in it or its record is private. The build and `fha lint` warn you when that happens. The photo still opens nothing else: no page, name or link for anyone the site keeps private. If you don't know a photo's ID, ask the assistant: "put the porch photo on the homepage" is enough.
 
 ## Which photos the family site shows
 
@@ -159,7 +159,7 @@ A marked photo shows where it has a place:
 - on the page of a person, event or place you tie it to with `--related` (for example `--related p-de957bcda1` for a photo Thomas took, or the house he built). Those go in their own group, "Connected to Thomas", so nobody reads them as photos of him;
 - in a photo album, when the photo carries `ALBUM: Reunions` and `Reunions` is listed under `albums:` above. Any other `ALBUM:` keyword you use means nothing to the site.
 
-A marked photo with none of these has nowhere to go, so it stays home and `fha lint` tells you. A photo with a living or private person in it stays home whatever it is marked. One tied with `--related` to a living or private person stays out of the photo strips too, but if you placed it yourself (in your writing, as a portrait, as the banner) it still goes, and the build and `fha lint` warn you so you can decide. To take a mark off, run the same command with `--remove`.
+A marked photo with none of these has nowhere to go, so it stays home and `fha lint` tells you. A photo with a living or private person in it stays home whatever it is marked. One tied with `--related` to a living or private person stays out of the photo strips too. A photo you placed yourself (in your writing, as a portrait, as the banner) always goes where you put it; the build and `fha lint` warn you when it shows or is tied to someone living or private, so you can decide. To take a mark off, run the same command with `--remove`.
 
 If you would rather share every photo that has a place on the site, set `photos: all` under `site:` in `fha.yaml`. The privacy rules still apply. After a build, the site says how many photos it left out because nobody marked them.
 

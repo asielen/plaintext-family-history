@@ -5333,7 +5333,7 @@ class _SiteBuilder:
         # A `RELATED:` tie to a living person does not withhold one of those
         # (owner decision on #622); the build says so instead.
         self._hand_pick: str | None = None
-        self._hand_pick_warned: set[tuple[str, str]] = set()
+        self._hand_pick_warned: set[tuple[str, str, str]] = set()
         self._page_label = ''
         # Photo groups of people left off this shared build only because
         # nobody marked them for the family site; counted for one closing line.
@@ -10274,14 +10274,13 @@ class _SiteBuilder:
             # living/unknown - mirror the person photo strips, which gate on the
             # full _person_is_redacted predicate.
             if person and self._person_is_redacted(person):
-                return True
+                # A photo the owner placed by hand ships anyway (owner
+                # decision on #622), with a warning; every other use withholds.
+                return not self._hand_pick_allows(alias_path, 'it shows someone living, whose status is unknown, or who is kept private')
         # A photo marked `RELATED: p-…` for a living person names them as
         # surely as a face tag does (SPEC §21): withheld the same way.
         if any(self._pid_is_redacted(t) for t in self._related_people_of(conn, keys)):
-            if self._hand_pick:
-                self._warn_related_hand_pick(alias_path)
-                return False
-            return True
+            return not self._hand_pick_allows(alias_path, 'it is marked RELATED: to someone living, whose status is unknown, or who is kept private')
         return False
 
     @staticmethod
@@ -11127,7 +11126,8 @@ class _SiteBuilder:
         if not re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
             return None
         sid = normalize_id(ref.strip())
-        if not self.linked and sid not in self.source_pages:
+        if (not self.linked and sid not in self.source_pages
+                and not self._hand_pick_allows(ref.strip(), 'its record is kept off the shared site')):
             return None
         try:
             rows = self.conn.execute(
@@ -11171,17 +11171,21 @@ class _SiteBuilder:
         audit)."""
         self._last_hold_explained = False
         # Every caller places the image by hand: an embed, a portrait, the
-        # banner. `use` says which, for the RELATED: warning.
+        # banner. `use` says which; while it is set, a privacy hold lets the
+        # picture through with a warning (`_hand_pick_allows`, owner decision
+        # on #622). Automatic choices never run under it.
         self._hand_pick = use or f'a photo placed by hand ({ref})'
         try:
             found = self._find_image_source(ref)
+            if found is None or self.linked:
+                return found
+            if (self._file_has_withheld_source(found)
+                    and not self._hand_pick_allows(self._display_path(found),
+                                                   'its record is kept off the shared site')):
+                return None
+            return found
         finally:
             self._hand_pick = None
-        if found is None or self.linked:
-            return found
-        if self._file_has_withheld_source(found):
-            return None
-        return found
 
     def _find_image_source(self, ref: str) -> Path | None:
         """The on-disk source file for a photo reference. Prefers a catalogued
@@ -11227,6 +11231,10 @@ class _SiteBuilder:
         if self.photos_conn is not None:
             cat_path = self._catalog_path_for_disk(disk)
             if cat_path is None:
+                if self._hand_pick_allows(
+                        disk.name, 'it is not in the photo catalog, so nothing checked who is in it '
+                                   '(run fha photoindex)'):
+                    return disk
                 return None
             if not self._photo_is_public(cat_path):
                 return None
@@ -11297,7 +11305,12 @@ class _SiteBuilder:
         Names the picture and the path the record wrote, and nothing else
         about that source - not its title, id or contents - since the
         message is about something the shared site is keeping private. It goes
-        to the build's messages (printed by `fha site`), never into a page."""
+        to the build's messages (printed by `fha site`), never into a page.
+
+        Not for a photo placed by hand: that one ships, and its own warning
+        says so (`_hand_pick_allows`)."""
+        if self._hand_pick:
+            return
         self._last_hold_explained = True
         shown = self._display_path(disk)
         if shown in self._same_name_explained:
@@ -11511,7 +11524,8 @@ class _SiteBuilder:
             return False
         src = (row['source_id'] or '').lower()
         if src and src not in {s.lower() for s in self.source_pages}:
-            return False
+            if not self._hand_pick_allows(path, 'its record is kept off the shared site'):
+                return False
         try:
             if row['group_id']:
                 refs = self.photos_conn.execute(
@@ -11526,29 +11540,33 @@ class _SiteBuilder:
         for ref in refs:
             m = self.person_meta.get(ref['person_ref'])
             if m is not None and self._person_is_redacted(m):
-                return False
+                if not self._hand_pick_allows(path, 'it shows someone living, whose status is unknown, or who is kept private'):
+                    return False
+                break
         if self._group_related_redacted(row['group_id'] or path):
-            if self._hand_pick:
-                self._warn_related_hand_pick(path)
-                return True
-            return False
+            return self._hand_pick_allows(path, 'it is marked RELATED: to someone living, whose status is unknown, or who is kept private')
         return True
 
-    def _warn_related_hand_pick(self, path: str) -> None:
-        """A photo the owner placed by hand is marked `RELATED:` to a living,
-        unknown or private person. It still goes on the shared site (owner
-        decision on #622: a hand-picked photo is a choice already made), and
-        the build says so once per photo and use, without naming the person."""
-        key = (path, self._hand_pick or '')
-        if key in self._hand_pick_warned:
-            return
-        self._hand_pick_warned.add(key)
-        self.messages.append(
-            f'WARNING: {_live_alias(path)} is marked RELATED: to someone living, whose '
-            f'status is unknown, or who is kept private, and it is on the shared site as '
-            f'{self._hand_pick}, because you placed it there. If that tie should stay '
-            f'private, take the photo out there or take the RELATED: mark off '
-            f'(fha photoindex publish --remove --related <code>).')
+    def _hand_pick_allows(self, photo: str, why: str) -> bool:
+        """While a photo the owner placed by hand (an embed, a
+        `profile_photo:`, `site.hero`) is being resolved, a privacy hold lets
+        it through and the build says so; otherwise the hold stands.
+
+        Owner decision on #622: "Hand picked photos should show no matter
+        what." The picture still goes out only where it was placed, as the
+        stripped web copy; no page, name, link or list opens for anyone kept
+        off the site. One warning per photo, use and reason, naming the photo,
+        where it was placed and why, never the person."""
+        if not self._hand_pick:
+            return False
+        key = (photo, self._hand_pick, why)
+        if key not in self._hand_pick_warned:
+            self._hand_pick_warned.add(key)
+            self.messages.append(
+                f'WARNING: {_live_alias(photo)} is on the shared site as {self._hand_pick}, '
+                f'because you placed it there, although {why}. If it should stay private, '
+                f'take it out there.')
+        return True
 
     def _image_href(self, ref: str, page_dir: Path, subdir: str,
                     use: str | None = None) -> str | None:
