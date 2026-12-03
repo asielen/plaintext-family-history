@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Family site prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;1,400&family=Playfair+Display:ital,wght@0,400;0,700;0,900;1,400&display=swap" rel="stylesheet">
+<style>
+/* DESIGN · Family History Archive, after family.timothydeparis.com and georgedeparis.com
+   VOICE: one person's family history, compiled by hand. A good personal site, not an app
+   IDEA: a white page laid over a photograph of the place, a handwritten title, a book's headings
+   PICTURE: the banner photograph, then scans and portraits; records shown as small illustrated cards
+   COLOUR: black on white, soft grey ground, red links; pale blue and lilac only in family trees
+   TYPE: Playfair Display for titles and narrative, Lato for facts and captions, a script for the site name
+   LAYOUT: one centred sheet, generous margins, thick black rule under small headings, figures centred with captions */
+:root{color-scheme:light dark;
+--page:light-dark(#f2f1ee,#101010);--bg:light-dark(#ffffff,#1a1a1a);--ink:light-dark(#111111,#eeeeee);--mut:light-dark(#62666b,#a6a6a6);
+--line:light-dark(#dcdcda,#343434);--soft:light-dark(#f6f5f2,#232323);--ph:light-dark(#dcd9d3,#343230);--sel:light-dark(#f6ecea,#33201e);
+--link:light-dark(#b3261e,#ff8f85);--red:var(--link);--ok:light-dark(#2e7d4f,#86c7a3);--bad:var(--link);--manila:var(--soft);
+--male:light-dark(#dce8f6,#22364c);--female:light-dark(#e9def2,#382a47);
+--serif:"Playfair Display",Georgia,"Times New Roman",serif;--sans:Lato,"Helvetica Neue",Arial,sans-serif;--mono:var(--sans);--script:"Playfair Display",Georgia,serif;
+--t-xs:13px;--t-sm:15px;--t-md:17px;--t-lg:20px;--t-xl:34px;--t-2xl:36px;--t-3xl:clamp(34px,4.6vw,48px);
+--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:56px;--s8:72px;--r:4px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--page);color:var(--ink);font:var(--t-md)/1.55 var(--sans);overflow-x:clip}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 max(3vw,var(--s4))}
+h1{font:900 var(--t-3xl)/1.1 var(--serif);margin:0;text-wrap:balance}
+h2{font:700 var(--t-xl)/1.2 var(--serif);margin:0}
+h3{font:700 var(--t-md)/1.3 var(--sans);margin:0}
+p{margin:var(--s3) 0 0}ul,ol{margin:var(--s3) 0 0}
+.mut{color:var(--mut)}.sm{font-size:var(--t-sm)}.xs{font-size:var(--t-xs)}
+h3.sm{font-size:var(--t-sm)}
+section{margin-top:var(--s7)}
+section.two{margin-top:0}
+
+/* masthead, after Timothy: script title, serif links, photograph, white sheet */
+.tour{font-size:var(--t-xs);color:var(--mut);padding:6px 0;background:var(--page);border-bottom:1px solid var(--line)}.tour summary{cursor:pointer;max-width:1180px;margin:0 auto;padding:0 max(3vw,var(--s4))}.tour div{max-width:1180px;margin:6px auto 0;padding:0 max(3vw,var(--s4));display:flex;flex-wrap:wrap;gap:4px 16px}
+.top{background:var(--bg);text-align:center;padding:var(--s3) 0 0}
+.util{display:flex;justify-content:flex-end;gap:var(--s4);align-items:center;flex-wrap:wrap;font-size:var(--t-xs)}
+.brand{display:block;font:italic 400 clamp(32px,4.4vw,50px)/1.15 var(--script);color:var(--ink);padding:var(--s2) var(--s4) 0}.brand:hover{text-decoration:none}
+.nav{display:flex;justify-content:center;flex-wrap:wrap;gap:0 var(--s5);border-top:1px solid var(--line);margin-top:var(--s3);padding:var(--s3) var(--s4)}.nav a{font:400 var(--t-md) var(--serif);color:var(--ink);padding:6px 0}.nav a[aria-current=page]{font-weight:700;box-shadow:0 2px 0 var(--ink)}
+.gsearch{position:relative;flex:0 1 220px;text-align:left}.gsearch input{width:100%}.gsearch .list{position:absolute;z-index:8;left:0;right:0;top:100%;background:var(--bg);border:1px solid var(--line);box-shadow:0 8px 24px rgb(0 0 0/.15)}.gsearch .list:empty{display:none}
+.pick{position:relative;display:inline-block;flex:0 1 230px}.pick input{width:100%}.pick .list{position:absolute;z-index:9;left:0;right:0;top:100%;min-width:260px;background:var(--bg);border:1px solid var(--line);border-top:0;box-shadow:0 8px 24px rgb(0 0 0/.15);display:block}.pick .list:empty{display:none}
+.ctl{font-size:var(--t-sm);padding:6px 10px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg);min-height:38px}
+.banner{height:clamp(120px,22vw,250px);background:var(--ph);display:flex;align-items:flex-start;justify-content:flex-end;padding:var(--s2) var(--s4);font:italic var(--t-xs) var(--sans);color:var(--mut)}
+#app{background:var(--bg);margin-top:-72px;position:relative;padding:var(--s6) clamp(16px,5vw,64px) var(--s7);max-width:1180px;min-height:60vh}
+.site{padding:var(--s5) max(3vw,var(--s4)) var(--s7);font-size:var(--t-sm);text-align:center;color:var(--mut)}.site span{display:block;margin-top:6px}
+.crumbs{font-size:var(--t-xs);color:var(--mut);margin:0}.crumbs a{color:var(--mut);text-decoration:underline}
+.kind{font:italic var(--t-sm) var(--sans);color:var(--mut);margin:0}
+#toast{position:fixed;left:50%;bottom:var(--s5);transform:translateX(-50%);background:var(--ink);color:var(--bg);font-size:var(--t-sm);padding:10px var(--s4);border-radius:var(--r);z-index:30;display:none}
+.ph{background:var(--ph)}
+
+/* key facts, after Timothy: small bold heading, thick rule, icon rows */
+.hdr{display:flex;flex-wrap:wrap;gap:var(--s6);align-items:flex-start;margin-top:var(--s5)}
+.por{flex:0 0 180px;height:225px;display:flex;align-items:flex-end;justify-content:center;padding:6px;font:italic var(--t-xs) var(--sans)}
+.main{flex:999 1 460px;display:flex;flex-direction:column;gap:var(--s4)}.main>p{margin:0}
+.rail{flex:1 1 300px;max-width:360px;display:flex;flex-direction:column;gap:var(--s5)}
+.badges{font:italic var(--t-sm) var(--sans);color:var(--mut)}.badges>*+*::before{content:" · ";color:var(--mut)}
+.stat,.stat.n,.pill{color:var(--mut)}a.pill{color:var(--link)}
+.facts{border-top:3px solid var(--ink)}.facts::before{content:attr(data-h)}
+.fact{display:flex;gap:var(--s3);padding:10px 0;border-bottom:1px solid var(--line);align-items:flex-start}.fact b{flex:none;font-weight:400;color:var(--mut);font-size:var(--t-sm);display:flex;gap:var(--s2);align-items:center;min-height:26px}.fact b svg{flex:none;color:var(--ink)}.fact b.t{flex:0 0 150px}
+.kf{font:700 var(--t-md) var(--sans);margin:0 0 6px}
+.fam{font-size:var(--t-md);border-left:0;padding:0}.fam p{margin:4px 0}
+.box{border-top:3px solid var(--ink)}.boxh{font:700 var(--t-md) var(--sans);margin-top:-34px;padding-bottom:10px}.rail .box{margin-top:28px}
+.role{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:var(--t-sm)}.role svg{flex:0 0 20px;margin-top:2px}.role i{display:block;font:italic var(--t-xs) var(--sans);color:var(--mut)}
+.box.sm{padding:10px 0!important;border-top:0;margin-top:0!important}
+.jump{display:flex;flex-wrap:wrap;gap:0 var(--s5);margin-top:var(--s6);border-block:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:3}.jump button{background:none;border:0;padding:10px 0;font:400 var(--t-sm) var(--serif);cursor:pointer;min-height:40px}.jump button:hover{color:var(--link)}
+
+/* life at a glance */
+.glance{display:flex;flex-wrap:wrap;gap:var(--s5);margin-top:var(--s4)}
+.axis{display:flex;justify-content:space-between;font-size:var(--t-xs);color:var(--mut);margin-bottom:var(--s1)}
+.bar{display:flex;height:46px;border:2px solid var(--ink);border-radius:var(--r);overflow:hidden}.seg{flex-basis:0;border:0;border-left:1px solid var(--ink);background:var(--bg);font-size:var(--t-xs);padding:0 var(--s2);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.seg:first-child{border-left:0}.seg:nth-child(even){background:var(--soft)}.seg.on,.seg:hover{background:var(--ink);color:var(--bg)}
+.ticks{position:relative;height:28px}.tk{position:absolute;top:2px;width:11px;margin-left:-5px;height:22px;cursor:pointer}.tk::after{content:"";position:absolute;left:4px;top:0;bottom:0;width:3px;background:var(--ink)}.tk.f{cursor:default}.tk.f::after{left:5px;width:2px;bottom:10px;background:var(--mut)}.tk:hover::after,.tk:focus-visible::after{background:var(--link);width:5px;left:3px}
+.band{position:relative;height:20px;margin-top:2px}.band span{position:absolute;top:5px;bottom:5px;background:var(--ink);border-radius:5px}.band em{position:absolute;top:0;font:italic var(--t-xs)/20px var(--sans);white-space:nowrap;padding-left:8px;color:var(--mut)}
+.map{flex:1 1 260px;max-width:320px;position:relative;height:220px;background:var(--soft);border:1px solid var(--line)}
+.pin{position:absolute;font-size:var(--t-xs);white-space:nowrap;transform:translate(-5px,-9px);color:var(--ink)}.pin::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--link);border:2px solid var(--bg);box-shadow:0 0 0 1px var(--link);margin-right:5px;vertical-align:-1px}.pin.on{font-weight:700}
+.krec{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:var(--s3);margin-top:var(--s3)}
+.kcard{display:grid;grid-template-columns:72px 1fr;gap:6px var(--s3);border:1px solid var(--mut);border-radius:6px;padding:var(--s3);color:var(--ink);font-size:var(--t-sm);line-height:1.35}.kcard:hover{text-decoration:none;border-color:var(--ink)}.kcard .ph{height:72px}.kcard b{font-size:var(--t-md)}.kcard .ks{grid-column:1/-1}
+.tag{display:inline-block;background:var(--soft);border:1px solid var(--line);border-radius:var(--r);padding:1px 8px;font-size:var(--t-xs);margin-top:4px}
+
+/* narrative, after Timothy: serif text, centred figures with captions */
+.story{max-width:none}.ch{padding:var(--s5) 0 0}.ch h3{font:700 26px/1.25 var(--serif)}.ch h3 a{color:var(--ink)}.ch h3.sm{font:700 var(--t-md)/1.3 var(--sans);margin-top:var(--s5)!important}
+.ch p,.story>p,article.story>div>p{font:400 19px/1.75 var(--serif);max-width:780px}.ch li{font:400 var(--t-md)/1.6 var(--sans)}
+.ch p.xs,.story>p.xs,.story>p.sm{font:italic var(--t-sm)/1.5 var(--sans)}
+.chrow{display:block}.fig{margin:var(--s5) auto 0;max-width:640px;text-align:center}.fig .ph{height:210px}figcaption{font-size:var(--t-sm);color:var(--mut);margin-top:var(--s2);text-align:center}
+.ch.flash{background:var(--sel);transition:background 1s}
+blockquote{font:italic 22px/1.5 var(--serif)}
+article.story h2{font-size:28px}
+
+/* cards, after George de Paris: image, bold title, italic line */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--s4);margin-top:var(--s4)}
+.card,.evc{text-align:left;border:0;border-radius:0;padding:0 0 var(--s3);background:var(--bg);cursor:pointer;display:flex;flex-direction:column;gap:6px;font-size:var(--t-sm);color:var(--ink);box-shadow:0 1px 0 var(--line)}.evc{display:block}.card .ph{height:120px}.card>span:nth-child(2),.evc b{font:700 var(--t-md)/1.3 var(--sans)}.card .xs,.evc .sm{font-style:italic}.card:hover>span:nth-child(2),.evc:hover b{color:var(--link)}.evc:hover{text-decoration:none}
+.card[aria-expanded=true]{box-shadow:0 3px 0 var(--ink)}
+.drawer{margin-top:var(--s4);background:var(--soft);padding:var(--s4);display:flex;gap:var(--s4);flex-wrap:wrap}.drawer .ph{flex:0 0 220px;height:150px}
+.two{display:flex;flex-wrap:wrap;gap:var(--s6);align-items:flex-start}.two>*{margin-top:var(--s7)}
+.oq{background:var(--soft);padding:var(--s4) var(--s5)}.oq h2{font:700 var(--t-lg) var(--sans)!important}
+
+/* controls: plain, like a personal site */
+.btn{border:1px solid var(--line);background:var(--bg);border-radius:var(--r);padding:5px 10px;font-size:var(--t-xs);cursor:pointer;min-height:32px}.btn:hover{border-color:var(--ink)}
+.seg3{display:inline-flex;gap:var(--s4)}.seg3 button,.chip{border:0;background:none;padding:8px 0;font-size:var(--t-sm);cursor:pointer;min-height:38px;color:var(--mut);border-bottom:2px solid transparent}.seg3 button:hover,.chip:hover{color:var(--ink)}.seg3 button[aria-pressed=true],.chip[aria-pressed=true]{color:var(--ink);font-weight:700;border-bottom-color:var(--ink)}
+.tools{display:flex;flex-wrap:wrap;gap:10px var(--s4);align-items:center;margin-top:var(--s4)}.tools>[role=group]{gap:var(--s4)!important}
+
+/* family tree, after Timothy: pale blue and lilac boxes */
+.tree{margin-top:var(--s4);padding:var(--s5) 0;display:flex;flex-direction:column;align-items:center;gap:var(--s4)}.trow{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;align-items:center}
+.node{border:1px solid var(--mut);border-radius:6px;background:var(--soft);padding:6px 12px;font-size:var(--t-sm);line-height:1.35;color:var(--ink);text-align:center}.node small{display:block;color:var(--mut);font-size:var(--t-xs)}.node.s-m{background:var(--male)}.node.s-f{background:var(--female)}.node.me{border:2px solid var(--ink);font-weight:700}.node.unk{border-style:dashed;color:var(--mut);background:none}a.node:hover{text-decoration:none;border-color:var(--ink)}
+.bl{display:flex;align-items:flex-start;gap:0;padding:20px 0;min-width:max-content}.bl>.node{flex:none;margin-top:0;min-height:48px}.un{flex:0 0 150px;display:flex;flex-direction:column;align-items:center}.mline{width:100%;border-top:2px solid var(--ink);margin-top:23px;text-align:center;height:14px}.mline span{position:relative;top:-11px;background:var(--bg);padding:0 6px;font-size:var(--t-xs);color:var(--mut)}.stem{width:2px;height:14px;background:var(--ink)}.kids{display:flex;flex-direction:column;gap:6px;border-top:2px solid var(--ink);padding-top:8px}
+.path{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:var(--s2);font-size:var(--t-sm)}
+
+/* lists and tables */
+dl{margin:var(--s4) 0 0;border-top:3px solid var(--ink)}dl>div{display:flex;justify-content:space-between;gap:var(--s3);padding:10px 0;border-bottom:1px solid var(--line)}dt,dd{margin:0}dd{color:var(--mut);font-size:var(--t-sm);text-align:right}
+.recs{display:flex;flex-wrap:wrap;gap:var(--s5);margin-top:var(--s4);align-items:flex-start}.list{flex:999 1 560px;border-top:3px solid var(--ink)}
+.grp{font:700 var(--t-sm) var(--sans);padding:var(--s4) 0 var(--s1)}
+.row{width:100%;display:flex;gap:var(--s4);align-items:center;padding:10px 6px;border:0;border-bottom:1px solid var(--line);background:var(--bg);text-align:left;cursor:pointer;color:var(--ink)}.row:hover{background:var(--soft);text-decoration:none}.row[aria-selected=true]{background:var(--sel)}
+.row .ph{flex:0 0 46px;height:46px}.row .d{flex:0 0 104px;font-size:var(--t-sm)}.row .d b{display:block}.row .t{flex:0 0 90px;font-size:var(--t-xs);color:var(--mut)}.row .ti{flex:1;font-size:var(--t-md)}.row .ti small{display:block;color:var(--mut);font-size:var(--t-xs)}.row .n{flex:0 0 96px;text-align:right;font-size:var(--t-xs);color:var(--mut)}
+.claims{flex:1 1 300px;max-width:380px;background:var(--soft);padding:var(--s4) var(--s5);position:sticky;top:60px}.claims h3{font:700 var(--t-lg)/1.25 var(--serif)}
+.cl{list-style:none;margin:var(--s3) 0 0;padding:0;display:flex;flex-direction:column;gap:var(--s2)}.cl li{display:flex;gap:var(--s2);font-size:var(--t-sm)}.cl .m{flex:0 0 14px;font-weight:700}.ok{color:var(--ok)}.bad{color:var(--bad)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:var(--t-sm);border-top:3px solid var(--ink)}th,td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;white-space:nowrap}th{font-weight:700;white-space:normal;vertical-align:bottom}tr.on td{background:var(--sel)}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:var(--s5);margin-top:var(--s4)}.fg h3{font:700 var(--t-md) var(--sans);padding-bottom:6px;border-bottom:3px solid var(--ink)}.fr{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:var(--t-sm)}.fr span:first-child{color:var(--mut)}.fr em{font-style:italic;display:block;font-size:var(--t-xs);color:var(--mut);text-align:right}
+.foot{margin-top:var(--s7);padding-top:var(--s4);border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:var(--s3);justify-content:space-between;font:italic var(--t-xs)/1.6 var(--sans);color:var(--mut)}
+.note{font-size:var(--t-xs);color:var(--mut)}
+.hc{position:absolute;z-index:9;width:260px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:var(--s3);box-shadow:0 8px 28px rgb(0 0 0/.18);display:none;font-size:var(--t-sm)}.hc .ph{height:80px;margin-bottom:var(--s2)}.hc b{font:700 var(--t-md) var(--serif)}
+
+/* gallery, photo */
+.strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:var(--s4)}.strip a{display:block;aspect-ratio:4/3;position:relative}.strip .more{display:flex;align-items:center;justify-content:center;background:var(--soft);font-size:var(--t-sm);text-align:center;padding:6px;color:var(--ink)}
+.gtools{display:flex;flex-wrap:wrap;gap:6px var(--s4);align-items:center;margin-top:var(--s4);position:sticky;top:0;background:var(--bg);padding:6px 0;z-index:2;border-bottom:1px solid var(--line)}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--gs,150px),1fr));gap:6px;margin-top:var(--s3)}.gal .ghd{grid-column:1/-1;font:700 var(--t-lg) var(--serif);padding:var(--s5) 0 2px}
+.tile{position:relative;border:0;padding:0;background:none;cursor:pointer;text-align:left;font-size:var(--t-xs);color:var(--mut)}.tile .ph{display:block;aspect-ratio:4/3}.tile span{display:block;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tile.real .ph{outline:2px solid var(--ink);outline-offset:-2px}
+.tile .vb{position:absolute;top:var(--s1);right:var(--s1);margin:0;background:rgb(0 0 0/.7);color:#fff;font-size:11px;line-height:1.6;padding:0 6px;border-radius:var(--r)}
+.face{position:absolute;border:2px solid #fff;box-shadow:0 0 0 1px #000;border-radius:var(--r)}.face b{position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:var(--s1);background:#111;color:#fff;font-size:var(--t-xs);font-weight:400;padding:1px 8px;border-radius:var(--r);white-space:nowrap}.face.unk{border-style:dashed}.face.hl{box-shadow:0 0 0 4px var(--link)}
+.gpin{position:absolute;transform:translate(-50%,-50%);background:none;border:0;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:var(--t-xs);padding:0}.gpin i{font:normal 700 var(--t-xs) var(--sans);display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--link);color:#fff;border:2px solid var(--bg);box-shadow:0 0 0 1px var(--link)}.gpin[aria-pressed=true] i{background:var(--ink);box-shadow:0 0 0 1px var(--ink)}.gpin[aria-pressed=true] span{font-weight:700}.gpin span{background:var(--bg);padding:0 var(--s1);white-space:nowrap}
+.lb{position:fixed;inset:0;background:rgb(10 10 10/.93);display:none;z-index:20;color:#eee;padding:20px}.lb.on{display:flex;flex-wrap:wrap;gap:20px;align-items:center;justify-content:center}.lb .big{flex:1 1 520px;max-width:900px;height:min(70vh,620px);background:#3a3835}.lb .meta{flex:0 1 300px}.lb .lbmore{display:inline-block;background:#fff;color:#111;font-weight:700;padding:10px 16px;border-radius:4px}.lb .lbmore:hover{text-decoration:none;background:#eee}.lb a{color:#ffb0a8}.lb h2{color:#fff;font-size:26px}.lb .btn{background:#111;color:#eee;border-color:#555;min-height:40px;padding:8px 14px}
+
+/* place, event */
+.vt{display:grid;grid-template-columns:auto 1fr;column-gap:14px}.vt .tl{margin:0;padding:6px 0}.vt .tl li{align-items:center}.vt .tl b{flex:0 0 112px}.vt .tl .ph{flex:0 0 40px;height:40px;margin-left:4px}.vt .tl li>span{flex:0 1 auto}
+.vseg{writing-mode:vertical-rl;transform:rotate(180deg);border:2px solid var(--ink);margin-top:-2px;background:var(--bg);cursor:pointer;padding:10px 6px;font-size:var(--t-xs);line-height:1.35;text-align:center;min-height:96px}.vseg:nth-of-type(even){background:var(--soft)}.vseg i{color:var(--mut)}.vseg.on,.vseg:hover{background:var(--ink);color:var(--bg)}.vseg.on i,.vseg:hover i{color:var(--bg)}
+.tl{list-style:none;margin:var(--s4) 0 0;padding:0;border-left:3px solid var(--line)}.tl li{display:flex;gap:var(--s4);padding:7px 0 7px var(--s5);position:relative}.tl li::before{content:"";position:absolute;left:-9px;top:13px;width:11px;height:11px;border-radius:50%;background:var(--bg);border:2px solid var(--mut)}.tl li.ctx{color:var(--mut);font-style:italic}.tl b{flex:0 0 84px}
+.who{margin-top:var(--s4)}.whor{display:flex;align-items:center;gap:10px;padding:5px 0}.whor>span:first-child{flex:0 0 200px;font-size:var(--t-sm)}.whob{flex:1;position:relative;height:16px}.whob i{position:absolute;top:3px;bottom:3px;background:var(--ink);border-radius:5px}.whob i.dot{width:4px}
+
+.sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--s3);margin-top:var(--s4)}.sw div{font-size:var(--t-xs);line-height:1.5}.sw i{display:block;height:56px;margin-bottom:var(--s2);border:1px solid var(--line)}
+.sp{display:flex;align-items:flex-end;gap:var(--s4);margin-top:var(--s4);font-size:var(--t-xs)}.sp i{display:block;background:var(--ink);width:100%;margin-bottom:4px}
+
+@media(max-width:600px){.por{flex-basis:100%;height:200px}.row .t,.row .n{display:none}.claims{position:static}.whor>span:first-child{flex-basis:110px}.util{justify-content:center}#app{margin-top:-40px}.fact b.t{flex-basis:110px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{.top .util,.tour,.banner,.jump,.tools,.gtools,.btn,#toast{display:none!important}body,#app{background:#fff;color:#000;margin:0}a{color:#000}section{break-inside:avoid}}
+</style>
+</head>
+<body>
+<details class="tour"><summary>Prototype tour: jump to an example of each page type</summary><div><a href="#home">Home</a><a href="#person-thomas">Person (full)</a><a href="#person-calvin">Person (thin)</a><a href="#family-thomas">Family group</a><a href="#person-carol">Person (two marriages)</a><a href="#record-hunt83">Source</a><a href="#census-1940">Census source</a><a href="#photo-thomas-0">Photo</a><a href="#gallery-thomas">Gallery</a><a href="#place-fairview">Place (full)</a><a href="#place-chicago">Place (thin)</a><a href="#event-hunt1883">Event</a><a href="#story-hunting">Story</a><a href="#charts">Charts</a><a href="#related">How related?</a><a href="#design">Design notes</a></div></details>
+<header class="top">
+<div class="util wrap"><div class="gsearch"><input class="ctl" id="gq" type="search" placeholder="Search" aria-label="Search the archive"><div class="list" id="gres"></div></div>
+</div>
+<a class="brand" href="#home">Family History Archive</a>
+<nav class="nav" aria-label="Site"><a href="#people" data-sec="people">People</a><a href="#places" data-sec="places">Places</a><a href="#stories" data-sec="stories">Stories &amp; events</a><a href="#photos" data-sec="photos">Photos</a><a href="#sources" data-sec="sources">Sources</a><a href="#charts" data-sec="charts">Charts</a></nav>
+</header>
+<div class="banner">Banner photograph: a place from the family’s history</div>
+<main class="wrap" id="app"></main>
+<div class="hc" id="hc" role="tooltip"></div>
+<footer class="site">Compiled by Alex Bradford<span><a href="#">About and method</a> · <a href="#">Privacy and living people</a> · <a href="#">Contact and corrections</a> · <a href="#">What’s new</a> · <a href="#design">Design notes</a></span><span>Prototype. Every person here is fictional. Images are placeholders.</span></footer>
+<div id="toast" role="status"></div>
+<script>
+{
+const P={
+samuel:{n:'Samuel Hartley Jr.',s:'m',y:'b. 1781, d. 1840–1852',par:[],sp:['hester']},
+hester:{n:'Hester Lowell',s:'f',y:'1787–1831',par:[],sp:['samuel']},
+caleb:{n:'Caleb Comstock Hartley',s:'m',y:'1814–1886',par:['samuel','hester'],sp:['chastina']},
+chastina:{n:'Chastina Augusta (Reed) Hartley',s:'f',y:'1818–1904',par:[],sp:['caleb']},
+thomas:{n:'Thomas Edward Hartley',s:'m',y:'1840–1941',par:['caleb','chastina'],sp:['margaret']},
+edith:{n:'Edith Louise (Hartley) Haines',s:'f',y:'b. 1842',par:['caleb','chastina']},
+sarah:{n:'Sarah (Hartley) Rollins',s:'f',y:'b. c. 1846',par:['caleb','chastina']},
+louisa:{n:'Louisa C. (Hartley) Ames',s:'f',y:'b. 1848',par:['caleb','chastina']},
+adajane:{n:'Ada Jane (Hartley) Hartwell',s:'f',y:'b. 1848',par:['caleb','chastina']},
+henry:{n:'Henry Carroll Hartley',s:'m',y:'b. c. 1851',par:['caleb','chastina']},
+margaret:{n:'Margaret A. (Cole) Hartley',s:'f',y:'1850–1891',par:[],sp:['thomas']},
+ethel:{n:'Ethel Margaret Hartley',s:'f',y:'1872–1949',par:['thomas','margaret']},
+frances:{n:'Frances Bell Hartley',s:'f',y:'1874–1953',par:['thomas','margaret']},
+calvin:{n:'Calvin George Hartley',s:'m',y:'1879–1881',par:['thomas','margaret']},
+warren:{n:'Warren Calvin Hartley',s:'m',y:'1888–1964',par:['thomas','margaret']},
+marian:{n:'Marian Whitcomb',s:'f',y:'1895–1970',par:[]},
+roland:{n:'Roland E. Hartley',s:'m',y:'Living',par:['warren'],living:1},
+aparent:{n:'Alex’s parent',s:'u',y:'Living',par:['roland'],living:1},
+alex:{n:'Alex Bradford',s:'m',y:'Living',par:['aparent'],living:1}
+};
+for(const k in P){P[k].sp=P[k].sp||[];P[k].kids=[]}
+for(const k in P)for(const p of P[k].par)P[p].kids.push(k);
+const $=s=>document.querySelector(s),app=$('#app');
+const ord=n=>n+(n%10==1&&n%100!=11?'st':n%10==2&&n%100!=12?'nd':n%10==3&&n%100!=13?'rd':'th');
+const gr=n=>n<=0?'':n==1?'great-':ord(n)+' great-';
+const w=(s,m,f,u)=>s=='m'?m:s=='f'?f:u;
+const up=id=>{const m=new Map([[id,{d:0,prev:null}]]),q=[id];while(q.length){const x=q.shift();for(const p of P[x].par)if(!m.has(p)){m.set(p,{d:m.get(x).d+1,prev:x});q.push(p)}}return m};
+function relate(a,b,nm){
+ if(a==b)return{label:'self',path:[a]};
+ if(P[a].sp.includes(b))return{label:w(P[b].s,'husband','wife','spouse'),path:[a,b],marr:1,apex:null};
+ const A=up(a),B=up(b);let best=null;
+ for(const[k,v]of A)if(B.has(k)){const d=B.get(k).d;if(!best||v.d+d<best.u+best.d)best={k,u:v.d,d}}
+ if(!best){if(nm)return null;for(const s of P[b].sp){const r=relate(a,s,1);if(r&&!r.marr&&r.label!='self')return{label:r.label+'’s '+w(P[b].s,'husband','wife','spouse'),path:r.path.concat(b),marr:1,apex:null}}return null}
+ const chainA=[];let c=best.k;while(c){chainA.unshift(c);c=A.get(c).prev}
+ const chainB=[];c=best.k;while(c){chainB.push(c);c=B.get(c).prev}
+ const path=chainA.concat(chainB.slice(1));
+ const {u,d}=best,s=P[b].s;let l;
+ if(u==0)l=d==1?w(s,'son','daughter','child'):gr(d-2)+'grand'+w(s,'son','daughter','child');
+ else if(d==0)l=u==1?w(s,'father','mother','parent'):gr(u-2)+'grand'+w(s,'father','mother','parent');
+ else if(u==1&&d==1)l=w(s,'brother','sister','sibling');
+ else if(u==1)l=(d>=3?gr(d-3)+'grand':'')+w(s,'nephew','niece','nibling');
+ else if(d==1)l=gr(u-2)+w(s,'uncle','aunt','aunt/uncle');
+ else{const k=Math.min(u,d)-1,r=Math.abs(u-d);l=ord(k)+' cousin'+(r?' '+(r==1?'once':r==2?'twice':r+' times')+' removed':'')}
+ return{label:l,path,apex:chainA.length-1};
+}
+const pl=id=>`<a href="#person-${id}" data-p="${id}">${P[id].n}</a>`;
+const list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+let viewer='alex';
+const viewerLine=target=>{const r=relate(viewer,target);if(!r)return'No known relationship to the viewer';if(r.label=='self')return viewer=='alex'?'This is Alex':'This is you';const who=viewer=='alex'?'Alex’s':'Your';return `${who} ${r.label}`};
+const pathHtml=(a,b)=>{const r=relate(a,b);if(!r)return'<span class="mut">No connection found</span>';return r.path.map(id=>P[id].living&&id!=viewer?`<span class="node unk">${P[id].n}</span>`:`<a class="node" href="#person-${id}" data-p="${id}">${P[id].n}</a>`).join('<span aria-hidden="true">→</span>')};
+
+const R=[
+{id:'c1860',ch:'madison',date:'1860',ord:1860,age:'20',type:'Census',grp:'Census',title:'1860 U.S. census — Madison Ward 2, Lake Co., Wis.',repo:'Ancestry · FamilySearch',people:[['caleb','Head of household'],['thomas','Son']],claims:[['✓','Living in Madison Ward 2','Residence'],['✓','In the household of Caleb Hartley','Parents']],notes:'1850 census entry not yet found.'},
+{id:'uw',ch:'madison',date:'1862',ord:1862,age:'22',type:'School',grp:'Other',title:'University of Wisconsin catalogue',repo:'U.S. School Catalogs, 1765–1935',people:[['thomas','Graduate']],claims:[['✓','Classics graduate, class of 1861 (nine graduates)','Education']]},
+{id:'roster',ch:'madison',date:'1862–65',ord:1862.5,age:'22–25',type:'Military',grp:'Military',title:'Roster of Wisconsin Volunteers',repo:'State of Wisconsin',people:[['thomas','Soldier']],claims:[['✓','Enlisted Co. I, 23rd Wisconsin Infantry, Aug 1862','Military'],['✓','Mustered out 19 Aug 1865 as sergeant','Military']]},
+{id:'marr',ch:'fairview',date:'2 Mar 1871',ord:1871,age:'30',type:'Newspaper',grp:'Newspaper',title:'Marriage notice — Fairview Daily Champion',repo:'Newspapers.com · p. 4',people:[['thomas','Groom'],['margaret','Bride']],claims:[['✓','Married Margaret Cole','Marriage'],['✓','In Fairview, Ohio','Marriage']]},
+{id:'elect',ch:'fairview',date:'7 Nov 1874',ord:1874,age:'34',type:'Newspaper',grp:'Newspaper',title:'Election results — Fairview Champion',repo:'Newspapers.com · p. 2',people:[['thomas','Candidate']],claims:[['✓','Elected Clerk of the District Court','Office held']]},
+{id:'c1880',ch:'fairview',date:'1880',ord:1880,age:'40',type:'Census',grp:'Census',title:'1880 U.S. census — Fairview City, Kan.',repo:'Ancestry',people:[['thomas','Head'],['margaret','Wife'],['ethel','Daughter'],['frances','Daughter']],claims:[['✓','Living in Fairview with wife and children','Residence']]},
+{id:'calvin',ch:'fairview',date:'27 Feb 1881',ord:1881,age:'40',type:'Newspaper',grp:'Newspaper',title:'Death of a child — Sunday Morning Call',repo:'Newspapers.com · p. 4',people:[['calvin','Deceased'],['thomas','Father']],claims:[['✓','Son Calvin died, under two years old','Child’s death']]},
+{id:'home',ch:'after',date:'3 Sep 1904',ord:1904,age:'64',type:'Military',grp:'Military',title:'Register, National Home for Disabled Volunteer Soldiers',repo:'NARA M1749 via Ancestry',people:[['thomas','Admitted veteran']],claims:[['✓','Born Millbrook, New York','Birth'],['~','Age 63 at admission → born about 1840–41','Birth'],['✓','Served Co. I, 23rd Wisconsin Infantry','Military']]},
+{id:'obit',ch:'after',date:'20 Jan 1941',ord:1941,age:'100',type:'Newspaper',grp:'Newspaper',title:'Obituary — Los Angeles Times',repo:'Newspapers.com · p. 34',people:[['thomas','Deceased']],claims:[['✓','Died 19 Jan 1941, Los Angeles','Death'],['✓','Born March 1840','Birth']]},
+{id:'burial',ch:'after',date:'21 Jan 1941',ord:1941.1,age:'100',type:'Burial',grp:'Vital & burial',title:'Maywood Park Cemetery burial record',repo:'Maywood Park Cemetery',people:[['thomas','Deceased']],claims:[['✓','Buried 21 Jan 1941, Maywood','Burial'],['⚠','“Would have been 101 March 1” → born 1 March (page says 3 March)','Birth']],notes:'The only record giving 1 March. Every other source with a day gives 3 March.'}
+];
+const CH={lockport:'Millbrook, New York',madison:'Madison, Wisconsin',fairview:'Fairview, Ohio',after:'After Ohio'};
+const mk=m=>m=='✓'?'ok':m=='⚠'?'bad':'mut';
+let rs={type:'All',sort:'date',group:'none',q:'',sel:'burial',story:null,tree:'hour'};
+
+const icon=d=>`<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="${d}"/></svg>`;
+const roles=[
+['M3 5h6a2 2 0 0 1 2 2v9a2 2 0 0 0-2-2H3zM17 5h-4a2 2 0 0 0-2 2v9a2 2 0 0 1 2-2h4z','Education · 1858–1861','<a href="#">University of Wisconsin</a>, Classics, class of 1861'],
+['M4 7l6-3 6 3M4 11l6-3 6 3M4 15l6-3 6 3','Military · 1862–1865','Sergeant, Co. I, <a href="#">23rd Wisconsin Infantry</a>; later Veteran Reserve Corps'],
+['M4 3h12v14H4zM7 7h6M7 10h6M7 13h4','Occupation · 1869–1874','Bookkeeper, <a href="#">Breton Valley Railroad</a>'],
+['M10 4a5 5 0 1 1 0 10a5 5 0 1 1 0-10M7 13l-1 5 4-2 4 2-1-5','Office held · 1874–1886','Clerk of the District Court, <a href="#">Breton County</a>'],
+['M10 2.5l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 7.8l5-.7z','Membership · 1884','<a href="#">Grand Army of the Republic</a>, Fairview Post No. 93'],
+['M10 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8M8 11.5L6.5 18l3.5-2 3.5 2-1.5-6.5','Memberships · Fairview','<a href="#">Lantern Club</a> (founder); <a href="#">Republican Club</a>, 1872'],
+['M3 9l7-6 7 6M5 8v9h10V8','Residence · from 1904','<a href="#">Soldiers’ home</a>, Westgate (at times)']];
+const segs=[['lockport',1840,1858,'Millbrook, N.Y.'],['madison',1858,1869,'Madison'],['fairview',1869,1886,'Fairview, Ohio'],['after',1886,1904,'Chicago · San Diego · Salt Lake'],['after2',1904,1941,'Southern California']];
+const pins=[['after2',8,58,'Los Angeles'],['after',13,72,'San Diego'],['after',25,36,'Salt Lake City'],['fairview',50,50,'Fairview'],['madison',58,22,'Madison'],['after',65,36,'Chicago'],['lockport',75,14,'Millbrook']];
+const pc=y=>((y-1840)/101*100).toFixed(2);
+const stories=[['Broken leg while chasing a butterfly','Fairview · teasing from friends'],['Sleeps with a loaded double-barrel shotgun','Fairview'],['Falls for a deception and walks 11 miles','Fairview'],['Robbed in Columbus','Columbus'],['Supporting a widow with a new job as postmistress','Elected office'],['Sneaking out to play billiards','Fairview'],['Over 500 birds','Hunting · one of 5 stories'],['Experience in San Diego','San Diego']];
+
+function famSentences(id){const p=P[id],o=[];
+ if(p.par.length)o.push(`${w(p.s,'Son','Daughter','Child')} of ${list(p.par.map(pl))}.`);
+ const sib=Object.keys(P).filter(k=>k!=id&&p.par.length&&P[k].par.some(x=>p.par.includes(x)));
+ if(sib.length)o.push(`${w(p.s,'Brother','Sister','Sibling')} of ${list(sib.map(pl))}.`);
+ if(p.sp.length)o.push(`${w(p.s,'Husband','Wife','Spouse')} of ${list(p.sp.map(pl))}.`);
+ if(p.kids.length)o.push(`${w(p.s,'Father','Mother','Parent')} of ${list(p.kids.map(k=>P[k].living?'<span class="mut">a living child</span>':pl(k)+` (${P[k].y})`))}.`);
+ return o.map(s=>`<p>${s}</p>`).join('')}
+
+function treeHtml(){const n=(id,me)=>!id?'<span class="node unk">Unknown<small>add parent</small></span>':P[id].living?`<span class="node unk">Living person<small>private</small></span>`:`<a class="node s-${P[id].s}${me?' me':''}" href="#person-${id}" data-p="${id}">${P[id].n}<small>${P[id].y}</small></a>`;
+ const row=a=>`<div class="trow">${a.join('')}</div>`;
+ const kids=P.thomas.kids.map(k=>n(k));
+ if(rs.tree=='anc')return row([n('samuel'),n('hester'),n(null),n(null)])+row([n('caleb'),n('chastina')])+row([n('thomas',1)]);
+ if(rs.tree=='desc')return row([n('thomas',1),'<span class="xs mut">m. 1871</span>',n('margaret')])+row(kids)+row(['<span class="xs mut">Warren’s line:</span>',n('roland')]);
+ return row([n('caleb'),n('chastina')])+row([n('thomas',1),'<span class="xs mut">m. 1871</span>',n('margaret')])+row(kids)}
+
+function recRows(){let a=R.filter(r=>(rs.type=='All'||r.grp==rs.type)&&(!rs.q||(r.title+r.repo+r.claims.map(c=>c[1]).join(' ')).toLowerCase().includes(rs.q.toLowerCase())));
+ a.sort(rs.sort=='type'?(x,y)=>x.type.localeCompare(y.type)||x.ord-y.ord:rs.sort=='repo'?(x,y)=>x.repo.localeCompare(y.repo):(x,y)=>x.ord-y.ord);
+ const row=r=>{const c=r.claims.filter(x=>x[0]=='⚠').length;return `<button class="row" role="option" data-r="${r.id}" aria-selected="${r.id==rs.sel}"><span class="ph"></span><span class="d"><b>${r.date}</b><span class="xs mut">age ${r.age}</span></span><span class="t">${r.type}</span><span class="ti">${r.title}<small>${r.repo}</small></span><span class="n">${r.claims.length} claims${c?` · <span class="bad">⚠ ${c}</span>`:''}</span></button>`};
+ if(!a.length)return'<p class="mut" style="padding:14px 10px">No records match. <button class="btn" data-clear>Clear filters</button></p>';
+ if(rs.group=='none')return a.map(row).join('');
+ const key=rs.group=='chapter'?r=>CH[r.ch]:r=>[...new Set(r.claims.map(c=>c[2]))].join(', ');
+ if(rs.group=='fact'){const m={};for(const r of a)for(const c of r.claims)(m[c[2]]=m[c[2]]||new Set()).add(r);return Object.keys(m).sort().map(k=>{const rr=[...m[k]],bad=rr.filter(r=>r.claims.some(c=>c[2]==k&&c[0]=='⚠')).length;return `<div class="grp">${k} · ${rr.length} record${rr.length>1?'s':''}${bad?` · <span class="bad">${bad} conflict${bad>1?'s':''}</span>`:''}</div>`+rr.map(row).join('')}).join('')}
+ const m={};for(const r of a)(m[key(r)]=m[key(r)]||[]).push(r);return Object.entries(m).map(([k,v])=>`<div class="grp">${k}</div>`+v.map(row).join('')).join('')}
+function claimsPanel(){const r=R.find(x=>x.id==rs.sel)||R[0];return `<p class="xs mut" style="margin:0">What this record says</p><h3 style="margin:6px 0 2px">${r.title}</h3><p class="xs mut" style="margin:0">${r.date} · ${r.repo}</p><ul class="cl">${r.claims.map(c=>`<li><span class="m ${mk(c[0])}">${c[0]}</span><span>${c[1]} <span class="xs mut">· ${c[2]}</span></span></li>`).join('')}</ul><p class="sm" style="margin:14px 0 0"><a href="#record-${r.id}">Open record page →</a></p><p class="xs mut" style="margin:6px 0 0">✓ agrees with this page · ⚠ conflicts · ~ consistent, less precise</p>`}
+
+function vtimeline(){const per=[['lockport','lockport',1840,1858,'Millbrook, N.Y.'],['madison','madison',1858,1869,'Madison, Wis.'],['fairview','fairview',1869,1886,'Fairview, Ohio'],['after','after',1886,1904,'Chicago · San Diego · Salt Lake'],['after2','after',1904,1942,'Southern California']];
+ const ev=[[1840.2,'3 Mar 1840','Born in Millbrook, first of six children','key'],[1842,'1842–51','Five brothers and sisters born','fam'],[1858,'1858','Enters the University of Wisconsin','key'],[1861,'1861','Graduates in Classics, one of a class of nine','key','uw'],[1862.6,'Aug 1862','Enlists in Company I, 23rd Wisconsin Infantry','key','roster'],[1865.6,'19 Aug 1865','Mustered out as a sergeant','key','roster'],
+  [1869,'1869','Arrives in Fairview; bookkeeper for the Breton Valley Railroad','key'],[1871.1,'15 Feb 1871','Marries Margaret Cole','key','marr','#event-wedding1871'],[1872.2,'1872','Daughter Ethel born','fam'],[1874.05,'Jan 1874','Daughter Frances born','fam'],[1874.85,'Nov 1874','Elected Clerk of the District Court','key','elect'],[1879,'1879','Son Calvin born','fam'],[1881.15,'Feb 1881','Son Calvin dies, not yet two','fam','calvin'],[1883.67,'Sep 1883','Buys the building opposite the Grand Hotel','key','otis83'],[1883.97,'Dec 1883','A week’s hunting on the Marsh Creek','key','hunt83','#event-hunt1883'],[1884.25,'Mar 1884','Hunting trip to the Miller’s Pond','key','platte84'],[1884.5,'1884','Joins the Grand Army of the Republic, Post No. 93','key'],
+  [1886,'1886','Leaves the clerk’s office for a railway job in Chicago','key'],[1888,'1888','Son Warren born in Chicago','fam'],[1891,'1891','Wife Margaret dies; funeral in Fairview','fam'],[1900,'1900','Briefly back in Fairview, then Salt Lake City','key'],
+  [1904.67,'3 Sep 1904','Admitted to the soldiers’ home at Westgate','key','home'],[1904.9,'1904','Mother Chastina dies in San Diego','fam'],[1941.05,'19 Jan 1941','Dies in Los Angeles, aged 100','key','obit'],[1941.06,'21 Jan 1941','Buried at Maywood Park Cemetery','key','burial']];
+ return `<div class="vt">${per.map(p=>{const e=ev.filter(x=>x[0]>=p[2]&&x[0]<p[3]);return `<button class="vseg" data-seg="${p[0]}" data-ch="${p[1]}" title="${p[4]}, ${p[2]}–${Math.min(p[3],1941)}: read this chapter"><span>${p[4]}<br><i>${p[2]}–${String(Math.min(p[3],1941)).slice(2)}</i></span></button><ul class="tl">${e.map(x=>`<li class="${x[3]=='fam'?'ctx':''}"><b>${x[1]}</b><span>${x[5]?`<a href="${x[5]}">${x[2]}</a>`:x[2]}</span>${x[4]?`<a class="ph" href="#record-${x[4]}" data-rec="${x[4]}" aria-label="Source for this event"></a>`:''}</li>`).join('')}</ul>`}).join('')}</div>`}
+function thomas(){const id='thomas';return `${crumb([['Home','#home'],['People','#people'],['Hartley family','#family-thomas'],['Thomas Edward Hartley']])}
+<div class="hdr">
+<div class="por ph"><span class="mut" style="background:var(--ph);padding:0 4px">Portrait · from a group photo</span></div>
+<div class="main">
+<div><h1>Thomas Edward Hartley</h1><p class="mut" style="margin:6px 0 0">1840–1941 · aged 100 · also recorded as T. E. Hartley, Thomas C. Hartley</p><p class="badges" style="margin:4px 0 0"><a class="pill" href="#">Civil War veteran</a><a class="pill" href="#">Centenarian</a><a class="pill" href="#">Elected official</a></p></div>
+<p style="margin:0;font-size:var(--t-lg);max-width:680px">Civil War sergeant and longtime Clerk of the District Court in Fairview, Ohio, who moved west and died in Los Angeles weeks short of his 101st birthday.</p>
+<p class="sm mut" style="margin:0"><span id="vline">${viewerLine(id)}</span> · <button class="btn" id="howbtn" aria-expanded="false">see how</button></p>
+<div id="how" hidden><div class="path" id="howpath"></div></div>
+<div class="facts">
+<div class="fact"><b>Born</b><span>3 March 1840 · <a href="#place-lockport">Millbrook, Orchard County, New York</a></span></div>
+<div class="fact"><b>Married</b><span>${pl('margaret')} · 15 February 1871 · <a href="#place-fairview">Fairview, Ohio</a> · aged 30 · <a href="#event-wedding1871">event</a></span></div>
+<div class="fact"><b>Children</b><span>4 · ${pl('ethel')}, ${pl('frances')}, ${pl('calvin')} (died aged 1), ${pl('warren')}</span></div>
+<div class="fact"><b>Lived in</b><span><a href="#place-lockport">Millbrook</a> → <a href="#place-madison">Madison</a> → <a href="#place-fairview">Fairview</a> → <a href="#place-chicago">Chicago</a>, <a href="#place-sandiego">San Diego</a>, <a href="#place-saltlake">Salt Lake City</a> → <a href="#place-losangeles">Los Angeles</a></span></div>
+<div class="fact"><b>Occupation</b><span>Clerk of the District Court · railroad bookkeeper</span></div>
+<div class="fact"><b>Died</b><span>19 January 1941 · <a href="#place-losangeles">Los Angeles, California</a> · aged 100</span></div>
+<div class="fact"><b>Research</b><span>Researching. Adult life is well documented from newspapers and military records; childhood and the 1850 census are still open. One record disagrees on his birthday.</span></div>
+</div>
+<div><p class="kf">Family</p><div class="fam" style="border-top:3px solid var(--ink);padding-top:10px">${famSentences(id)}</div></div>
+</div>
+<aside class="rail" aria-label="Roles"><div class="box"><div class="boxh">Roles</div>${roles.map(r=>`<div class="role">${icon(r[0])}<div><i>${r[1]}</i>${r[2]}</div></div>`).join('')}</div>
+<div class="box sm" style="padding:12px 14px">Elsewhere: <a href="#">WikiTree</a> · <a href="#">FamilySearch</a> · <a href="#">Find a Grave</a> · <a href="#">Ancestry</a></div></aside>
+</div>
+<nav class="jump" aria-label="On this page">${[['glance','At a glance'],['story','Life story'],['stories','Stories'],['family','Family'],['records','Records'],['notes','Research notes']].map(j=>`<button data-jump="${j[0]}">${j[1]}</button>`).join('')}</nav>
+
+<section id="glance" aria-labelledby="hg"><h2 id="hg">Life at a glance</h2>
+<div class="glance" style="display:block"><div>
+${vtimeline()}
+<p class="xs mut" style="margin:12px 0 0">Each line is an event in his life. A thumbnail at the right is the record behind it: hover to preview, click to open. Lighter lines are family births and deaths. The strip on the left shows where he was living, worked out from censuses and other records; click it to read that chapter.</p>
+</div>
+<h3 style="margin-top:28px">Places in his life</h3><div class="map" aria-label="Places in his life" style="max-width:none;height:clamp(240px,34vw,380px);margin-top:10px">${pins.map(p=>`<span class="pin" data-seg="${p[0]}" style="left:${p[1]}%;top:${p[2]}%">${p[3]}</span>`).join('')}</div>
+</div></section>
+
+<section id="story" class="story" aria-labelledby="hs"><h2 id="hs">Life story</h2><p class="xs mut" style="margin:4px 0 0">Written by Alex Bradford · chapters follow where he lived</p>
+<div class="ch" id="ch-lockport"><h3>Millbrook, New York <span class="mut" style="font-weight:400">· 1840–c. 1857</span></h3><p class="xs mut" style="margin:4px 0 0">Generated from records — no biography written for this chapter yet</p>
+<ul style="margin:8px 0 0;padding-left:18px"><li>3 Mar 1840 — born in Millbrook, first of six children of ${pl('caleb')} and ${pl('chastina')}</li><li>1842–c. 1851 — ${pl('edith')}, ${pl('sarah')}, ${pl('louisa')}, ${pl('adajane')} and ${pl('henry')} born</li><li>1850 — census entry not yet found · <button class="btn" data-jump="notes">open question</button></li></ul></div>
+<div class="ch" id="ch-madison"><h3>Madison, Wisconsin <span class="mut" style="font-weight:400">· 1858–1869</span></h3><div class="chrow"><div><p>By 1858 Thomas was studying Classics at the <a href="#">University of Wisconsin</a> and living with his family in Madison’s 2nd Ward. He graduated in 1861, one of a class of nine. In August 1862 he enlisted as a private in Company I, <a href="#">23rd Wisconsin Infantry</a>, and mustered out three years later as a sergeant. After the war he returned to Madison briefly, speaking at the 1868 commencement, before leaving for Ohio.</p></div><figure class="fig"><div class="ph"></div><figcaption>Fig. 1 — 1860 census, Madison Ward 2. <a href="#record-c1860">Record →</a></figcaption></figure></div></div>
+<div class="ch" id="ch-fairview"><h3><a href="#place-fairview">Fairview, Ohio</a> <span class="mut" style="font-weight:400">· 1869–1886</span></h3><div class="chrow"><div><p>Fairview is where Thomas spent most of his adult life. He kept the books for the <a href="#">Breton Valley Railroad</a> from 1869 and married ${pl('margaret')} in 1871; three of their four children were born here.</p><h3 class="sm" style="margin-top:12px">Elected office</h3><p>Elected Clerk of the District Court in 1874, he held the office until 1886 and rarely faced serious opposition. One campaign notice called him “universally popular… honorable and honest.”</p><h3 class="sm" style="margin-top:12px">Social</h3><p>A regular at the town’s grandest parties (once dressed as an ogre), a founding member of the <a href="#">Lantern Club</a>, and a keen hunter: see <a href="#event-hunt1883">the December 1883 Marsh Creek hunt</a>.</p></div><figure class="fig"><div class="ph" style="height:150px"></div><figcaption>Fig. 2 — “Vote for T. E. Hartley,” 1882</figcaption><div class="ph" style="height:110px;margin-top:12px"></div><figcaption>Fig. 3 — Elected clerk, 1874. <a href="#record-elect">Record →</a></figcaption></figure></div></div>
+<div class="ch" id="ch-after"><h3>After Ohio <span class="mut" style="font-weight:400">· 1886–1941</span></h3><p>In 1886 he took a railway job in Chicago, then moved between Fairview, Chicago, San Diego and Salt Lake City. ${pl('margaret')} died in 1891. From about 1904 he lived in Southern California, at times in the Westgate soldiers’ home, and died in Los Angeles in January 1941, “never too old to learn” and active to the end.</p></div>
+</section>
+
+<section id="stories" aria-labelledby="hst"><h2 id="hst">Stories</h2><p class="sm mut">Written stories and single newspaper clippings about him.</p><div class="cards"><a class="card" href="#story-hunting"><span class="ph"></span><span style="font-weight:500">${ST.hunting.title}</span><span class="xs mut">Written story · 3 min read · cites 4 sources</span></a>${stories.map((s,i)=>`<button class="card" data-story="${i}" aria-expanded="${rs.story==i}"><span class="ph"></span><span style="font-weight:500">${s[0]}</span><span class="xs mut">Newspaper clipping · ${s[1]}</span></button>`).join('')}</div><div id="drawer"></div></section>
+
+<div class="two">
+<section id="family" style="flex:999 1 560px" aria-labelledby="hf"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center"><h2 id="hf">Family</h2><div class="seg3" role="group" aria-label="Tree view">${[['anc','Ancestors'],['hour','Hourglass'],['desc','Descendants']].map(t=>`<button data-tree="${t[0]}" aria-pressed="${rs.tree==t[0]}">${t[1]}</button>`).join('')}</div></div><div class="tree" id="tree">${treeHtml()}</div><p class="xs mut"><a href="#charts">Open charts</a> · <a href="#family-thomas">Family group sheet</a> · <a href="#related-thomas">How is Thomas related to someone?</a></p></section>
+<section style="flex:1 1 300px" aria-labelledby="ha"><h2 id="ha">Friends &amp; associates</h2><dl>
+<div><dt><a href="#">Capt. J. J. Doyle</a></dt><dd>successor as clerk</dd></div><div><dt><a href="#">Alexander Marsh</a></dt><dd>brother-in-law</dd></div><div><dt><a href="#">Augustus Bell</a> &amp; family</dt><dd>wife’s sister’s family</dd></div><div><dt><a href="#">Charley Layng</a></dt><dd>friend, possibly from college</dd></div><div style="display:block"><dt>Hunting companions</dt><dd style="text-align:left;margin-top:2px">Otto Brenner, Tom Rudd, Hank Garrow, Amos Brown, Maj. G. F. Tanner, Fred Voss</dd></div></dl></section>
+</div>
+
+<section aria-labelledby="hp"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2 id="hp">Photos &amp; media</h2><a class="sm" href="#gallery-thomas">All ${gal('thomas').items.length} photos →</a></div>${strip('thomas')}</section>
+
+<section id="records" aria-labelledby="hr"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:baseline"><h2 id="hr">Records</h2><span class="sm mut" id="rcount"></span></div>
+<div class="tools"><div role="group" aria-label="Filter by type" style="display:flex;flex-wrap:wrap;gap:6px">${['All','Census','Newspaper','Military','Vital & burial','Other'].map(t=>`<button class="chip" data-type="${t}" aria-pressed="${rs.type==t}">${t}</button>`).join('')}</div>
+<label class="sm mut" style="margin-left:auto">Sort <select class="ctl" id="sort"><option value="date">Date</option><option value="type">Type</option><option value="repo">Repository</option></select></label>
+<label class="sm mut">Group <select class="ctl" id="group"><option value="none">None</option><option value="chapter">By chapter</option><option value="fact">By fact</option></select></label>
+<input class="ctl" id="q" type="search" placeholder="Search records" aria-label="Search records" value="${rs.q}"></div>
+<div class="recs"><div class="list" id="list" role="listbox" aria-label="Records"></div><aside class="claims" id="claims" aria-live="polite"></aside></div>
+<p class="xs mut">Tip: use ↑ ↓ to move through records. See also: <a href="#census-1940">1940 census of his son Warren’s household</a></p>
+</section>
+
+<section id="notes" class="two" style="margin-top:0" aria-label="Research notes">
+<div style="flex:1 1 420px"><h2>Research notes</h2><ul style="padding-left:18px"><li>The C. C. Hartley living in Fairview was very likely his brother ${pl('henry')}.</li><li>“2nd Battalion V.R.C.” is the Veteran Reserve Corps.</li><li>Birth day conflict: the burial record implies 1 March; every other dated source gives 3 March.</li></ul></div>
+<div class="oq" style="flex:1 1 420px"><h2 style="font-size:var(--t-lg)">Open questions</h2><ul style="padding-left:18px"><li>How did he meet Margaret?</li><li>What was his early life like before the university?</li><li>Why did the family move to Madison?</li><li>After Fairview, why Salt Lake City? Why San Diego?</li></ul><p class="sm">Know something? Contact Alex.</p></div>
+</section>
+${footer('Thomas Edward Hartley (1840–1941)')}`}
+
+function footer(t){return `<footer class="foot"><span>Cite this page: Bradford, Alex. “${t}.” Family History Archive. <button class="btn" data-copy="Bradford, Alex. “${t}.” Family History Archive.">Copy citation</button></span><span>Last updated: sample · Download PDF · GEDCOM</span></footer>`}
+
+function thin(id){const p=P[id];if(!p)return'<p>Not found.</p>';
+ if(p.living)return `<div class="hdr"><div class="main"><span class="stat n" style="align-self:flex-start">Living person</span><h1>Living person</h1><p class="mut">Details of living people are private. ${viewer!='alex'?'':'Signed-in family members would see more here.'}</p><p><a href="#person-thomas">Back to Thomas Edward Hartley</a></p></div></div>`;
+ const rw=relate('thomas',id);
+ return `${crumb([['Home','#home'],['People','#people'],[p.n]])}<div class="hdr"><div class="por ph"><span class="mut" style="background:var(--ph);padding:0 4px">No photo yet</span></div><div class="main">
+<div class="badges"><span class="stat">Status · Needs sources</span></div>
+<div><h1>${p.n}</h1><p class="mut" style="margin:6px 0 0">${p.y}</p></div>
+<p class="sm mut" style="margin:0">${viewerLine(id)} · ${rw&&rw.label!='self'?`Thomas Edward Hartley’s ${rw.label}`:''}</p>
+<div class="path">${pathHtml('thomas',id)}</div>
+<div class="fam">${famSentences(id)||'<p class="mut">No family recorded yet.</p>'}</div>
+${id=='warren'?'<p class="sm" style="margin:0">Records: <a href="#census-1940">1940 census of his household, Los Angeles →</a></p>':''}
+<div class="oq"><h2 style="font-size:var(--t-lg)">Open questions</h2><p class="sm" style="margin:6px 0 0">Almost nothing is recorded about ${p.n.split(' ')[0]} yet. Know a date, a place or a story? Contact Alex.</p></div>
+<p class="sm" style="margin:0">${p.sp.length?`<a href="#family-${id}">Family group</a> · `:''}<a href="#charts">Charts</a> · <a href="#people">All people</a></p><p class="xs mut">A thin page: header, family sentences and an invitation. Sections with no content are left out entirely.</p></div></div>${footer(`${p.n} (${p.y})`)}`}
+
+let priv='show',csel='roland';
+const C={loc:'Los Angeles City, Ward 7 · 65th Assembly District · Los Angeles County, California · Supervisor’s district 15 · Enumeration district 60-521 · Page 12A · Enumerated 15 April 1940 · NARA T627, roll 423',
+cols:['Relationship','Sex','Race','Age','Marital','School since Mar 1','Grade','Birthplace','Residence 1935','Worked Mar 24–30','Wages 1939'],
+rows:{warren:{rel:'—',v:{}},marian:{rel:'—',v:{}},roland:{rel:'Son',v:{Relationship:'Son',Sex:'M',Race:'W',Age:'15',Marital:'S','School since Mar 1':'Yes',Grade:'H-1',Birthplace:'California','Residence 1935':'Same house','Worked Mar 24–30':'No','Wages 1939':'0'}}}};
+const groups=[['Identity',[['Name','Hartley, Roland E'],['Relationship to head','Son'],['Sex','M','Male'],['Color or race','W','White'],['Age at last birthday','15','','→ born about 1924–25'],['Marital status','S','Single']]],
+['Birth and residence',[['Place of birth','California','','→ birthplace'],['Residence, 1 April 1935','Same House','Same house as in 1940','→ residence 1935–40']]],
+['Education',[['Attended school since 1 March 1940','Yes'],['Highest grade completed','H-1','High school, 1st year']]],
+['Work and income',[['At work, March 24–30','No'],['Public emergency work','No'],['Seeking work','No'],['Has a job','No'],['Activity','S','In school'],['Wages and salary, 1939','$0'],['Other income over $50','No']]]];
+function census(){const isL=id=>P[id].living;const nm=id=>isL(id)&&priv!='show'?(priv=='name'?P[id].n+' <span class="xs mut">(living)</span>':'<span class="mut">Living person</span>'):pl(id);
+ const showDetails=!(isL(csel)&&priv!='show');
+ return `${crumb([['Home','#home'],['Sources','#sources'],['Census'],['1940']])}<p class="sm">Household of <a href="#person-warren">Warren Calvin Hartley</a></p>
+<p class="xs mut" style="margin:14px 0 0">Census · 1940 U.S. Federal Census</p><h1 style="font-size:var(--t-2xl);margin-top:4px">Household of Warren Hartley, Los Angeles, 1940</h1>
+<p class="sm" style="background:var(--soft);padding:10px 12px;margin-top:12px">${C.loc} <button class="btn" data-copy="${C.loc}">Copy citation</button></p>
+<div class="tools"><span class="sm mut">Living people on record pages (decision pending):</span><div class="seg3" role="group" aria-label="Living person display">${[['show','Show all'],['name','Name only'],['hide','Hide']].map(o=>`<button data-priv="${o[0]}" aria-pressed="${priv==o[0]}">${o[1]}</button>`).join('')}</div></div>
+<div class="two" style="margin-top:0"><div class="ph" style="flex:1 1 360px;height:260px;margin-top:20px;display:flex;align-items:flex-end;padding:8px"><span class="xs mut" style="background:var(--ph);padding:0 4px">Census page scan · line highlighted</span></div>
+<div style="flex:999 1 560px;margin-top:20px"><h2 style="font-size:var(--t-lg)">Household</h2><p class="xs mut">One row per person, one column per census question. Click a row to see that person’s answers.</p>
+<div class="scroll"><table><thead><tr><th>Name</th>${C.cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${Object.entries(C.rows).map(([id,r])=>`<tr class="${id==csel?'on':''}" data-crow="${id}" style="cursor:pointer"><td>${nm(id)}<br><span class="xs mut">${relate('thomas',id)?'Thomas’s '+relate('thomas',id).label:'Not related by blood'}</span></td>${C.cols.map(c=>`<td>${isL(id)&&priv!='show'?'':(r.v[c]||'<span class="mut" title="Not transcribed">·</span>')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+<p class="xs mut">· = not transcribed yet for this person. Relationship to the head of household is not transcribed for Warren and Marian.</p></div></div>
+<h2 style="font-size:var(--t-lg);margin-top:24px">${csel=='roland'?'Roland E. Hartley':P[csel].n}: every field</h2>
+${showDetails?(csel=='roland'?`<div class="fields">${groups.map(([g,f])=>`<div class="fg"><h3>${g}</h3>${f.map(x=>`<div class="fr"><span>${x[0]}</span><span style="text-align:right">${x[1]}${x[2]?`<em>${x[2]}</em>`:''}${x[3]?`<em class="clm ok">${x[3]}</em>`:''}</span></div>`).join('')}</div>`).join('')}</div>`:'<p class="mut">No fields transcribed for this person yet.</p>'):'<p class="mut">Hidden: living person.</p>'}
+<details style="margin-top:16px"><summary class="sm">Original transcription note</summary><pre style="font-size:var(--t-xs);white-space:pre-wrap;background:var(--soft);padding:12px">Roll No.: m-t0627-00423
+State of: California · County of: Los Angeles · Division of County: 65th Assembly District
+Incorporated place: Los Angeles City · Ward of city: 7 · Supervisor's Dist. No.: 15
+Enumeration Dist. No.: 60-521 · Page No.: 12A · Enumeration Date: April 15th 1940
+Name: Hartley, Roland E · Relationship: Son · Sex: M · Color/Race: W · Age at Last Birthday: 15
+Marital Status: S · Attended school/college since March 1, 1940: yes · Highest grade completed: H-1
+Place of birth: California · City (April 1, 1935): Same House · At Work during week March 24-30: no
+public Emergency Work?: no · Seeking work?: no · Have a Job?: no · Activity: S
+Amount of money, wages, salary in 1939: 0 · Income of more than $50 from other sources?: no
+Other participants: Hartley, Warren (b. 1888-10-13, d. 1964-07-03); Whitcomb, Marian (b. 1895-01-20, d. 1970-07-18)</pre></details>
+${footer('1940 census, household of Warren Hartley')}`}
+
+R.push(
+{id:'otis83',ch:'fairview',date:'4 Sep 1883',ord:1883.67,age:'43',type:'Newspaper',grp:'Newspaper',title:'Property sale opposite the Grand Hotel',repo:'Fairview newspaper · Newspapers.com (title and page to confirm)',people:[['thomas','Buyer'],[null,'Seller','Michael Thorne']],claims:[['✓','Bought the two-story building opposite the Grand Hotel for $2,000','Property']],places:['fairview','otis']},
+{id:'hunt83',ch:'fairview',date:'20 Dec 1883',ord:1883.97,age:'43',type:'Newspaper',grp:'Newspaper',title:'Hunters return from the Marsh Creek',repo:'Fairview newspaper · Newspapers.com (title and page to confirm)',people:[['thomas','Hunter'],[null,'Hunter','H. C. Garrow'],[null,'Hunter','W. F. Tanner'],[null,'Hunter','Will Hadley']],claims:[['✓','Returned 20 Dec 1883 from a week’s duck and goose hunt','Event'],['✓','Camped on the Marsh Creek near Granton','Event']],places:['fairview','sterling'],event:'hunt1883',notes:'Garrow is probably the “Hank Garrow” of later hunting items. Tanner may be “Maj. G. F. Tanner”, but the initials differ.'},
+{id:'platte84',ch:'fairview',date:'1 Apr 1884',ord:1884.25,age:'44',type:'Newspaper',grp:'Newspaper',title:'Hunting party back from the Miller’s Pond',repo:'Fairview newspaper · Newspapers.com (title and page to confirm)',people:[['thomas','Hunter'],[null,'Hunter','Tom Rudd'],[null,'Hunter','Cal Norris']],claims:[['✓','The party killed sixty geese and hundreds of ducks','Event']],places:['fairview']});
+{const RP={c1860:['madison'],uw:['madison'],roster:['madison'],marr:['fairview'],elect:['fairview'],c1880:['fairview'],calvin:['fairview'],home:['losangeles'],obit:['losangeles'],burial:['inglewood']};for(const r of R)r.places=r.places||RP[r.id]||[];R.find(r=>r.id=='marr').event='wedding1871';R.sort((a,b)=>a.ord-b.ord)}
+const PL={
+lockport:{n:'Millbrook, New York',k:'Village',w:['Orchard County','New York','United States'],ppl:[['thomas','Born 1840'],['edith','Born 1842'],['sarah','Born c. 1846'],['louisa','Born 1848'],['adajane','Born 1848'],['henry','Born c. 1851'],['caleb','Lived here 1840s']]},
+madison:{n:'Madison, Wisconsin',k:'City',w:['Lake County','Wisconsin','United States'],ppl:[['thomas','Lived c. 1858–1869'],['caleb','Lived here 1860'],['chastina','Lived here 1860']]},
+fairview:{n:'Fairview, Ohio',k:'City · county seat',w:['Breton County','Ohio','United States']},
+sterling:{n:'Marsh Creek near Granton, Ohio',k:'Hunting ground',w:['Wayne County','Ohio','United States'],ppl:[['thomas','Hunting trip, Dec 1883']]},
+chicago:{n:'Chicago, Illinois',k:'City',w:['Cook County','Illinois','United States'],ppl:[['thomas','Worked here 1886–87'],['warren','Born here 1888']]},
+saltlake:{n:'Salt Lake City, Utah',k:'City',w:['Salt Lake County','Utah','United States'],ppl:[['thomas','Lived here 1900']]},
+sandiego:{n:'San Diego, California',k:'City',w:['San Diego County','California','United States'],ppl:[['thomas','Lived here at times'],['chastina','Died here 1904']]},
+losangeles:{n:'Los Angeles, California',k:'City',w:['Los Angeles County','California','United States'],ppl:[['thomas','Died here 1941'],['warren','Lived here 1940']]},
+inglewood:{n:'Maywood Park Cemetery',k:'Cemetery',w:['Maywood','Los Angeles County','California','United States'],ppl:[['thomas','Buried 1941']]},
+n11th:{n:'1103 North 11th Street',k:'Residence',w:['Fairview','Ohio','United States'],parent:'fairview',ppl:[['thomas','Residence, 1884']]},
+otis:{n:'Building opposite the Grand Hotel',k:'Commercial building',w:['Fairview','Ohio','United States'],parent:'fairview',ppl:[['thomas','Bought it, Sept 1883']]},
+cbr:{n:'Breton Valley Railroad offices',k:'Workplace',w:['Fairview','Ohio','United States'],parent:'fairview',ppl:[['thomas','Bookkeeper, 1869–1874']]}};
+const plc=id=>`<a href="#place-${id}">${PL[id].n}</a>`;
+const EV={
+hunt1883:{title:'Duck and goose hunt on the Marsh Creek',type:'Hunting trip',date:'About 13–20 December 1883',place:'sterling',from:'fairview',sum:'A week in camp near Granton, Ohio, reported in the Fairview paper on the hunters’ return.',
+ att:[['thomas','Hunter'],[null,'Hunter','H. C. Garrow','Probably “Hank Garrow,” a regular hunting companion'],[null,'Hunter','W. F. Tanner','Possibly “Maj. G. F. Tanner”: initials differ, check'],[null,'Hunter','Will Hadley','']],
+ story:'In mid-December 1883 Thomas left Fairview for a week in camp on the Marsh Creek near Granton, hunting ducks and geese with H. C. Garrow, W. F. Tanner and Will Hadley. The paper noted their return on 20 December. Trips like this were regular news in Fairview: the group often went north to Indiana to get around Ohio game laws, and came home with hundreds of birds.',
+ src:['hunt83'],series:[['May 1883','Fishing trip to the lake near Fairview',''],['Aug 1883','Planned prairie-chicken hunt in Indiana',''],['Dec 1883','Duck and goose hunt on the Marsh Creek','hunt1883'],['Mar 1884','Miller’s Pond hunt with Tom Rudd and Cal Norris','']],gal:1,q:['Is W. F. Tanner the same man as Maj. G. F. Tanner?','Did the party travel by rail on the Breton Valley line?']},
+wedding1871:{title:'Marriage of Thomas Hartley and Margaret Cole',type:'Marriage',date:'1871 · 15 February per the tree; notice printed 2 March',place:'fairview',sum:'',att:[['thomas','Groom'],['margaret','Bride']],story:'',src:['marr'],series:null,gal:0,q:['Where was the ceremony held, and who witnessed it?','How did Thomas and Margaret meet?']}};
+
+const GAL={};
+function gal(key){if(GAL[key])return GAL[key];
+ const cfg={thomas:{t:P.thomas.n,back:'#person-thomas',n:312,albums:['Portraits','Documents','Newspaper clippings','Campaign material','Family Bible'],y:[1858,1941],ppl:['thomas','margaret','ethel','frances','warren','henry'],real:[['Hartley family group photo',1925,'Portraits',['thomas','warren','ethel','frances']],['Vote for T. E. Hartley',1882,'Campaign material',['thomas']],['Campaign card',1880,'Campaign material',['thomas']],['Births from the family Bible',1891,'Family Bible',['thomas','margaret','ethel','frances','calvin','warren']]]},
+ fairview:{t:'Fairview, Ohio',back:'#place-fairview',n:148,albums:['Street views','Buildings','Maps','Newspapers','Postcards'],y:[1865,1905],ppl:['thomas','margaret','ethel','frances','henry']},
+ hunt1883:{t:EV.hunt1883.title,back:'#event-hunt1883',n:46,albums:['Camp','Game','Clippings'],y:[1883,1883],ppl:['thomas']}}[key];
+ let s=key.length*977+13;const rnd=()=>(s=(s*9301+49297)%233280)/233280;
+ const items=(cfg.real||[]).map((r,i)=>({id:i,cap:r[0],year:r[1],album:r[2],ppl:r[3],real:1}));
+ for(let i=items.length;i<cfg.n;i++){const y=cfg.y[0]+Math.floor(rnd()*(cfg.y[1]-cfg.y[0]+1));items.push({id:i,cap:'Sample photo '+(i+1),year:y,album:cfg.albums[Math.floor(rnd()*cfg.albums.length)],ppl:cfg.ppl.filter(()=>rnd()<.3)})}
+ const V={Front:{n:'Front',d:'Original scan',faces:1},Back:{n:'Back',d:'Reverse side, with any inscription'},Restored:{n:'Restored',d:'Cleaned and repaired copy',faces:1},Cropped:{n:'Cropped',d:'Detail cut from the front'}};
+ for(const x of items){const v=['Front'];if(rnd()<.3)v.push('Back');if(rnd()<.15)v.push('Restored');if(rnd()<.08)v.push('Cropped');x.vers=v.map(k=>V[k])}
+ if(key=='thomas'){const a=items[0];a.cap='Hartley family group photo';a.sample=1;a.dateTxt='c. 1920s';a.vers=[V.Front,V.Back,V.Restored,{n:'Cropped',d:'Thomas only · used as his portrait'}];
+  a.faces=[{p:'thomas',x:40,y:16,w:15,h:26},{p:'ethel',x:13,y:24,w:13,h:23},{p:'frances',x:66,y:22,w:13,h:23},{p:'warren',x:26,y:9,w:12,h:21},{p:null,x:82,y:13,w:12,h:21}];
+  a.src={why:'The inscription on the back names the people and gives a place and year.',claims:[['✓','Thomas, Ethel, Frances and Warren pictured together','Photo identification'],['~','“Los Angeles, about 1925” written on the back','Residence']]};
+  a.back='“Father with Ethel, Frances and Ed. Los Angeles, about 1925.” (sample inscription)';
+  const b=items[3];b.vers=[{n:'Page',d:'Original scan',faces:0}];b.src={why:'A family record written close to the events.',claims:[['✓','Births of Ethel, Frances, Calvin and Warren recorded','Births'],['~','Dates still to be transcribed from the page','Births']]}}
+ for(const x of items)x.files=x.vers.length;
+ const one=a=>a[Math.floor(rnd()*a.length)];
+ for(const x of items){x.place=rnd()<.12?null:key=='fairview'?one(['n11th','otis','cbr','fairview','fairview']):key=='hunt1883'?one(['sterling','sterling','fairview']):x.year<1858?'lockport':x.year<1869?'madison':x.year<1887?'fairview':x.year<1904?one(['chicago','sandiego','saltlake']):'losangeles'}
+ if(key=='thomas'){items[0].place='losangeles';items[3].place=null}
+ return GAL[key]={cfg,items}}
+function strip(key){const g=gal(key),it=g.items.slice(0,7);return `<div class="strip">${it.map(x=>`<a href="#gallery-${key}" title="${x.cap}"><span class="ph" style="display:block;height:100%"></span></a>`).join('')}<a class="more" href="#gallery-${key}">+${g.items.length-7} more<br>Open gallery</a></div><p class="xs mut">Real items first; the rest are sample placeholders to test scale.</p>`}
+let gs={key:null};
+function gList(np){const g=gal(gs.key);let a=g.items.filter(x=>(gs.album=='All'||x.album==gs.album)&&(gs.person=='All'||x.ppl.includes(gs.person))&&(gs.dec=='All'||Math.floor(x.year/10)*10==gs.dec)&&(np||gs.view!='map'||gs.place=='All'||(gs.place=='none'?!x.place:x.place==gs.place)));
+ if(np)return a;
+ return gs.sort=='album'?a.slice().sort((x,y)=>x.album.localeCompare(y.album)||x.year-y.year):gs.sort=='new'?a.slice().sort((x,y)=>y.year-x.year):a.slice().sort((x,y)=>x.year-y.year||x.id-y.id)}
+function gGrid(){const a=gList(),sh=a.slice(0,gs.shown);let h='',last=null;
+ sh.forEach((x,i)=>{const k=gs.sort=='album'?x.album:Math.floor(x.year/10)*10+'s';if(k!==last){const n=a.filter(y=>(gs.sort=='album'?y.album:Math.floor(y.year/10)*10+'s')==k).length;h+=`<div class="ghd">${k} · ${n}</div>`;last=k}
+ h+=`<button class="tile${x.real?' real':''}" data-gi="${i}" aria-label="${x.cap}, ${x.year}"><span class="ph"></span>${x.vers.length>1?`<span class="vb">${x.vers.some(v=>v.n=='Back')?'Front + back':''}${x.vers.length>2||!x.vers.some(v=>v.n=='Back')?`${x.vers.some(v=>v.n=='Back')?' · ':''}${x.vers.length} versions`:''}</span>`:''}<span>${x.cap} · ${x.year}</span></button>`});
+ $('#gal').innerHTML=h;$('#gcount').textContent=`Showing ${sh.length} of ${a.length}${a.length<gal(gs.key).items.length?' (filtered from '+gal(gs.key).items.length+')':''}`;$('#gmore').hidden=sh.length>=a.length;
+ gMap();
+ $('#gal').style.setProperty('--gs',gs.size=='s'?'100px':gs.size=='l'?'240px':'150px')}
+const GXY={losangeles:[10,58],sandiego:[15,80],saltlake:[27,36],fairview:[50,52],madison:[59,24],chicago:[68,42],lockport:[80,16],sterling:[38,66],n11th:[28,30],otis:[56,58],cbr:[74,26]};
+function gMap(){const el=$('#gmapw');if(gs.view!='map'){el.innerHTML='';return}const a=gList(1),m={};let none=0;for(const x of a){if(x.place)m[x.place]=(m[x.place]||0)+1;else none++}
+ const town=gs.key=='fairview';
+ el.innerHTML=`<div class="map" style="max-width:none;height:min(52vh,420px);margin-top:12px">${Object.entries(m).map(([p,n])=>{const xy=town&&p=='fairview'?[46,84]:GXY[p],d=Math.round(26+Math.sqrt(n)*4);return `<button class="gpin" data-gplace="${p}" aria-pressed="${gs.place==p}" style="left:${xy[0]}%;top:${xy[1]}%" aria-label="${PL[p].n}, ${n} photos"><i style="width:${d}px;height:${d}px">${n}</i><span>${PL[p].n.split(',')[0]}${town&&p=='fairview'?' (town only)':''}</span></button>`}).join('')}</div>
+<div class="tools" style="margin-top:8px"><span class="sm">${gs.place=='All'?'All places':gs.place=='none'?'Photos with no place yet':'Photos taken at '+plc(gs.place)}</span>${gs.place!='All'?'<button class="btn" data-gplace="All">Show all places</button>':''}<button class="btn" data-gplace="none" style="margin-left:auto">${none} not placed yet</button></div>`}
+function galleryPage(key){if(gs.key!=key)gs={key,album:'All',person:'All',dec:'All',sort:'date',size:'m',shown:60,lb:-1,view:'grid',place:'All'};const g=gal(key),c=g.cfg;
+ const decs=[...new Set(g.items.map(x=>Math.floor(x.year/10)*10))].sort();
+ return `${crumb([['Home','#home'],['Photos','#photos'],[c.t,c.back],['Gallery']])}<h1 style="margin-top:6px">Photos · ${c.t}</h1><p class="mut sm" style="margin:6px 0 0">${g.items.length} photos (${g.items.reduce((n,x)=>n+x.files,0)} files with backs and versions) · ${c.albums.length} albums · each photo shows once, with its back and other versions inside · photos tagged with several people appear on each person’s gallery</p>
+<div class="gtools"><div role="group" aria-label="Album" style="display:flex;flex-wrap:wrap;gap:6px">${['All',...c.albums].map(a=>`<button class="chip" data-galb="${a}" aria-pressed="${gs.album==a}">${a}</button>`).join('')}</div>
+${picker('gperson','person',gs.person,'Any person')}
+<label class="sm mut">Decade <select class="ctl" id="gdec"><option value="All">Any</option>${decs.map(d=>`<option value="${d}"${gs.dec==d?' selected':''}>${d}s</option>`).join('')}</select></label>
+<label class="sm mut">Sort <select class="ctl" id="gsort"><option value="date">Oldest first</option><option value="new"${gs.sort=='new'?' selected':''}>Newest first</option><option value="album"${gs.sort=='album'?' selected':''}>By album</option></select></label>
+<div class="seg3" role="group" aria-label="View">${[['grid','Grid'],['map','Map']].map(z=>`<button data-gview="${z[0]}" aria-pressed="${gs.view==z[0]}">${z[1]}</button>`).join('')}</div>
+<div class="seg3" role="group" aria-label="Thumbnail size">${[['s','Small'],['m','Medium'],['l','Large']].map(z=>`<button data-gsize="${z[0]}" aria-pressed="${gs.size==z[0]}">${z[1]}</button>`).join('')}</div>
+<span class="sm mut" id="gcount" style="margin-left:auto"></span></div>
+<div id="gmapw"></div><div class="gal" id="gal"></div><p style="text-align:center;margin:20px 0"><button class="btn" id="gmore">Show more</button></p><p class="xs mut">Loads 60 at a time as you scroll; opening a photo uses ← → and Esc. Outlined items are real; the rest are sample placeholders.</p>`}
+const lb=document.createElement('div');lb.className='lb';lb.setAttribute('role','dialog');lb.setAttribute('aria-modal','true');lb.setAttribute('aria-label','Photo viewer');document.body.appendChild(lb);
+function lbOpen(i,keep){const a=gList();if(i<0||i>=a.length)return;gs.lb=i;if(!keep)gs.lbv=0;const x=a[i],v=x.vers[gs.lbv];
+ lb.innerHTML=`<a class="big" href="#photo-${gs.key}-${x.id}" title="Open this photo’s page" style="display:flex;align-items:flex-end;padding:10px;text-decoration:none"><span style="background:#1c1c1a;padding:2px 8px;font-size:var(--t-sm)">${v.n} · ${v.d}</span></a><div class="meta"><p style="opacity:.7;margin:0">${i+1} of ${a.length} · ${x.album}</p><h2 style="margin:6px 0">${x.cap}</h2><p>${x.dateTxt||x.year}${x.real&&!x.sample?'':' · sample placeholder'}</p><p><a class="lbmore" href="#photo-${gs.key}-${x.id}">Full details: versions, people, source →</a></p>${x.vers.length>1?`<p style="margin:0 0 6px;opacity:.7">${x.vers.length} versions of this photo</p><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${x.vers.map((w,k)=>`<button class="btn" data-lbv="${k}" aria-pressed="${k==gs.lbv}" style="${k==gs.lbv?'background:#f2f1ec;color:#1c1c1a':''}">${w.n}</button>`).join('')}</div>`:''}<p>People: ${x.ppl.length?x.ppl.map(p=>`<a href="#person-${p}">${P[p].n}</a>`).join(', '):'none tagged'}</p><p>Place: ${x.place?`<a href="#place-${x.place}">${PL[x.place].n}</a>`:'not placed yet'}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-lb="-1">← Previous</button><button class="btn" data-lb="1">Next →</button><button class="btn" data-lb="x">Close</button></div></div>`;
+ lb.classList.add('on');lb.querySelector('[data-lb="1"]').focus()}
+let ph={k:null};
+function photoPage(key,id){const g=GAL[key]||gal(key),x=g.items.find(i=>i.id==id);if(!x)return'<p>Photo not found.</p>';const pk=key+'-'+id;if(ph.k!=pk)ph={k:pk,key,id,ver:0,tags:true};
+ const v=x.vers[ph.ver],faces=x.faces||x.ppl.map((p,i)=>({p,x:10+i*(80/x.ppl.length),y:20,w:13,h:24})),fOn=v.faces&&ph.tags&&faces.length,isSrc=!!x.src;
+ const fr=(a,b)=>`<div class="fr"><span>${a}</span><span style="text-align:right">${b}</span></div>`;
+ return `${crumb([['Home','#home'],['Photos','#photos'],[g.cfg.t+' gallery','#gallery-'+key],[x.album]])}
+<div class="two" style="margin-top:0"><div style="flex:999 1 520px;margin-top:16px">
+<div class="ph" style="position:relative;aspect-ratio:4/3"><span class="xs" style="position:absolute;left:8px;bottom:8px;background:var(--ink);color:var(--bg);padding:2px 8px">${v.n} · ${v.d}</span>${fOn?faces.map((f,i)=>`<span class="face${f.p?'':' unk'}" data-f="${i}" style="left:${f.x}%;top:${f.y}%;width:${f.w}%;height:${f.h}%"><b>${f.p?P[f.p].n:'Unidentified'}</b></span>`).join(''):''}</div>
+<div class="tools"><button class="chip" id="ftog" aria-pressed="${ph.tags}" ${v.faces&&faces.length?'':'disabled style="opacity:.5"'}>Face tags: ${ph.tags?'on':'off'}</button><span class="xs mut">${v.faces?(faces.length?faces.length+' faces tagged':'No faces tagged yet'):'No faces on this version'}</span><span style="margin-left:auto" class="xs"><button class="btn">− Zoom</button> <button class="btn">+ Zoom</button> <button class="btn">Full size</button></span></div>
+<h2 style="font-size:var(--t-md);margin-top:16px">Versions of this photo · ${x.vers.length}</h2><div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px">${x.vers.map((w,k)=>`<button class="tile" data-pver="${k}" aria-pressed="${k==ph.ver}" style="width:120px"><span class="ph" style="${k==ph.ver?'outline:2px solid var(--ink);outline-offset:-2px':''}"></span><span style="color:var(--ink);font-weight:${k==ph.ver?600:400}">${w.n}${k==0?' · main':''}</span><span style="white-space:normal">${w.d}</span></button>`).join('')}</div>
+</div>
+<div style="flex:1 1 340px;max-width:420px;margin-top:16px"><p class="kind">Photo${isSrc?' · Source':''}</p><h1 style="font-size:var(--t-2xl);margin-top:4px">${x.cap}</h1>
+<div class="badges" style="margin-top:10px"><span class="stat n">${isSrc?'Used as a source':'Not a source · illustration only'}</span>${x.sample?'<span class="pill">Sample details</span>':x.real?'':'<span class="pill">Sample placeholder</span>'}</div>
+<div class="facts" style="margin-top:12px"><div class="fact"><b>Date</b><span>${x.dateTxt||x.year}</span></div><div class="fact"><b>Place</b><span>${x.place?plc(x.place):'Not placed yet'}</span></div><div class="fact"><b>Album</b><span>${x.album}</span></div><div class="fact"><b>Versions</b><span>${x.vers.map(w=>w.n).join(' · ')}</span></div></div>
+<h2 style="font-size:var(--t-lg);margin-top:18px">People in this photo</h2>${faces.length?`<dl>${faces.map((f,i)=>`<div data-face="${i}"><dt>${f.p?pl(f.p):'<span class="mut">Unidentified</span>'}</dt><dd>${f.p?viewerLine(f.p):'<button class="btn">I know who this is</button>'}</dd></div>`).join('')}</dl><p class="xs mut">Hover a name to find the face.</p>`:'<p class="sm mut">Nobody tagged yet.</p>'}
+${isSrc?`<h2 style="font-size:var(--t-lg);margin-top:18px">What it shows as evidence</h2><p class="sm mut" style="margin:4px 0 0">${x.src.why}</p><ul class="cl">${x.src.claims.map(c=>`<li><span class="m ${mk(c[0])}">${c[0]}</span><span>${c[1]} <span class="xs mut">· ${c[2]}</span></span></li>`).join('')}</ul>`:'<p class="sm mut" style="margin-top:18px">This photo isn’t cited for any fact. <button class="btn">Use as a source</button></p>'}
+</div></div>
+${x.back?`<section aria-labelledby="hbk"><h2 id="hbk">On the back</h2><p style="background:var(--soft);padding:12px;margin-top:10px">${x.back} <button class="btn" data-pver="1">View the back</button></p></section>`:''}
+<section aria-labelledby="hmd"><h2 id="hmd">Details</h2><div class="fields">
+<div class="fg"><h3>The original</h3>${fr('Type','Photographic print')+fr('Size','—')+fr('Photographer or studio','Unknown')+fr('Condition','—')+fr('Held by','Alex Bradford')}</div>
+<div class="fg"><h3>Date and place</h3>${fr('Date',x.dateTxt||x.year)+fr('How the date is known',x.back?'Inscription on the back':'Estimated')+fr('Place',x.place?PL[x.place].n:'—')}</div>
+<div class="fg"><h3>Scan and files</h3>${fr('Scanned','—')+fr('Resolution','—')+x.vers.map(w=>fr(w.n,`<span class="xs">${key}-${String(id).padStart(4,'0')}-${w.n.toLowerCase()}.tif</span>`)).join('')}</div>
+<div class="fg"><h3>Rights</h3>${fr('Copyright','—')+fr('Sharing','Family use; ask before publishing')}</div></div><p class="xs mut">File names are samples. Fields come from the image’s embedded metadata.</p></section>
+<section aria-labelledby="hap"><h2 id="hap">Where this photo appears</h2><ul style="padding-left:18px">${x.sample?'<li><a href="#person-thomas">Thomas Edward Hartley</a> · the cropped version is his portrait</li>':''}${[...new Set(x.ppl)].map(p=>`<li>Gallery of ${pl(p)}</li>`).join('')}<li><a href="#gallery-${key}">${g.cfg.t} gallery</a> · ${x.album}</li></ul></section>
+${x.sample?'<p class="xs mut">Who is pictured, the date and the inscription are invented here to show the layout.</p>':''}
+${footer(x.cap)}`}
+function lbClose(){lb.classList.remove('on');gs.lb=-1;$(`.tile[data-gi]`)?.focus()}
+let io=null;
+function gMount(){gGrid();io&&io.disconnect();io=new IntersectionObserver(e=>{if(e[0].isIntersecting&&!$('#gmore').hidden){gs.shown+=60;gGrid()}},{rootMargin:'400px'});io.observe($('#gmore'))}
+
+const recRowsFor=ids=>R.filter(r=>ids.includes(r.id)).map(r=>`<a class="row" href="#record-${r.id}" style="text-decoration:none"><span class="ph"></span><span class="d"><b>${r.date}</b></span><span class="t">${r.type}</span><span class="ti">${r.title}<small>${r.repo}</small></span><span class="n">${r.claims.length} claims</span></a>`).join('');
+const pn=x=>x[0]?pl(x[0]):`<span>${x[2]}</span>`;
+const relW=id=>{if(!id)return'Not in the tree yet';const r=relate('thomas',id);return r&&r.label!='self'?'Thomas’s '+r.label:id=='thomas'?'—':'Not related by blood'};
+
+function place(id){const p=PL[id];if(!p)return'<p>Place not found.</p>';const src=R.filter(r=>r.places.includes(id));
+ const crumbs=`<p class="crumbs"><a href="#home">Home</a> › <a href="#places">Places</a> › ${p.w.map((x,i)=>i==0&&p.parent?plc(p.parent):`<a href="#">${x}</a>`).reverse().join(' › ')}</p>`;
+ if(id!='fairview')return `${crumbs}<div class="hdr" style="margin-top:12px"><div class="por ph" style="height:150px"><span class="mut" style="background:var(--ph);padding:0 4px">Map</span></div><div class="main"><p class="kind">Place · ${p.k}</p><h1>${p.n}</h1>
+<div class="badges"><span class="stat">Status · No history written yet</span></div>
+<div class="facts">${(p.ppl||[]).map(x=>`<div class="fact"><b>${x[1].split(' ')[0]=='Born'?'Born here':'Connected'}</b><span>${pl(x[0])} · ${x[1]}</span></div>`).join('')}</div>
+${src.length?`<h2 style="font-size:var(--t-lg);margin-top:10px">Sources that mention it</h2><div class="list">${recRowsFor(src.map(r=>r.id))}</div>`:''}
+<div class="oq"><h2 style="font-size:var(--t-lg)">Know this place?</h2><p class="sm" style="margin:6px 0 0">Photos, addresses or stories about the family here are welcome. Contact Alex.</p></div>
+<p class="xs mut">A thin place page: generated from the people and sources connected to it. Empty sections are left out.</p></div></div>${footer(p.n)}`;
+ const yrs=[1865,1905],pcy=y=>((y-yrs[0])/(yrs[1]-yrs[0])*100).toFixed(2);
+ const bars=[['thomas',[[1869,1886],[1887,1888]],[1891,1900]],['margaret',[[1871,1886]],[1891]],['ethel',[[1872,1886]],[]],['frances',[[1874,1886]],[]],['calvin',[[1879,1881]],[]],['henry',[],[]]];
+ const tl=[['1869','Arrives; bookkeeper for the Breton Valley Railroad','thomas'],['1871','Marries Margaret Cole','thomas',1,'wedding1871'],['1872','Ethel born; Thomas joins the Republican Club','ethel'],['1874','Frances born; Thomas elected Clerk of the District Court','frances'],['1875','Lantern Club active at the bridge opening','thomas'],['1879','Calvin born','calvin'],['1881','Calvin dies, under two years old','calvin'],['Sep 1883','Thomas buys the building opposite the Grand Hotel','thomas'],['Dec 1883','Hunting trip to the Marsh Creek leaves from here','thomas',1,'hunt1883'],['1884','Living at 1103 North 11th Street; joins GAR Post No. 93','thomas'],['1886','Leaves for a railway job in Chicago; J. J. Doyle succeeds him as clerk','thomas'],['Aug 1887','Reported to have “returned to Fairview permanently”','thomas'],['1891','Margaret’s funeral held here, the place they called home','margaret'],['1900','The family returns briefly, then moves to Salt Lake City','thomas']];
+ return `${crumbs}<div class="hdr" style="margin-top:12px">
+<div class="main"><p class="kind">Place · City · county seat</p><h1>Fairview, Ohio</h1>
+<p style="margin:0;font-size:var(--t-lg);max-width:680px">River town in northeast Ohio, and home to Thomas and Margaret Hartley’s family from 1869 to 1886.</p>
+<div class="badges"><span class="stat">Status · Researching</span><span class="pill">Family home · 17 years</span></div>
+<div class="facts">
+<div class="fact"><b>Family here</b><span>1869–1886, with returns in 1887, 1891 and 1900</span></div>
+<div class="fact"><b>People</b><span>${['thomas','margaret','ethel','frances','calvin','henry'].map(pl).join(', ')} · plus 12 associates</span></div>
+<div class="fact"><b>Places within</b><span>${plc('n11th')} · ${plc('otis')} · ${plc('cbr')}</span></div>
+<div class="fact"><b>Organizations</b><span><a href="#">Breton County District Court</a> · <a href="#">Lantern Club</a> · <a href="#">GAR Post No. 93</a> · <a href="#">Breton Valley Railroad</a></span></div>
+<div class="fact"><b>Events</b><span><a href="#event-wedding1871">Marriage, 1871</a> · <a href="#event-hunt1883">Marsh Creek hunt, 1883</a></span></div>
+<div class="fact"><b>Sources</b><span>${src.length} records · <button class="btn" data-jump="psrc">see list</button></span></div>
+</div></div>
+<aside class="rail"><div class="map" style="max-width:none;height:240px">${[['n11th',30,30,'1103 N. 11th St.'],['otis',55,55,'Opposite the Grand Hotel'],['cbr',70,25,'Railroad offices']].map(x=>`<a class="pin" href="#place-${x[0]}" style="left:${x[1]}%;top:${x[2]}%">${x[3]}</a>`).join('')}</div><p class="xs mut" style="margin:0">Places within Fairview · period map overlay (1880s) when available</p>
+<div class="box sm" style="padding:12px 14px">Elsewhere: <a href="#">FamilySearch Wiki</a> · <a href="#">State archive</a> · <a href="#">Historic map</a></div></aside></div>
+<nav class="jump" aria-label="On this page">${[['who','Who was here'],['ptl','Timeline'],['phist','History'],['pph','Photos'],['psrc','Sources']].map(j=>`<button data-jump="${j[0]}">${j[1]}</button>`).join('')}</nav>
+<section id="who" aria-labelledby="hw"><h2 id="hw">Who was here, when</h2><div class="axis" style="margin:12px 0 0 200px"><span>1865</span><span>1875</span><span>1885</span><span>1895</span><span>1905</span></div><div class="who">${bars.map(([id,spans,dots])=>`<div class="whor"><span>${pl(id)}</span><span class="whob">${spans.map(s=>`<i style="left:${pcy(s[0])}%;width:${(pcy(s[1])-pcy(s[0])).toFixed(2)}%"></i>`).join('')}${dots.map(d=>`<i class="dot" style="left:${pcy(d)}%"></i>`).join('')}${!spans.length?'<span class="xs mut" style="position:absolute;left:6px;top:0">here for a period; dates not yet known</span>':''}</span></div>`).join('')}</div><p class="xs mut">Bars: lived here · marks: later visits or events · associates hidden (<button class="btn">show 12 associates</button>)</p></section>
+<section id="ptl" aria-labelledby="ht"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><h2 id="ht">Timeline</h2><label class="sm mut"><input type="checkbox" id="ctx"> Show town history</label></div><ul class="tl" id="tl">${tl.map(t=>`<li><b>${t[0]}</b><span>${t[1]}${t[4]?` · <a href="#event-${t[4]}">event</a>`:''} <span class="xs mut">· ${P[t[2]].n.split(' ')[0]}</span></span></li>`).join('')}</ul></section>
+<section id="phist" class="story" aria-labelledby="hh"><h2 id="hh">History</h2><p class="xs mut" style="margin:4px 0 0">The family’s Fairview, written by Alex Bradford</p><p style="font-size:var(--t-md);line-height:1.65">Fairview was where Thomas Hartley spent most of his adult life. He arrived around 1869 to keep the books for the Breton Valley Railroad, married Margaret Cole in 1871, and raised three of their four children here. His brother Henry lived in the town for a time too.</p><p style="font-size:var(--t-md);line-height:1.65">As Clerk of the District Court from 1874 to 1886, Thomas was a public figure whose name appeared in the papers for official business and for fun: parties, the Lantern Club, and hunting trips that brought back hundreds of birds. Even after the family left, Fairview stayed home. When Margaret died in 1891, they brought her back for the funeral.</p></section>
+<section id="pph" aria-labelledby="hph"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap"><h2 id="hph">Photos &amp; maps</h2><a class="sm" href="#gallery-fairview">All ${gal('fairview').items.length} items →</a></div>${strip('fairview')}</section>
+<section id="psrc" aria-labelledby="hps"><h2 id="hps">Sources that mention Fairview</h2><div class="list" style="margin-top:14px">${recRowsFor(src.map(r=>r.id))}</div><p class="xs mut">The same filter, sort and claims panel as the person page’s records index.</p></section>
+<section class="two" style="margin-top:0"><div style="flex:1 1 420px"><h2>Nearby and related places</h2><p class="sm">${plc('sterling')} · <a href="#">Breton County</a> · <a href="#">Breton River</a></p></div><div class="oq" style="flex:1 1 420px"><h2 style="font-size:var(--t-lg)">Open questions</h2><ul style="padding-left:18px"><li>Where did the family live before North 11th Street?</li><li>Where is Calvin buried?</li></ul></div></section>
+${footer('Fairview, Ohio')}`}
+
+function event(id){const e=EV[id];if(!e)return'<p>Event not found.</p>';
+ return `${crumb([['Home','#home'],['Stories & events','#stories'],[e.type]])}<div class="hdr" style="margin-top:12px"><div class="main">
+<p class="kind">Event · ${e.type}</p><h1>${e.title}</h1>${e.sum?`<p style="margin:0;font-size:var(--t-lg);max-width:680px">${e.sum}</p>`:''}
+<div class="badges"><span class="stat">Status · ${e.story?'Researching':'Needs sources'}</span></div>
+<div class="facts"><div class="fact"><b>When</b><span>${e.date}</span></div><div class="fact"><b>Where</b><span>${plc(e.place)}${e.from?` · left from ${plc(e.from)}`:''}</span></div><div class="fact"><b>Who</b><span>${e.att.length} people · ${e.att.filter(a=>a[0]).length} in the tree</span></div><div class="fact"><b>Sources</b><span>${e.src.length} · ${e.src.map(s=>`<a href="#record-${s}">${R.find(r=>r.id==s).title}</a>`).join(', ')}</span></div></div></div>
+<aside class="rail"><div class="map" style="max-width:none;height:180px"><span class="pin on" style="left:45%;top:55%">${PL[e.place].n.split(',')[0]}</span>${e.from?`<span class="pin" style="left:78%;top:22%">${PL[e.from].n.split(',')[0]}</span>`:''}</div>
+${e.series?`<div class="box"><div class="boxh">Part of a series: hunting and fishing trips</div>${e.series.map(s=>`<div class="role" style="${s[2]==id?'background:var(--sel)':''}"><div><i>${s[0]}</i>${s[2]&&s[2]!=id?`<a href="#event-${s[2]}">${s[1]}</a>`:s[1]}</div></div>`).join('')}</div>`:''}</aside></div>
+<section aria-labelledby="hat"><h2 id="hat">Who was there</h2><div class="scroll" style="margin-top:12px"><table><thead><tr><th>Person</th><th>Role</th><th>Relationship</th><th>Note</th></tr></thead><tbody>${e.att.map(a=>`<tr><td>${pn(a)}</td><td>${a[1]}</td><td>${a[0]?viewerLine(a[0]):'<span class="mut">Not in the tree · <a href="#">add</a></span>'}</td><td class="mut" style="white-space:normal">${a[3]||''}</td></tr>`).join('')}</tbody></table></div></section>
+${e.story?`<section class="story" aria-labelledby="hes"><h2 id="hes">Story</h2><p style="font-size:var(--t-md);line-height:1.65">${e.story}</p></section>`:''}
+${e.gal?`<section aria-labelledby="heg"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap"><h2 id="heg">Photos</h2><a class="sm" href="#gallery-${id}">All ${gal(id).items.length} →</a></div>${strip(id)}</section>`:''}
+<section aria-labelledby="hesr"><h2 id="hesr">Sources</h2><div class="list" style="margin-top:14px">${recRowsFor(e.src)}</div></section>
+<section class="oq" aria-labelledby="heq"><h2 id="heq" style="font-size:var(--t-lg)">Open questions</h2><ul style="padding-left:18px">${e.q.map(q=>`<li>${q}</li>`).join('')}</ul></section>
+${!e.story?'<p class="xs mut">A thin event: generated from its source and the people in it. No story or photos yet, so those sections are left out.</p>':''}
+${footer(e.title)}`}
+
+const REL={Census:'Original record image · informant not stated',Newspaper:'Published account · secondary information',Military:'Original register image · primary for service details',Burial:'Cemetery record · informant not stated',School:'Published catalogue'};
+function record(id){const r=R.find(x=>x.id==id);if(!r)return'<p>Record not found.</p>';const i=R.indexOf(r);
+ const rel=R.filter(x=>x.id!=r.id&&(x.places.some(p=>r.places.includes(p))||(r.event&&x.event==r.event))).slice(0,4);
+ return `${crumb([['Home','#home'],['Sources','#sources'],[r.type],[r.date]])}
+<div class="two" style="margin-top:0"><div style="flex:1 1 440px;margin-top:16px"><div class="ph" style="height:400px;display:flex;align-items:flex-end;padding:8px"><span class="xs mut" style="background:var(--ph);padding:0 4px">Scan of the record</span></div><div style="display:flex;gap:6px;margin-top:8px;align-items:center"><span class="ph" style="width:48px;height:48px;outline:2px solid var(--ink)"></span><span class="ph" style="width:48px;height:48px"></span><span class="xs mut" style="margin-left:auto"><button class="btn">− Zoom</button> <button class="btn">+ Zoom</button> <button class="btn">Full size</button></span></div></div>
+<div style="flex:1 1 400px;margin-top:16px"><p class="kind">Source · ${r.type}</p><h1 style="font-size:var(--t-2xl);margin-top:4px">${r.title}</h1>
+<div class="facts" style="margin-top:12px"><div class="fact"><b>Date</b><span>${r.date}</span></div><div class="fact"><b>Published in</b><span>${r.repo}</span></div><div class="fact"><b>Reliability</b><span>${REL[r.type]||'—'}</span></div><div class="fact"><b>Places</b><span>${r.places.map(plc).join(' · ')||'—'}</span></div>${r.event?`<div class="fact"><b>Event</b><span><a href="#event-${r.event}">${EV[r.event].title}</a></span></div>`:''}</div>
+<p class="sm" style="background:var(--soft);padding:10px 12px;margin-top:12px">Citation: “${r.title}.” ${r.repo}, ${r.date}. <button class="btn" data-copy="“${r.title}.” ${r.repo}, ${r.date}.">Copy</button></p></div></div>
+<section aria-labelledby="hsay" style="margin-top:28px"><h2 id="hsay">What this record says</h2><div class="scroll" style="margin-top:10px"><table><thead><tr><th></th><th>Claim</th><th>Supports</th><th>Used on</th></tr></thead><tbody>${r.claims.map(c=>`<tr><td class="${mk(c[0])}" style="font-weight:600">${c[0]}</td><td style="white-space:normal">${c[1]}</td><td>${c[2]}</td><td><a href="#person-thomas">Thomas E. Hartley</a>${r.event&&c[2]=='Event'?` · <a href="#event-${r.event}">event</a>`:''}</td></tr>`).join('')}</tbody></table></div><p class="xs mut">✓ agrees with the page’s conclusion · ⚠ conflicts · ~ consistent but less precise</p></section>
+<section class="two" style="margin-top:0"><div style="flex:1 1 420px"><h2>People named</h2><dl>${r.people.map(x=>`<div><dt>${pn(x)}</dt><dd>${x[1]} · ${relW(x[0])}</dd></div>`).join('')}</dl></div>
+<div style="flex:1 1 420px"><h2>Transcription</h2><p class="sm mut" style="background:var(--soft);padding:12px">Not transcribed yet. On wide screens the transcription sits beside the scan, line for line; a translation tab appears when the record isn’t in English.</p>${r.notes?`<h3 style="margin-top:16px">Notes on this record</h3><p class="sm">${r.notes}</p>`:''}</div></section>
+${rel.length?`<section aria-labelledby="hrel"><h2 id="hrel">Related sources</h2><div class="list" style="margin-top:12px">${recRowsFor(rel.map(x=>x.id))}</div></section>`:''}
+<p class="sm" style="margin-top:20px">Thomas’s records: ${i>0?`<a href="#record-${R[i-1].id}">← ${R[i-1].date}</a>`:''} ${i<R.length-1?` · <a href="#record-${R[i+1].id}">${R[i+1].date} →</a>`:''}</p>
+${footer(r.title)}`}
+
+const ST={hunting:{title:'The Fairview hunting group',dek:'For years the court clerk and his friends chased ducks, geese and prairie chickens across Ohio and Indiana, and the newspapers kept score.',date:'Sample post',tags:['Fairview','Hunting','Newspapers']}};
+const cite=n=>`<sup><a href="#" data-jump="fn${n}" style="text-decoration:none">[${n}]</a></sup>`;
+function story(id){const s=ST[id];if(!s)return'<p>Story not found.</p>';
+ const pf=x=>`<figure style="margin:22px 0"><a href="#photo-${x[0]}" style="display:block"><span class="ph" style="display:block;aspect-ratio:${x[2]||'16/9'}"></span></a><figcaption class="sm mut" style="margin-top:6px">${x[1]} · <a href="#photo-${x[0]}">photo page</a></figcaption></figure>`;
+ return `${crumb([['Home','#home'],['Stories & events','#stories'],['Story']])}
+<div class="two" style="margin-top:0"><article class="story" style="flex:999 1 560px;margin-top:12px">
+<p class="kind">Story · ${s.tags.map(t=>`<a href="#">${t}</a>`).join(' · ')}</p><h1 style="margin-top:6px">${s.title}</h1>
+<p style="font-size:var(--t-lg);line-height:1.5;margin:12px 0 0">${s.dek}</p><p class="sm mut">By Alex Bradford · ${s.date} · 3 min read</p>
+${pf(['hunt1883-0','Camp on the Marsh Creek, December 1883 (sample placeholder image)'])}
+<div style="font-size:var(--t-lg);line-height:1.7">
+<p>${pl('thomas')} was Clerk of the District Court in <a href="#place-fairview">Fairview, Ohio</a>, from 1874 to 1886, which made him a public figure. The papers printed his official business, and they printed his hunting trips too.</p>
+<p>His regular companions were Otto Brenner, Tom Rudd, Hank Garrow, Amos Brown, Maj. G. F. Tanner and Fred Voss. None of them is in the family tree, but they turn up beside him again and again.</p>
+<h2 style="margin-top:28px">North, to get around the law</h2>
+<p>In August 1883 the paper reported that Hartley was among several Fairview hunters, impatient with the Ohio law on chicken hunting, who meant to leave the next week for Indiana and its prairie chickens.${cite(1)}</p>
+<p>That December he spent a week in camp on the <a href="#place-sterling">Marsh Creek near Granton</a> after ducks and geese, with H. C. Garrow, W. F. Tanner and Will Hadley.${cite(2)} The trip has <a href="#event-hunt1883">its own event page</a>.</p>
+${pf(['thomas-1','“Vote for T. E. Hartley,” 1882: the hunter in his day job'],'3/2')}
+<p>The following spring he was on the Miller’s Pond with Tom Rudd and Cal Norris. The party came home with sixty geese and hundreds of ducks.${cite(3)}</p>
+<h2 style="margin-top:28px">A leg full of shot</h2>
+<p>Not every trip went well. In November 1884 Thomas came back with a leg full of shot, courtesy of Fred Voss.${cite(4)}</p>
+<blockquote style="margin:22px 0;padding:0 0 0 18px;border-left:3px solid var(--ink);font-size:var(--t-lg)">Hundreds of ducks, geese, quail and other birds.</blockquote>
+<p>Two years later he took a railway job in Chicago, and the hunting items stop.</p></div>
+<section aria-labelledby="hfn" style="margin-top:32px"><h2 id="hfn" style="font-size:var(--t-lg)">Sources</h2><ol class="sm" style="padding-left:20px">
+<li id="fn1">The Fairview Daily Champion, 11 Aug 1883, p. 4. Newspapers.com.</li>
+<li id="fn2"><a href="#record-hunt83">Hunters return from the Marsh Creek</a>, 20 Dec 1883.</li>
+<li id="fn3"><a href="#record-platte84">Hunting party back from the Miller’s Pond</a>, 1 Apr 1884.</li>
+<li id="fn4">Western Courier (Fairview), 16 Nov 1884, p. 8. Newspapers.com.</li></ol></section>
+<details style="margin-top:20px"><summary class="sm">How this post is written</summary><pre style="font-size:var(--t-xs);white-space:pre-wrap;background:var(--soft);padding:12px">[[photo:hunt1883-0 "Camp on the Marsh Creek, December 1883"]]
+
+[[person:thomas]] was Clerk of the District Court in [[place:fairview]] ...
+
+That December he spent a week in camp on the [[place:sterling|Marsh Creek near Granton]]
+after ducks and geese.[[source:hunt83]] The trip has [[event:hunt1883|its own event page]].</pre><p class="xs mut">References are IDs. The build turns them into links with hover cards, photo figures with captions, and numbered citations. A broken ID fails the build.</p></details>
+</article>
+<aside class="rail" style="margin-top:12px"><div class="box"><div class="boxh">In this story</div>
+<div class="role"><div><i>People</i>${pl('thomas')}<br><span class="mut sm">Not in the tree: Otto Brenner, Tom Rudd, Hank Garrow, Amos Brown, G. F. Tanner, Fred Voss, Will Hadley, Cal Norris</span></div></div>
+<div class="role"><div><i>Places</i>${plc('fairview')} · ${plc('sterling')}</div></div>
+<div class="role"><div><i>Events</i><a href="#event-hunt1883">Marsh Creek hunt, Dec 1883</a></div></div>
+<div class="role"><div><i>Sources</i>4 cited · 2 with record pages</div></div>
+<div class="role"><div><i>Photos</i><a href="#gallery-hunt1883">Hunt gallery</a> · <a href="#photo-thomas-1">Campaign notice</a></div></div></div>
+<div class="box sm" style="padding:12px 14px">More about Thomas: <a href="#person-thomas">his page</a> · 8 short newspaper stories</div></aside></div>
+${footer(s.title)}`}
+
+const IDX=[...Object.keys(P).filter(k=>!P[k].living).map(k=>[P[k].n,'Person · '+P[k].y,'#person-'+k]),...Object.keys(PL).map(k=>[PL[k].n,'Place · '+PL[k].k,'#place-'+k]),...Object.keys(EV).map(k=>[EV[k].title,'Event','#event-'+k]),...Object.keys(ST).map(k=>[ST[k].title,'Story','#story-'+k]),...R.map(r=>[r.title,'Source · '+r.date,'#record-'+r.id])];
+function sres(q){q=q.trim().toLowerCase();if(!q)return'';const a=IDX.filter(x=>(x[0]+' '+x[1]).toLowerCase().includes(q)).slice(0,8);return a.length?a.map(x=>`<a class="row" href="${x[2]}" style="text-decoration:none"><span class="ti">${x[0]}<small>${x[1]}</small></span></a>`).join(''):'<p class="sm mut" style="padding:10px">Nothing found. Try a surname or a town.</p>'}
+function home(){const dead=Object.keys(P).filter(k=>!P[k].living).length;
+ const card=(h,t,d,x)=>`<a class="evc" href="${h}"><span class="ph" style="display:block;height:${x||70}px;margin-bottom:8px"></span><b style="font-weight:600">${t}</b><br><span class="sm mut">${d}</span></a>`;
+ return `<div class="hdr" style="margin-top:32px;align-items:stretch">
+<div class="main" style="justify-content:center"><p class="kind">The Hartley and Bradford families</p><h1>Family History Archive</h1>
+<p style="font-size:var(--t-lg);max-width:560px;margin:0">People, places, photographs and records from one family’s history, with the evidence behind every fact.</p>
+<div style="max-width:560px"><input class="ctl" id="hq" type="search" placeholder="Search a name, a town, a record…" aria-label="Search the archive" style="width:100%;font-size:var(--t-md);padding:12px 14px;min-height:48px"><div id="hres" class="list" style="border-top:0"></div>
+<p class="sm mut" style="margin:8px 0 0">Try: <button class="btn" data-hq="Hartley">Hartley</button> <button class="btn" data-hq="Fairview">Fairview</button> <button class="btn" data-hq="census">census</button> <button class="btn" data-hq="hunt">hunt</button></p></div></div>
+<a href="#person-thomas" style="flex:1 1 340px;max-width:460px;text-decoration:none;color:var(--ink);border:1px solid var(--line);border-radius:var(--r);display:flex;flex-direction:column"><span class="ph" style="display:block;flex:1;min-height:200px;border:0"></span><span style="padding:14px 16px;display:block"><span class="xs mut">Featured ancestor</span><br><b style="font-size:var(--t-lg);font-weight:600">Thomas Edward Hartley, 1840–1941</b><br><span class="sm">Civil War sergeant, Ohio court clerk, and a keen hunter who lived to 100.</span></span></a></div>
+
+<section id="feat" aria-label="Featured newspaper article">${feat()}</section>
+
+<section aria-labelledby="hl"><h2 id="hl">Start with a family line</h2><div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr))">
+${card('#family-thomas','Hartley','Millbrook, N.Y. → Madison → Fairview → Los Angeles · from 1781')}
+${card('#person-margaret','Cole','Margaret Cole’s family · Fairview, Ohio')}
+${card('#person-chastina','Reed','Chastina Augusta Reed’s family · parents unknown')}
+${card('#','Bradford','Sample placeholder line')}</div><p class="xs mut">Each line opens a family group page: a couple, their children, and the way up and down the tree.</p></section>
+
+<section aria-labelledby="hw2"><h2 id="hw2">Or explore another way</h2><div class="two" style="margin-top:0;gap:20px">
+<div style="flex:1 1 300px;margin-top:14px"><h3 class="sm mut">By place</h3><div class="map" style="max-width:none;height:190px;margin-top:8px">${[['losangeles',8,58],['sandiego',13,76],['saltlake',25,36],['fairview',50,50],['madison',58,22],['chicago',65,38],['lockport',76,14]].map(x=>`<a class="pin" href="#place-${x[0]}" style="left:${x[1]}%;top:${x[2]}%">${PL[x[0]].n.split(',')[0]}</a>`).join('')}</div><p class="sm"><a href="#">All ${Object.keys(PL).length} places →</a></p></div>
+<div style="flex:1 1 300px;margin-top:14px"><h3 class="sm mut">By time</h3><div class="bar" style="margin-top:8px">${[['1700s',1],['1800–1849',4],['1850–1899',9],['1900–1949',2]].map(c=>`<button class="seg" style="flex-grow:1" title="${c[1]} people born">${c[0]}</button>`).join('')}</div><p class="xs mut">People born in each period. Click to browse them.</p>
+<h3 class="sm mut" style="margin-top:16px">By chart</h3><p class="sm" style="margin:6px 0 0"><a href="#charts">Fan chart</a> · <a href="#charts">Pedigree</a> · <a href="#charts">Descendants</a> · <a href="#family-thomas">Family group sheet</a></p></div>
+<div style="flex:1 1 300px;margin-top:14px"><h3 class="sm mut">Are you family?</h3><div class="oq" style="margin-top:8px"><p class="sm" style="margin:0">Every page says how its person is related to Alex, with the chain of people in between.</p><p class="sm" style="margin:8px 0 0"><a href="#related">How are two people related? →</a></p></div></div></div></div></section>
+
+<section aria-labelledby="hs2"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap"><h2 id="hs2">Stories</h2><a class="sm" href="#">All stories →</a></div>
+<div class="two" style="margin-top:0;gap:20px"><a href="#story-hunting" style="flex:2 1 420px;margin-top:14px;text-decoration:none;color:var(--ink);display:flex;flex-wrap:wrap;gap:16px;border:1px solid var(--line);border-radius:var(--r);padding:14px"><span class="ph" style="flex:1 1 200px;min-height:130px"></span><span style="flex:2 1 240px"><span class="xs mut">Story · Fairview</span><br><b style="font-size:var(--t-lg);font-weight:600">${ST.hunting.title}</b><br><span class="sm">${ST.hunting.dek}</span></span></a>
+<div style="flex:1 1 280px;margin-top:14px"><h3 class="sm mut">Short newspaper stories</h3><ul class="sm" style="padding-left:18px;margin:8px 0 0">${stories.slice(0,4).map(s=>`<li><a href="#person-thomas">${s[0]}</a></li>`).join('')}</ul></div></div></section>
+
+<section class="two" style="margin-top:0;gap:28px">
+<div style="flex:1 1 300px"><h2>Recently added</h2><dl><div><dt><a href="#record-hunt83">Hunters return from the Marsh Creek</a></dt><dd>Source</dd></div><div><dt><a href="#event-hunt1883">Marsh Creek hunt, 1883</a></dt><dd>Event</dd></div><div><dt><a href="#place-fairview">Fairview, Ohio</a></dt><dd>Place</dd></div><div><dt><a href="#photo-thomas-0">Hartley family group photo</a></dt><dd>Photo</dd></div></dl></div>
+<div style="flex:1 1 300px"><h2>This month in the family</h2><dl><div><dt>20 Dec 1883</dt><dd>${P.thomas.n.split(' ')[0]} returns from <a href="#event-hunt1883">the hunt</a></dd></div><div><dt>27 Dec 1880</dt><dd>A Christmas column teases the clerk about fees</dd></div></dl></div>
+<div class="oq" style="flex:1 1 300px"><h2 style="font-size:var(--t-lg)">Help wanted</h2><ul class="sm" style="padding-left:18px"><li>Who were ${pl('chastina')}’s parents?</li><li>Where is the 1850 census entry for the Hartley family?</li><li>How did Thomas meet Margaret?</li></ul><p class="sm">Know something? Contact Alex.</p></div></section>
+<footer class="foot"><span>${dead} people · ${Object.keys(PL).length} places · ${R.length} sources in this prototype</span><span><a href="#">About and method</a> · <a href="#">Privacy and living people</a> · <a href="#">Contact</a> · <a href="#">What’s new</a></span></footer>`}
+
+let ch={type:'fan',root:'warren',gen:4,dates:true,hide:true,shade:true,walls:true,paper:'Letter',land:true,preview:true};
+const sn=n=>{const m=n.match(/^(\S+).*\((.+?)\)/);if(m)return m[1]+' '+m[2];const t=n.replace(/\(.*?\)\s*/,'').replace(' Jr.','').split(' ');return t.length>2?t[0]+' '+t[t.length-1]:t.join(' ')};
+const clab=id=>!id?'Unknown':P[id].living&&ch.hide?'Living':sn(P[id].n);
+function slots(root,G){const a=[null,root];for(let i=1;i<2**(G-1);i++){const p=a[i],pr=p?P[p].par:[];const f=pr.find(x=>P[x].s=='m')||(pr.length&&P[pr[0]].s!='f'?pr[0]:null);a[2*i]=f||null;a[2*i+1]=pr.find(x=>P[x].s=='f'&&x!=f)||null}return a}
+const cfill=(id,side)=>!id?'fill:var(--bg);stroke-dasharray:4 3':`fill:var(${ch.shade?(side?'--female':'--male'):'--soft'})`;
+function fan(){const G=ch.gen,a=slots(ch.root,G),cx=400,cy=400,r0=70,w=(385-r0)/(G-1);let o='';
+ for(let g=1;g<G;g++)for(let i=0;i<2**g;i++){const id=a[2**g+i],a1=Math.PI-i*Math.PI/2**g,a2=Math.PI-(i+1)*Math.PI/2**g,ri=r0+(g-1)*w,ro=ri+w,pt=(r,t)=>`${(cx+r*Math.cos(t)).toFixed(1)} ${(cy-r*Math.sin(t)).toFixed(1)}`;
+  if(!id&&!ch.walls&&!(a[(2**g+i)>>1]))continue;
+  const am=(a1+a2)/2,rm=(ri+ro)/2,deg=am*180/Math.PI,x=cx+rm*Math.cos(am),y=cy-rm*Math.sin(am),radial=g>=4,rot=radial?(deg>90?180-deg:-deg):90-deg,nm=clab(id),yrs=id&&ch.dates&&!radial&&!(P[id].living&&ch.hide)?P[id].y:'';
+  o+=`<g ${id?`data-root="${id}" style="cursor:pointer"`:''}><path d="M${pt(ri,a1)}L${pt(ro,a1)}A${ro} ${ro} 0 0 1 ${pt(ro,a2)}L${pt(ri,a2)}A${ri} ${ri} 0 0 0 ${pt(ri,a1)}Z" style="${cfill(id,i>=2**g/2)};stroke:var(--ink);stroke-width:.8"/><text transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot.toFixed(1)})" text-anchor="middle" style="fill:var(${id?'--ink':'--mut'});font-size:${radial?10:g==3?11:13}px"><tspan x="0" dy="${yrs?'-2':'4'}">${nm.slice(0,radial?13:22)}</tspan>${yrs?`<tspan x="0" dy="14" style="fill:var(--mut);font-size:10px">${yrs.slice(0,16)}</tspan>`:''}</text></g>`}
+ const r=P[ch.root];o+=`<path d="M${cx-r0} ${cy}A${r0} ${r0} 0 0 1 ${cx+r0} ${cy}Z" style="fill:var(--ink)"/><text x="${cx}" y="${cy-28}" text-anchor="middle" style="fill:var(--bg);font-size:var(--t-sm);font-weight:600">${clab(ch.root)}</text><text x="${cx}" y="${cy-12}" text-anchor="middle" style="fill:var(--bg);font-size:10px">${ch.dates&&!(r.living&&ch.hide)?r.y:''}</text>`;
+ return `<svg viewBox="0 0 800 410" width="100%" role="img" aria-label="Fan chart of the ancestors of ${clab(ch.root)}">${o}</svg>`}
+function pedigree(){const G=ch.gen,a=slots(ch.root,G),bw=160,bh=36,cw=190,W=20+G*cw,H=Math.max(2**(G-1)*46,220);let o='';
+ for(let g=0;g<G;g++)for(let i=0;i<2**g;i++){const s=2**g+i,id=a[s];if(!id&&(!ch.walls||!a[s>>1]))continue;const x=10+g*cw,y=H*(i+.5)/2**g;
+  if(g>0){const py=H*((i>>1)+.5)/2**(g-1);o+=`<path d="M${x-cw+bw} ${py}H${x-15}V${y}H${x}" style="fill:none;stroke:var(--mut)"/>`}
+  o+=`<g ${id?`data-root="${id}" style="cursor:pointer"`:''}><rect x="${x}" y="${y-bh/2}" width="${bw}" height="${bh}" style="${g==0?'fill:var(--bg);stroke-width:2':cfill(id,g>0&&i>=2**g/2)};stroke:var(--ink)"/><text x="${x+8}" y="${y-(ch.dates&&id?2:-4)}" style="fill:var(${id?'--ink':'--mut'});font-size:var(--t-xs);font-weight:${g==0?600:400}">${clab(id)}${!id?' · brick wall':''}</text>${ch.dates&&id&&!(P[id].living&&ch.hide)?`<text x="${x+8}" y="${y+12}" style="fill:var(--mut);font-size:10px">${P[id].y}</text>`:''}</g>`}
+ return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Pedigree chart of ${clab(ch.root)}">${o}</svg>`}
+function descend(){const f=(id,d)=>{const p=P[id],hid=p.living&&ch.hide;return `<li style="margin:4px 0">${hid?'<span class="mut">Living</span>':`<button class="btn" data-root="${id}" style="font-size:var(--t-sm);border-color:${d==0?'var(--ink)':'var(--line)'};font-weight:${d==0?600:400}">${sn(p.n)}</button>`}${ch.dates&&!hid?` <span class="xs mut">${p.y}</span>`:''}${p.sp.length&&!hid?` <span class="sm mut">m. ${p.sp.map(s=>sn(P[s].n)).join(', ')}</span>`:''}${p.kids.length&&d<ch.gen-1?`<ul style="list-style:none;margin:0 0 0 14px;padding-left:18px;border-left:1px solid var(--mut)">${p.kids.map(k=>f(k,d+1)).join('')}</ul>`:''}</li>`};
+ return `<ul style="list-style:none;padding:0;margin:0;text-align:left">${f(ch.root,0)}</ul>`}
+function chartBody(){const t={fan:['Ancestors of',fan],ped:['Pedigree of',pedigree],desc:['Descendants of',descend]}[ch.type],ar={Letter:[11,8.5],A4:[297,210],Tabloid:[17,11]}[ch.paper],r=ch.land?ar[0]/ar[1]:ar[1]/ar[0];
+ const body=t[1](),title=`<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--ink);padding-top:6px;margin-top:10px;font-size:var(--t-xs)"><b>${t[0]} ${clab(ch.root)} · ${ch.gen} generations</b><span class="mut">${ch.shade&&ch.type!='desc'?'Blue: father’s side · lilac: mother’s side · ':''}${ch.walls&&ch.type!='desc'?'dashed: not yet known · ':''}Family History Archive · printed [date]</span></div>`;
+ return ch.preview?`<div style="max-width:${ch.land?980:640}px;margin:0 auto;aspect-ratio:${r.toFixed(3)};border:1px solid var(--mut);box-shadow:0 4px 18px rgb(0 0 0/.12);padding:3%;display:flex;flex-direction:column;background:var(--bg)"><div style="flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden">${body}</div>${title}</div><p class="xs mut" style="text-align:center">${ch.paper} · ${ch.land?'landscape':'portrait'} · fits on one page</p>`:`<div class="scroll">${body}</div>`}
+function charts(){const sel=(id,opts,v)=>`<select class="ctl" id="${id}">${opts.map(o=>`<option value="${o[0]}"${o[0]==v?' selected':''}>${o[1]}</option>`).join('')}</select>`,cb=(k,l)=>`<label class="sm"><input type="checkbox" data-chk="${k}"${ch[k]?' checked':''}> ${l}</label>`;
+ return `<p class="crumbs"><a href="#home">Home</a> › Charts</p><h1 style="margin-top:6px">Family tree charts</h1><p class="sm" style="margin:6px 0 0"><a href="#related">How are two people related? →</a></p><p class="mut sm" style="margin:6px 0 0">Click anyone in the chart to open their page or restart the chart from them.</p>
+<div class="tools"><div class="seg3" role="group" aria-label="Chart type">${[['fan','Fan'],['ped','Pedigree'],['desc','Descendants']].map(t=>`<button data-ctype="${t[0]}" aria-pressed="${ch.type==t[0]}">${t[1]}</button>`).join('')}</div>
+<span class="sm mut">Start from</span>${picker('croot','person',ch.root,'',1)}
+<label class="sm mut">Generations ${sel('cgen',[[3,3],[4,4],[5,5]],ch.gen)}</label></div>
+<div class="tools" style="margin-top:8px">${cb('dates','Dates')}${cb('hide','Hide living people')}${cb('shade','Shade by branch')}${cb('walls','Show unknown ancestors')}
+<span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center">${cb('preview','Print preview')}${sel('cpaper',[['Letter','Letter'],['A4','A4'],['Tabloid','Tabloid / A3']],ch.paper)}<div class="seg3"><button data-land="1" aria-pressed="${ch.land}">Landscape</button><button data-land="0" aria-pressed="${!ch.land}">Portrait</button></div></span></div>
+<p id="cselp" style="background:var(--soft);padding:10px 14px;margin-top:16px">${(()=>{const k=ch.sel||ch.root,p=P[k],hid=p.living&&ch.hide;return `<b>${hid?'Living person':p.n}</b> <span class="mut">${hid?'':p.y}${k==ch.root?' · chart starts here':''}</span> &nbsp; ${hid?'':`<a id="csel" href="#person-${k}">Open ${p.s=='f'?'her':p.s=='m'?'his':'their'} page →</a>`}${k!=ch.root?` &nbsp; <button class="btn" data-reroot="${k}">Start the chart from here</button>`:''}`})()}</p>
+<div id="chart" style="margin-top:16px">${chartBody()}</div>
+<p class="xs mut" style="margin-top:14px">On the real site: Print, Save PDF and Save SVG as quiet links here; large charts tile across pages; photos in boxes as an option. Also planned in the same style: hourglass, tree explorer, lifespans timeline, connection tree.</p>`}
+
+const MARR={thomas:'15 February 1871 · Fairview, Ohio'};
+function family(id){const h=P[id];if(!h||!h.sp.length)return'<p>Family not found.</p>';const wf=P[h.sp[0]],kids=h.kids.filter(k=>P[k].par.includes(h.sp[0]));
+ const blk=(k,role)=>{const p=P[k];return `<div style="flex:1 1 320px"><p class="kind">${role}</p><h2 style="margin-top:2px">${pl(k)}</h2><div class="facts" style="margin-top:8px"><div class="fact"><b>Lived</b><span>${p.y}</span></div><div class="fact"><b>Father</b><span>${p.par.filter(x=>P[x].s=='m').map(pl).join('')||'<span class="mut">Unknown</span>'}</span></div><div class="fact"><b>Mother</b><span>${p.par.filter(x=>P[x].s=='f').map(pl).join('')||'<span class="mut">Unknown</span>'}</span></div></div>${p.par.length?`<p class="sm"><a href="#family-${p.par.find(x=>P[x].s=='m')||p.par[0]}">↑ Parents’ family</a></p>`:''}</div>`};
+ return `${crumb([['Home','#home'],['People','#people'],['Family group']])}<p class="kind" style="margin-top:12px">Family group</p><h1>${sn(h.n)} &amp; ${sn(wf.n)}</h1>
+<div class="badges" style="margin-top:10px"><span class="stat n">Prints as a family group sheet</span></div>
+<div class="facts" style="margin-top:14px;max-width:700px"><div class="fact"><b>Married</b><span>${MARR[id]||'—'}${id=='thomas'?' · <a href="#event-wedding1871">event</a>':''}</span></div><div class="fact"><b>Children</b><span>${kids.length}</span></div></div>
+<div class="two" style="margin-top:0;gap:28px"><div style="display:contents">${blk(id,'Husband')}${blk(h.sp[0],'Wife')}</div></div>
+<section aria-labelledby="hk"><h2 id="hk">Children</h2><div class="scroll" style="margin-top:10px"><table><thead><tr><th>#</th><th>Name</th><th>Lived</th><th>Married</th><th>Their family</th></tr></thead><tbody>${kids.map((k,i)=>`<tr><td>${i+1}</td><td>${P[k].living?'<span class="mut">Living</span>':pl(k)}</td><td>${P[k].y}</td><td>${P[k].sp.map(pl).join(', ')||'<span class="mut">—</span>'}</td><td>${P[k].sp.length?`<a href="#family-${k}">↓ family</a>`:P[k].kids.length?'<span class="mut">spouse not recorded</span>':''}</td></tr>`).join('')}</tbody></table></div></section>
+<p class="sm" style="margin-top:20px"><a href="#charts">See this family in a chart →</a> · <a href="#person-carol">A family with two marriages →</a></p>${footer(sn(h.n)+' and '+sn(wf.n)+' family group')}`}
+
+const bsur=k=>{const n=P[k].n,m=n.match(/\((.+?)\)/);return m?m[1]:n.replace(' Jr.','').split(' ').pop()};
+const crumb=a=>`<p class="crumbs">${a.map(x=>x[1]?`<a href="${x[1]}">${x[0]}</a>`:x[0]).join(' › ')}</p>`;
+const PICK={sperson:v=>{ss.person=v;ss.shown=50;srcList()},splace:v=>{ss.place=v;ss.shown=50;srcList()},gperson:v=>{gs.person=v;gs.shown=60;gGrid()},croot:v=>{ch.root=v;app.innerHTML=charts()},rela:v=>{rel.a=v;$('#relout').innerHTML=relBody()},relb:v=>{rel.b=v;$('#relout').innerHTML=relBody()}};
+const pname=(kind,v)=>v=='All'?'':kind=='place'?PL[v].n:sn(P[v].n)+' ('+P[v].y+')';
+function picker(id,kind,v,any,self){return `<span class="pick" data-pick="${id}" data-kind="${kind}" data-any="${any||''}" data-self="${self?1:''}"><input class="ctl" type="search" role="combobox" aria-expanded="false" aria-label="${any||'Choose'}" placeholder="${any?any+' · type a name':'Type a name'}" value="${pname(kind,v)}" autocomplete="off"><span class="list"></span></span>`}
+function pickMatches(el,q){const kind=el.dataset.kind;q=q.trim().toLowerCase();if(!q)return[];
+ const keys=kind=='place'?Object.keys(PL):Object.keys(P).filter(k=>!P[k].living||(el.dataset.self&&k=='alex'));
+ return keys.filter(k=>(kind=='place'?PL[k].n:P[k].n).toLowerCase().includes(q)).slice(0,8)}
+function pickShow(el,q){const m=pickMatches(el,q),kind=el.dataset.kind,l=el.querySelector('.list');
+ l.innerHTML=(el.dataset.any&&!q.trim()?`<button class="row" data-val="All"><span class="ti">${el.dataset.any}</span></button>`:'')+m.map(k=>`<button class="row" data-val="${k}"><span class="ti">${kind=='place'?PL[k].n:P[k].n}<small>${kind=='place'?PL[k].k:P[k].y}</small></span></button>`).join('')+(q.trim()&&!m.length?'<span class="row mut sm">No match</span>':'')+(m.length==8?'<span class="row mut xs">Keep typing to narrow the list</span>':'');
+ el.querySelector('input').setAttribute('aria-expanded',!!l.innerHTML)}
+function pickSet(el,v){el.querySelector('.list').innerHTML='';el.querySelector('input').value=pname(el.dataset.kind,v);PICK[el.dataset.pick](v)}
+let pq='';
+function peopleBody(){const ks=Object.keys(P).filter(k=>!P[k].living),row=k=>`<a class="row" href="#person-${k}"><span class="d"><b>${P[k].y}</b></span><span class="ti">${P[k].n}<small>${viewerLine(k)}</small></span></a>`;
+ if(pq.trim()){const m=ks.filter(k=>P[k].n.toLowerCase().includes(pq.toLowerCase()));return `<p class="sm mut">${m.length} ${m.length==1?'person matches':'people match'}${m.length>50?' · showing the first 50':''}</p><div class="list">${m.slice(0,50).map(row).join('')}</div>`}
+ const g={};ks.forEach(k=>(g[bsur(k)]=g[bsur(k)]||[]).push(k));const sur=Object.keys(g).sort(),letters=[...new Set(sur.map(s=>s[0]))];
+ return `<p class="sm" style="letter-spacing:.08em">${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(c=>letters.includes(c)?`<a href="#" data-jump="L${c}"><b>${c}</b></a>`:`<span class="mut">${c}</span>`).join(' ')}</p>
+<div class="list" style="margin-top:12px">${sur.map((s,i)=>`<details id="${s[0]!=(sur[i-1]||' ')[0]?'L'+s[0]:''}"${g[s].length==Math.max(...sur.map(x=>g[x].length))?' open':''} style="border-bottom:1px solid var(--line)"><summary class="row" style="border:0;list-style-position:inside"><span class="ti" style="display:inline"><b>${s}</b></span><span class="n">${g[s].length} ${g[s].length==1?'person':'people'}</span></summary><div style="padding:0 0 12px 24px">${g[s].slice(0,50).map(row).join('')}${g[s].length>50?'<button class="btn">Show 50 more</button>':''}</div></details>`).join('')}</div>`}
+function idxPeople(){return `${crumb([['Home','#home'],['People']])}<h1 style="margin-top:8px">People</h1><p class="mut">Search by name, or browse surnames. Living people are not listed.</p>
+<div class="tools"><input class="ctl" id="pq" type="search" placeholder="Search 2,000 people by name" aria-label="Search people" value="${pq}" style="flex:0 1 360px;font-size:var(--t-md);min-height:44px"><a class="sm" href="#charts">Charts →</a><a class="sm" href="#related">How are two people related? →</a></div>
+<div id="pbody" style="margin-top:16px">${peopleBody()}</div>
+<p class="xs mut" style="margin-top:20px">Built for about 2,000 people: nobody is listed until you search or open a surname; surnames show a count; long surnames load 50 at a time. The prototype holds ${Object.keys(P).filter(k=>!P[k].living).length}.</p>`}
+function idxPlaces(){return `${crumb([['Home','#home'],['Places']])}<h1 style="margin-top:8px">Places</h1><p class="mut">Every place in the archive, with the people and sources connected to it.</p>
+<div class="tools"><input class="ctl" type="search" placeholder="Search places" aria-label="Search places" data-filter=".plrow" style="flex:0 1 320px"><span class="xs mut">With hundreds of places this list groups by country and state, and opens on the map.</span></div><div class="list" style="margin-top:12px">${Object.keys(PL).map(k=>{const p=PL[k],n=k=='fairview'?6:(p.ppl||[]).length,sc=R.filter(r=>r.places.includes(k)).length;return `<a class="row plrow" href="#place-${k}" style="text-decoration:none"><span class="t">${p.k}</span><span class="ti">${p.n}<small>${p.w.join(' › ')}</small></span><span class="n">${n} people · ${sc} sources</span></a>`}).join('')}</div>`}
+let ss={type:'All',person:'All',place:'All',dec:'All',sort:'date',q:'',shown:50};
+const SRC=()=>[...R,{id:'census40',href:'#census-1940',date:'15 Apr 1940',ord:1940.3,type:'Census',title:'1940 U.S. census — household of Warren Hartley, Los Angeles',repo:'NARA T627, roll 423',people:[['warren','Head'],['marian','Wife'],['roland','Son']],places:['losangeles'],claims:[]}];
+function srcList(){const all=SRC();let a=all.filter(r=>(ss.type=='All'||r.type==ss.type)&&(ss.person=='All'||r.people.some(p=>p[0]==ss.person))&&(ss.place=='All'||r.places.includes(ss.place))&&(ss.dec=='All'||Math.floor(r.ord/10)*10==ss.dec)&&(!ss.q||(r.title+' '+r.repo+' '+r.claims.map(c=>c[1]).join(' ')+' '+r.people.map(p=>p[0]?P[p[0]].n:p[2]).join(' ')).toLowerCase().includes(ss.q.toLowerCase())));
+ const key=ss.sort=='type'?r=>r.type:ss.sort=='repo'?r=>r.repo.split(' · ')[0]:r=>Math.floor(r.ord/10)*10+'s';
+ a.sort(ss.sort=='type'?(x,y)=>x.type.localeCompare(y.type)||x.ord-y.ord:ss.sort=='repo'?(x,y)=>x.repo.localeCompare(y.repo)||x.ord-y.ord:ss.sort=='new'?(x,y)=>y.ord-x.ord:(x,y)=>x.ord-y.ord);
+ let h='',last=null;for(const r of a.slice(0,ss.shown)){const k=key(r);if(k!==last){h+=`<div class="grp">${k} · ${a.filter(x=>key(x)==k).length}</div>`;last=k}const c=r.claims.filter(x=>x[0]=='⚠').length;
+  h+=`<a class="row" href="${r.href||'#record-'+r.id}"><span class="ph"></span><span class="d"><b>${r.date}</b></span><span class="t">${r.type}</span><span class="ti">${r.title}<small>${r.repo} · ${r.people.filter(p=>p[0]&&!P[p[0]].living).map(p=>sn(P[p[0]].n)).join(', ')}</small></span><span class="n">${r.claims.length?r.claims.length+' claims':'every field'}${c?` · <span class="bad">⚠ ${c}</span>`:''}</span></a>`}
+ $('#slist').innerHTML=h||'<p class="mut" style="padding:14px 6px">No sources match. <button class="btn" id="sclear">Clear filters</button></p>';
+ if(a.length>ss.shown)$('#slist').insertAdjacentHTML('beforeend','<p style="text-align:center"><button class="btn" id="smore">Show 50 more</button></p>');$('#scount').textContent=`Showing ${Math.min(a.length,ss.shown)} of ${a.length}${a.length<all.length?' (filtered from '+all.length+')':''}`;document.querySelectorAll('[data-stype]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.stype==ss.type))}
+function idxSources(){const all=SRC(),types=[...new Set(all.map(r=>r.type))].sort(),ppl=[...new Set(all.flatMap(r=>r.people.map(p=>p[0]).filter(p=>p&&!P[p].living)))],pls=[...new Set(all.flatMap(r=>r.places))],decs=[...new Set(all.map(r=>Math.floor(r.ord/10)*10))].sort();
+ const sel=(id,first,opts,v)=>`<select class="ctl" id="${id}"><option value="All">${first}</option>${opts.map(o=>`<option value="${o[0]}"${o[0]==v?' selected':''}>${o[1]}</option>`).join('')}</select>`;
+ return `${crumb([['Home','#home'],['Sources']])}<h1 style="margin-top:8px">Sources</h1><p class="mut">Every record in the archive. Each opens its own page. Built for about 10,000: narrow by type, person, place or decade; the list loads 50 at a time.</p>
+<div class="gtools"><div role="group" aria-label="Type" style="display:flex;flex-wrap:wrap;gap:16px">${['All',...types].map(t=>`<button class="chip" data-stype="${t}">${t}</button>`).join('')}</div>
+${picker('sperson','person',ss.person,'Any person')}${picker('splace','place',ss.place,'Any place')}
+<label class="sm mut">Decade ${sel('sdec','Any',decs.map(d=>[d,d+'s']),ss.dec)}</label>
+<label class="sm mut">Sort <select class="ctl" id="ssort">${[['date','Oldest first'],['new','Newest first'],['type','By type'],['repo','By publication']].map(o=>`<option value="${o[0]}"${o[0]==ss.sort?' selected':''}>${o[1]}</option>`).join('')}</select></label>
+<input class="ctl" id="sq" type="search" placeholder="Search sources" aria-label="Search sources" value="${ss.q}" style="flex:0 1 180px">
+<span class="sm mut" id="scount" style="margin-left:auto"></span></div>
+<div class="list" id="slist" style="margin-top:8px;border-top:0"></div>`}
+function idxStories(){return `${crumb([['Home','#home'],['Stories & events']])}<h1 style="margin-top:8px">Stories &amp; events</h1>
+<section><h2>Stories</h2><div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))"><a class="evc" href="#story-hunting"><span class="ph" style="display:block;height:110px;margin-bottom:8px"></span><b>${ST.hunting.title}</b><br><span class="sm mut">${ST.hunting.dek}</span></a></div></section>
+<section><h2>Events</h2><div class="list" style="margin-top:12px">${Object.keys(EV).map(k=>`<a class="row" href="#event-${k}" style="text-decoration:none"><span class="t">${EV[k].type}</span><span class="ti">${EV[k].title}<small>${EV[k].date} · ${PL[EV[k].place].n}</small></span><span class="n">${EV[k].att.length} people</span></a>`).join('')}</div></section>
+<section><h2>Short newspaper stories</h2><ul>${stories.map(s=>`<li><a href="#person-thomas">${s[0]}</a> <span class="xs mut">· ${s[1]}</span></li>`).join('')}</ul></section>`}
+function idxPhotos(){return `${crumb([['Home','#home'],['Photos']])}<h1 style="margin-top:8px">Photos</h1><p class="mut">Galleries by person, place and event. Each photo appears once, with its back and other versions inside.</p>
+<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">${['thomas','fairview','hunt1883'].map(k=>{const g=gal(k);return `<a class="evc" href="#gallery-${k}"><span class="ph" style="display:block;height:130px;margin-bottom:8px"></span><b>${g.cfg.t}</b><br><span class="sm mut">${g.items.length} photos · ${g.cfg.albums.length} albums</span></a>`}).join('')}</div>`}
+function design(){const sw=(v,n,u)=>`<div><i style="background:var(${v})"></i><b>${n}</b><br><span class="mut">${u}</span></div>`;
+ return `${crumb([['Home','#home'],['Design notes']])}<p class="kind" style="margin-top:12px">Reference</p><h1>Design notes</h1><p style="font:400 19px/1.7 var(--serif);max-width:720px">The look follows the two sites you liked most, family.timothydeparis.com and georgedeparis.com: a white page laid over a photograph, an italic serif title, bookish headings, plain facts with small icons, and scans shown large with captions. It should read as one person’s family history, not as an app.</p>
+<section><h2>Borrowed, and from where</h2><dl>
+<div><dt>Centred site title, serif menu, banner photograph, white sheet over it</dt><dd>Timothy de Paris</dd></div>
+<div><dt>“Key facts” block: bold label, thick black rule, icon rows; second column beside it</dt><dd>Timothy de Paris</dd></div>
+<div><dt>Record cards: thumbnail, bold date, age, type tag, one line</dt><dd>Timothy’s timeline</dd></div>
+<div><dt>Narrative in a serif, figures centred with “Fig.” captions and a link to the record</dt><dd>Timothy de Paris</dd></div>
+<div><dt>Pale blue and lilac boxes in family trees</dt><dd>Timothy’s tree</dd></div>
+<div><dt>Story and photo cards: image, bold title, italic line; scan first on source pages</dt><dd>George de Paris</dd></div>
+<div><dt>Family written as sentences; sections for stories, research notes, open questions</dt><dd>Your WikiTree page</dd></div>
+<div><dt>Summary panel beside the text; labelled non-family connections; citation line</dt><dd>Australian Dictionary of Biography</dd></div></dl></section>
+<section><h2>Colour</h2><div class="sw">${sw('--bg','White','The page')}${sw('--page','Soft grey','Behind the page')}${sw('--ink','Black','Text, thick rules')}${sw('--mut','Grey','Captions, labels')}${sw('--line','Light rule','Row dividers')}${sw('--soft','Panel','Open questions, claims panel')}${sw('--link','Red','Links, map pins, conflict marks')}${sw('--ok','Green','Agreeing claims')}${sw('--male','Pale blue','Men in trees and charts')}${sw('--female','Lilac','Women in trees and charts')}${sw('--ph','Placeholder','Where a photo or scan goes')}</div><p class="sm mut">Black, white and one red. Blue and lilac appear only in trees. Each has a dark-mode value.</p></section>
+<section><h2>Type</h2><dl>
+<div><dt style="font:italic 400 40px/1.1 var(--script)">Family History Archive</dt><dd>Playfair Display italic · site title only</dd></div>
+<div><dt style="font:900 40px/1.1 var(--serif)">Thomas Edward Hartley</dt><dd>Playfair Display 900 · page titles, 34–48</dd></div>
+<div><dt style="font:700 34px/1.2 var(--serif)">Life story</dt><dd>Playfair Display 700 · section headings, 34; chapters 26</dd></div>
+<div><dt style="font:400 19px/1.6 var(--serif)">By 1858 Thomas was studying Classics at the University of Wisconsin.</dt><dd>Playfair Display 400 · narrative, 19</dd></div>
+<div><dt>3 March 1840 · Millbrook, Orchard County, New York</dt><dd>Lato 400 · facts and lists, 17</dd></div>
+<div><dt style="font-weight:700">Key facts</dt><dd>Lato 700 · small headings over a thick rule</dd></div>
+<div><dt class="sm" style="font-style:italic;color:var(--mut)">Fig. 1 — 1860 census, Madison Ward 2.</dt><dd>Lato italic · captions, page type, notes, 13–15</dd></div></dl></section>
+<section><h2>Layout</h2><ul><li>One white sheet, up to 1180 wide, overlapping the banner photograph by 72.</li><li>56 between sections; no rules between sections, just space and a large heading.</li><li>Small headings sit on a 3px black rule; rows under them are divided by light rules.</li><li>Figures are centred, up to 640 wide, caption beneath.</li><li>Controls are plain text with an underline when active. No pills, stamps or boxed buttons.</li><li>Rounded 4–6px corners on images-as-cards and tree boxes only.</li></ul></section>
+<section><h2>Samples</h2><div class="two" style="margin-top:0"><div style="flex:1 1 420px;margin-top:16px"><p class="kf">Key facts</p><div class="facts"><div class="fact"><b>Born</b><span>3 March 1840 · <a href="#place-lockport">Millbrook, New York</a></span></div><div class="fact"><b>Died</b><span>19 January 1941 · aged 100</span></div><div class="fact"><b>Research</b><span>Researching: early life still open.</span></div></div>
+<div class="tools"><div class="seg3"><button aria-pressed="true">Fan</button><button>Pedigree</button></div><button class="btn">Small button</button></div></div>
+<div style="flex:1 1 420px;margin-top:16px"><div class="krec" style="margin:0">${R.filter(r=>r.id=='burial').map(r=>`<a class="kcard" href="#record-${r.id}"><span class="ph"></span><span><b>${r.date}</b><br><span class="mut">aged ${r.age}</span><br><span class="tag">${r.type}</span></span><span class="ks">${r.title}</span></a>`).join('')}</div><div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><a class="node s-m me" href="#person-thomas">Thomas Edward Hartley<small>1840–1941</small></a><a class="node s-f" href="#person-margaret">Margaret Cole<small>1850–1891</small></a><span class="node unk">Unknown<small>brick wall</small></span></div></div></div></section>`}
+
+let rel={a:'alex',b:'thomas'};
+function relBody(){const {a,b}=rel,r=relate(a,b),nm=k=>P[k].living&&k!='alex'?'Living person':P[k].n;
+ const nd=k=>P[k].living&&k!='alex'?`<span class="node unk">Living person</span>`:`<a class="node s-${P[k].s}${k==a||k==b?' me':''}" href="#person-${k}" data-p="${k}">${sn(P[k].n)}<small>${P[k].y}</small></a>`;
+ if(a==b)return'<p class="mut">Pick two different people.</p>';
+ if(!r)return`<p>No connection found between ${nm(a)} and ${nm(b)} in this tree.</p>`;
+ let tree;
+ if(r.apex==null)tree=`<div class="trow">${r.path.map(nd).join('<span class="xs mut">married</span>')}</div>`;
+ else{const A=r.path.slice(0,r.apex).reverse(),B=r.path.slice(r.apex+1),ap=r.path[r.apex],sp=P[ap].sp.find(s=>(!A[0]||P[A[0]].par.includes(s))&&(!B[0]||P[B[0]].par.includes(s)));
+  const col=x=>`<div style="display:flex;flex-direction:column;align-items:center;gap:6px">${x.map(k=>'<span class="mut" aria-hidden="true">│</span>'+nd(k)).join('')}</div>`;
+  tree=`<div class="trow">${nd(ap)}${sp&&A.length&&B.length?'<span class="xs mut">and</span>'+nd(sp):''}</div><div style="display:flex;gap:48px;align-items:flex-start;justify-content:center;flex-wrap:wrap">${A.length?col(A):''}${B.length?col(B):''}</div><p class="xs mut" style="margin:0">${A.length&&B.length?'Common ancestor'+(sp?'s':'')+' at the top; each line runs down to one of the two people.':'A direct line.'}</p>`}
+ return `<p style="font:400 26px/1.3 var(--serif)">${sn(nm(b))} is ${sn(nm(a))}’s <b>${r.label}</b>.</p><div class="tree" style="background:var(--soft);padding:24px 16px">${tree}</div>`}
+function related(){const opts=v=>Object.keys(P).filter(k=>!P[k].living||k=='alex').map(k=>`<option value="${k}"${k==v?' selected':''}>${sn(P[k].n)} (${P[k].y})</option>`).join('');
+ return `${crumb([['Home','#home'],['Charts','#charts'],['How are two people related?']])}<h1 style="margin-top:8px">How are two people related?</h1><p class="mut">Pick any two people. You get the relationship in words and a tree of just the people who connect them.</p>
+<div class="tools"><span class="sm mut">First person</span>${picker('rela','person',rel.a,'',1)}<span class="sm mut">Second person</span>${picker('relb','person',rel.b,'',1)}<button class="btn" id="relswap">Swap</button></div>
+<div id="relout" style="margin-top:20px">${relBody()}</div>
+<p class="xs mut" style="margin-top:20px">Works for ancestors, descendants, siblings, aunts and uncles, cousins of any degree, spouses and in-laws. A third person, half relationships and several paths at once are described in the requirements but not built here.</p>`}
+const NEWS=[...stories.map((s,i)=>({t:s[0],sub:'Fairview newspapers · '+s[1],w:[420,310,260,95,380,60,510,640][i],href:'#person-thomas'})),...R.filter(r=>r.type=='Newspaper').map(r=>({t:r.title,sub:r.repo.split(' · ')[0]+' · '+r.date,w:({marr:40,elect:120,calvin:90,otis83:70,hunt83:110,platte84:90,obit:450})[r.id]||80,href:'#record-'+r.id}))],MINW=150;
+function feat(){const ok=NEWS.filter(n=>n.w>=MINW),n=ok[Math.floor(Math.random()*ok.length)];
+ return `<div class="two" style="margin-top:0;gap:28px;align-items:center"><a href="${n.href}" class="ph" style="flex:1 1 300px;max-width:420px;min-height:230px;margin-top:16px;display:block" aria-label="Clipping"></a><div style="flex:2 1 380px;margin-top:16px"><p class="kind">From the newspapers · ${n.sub}</p><h2 style="margin-top:6px"><a href="${n.href}" style="color:var(--ink)">${n.t}</a></h2><p style="font:400 19px/1.7 var(--serif)">The opening lines of the article’s transcription appear here, followed by a link to read the rest with the clipping beside it.</p><p class="sm mut">${n.w} words (sample count) · <a href="${n.href}">Read the article →</a> · <button class="btn" id="reroll">Show another</button></p><p class="xs mut">Picked at random from articles of ${MINW} words or more: ${ok.length} of ${NEWS.length} qualify. Short notices are never featured.</p></div></div>`}
+
+let blStep=true,blView='hour',blGen=3;
+function blended(){const nd=(l,sub,s,cls)=>`<span class="node s-${s} ${cls||''}" style="display:inline-block;width:138px;padding:6px 4px">${l}${sub?`<small>${sub}</small>`:""}</span>`;
+ const un=(lab,cap,kids,step)=>`<div class="un"><div class="mline"><span>${lab}</span></div><div class="stem"></div><div class="kids">${kids.map(k=>nd(k[0],k[1],k[2],step?'unk':'')).join('')}</div><p class="xs mut" style="text-align:center;margin:8px 0 0">${cap}</p></div>`;
+ const K1=[['Paul Bradford','','m'],['Mary Ann Bradford','','f'],['James Bradford','','m']],K2=[['Joan Lindqvist','','f']],K3=[['Terry Lindqvist','','u'],['Carl Lindqvist','','m'],['Susan Lindqvist','','f']];
+ const par=`<div style="padding-left:215px;display:flex;gap:10px">${nd('Father','not recorded','m','unk')}${nd('Mother','not recorded','f','unk')}</div><div style="margin-left:356px;width:2px;height:16px;background:var(--ink)"></div>`;
+ const row=`<div class="bl" style="padding-top:0">${nd('Arthur Bradford','died · 1st husband','m')}${un('1st marriage','Her children with Arthur',K1)}${nd('Carol Simmons','','f','me')}${un('2nd marriage','Her child with Harold',K2)}${nd('Harold Lindqvist','2nd husband','m')}${blStep?un('his 1st marriage','Her stepchildren',K3,1)+nd('Harold’s first wife','name not given','f','unk'):''}</div>`;
+ const GC={'Paul Bradford':['m. Helen',[['Emily Bradford','','f'],['Hannah Bradford','','f']]],'Mary Ann Bradford':['married twice',[]],'James Bradford':['m. Karen',[['Alex Bradford','you','m'],['Megan Bradford','','f']]],'Joan Lindqvist':['m. Scott',[['Amy','','f'],['Luke','','m']]],'Terry Lindqvist':['never married',[]],'Carl Lindqvist':['m. Gail',[['Owen','','m'],['Tess','','f']]],'Susan Lindqvist':['m. Glenn, Neil, Victor',[['Cody','with Glenn','m']]]};
+ const drow=(lab,kids,step)=>`<div style="padding:10px 0 10px 18px;border-left:2px solid var(--ink);margin-left:clamp(12px,6vw,68px)"><p class="sm mut" style="margin:0 0 8px">${lab}</p>${blGen==3?`<p class="xs mut" style="display:grid;grid-template-columns:138px 20px 1fr;gap:8px;margin:0 0 6px"><span>Children</span><span></span><span>Grandchildren</span></p>`:''}${blGen==2?`<div style="display:flex;flex-wrap:wrap;gap:8px">${kids.map(k=>nd(k[0],k[1],k[2],step?'unk':'')).join('')}</div>`:kids.map(k=>{const g=GC[k[0]];return `<div style="display:grid;grid-template-columns:138px 20px minmax(0,1fr);gap:8px;align-items:center;margin-bottom:8px">${nd(k[0],g?g[0]:'',k[2],step?'unk':'')}<span style="border-top:2px solid var(--ink)"></span><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">${!g?'<span class="sm mut">children not recorded yet</span>':g[1].length?g[1].map(c=>nd(c[0],c[1],c[2],c[1]=='you'?'me':step?'unk':'')).join(''):'<span class="sm mut">no children</span>'}</div></div>`}).join('')}</div>`;
+ const big=`<div class="tree" style="align-items:center"><div class="trow">${nd('Father','not recorded','m','unk')}${nd('Mother','not recorded','f','unk')}<span style="width:24px"></span>${nd('Father','not recorded','m','unk')}${nd('Mother','not recorded','f','unk')}</div><div class="trow">${nd('Arthur Bradford','','m')}<span class="xs mut">married</span><span class="node s-f" style="display:inline-block;width:170px;padding:6px 4px;border:2px solid var(--link)">Carol Simmons<small>2 marriages · see her page</small></span></div><div class="trow">${nd('James Bradford','','m')}<span class="xs mut">married</span>${nd('Karen','','f')}</div><div class="trow">${nd('Alex Bradford','chart starts here','m','me')}</div></div>
+<p class="xs mut">In a fan or pedigree chart she fills one grandparent slot beside Arthur. Those charts follow birth parents only, so Harold, Joan and the stepchildren do not appear. A “2 marriages” note on her box says there is more, and clicking it opens her page. In a descendants chart that starts from her, or from her parents, both marriages appear as separate branches, as in the Descendants view here.</p>`;
+ const view=blView=='big'?big:blView=='anc'?`<div style="padding:20px 0">${par.replace('padding-left:215px','padding-left:0').replace('margin-left:356px','margin-left:142px')}<div style="margin-left:74px">${nd('Carol Simmons','','f','me')}</div></div><p class="xs mut">Ancestors shows birth parents only. Hers aren’t recorded here, so both are dashed.</p>`
+  :blView=='desc'?`<div style="padding:20px 0">${nd('Carol Simmons','','f','me')}${drow('With Arthur Bradford · 1st marriage',K1)}${drow('With Harold Lindqvist · 2nd marriage',K2)}${blStep?drow('Stepchildren · Harold’s 1st marriage',K3,1):''}</div><p class="xs mut">Descendants groups her children by marriage; grandchildren sit to the right of their parent, whose spouse is named under them.</p>`
+  :`<div class="scroll"><div style="padding-top:20px;min-width:max-content">${par}${row}</div></div><p class="xs mut">Hourglass: parents above, marriages left to right in date order, children under the marriage they came from. Dashed boxes are step-relations or people not yet recorded.</p>`;
+ return `${crumb([['Home','#home'],['People','#people'],['Carol Simmons']])}<div class="hdr"><div class="por ph"><span class="mut" style="background:var(--ph);padding:0 4px">No photo yet</span></div><div class="main"><div><h1>Carol Simmons</h1><p class="mut" style="margin:6px 0 0">Shown here only for her Family section. The rest of her page is left out.</p></div>
+<div><p class="kf">Family</p><div class="fam" style="border-top:3px solid var(--ink);padding-top:10px"><p>Wife of <a href="#">Arthur Bradford</a> (first marriage; he died) and <a href="#">Harold Lindqvist</a> (second marriage).</p><p>Mother of <a href="#">Paul</a>, <a href="#">Mary Ann</a> and <a href="#">James</a> with Arthur Bradford, and of <a href="#">Joan</a> with Harold Lindqvist.</p><p>Stepmother of <a href="#">Terry</a>, <a href="#">Carl</a> and <a href="#">Susan</a>.</p></div></div></div></div>
+<section id="family" aria-labelledby="hbf"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center"><h2 id="hbf">Family</h2><div class="tools" style="margin:0"><div class="seg3" role="group" aria-label="Tree view">${[['anc','Ancestors'],['hour','Hourglass'],['desc','Descendants'],['big','In Alex’s chart']].map(t=>`<button data-blv="${t[0]}" aria-pressed="${blView==t[0]}">${t[1]}</button>`).join('')}</div><label class="sm"><input type="checkbox" id="blstep"${blStep?' checked':''}> Step-family</label>${blView=='desc'?`<label class="sm"><input type="checkbox" id="blgen"${blGen==3?' checked':''}> Grandchildren</label>`:''}</div></div>
+${view}
+<p class="xs mut"><a href="#charts">Open charts</a> · one family group sheet per marriage: <a href="#">with Arthur Bradford</a> · <a href="#">with Harold Lindqvist</a></p></section>`}
+
+function renderRecs(){const l=$('#list');if(!l)return;l.innerHTML=recRows();$('#claims').innerHTML=claimsPanel();$('#rcount').textContent=`${l.querySelectorAll('.row').length} of ${R.length} records`;$('#sort').value=rs.sort;$('#group').value=rs.group;document.querySelectorAll('[data-type]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.type==rs.type))}
+function route(){lb.classList.remove('on');const h=location.hash.slice(1)||'home';const sec=/^(person|family|people)/.test(h)?'people':/^place/.test(h)?'places':/^(stor|event)/.test(h)?'stories':/^(gallery|photo)/.test(h)?'photos':/^(record|census|sources)/.test(h)?'sources':h=='charts'||/^related/.test(h)?'charts':'';document.querySelectorAll('.nav a').forEach(a=>a.dataset.sec==sec?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));$('#gres').innerHTML='';$('#gq').value='';
+ if(h=='person-thomas')app.innerHTML=thomas();
+ else if(h=='person-carol')app.innerHTML=blended();
+ else if(h.startsWith('person-'))app.innerHTML=thin(h.slice(7));
+ else if(h.startsWith('record-'))app.innerHTML=record(h.slice(7));
+ else if(h.startsWith('place-'))app.innerHTML=place(h.slice(6));
+ else if(h.startsWith('event-'))app.innerHTML=event(h.slice(6));
+ else if(h=='people')app.innerHTML=idxPeople();
+ else if(h=='places')app.innerHTML=idxPlaces();
+ else if(h=='sources'){app.innerHTML=idxSources();srcList()}
+ else if(h=='stories')app.innerHTML=idxStories();
+ else if(h=='photos')app.innerHTML=idxPhotos();
+ else if(h=='design')app.innerHTML=design();
+ else if(h=='charts')app.innerHTML=charts();
+ else if(h.startsWith('related')){if(h.length>8&&P[h.slice(8)])rel.b=h.slice(8);app.innerHTML=related()}
+ else if(h.startsWith('family-'))app.innerHTML=family(h.slice(7));
+ else if(h=='home')app.innerHTML=home();
+ else if(h.startsWith('story-'))app.innerHTML=story(h.slice(6));
+ else if(h.startsWith('photo-')){const r=h.slice(6),i=r.lastIndexOf('-');app.innerHTML=photoPage(r.slice(0,i),+r.slice(i+1))}
+ else if(h.startsWith('gallery-')){app.innerHTML=galleryPage(h.slice(8));gMount()}
+ else if(h=='census-1940')app.innerHTML=census();
+ else app.innerHTML=home();
+ renderRecs();window.scrollTo(0,0)}
+const IC={born:'M10 3a3 3 0 1 1 0 6a3 3 0 1 1 0-6M5 17c0-3 2-5 5-5s5 2 5 5z',married:'M7.5 6a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9M12.5 6a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9',people:'M6 4a2 2 0 1 1 0 4a2 2 0 1 1 0-4M14 4a2 2 0 1 1 0 4a2 2 0 1 1 0-4M2.5 16c0-2.5 1.5-4 3.5-4s3.5 1.5 3.5 4M10.5 16c0-2.5 1.5-4 3.5-4s3.5 1.5 3.5 4',home:'M3 9l7-6 7 6M5 8v9h10V8M8.5 17v-5h3v5',work:'M3 7h14v9H3zM7 7V4.5h6V7',died:'M5.5 17V8a4.5 4.5 0 0 1 9 0v9M3 17h14M10 7v5M8 9h4',buried:'M3 17h14M6 17v-6h8v6M10 3v6M8 5h4',date:'M3.5 5h13v11h-13zM3.5 8.5h13M7 3v3M13 3v3',place:'M10 17s5-5 5-9a5 5 0 0 0-10 0c0 4 5 9 5 9zM10 6.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3',source:'M5 3h7l3 3v11H5zM12 3v3h3M7.5 9.5h5M7.5 12.5h5',research:'M8.5 3.5a5 5 0 1 1 0 10a5 5 0 1 1 0-10M12.5 12.5l4.5 4.5',other:'M10 5l5 5-5 5-5-5z'};
+const ICM={Born:'born',Married:'married',Children:'people','Lived in':'home',Occupation:'work',Died:'died',Buried:'buried',Research:'research',Date:'date',When:'date',Lived:'date',Events:'date',Event:'date',Place:'place',Where:'place',Places:'place','Places within':'place','Family here':'home',People:'people',Who:'people',Father:'people',Mother:'people',Connected:'people','Born here':'born',Sources:'source','Published in':'source',Reliability:'research',Album:'source',Versions:'source',Organizations:'work'},ICH=['Born','Married','Children','Lived in','Occupation','Died','Buried','Research'];
+function decorate(){app.querySelectorAll('.fact b:not([data-i])').forEach(b=>{const t=b.textContent.trim(),hide=ICH.includes(t);b.dataset.i=1;b.title=t;if(!hide)b.classList.add('t');b.innerHTML=`<svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${IC[ICM[t]||'other']}"/></svg>${hide?`<span style="position:absolute;left:-9999px">${t}</span>`:t}`});
+ app.querySelectorAll('.hdr .main>.facts:not([data-k])').forEach(f=>{f.dataset.k=1;if(!f.previousElementSibling||!f.previousElementSibling.classList.contains('kf'))f.insertAdjacentHTML('beforebegin','<p class="kf" style="margin-bottom:-10px">Key facts</p>')})}
+new MutationObserver(decorate).observe(app,{childList:true,subtree:true});
+addEventListener('hashchange',route);
+
+const hc=$('#hc');
+function showCard(a){const id=a.dataset.p,p=P[id];if(!p)return;const r=relate('thomas',id);
+ hc.innerHTML=`<div class="ph"></div><b>${p.living?'Living person':p.n}</b><div class="mut">${p.y}</div>${r&&r.label!='self'?`<div style="margin-top:6px">Thomas’s ${r.label}</div>`:''}<div class="xs mut" style="margin-top:4px">${viewerLine(id)}</div>`;
+ const b=a.getBoundingClientRect();hc.style.display='block';hc.style.left=Math.min(scrollX+b.left,scrollX+innerWidth-276)+'px';hc.style.top=(scrollY+b.bottom+6)+'px'}
+function showTick(k){const r=R.find(x=>x.id==k.dataset.rec);hc.innerHTML=r?`<div style="display:flex;gap:10px"><span class="ph" style="flex:0 0 72px;height:72px;margin:0"></span><span><b>${r.date}</b><br><span class="mut">aged ${r.age}</span><br><span class="tag">${r.type}</span></span></div><div style="margin-top:8px">${r.title}</div><div class="xs mut" style="margin-top:4px">${r.claims[0][1]}${r.claims.length>1?' · +'+(r.claims.length-1)+' more':''}</div><div class="xs" style="margin-top:6px;color:var(--link)">Click to open the record</div>`:`<span>${k.dataset.tip}</span>`;
+ const b=k.getBoundingClientRect();hc.style.display='block';hc.style.left=Math.max(8,Math.min(scrollX+b.left-120,scrollX+innerWidth-276))+'px';hc.style.top=(scrollY+b.bottom+6)+'px'}
+document.addEventListener('mouseover',e=>{const k=e.target.closest('.tk,[data-rec]');if(k){showTick(k);return}const a=e.target.closest('[data-p]');if(a)showCard(a)});
+document.addEventListener('mouseout',e=>{if(e.target.closest('.tk,[data-rec]'))hc.style.display='none'});
+document.addEventListener('mouseout',e=>{if(e.target.closest('[data-p]'))hc.style.display='none'});
+document.addEventListener('focusin',e=>{const tk=e.target.closest&&e.target.closest('.tk,[data-rec]');if(tk){showTick(tk);return}const pk=e.target.closest&&e.target.closest('.pick');if(pk&&e.target.tagName=='INPUT'){e.target.select();pickShow(pk,'')}const a=e.target.closest('[data-p]');if(a)showCard(a);else hc.style.display='none'});
+
+document.addEventListener('mouseover',e=>{const f=e.target.closest('[data-face]');document.querySelectorAll('.face').forEach(x=>x.classList.toggle('hl',!!f&&x.dataset.f==f.dataset.face))});
+const hl=k=>document.querySelectorAll('[data-seg]').forEach(x=>x.classList.toggle('on',!!k&&x.dataset.seg==k));
+document.addEventListener('mouseover',e=>{const s=e.target.closest('.seg,.vseg,.pin');if(s)hl(s.dataset.seg)});
+document.addEventListener('mouseout',e=>{if(e.target.closest('.seg,.vseg,.pin'))hl(null)});
+
+document.addEventListener('click',e=>{const t=e.target;
+ const pkv=t.closest('.pick [data-val]');if(pkv){pickSet(pkv.closest('.pick'),pkv.dataset.val);return}
+
+ const j=t.closest('[data-jump]');if(j){e.preventDefault();document.getElementById(j.dataset.jump)?.scrollIntoView({behavior:'smooth'});return}
+ const dead=t.closest('a[href="#"]');if(dead){e.preventDefault();const o=$('#toast');o.textContent='That page isn’t built in this prototype yet.';o.style.display='block';clearTimeout(o._t);o._t=setTimeout(()=>o.style.display='none',2200);return}
+ const sg=t.closest('.seg,.vseg');if(sg){const c=document.getElementById('ch-'+sg.dataset.ch);if(c){c.scrollIntoView({behavior:'smooth',block:'center'});c.classList.add('flash');setTimeout(()=>c.classList.remove('flash'),1200)}return}
+ const ty=t.closest('[data-type]');if(ty){rs.type=ty.dataset.type;renderRecs();return}
+ if(t.closest('[data-clear]')){rs.type='All';rs.q='';$('#q').value='';renderRecs();return}
+ const rw=t.closest('.row');if(rw){rs.sel=rw.dataset.r;renderRecs();$(`.row[data-r="${rs.sel}"]`)?.focus();return}
+ const tr=t.closest('[data-tree]');if(tr){rs.tree=tr.dataset.tree;$('#tree').innerHTML=treeHtml();document.querySelectorAll('[data-tree]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tree==rs.tree));return}
+ const st=t.closest('[data-story]');if(st){const i=+st.dataset.story;rs.story=rs.story===i?null:i;document.querySelectorAll('[data-story]').forEach(b=>b.setAttribute('aria-expanded',rs.story==+b.dataset.story));$('#drawer').innerHTML=rs.story==null?'':`<div class="drawer"><div class="ph"></div><div style="flex:1 1 300px"><h3>${stories[i][0]}</h3><p class="xs mut">${stories[i][1]} · newspaper clipping</p><p class="sm">A titled clipping is a source with a headline. The clipping and the start of its transcription appear here.</p><p class="sm"><a href="#">Open the source page →</a></p><button class="btn" data-story="${i}">Close</button></div></div>`;return}
+ if(t.id=='howbtn'){const h=$('#how'),o=h.hidden;h.hidden=!o;t.setAttribute('aria-expanded',o);$('#howpath').innerHTML=pathHtml(viewer,'thomas');return}
+ const pv=t.closest('[data-priv]');if(pv){priv=pv.dataset.priv;app.innerHTML=census();return}
+ const cr=t.closest('[data-crow]');if(cr&&!t.closest('a')){csel=cr.dataset.crow;app.innerHTML=census();return}
+ const gt=t.closest('[data-gi]');if(gt){lbOpen(+gt.dataset.gi);return}
+ const lbb=t.closest('[data-lb]');if(lbb){const v=lbb.dataset.lb;if(v=='x')lbClose();else lbOpen(gs.lb+ +v);return}
+ if(t===lb){lbClose();return}
+ const ga=t.closest('[data-galb]');if(ga){gs.album=ga.dataset.galb;gs.shown=60;document.querySelectorAll('[data-galb]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.galb==gs.album));gGrid();return}
+ const gz=t.closest('[data-gsize]');if(gz){gs.size=gz.dataset.gsize;document.querySelectorAll('[data-gsize]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.gsize==gs.size));gGrid();return}
+ const lv=t.closest('[data-lbv]');if(lv){gs.lbv=+lv.dataset.lbv;lbOpen(gs.lb,1);return}
+ const pv2=t.closest('[data-pver]');if(pv2){ph.ver=+pv2.dataset.pver;app.innerHTML=photoPage(ph.key,ph.id);return}
+ if(t.id=='ftog'){ph.tags=!ph.tags;app.innerHTML=photoPage(ph.key,ph.id);return}
+ const hqb=t.closest('[data-hq]');if(hqb){$('#hq').value=hqb.dataset.hq;$('#hres').innerHTML=sres(hqb.dataset.hq);return}
+ const ct=t.closest('[data-ctype]');if(ct){ch.type=ct.dataset.ctype;app.innerHTML=charts();return}
+ const cr2=t.closest('#chart [data-root]');if(cr2){ch.sel=cr2.dataset.root;app.innerHTML=charts();$('#csel')&&$('#csel').focus();return}
+ const rr=t.closest('[data-reroot]');if(rr){ch.root=rr.dataset.reroot;ch.sel=null;app.innerHTML=charts();return}
+ const ld=t.closest('[data-land]');if(ld){ch.land=ld.dataset.land=='1';app.innerHTML=charts();return}
+ const gv=t.closest('[data-gview]');if(gv){gs.view=gv.dataset.gview;gs.place='All';gs.shown=60;document.querySelectorAll('[data-gview]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.gview==gs.view));gGrid();return}
+ const gp=t.closest('[data-gplace]');if(gp){gs.place=gs.place==gp.dataset.gplace?'All':gp.dataset.gplace;gs.shown=60;gGrid();return}
+ if(t.id=='relswap'){rel={a:rel.b,b:rel.a};app.innerHTML=related();return}
+ if(t.id=='reroll'){$('#feat').innerHTML=feat();return}
+ const st2=t.closest('[data-stype]');if(st2){ss.type=st2.dataset.stype;srcList();return}
+ if(t.id=='sclear'){ss={type:'All',person:'All',place:'All',dec:'All',sort:'date',q:'',shown:50};app.innerHTML=idxSources();srcList();return}
+ document.querySelectorAll('.pick .list').forEach(l=>{if(!l.parentNode.contains(t))l.innerHTML=''});
+ if(t.id=='smore'){ss.shown+=50;srcList();return}
+ const bf=t.closest('[data-blv]');if(bf){blView=bf.dataset.blv;app.innerHTML=blended();document.getElementById('family').scrollIntoView();return}
+ if(t.id=='gmore'){gs.shown+=60;gGrid();return}
+ const cp=t.closest('[data-copy]');if(cp){try{navigator.clipboard.writeText(cp.dataset.copy).then(()=>{cp.textContent='Copied'},()=>{cp.textContent='Copy not allowed here'})}catch(_){cp.textContent='Copy not allowed here'}return}
+});
+document.addEventListener('change',e=>{const ck=e.target.dataset&&e.target.dataset.chk;if(ck){ch[ck]=e.target.checked;app.innerHTML=charts();return}if(e.target.id=='rela'||e.target.id=='relb'){rel[e.target.id=='rela'?'a':'b']=e.target.value;$('#relout').innerHTML=relBody()}if(['sperson','splace','sdec','ssort'].includes(e.target.id)){const k={sperson:'person',splace:'place',sdec:'dec',ssort:'sort'}[e.target.id],v=e.target.value;ss[k]=k=='dec'&&v!='All'?+v:v;srcList()}if(e.target.id=='blstep'){blStep=e.target.checked;app.innerHTML=blended()}if(e.target.id=='blgen'){blGen=e.target.checked?3:2;app.innerHTML=blended()}if(e.target.id=='croot'){ch.root=e.target.value;app.innerHTML=charts()}if(e.target.id=='cgen'){ch.gen=+e.target.value;app.innerHTML=charts()}if(e.target.id=='cpaper'){ch.paper=e.target.value;app.innerHTML=charts()}if(e.target.id=='sort'){rs.sort=e.target.value;renderRecs()}if(e.target.id=='group'){rs.group=e.target.value;renderRecs()}if(e.target.id=='viewer'){viewer=e.target.value;route()}if(e.target.id=='gperson'){gs.person=e.target.value;gs.shown=60;gGrid()}if(e.target.id=='gdec'){gs.dec=e.target.value=='All'?'All':+e.target.value;gs.shown=60;gGrid()}if(e.target.id=='gsort'){gs.sort=e.target.value;gGrid()}if(e.target.id=='ctx'){document.querySelectorAll('#tl li.ctx').forEach(x=>x.remove());if(e.target.checked){const tl=$('#tl');[['1870s','Town history: sample context line (railroads, river trade, population)',1],['1880s','Town history: sample context line',8]].forEach(c=>{const li=document.createElement('li');li.className='ctx';li.innerHTML='<b>'+c[0]+'</b><span>'+c[1]+'</span>';tl.insertBefore(li,tl.children[c[2]]||null)})}}});
+document.addEventListener('input',e=>{const pk=e.target.closest&&e.target.closest('.pick');if(pk){pickShow(pk,e.target.value);return}if(e.target.id=='pq'){pq=e.target.value;$('#pbody').innerHTML=peopleBody();return}if(e.target.id=='sq'){ss.q=e.target.value;srcList()}if(e.target.id=='hq')$('#hres').innerHTML=sres(e.target.value);if(e.target.id=='gq')$('#gres').innerHTML=sres(e.target.value);const fl=e.target.dataset&&e.target.dataset.filter;if(fl){const q=e.target.value.toLowerCase();document.querySelectorAll(fl).forEach(r=>r.style.display=r.textContent.toLowerCase().includes(q)?'':'none')}if(e.target.id=='q'){rs.q=e.target.value;renderRecs()}});
+document.addEventListener('keydown',e=>{const pk=e.target.closest&&e.target.closest('.pick');if(pk&&e.key=='Enter'){const f=pk.querySelector('[data-val]');if(f)pickSet(pk,f.dataset.val);e.preventDefault();return}if(pk&&e.key=='Escape'){pk.querySelector('.list').innerHTML='';return}if(lb.classList.contains('on')){if(e.key=='Escape')lbClose();if(e.key=='ArrowRight')lbOpen(gs.lb+1);if(e.key=='ArrowLeft')lbOpen(gs.lb-1);return}});
+document.addEventListener('keydown',e=>{const r=e.target.closest&&e.target.closest('.row');if(!r||!['ArrowDown','ArrowUp'].includes(e.key))return;e.preventDefault();const rows=[...document.querySelectorAll('.row')],i=rows.indexOf(r),n=rows[i+(e.key=='ArrowDown'?1:-1)];if(n){rs.sel=n.dataset.r;renderRecs();$(`.row[data-r="${rs.sel}"]`)?.focus()}});
+route();
+}
+</script>
+</body>
+</html>
