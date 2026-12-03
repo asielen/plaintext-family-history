@@ -109,12 +109,14 @@ from _lib import (
     EXIT_CLEAN,
     EXIT_FAILURE,
     EXIT_WARNINGS,
+    ExportPrivacy,
     Result,
     VITAL_TYPES,
     claim_is_own_vital,
     configure_utf8_stdout,
     claim_date_order_sql,
     edtf_bounds,
+    export_privacy,
     claim_source_lookup,
     cited_source_ids,
     extract_link_tokens,
@@ -403,7 +405,9 @@ def _redact_living_name(rendered: str, forms: list[str]) -> str | None:
     return None
 
 
-def _spacetime_index(conn: sqlite3.Connection, pid: str) -> dict[str, tuple[str, str]]:
+def _spacetime_index(conn: sqlite3.Connection, pid: str,
+                     privacy: ExportPrivacy,
+                     ) -> dict[str, tuple[str, str]]:
     """Map source_id → (place, ISO date) for sources whose claims about `pid`
     pin down exactly one dated+placed fact.
 
@@ -423,10 +427,17 @@ def _spacetime_index(conn: sqlite3.Connection, pid: str) -> dict[str, tuple[str,
     source often enough that including it would stamp `data-loc`/`data-date`
     onto a sentence, machine-asserting the very presence the claim denies.
     Same posture as the relationship-derivation exclusion in `index.py`.
+
+    A claim GEDCOM keeps out puts no place or date on the sentence either
+    (#438): one marked `restricted:` or from a source whose file says so
+    (`_claim_restricted`, read by `_lib.export_privacy`), and one that names
+    a living or restricted relative (`_claim_verdict` withholds it) - a
+    wedding with a relative kept private by request must not stamp its date
+    and town on the public page just because the profile does not link her.
     """
     rows = conn.execute(
         """
-        SELECT c.source_id, c.date_edtf, c.date_min, c.place_id, c.place_text
+        SELECT c.id, c.source_id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text
         FROM claim_persons cp
         JOIN claims c ON cp.claim_id = c.id
         WHERE cp.person_id = ?
@@ -438,10 +449,16 @@ def _spacetime_index(conn: sqlite3.Connection, pid: str) -> dict[str, tuple[str,
         """,
         (pid,),
     ).fetchall()
-
     by_source: dict[str, list[sqlite3.Row]] = {}
     for r in rows:
         by_source.setdefault(r['source_id'], []).append(r)
+    # Count before withholding: a source with two dated, placed claims gets
+    # no span even when one is private, or the other's town would be
+    # stamped on the private one's sentence.
+    by_source = {sid: claims for sid, claims in by_source.items()
+                 if len(claims) == 1 and not _claim_restricted(claims[0], privacy)
+                 and _claim_verdict(conn, privacy, claims[0]['id'], claims[0]['type'])
+                 != CLAIM_WITHHELD}
 
     place_cache: dict[str, str] = {}
     out: dict[str, tuple[str, str]] = {}
@@ -511,47 +528,6 @@ def _resolve_wikilink_ids(conn: sqlite3.Connection, text: str) -> tuple[set[str]
                 elif kind == 'P':
                     person_ids.add(cid)
     return source_ids, person_ids
-
-
-def _restricted_claim_ids(conn: sqlite3.Connection, archive_root: Path) -> set[str]:
-    """Claim IDs carrying a per-claim `restricted:` marker in their source record.
-
-    The claims table has no claim-level `restricted` column - the flag lives in
-    the source record file. Reads every public (non-index-restricted) source file
-    and collects claim IDs where the claim dict's `restricted:` is truthy."""
-    out: set[str] = set()
-    for row in conn.execute('SELECT id, path, restricted FROM sources').fetchall():
-        if row['restricted'] or not row['path']:
-            continue
-        record_path = archive_root / row['path']
-        try:
-            rec = read_record(record_path)
-        except Exception:
-            rec = None
-        # A source record present on disk but MALFORMED hides which of its claims
-        # carry a per-claim `restricted:` marker. read_record does not raise on a
-        # malformed record - it returns parse_errors with empty/partial claims -
-        # so trusting `rec['claims']` would silently drop the restriction and let
-        # the claim publish. Fail closed (AGENTS.md privacy rule): withhold every
-        # claim the index attributes to this source. (An ABSENT file is the
-        # index-staleness case handled the same as before - its claims parse as
-        # none, nothing to flag - not a malformed-record leak.)
-        if rec is None or (rec['parse_errors'] and record_path.exists()) \
-                or _record_marker(record_path)[1]:
-            for crow in conn.execute(
-                'SELECT id FROM claims WHERE source_id = ?', (row['id'],)
-            ).fetchall():
-                cid = normalize_id(str(crow['id']).strip())
-                if cid:
-                    out.add(cid)
-            continue
-        for claim in rec.get('claims') or []:
-            if not isinstance(claim, dict):
-                continue
-            cid = normalize_id(str(claim.get('id', '')).strip())
-            if cid and _is_restricted_value(claim.get('restricted')):
-                out.add(cid)
-    return out
 
 
 def _restricted_source_refs(conn: sqlite3.Connection, archive_root: Path, text: str,
@@ -684,37 +660,33 @@ def _person_record_flagged(archive_root: Path, rel_path: str, on_decode_error=No
 
 
 def _chain_flagged_record(conn: sqlite3.Connection, archive_root: Path, pid: str, *,
-                          on_decode_error=None, cache: dict | None = None) -> dict | None:
+                          on_decode_error=None) -> dict | None:
     """The first record on `pid`'s merge chain whose file is flagged by
     `_person_record_flagged`, or None.
 
     An old merged id is the person it was merged into (SPEC §9), so a link
-    or claim using it must obey the survivor's `restricted:` marker, not just
-    the tombstone's (#237). Every record on the chain is checked: a marker on
-    any of them withholds. `cache` memoizes the verdict per record id. An id
-    the index does not hold is not checked, as before; a broken chain's
-    stand-in has no file, and `person_is_living` already treats it as living."""
+    using it must obey the survivor's `restricted:` marker, not just the
+    tombstone's (#237). Every record on the chain is checked: a marker on any
+    of them withholds. An id the index does not hold is not checked, as
+    before; a broken chain's stand-in has no file, and `person_is_living`
+    already treats it as living. The profile-body refusals use this, because
+    they name the record to fix; the generated items read the same rule from
+    `_lib.export_privacy` (`_claim_verdict`)."""
     for rec in person_merge_chain(conn, pid):
         rel = rec.get('path')
         if not rel:
             continue
-        if cache is not None and rec['id'] in cache:
-            flagged = cache[rec['id']]
-        else:
-            flagged = _person_record_flagged(archive_root, rel, on_decode_error)
-            if cache is not None:
-                cache[rec['id']] = flagged
-        if flagged:
+        if _person_record_flagged(archive_root, rel, on_decode_error):
             return rec
     chain = person_merge_chain(conn, pid)
     if chain:
         return _merged_record_flagged(conn, archive_root, chain[-1]['id'],
-                                      on_decode_error=on_decode_error, cache=cache)
+                                      on_decode_error=on_decode_error)
     return None
 
 
 def _merged_record_flagged(conn: sqlite3.Connection, archive_root: Path, pid: str, *,
-                           on_decode_error=None, cache: dict | None = None) -> dict | None:
+                           on_decode_error=None) -> dict | None:
     """The first record MERGED INTO `pid` whose file is flagged, or None.
 
     `fha index` hands a tombstone's claims to its survivor (SPEC §9), so a
@@ -726,13 +698,7 @@ def _merged_record_flagged(conn: sqlite3.Connection, archive_root: Path, pid: st
         row = conn.execute('SELECT id, name, path FROM persons WHERE id = ?', (tid,)).fetchone()
         if row is None or not row['path']:
             continue
-        if cache is not None and tid in cache:
-            flagged = cache[tid]
-        else:
-            flagged = _person_record_flagged(archive_root, row['path'], on_decode_error)
-            if cache is not None:
-                cache[tid] = flagged
-        if flagged:
+        if _person_record_flagged(archive_root, row['path'], on_decode_error):
             return {'id': row['id'], 'name': row['name'], 'path': row['path']}
     return None
 
@@ -1071,7 +1037,7 @@ def _claim_attr(conn: sqlite3.Connection, claim: sqlite3.Row, attr: str) -> str:
 
 def _render_templates(
     conn: sqlite3.Connection, archive_root: Path, pid: str, templates: dict,
-    restricted_claims: set[str] | None = None,
+    privacy: ExportPrivacy | None = None,
 ) -> list[str]:
     """Render infobox templates for the subject from the claim-type hooks file.
 
@@ -1095,12 +1061,20 @@ def _render_templates(
     another site will read as data. Only birth/death/marriage/baptism/burial
     are scoped - a `residence` or `census` claim naming a household is about
     everyone in it, which is the whole point of listing them.
+
+    What is private is read once through `_lib.export_privacy` (`privacy`,
+    read here when the caller has none), the reader `fha gedcom` uses, so
+    the infobox and the GEDCOM file agree (#438): a claim marked
+    `restricted:`, and a claim from a source whose record file says
+    `restricted:` (any value) or cannot be read, are both left out.
     """
     if not templates:
         return []
+    if privacy is None:
+        privacy = export_privacy(conn, archive_root)
     rows = conn.execute(
         """
-        SELECT c.id, c.type, c.subtype, c.date_edtf, c.place_id, c.place_text, c.value
+        SELECT c.id, c.source_id, c.type, c.subtype, c.date_edtf, c.place_id, c.place_text, c.value
         FROM claim_persons cp
         JOIN claims c ON cp.claim_id = c.id
         JOIN sources s ON s.id = c.source_id
@@ -1117,11 +1091,8 @@ def _render_templates(
     rows = [r for r in rows
             if r['type'] not in VITAL_TYPES
             or claim_is_own_vital(conn, pid, r['id'], r['type'], own_vital)]
-    if restricted_claims:
-        rows = [r for r in rows if normalize_id(str(r['id'])) not in restricted_claims]
-    person_cache: dict[str, bool] = {}
-    verdicts = {r['id']: _claim_verdict(conn, archive_root, r['id'], r['type'], person_cache)
-                for r in rows}
+    rows = [r for r in rows if not _claim_restricted(r, privacy)]
+    verdicts = {r['id']: _claim_verdict(conn, privacy, r['id'], r['type']) for r in rows}
     rows = [r for r in rows if verdicts[r['id']] != CLAIM_WITHHELD]
     out: list[str] = []
     for c in rows:
@@ -1146,41 +1117,44 @@ def _render_templates(
     return out
 
 
+def _claim_restricted(row: sqlite3.Row, privacy: ExportPrivacy) -> bool:
+    """Whether one claim row (`id`, `source_id`) is private by its own
+    `restricted:` marker or its source's, as `fha gedcom` judges it: the
+    sets `_lib.export_privacy` read (#438). The index's own restricted=1,
+    DNA and `publication_ok: false` sources are the SQL filters' job."""
+    return (normalize_id(str(row['id'])) in privacy.restricted_claims
+            or (bool(row['source_id']) and row['source_id'] in privacy.restricted_sources))
+
+
 def _claim_verdict(
-    conn: sqlite3.Connection, archive_root: Path, claim_id: str, claim_type: str | None,
-    cache: dict[str, bool],
+    conn: sqlite3.Connection, privacy: ExportPrivacy, claim_id: str, claim_type: str | None,
 ) -> str:
     """What WikiTree may do with one claim, by who it names: the shared
     rule (`_lib.claim_people_verdict`, SPEC §21) with WikiTree's own
     readers. Living means `person_is_living` (living or unknown, merges
-    followed); restricted means any person named on the claim carries a
-    record-file `restricted` marker (any value, including by-request).
+    followed); restricted means anyone on a named person's merge chain is in
+    `privacy.restricted_persons` - a record-file `restricted` marker (any
+    value, including by-request), or a record that could not be read to
+    check (fail closed) - the set `fha gedcom` reads (#438).
 
-    The index has no person-level restricted column (same constraint
-    `_restricted_person_refs` documents), so each named person's record is
-    read once and memoized in `cache`. This guards generated surfaces the
-    body-prose privacy scans never see (Research Notes items, infobox
-    templates): there the right posture is a silent withhold, not a refusal
-    naming the person - these are optional generated items, not authored
-    prose the human must clean up. An unreadable person record counts as
-    restricted (fail closed): dropping a bonus item costs nothing, leaking
-    a name cannot be undone. "Unreadable" includes a record that read_record
-    parsed with parse_errors - it returns empty/partial meta rather than
-    raising, and empty meta lacks the restriction marker, so the record must
-    be treated as restricted from the parse_errors signal, not the empty meta.
+    This guards generated surfaces the body-prose privacy scans never see
+    (Research Notes items, infobox templates): there the right posture is a
+    silent withhold, not a refusal naming the person - these are optional
+    generated items, not authored prose the human must clean up.
     """
     # Merges followed (#237): a claim naming an old merged id names the
-    # survivor, so the survivor's marker withholds it (`_chain_flagged_record`).
+    # survivor, so the survivor's marker withholds it. `export_privacy`
+    # already counts a survivor a restricted record was merged into.
     return indexed_claim_verdict(
         conn, claim_id, claim_type,
         withheld=lambda pid: person_is_living(conn, pid),
-        restricted=lambda pid: _chain_flagged_record(
-            conn, archive_root, pid, cache=cache) is not None)
+        restricted=lambda pid: any(r['id'] in privacy.restricted_persons
+                                   for r in person_merge_chain(conn, pid)))
 
 
 def _research_notes_lines(
     conn: sqlite3.Connection, archive_root: Path, pid: str,
-    restricted_claims: set[str] | None = None,
+    privacy: ExportPrivacy | None = None,
 ) -> list[str]:
     """Recast the subject's parked claims (`suggested` with a reviewed:
     date, SPEC §8.1) as open research
@@ -1193,9 +1167,9 @@ def _research_notes_lines(
     researcher can pick up, never as fact. The facts elsewhere in the
     export stay accepted-only.
 
-    Privacy mirrors `_render_templates`' source guards (restricted / DNA /
-    publication_ok:false withhold the item entirely - the claim's wording
-    likely derives from the withheld source), plus: a restricted claim
+    Privacy mirrors `_render_templates`' source guards (restricted, by any
+    value / DNA / publication_ok:false withhold the item entirely - the
+    claim's wording likely derives from the withheld source), plus: a restricted claim
     never exports, and only a claim naming nobody withheld exports
     (`_claim_verdict` says `CLAIM_SHOWN`). A claim naming any living or
     possibly-living person is withheld, even one the site keeps without
@@ -1209,7 +1183,7 @@ def _research_notes_lines(
     """
     rows = conn.execute(
         f"""
-        SELECT DISTINCT c.id, c.type, c.value, c.date_edtf, c.date_min, s.title AS source_title
+        SELECT DISTINCT c.id, c.source_id, c.type, c.value, c.date_edtf, c.date_min, s.title AS source_title
         FROM claim_persons cp
         JOIN claims c ON cp.claim_id = c.id
         LEFT JOIN sources s ON s.id = c.source_id
@@ -1221,14 +1195,13 @@ def _research_notes_lines(
         """,
         (pid,),
     ).fetchall()
-    if restricted_claims:
-        rows = [r for r in rows if normalize_id(str(r['id'])) not in restricted_claims]
+    if privacy is None:
+        privacy = export_privacy(conn, archive_root)
+    rows = [r for r in rows if not _claim_restricted(r, privacy)]
     # A claim naming anyone living or restricted is withheld, merges
     # followed: a claim written with a merged duplicate's old id names the
     # survivor (#237).
-    person_cache: dict[str, bool] = {}
-    rows = [r for r in rows
-            if _claim_verdict(conn, archive_root, r['id'], r['type'], person_cache) == CLAIM_SHOWN]
+    rows = [r for r in rows if _claim_verdict(conn, privacy, r['id'], r['type']) == CLAIM_SHOWN]
     items: list[str] = []
     for r in rows:
         line = f"* Unconfirmed: {r['value']}"
@@ -1550,9 +1523,12 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
                         'Remove each reference, or pin it to its [[P-id]] token so '
                         'it renders as [living person].'
                     ] + merge_notes}
-        spacetime = _spacetime_index(conn, pid)
+        # What is private for the generated items (place/date spans, infobox,
+        # Research Notes) is read once through the reader `fha gedcom` uses,
+        # so a WikiTree page and a GEDCOM file agree about it (#438).
+        privacy = export_privacy(conn, archive_root)
+        spacetime = _spacetime_index(conn, pid, privacy)
         templates = _load_templates()
-        claim_restricted = _restricted_claim_ids(conn, archive_root)
 
         used_sources: list[str] = []
         person_cache: dict = {}
@@ -1594,7 +1570,7 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
                 citation = _source_reference(archive_root, row)
                 ref_defs.append(f'<ref name="{fid}">{citation}</ref>')
 
-        template_lines = _render_templates(conn, archive_root, pid, templates, claim_restricted)
+        template_lines = _render_templates(conn, archive_root, pid, templates, privacy)
 
         out: list[str] = []
         out.append('<div name="references" style="display: none">')
@@ -1619,7 +1595,7 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
         # _convert_heading as '== Research Notes =='), the questions append to
         # the END of that section rather than minting a duplicate heading -
         # the same dedup discipline the Sources check below applies.
-        research_items = _research_notes_lines(conn, archive_root, pid, claim_restricted)
+        research_items = _research_notes_lines(conn, archive_root, pid, privacy)
         if research_items:
             intro = ('These are open questions from the family archive - looked at, '
                      'not yet settled. If you can confirm or refute one, please do:')
