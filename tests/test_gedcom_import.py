@@ -4241,7 +4241,8 @@ class PlausibilityReimportPlanTestCase(_ReimportCase):
         self.assertNotIn('cannot all be true', out)
 
 
-def _ancestry_family(frel: str | None, mrel: str | None, pedi: str | None = None) -> str:
+def _ancestry_family(frel: str | None, mrel: str | None, pedi: str | None = None,
+                     date: str | None = None) -> str:
     """An Ancestry-style family: a father, a mother born 1840, and a son born
     1900 when she was 60, the tie's nature written as _FREL/_MREL under CHIL."""
     chil = ['1 CHIL @C1@']
@@ -4250,7 +4251,8 @@ def _ancestry_family(frel: str | None, mrel: str | None, pedi: str | None = None
     if mrel:
         chil.append(f'2 _MREL {mrel}')
     famc = ['1 FAMC @F1@'] + ([f'2 PEDI {pedi}'] if pedi else [])
-    lines = ['0 HEAD', '1 SOUR Ancestry.com Family Trees', '1 GEDC', '2 VERS 5.5.1',
+    lines = ['0 HEAD', '1 SOUR Ancestry.com Family Trees',
+             *([f'1 DATE {date}'] if date else []), '1 GEDC', '2 VERS 5.5.1',
              '1 CHAR UTF-8',
              '0 @H1@ INDI', '1 NAME John /Price/', '1 SEX M', '1 BIRT', '2 DATE 1838',
              '1 FAMS @F1@',
@@ -4310,6 +4312,72 @@ class AncestryChildTieTestCase(_ArchiveCase):
         self.assertNotIn('_FREL', dict(plan.unread_top))   # read, then overruled
         plan = self._plan(_ancestry_family('Natural', 'Natural', pedi='adopted'))
         self.assertEqual(self._ties(plan), {'adoptive': ['John Price', 'Mary Price']})
+
+    def test_unknown_and_private_are_never_read_as_birth(self) -> None:
+        # A tree that says it does not know (or will not say) how the child is
+        # tied must not come in as saying "birth": the word is kept as it is.
+        plan = self._plan(_ancestry_family('Unknown', 'Private'))
+        self.assertEqual(self._ties(plan), {'unknown': ['John Price'], 'private': ['Mary Price']})
+        plan = self._plan(_ancestry_family(None, None, pedi='unknown'))
+        self.assertEqual(self._ties(plan), {'unknown': ['John Price', 'Mary Price']})
+
+
+class AncestryChildTieNewerDownloadTestCase(_ArchiveCase):
+    """#508: a newer download of a tree with per-parent ties is compared tie by
+    tie. A mother corrected from adoptive to birth mother is added, a tie he
+    deleted stays deleted, and a tree imported before _FREL/_MREL were read
+    gets its adoption from the next download."""
+
+    def _ged(self, name: str, text: str) -> Path:
+        ged = Path(self._tmp.name) / name
+        ged.write_text(text, encoding='utf-8')
+        return ged
+
+    def _import_v1(self, frel: str, mrel: str) -> Path:
+        self._run(self._ged('v1.ged', _ancestry_family(frel, mrel, date='1 JAN 2025')),
+                  apply=True)
+        return next((self.archive / 'sources' / 'other').glob('*.md'))
+
+    def _ties_planned(self, frel: str, mrel: str) -> dict[str | None, str]:
+        ged = self._ged('v2.ged', _ancestry_family(frel, mrel, date='1 JAN 2026'))
+        plan = gedcom_import.build_plan(self.archive, self.config, ged)
+        return {f.claim.subtype: f.outcome for f in plan.facts
+                if f.claim.claim_type == 'relationship'}
+
+    def test_mother_corrected_to_birth_mother_is_added(self) -> None:
+        self._import_v1('Natural', 'Adopted')
+        self.assertEqual(self._ties_planned('Natural', 'Natural'), {None: 'new'})
+
+    def test_a_tie_he_deleted_stays_deleted(self) -> None:
+        record = self._import_v1('Natural', 'Adopted')
+        text = record.read_text(encoding='utf-8')
+        start = text.index('- value: Thomas Price is a child (adoptive) of Mary Price')
+        end = text.find('- value:', start + 1)
+        record.write_text(text[:start] + (text[end:] if end != -1 else ''), encoding='utf-8')
+        self.assertEqual(self._ties_planned('Natural', 'Adopted'),
+                         {None: 'same', 'adoptive': 'decided'})
+
+    def test_tree_imported_before_the_tags_were_read_gets_the_adoption(self) -> None:
+        # The first download goes in the way imports did before #508: one
+        # birth tie to both parents.
+        real = gedcom_import._map_family
+
+        def _old_reading(*args, **kwargs):
+            kwargs['parent_ties'] = False
+            return real(*args, **kwargs)
+
+        with mock.patch.object(gedcom_import, '_map_family', _old_reading):
+            self._import_v1('Adopted', 'Adopted')
+        self.assertEqual(self._ties_planned('Adopted', 'Adopted'), {'adoptive': 'new'})
+
+    def test_a_nature_he_changed_by_hand_is_not_offered_again(self) -> None:
+        # He read the adoption papers and made the tie a birth tie; the same
+        # tree downloaded again must not offer the adoption back.
+        record = self._import_v1('Adopted', 'Adopted')
+        text = record.read_text(encoding='utf-8')
+        record.write_text(text.replace('subtype: adoptive', 'subtype: biological'),
+                          encoding='utf-8')
+        self.assertEqual(self._ties_planned('Adopted', 'Adopted'), {'adoptive': 'same'})
 
 
 class EditorLineNumbersTestCase(_ArchiveCase):
