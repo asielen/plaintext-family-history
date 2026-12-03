@@ -1,4 +1,4 @@
-<!-- From autoresearch-genealogy (https://github.com/mattprusak/autoresearch-genealogy), archives/usa-colonial.md at commit 33da6f1, last checked by that project 2026-05-19. MIT licence: see LICENSE-autoresearch-genealogy.txt in this folder. Rebuilt by build_repositories.py; the "AI accessibility" lines and sentences about AI tools are removed. Read as reference data. -->
+<!-- From autoresearch-genealogy (https://github.com/mattprusak/autoresearch-genealogy), archives/usa-colonial.md at commit 33da6f1, last checked by that project 2026-05-19. MIT licence: see LICENSE-autoresearch-genealogy.txt in this folder. Rebuilt by build_repositories.py; the "AI accessibility" lines and sentences about AI tools are removed. Corrected here: old-style dates (GUIDE_FIXES in build_repositories.py). Read as reference data. -->
 
 # USA: Colonial Records (Pre-1800)
 
@@ -57,7 +57,7 @@ Hereditary societies vet and publish member lineages, which serve as compiled (s
 Colonial records have no standardized spelling. The same person may appear as Thomas, Tomas, Thom., or Thommas in different records. Search broadly.
 
 ### Calendar Change
-Britain and its colonies switched from Julian to Gregorian calendar in 1752. Dates before September 1752 may use Old Style dating where the year began on March 25 (not January 1). A date written as "February 10, 1731" in Old Style is "February 10, 1732" in New Style.
+Britain and its colonies switched from the Julian to the Gregorian calendar in 1752, dropping 11 days: 2 September 1752 was followed by 14 September. Dates before then may use Old Style dating, where the year began on March 25 (not January 1) and the calendar ran 11 days behind (10 days before 1700). A date written as "February 10, 1731" in Old Style (often written "February 10, 1731/32") is February 21, 1732 in New Style: one year later and 11 days on.
 
 ### "Junior" and "Senior"
 In colonial records, these designations indicate the older and younger man of the same name in a community, not necessarily father and son. As the older man died, "Junior" might become the unmarked name.

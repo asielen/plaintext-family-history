@@ -16,6 +16,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -316,6 +317,36 @@ class GuideFileTests(unittest.TestCase):
         with self.assertRaises(br.BuildError):
             br.guide_file('usa-vital-records', SAMPLE_GUIDE.replace('last_verified: 2026-05-19\n', ''), 'x')
 
+    def test_a_wrong_passage_is_replaced_and_the_header_says_so(self):
+        # A guide that would put his ancestor's date a year out ships with the right text.
+        fixes = {'usa-vital-records': [('old-style dates', 'Every state has an office.',
+                                        'Every state has a vital records office.')]}
+        with mock.patch.object(br, 'GUIDE_FIXES', fixes):
+            out = br.guide_file('usa-vital-records', SAMPLE_GUIDE, '33da6f1')
+        self.assertIn('Every state has a vital records office.', out)
+        self.assertNotIn('Every state has an office.', out)
+        self.assertIn('corrected here: old-style dates', out.splitlines()[0].lower())
+
+    def test_a_guide_without_fixes_has_no_correction_note(self):
+        with mock.patch.object(br, 'GUIDE_FIXES', {}):
+            out = br.guide_file('usa-vital-records', SAMPLE_GUIDE, '33da6f1')
+        self.assertNotIn('corrected', out.splitlines()[0].lower())
+
+    def test_a_fix_whose_old_text_is_gone_stops_the_build(self):
+        # Upstream may have fixed or reworded it: the maintainer looks, rather than
+        # the correction quietly not happening.
+        fixes = {'usa-vital-records': [('old-style dates', 'Text that is not there.', 'New text.')]}
+        with mock.patch.object(br, 'GUIDE_FIXES', fixes):
+            with self.assertRaisesRegex(br.BuildError, r'usa-vital-records.*old-style dates'):
+                br.guide_file('usa-vital-records', SAMPLE_GUIDE, '33da6f1')
+
+    def test_a_fix_for_a_guide_not_downloaded_stops_the_build(self):
+        fixes = {'scotland': [('old-style dates', 'a', 'b')]}
+        with mock.patch.object(br, 'GUIDE_FIXES', fixes):
+            with self.assertRaisesRegex(br.BuildError, 'scotland'):
+                br.check_guide_fixes({'usa-vital-records': SAMPLE_GUIDE})
+            br.check_guide_fixes({'scotland': SAMPLE_GUIDE})
+
 
 class BuildTests(unittest.TestCase):
     def build(self, mcp=SAMPLE_MCP, guides=None):
@@ -345,7 +376,8 @@ class BuildTests(unittest.TestCase):
         # England's Ancestry row must not carry Scotland's advice, nor Scotland lose its row.
         eng = SAMPLE_GUIDE.replace('- **Note**: Open the image of every hit.', '- **Note**: English advice.')
         sco = SAMPLE_GUIDE.replace('- **Note**: Open the image of every hit.', '- **Note**: Scottish advice.')
-        catalog, _ = br.build([], 'c', '2026-11-15', {'england-wales': eng, 'scotland': sco}, 'd')
+        with mock.patch.object(br, 'GUIDE_FIXES', {}):  # the sample is not the real Scotland guide
+            catalog, _ = br.build([], 'c', '2026-11-15', {'england-wales': eng, 'scotland': sco}, 'd')
         rows = {r['id']: r for r in catalog['repositories'] if 'example-search.org' in r['url'].lower()}
         self.assertEqual(rows['ar:england-wales:fairview-search']['how'], 'English advice.')
         self.assertEqual(rows['ar:scotland:fairview-search']['how'], 'Scottish advice.')
@@ -512,6 +544,29 @@ class ShippedGuideTests(unittest.TestCase):
         text = (GUIDES / br.GUIDES_LICENCE).read_text(encoding='utf-8')
         self.assertTrue(text.startswith('MIT License'))
         self.assertIn('Copyright (c) 2026 Matt Prusak', text)
+
+    def test_shipped_guides_carry_every_correction(self):
+        for stem, fixes in br.GUIDE_FIXES.items():
+            text = (GUIDES / f'{stem}.md').read_text(encoding='utf-8')
+            for label, old, new in fixes:
+                with self.subTest(stem=stem, fix=label):
+                    self.assertIn(new, text)
+                    self.assertNotIn(old, text)
+                    self.assertIn(f'corrected here: {label}', text.splitlines()[0].lower())
+
+    def test_old_style_dates_match_what_fha_date_convert_gives(self):
+        # Colonial: 10 Feb 1731/32 Old Style is 21 Feb 1732, a year on AND 11 days on.
+        colonial = (GUIDES / 'usa-colonial.md').read_text(encoding='utf-8')
+        self.assertIn('February 21, 1732', colonial)
+        self.assertNotIn('"February 10, 1732"', colonial)
+        # Scotland: the year began on 1 January from 1600, so 15 Feb 1740 stays 1740.
+        scotland = (GUIDES / 'scotland.md').read_text(encoding='utf-8')
+        line = next(ln for ln in scotland.splitlines() if ln.startswith('- **Old Style dates.**'))
+        self.assertIn('1 January', line)
+        self.assertIn('1600', line)
+        self.assertIn('26 February 1740', line)
+        self.assertNotIn('February 1741', line)
+        self.assertNotIn('March 25 (Lady Day)', line)
 
     def test_guide_headers_name_the_commit_the_catalog_names(self):
         catalog = json.loads(CATALOG.read_text(encoding='utf-8'))

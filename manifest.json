@@ -1140,7 +1140,7 @@
     {
       "path": ".fha/tools/research_guides/scotland.md",
       "category": "operating",
-      "sha256": "92d648881cb901673b33a0f519a2992c3c544eec6b30096cae348411fda8b09d",
+      "sha256": "3bdc5e432f12c3fb7e95ec4cc5bc99ae55e5622d2201b72080fbb5ae309d54df",
       "spec_version": "2.56",
       "src": "tools/research_guides/scotland.md"
     },
@@ -1168,7 +1168,7 @@
     {
       "path": ".fha/tools/research_guides/usa-colonial.md",
       "category": "operating",
-      "sha256": "dd33d97bb3ac62296c066b9ff371db51ad888bcd226a90b12190ef82446904af",
+      "sha256": "8dc85d943887bf495766dbb30eee050a49df1c13c290e3ee033657f0982c0a3f",
       "spec_version": "2.56",
       "src": "tools/research_guides/usa-colonial.md"
     },
@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "017fd1d73a696816fb2eae58da1a128bf913fc1ea1c8c3a3fdb5231920e604a2",
+      "sha256": "61fc168c535a8751b479268954807dabe5ecc67f908c8680d12d4baa3ae704eb",
       "spec_version": "2.56",
       "src": "TOOLING.md"
     },
