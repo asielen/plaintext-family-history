@@ -36,16 +36,31 @@ AREA = {'X': 0.5, 'Y': 0.4, 'W': 0.1, 'H': 0.2, 'Unit': 'normalized'}
 
 class BoxTests(unittest.TestCase):
     def test_a_centred_face_is_widened_and_made_square(self):
-        # 100x200 px face (10% x 20% of 1000x1000), widened 30%, square on the longer side.
-        self.assertEqual(site._face_box((0.5, 0.5, 0.1, 0.2), (1000, 1000)), (370, 370, 630, 630))
+        # 100x200 px face (10% x 20% of 1000x1000), widened 56%, square on the longer side.
+        self.assertEqual(site._face_box((0.5, 0.5, 0.1, 0.2), (1000, 1000)), (344, 344, 656, 656))
 
     def test_a_face_at_the_edge_slides_inside_the_picture(self):
         left, top, right, bottom = site._face_box((0.02, 0.5, 0.1, 0.1), (1000, 1000))
         self.assertEqual(left, 0)
-        self.assertEqual((right - left, bottom - top), (130, 130))
+        self.assertEqual((right - left, bottom - top), (156, 156))
         left, top, right, bottom = site._face_box((0.99, 0.01, 0.1, 0.1), (1000, 1000))
         self.assertEqual((right, top), (1000, 0))
         self.assertEqual(right - left, bottom - top)
+
+    def test_a_wider_margin_cuts_the_face_again(self):
+        # A crop made with the old, tighter margin must not be reused.
+        import os, tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'a.jpg'
+            src.write_bytes(b'x')
+            st = os.stat(src)
+            cache = site._DerivativeCache.__new__(site._DerivativeCache)
+            cache.location = lambda s: ('photos', 'a.jpg')
+            a = cache.entry_fields(src, st, 128, '.jpg', (0.5, 0.5, 0.1, 0.1))
+            with mock.patch.object(site, '_FACE_WIDEN', 2.0):
+                b = cache.entry_fields(src, st, 128, '.jpg', (0.5, 0.5, 0.1, 0.1))
+            self.assertNotEqual(cache.entry_key(a), cache.entry_key(b))
 
     def test_a_box_bigger_than_the_picture_is_the_whole_short_side(self):
         self.assertEqual(site._face_box((0.5, 0.5, 1.0, 1.0), (400, 300)), (50, 0, 350, 300))
@@ -95,8 +110,11 @@ class FaceCropTests(_Base):
         return path
 
     def catalog(self, rel=WEDDING, *, who=(ME,), group=None, primary=1, source=None,
-                name='Ada Example', area=AREA, via='face-tag', color=(200, 30, 30)):
+                name='Ada Example', area=AREA, via='face-tag', color=(200, 30, 30), marked=True):
         self.image(rel, color)
+        if marked:   # a face is cut only from a photo marked for the family site (SPEC §21)
+            self.photos.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                                (rel, 'PUBLISH: Family Site'))
         self.photos.execute(
             'INSERT OR REPLACE INTO photos(path, mtime, size, source_id, group_id, is_primary) '
             'VALUES (?,?,?,?,?,?)', (rel, 1.0, 1, source, group, primary))
@@ -145,6 +163,11 @@ class FaceCropTests(_Base):
         self.photos.commit()
         self.build()
         self.assertNotIn('From a group photo.', self.page(f'persons/{ME}.html'))
+
+    def test_an_unmarked_snapshot_gives_no_face(self):
+        self.catalog(marked=False)
+        self.build()
+        self.assertEqual(self.faces(), [])
 
     def test_an_out_of_date_catalog_shows_no_face(self):
         self.catalog()
