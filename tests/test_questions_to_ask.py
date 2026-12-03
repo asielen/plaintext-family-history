@@ -175,6 +175,19 @@ class QuestionsToAskSectionTests(_Archive):
             fh.write('\n' + q('REAL: who ran the store?', ask='Aunt Rose'))
         self.assertIn('REAL: who ran the store?', self.section())
 
+    def test_his_question_pasted_inside_the_example_comment_is_still_read(self):
+        # He copies the example, fills it in, but leaves it above the
+        # template's closing `-->`: his question must not vanish.
+        template = (ROOT / 'archive-template' / 'notes' / 'questions.md').read_text(
+            encoding='utf-8')
+        cut = template.rindex('-->')
+        (self.root / 'notes' / 'questions.md').write_text(
+            template[:cut] + q('PASTED: who ran the store?', ask='Aunt Rose')
+            + template[cut:], encoding='utf-8')
+        md = self.section()
+        self.assertIn('PASTED: who ran the store?', md)
+        self.assertNotIn('__________', md)
+
     def test_the_section_is_in_the_default_report(self):
         self.questions(q('OPEN?', ask='Aunt Rose'))
         result = report.run_report(self.root, {}, full=True)

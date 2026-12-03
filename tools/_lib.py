@@ -9490,9 +9490,11 @@ def parse_question_blocks(text: str) -> dict[str, dict]:
     are for the owner's own report and never leave the archive.
     """
     out: dict[str, dict] = {}
-    # A question written inside an HTML comment is an example, not his: the
-    # shipped notes/questions.md carries one (`ask: __________`, `priority:
-    # high`), and a fresh archive's report must not list it as a real question.
+    # The shipped notes/questions.md carries a commented-out example question
+    # with `__________` blanks (`ask: __________`, `priority: high`); a fresh
+    # archive's report must not list it as his. Only a commented question that
+    # still holds those blanks is skipped: one he filled in but left inside the
+    # comment markers is still read, as it always was.
     comment_spans = [(c.start(), c.end()) for c in re.finditer(r'<!--.*?-->', text, re.S)]
     blocks = re.split(r'(?=^## Q:)', text, flags=re.M)
     pos = 0
@@ -9501,12 +9503,12 @@ def parse_question_blocks(text: str) -> dict[str, dict]:
         m = QUESTION_HEADING_RE.match(block)
         if not m:
             continue
-        if any(a <= start < b for a, b in comment_spans):
-            continue
         heading = m.group(1).strip()
         rest = block[m.end():]
         end_m = _QUESTION_FIELDS_END_RE.search(rest)
         fields_text = rest[:end_m.start()] if end_m else rest
+        if '__________' in fields_text and any(a <= start < b for a, b in comment_spans):
+            continue
         status_m = QUESTION_STATUS_RE.search(fields_text)
         refs_m = QUESTION_REFS_RE.search(fields_text)
         refs = [
