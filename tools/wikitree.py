@@ -406,7 +406,7 @@ def _redact_living_name(rendered: str, forms: list[str]) -> str | None:
 
 
 def _spacetime_index(conn: sqlite3.Connection, pid: str,
-                     restricted_claims: frozenset[str] | set[str] = frozenset()
+                     privacy: ExportPrivacy,
                      ) -> dict[str, tuple[str, str]]:
     """Map source_id → (place, ISO date) for sources whose claims about `pid`
     pin down exactly one dated+placed fact.
@@ -428,13 +428,16 @@ def _spacetime_index(conn: sqlite3.Connection, pid: str,
     onto a sentence, machine-asserting the very presence the claim denies.
     Same posture as the relationship-derivation exclusion in `index.py`.
 
-    A claim marked `restricted:` in its source (`restricted_claims`, read by
-    `_lib.export_privacy`) puts no place or date on the sentence either: the
-    GEDCOM file leaves it out, so the WikiTree page does too (#438).
+    A claim GEDCOM keeps out puts no place or date on the sentence either
+    (#438): one marked `restricted:` or from a source whose file says so
+    (`_claim_restricted`, read by `_lib.export_privacy`), and one that names
+    a living or restricted relative (`_claim_verdict` withholds it) - a
+    wedding with a relative kept private by request must not stamp its date
+    and town on the public page just because the profile does not link her.
     """
     rows = conn.execute(
         """
-        SELECT c.id, c.source_id, c.date_edtf, c.date_min, c.place_id, c.place_text
+        SELECT c.id, c.source_id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text
         FROM claim_persons cp
         JOIN claims c ON cp.claim_id = c.id
         WHERE cp.person_id = ?
@@ -446,7 +449,8 @@ def _spacetime_index(conn: sqlite3.Connection, pid: str,
         """,
         (pid,),
     ).fetchall()
-    rows = [r for r in rows if normalize_id(str(r['id'])) not in restricted_claims]
+    rows = [r for r in rows if not _claim_restricted(r, privacy)
+            and _claim_verdict(conn, privacy, r['id'], r['type']) != CLAIM_WITHHELD]
 
     by_source: dict[str, list[sqlite3.Row]] = {}
     for r in rows:
@@ -1519,7 +1523,7 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
         # Research Notes) is read once through the reader `fha gedcom` uses,
         # so a WikiTree page and a GEDCOM file agree about it (#438).
         privacy = export_privacy(conn, archive_root)
-        spacetime = _spacetime_index(conn, pid, privacy.restricted_claims)
+        spacetime = _spacetime_index(conn, pid, privacy)
         templates = _load_templates()
 
         used_sources: list[str] = []

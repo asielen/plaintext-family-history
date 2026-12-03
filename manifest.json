@@ -1567,7 +1567,7 @@
     {
       "path": ".fha/tools/wikitree.py",
       "category": "operating",
-      "sha256": "a853024947a20a5ce0e77fcab8c6fa1c3223279edae8b73bd87ec769b4e286bb",
+      "sha256": "a5489be6d4ba3cc98203f83630011deafb01bc8e5389ba92ece309566a20532f",
       "spec_version": "2.56",
       "src": "tools/wikitree.py"
     },
@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "2f1a7dc879a77f36913ced4cc9506a77010ab86cc8e43cc50869e5ecf377071f",
+      "sha256": "c871bdc5e55685950a109027cab261a0c950f20e234420356cd151591f7325a1",
       "spec_version": "2.56",
       "src": "TOOLING.md"
     },

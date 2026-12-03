@@ -610,6 +610,44 @@ class WikitreeRenderTests(unittest.TestCase):
         # The marriage claim is not marked, so its sentence keeps its span.
         self.assertIn('data-date="1900-01-01"', r['text'])
 
+    def _marriage_also_names(self, pid, name, living, restricted_line):
+        # The 1900 marriage claim behind "John married Mary Jones ... in 1900"
+        # also names a second person the profile never links, so no
+        # body-prose refusal fires: only the place/date span could carry it.
+        (self.root / 'people' / 'ada.md').write_text(
+            f'---\nid: {pid.upper()}\nname: {name}\nliving: {living}\n'
+            f'{restricted_line}---\n\n# {name}\n', encoding='utf-8')
+        conn = self._reopen()
+        _add_person(conn, pid, name, tier='stub', living=living, path='people/ada.md',
+                    surname='Smith')
+        conn.execute('INSERT INTO claim_persons(claim_id, person_id, position, role) '
+                     'VALUES (?,?,?,?)', ('c-0000000002', pid, 1, None))
+        conn.commit(); conn.close()
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok')
+        return r['text']
+
+    def test_a_marriage_naming_a_private_relative_puts_no_place_or_date_on_a_sentence(self):
+        # #438 review: GEDCOM drops the date and place of a marriage that
+        # names a relative kept private by request, so the public WikiTree
+        # sentence citing it must not stamp them either.
+        text = self._marriage_also_names('p-0000000005', 'Ada Smith', 'false',
+                                         'restricted: by-request\n')
+        self.assertNotIn('data-date="1900-01-01"', text)
+        self.assertNotIn('data-loc="Boston" data-date="1900', text)
+        self.assertIn('data-date="1875-01-01"', text)   # the birth's span stays
+
+    def test_a_marriage_naming_a_living_relative_puts_no_place_or_date_on_a_sentence(self):
+        text = self._marriage_also_names('p-0000000005', 'Ada Smith', 'true', '')
+        self.assertNotIn('data-date="1900-01-01"', text)
+        self.assertIn('data-date="1875-01-01"', text)
+
+    def test_a_marriage_naming_a_public_relative_keeps_its_place_and_date(self):
+        # Control: a dead, unrestricted second person changes nothing.
+        text = self._marriage_also_names('p-0000000005', 'Ada Smith', 'false', '')
+        self.assertIn('data-loc="Boston" data-date="1900-01-01"', text)
+
     def test_a_half_finished_merge_marked_private_keeps_its_claims_off(self):
         # #438 with #575: a record left `status: merged` with no
         # `merged_into:` keeps its claims under its own id, and its
