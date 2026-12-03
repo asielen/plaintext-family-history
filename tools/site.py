@@ -369,6 +369,7 @@ from _lib import (
     claim_is_own_vital,
     VITAL_SUBJECT_ROLES,
     age_between,
+    parse_frontmatter_strict,
     age_phrase,
     family_life_events,
     own_line_age_text,
@@ -3395,6 +3396,30 @@ def _fan_years(dates: dict | None) -> str:
     death are joined by a hyphen; with a range on either side they are
     spelled out instead ('b. 1838–1841, d. 1920')."""
     return _chart_lifespan(dates, '-')
+
+
+def _invite_name(name: str) -> str:
+    """The name the thin-page invitation uses: the given name with any
+    quote marks around a nickname taken off, or the whole name when the given
+    name is a placeholder ("Unknown", "Infant") or missing."""
+    given = (bracket_given_name(name) or '').strip().strip('\'"“”‘’').strip()
+    if not given or given.casefold() in ('unknown', 'infant', 'baby', 'child', 'stillborn'):
+        return name
+    return given
+
+
+def _age_at_death_text(dates: dict | None) -> str:
+    """'aged 100', 'aged 100 or 101' or 'under a year old' for a person's
+    header (#606), or '' when the dates cannot say closely enough. The same
+    reading the timeline's ages use (`_lib.age_between`): the month and day
+    count when the records give them, so a death the day before a birthday
+    is not a year older, and two year-only dates give both ages."""
+    dates = dates or {}
+    age = age_between(dates.get('birth'), dates.get('death'))
+    if age is None:
+        return ''
+    phrase = age_phrase(age)
+    return phrase if phrase.startswith('under') else f'aged {phrase}'
 
 
 def _chart_lifespan(dates: dict | None, join: str) -> str:
@@ -8007,6 +8032,16 @@ class _SiteBuilder:
         # footnote number.
         recordings = self._person_recordings(pid, page_dir)
         quote = self._person_quote(pid, page_dir, {r['audio_id'] for r in recordings})
+        # The owner's summary line sits right under the name, so it is
+        # rendered next, before anything else takes a footnote number: a
+        # source cited only there still gets its entry in the Sources list.
+        # It goes through the page's own link reader, so a linked living or
+        # restricted relative is anonymized as in the biography (SPEC §21a).
+        name = row['name'] or fmt_id_display(pid)
+        alt_names, tags, summary_line = self._person_header_meta(pid, name)
+        summary_line_html = (self._markup(_inline_html(
+            summary_line, lambda tok, disp=None: self.render_token(tok, page_dir, disp)))
+            if summary_line else None)
         summary = self._person_summary(pid, page_dir)
         (biography_html, stories_html, research_html, biography_raw,
          stories_entries, research_entries) = self._person_prose(row, page_dir)
@@ -8031,8 +8066,14 @@ class _SiteBuilder:
         sources = self._person_sources(pid, page_dir)
         family = self._person_family(pid, page_dir)
         photos = self._person_photos(pid, page_dir)
-        name = row['name'] or fmt_id_display(pid)
-        alt_names, tags = self._person_header_meta(pid, name)
+        vitals = self._vitals_cached(pid)
+        # Show died or buried, never both (#606): a burial row stays only
+        # when no death is known.
+        # Only a sourced death replaces the burial: an unsourced estimate
+        # (a workbench `provisional` row) never hides a proved burial.
+        if any(r['label'] == _VITAL_LABELS['death'] and not r.get('missing')
+               and not r.get('provisional') for r in summary):
+            summary = [r for r in summary if r['label'] != _VITAL_LABELS['burial']]
         # One Ahnentafel walk feeds both charts: the horizontal pedigree (subject +
         # parents + grandparents, slots 1-7) and the deeper radial fan. The pedigree
         # is then widened into a family chart with the subject's spouse(s) and
@@ -8131,6 +8172,19 @@ class _SiteBuilder:
             'fan_chart': _chart_name(name, 'ancestor-fan') if fan else None,
             'family_tree': family_tree,
             'summary': summary,
+            # The page header (#606): one line of years and age, the
+            # owner's summary, and a page with almost nothing on it says so.
+            'years': _chart_lifespan(vitals, ' to '),
+            'age_text': _age_at_death_text(vitals),
+            'summary_line': summary_line_html,
+            # A birth or later name keeps its word (née, later); the other
+            # spellings read "also recorded as".
+            'alt_labelled': [a for a in alt_names if a.split(' ', 1)[0] in ('né', 'née', 'later')],
+            'alt_plain': [a for a in alt_names if a.split(' ', 1)[0] not in ('né', 'née', 'later')],
+            'given': _invite_name(name),
+            'thin': not (biography_html or stories_html
+                         or any(g['entries'] for g in timeline)),
+            'last_updated': self._person_last_reviewed(pid),
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
             'stories_html': self._markup(stories_html) if stories_html else None,
@@ -8414,7 +8468,31 @@ class _SiteBuilder:
                 'checks': checks,
                 'met': result['met'], 'applicable': result['applicable']}
 
-    def _person_header_meta(self, pid: str, display_name: str) -> tuple[list[str], list[str]]:
+    def _person_last_reviewed(self, pid: str) -> str | None:
+        """The latest day an accepted claim about this person was reviewed,
+        for the page's "last updated" line: read from the records, so two
+        builds of one archive print the same date."""
+        rows = self.conn.execute(
+            'SELECT c.id, c.source_id, c.reviewed FROM claim_persons cp '
+            'JOIN claims c ON cp.claim_id = c.id '
+            "WHERE cp.person_id = ? AND c.status = 'accepted' AND c.reviewed IS NOT NULL",
+            (pid,)).fetchall()
+        dates = []
+        for r in rows:
+            # A shared build counts only claims a page may show, with the
+            # filters the Key facts rows use, so the date never tells a reader
+            # a hidden record exists or when it was handled.
+            if not self.linked and (
+                    normalize_id(str(r['id'])) in self.restricted_claims
+                    or self._source_hard_restricted(r['source_id'])
+                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD):
+                continue
+            value = str(r['reviewed']).strip()
+            if re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', value):
+                dates.append(value[:10])
+        return max(dates) if dates else None
+
+    def _person_header_meta(self, pid: str, display_name: str) -> tuple[list[str], list[str], str | None]:
         """Alternate-name lines and editorial tag pills for the page header, read
         from the person `.md` front-matter (the index carries neither). Names come
         from `name_at_birth` (né/née), `married_name` (later), and the
@@ -8423,7 +8501,7 @@ class _SiteBuilder:
         `restricted` name variant (e.g. a deadname) is still dropped in standalone."""
         row = self.person_meta.get(pid)
         if not row:
-            return [], []
+            return [], [], None
         try:
             rec = read_record(self.archive_root / row['path'],
                                on_decode_error=_ignore_decode_error)
@@ -8432,7 +8510,7 @@ class _SiteBuilder:
             self.messages.append(
                 f'WARNING: could not read {row["path"]} ({e}); this person\'s '
                 f'alternate names and editorial tags are omitted from their page.')
-            return [], []
+            return [], [], None
         if rec.get('undecodable'):
             # This one speaks where its silent neighbours (`_provisional_vital`,
             # `_person_hypothesis_ties`, `_build_family_wings`) do not, and the
@@ -8451,7 +8529,7 @@ class _SiteBuilder:
                 f'cp1252, is the usual cause); this person\'s alternate names '
                 f'and editorial tags are omitted from their page. Open it and '
                 f'save it again choosing UTF-8, then run `fha site` again.')
-            return [], []
+            return [], [], None
         meta = rec['meta']
         restricted = set() if self.linked else self.restricted_names.get(pid, set())
         seen = {display_name.strip().lower()}
@@ -8485,7 +8563,20 @@ class _SiteBuilder:
         raw = meta.get('tags')
         tags = ([str(t).strip() for t in raw if str(t).strip()] if isinstance(raw, list)
                 else [raw.strip()] if isinstance(raw, str) and raw.strip() else [])
-        return alts, tags
+        # The owner's one-line summary (SPEC §9): his own words, shown as
+        # written. A list or a multi-line value is lint's W193, not shown.
+        # read_record turns a YAML `No` into the text 'false'; the strict
+        # parse keeps it a boolean, which is no summary at all.
+        try:
+            strict = parse_frontmatter_strict(
+                (self.archive_root / row['path']).read_text(encoding='utf-8-sig')) or {}
+        except (OSError, UnicodeDecodeError):
+            strict = {}
+        summary = strict.get('summary', meta.get('summary'))
+        summary = (str(summary).strip() if isinstance(summary, (str, int, float))
+                   and not isinstance(summary, bool)
+                   and '\n' not in str(summary).strip() else None) or None
+        return alts, tags, summary
 
     def _claim_is_own_vital(self, pid: str, claim_id: str, claim_type: str) -> bool:
         """Is this vital claim a record of THIS person, or of somebody else it

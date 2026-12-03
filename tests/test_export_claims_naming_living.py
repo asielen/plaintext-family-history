@@ -247,7 +247,7 @@ class SharedSiteTests(_SiteBase):
 
     def timeline(self, pid):
         html = self.page(f'persons/{pid}.html')
-        return html.split('<h2>Timeline</h2>', 1)[1] if '<h2>Timeline</h2>' in html else html
+        return html.split('Timeline</h2>', 1)[1] if 'Timeline</h2>' in html else html
 
     def test_a_birth_naming_a_living_godparent_is_shown_without_him(self):
         self.seed()

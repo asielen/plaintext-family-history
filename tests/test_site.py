@@ -502,10 +502,10 @@ class PersonPageTests(_Base):
         self._setup_thomas()
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('<h2>Biography</h2>', html)
-        self.assertIn('<h2>Timeline</h2>', html)
+        self.assertIn('Biography</h2>', html)
+        self.assertIn('Timeline</h2>', html)
         self.assertIn('Friends', html)            # Friends & Family
-        self.assertIn('<h2>Sources</h2>', html)
+        self.assertIn('Sources</h2>', html)
         # Summary block from accepted vitals
         self.assertIn('Born', html)
         self.assertIn('Married', html)
@@ -1417,8 +1417,9 @@ class PersonPageTests(_Base):
             frontmatter_extra='name_at_birth: Margaret Cole\nalso_known_as: [Peggy]\ntags: [brick-wall, priority]')
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('class="alt-names"', html)
-        self.assertIn('Margaret Cole', html)                     # birth name (né/née)
+        self.assertIn('class="alt-names person-line"', html)
+        self.assertIn('né Margaret Cole', html)                  # birth name keeps its word
+        self.assertIn('also recorded as Peggy', html)            # also_known_as
         self.assertIn('Peggy', html)                             # also_known_as
         self.assertIn('class="tag-pill"', html)
         self.assertIn('brick-wall', html)
@@ -8951,9 +8952,9 @@ class DraftExclusionTests(_Base):
         res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok')
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('<h2>Biography</h2>', html)     # no stray heading
+        self.assertNotIn('Biography</h2>', html)     # no stray heading
         self.assertNotIn('Entirely drafted', html)
-        self.assertIn('<h2>Stories</h2>', html)
+        self.assertIn('Stories</h2>', html)
         self.assertIn('A human tale.', html)
 
     def test_unmarked_prose_directly_above_draft_withheld_failsafe(self):
@@ -8981,7 +8982,7 @@ class DraftExclusionTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Human bio.', html)
         self.assertNotIn('A drafted tale.', html)
-        self.assertNotIn('<h2>Stories</h2>', html)       # emptied section skipped
+        self.assertNotIn('Stories</h2>', html)       # emptied section skipped
 
     def test_linked_mode_also_excludes_drafts(self):
         # The dev preview skips privacy redaction, but a draft is not privacy
@@ -9134,8 +9135,8 @@ class UnfilledPlaceholderSectionTests(_Base):
         self.assertNotIn('gentle to-do list', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
         self.assertNotIn('Delete this line', html)
-        self.assertNotIn('<h2>Biography</h2>', html)
-        self.assertNotIn('<h2>Research Notes</h2>', html)
+        self.assertNotIn('Biography</h2>', html)
+        self.assertNotIn('Research Notes</h2>', html)
         # No stray literal markdown punctuation either (the issue's second
         # symptom - raw backticks reads as broken output even standalone
         # from the "is this real content" question).
@@ -9155,8 +9156,8 @@ class UnfilledPlaceholderSectionTests(_Base):
         self.assertNotIn('Write their story in plain sentences', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
         self.assertNotIn('This block stays in your local', html)  # the private-fence example
-        self.assertNotIn('<h2>Biography</h2>', html)
-        self.assertNotIn('<h2>Research Notes</h2>', html)
+        self.assertNotIn('Biography</h2>', html)
+        self.assertNotIn('Research Notes</h2>', html)
 
     def test_real_biography_content_still_publishes(self):
         # The positive case: genuine prose that happens to share a few words
@@ -9174,9 +9175,9 @@ class UnfilledPlaceholderSectionTests(_Base):
         res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok')
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('<h2>Biography</h2>', html)
+        self.assertIn('Biography</h2>', html)
         self.assertIn('crossed the plains twice', html)
-        self.assertIn('<h2>Research Notes</h2>', html)
+        self.assertIn('Research Notes</h2>', html)
         self.assertIn('Carrow County probate index', html)
 
     def test_one_section_filled_other_still_placeholder(self):
@@ -9194,9 +9195,9 @@ class UnfilledPlaceholderSectionTests(_Base):
         res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok')
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('<h2>Biography</h2>', html)
+        self.assertIn('Biography</h2>', html)
         self.assertIn("father's farm", html)
-        self.assertNotIn('<h2>Research Notes</h2>', html)
+        self.assertNotIn('Research Notes</h2>', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
 
     def test_placeholder_saved_by_a_windows_editor_is_still_omitted(self):
@@ -9216,8 +9217,8 @@ class UnfilledPlaceholderSectionTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertNotIn('Write their story in plain sentences', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
-        self.assertNotIn('<h2>Biography</h2>', html)
-        self.assertNotIn('<h2>Research Notes</h2>', html)
+        self.assertNotIn('Biography</h2>', html)
+        self.assertNotIn('Research Notes</h2>', html)
 
 
 class LinkSchemeTests(unittest.TestCase):
@@ -13523,7 +13524,7 @@ class TimelineFamilyRowsTests(_Base):
     def _timeline(self, *, linked=False):
         self._run(linked=linked)
         page = self._read(f'persons/{self.M}.html')
-        start = page.index('<h2>Timeline</h2>')
+        start = page.index('Timeline</h2>')
         return page[start:page.index('</div>', page.index('class="timeline"', start))]
 
     def test_parent_death_shows_with_age(self):
@@ -15780,3 +15781,190 @@ class LifespanChartPageTests(_Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PersonPageHeadTests(_Base):
+    """The top of a person's page (#606): who this was in the first screen.
+    A line of years, age and other names under the title; the owner's own
+    one-sentence summary; up to three tags; Key facts showing died or
+    buried, never both; a "No photo yet" box; an invitation when almost
+    nothing is known; the page's own menu; and how to cite the page, with a
+    date read from the records so two builds print the same page."""
+
+    PID = 'p-aaaaaaaaaa'
+
+    def _seed_life(self, extra=''):
+        self._seed_person(self.PID, 'Thomas Hartley', surname='Hartley',
+                          frontmatter_extra=extra)
+        self._seed_source('s-1111111111', 'Record', people=(self.PID,))
+        self._seed_claim('c-1111111111', 's-1111111111', 'birth', 'Born', date_edtf='1840',
+                         persons=(self.PID,), reviewed='2026-06-01')
+        self._seed_claim('c-2222222222', 's-1111111111', 'death', 'Died', date_edtf='1941',
+                         persons=(self.PID,), reviewed='2026-07-15')
+        self._seed_claim('c-3333333333', 's-1111111111', 'burial', 'Buried', date_edtf='1941',
+                         persons=(self.PID,), reviewed='2026-07-15')
+
+    def test_one_line_of_years_age_and_other_names(self):
+        self._seed_life('also_known_as: [T. E. Hartley]')
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        line = re.search(r'<p class="alt-names person-line">(.*?)</p>', html, re.S).group(1)
+        self.assertIn('1840 to 1941', line)
+        self.assertIn('aged 100 or 101', line)        # year-only dates: both ages
+        self.assertIn('also recorded as T. E. Hartley', line)
+
+    def test_age_counts_the_birthday(self):
+        # Born on the last day of 1840, died on the first day of 1941: 100,
+        # not 101, because the records give the day.
+        self._seed_person(self.PID, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Record', people=(self.PID,))
+        self._seed_claim('c-1111111111', 's-1111111111', 'birth', 'Born', date_edtf='1840-12-31',
+                         persons=(self.PID,))
+        self._seed_claim('c-2222222222', 's-1111111111', 'death', 'Died', date_edtf='1941-01-01',
+                         persons=(self.PID,))
+        self._run()
+        line = re.search(r'<p class="alt-names person-line">(.*?)</p>',
+                         self._read(f'persons/{self.PID}.html'), re.S).group(1)
+        self.assertIn('aged 100', line)
+        self.assertNotIn('101', line.split('aged', 1)[1])
+
+    def test_the_owners_summary_and_at_most_three_tags(self):
+        self._seed_life('summary: Railroad bookkeeper in Fairview.\n'
+                        'tags: [railroad, brick-wall, veteran, lodge]')
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        self.assertIn('<p class="person-summary">Railroad bookkeeper in Fairview.</p>', html)
+        self.assertEqual(html.count('class="tag-pill"'), 3)
+        self.assertNotIn('lodge', html)
+
+    def test_died_or_buried_never_both(self):
+        self._seed_life()
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        self.assertIn('Died</dt>', html)
+        self.assertNotIn('Buried</dt>', html)
+
+    def test_buried_shows_when_no_death_is_known(self):
+        self._seed_person(self.PID, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Record', people=(self.PID,))
+        self._seed_claim('c-3333333333', 's-1111111111', 'burial', 'Buried', date_edtf='1941',
+                         persons=(self.PID,))
+        self._run()
+        self.assertIn('Buried</dt>', self._read(f'persons/{self.PID}.html'))
+
+    def test_a_page_with_almost_nothing_invites_what_is_known(self):
+        self._seed_person(self.PID, 'Calvin Hartley', surname='Hartley')
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        self.assertIn('class="thin-invite"', html)
+        self.assertIn('Almost nothing is recorded about Calvin yet', html)
+        self.assertIn('No photo yet', html)
+
+    def test_a_page_with_a_life_has_no_invitation(self):
+        self._seed_life()
+        self._run()
+        self.assertNotIn('thin-invite', self._read(f'persons/{self.PID}.html'))
+
+    def test_cite_line_dates_from_the_records(self):
+        self._seed_life()
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        cite = re.search(r'<p class="cite-page">(.*?)</p>', html, re.S).group(1)
+        self.assertIn('"Thomas Hartley (1840 to 1941)."', cite)
+        self.assertIn('Facts last checked 2026-07-15.', cite)
+
+    def test_the_page_menu_lists_only_sections_on_the_page(self):
+        self._seed_person(self.PID, 'Thomas Hartley', surname='Hartley',
+                          body='# Thomas Hartley\n\n## Biography\nHe kept the books.\n\n'
+                               '## Research Notes\nCheck the lodge roster.\n')
+        self._seed_source('s-1111111111', 'Record', people=(self.PID,))
+        self._seed_claim('c-1111111111', 's-1111111111', 'birth', 'Born', date_edtf='1840',
+                         persons=(self.PID,))
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        menu = re.search(r'<nav class="page-menu"[^>]*>(.*?)</nav>', html, re.S)
+        self.assertIsNotNone(menu)
+        anchors = re.findall(r'href="#([\w-]+)"', menu.group(1))
+        self.assertIn('life-story', anchors)
+        self.assertNotIn('stories', anchors)                 # no stories written
+        for anchor in anchors:
+            with self.subTest(anchor):
+                self.assertIn(f'id="{anchor}"', html)
+
+    def test_a_short_page_has_no_menu(self):
+        self._seed_life()
+        self._run()
+        self.assertNotIn('class="page-menu"', self._read(f'persons/{self.PID}.html'))
+
+    def test_a_living_persons_summary_never_ships(self):
+        self._seed_person(self.PID, 'Alex Hartley', surname='Hartley', living='true',
+                          frontmatter_extra='summary: Lives in Topeka with two dogs.')
+        self._run()
+        shipped = ''.join(p.read_text(encoding='utf-8', errors='ignore')
+                          for p in self.out_dir.rglob('*') if p.is_file()
+                          and p.suffix in ('.html', '.js', '.json'))
+        self.assertNotIn('Topeka', shipped)
+
+
+class PersonPageHeadAuditTests(_Base):
+    """Review fixes on the head of the person page (#606)."""
+
+    PID = 'p-aaaaaaaaaa'
+    KID = 'p-bbbbbbbbbb'
+
+    def test_a_living_relative_linked_in_the_summary_is_not_named(self):
+        # "father of [[Nell]]" in Grandpa's summary must not put his living
+        # daughter's name or record code on the shared site.
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill',
+                          frontmatter_extra=f'summary: Farmer and father of [[{self.KID}|Nell Quill]].')
+        self._seed_person(self.KID, 'Nell Quill', surname='Quill', living='true', sex='F')
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        summary = re.search(r'<p class="person-summary">(.*?)</p>', html, re.S).group(1)
+        self.assertNotIn('Nell', summary)
+        self.assertNotIn(self.KID, summary)
+        self.assertNotIn('[[', summary)
+        self.assertIn('Living Person', summary)
+
+    def test_a_source_cited_only_in_the_summary_is_in_the_sources_list(self):
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill',
+                          frontmatter_extra='summary: Railroad worker [[s-2222222222]].')
+        self._seed_source('s-2222222222', 'Railroad pay ledger')
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        summary = re.search(r'<p class="person-summary">(.*?)</p>', html, re.S).group(1)
+        num = re.search(r'href="#fn-(\d+)"', summary).group(1)
+        self.assertIn(f'<li id="fn-{num}">', html)
+        self.assertIn('Railroad pay ledger', html.split('id="records"', 1)[1])
+
+    def test_last_checked_never_comes_from_a_hidden_record(self):
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill')
+        self._seed_source('s-1111111111', 'Census', people=(self.PID,))
+        self._seed_source('s-2222222222', 'Asylum record', people=(self.PID,), restricted=1)
+        self._seed_claim('c-1111111111', 's-1111111111', 'birth', 'Born', date_edtf='1840',
+                         persons=(self.PID,), reviewed='2026-01-05')
+        self._seed_claim('c-2222222222', 's-2222222222', 'residence', 'Admitted', date_edtf='1890',
+                         persons=(self.PID,), reviewed='2026-11-30')
+        self._run()
+        cite = re.search(r'<p class="cite-page">(.*?)</p>',
+                         self._read(f'persons/{self.PID}.html'), re.S).group(1)
+        self.assertIn('2026-01-05', cite)
+        self.assertNotIn('2026-11-30', cite)
+
+    def test_an_unsourced_death_estimate_never_hides_a_proved_burial(self):
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill', frontmatter_extra='death: 1901~')
+        self._seed_source('s-1111111111', 'Cemetery record', people=(self.PID,))
+        self._seed_claim('c-3333333333', 's-1111111111', 'burial', 'Buried', date_edtf='1901-05-02',
+                         persons=(self.PID,))
+        self._run(linked=True, workbench=True)
+        self.assertIn('Buried</dt>', self._read(f'persons/{self.PID}.html'))
+
+    def test_a_yes_or_no_summary_is_not_shown_as_true_or_false(self):
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill', frontmatter_extra='summary: No')
+        self._run()
+        self.assertNotIn('class="person-summary"', self._read(f'persons/{self.PID}.html'))
+
+    def test_the_invitation_uses_a_plain_name(self):
+        self.assertEqual(site._invite_name('"Peggy" Quill'), 'Peggy')
+        self.assertEqual(site._invite_name('Unknown Quill'), 'Unknown Quill')
+        self.assertEqual(site._invite_name('Ezra Quill'), 'Ezra')

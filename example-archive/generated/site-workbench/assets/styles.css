@@ -602,6 +602,28 @@ a.fha-name:hover { color: var(--accent); }
                    border-radius: var(--radius-md); background: var(--surface-sunken);
                    margin: 0 0 var(--space-4) var(--space-5); }
 @media (max-width: 32rem) { .person-portrait { width: 7rem; height: 8.5rem; } }
+/* No portrait yet: a plain box in the same place, saying so. */
+.portrait-empty { display: flex; align-items: center; justify-content: center; text-align: center;
+                  padding: var(--space-3); font-style: italic; font-size: var(--text-sm); color: var(--muted); }
+
+/* The person page's head (#606): one line of years, age and other names,
+   the owner's one-sentence summary, the small heading over Key facts, an
+   invitation on a page with almost nothing on it, the page's own menu and,
+   at its foot, how to cite it. */
+.person-line { font-style: normal; font-size: var(--text-base); color: var(--muted); }
+.person-line .person-years { color: var(--ink); }
+.person-summary { font-family: var(--font-serif); font-size: var(--text-lg); line-height: var(--leading-prose);
+                  max-width: var(--measure-prose); margin: var(--space-2) 0 var(--space-4); }
+.facts-head { font-weight: 700; margin: var(--space-5) 0 var(--space-2); }
+.facts-head + dl.summary { margin-top: 0; }
+.thin-invite { background: var(--surface); padding: var(--space-4) var(--space-5); max-width: var(--measure-prose); }
+.page-menu { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); margin: var(--space-6) 0 0;
+             padding: var(--space-2) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+             font-family: var(--font-serif); }
+.page-menu a { color: var(--ink); text-decoration: none; padding: var(--space-1) 0; }
+.page-menu a:hover { color: var(--link); }
+.cite-page { margin-top: var(--space-7); padding-top: var(--space-3); border-top: 1px solid var(--rule);
+             font-style: italic; font-size: var(--text-sm); color: var(--muted); max-width: none; }
 
 /* Index with dotted leaders — surname & place indexes, finding-aid style */
 ul.leaders, .index-list.leaders { list-style: none; padding: 0; max-width: var(--measure); }
@@ -912,7 +934,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .map-panel, .map-reset, .map-journey-picker, .map-years, .btn,
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
-  .wb-add-hint, audio, .play-from, .contribute { display: none !important; }
+  .wb-add-hint, audio, .play-from, .contribute, .page-menu { display: none !important; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
   html:root {

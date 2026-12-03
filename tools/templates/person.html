@@ -3,7 +3,8 @@
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="person">
-  {% if person.portrait %}<img class="person-portrait" src="{{ person.portrait }}" alt="Portrait of {{ person.name }}">{% if person.portrait_note %}<p class="portrait-note">{{ person.portrait_note }}</p>{% endif %}{% endif %}
+  {% if person.portrait %}<img class="person-portrait" src="{{ person.portrait }}" alt="Portrait of {{ person.name }}">{% if person.portrait_note %}<p class="portrait-note">{{ person.portrait_note }}</p>{% endif %}
+  {%- else %}<div class="person-portrait portrait-empty" aria-hidden="true">No photo yet</div>{% endif %}
   {% if workbench %}
   <p class="wb-fix"><a href="#" data-wb-open="tpl-set-photo" data-wb-args='{{ {"person_id": person.display_id} | tojson }}'>{{ 'change photo' if person.portrait else 'set a profile photo' }}&hellip;</a></p>
   {% endif %}
@@ -18,9 +19,21 @@
     <a href="#" data-wb-open="tpl-living" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' data-wb-fill="value={{ person.living }}">change&hellip;</a>
   </div>
   {% endif %}
-  {% if person.alt_names %}
-  <p class="alt-names">{% for a in person.alt_names %}{{ a }}{% if not loop.last %} <span class="alt-sep">·</span> {% endif %}{% endfor %}</p>
+  {#- One line under the name (#606): years, age at death, and the other
+      names the records give. -#}
+  {% if person.years or person.age_text or person.alt_names %}
+  <p class="alt-names person-line">
+    {%- if person.years %}<span class="person-years">{{ person.years }}</span>{% endif %}
+    {%- if person.age_text %}{% if person.years %} <span class="alt-sep">·</span> {% endif %}{{ person.age_text }}{% endif %}
+    {#- A birth or later name keeps its own word (née, later); the rest are
+        "also recorded as". -#}
+    {%- set plain = person.alt_plain %}
+    {%- set ns = namespace(lead=person.years or person.age_text) %}
+    {%- for a in person.alt_labelled %}{% if ns.lead %} <span class="alt-sep">·</span> {% endif %}{{ a }}{% set ns.lead = true %}{% endfor %}
+    {%- if plain %}{% if ns.lead %} <span class="alt-sep">·</span> {% endif %}also recorded as {{ plain | join(', ') }}{% endif -%}
+  </p>
   {% endif %}
+  {% if person.summary_line %}<p class="person-summary">{{ person.summary_line }}</p>{% endif %}
   {% if person.kinship %}
   <p class="kin-line">{% if person.kinship.lead_html %}{{ person.kinship.lead_html }}{% endif %}{% if person.kinship.ahnentafel %} <span class="ahnentafel-no" title="In the family numbering each father is twice his child's number and each mother is twice plus one.">ancestor no. {{ person.kinship.ahnentafel }}</span>{% endif %}{% if person.kinship.note %} <span class="note">({{ person.kinship.note }})</span>{% endif %}</p>
   {% endif %}
@@ -32,10 +45,17 @@
     <a href="{{ root_prefix }}/review">open the review queue</a>.</p>
   {% endif %}
   {% if person.tags %}
-  <ul class="tag-pills" aria-label="Tags">{% for t in person.tags %}<li class="tag-pill">{{ t }}</li>{% endfor %}</ul>
+  <ul class="tag-pills" aria-label="Tags">{% for t in person.tags[:3] %}<li class="tag-pill">{{ t }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  {% if person.thin and not workbench %}
+  {#- A page with almost nothing on it still looks deliberate (#606). -#}
+  <p class="thin-invite">Almost nothing is recorded about {{ person.given }} yet. Know a date, a place or a story?
+    {%- if person.contribute_href %} <a href="{{ person.contribute_href }}">Tell me what you know</a>.{% endif %}</p>
   {% endif %}
 
   {% if person.summary %}
+  <p class="facts-head" id="key-facts">Key facts</p>
   <dl class="summary">
     {% for row in person.summary %}
     <dt>{{ label_icon(row.label) }}{{ row.label }}</dt>
@@ -105,6 +125,19 @@
     {% endfor %}
   </nav>
   {% endif %}
+
+  {#- The page's own menu (#606): plain words, one per section that is on
+      the page. A section with nothing in it is not listed. -#}
+  {%- set menu = [] %}
+  {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
+  {%- if person.timeline %}{% set _ = menu.append(('timeline', 'Timeline')) %}{% endif %}
+  {%- if person.stories_html %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
+  {%- if person.family %}{% set _ = menu.append(('family', 'Family')) %}{% endif %}
+  {%- set _ = menu.append(('records', 'Records')) %}
+  {%- if person.research_html %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
+  {%- if menu | length > 2 %}
+  <nav class="page-menu" aria-label="On this page">{% for anchor, label in menu %}<a href="#{{ anchor }}">{{ label }}</a>{% endfor %}</nav>
+  {%- endif %}
 
   {% if person.pedigree %}
   <details class="chart" open>
@@ -192,12 +225,12 @@
   {% endif %}
 
   {% if person.biography_html or workbench %}
-  <h2>Biography{% if workbench %}
+  <h2 id="life-story">Biography{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-edit-bio" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">edit&hellip;</a>{% endif %}</h2>
   {% if person.biography_html %}<div class="prose">{{ person.biography_html }}</div>{% endif %}
   {% endif %}
 
-  <h2>Timeline</h2>
+  <h2 id="timeline">Timeline</h2>
   {% if person.has_qa_badges %}
   {#- #130: a plain-language, one-time gloss for the "low confidence"/
       "unconfirmed" marks a Timeline entry (or, for low confidence, a
@@ -287,7 +320,7 @@
   <figcaption>{{ r.title_html }}{% if r.date %}, {{ r.date }}{% endif %}</figcaption></figure>
   {% endfor %}
   {% endif %}{% if person.photos %}
-  <h2>Photographs</h2>
+  <h2 id="photos">Photographs</h2>
   <div class="photo-strip">
     {% for p in person.photos %}
     <figure>
@@ -299,7 +332,7 @@
   {% endif %}
 
   {% if person.stories_html or workbench %}
-  <h2>Stories{% if workbench %}
+  <h2 id="stories">Stories{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-note" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">add&hellip;</a>{% endif %}</h2>
   {%- if workbench and person.stories_entries %}
   {#- One edit button per append-log entry; the modal rewrites just that
@@ -318,7 +351,7 @@
   {% endif %}
 
   {% if person.research_html or workbench %}
-  <h2>Research Notes{% if workbench %}
+  <h2 id="research-notes">Research Notes{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-add-research" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">add&hellip;</a>{% endif %}</h2>
   {%- if workbench and person.research_entries %}
   {% for e in person.research_entries %}
@@ -366,7 +399,7 @@
   {% endif %}
 
   {% if person.family %}
-  <h2>Friends &amp; Family</h2>
+  <h2 id="family">Friends &amp; Family</h2>
   {% for group in person.family %}
   <h3>{{ group.label }}</h3>
   <ul>
@@ -375,7 +408,7 @@
   {% endfor %}
   {% endif %}
 
-  <h2>Sources</h2>
+  <h2 id="records">Sources</h2>
   {% if person.sources %}
   <ol class="footnotes">
     {% for s in person.sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
@@ -383,6 +416,12 @@
   {% else %}
   <p class="empty">No sources cite this person yet.</p>
   {% endif %}
+
+  {#- How to cite this page, and when its facts were last checked (#606).
+      The date is the latest review of an accepted claim about the person,
+      read from the records, so two builds print the same page. -#}
+  <p class="cite-page">Cite this page: "{{ person.name }}{% if person.years %} ({{ person.years }}){% endif %}." {{ site_title }}.
+    {%- if person.last_updated %} Facts last checked {{ person.last_updated }}.{% endif %}</p>
 
   {%- if person.contribute_href %}
   <aside class="contribute"><p>Do you have a story, a photo or a correction for {{ person.name }}? <a href="{{ person.contribute_href }}">Tell me what you know</a>.</p></aside>
