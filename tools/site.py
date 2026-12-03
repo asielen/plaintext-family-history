@@ -453,6 +453,7 @@ from _lib import (
     link_parts,
     resolve_typed_ref,
     strip_link_wrapper,
+    same_name_key,
     strip_unaccepted_drafts,
     unreadable_dir_recorder,
     walk_files,)
@@ -5453,7 +5454,7 @@ class _SiteBuilder:
         self._vital_subjects: dict[str, list[str] | None] = {}
         # The family graph the timeline's family rows read (`_family_events`).
         self._family_kin = None
-        self.restricted_names: dict[str, set[str]] = {}   # pid → lowercased restricted variant values
+        self.restricted_names: dict[str, set[str]] = {}   # pid → restricted names, as same_name_key gives them
         self._living_carried: set[str] | None = None      # survivors a living tombstone holds back
         self._graves_cache: list[dict] | None = None      # graves.html groups, built once per build
         self._map_cache: dict | None = None               # map.html pins, built once per build
@@ -7006,6 +7007,8 @@ class _SiteBuilder:
             meta = self.person_meta.get(cid)
             if meta is not None and self._person_is_redacted(meta):
                 return True
+        # A copy with two spaces or a separate accent mark is the same name.
+        key = same_name_key(key)
         return any(key in values for values in self.restricted_names.values())
 
     # - token rendering -
@@ -7032,6 +7035,14 @@ class _SiteBuilder:
         if kind is None:
             # A name/stem wikilink target - resolve through the alias map.
             resolved = self.alias_map.get(strip_link_wrapper(token).lower())
+            if not resolved:
+                # [[Zoë  Quenby]] typed with two spaces, or with its accent as a
+                # separate mark, still links to the person whose private name it
+                # is (shown by their public name), not "Living Person". The
+                # private names sit in alias_map as `same_name_key` gives them.
+                key = same_name_key(strip_link_wrapper(token))
+                if any(key in values for values in self.restricted_names.values()):
+                    resolved = self.alias_map.get(key)
             if resolved:
                 pid, kind = resolved, id_type_of(resolved)
             else:
@@ -7068,7 +7079,7 @@ class _SiteBuilder:
             restricted = (self.restricted_names.get(pid, set())
                           | self.restricted_names.get(shown_id, set()))
             if (not self.linked and in_display
-                    and in_display.strip().lower() in restricted):
+                    and same_name_key(in_display) in restricted):
                 in_display = None
             name = _escape(in_display or shown['name'] or display)
             if shown_id in self.person_pages:
@@ -8460,7 +8471,7 @@ class _SiteBuilder:
             k = v.lower()
             if not v or k in seen:
                 return
-            if k in restricted or (item_restricted and not self.linked):
+            if same_name_key(v) in restricted or (item_restricted and not self.linked):
                 return          # a restricted variant (deadname) never leaves a standalone build
             seen.add(k)
             alts.append(f'{label} {v}'.strip())
@@ -14225,7 +14236,7 @@ class _SiteBuilder:
         for _field, value, marker in person_other_name_entries(meta):
             marked = str('' if marker is None else marker).strip().lower() not in (
                 '', 'false', 'none', '0')
-            if not self.linked and (marked or value.lower() in private):
+            if not self.linked and (marked or same_name_key(value) in private):
                 continue
             names.append(value)
         self._other_names_cache[pid] = names
@@ -14738,7 +14749,7 @@ class _SiteBuilder:
                 # SPEC gives `surname:`; the index holds it as text, and
                 # printing that would show the hidden name. Leave it off.
                 continue
-            if shared and surname.lower() in self.restricted_names.get(pid, ()):
+            if shared and same_name_key(surname) in self.restricted_names.get(pid, ()):
                 continue   # he marked this name private in another name field
             found.append((pid, surname))
         return found
