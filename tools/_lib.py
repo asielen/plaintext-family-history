@@ -9490,10 +9490,18 @@ def parse_question_blocks(text: str) -> dict[str, dict]:
     are for the owner's own report and never leave the archive.
     """
     out: dict[str, dict] = {}
+    # A question written inside an HTML comment is an example, not his: the
+    # shipped notes/questions.md carries one (`ask: __________`, `priority:
+    # high`), and a fresh archive's report must not list it as a real question.
+    comment_spans = [(c.start(), c.end()) for c in re.finditer(r'<!--.*?-->', text, re.S)]
     blocks = re.split(r'(?=^## Q:)', text, flags=re.M)
+    pos = 0
     for block in blocks:
+        start, pos = pos, pos + len(block)
         m = QUESTION_HEADING_RE.match(block)
         if not m:
+            continue
+        if any(a <= start < b for a, b in comment_spans):
             continue
         heading = m.group(1).strip()
         rest = block[m.end():]

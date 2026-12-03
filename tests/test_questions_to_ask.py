@@ -161,6 +161,20 @@ class QuestionsToAskSectionTests(_Archive):
         self.assertIn('No open question names someone to ask', md)
         self.assertIn('- ask:', md)
 
+    def test_a_fresh_archive_lists_no_template_example(self):
+        # The shipped notes/questions.md holds a commented-out example with
+        # `ask: __________` and `priority: high`; it is not his question.
+        template = ROOT / 'archive-template' / 'notes' / 'questions.md'
+        (self.root / 'notes' / 'questions.md').write_text(
+            template.read_text(encoding='utf-8'), encoding='utf-8')
+        md = self.section()
+        self.assertNotIn('__________', md)
+        self.assertIn('No open question names someone to ask', md)
+        # A real question after the example is still read.
+        with (self.root / 'notes' / 'questions.md').open('a', encoding='utf-8') as fh:
+            fh.write('\n' + q('REAL: who ran the store?', ask='Aunt Rose'))
+        self.assertIn('REAL: who ran the store?', self.section())
+
     def test_the_section_is_in_the_default_report(self):
         self.questions(q('OPEN?', ask='Aunt Rose'))
         result = report.run_report(self.root, {}, full=True)
