@@ -200,6 +200,7 @@ CODE MAP
     _unique_dest_path             - collision-safe copy destination inside a packet subdirectory
     _copy_into                    - copy one file, returning the dest path or None on a missing src
     _kept_recordings              - recordings (and files that may be) SPEC §19 keeps out of files/
+    _recording_kept_note          - the README line for a recording kept home, and why
     _plural_note                  - one plain "left out for privacy" README line
     _draft_note                   - one plain "draft awaiting your review left out" README line
     _private_fence_note           - one plain "notes you marked private left out" README line
@@ -283,6 +284,7 @@ from _lib import (
     path_to_alias,
     carried_living_message,
     export_privacy,
+    copy_recording_without_tags,
     is_recording_path,
     may_be_recording,
     link_field_refs,
@@ -2238,6 +2240,14 @@ def _kept_recordings(
     return kept
 
 
+def _recording_kept_note(path: Path, why: str) -> str:
+    """The README line for a recording (or a file that may be one) that is
+    kept in the archive and not copied into files/, with the reason."""
+    what = ('is a recording' if is_recording_path(path) else
+            'may be a recording (its type is not a known picture or document)')
+    return f'{path.name} {what}, kept in the archive and not copied into files/. {why}'
+
+
 def _is_image_path(p: Path) -> bool:
     return p.suffix.lower() in _IMAGE_SUFFIXES
 
@@ -3413,6 +3423,22 @@ def _packet_payload(
         # A voice cannot be redacted: a recording SPEC §19 keeps home is not
         # copied, and the README names it as kept in the archive.
         kept_recordings = set(_kept_recordings(conn, archive_root, files_by_source))
+        # A recording that may go still carries where the phone made it,
+        # often the family home, so it goes as the copy the shared site
+        # plays, made without its tags (`_lib.copy_recording_without_tags`).
+        # That takes ffmpeg; without it the recording stays home, as it does
+        # on the site, and is never sent as the original file.
+        to_strip = [p for paths in files_by_source.values() for p in paths
+                    if may_be_recording(p) and p not in kept_recordings]
+        ffmpeg = shutil.which('ffmpeg') if to_strip else None
+        need_ffmpeg = set() if ffmpeg else set(to_strip)
+        if need_ffmpeg:
+            messages.append(
+                f'NOTE: {len(need_ffmpeg)} recording(s) were kept out of the packet because '
+                'ffmpeg is not installed, and it is what takes out the place and phone a '
+                'recording was made with. Install ffmpeg, then build the packet again.')
+        # Everything held back from files/; a copy that fails joins it below.
+        kept_out = kept_recordings | need_ffmpeg
 
         # A single restricted claim inside an otherwise-included source is
         # withheld from BOTH the generated timeline and the copied source
@@ -3665,14 +3691,14 @@ def _packet_payload(
             sources_dir = packet_dir / 'sources'
             source_draft_files: list[str] = []
             for kept in sorted(kept_recordings, key=lambda p: p.name):
-                what = ('is a recording' if is_recording_path(kept) else
-                        'may be a recording (its type is not a known picture or document)')
-                redaction_notes.append(
-                    f'{kept.name} {what}, kept in the archive and not copied '
-                    'into files/. A recording goes in a packet only when everyone heard '
+                redaction_notes.append(_recording_kept_note(
+                    kept, 'A recording goes in a packet only when everyone heard '
                     'on it or named by its source has died, and the archive marks it '
-                    'as cleared to share (recording_ok).'
-                )
+                    'as cleared to share (recording_ok).'))
+            for kept in sorted(need_ffmpeg, key=lambda p: p.name):
+                redaction_notes.append(_recording_kept_note(
+                    kept, 'The place and phone it was recorded with could not be taken '
+                    'out of the copy, because ffmpeg is not installed.'))
             files_dir = packet_dir / 'files'
             for row in included_rows:
                 src_record = archive_root / row['path']
@@ -3724,10 +3750,37 @@ def _packet_payload(
                 else:
                     messages.append(f'WARNING: source record not found on disk: {src_record}')
                 for asset_path in files_by_source.get(row['id'], []):
-                    if asset_path in kept_recordings:
+                    if asset_path in kept_out:
                         continue
-                    files_dir.mkdir(exist_ok=True)
-                    _copy_into(asset_path, files_dir, messages=messages)
+                    if not may_be_recording(asset_path):
+                        _copy_into(asset_path, files_dir, messages=messages)
+                        continue
+                    dest = _unique_dest_path(files_dir, asset_path.name)
+                    if not copy_recording_without_tags(asset_path, dest, ffmpeg):
+                        # He is told how to send it after all, not only
+                        # that it stayed home (AGENTS.md: name the next step).
+                        kept_out.add(asset_path)
+                        what = ('the recording' if is_recording_path(asset_path)
+                                else 'the file (it may be a recording)')
+                        next_step = ('If it plays on this computer, save a copy of it as '
+                                     '.m4a (sound) or .mp4 (video), add that copy to the same '
+                                     'source, and build the packet again.')
+                        messages.append(
+                            f'WARNING: ffmpeg could not make a copy of {what} {asset_path.name} '
+                            'without the place and phone it was made with, so it was kept '
+                            f'out of the packet. {next_step}')
+                        redaction_notes.append(_recording_kept_note(
+                            asset_path, 'A copy without the place and phone it was '
+                            'recorded with could not be made.'))
+            # A packet whose only file was a recording kept home has no files/.
+            # rmdir removes only an empty folder; it never lists files/, so a
+            # folder it cannot read still reaches the zip's own check, which
+            # refuses to hand over a packet missing part of itself.
+            if files_dir.is_dir():
+                try:
+                    files_dir.rmdir()
+                except OSError:
+                    pass
 
             # photos/
             photo_count = 0
@@ -3888,7 +3941,7 @@ def _packet_payload(
                 unverified_photo_count=unverified_count, research_included=research_included,
                 research_draft_caution=research_draft_caution,
                 source_draft_files=source_draft_files,
-                has_asset_files=any(p not in kept_recordings for paths in files_by_source.values() for p in paths), missing_assets=missing_assets,
+                has_asset_files=any(p not in kept_out for paths in files_by_source.values() for p in paths), missing_assets=missing_assets,
                 redaction_notes=redaction_notes,
                 has_events=bool(packed_events),
             )

@@ -307,7 +307,6 @@ import posixpath
 import re
 import shutil
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
@@ -415,6 +414,7 @@ from _lib import (
     carried_living_message,
     living_carried_to_survivors,
     RECORDING_SUFFIXES,
+    copy_recording_without_tags,
     recording_ok_marked,
     recording_verdict,
     restricted_with_survivors,
@@ -6193,26 +6193,12 @@ class _SiteBuilder:
         return self.media_dir / sid / f'{Path(norm).stem}_{digest}{Path(norm).suffix.lower()}'
 
     def _remux_audio(self, src: Path, dest: Path) -> bool:
-        """Make the copy of a recording the shared site plays. A phone writes
-        the place and the device into a recording, as a camera does into a
-        photo, so originals never leave: ffmpeg copies the sound without
-        re-encoding and drops every tag, chapter and attached picture.
-        `bitexact` keeps the bytes the same from build to build. False when
-        ffmpeg fails; the caller then lists the file without a player."""
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        cmd = [self._ffmpeg or 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y',
-               '-i', str(src), '-map', '0:a', '-c', 'copy',
-               '-map_metadata', '-1', '-map_chapters', '-1',
-               '-fflags', '+bitexact', '-flags:a', '+bitexact', str(dest)]
-        try:
-            done = subprocess.run(cmd, capture_output=True, timeout=600, check=False)
-            ok = done.returncode == 0 and dest.is_file() and dest.stat().st_size > 0
-        except (OSError, subprocess.SubprocessError):
-            ok = False
-        if not ok:
-            with contextlib.suppress(OSError):
-                dest.unlink()
-        return ok
+        """Make the copy of a recording the shared site plays, without the
+        place and phone it was made with. The step is
+        `_lib.copy_recording_without_tags`, the one `fha packet` copies
+        recordings through, so the two cannot drift. False when ffmpeg
+        fails; the caller then lists the file without a player."""
+        return copy_recording_without_tags(src, dest, self._ffmpeg or 'ffmpeg')
 
     def _recording_entry(self, sid: str, f: sqlite3.Row, page_dir: Path) -> dict:
         """One recording's line in a source page's Files list.
