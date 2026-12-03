@@ -94,6 +94,12 @@ def _codes(findings, code: str) -> list:
     return [f for f in findings if f.code == code]
 
 
+def _undated(text: str) -> str:
+    """A place page without the day its lists were written, so a refresh run
+    on a later day than the example archive's still compares equal."""
+    return re.sub(r'(by fha views places on )\d{4}-\d{2}-\d{2}', r'\1DAY', text)
+
+
 class _TmpCase(unittest.TestCase):
 
     def setUp(self):
@@ -265,7 +271,7 @@ class FreshnessTests(_TmpCase):
         self.assertTrue(_fresh(self.root))
         res = _quiet(views.run_places, self.root)
         self.assertEqual(res.exit_code, 0)
-        self.assertEqual(self.page_text(), text)
+        self.assertEqual(_undated(self.page_text()), _undated(text))
         self.assertTrue(_fresh(self.root))
         self.assertLessEqual(newest_record_mtime(self.root),
                              (self.root / '.cache' / 'index.sqlite').stat().st_mtime)
@@ -279,7 +285,7 @@ class FreshnessTests(_TmpCase):
         self.write_page(re.sub(r'(?m)^- June 1880 - occupation:.*\n', '', text))
         _index(self.root)
         _quiet(views.run_refresh, self.root)
-        self.assertEqual(self.page_text(), text)
+        self.assertEqual(_undated(self.page_text()), _undated(text))
         self.assertTrue(_fresh(self.root))
 
     def test_deleting_the_page_then_views_places_brings_the_note_back(self):
