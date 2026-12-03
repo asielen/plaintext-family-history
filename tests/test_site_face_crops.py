@@ -36,16 +36,31 @@ AREA = {'X': 0.5, 'Y': 0.4, 'W': 0.1, 'H': 0.2, 'Unit': 'normalized'}
 
 class BoxTests(unittest.TestCase):
     def test_a_centred_face_is_widened_and_made_square(self):
-        # 100x200 px face (10% x 20% of 1000x1000), widened 30%, square on the longer side.
-        self.assertEqual(site._face_box((0.5, 0.5, 0.1, 0.2), (1000, 1000)), (370, 370, 630, 630))
+        # 100x200 px face (10% x 20% of 1000x1000), widened 56%, square on the longer side.
+        self.assertEqual(site._face_box((0.5, 0.5, 0.1, 0.2), (1000, 1000)), (344, 344, 656, 656))
 
     def test_a_face_at_the_edge_slides_inside_the_picture(self):
         left, top, right, bottom = site._face_box((0.02, 0.5, 0.1, 0.1), (1000, 1000))
         self.assertEqual(left, 0)
-        self.assertEqual((right - left, bottom - top), (130, 130))
+        self.assertEqual((right - left, bottom - top), (156, 156))
         left, top, right, bottom = site._face_box((0.99, 0.01, 0.1, 0.1), (1000, 1000))
         self.assertEqual((right, top), (1000, 0))
         self.assertEqual(right - left, bottom - top)
+
+    def test_a_wider_margin_cuts_the_face_again(self):
+        # A crop made with the old, tighter margin must not be reused.
+        import os, tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'a.jpg'
+            src.write_bytes(b'x')
+            st = os.stat(src)
+            cache = site._DerivativeCache.__new__(site._DerivativeCache)
+            cache.location = lambda s: ('photos', 'a.jpg')
+            a = cache.entry_fields(src, st, 128, '.jpg', (0.5, 0.5, 0.1, 0.1))
+            with mock.patch.object(site, '_FACE_WIDEN', 2.0):
+                b = cache.entry_fields(src, st, 128, '.jpg', (0.5, 0.5, 0.1, 0.1))
+            self.assertNotEqual(cache.entry_key(a), cache.entry_key(b))
 
     def test_a_box_bigger_than_the_picture_is_the_whole_short_side(self):
         self.assertEqual(site._face_box((0.5, 0.5, 1.0, 1.0), (400, 300)), (50, 0, 350, 300))
