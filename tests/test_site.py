@@ -544,7 +544,7 @@ class PersonPageTests(_Base):
                          negated=1)
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('<dt>Born</dt>', html)
+        self.assertNotIn('Born</dt>', html)
 
     def test_biography_token_swap(self):
         self._setup_thomas()
@@ -1309,12 +1309,12 @@ class PersonPageTests(_Base):
                          status='accepted', date_edtf='1910', persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('<dt>Born</dt>', html)
-        self.assertIn('<dt>Married</dt>', html)
-        self.assertIn('<dt>Died</dt>', html)
-        born_idx = html.index('<dt>Born</dt>')
-        married_idx = html.index('<dt>Married</dt>')
-        died_idx = html.index('<dt>Died</dt>')
+        self.assertIn('Born</dt>', html)
+        self.assertIn('Married</dt>', html)
+        self.assertIn('Died</dt>', html)
+        born_idx = html.index('Born</dt>')
+        married_idx = html.index('Married</dt>')
+        died_idx = html.index('Died</dt>')
         self.assertTrue(born_idx < married_idx < died_idx)
         # Each <dd> holds exactly its own vital's value - the next label never
         # bleeds into the previous value, which would read as one run-on line.
@@ -1577,7 +1577,7 @@ class FamilyStripTests(_Base):
         self._run(linked=True)
         linked = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('class="family-strip"', linked)
-        self.assertIn('<span class="fs-label">Spouse</span>', linked)
+        self.assertRegex(linked, r'<span class="fs-label">(<svg[^>]*>.*?</svg>)? ?Spouse</span>')
         strip = linked[linked.index('class="family-strip"'):]
         self.assertIn('Margaret Cole', strip[:strip.index('</nav>')])
 
@@ -12018,7 +12018,7 @@ class VitalSubjectScopingTests(_Base):
         self._seed_birth_certificate({self.SON: 'child', self.MOM: 'parent'})
         self._run(linked=True)
         self.assertNotIn(
-            '<dt>Born</dt>', self._read(f'persons/{self.MOM}.html'),
+            'Born</dt>', self._read(f'persons/{self.MOM}.html'),
             "a mother named as `parent` on her son's birth certificate must "
             'not have his birth date rendered as her own')
 
@@ -12028,7 +12028,7 @@ class VitalSubjectScopingTests(_Base):
         self._seed_birth_certificate({self.SON: 'child', self.MOM: 'parent'})
         self._run(linked=True)
         html = self._read(f'persons/{self.SON}.html')
-        self.assertIn('<dt>Born</dt>', html)
+        self.assertIn('Born</dt>', html)
         self.assertIn('1888', html)
 
     def test_a_namesake_named_on_the_birth_gets_no_born_row_and_no_child_edge(self):
@@ -12041,9 +12041,9 @@ class VitalSubjectScopingTests(_Base):
                                       gf: 'named_for'}, also_named=(gf,))
         self._run(linked=True)
         gf_html = self._read(f'persons/{gf}.html')
-        self.assertNotIn('<dt>Born</dt>', gf_html)
+        self.assertNotIn('Born</dt>', gf_html)
         self.assertNotIn(f'persons/{self.SON}.html', gf_html)
-        self.assertIn('<dt>Born</dt>', self._read(f'persons/{self.SON}.html'))
+        self.assertIn('Born</dt>', self._read(f'persons/{self.SON}.html'))
 
     def test_an_unroled_baby_is_still_read_as_the_subject(self):
         # `roles: {parent: [mother]}` with the baby left unmarked is an
@@ -12051,8 +12051,8 @@ class VitalSubjectScopingTests(_Base):
         # was, so the one it left unroled is the one it is about.
         self._seed_birth_certificate({self.MOM: 'parent'})
         self._run(linked=True)
-        self.assertIn('<dt>Born</dt>', self._read(f'persons/{self.SON}.html'))
-        self.assertNotIn('<dt>Born</dt>', self._read(f'persons/{self.MOM}.html'))
+        self.assertIn('Born</dt>', self._read(f'persons/{self.SON}.html'))
+        self.assertNotIn('Born</dt>', self._read(f'persons/{self.MOM}.html'))
 
     def test_a_legacy_claim_naming_two_people_with_no_roles_gets_neither_a_born_row(
             self) -> None:
@@ -12068,8 +12068,8 @@ class VitalSubjectScopingTests(_Base):
         # Born row is recoverable by adding roles:; a false one is not.
         self._seed_birth_certificate(None)
         self._run(linked=True)
-        self.assertNotIn('<dt>Born</dt>', self._read(f'persons/{self.MOM}.html'))
-        self.assertNotIn('<dt>Born</dt>', self._read(f'persons/{self.SON}.html'))
+        self.assertNotIn('Born</dt>', self._read(f'persons/{self.MOM}.html'))
+        self.assertNotIn('Born</dt>', self._read(f'persons/{self.SON}.html'))
 
     def test_a_legacy_claim_naming_only_the_child_keeps_its_old_behaviour(self) -> None:
         # One person named, no roles: map - nobody to be ambiguous about, so
@@ -12082,7 +12082,7 @@ class VitalSubjectScopingTests(_Base):
                          'Born at Riverton', status='accepted', date_edtf='1888',
                          place_text='Riverton', persons=(self.SON,), roles=None)
         self._run(linked=True)
-        self.assertIn('<dt>Born</dt>', self._read(f'persons/{self.SON}.html'))
+        self.assertIn('Born</dt>', self._read(f'persons/{self.SON}.html'))
 
     def test_chart_node_shows_only_the_subjects_own_life_dates(self):
         # The chart half of #126: `_person_vitals` labels every node, so the
@@ -12110,8 +12110,8 @@ class VitalSubjectScopingTests(_Base):
                          'Died at Riverton', status='accepted', date_edtf='1920',
                          persons=(self.MOM, self.SON), roles={self.SON: 'child'})
         self._run(linked=True)
-        self.assertNotIn('<dt>Died</dt>', self._read(f'persons/{self.SON}.html'))
-        self.assertIn('<dt>Died</dt>', self._read(f'persons/{self.MOM}.html'))
+        self.assertNotIn('Died</dt>', self._read(f'persons/{self.SON}.html'))
+        self.assertIn('Died</dt>', self._read(f'persons/{self.MOM}.html'))
 
     def test_a_parent_on_a_marriage_certificate_gets_no_married_row(self):
         # A marriage certificate ordinarily names the couple AND both sets of
@@ -12127,8 +12127,8 @@ class VitalSubjectScopingTests(_Base):
                          roles={self.SON: 'spouse', 'p-wwwwwwwwww': 'spouse',
                                 self.MOM: 'parent'})
         self._run(linked=True)
-        self.assertNotIn('<dt>Married</dt>', self._read(f'persons/{self.MOM}.html'))
-        self.assertIn('<dt>Married</dt>', self._read(f'persons/{self.SON}.html'))
+        self.assertNotIn('Married</dt>', self._read(f'persons/{self.MOM}.html'))
+        self.assertIn('Married</dt>', self._read(f'persons/{self.SON}.html'))
 
     def test_both_halves_of_a_couple_keep_married_when_only_one_is_roled(self):
         # `roles: {spouse: [P-a]}` with the partner left unroled is the typo
@@ -12147,9 +12147,9 @@ class VitalSubjectScopingTests(_Base):
                          persons=(self.SON, 'p-wwwwwwwwww'),
                          roles={self.SON: 'spouse'})
         self._run(linked=True)
-        self.assertIn('<dt>Married</dt>', self._read(f'persons/{self.SON}.html'))
+        self.assertIn('Married</dt>', self._read(f'persons/{self.SON}.html'))
         self.assertIn(
-            '<dt>Married</dt>', self._read('persons/p-wwwwwwwwww.html'),
+            'Married</dt>', self._read('persons/p-wwwwwwwwww.html'),
             'the partner a couple claim leaves unroled is still half of the '
             'couple `spouse_parties` derives, so her own Married row stands')
 

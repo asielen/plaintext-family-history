@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon, label_icon %}
 {% block title %}{{ source.title }} - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="source">
@@ -23,11 +24,11 @@
   {% if source.citation %}<blockquote class="citation">{{ source.citation }}</blockquote>{% endif %}
 
   <dl class="meta">
-    {% if source.date %}<dt>Date</dt><dd>{{ source.date }}</dd>{% endif %}
-    {% if source.repository %}<dt>Repository</dt><dd>{{ source.repository }}</dd>{% endif %}
-    {% if source.source_class %}<dt>Source class</dt><dd>{{ source.source_class }}</dd>{% endif %}
+    {% if source.date %}<dt>{{ icon('date') }}Date</dt><dd>{{ source.date }}</dd>{% endif %}
+    {% if source.repository %}<dt>{{ icon('archive') }}Repository</dt><dd>{{ source.repository }}</dd>{% endif %}
+    {% if source.source_class %}<dt>{{ icon('source') }}Source class</dt><dd>{{ source.source_class }}</dd>{% endif %}
     {%- if source.events %}
-    <dt>{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}
+    <dt>{{ icon('event') }}{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}
   </dl>
 
   <h2>Claims</h2>
@@ -107,7 +108,7 @@
        data-wb-args='{{ {"source_id": source.source_id, "old_text": e.raw} | tojson }}'
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
-  {%- elif source.notes_html %}{{ source.notes_html }}{% else %}<p class="empty">(none yet)</p>{% endif %}
+  {%- elif source.notes_html %}<div class="prose">{{ source.notes_html }}</div>{% else %}<p class="empty">(none yet)</p>{% endif %}
   {% endif %}
 </article>
 {% endblock %}

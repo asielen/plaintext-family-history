@@ -1,177 +1,213 @@
 /* ============================================================================
    Family History Archive — stylesheet
    ----------------------------------------------------------------------------
-   Reference: the printed family register / county record book. Every choice
-   traces to that — a text serif set for reading, oldstyle figures for dates,
-   tabular figures and horizontal-ruled tables like a ledger, a thick-thin
-   double rule under the masthead, square corners, ink-brown accents.
+   One person's family history, laid out like a good personal website: a white
+   sheet over a photograph, an italic serif title, bookish headings in
+   Playfair Display, facts and lists in Lato, black text, one red for links,
+   and pale blue and lilac only in family trees. docs/DESIGN.md describes it;
+   design/design-system.html shows it.
 
    Overrides go in custom.css (linked after this file — it wins). In most cases
    you only need to change a few tokens in the ":root — TOKENS" block below.
 
-   Sections:  1 Fonts · 2 Tokens · 3 Base · 4 Masthead & layout ·
-              5 Components · 6 Ledger table & statuses · 7 Family tree ·
-              8 Register patterns · 9 Utilities · 10 Print
+   Sections:  1 Fonts · 2 Tokens (light, then dark) · 3 Base · 4 Masthead &
+              layout · 5 Components · 6 Ledger table & statuses · 7 Family
+              tree · 8 Register patterns · 9 Utilities · 10 Print
    ============================================================================ */
 
 
-/* 1. FONTS — self-hosted, offline. Fraunces (display: masthead & names only),
-      Literata (text serif: everything else). Latin + Latin-Ext for diacritics. */
+/* 1. FONTS — self-hosted, offline. Playfair Display (variable, 400–900, with
+      its italic) for the title, headings and narrative; Lato (400, 400
+      italic, 700) for facts, lists and captions. Latin + Latin-Ext so names
+      keep their diacritics. Licences: fonts/licenses/. */
 
-@font-face { font-family:'Fraunces'; font-style:normal; font-weight:400; font-display:swap;
-  src:url(fonts/fraunces-400-latin-ext.woff2) format('woff2');
+@font-face { font-family:'Playfair Display'; font-style:normal; font-weight:400 900; font-display:swap;
+  src:url(fonts/playfair-display-var-latin-ext.woff2) format('woff2');
   unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
-@font-face { font-family:'Fraunces'; font-style:normal; font-weight:400; font-display:swap;
-  src:url(fonts/fraunces-400-latin.woff2) format('woff2');
+@font-face { font-family:'Playfair Display'; font-style:normal; font-weight:400 900; font-display:swap;
+  src:url(fonts/playfair-display-var-latin.woff2) format('woff2');
   unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
-@font-face { font-family:'Fraunces'; font-style:normal; font-weight:600; font-display:swap;
-  src:url(fonts/fraunces-600-latin-ext.woff2) format('woff2');
+@font-face { font-family:'Playfair Display'; font-style:italic; font-weight:400 900; font-display:swap;
+  src:url(fonts/playfair-display-var-i-latin-ext.woff2) format('woff2');
   unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
-@font-face { font-family:'Fraunces'; font-style:normal; font-weight:600; font-display:swap;
-  src:url(fonts/fraunces-600-latin.woff2) format('woff2');
+@font-face { font-family:'Playfair Display'; font-style:italic; font-weight:400 900; font-display:swap;
+  src:url(fonts/playfair-display-var-i-latin.woff2) format('woff2');
   unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
 
-@font-face { font-family:'Literata'; font-style:italic; font-weight:400; font-display:swap;
-  src:url(fonts/literata-400i-latin-ext.woff2) format('woff2');
+@font-face { font-family:'Lato'; font-style:normal; font-weight:400; font-display:swap;
+  src:url(fonts/lato-400-latin-ext.woff2) format('woff2');
   unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
-@font-face { font-family:'Literata'; font-style:italic; font-weight:400; font-display:swap;
-  src:url(fonts/literata-400i-latin.woff2) format('woff2');
+@font-face { font-family:'Lato'; font-style:normal; font-weight:400; font-display:swap;
+  src:url(fonts/lato-400-latin.woff2) format('woff2');
   unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
-@font-face { font-family:'Literata'; font-style:normal; font-weight:400; font-display:swap;
-  src:url(fonts/literata-400-latin-ext.woff2) format('woff2');
+@font-face { font-family:'Lato'; font-style:italic; font-weight:400; font-display:swap;
+  src:url(fonts/lato-400i-latin-ext.woff2) format('woff2');
   unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
-@font-face { font-family:'Literata'; font-style:normal; font-weight:400; font-display:swap;
-  src:url(fonts/literata-400-latin.woff2) format('woff2');
+@font-face { font-family:'Lato'; font-style:italic; font-weight:400; font-display:swap;
+  src:url(fonts/lato-400i-latin.woff2) format('woff2');
   unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
-@font-face { font-family:'Literata'; font-style:normal; font-weight:600; font-display:swap;
-  src:url(fonts/literata-600-latin-ext.woff2) format('woff2');
+@font-face { font-family:'Lato'; font-style:normal; font-weight:700; font-display:swap;
+  src:url(fonts/lato-700-latin-ext.woff2) format('woff2');
   unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
-@font-face { font-family:'Literata'; font-style:normal; font-weight:600; font-display:swap;
-  src:url(fonts/literata-600-latin.woff2) format('woff2');
+@font-face { font-family:'Lato'; font-style:normal; font-weight:700; font-display:swap;
+  src:url(fonts/lato-700-latin.woff2) format('woff2');
   unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
 
 
 /* 2. :root — TOKENS  (override these in custom.css) */
 
 :root {
-  /* — Paper & ink — */
-  --paper:          #F2EDE2;  /* page ground (toned register paper)     */
-  --surface:        #F8F5EE;  /* faintly raised areas                   */
-  --surface-sunken: #E8E0D0;  /* wells                                  */
-  --ink:            #2A2420;  /* primary text (iron-gall near-black)     */
-  --ink-soft:       #574E42;  /* secondary text, heavy rules            */
-  --muted:          #6E6656;  /* meta text (AA on paper)                */
-  --rule:           #D8D0BF;  /* hairlines                              */
-  --rule-strong:    #B9AD98;  /* emphasized hairlines                   */
+  color-scheme: light dark;
 
-  /* — Accent: one warm ink, used sparingly (links, emphasis, marginalia) — */
-  --accent:         #6E3A26;  /* deep sienna/oxblood (AA ~7.8 on paper) */
+  /* — Page, sheet and ink — */
+  --page:           #f2f1ee;  /* behind the sheet                       */
+  --paper:          #ffffff;  /* the sheet                              */
+  --surface:        #f6f5f2;  /* panels: open questions, claims          */
+  --surface-sunken: #dcd9d3;  /* where a photo or scan is missing        */
+  --ink:            #111111;  /* text, thick rules                       */
+  --ink-soft:       #3d4044;  /* secondary text                          */
+  --muted:          #62666b;  /* captions, labels (AA on the sheet)      */
+  --rule:           #dcdcda;  /* row dividers                            */
+  --rule-strong:    #b8b8b4;  /* outlines, chart connectors              */
+
+  /* — Accent: the one red — */
+  --accent:         #b3261e;  /* links, map pins, conflict marks         */
   --link:           var(--accent);
-  --link-hover:     #8A4A30;
-  --focus-ring:     #33475B;
+  --link-hover:     #8c1d17;
+  --focus-ring:     var(--ink);
 
-  /* — Earth family: reserved for the tree's categories; sparing elsewhere — */
-  --clay: #B0603B;  --sage: #6F7B58;  --ochre: #B98A34;  --rose: #B57A6E;
-  --navy: #33475B;  --crimson: #8F3A3F;  --warm-grey: #9C9284;
+  /* — Trees and charts only: men, women (unknown sex is --surface) — */
+  --male:           #dce8f6;
+  --female:         #e9def2;
+
+  /* — Chart categories: the fan's grandparent lines and the heritage
+       chart's countries. Not a general palette. — */
+  --clay: #b9785a;  --sage: #7f8d68;  --ochre: #c49a48;  --rose: #bf8a86;
+  --navy: #5b7393;  --crimson: #9d4b52;  --warm-grey: #9a968e;
 
   /* — Claim / review status (text only — no fills) — */
-  --status-accepted-fg:  #3F5130;
-  --status-review-fg:    #6F5214;
-  --status-suggested-fg: #2F4256;
+  --status-accepted-fg:  #2e7d4f;
+  --status-review-fg:    #7a5a12;
+  --status-suggested-fg: #34506e;
   --status-rejected-fg:  var(--muted);
 
-  /* — Tree branch categories (name-underline color) — */
+  /* — Chart branch categories — */
   --branch-1: var(--clay);  --branch-2: var(--sage);   --branch-3: var(--ochre);
   --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
   --branch-7: var(--warm-grey);
 
   /* — Type — */
-  --font-serif:   'Literata', Georgia, 'Times New Roman', serif;  /* body + headings */
-  --font-display: 'Fraunces', Georgia, serif;                     /* masthead + names */
-  --font-sans:    system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; /* labels/chrome */
+  --font-serif:   'Playfair Display', Georgia, 'Times New Roman', serif;  /* headings, narrative */
+  --font-display: 'Playfair Display', Georgia, serif;                     /* site and page titles */
+  --font-sans:    'Lato', 'Helvetica Neue', Arial, sans-serif;            /* facts, lists, captions */
   --font-mono:    ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
-  --text-xs:   0.8rem;
-  --text-sm:   0.9rem;
-  --text-base: 1.05rem;
-  --text-lg:   1.1rem;
-  --text-xl:   1.2rem;
-  --text-2xl:  1.5rem;
-  --text-3xl:  2.6rem;   /* the masthead / page title — the one loud size */
+  --text-xs:   0.8125rem;  /* 13px  captions, notes            */
+  --text-sm:   0.9375rem;  /* 15px  labels, small lists        */
+  --text-base: 1.0625rem;  /* 17px  facts, lists, tables       */
+  --text-lg:   1.1875rem;  /* 19px  narrative                  */
+  --text-xl:   1.625rem;   /* 26px  chapter headings           */
+  --text-2xl:  2.125rem;   /* 34px  section headings           */
+  --text-3xl:  clamp(2.125rem, 4.6vw, 3rem);   /* 34–48px  the page title */
 
-  --leading-body:  1.6;
+  --leading-body:  1.55;
+  --leading-prose: 1.75;
   --leading-tight: 1.15;
-  --tracking-caps: 0.08em;   /* only for small structural labels, never names */
+  --tracking-caps: 0.08em;   /* the "Private" tree card only */
 
   /* — Spacing (4px base) — */
   --space-1: 0.25rem;  --space-2: 0.5rem;  --space-3: 0.75rem;  --space-4: 1rem;
-  --space-5: 1.5rem;   --space-6: 2rem;    --space-8: 3rem;
+  --space-5: 1.5rem;   --space-6: 2rem;    --space-7: 3.5rem;   --space-8: 4.5rem;
 
-  /* — Shape: square, flat. Paper does not float above paper. — */
-  --radius-sm: 2px;
-  --radius-md: 2px;
+  /* — Shape — */
+  --radius-sm: 2px;    /* inputs, code */
+  --radius-md: 6px;    /* image cards and tree boxes only */
   --border:    1px solid var(--rule);
-  /* Photographs lift slightly off the paper (the one place a shadow is used);
-     not the hero band or the flat tree squares. */
-  --shadow-photo: 0 1px 2px rgba(42, 37, 33, 0.13), 0 6px 16px -8px rgba(42, 37, 33, 0.22);
+  --rule-heavy: 3px solid var(--ink);   /* the rule under a small heading */
+  --shadow-photo: none;                 /* nothing floats */
 
   /* — Layout — */
-  --measure:     68ch;
-  --content-max: 54rem;
-  --page-pad:    var(--space-5);
-
-  /* Optional register-paper grain — enable in custom.css:
-     body { background-image:
-       repeating-radial-gradient(circle at 0 0, transparent 0 6px, rgba(0,0,0,.008) 6px 7px); } */
+  --measure:       68ch;      /* facts and lists */
+  --measure-prose: 48.75rem;  /* narrative, 780px */
+  --content-max:   73.75rem;  /* the sheet, 1180px */
+  --figure-max:    40rem;     /* a centred figure, 640px */
+  --sheet-overlap: 4.5rem;    /* how far the sheet rides up over the banner */
+  --page-pad:      var(--space-5);
 }
 
-/* Dark mode goes here when wanted — override the tokens above inside
-   @media (prefers-color-scheme: dark){ :root { --paper:#1f1b18; --ink:#ece4d6; ... } }
-   Left off by default (light-first). */
+/* Dark: the same roles, darker values. Follows the reader's device setting.
+   A colour changed in custom.css applies here too, so give it a dark value
+   inside the same media query there (docs/CUSTOMIZING_SITE.md). */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page:           #101010;
+    --paper:          #1a1a1a;
+    --surface:        #232323;
+    --surface-sunken: #343230;
+    --ink:            #eeeeee;
+    --ink-soft:       #c8c8c8;
+    --muted:          #a6a6a6;
+    --rule:           #343434;
+    --rule-strong:    #5a5a58;
+    --accent:         #ff8f85;
+    --link-hover:     #ffb3ab;
+    --male:           #22364c;
+    --female:         #382a47;
+    --clay: #9a6248;  --sage: #66745a;  --ochre: #9a7a3a;  --rose: #9a6e6b;
+    --navy: #4a6080;  --crimson: #8a4249;  --warm-grey: #77736c;
+    --status-accepted-fg:  #86c7a3;
+    --status-review-fg:    #d9b56a;
+    --status-suggested-fg: #9fb8d6;
+  }
+}
 
 
 /* 3. BASE */
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; background: var(--page); }
 
 body {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: var(--leading-body);
-  font-variant-numeric: oldstyle-nums;   /* dates in running prose */
   color: var(--ink);
-  background: var(--paper);
+  background: var(--page);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  overflow-x: clip;
 }
 
-h1, h2, h3, h4 { font-weight: 600; line-height: var(--leading-tight); color: var(--ink); margin: 0 0 var(--space-3); }
-h1 { font-family: var(--font-display); font-size: var(--text-3xl); letter-spacing: -0.01em; line-height: 1.08; margin-bottom: var(--space-4); font-optical-sizing: auto; }
-h2 { font-family: var(--font-serif); font-size: var(--text-2xl); margin-top: var(--space-8);
-     border-bottom: 2px solid var(--ink-soft); padding-bottom: var(--space-2); }
-h3 { font-family: var(--font-serif); font-size: var(--text-xl); margin-top: var(--space-6); }
-h4 { font-family: var(--font-serif); font-size: var(--text-lg); margin-top: var(--space-5); }
+h1, h2, h3, h4 { line-height: var(--leading-tight); color: var(--ink); margin: 0 0 var(--space-3); }
+h1 { font-family: var(--font-display); font-weight: 900; font-size: var(--text-3xl);
+     line-height: 1.1; margin-bottom: var(--space-4); text-wrap: balance; }
+h2 { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-2xl); margin-top: var(--space-7); }
+h3 { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-xl); margin-top: var(--space-6); }
+h4 { font-family: var(--font-sans);  font-weight: 700; font-size: var(--text-base); margin-top: var(--space-5); }
 
 p { margin: 0 0 var(--space-4); max-width: var(--measure); }
 
-a { color: var(--link); text-decoration-thickness: 1px; text-underline-offset: 2px; }
-a:hover { color: var(--link-hover); }
+/* Links are red with a quiet underline, so they read without relying on
+   colour alone. */
+a { color: var(--link); text-decoration-line: underline; text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+a:hover { color: var(--link-hover); text-decoration-color: currentColor; }
 
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 hr { border: none; border-top: 1px solid var(--rule); margin: var(--space-6) 0; }
 
 em, i { font-style: italic; }
-strong, b { font-weight: 600; }
+strong, b { font-weight: 700; }
 small { font-size: var(--text-sm); }
 
 code, kbd, samp { font-family: var(--font-mono); font-size: 0.88em; }
-code { background: var(--surface-sunken); padding: 0.1em 0.35em; border-radius: var(--radius-sm); }
+code { background: var(--surface); padding: 0.1em 0.35em; border-radius: var(--radius-sm); }
 kbd  { background: var(--surface); border: 1px solid var(--rule-strong); border-bottom-width: 2px;
        border-radius: var(--radius-sm); padding: 0.05em 0.4em; font-size: 0.8em; color: var(--ink-soft); }
-pre  { background: var(--surface-sunken); border: 1px solid var(--rule); border-radius: var(--radius-sm);
+pre  { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-sm);
        padding: var(--space-3) var(--space-4); overflow-x: auto; font-family: var(--font-mono);
        font-size: var(--text-sm); line-height: 1.5; }
 pre code { background: none; padding: 0; }
@@ -179,181 +215,203 @@ pre code { background: none; padding: 0; }
 ul, ol { padding-left: 1.3em; }
 li { margin: 0.15em 0; }
 img { max-width: 100%; height: auto; }
-::selection { background: color-mix(in srgb, var(--ochre) 30%, transparent); }
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+/* Narrative: biography, stories, notes and the home page's own words read in
+   the serif, at 19px, on a book's line length. */
+.prose p, .prose li, .home-intro p, .home-intro li {
+  font-family: var(--font-serif); font-size: var(--text-lg); line-height: var(--leading-prose);
+  max-width: var(--measure-prose); }
+.prose blockquote, .home-intro blockquote {
+  font-family: var(--font-serif); font-style: italic; font-size: 1.375rem; line-height: 1.5;
+  margin: var(--space-5) 0; padding-left: var(--space-5); max-width: var(--measure-prose); }
 
 
 /* 4. MASTHEAD & LAYOUT
-      The signature element: a thick-thin double rule under the archive name,
-      straight off a record-book title page. Every generated page carries it. */
+      A centred italic title and a row of serif links on white, then the
+      banner photograph, then the white sheet laid over the banner's foot. */
 
-.site-header { position: relative; background: var(--paper);
-               display: flex; align-items: baseline; justify-content: space-between;
-               flex-wrap: wrap; gap: var(--space-2) var(--space-5);
-               padding: var(--space-5) var(--page-pad) calc(var(--space-4) + 8px); }
-.site-header .home-link { font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600;
-                          color: var(--ink); text-decoration: none; letter-spacing: 0.01em; }
-.site-header .home-link:hover { color: var(--accent); }
-/* Persistent primary navigation - present on every page so "home" is always one click. */
-.site-nav { display: flex; flex-wrap: wrap; gap: var(--space-4);
-            font-family: var(--font-sans); font-size: var(--text-sm); }
-.site-nav a { color: var(--ink-soft); text-decoration: none; }
-.site-nav a:hover { color: var(--accent); }
-.site-header::after {                       /* the double rule */
-  content: ""; position: absolute; left: var(--page-pad); right: var(--page-pad); bottom: var(--space-4);
-  height: 8px; border-top: 3px solid var(--ink); border-bottom: 1px solid var(--ink);
-}
+.site-header { background: var(--paper); text-align: center;
+               display: flex; flex-direction: column; align-items: center;
+               padding: var(--space-3) var(--page-pad) 0; }
+.site-header .home-link { font-family: var(--font-display); font-style: italic; font-weight: 400;
+                          font-size: clamp(2rem, 4.4vw, 3.125rem); line-height: 1.15;
+                          color: var(--ink); text-decoration: none; padding: var(--space-2) var(--space-4) 0; }
+.site-header .home-link:hover { color: var(--ink); }
+/* The menu: one centred row of serif links on a hairline. */
+.site-nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 var(--space-5);
+            width: 100%; max-width: var(--content-max); margin-top: var(--space-3);
+            border-top: 1px solid var(--rule); padding: var(--space-2) var(--space-4);
+            font-family: var(--font-serif); font-size: var(--text-base); }
+.site-nav a { color: var(--ink); text-decoration: none; padding: 6px 0; }
+.site-nav a:hover { color: var(--link); }
+.site-nav a[aria-current="page"] { font-weight: 700; box-shadow: 0 2px 0 var(--ink); }
 
-main { max-width: var(--content-max); margin: 0 auto; padding: var(--space-6) var(--page-pad); }
+/* The banner (site.hero on the home page). The sheet rides up over its foot.
+   With no picture set, the band is plain space. */
+.site-hero { position: relative; margin: 0; height: clamp(7.5rem, 22vw, 15.625rem);
+             background: var(--surface-sunken); overflow: hidden; }
+.site-hero img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.site-hero-default { height: 6rem; background: none; }
+.site-hero-text { position: absolute; top: var(--space-3); right: var(--space-4); max-width: 60%;
+                  text-align: right; background: color-mix(in srgb, var(--paper) 88%, transparent);
+                  padding: var(--space-2) var(--space-3); }
+.site-hero-title { font-family: var(--font-serif); font-style: italic; font-size: var(--text-lg); }
+.site-hero-tagline { font-style: italic; font-size: var(--text-sm); color: var(--muted); }
 
-.site-footer { max-width: var(--content-max); margin: var(--space-8) auto 0;
-               padding: var(--space-5) var(--page-pad); border-top: 1px solid var(--rule);
+/* The sheet. */
+main { position: relative; max-width: var(--content-max); margin: var(--space-5) auto 0;
+       background: var(--paper);
+       padding: var(--space-6) clamp(1rem, 5vw, 4rem) var(--space-7); }
+.site-hero + main { margin-top: calc(-1 * var(--sheet-overlap)); }
+main > :first-child, main > article > :first-child { margin-top: 0; }
+
+.site-footer { max-width: var(--content-max); margin: 0 auto;
+               padding: var(--space-5) clamp(1rem, 5vw, 4rem) var(--space-7);
                color: var(--muted); font-size: var(--text-sm); }
+.site-footer p { margin-left: auto; margin-right: auto; }
+.site-footer a { color: var(--muted); }
 
-.ids { color: var(--muted); font-size: var(--text-sm); margin: 0 0 var(--space-5); }
+/* The page's kind ("newspaper", "wedding") under its title. */
+.ids { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
 
 /* Alternate names under the H1: birth/maiden (né/née), married (later), and any
    nicknames - small and quiet so the display name still leads. */
 .alt-names { margin: calc(-1 * var(--space-2)) 0 var(--space-3); color: var(--muted);
-             font-family: var(--font-serif); font-style: italic; font-size: var(--text-sm); }
+             font-style: italic; font-size: var(--text-sm); }
 .alt-names .alt-sep { color: var(--rule-strong); font-style: normal; }
 .kin-line { margin: 0 0 var(--space-3); color: var(--ink-soft); }
-.kin-line .ahnentafel-no { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
+.kin-line .ahnentafel-no { font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
 .kin-line .note { color: var(--muted); font-size: var(--text-sm); }
 
-/* Editorial tag pills (record labels: research status, projects). Not facts. */
-ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-2);
-               padding: 0; margin: 0 0 var(--space-5); }
-.tag-pill { font-family: var(--font-sans); font-size: var(--text-xs); line-height: 1;
-            color: var(--muted); background: var(--surface-sunken);
-            border: 1px solid var(--rule); border-radius: 999px; padding: 4px 10px;
-            letter-spacing: var(--tracking-caps); text-transform: lowercase; }
-
-/* Homepage hero. A configured image (site.hero) fills the band; with none, a
-   default earth-toned band over faint ledger rules gives a fresh archive a
-   designed masthead without needing an asset. */
-.site-hero { margin: 0 0 var(--space-6); }
-.site-hero img { display: block; width: 100%; height: 240px; object-fit: cover;
-                 border: 1px solid var(--rule); }
-.site-hero-default { height: 200px; border: 1px solid var(--rule);
-  background:
-    repeating-linear-gradient(90deg, transparent 0 21px,
-      color-mix(in srgb, var(--ink) 4%, transparent) 21px 22px),
-    linear-gradient(115deg,
-      color-mix(in srgb, var(--sage) 24%, var(--paper)),
-      color-mix(in srgb, var(--clay) 22%, var(--paper)) 48%,
-      color-mix(in srgb, var(--navy) 20%, var(--paper))); }
+/* The owner's labels on a record (research status, projects): italic words
+   between middots, never pills. Not facts. */
+ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; margin: 0 0 var(--space-5); }
+.tag-pill { font-style: italic; font-size: var(--text-sm); color: var(--muted); margin: 0; }
+.tag-pill + .tag-pill::before { content: "\00b7"; font-style: normal; padding: 0 0.45em; }
 
 /* Homepage intro (notes/home.md). First paragraph reads as a lead. */
-.home-intro { max-width: var(--measure); }
-.home-intro > p:first-child { font-size: var(--text-lg); color: var(--ink-soft); }
+.home-intro { max-width: var(--measure-prose); }
+.home-intro > p:first-child { color: var(--ink-soft); }
 
-/* Photo embed in prose: `![[S-id|Caption]]`. Height-capped so a big scan never
-   blows up the page; caption in the register italic. */
-figure.embed { margin: var(--space-5) auto; text-align: center; }
+/* A figure: centred, up to 640px, caption beneath in italic. Photo embeds in
+   prose (`![[S-id|Caption]]`) use it. A big scan is height-capped. */
+figure.embed { margin: var(--space-6) auto; max-width: var(--figure-max); text-align: center; }
 figure.embed .embed-img { display: block; max-width: 100%; max-height: 30rem; height: auto;
-                          margin-inline: auto; border: 1px solid var(--rule);
-                          background: var(--surface-sunken); box-shadow: var(--shadow-photo); }
-figure.embed figcaption { font-family: var(--font-serif); font-style: italic;
-                          font-size: var(--text-sm); color: var(--muted); margin-top: var(--space-2); }
+                          margin-inline: auto; background: var(--surface-sunken); }
+figure.embed figcaption, figcaption { font-style: italic; font-size: var(--text-sm); color: var(--muted);
+                          margin-top: var(--space-2); }
 
 /* Mini family map at the head of a person page: parents / siblings / children. */
 .family-strip { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-6);
-                border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
-                padding: var(--space-3) 0; margin: var(--space-4) 0 var(--space-5); }
-.family-strip .fs-group { min-width: 8rem; }
-.family-strip .fs-label { display: block; font-family: var(--font-sans); font-size: var(--text-xs);
-                          font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-caps);
-                          color: var(--muted); margin-bottom: var(--space-1); }
+                padding: 0; margin: var(--space-5) 0; }
+.family-strip .fs-group { min-width: 9rem; flex: 1 1 9rem; border-top: var(--rule-heavy); padding-top: var(--space-2); }
+.family-strip .fs-label { display: block; font-weight: 700; font-size: var(--text-base);
+                          color: var(--ink); margin-bottom: var(--space-1); }
 .family-strip ul { list-style: none; padding: 0; margin: 0; }
-.family-strip li { margin: 0.1em 0; }
+.family-strip li { margin: 0; padding: 0.35em 0; border-bottom: 1px solid var(--rule); }
 
 
-/* 5. COMPONENTS  (flat, document-like — no cards, no shadows, no pills) */
+/* 5. COMPONENTS  (plain and document-like: no pills, stamps or shadows) */
 
-/* Metadata list — label / value */
-dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-5); margin: var(--space-5) 0; }
-dl.meta dt { color: var(--muted); font-style: italic; }
-dl.meta dd { margin: 0; }
+/* Icons (tools/templates/_icons.html): small line drawings in the text's own
+   colour, always beside a word that says the same thing. */
+.icon { display: inline-block; flex: none; width: 1.125em; height: 1.125em; vertical-align: -0.2em;
+        color: var(--ink); }
 
-/* Record summary — ruled top and bottom, not a card */
-.summary { background: none; border: none; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
-           padding: var(--space-3) 0; margin: var(--space-5) 0; }
-.summary dt { font-weight: 600; }
-.summary dd { margin: 0 0 var(--space-2); }
+/* Key facts: a label and its value per row, rows on light rules, the whole
+   block under a thick black rule. Record summaries and metadata lists. */
+dl.meta, .summary { display: grid; grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
+                    margin: var(--space-5) 0; border-top: var(--rule-heavy); max-width: 52rem; }
+dl.meta dt, dl.meta dd, .summary dt, .summary dd {
+  margin: 0; padding: 0.625rem 0; border-bottom: 1px solid var(--rule); }
+dl.meta dt, .summary dt { display: flex; gap: var(--space-2); align-items: baseline;
+                          padding-right: var(--space-5); color: var(--muted); font-size: var(--text-sm);
+                          font-weight: 400; font-style: normal; }
+dl.meta dt .icon, .summary dt .icon { align-self: center; }
+@media (max-width: 32rem) {
+  dl.meta, .summary { grid-template-columns: minmax(0, 1fr); }
+  dl.meta dt, .summary dt { border-bottom: none; padding-bottom: 0; }
+}
 
 /* Citation — hanging italic quote, no box */
 blockquote.citation { border: none; background: none; margin: var(--space-4) 0; padding-left: var(--space-4);
-                      font-style: italic; color: var(--ink-soft); }
-blockquote.citation cite { display: block; font-style: normal; font-size: var(--text-sm); color: var(--muted); margin-top: var(--space-1); }
+                      font-family: var(--font-serif); font-style: italic; color: var(--ink-soft); }
+blockquote.citation cite { display: block; font-family: var(--font-sans); font-style: normal;
+                           font-size: var(--text-sm); color: var(--muted); margin-top: var(--space-1); }
 
-/* Research note — a margin note: hairline top rule + quiet label */
-.callout { background: none; border: none; border-top: 1px solid var(--ink-soft); border-radius: 0;
+/* Research note — a small bold heading on the thick rule. */
+.callout { background: none; border: none; border-top: var(--rule-heavy); border-radius: 0;
            padding: var(--space-2) 0 0; margin: var(--space-5) 0; }
-.callout-title { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 600;
-                 text-transform: uppercase; letter-spacing: var(--tracking-caps); color: var(--muted);
+.callout-title { font-size: var(--text-base); font-weight: 700; color: var(--ink);
                  margin-bottom: var(--space-1); }
 
 /* Subjects / keyword terms — index terms, middot-separated, not lozenges */
 .tag { color: var(--ink-soft); font-style: italic; white-space: nowrap; }
 .tag + .tag::before { content: " · "; color: var(--muted); font-style: normal; }
 
-/* Buttons — the one place app vocabulary survives; kept square and quiet */
-.btn { font-family: var(--font-sans); font-size: var(--text-sm); font-weight: 500;
+/* Controls (buttons, filters, view switches): plain words, underlined, no
+   box. The active one is bold with a black underline. */
+.btn { font-family: var(--font-sans); font-size: var(--text-sm); font-weight: 400;
        display: inline-flex; align-items: center; gap: var(--space-2);
-       padding: var(--space-2) var(--space-4); border: 1px solid var(--rule-strong);
-       border-radius: var(--radius-sm); background: none; color: var(--ink); cursor: pointer; text-decoration: none; }
-.btn:hover { background: var(--surface-sunken); }
-.btn-primary { background: var(--ink-soft); border-color: var(--ink-soft); color: var(--paper); }
-.btn-primary:hover { background: var(--ink); color: var(--paper); }
+       min-height: 2rem; padding: var(--space-1) 0; margin-right: var(--space-4);
+       border: none; border-radius: 0; background: none; color: var(--link); cursor: pointer;
+       text-decoration: underline; text-underline-offset: 3px;
+       text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+.btn:hover { color: var(--link-hover); text-decoration-color: currentColor; }
+.btn:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+.btn-primary { color: var(--ink); font-weight: 700; text-decoration-color: var(--ink); }
+.btn-primary:hover { color: var(--ink); }
 
-/* Search: the box in every page's header, and the results page. Quiet like
-   the nav beside it; results are a plain index list, one line each. */
-.site-search { display: flex; gap: var(--space-2); font-family: var(--font-sans); font-size: var(--text-sm); }
+/* Search: the box at the top right of every page, and the results page. */
+.site-search { order: -1; align-self: flex-end; display: flex; align-items: center; gap: var(--space-3);
+               font-size: var(--text-xs); }
 .site-search input, .search-form input {
-  font: inherit; color: var(--ink); background: var(--surface);
+  font: inherit; color: var(--ink); background: var(--paper);
   border: 1px solid var(--rule-strong); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); }
 .site-search input { width: 14rem; max-width: 100%; }
-.site-search button { font: inherit; color: var(--ink); background: none; cursor: pointer;
-  border: 1px solid var(--rule-strong); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-3); }
-.site-search button:hover { background: var(--surface-sunken); }
+.site-search button { font: inherit; color: var(--link); background: none; border: none; padding: 0; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; }
+.site-search button:hover { color: var(--link-hover); }
 .search-form { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin: var(--space-4) 0; }
 .search-form label { font-style: italic; color: var(--muted); }
-.search-form input { font-family: var(--font-serif); font-size: var(--text-lg); width: 24rem; max-width: 100%; }
+.search-form input { font-size: var(--text-lg); width: 24rem; max-width: 100%; }
 .search-results .search-group h2 { margin-bottom: var(--space-2); }
-ul.search-list { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
-ul.search-list li { margin: 0.3em 0; }
-@media (max-width: 32rem) { .site-search { width: 100%; } .site-search input { flex: 1; width: auto; } }
+ul.search-list { list-style: none; padding: 0; margin: 0 0 var(--space-3); border-top: var(--rule-heavy); }
+ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--rule); }
+@media (max-width: 32rem) { .site-search { align-self: stretch; } .site-search input { flex: 1; width: auto; } }
 
 /* Files & photos */
 ul.files { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
 ul.files li { width: 10rem; }
-img.thumb { max-width: 10rem; max-height: 10rem; border: 1px solid var(--rule); border-radius: 0;
-            background: var(--surface); box-shadow: var(--shadow-photo); }
-.full-size-link { display: block; font-family: var(--font-sans); font-size: var(--text-xs);
-                   margin-top: var(--space-1); }
+img.thumb { max-width: 10rem; max-height: 10rem; border-radius: var(--radius-md);
+            background: var(--surface-sunken); }
+.full-size-link { display: block; font-size: var(--text-xs); margin-top: var(--space-1); }
 /* A family recording: a full-width player in the Files list, and a small
    "play from 14:32" link beside each fact taken from it. */
 ul.files li.recording-item { width: 100%; }
 .recording { margin: var(--space-2) 0; }
 .recording audio { width: 100%; max-width: 32rem; }
 .recording figcaption { font-size: var(--text-xs); color: var(--muted); margin-top: var(--space-1); }
-.play-from { font-family: var(--font-sans); font-size: var(--text-xs); white-space: nowrap; }
+.play-from { font-size: var(--text-xs); white-space: nowrap; }
 /* A few words in the person's own voice, under their name. */
-blockquote.voice-quote { margin: var(--space-3) 0; padding-left: var(--space-4);
-                         border-left: 3px solid var(--rule); font-style: italic; }
-blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-style: normal; }
+blockquote.voice-quote { margin: var(--space-4) 0; padding-left: var(--space-5);
+                         font-family: var(--font-serif); font-style: italic; font-size: 1.375rem; line-height: 1.5;
+                         max-width: var(--measure-prose); }
+blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family: var(--font-sans); font-style: normal;
+                                                                    font-size: var(--text-xs); }
 .photo-strip { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .photo-strip figure { margin: 0; width: 9rem; }
+.photo-strip img { border-radius: var(--radius-md); background: var(--surface-sunken); }
 .photo-strip figcaption { font-size: var(--text-xs); color: var(--muted); font-style: italic; margin-top: var(--space-1); }
 
 /* Source scan thumbnail at the head of a record - same floated-plate visual
-   language as .person-portrait (sizing, border, shadow), but its own class:
-   this one wraps an <img> + <figcaption> so both stack inside a single float
-   instead of two same-direction floats fighting for position. */
+   language as .person-portrait, but its own class: this one wraps an <img> +
+   <figcaption> so both stack inside a single float instead of two
+   same-direction floats fighting for position. */
 .source-portrait { float: right; width: 9rem; margin: 0 0 var(--space-4) var(--space-5); text-align: center; }
 .source-portrait img { display: block; width: 100%; height: 11rem; object-fit: cover;
-                        border: 1px solid var(--rule-strong); background: var(--surface-sunken);
-                        box-shadow: var(--shadow-photo); }
+                        border-radius: var(--radius-md); background: var(--surface-sunken); }
 .source-portrait figcaption { font-size: var(--text-xs); color: var(--muted); font-style: italic;
                                margin-top: var(--space-1); }
 @media (max-width: 32rem) { .source-portrait { width: 7rem; } .source-portrait img { height: 8.5rem; } }
@@ -370,9 +428,9 @@ mark      { background: color-mix(in srgb, var(--ochre) 32%, transparent); color
 .timeline li.tl-family { color: var(--ink-soft); font-size: var(--text-sm); list-style-type: circle; }
 .timeline .tl-age { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
 /* "Tell me what you know" at the foot of a shared person page (site: contact_email). */
-.contribute { margin-top: var(--space-6); padding-top: var(--space-3); border-top: var(--border); font-size: var(--text-sm); }
+.contribute { margin-top: var(--space-7); padding-top: var(--space-3); border-top: var(--rule-heavy); font-size: var(--text-sm); }
 .timeline li.tl-context { color: var(--muted); font-size: var(--text-sm); font-style: italic; list-style-type: none; }
-.timeline .tl-label { font-family: var(--font-sans); font-size: var(--text-xs); font-style: normal; text-transform: uppercase; letter-spacing: 0.04em; margin-right: var(--space-1); }
+.timeline .tl-label { font-size: var(--text-xs); font-style: normal; font-weight: 700; margin-right: var(--space-1); }
 
 /* A person named but without a page of their own - dotted underline, no link
    (mirrors the tree's stub-node convention). */
@@ -380,31 +438,33 @@ mark      { background: color-mix(in srgb, var(--ochre) 32%, transparent); color
 
 /* Source citations: a small superscript number inline, jumping to the numbered
    Sources list at the foot of the page. IDs never appear in the reading view. */
-.fn-ref { font-weight: 600; }
+.fn-ref { font-family: var(--font-sans); font-weight: 700; font-style: normal; }
 .fn-ref a { text-decoration: none; }
 ol.footnotes { font-size: var(--text-sm); color: var(--ink-soft); padding-left: 1.6em; }
-ol.footnotes li { margin: 0.25em 0; }
-ol.footnotes li:target { background: color-mix(in srgb, var(--ochre) 26%, transparent); }
+ol.footnotes li { margin: 0; padding: 0.3em 0; }
+ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
 
 /* 6. LEDGER TABLE & TYPOGRAPHIC STATUSES */
 
 table.claims { border-collapse: collapse; width: 100%; font-size: var(--text-sm);
-               font-variant-numeric: tabular-nums lining-nums; margin-top: var(--space-3); }
+               font-variant-numeric: tabular-nums lining-nums; margin-top: var(--space-3);
+               border-top: var(--rule-heavy); }
 table.claims th, table.claims td { border: none; border-bottom: 1px solid var(--rule);
                padding: var(--space-2) var(--space-4) var(--space-2) 0; text-align: left; vertical-align: baseline; }
-table.claims thead th { background: none; border-bottom: 1.5px solid var(--ink-soft);
-               font-family: var(--font-sans); font-weight: 600; font-size: var(--text-xs);
-               text-transform: uppercase; letter-spacing: var(--tracking-caps); color: var(--muted); }
+table.claims thead th { background: none; border-bottom: 1px solid var(--rule);
+               font-family: var(--font-sans); font-weight: 700; font-size: var(--text-sm);
+               color: var(--ink); vertical-align: bottom; }
+/* On a phone a wide table scrolls sideways inside its own box. */
+@media (max-width: 40rem) { table.claims { display: block; overflow-x: auto; } }
 
-/* Place-page embedded map (OpenStreetMap iframe). Ruled like a plate, not a
-   card; degrades to an empty ruled frame when offline (the plain map link
+/* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the plain map link
    above it always works). */
 .place-map { margin: var(--space-4) 0 var(--space-6); max-width: var(--measure); }
 .place-map iframe { display: block; width: 100%; height: 20rem; border: 1px solid var(--rule-strong); }
 
 /* Statuses read as words in the status ink, not tinted pills */
-.status { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }
+.status { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
 .status::before { content: "\2022\00a0"; font-size: 0.8em; }
 .status-accepted     { color: var(--status-accepted-fg); }
 .status-suggested    { color: var(--status-suggested-fg); }
@@ -420,7 +480,7 @@ table.claims thead th { background: none; border-bottom: 1.5px solid var(--ink-s
 .flag-unconfirmed { color: var(--status-review-fg); font-style: italic; }
 
 
-/* 7. FAMILY TREE — index-entry nodes; branch color as a name underline (not a card) */
+/* 7. FAMILY TREE — index-entry nodes; branch color as a name underline */
 
 .fha-tree { overflow: hidden; border: none; background: none; border-radius: 0; padding: 0; }
 /* Pan/zoom viewport (large trees). The renderer draws into a fixed-height window
@@ -428,7 +488,9 @@ table.claims thead th { background: none; border-bottom: 1.5px solid var(--ink-s
 .fha-tree-viewport { position: relative; overflow: hidden; width: 100%; }
 .fha-tree-controls { position: absolute; top: var(--space-2); right: var(--space-2);
                      display: flex; gap: var(--space-2); z-index: 2; }
-.fha-tree-btn { padding: 2px 8px; line-height: 1.4; background: var(--surface); }
+.fha-tree-btn { min-height: 0; margin: 0; padding: 2px 8px; line-height: 1.4; background: var(--paper);
+                border: 1px solid var(--rule); border-radius: var(--radius-sm); text-decoration: none;
+                color: var(--ink); }
 .fha-tree-svg { display: block; cursor: grab; touch-action: none; user-select: none; }
 .fha-tree-svg:active { cursor: grabbing; }
 /* Edge kinds are told apart by dash pattern (reads in print and for colorblind
@@ -462,7 +524,7 @@ table.claims thead th { background: none; border-bottom: 1.5px solid var(--ink-s
 /* Fixed-size portrait square (or a monogram placeholder). Size is locked so it
    never disturbs the node's card geometry. */
 .fha-portrait { flex: none; width: 38px; height: 38px; object-fit: cover;
-                border: 1px solid var(--rule-strong); background: var(--surface-sunken); }
+                border-radius: var(--radius-sm); background: var(--surface-sunken); }
 .fha-portrait-empty { display: inline-flex; align-items: center; justify-content: center;
                       font-family: var(--font-display); font-size: 1.05rem; color: var(--muted); }
 .fha-node[data-branch="1"] { --node-accent: var(--branch-1); }
@@ -474,7 +536,7 @@ table.claims thead th { background: none; border-bottom: 1.5px solid var(--ink-s
 .fha-node[data-branch="7"] { --node-accent: var(--branch-7); }
 
 .fha-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-clamp: 2;
-            font-family: var(--font-display); font-weight: 600; font-size: var(--text-sm); line-height: 1.15;
+            font-family: var(--font-display); font-weight: 700; font-size: var(--text-sm); line-height: 1.15;
             max-width: 100%; overflow: hidden;
             border-bottom: 2px solid var(--node-accent, var(--rule-strong)); padding-bottom: 1px; }
 a.fha-name { color: var(--ink); text-decoration: none; }
@@ -500,7 +562,7 @@ a.fha-name:hover { color: var(--accent); }
 .fha-repeat-link:hover .fha-name, .fha-also-shown:hover { color: var(--accent); }
 
 
-/* 8. REGISTER PATTERNS — the genealogy-native details */
+/* 8. REGISTER PATTERNS — the genealogy-native details and charts */
 
 /* Generation / Ahnentafel numeral, set large in the margin like a register entry */
 .gen-num { font-family: var(--font-display); font-weight: 400; font-size: 2.4rem; line-height: 0.85;
@@ -508,8 +570,8 @@ a.fha-name:hover { color: var(--accent); }
 
 /* Profile portrait — a photographic plate at the head of a person record. */
 .person-portrait { float: right; width: 9rem; height: 11rem; object-fit: cover;
-                   border: 1px solid var(--rule-strong); background: var(--surface-sunken);
-                   box-shadow: var(--shadow-photo); margin: 0 0 var(--space-4) var(--space-5); }
+                   border-radius: var(--radius-md); background: var(--surface-sunken);
+                   margin: 0 0 var(--space-4) var(--space-5); }
 @media (max-width: 32rem) { .person-portrait { width: 7rem; height: 8.5rem; } }
 
 /* Index with dotted leaders — surname & place indexes, finding-aid style */
@@ -539,9 +601,9 @@ ul.leaders .ct  { font-variant-numeric: tabular-nums lining-nums; color: var(--m
                  calc(100% - var(--gen-fade, 0%)), var(--paper));
            stroke: var(--paper); stroke-width: 1; }
 .fan-seg-subject { fill: var(--surface-sunken); stroke: var(--rule-strong); }
-.fan-label { font-family: var(--font-serif); fill: var(--ink);
+.fan-label { font-family: var(--font-sans); fill: var(--ink);
              text-anchor: middle; dominant-baseline: middle; }
-.fan-label-subject { font-family: var(--font-display); font-weight: 600; font-size: 15px;
+.fan-label-subject { font-family: var(--font-display); font-weight: 700; font-size: 15px;
              fill: var(--ink); text-anchor: middle; dominant-baseline: middle; }
 /* The years under a fan name. Sized by the renderer like .fan-label, so no
    font-size here. */
@@ -555,13 +617,15 @@ a.fan-link, a.fan-link:hover { text-decoration: none; }
 .fan-repeat-mark text { font-family: var(--font-sans); font-size: 8px; font-weight: 700;
                         fill: var(--ink); text-anchor: middle; dominant-baseline: central; }
 /* The fan's line switch: radios placed before .chart-body, so no script is
-   needed and the printed page shows the view that was chosen. */
+   needed and the printed page shows the view that was chosen. Plain words;
+   the chosen one is bold and underlined in black. */
 .fan-mode { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.fan-mode + label { display: inline-block; margin: var(--space-2) var(--space-2) 0 0;
-                    padding: var(--space-1) var(--space-3); border: 1px solid var(--rule-strong);
-                    border-radius: 999px; cursor: pointer; font-family: var(--font-sans);
-                    font-size: .9rem; color: var(--ink); background: var(--paper); }
-.fan-mode:checked + label { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.fan-mode + label { display: inline-block; margin: var(--space-2) var(--space-5) 0 0;
+                    padding: var(--space-2) 0; border: none; border-bottom: 2px solid transparent;
+                    cursor: pointer; font-family: var(--font-sans);
+                    font-size: var(--text-sm); color: var(--muted); background: none; }
+.fan-mode + label:hover { color: var(--ink); }
+.fan-mode:checked + label { color: var(--ink); font-weight: 700; border-bottom-color: var(--ink); }
 .fan-mode:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
 #fan-mode-paternal:checked ~ .chart-body .fan-seg:not(.fan-line-paternal):not(.fan-seg-subject):not(.fan-seg-private),
 #fan-mode-maternal:checked ~ .chart-body .fan-seg:not(.fan-line-maternal):not(.fan-seg-subject):not(.fan-seg-private) {
@@ -646,9 +710,8 @@ a.fan-link, a.fan-link:hover { text-decoration: none; }
    ped-link-later's dashed "a later marriage" vocabulary above. */
 .ped-node.ped-sibling { background: var(--surface-sunken); }
 .ped-link-sibling { stroke-dasharray: 1 4; stroke-linecap: round; }
-.ped-axis-label { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 600;
-                  text-transform: uppercase; letter-spacing: var(--tracking-caps); fill: var(--muted);
-                  text-anchor: middle; }
+.ped-axis-label { font-family: var(--font-sans); font-size: var(--text-xs); font-style: italic;
+                  fill: var(--muted); text-anchor: middle; }
 /* A 2nd/3rd marriage's whole lane - couple bracket, trunk, child ticks -
    renders dotted so each family unit reads as one line style (owner decision,
    review 2026-07-17). Deliberately distinct from the interactive tree's dash
@@ -680,17 +743,16 @@ a.fan-link, a.fan-link:hover { text-decoration: none; }
 .ped-link-hypothesis { stroke-dasharray: 3 3; }
 .ped-node { box-sizing: border-box; height: 100%; display: flex; flex-direction: column;
             justify-content: center; gap: 1px; padding: 3px 9px; overflow: hidden;
-            border: 1px solid var(--rule); background: var(--surface);
-            box-shadow: var(--shadow-photo); }
-.ped-node.ped-self { border-color: var(--rule-strong); border-left: 3px solid var(--branch-1);
-                     background: var(--surface-sunken); }
-.ped-node.ped-empty { border-style: dashed; background: none; box-shadow: none;
+            border: 1px solid var(--muted); border-radius: var(--radius-md); background: var(--surface); }
+.ped-node.ped-self { border: 2px solid var(--ink); background: var(--surface); }
+.ped-node.ped-self .ped-name { font-weight: 700; }
+.ped-node.ped-empty { border-style: dashed; background: none;
                       justify-content: center; align-items: center; }
 /* Workbench only: a slot filled by an unsourced frontmatter hypothesis tie -
    present (so its "Unknown - add" can't mint a duplicate) but visibly not a
    claim-backed edge. */
 .ped-node.ped-hypothesis { border-style: dashed; }
-.ped-name { font-family: var(--font-serif); font-size: var(--text-sm); line-height: 1.1;
+.ped-name { font-family: var(--font-sans); font-size: var(--text-sm); line-height: 1.15;
             color: var(--ink); text-decoration: none;
             display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 a.ped-name:hover { text-decoration: underline; }
@@ -699,7 +761,7 @@ a.ped-name:hover { text-decoration: underline; }
    a card that only says "Private". Muted fill, same box as every other card
    so the tree keeps its shape; no branch tint (it shows no sex). Colours
    come from tokens, so the dark theme and print follow on their own. */
-.ped-node.tree-card-private { background: var(--surface-sunken); box-shadow: none;
+.ped-node.tree-card-private { background: var(--surface-sunken);
                               border-left-color: var(--rule); }
 .tree-card-private .ped-name { font-family: var(--font-sans); font-size: var(--text-xs);
                                text-transform: uppercase; letter-spacing: var(--tracking-caps);
@@ -710,20 +772,24 @@ a.ped-name:hover { text-decoration: underline; }
 .ped-dates { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--muted); }
 
 /* Collapsible chart sections (native <details>, no script). */
-details.chart { margin: var(--space-6) 0; }
+details.chart { margin: var(--space-7) 0 0; }
 details.chart > summary.chart-title {
-    font-family: var(--font-serif); font-size: var(--text-2xl); font-weight: 600; color: var(--ink);
+    font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; color: var(--ink);
     line-height: var(--leading-tight); cursor: pointer; list-style: none; padding-bottom: var(--space-2);
-    border-bottom: 1px solid var(--rule); display: flex; align-items: baseline; gap: var(--space-3); }
+    display: flex; align-items: baseline; gap: var(--space-3); }
+details.chart > summary.chart-title:hover { color: var(--link); }
 details.chart > summary.chart-title::-webkit-details-marker { display: none; }
 details.chart > summary.chart-title::before {
     content: "\25B8"; font-size: 0.65em; color: var(--muted); transition: transform 0.15s ease; }
 details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 .chart-body { margin-top: var(--space-4); }
-/* "Save this chart" buttons (vendor/fha-save-chart.js) sit under a chart. */
-.chart-save { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-3) 0; }
+/* "Save this chart" (vendor/fha-save-chart.js) sits under a chart as two
+   plain underlined words. */
+.chart-save { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); margin: var(--space-3) 0;
+              font-size: var(--text-sm); }
+.chart-save .btn { font-size: var(--text-xs); }
 .chart-save:empty { display: none; }
-.chart-save-msg { font-size: 0.9rem; }
+.chart-save-msg { font-size: var(--text-xs); color: var(--muted); }
 
 /* Family map (map.html, drawn by vendor/fha-map.js). The outline and pins
    take their colours from the tokens, so a dark theme or custom.css follows;
@@ -733,7 +799,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
               gap: var(--space-4); align-items: start; margin: var(--space-4) 0; }
 @media (max-width: 40rem) { .map-layout { grid-template-columns: minmax(0, 1fr); } }
 .map-svg { display: block; width: 100%; height: auto; background: var(--surface);
-           border: var(--border); cursor: grab; }
+           border: var(--border); border-radius: var(--radius-md); cursor: grab; }
 .map-land { fill: var(--surface-sunken); stroke: var(--rule-strong); stroke-width: 0.6;
             vector-effect: non-scaling-stroke; }
 .map-borders { fill: none; stroke: var(--rule-strong); stroke-width: 0.6;
@@ -747,7 +813,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
              pointer-events: none; }
 .map-few .map-label, .map-pin:hover .map-label, .map-pin:focus .map-label,
 .map-pin.is-active .map-label { display: inline; }
-.map-panel { border-left: 3px solid var(--rule); padding-left: var(--space-4); }
+.map-panel { border-top: var(--rule-heavy); padding-top: var(--space-2); }
 .map-panel h2 { margin-top: 0; }
 .map-people, .map-stops { padding-left: var(--space-5); }
 /* Journey lines: everyone's faint, the followed one in the accent colour
@@ -770,7 +836,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
              margin: var(--space-3) 0; }
 .map-years label { flex-basis: 100%; }
 .map-years input[type="range"] { flex: 1 1 14rem; min-width: 0; accent-color: var(--accent); }
-.map-year-text { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 10rem; }
+.map-year-text { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 10rem; }
 .map-years .note { flex-basis: 100%; margin: 0; }
 
 
@@ -779,17 +845,19 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 .u-muted  { color: var(--muted); }
 .u-serif  { font-family: var(--font-serif); }
 .u-display{ font-family: var(--font-display); }
-/* Small structural label (finding-aid style). Not for names. */
-.u-label  { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 600;
-            text-transform: uppercase; letter-spacing: var(--tracking-caps); color: var(--muted); }
+/* Small structural label: a short bold word. Not for names. */
+.u-label  { font-family: var(--font-sans); font-size: var(--text-sm); font-weight: 700; color: var(--ink); }
+/* A small heading on the thick rule ("Key facts"). */
+.u-rule   { border-top: var(--rule-heavy); padding-top: var(--space-2); }
 .u-center { text-align: center; }
 .u-stack > * + * { margin-top: var(--space-4); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
                    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 
-/* 10. PRINT: paper copies for relatives. The menu, search box and zoom
-   buttons stay off the paper, charts are shown whole, and the colours that
+/* 10. PRINT: paper copies for relatives. The banner, menu, search box and
+   every control stay off the paper, the sheet runs the full width, links
+   print as plain black text, charts are shown whole, and the colours that
    carry meaning still print. The descendant explorer draws itself only when
    opened on screen, so it is left off paper. */
 
@@ -800,10 +868,10 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 .wall-calendar { max-width: none; }
 .wall-month-block { margin-bottom: var(--space-6); }
 .wall-month { width: 100%; table-layout: fixed; border-collapse: collapse; }
-.wall-month th { font-size: var(--text-xs); font-weight: 600; text-align: left; padding: 2px 4px; }
+.wall-month th { font-size: var(--text-xs); font-weight: 700; text-align: left; padding: 2px 4px; }
 .wall-month td { height: 6.5rem; vertical-align: top; border: 1px solid var(--rule);
                  font-size: var(--text-xs); padding: 2px 4px; overflow: hidden; }
-.wall-month .day-num { font-weight: 600; }
+.wall-month .day-num { font-weight: 700; }
 .wall-month .wall-line { display: block; line-height: 1.25; }
 .wall-legend, .wall-more { font-size: var(--text-xs); margin: var(--space-2) 0; }
 .wall-face { width: 28px; height: 28px; object-fit: cover; vertical-align: middle;
@@ -811,17 +879,26 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 
 @media print {
   @page { margin: 1.5cm; }
-  :root { --paper: #fff; --surface: #fff; }
-  body { background: #fff; color: #000; font-size: 11pt; }
-  .site-nav, .site-search, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
-  .map-panel, .map-reset, .map-journey-picker, .map-years,
+  .site-nav, .site-search, .site-hero, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
+  .map-panel, .map-reset, .map-journey-picker, .map-years, .btn,
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .contribute { display: none !important; }
+  /* Paper is white with black ink whatever the screen's theme; the colours
+     that carry meaning in charts still print. */
+  :root { --page: #fff; --paper: #fff; --surface: #f6f5f2; --surface-sunken: #e6e4df;
+          --ink: #000; --ink-soft: #222; --muted: #444; --rule: #ccc; --rule-strong: #999;
+          --accent: #000; --link-hover: #000; color-scheme: light; }
+  html, body { background: #fff; color: #000; }
+  body { font-size: 11pt; }
+  .site-header { padding: 0 0 var(--space-3); border-bottom: var(--rule-heavy); margin-bottom: var(--space-4); }
+  .site-header .home-link { font-size: 18pt; }
+  main, .site-hero + main { max-width: none; margin: 0; padding: 0; }
+  .site-footer { max-width: none; padding: var(--space-5) 0 0; }
   /* The whole year prints under its "All months" heading, without the arrow. */
-  .cal-all > summary { list-style: none; font-weight: 600; margin-top: var(--space-4); }
+  .cal-all > summary { list-style: none; font-weight: 700; margin-top: var(--space-4); }
   .cal-all > summary::-webkit-details-marker { display: none; }
-  .site-header::after { border-color: #000; }
+  /* Link text prints as plain black text. */
   a { color: inherit; text-decoration: none; }
   details.chart > summary.chart-title::before { content: none; }
   .fha-tree-viewport, .fha-tree-viewport svg,
@@ -830,7 +907,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .fan-mode, .fan-mode + label { display: none; }
   h2, h3, summary.chart-title { break-after: avoid; }
   figure, table tr, .ped-node, details.chart, .family-calendar-events li { break-inside: avoid; }
-  .pedigree, .fan-chart, .lifespan-chart, .ped-node { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .pedigree, .fan-chart, .lifespan-chart, .heritage-chart, .ped-node { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .print-only { display: block !important; }
   .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }
   .wall-month td { height: 4rem; }

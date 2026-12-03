@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon, label_icon %}
 {% block title %}{{ place.name }} - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="place">
@@ -29,15 +30,15 @@
   {% endif %}
 
   <dl class="meta">
-    {% if place.hierarchy %}<dt>Location</dt><dd>{{ place.hierarchy }}</dd>{% endif %}
+    {% if place.hierarchy %}<dt>{{ icon('place') }}Location</dt><dd>{{ place.hierarchy }}</dd>{% endif %}
     {% if place.alt_names or workbench %}
-    <dt>Also known as</dt><dd>{% if place.alt_names %}{{ place.alt_names | join(', ') }}{% else %}<span class="empty">none recorded</span>{% endif %}{% if workbench %}
+    <dt>{{ icon('name') }}Also known as</dt><dd>{% if place.alt_names %}{{ place.alt_names | join(', ') }}{% else %}<span class="empty">none recorded</span>{% endif %}{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-place-aka"
          data-wb-args='{{ {"place_id": place.display_id} | tojson }}'
          data-wb-prefill='{{ {"aka": place.aka_lines} | tojson }}'>edit&hellip;</a>{% endif %}</dd>
     {% endif %}
     {% if place.map_url or workbench %}
-    <dt>Map</dt><dd>{% if place.map_url %}<a href="{{ place.map_url }}">View on OpenStreetMap</a>
+    <dt>{{ icon('map') }}Map</dt><dd>{% if place.map_url %}<a href="{{ place.map_url }}">View on OpenStreetMap</a>
       <span class="note">({{ place.lat }}, {{ place.lon }})</span>
       {%- else %}<span class="empty">no coordinates yet</span>{% endif %}{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-place-coords"
@@ -60,7 +61,7 @@
       shared reader; Research Notes never reaches the site. -#}
   {% for s in place.prose %}
   <h2>{{ s.heading }}</h2>
-  {{ s.html }}
+  <div class="prose">{{ s.html }}</div>
   {% endfor %}
   {% if place.prose_sources %}
   <h3>Sources for the text above</h3>
@@ -94,7 +95,7 @@
        data-wb-args='{{ {"place_id": place.display_id, "old_text": e.raw} | tojson }}'
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
-  {%- elif place.notes_html %}{{ place.notes_html }}{% elif workbench %}<p class="empty">(none yet)</p>{% endif %}
+  {%- elif place.notes_html %}<div class="prose">{{ place.notes_html }}</div>{% elif workbench %}<p class="empty">(none yet)</p>{% endif %}
   {% endif %}
 
   {% if place.micro %}

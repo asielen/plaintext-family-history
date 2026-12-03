@@ -71,12 +71,24 @@ If you (or a helper) know a little CSS, one stylesheet restyles the **entire** s
 
 ```css
 :root {
-  --paper:  #f4f1ea;    /* a cooler page colour        */
-  --accent: #3e4a3a;    /* bottle-green links           */
+  --page:   #eef1f4;    /* the grey behind the white page */
+  --accent: #3e4a3a;    /* bottle-green links             */
 }
 ```
 
-You don't need to touch this file to have a good-looking site; it comes with a complete design that looks like a printed family register (see [`DESIGN.md`](https://github.com/asielen/plaintext-family-history/blob/master/docs/DESIGN.md) if you're curious). `custom.css` is for when you want to change it. It's loaded last, so whatever you put here takes priority.
+You don't need to touch this file to have a good-looking site. It comes with a complete design: a white page laid over your banner photograph, an italic serif title, black text and red links, in Playfair Display and Lato, which ship with the site so it looks the same with no internet (see [`DESIGN.md`](https://github.com/asielen/plaintext-family-history/blob/master/docs/DESIGN.md) if you're curious). `custom.css` is for when you want to change it. It's loaded last, so whatever you put here takes priority.
+
+The names you can change are listed in DESIGN.md under "Tokens". The main ones: `--paper` is the white page itself, `--page` the grey around it, `--ink` the text, `--accent` the links, and `--font-serif` and `--font-sans` the two typefaces (headings and stories, then facts and lists).
+
+**Dark screens.** On a phone or computer set to dark mode, the site turns dark by itself. A colour you set in `custom.css` is used in dark mode too, so a dark green link chosen for a white page can be hard to read on a dark one. Give it a second value for dark screens:
+
+```css
+@media (prefers-color-scheme: dark) {
+  :root { --accent: #9fc29a; }   /* a lighter green for dark screens */
+}
+```
+
+**If your `custom.css` already sets things.** Colours set with `--paper`, `--accent`, `--ink`, `--muted` and the other names in DESIGN.md work as they say. `--paper` is the white page itself, so a cream `--paper` gives a cream page. A rule that names a typeface the site does not ship (Fraunces or Literata, for example) falls back to Georgia unless that font is installed on the reader's computer; set `--font-serif` and `--font-sans` instead.
 
 **Where to find it.** In an archive set up with `fha install`, the site design lives in the hidden `.fha/` folder with the tools, so the file is `.fha/design/custom.css`. (An archive whose tools sit at the top level instead has it at `design/custom.css`.) An update never overwrites it.
 
