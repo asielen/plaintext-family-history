@@ -263,6 +263,7 @@ from _lib import (
     normalize_date,
     normalize_id,
     parse_question_blocks,
+    question_priority,
     parse_filename,
     read_places_registry,
     is_place_page,
@@ -420,6 +421,8 @@ configure_utf8_stdout()
 #                                   with no date)
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
+#    _check_question_priority    - W190: a question's priority: that is not
+#                                   high, normal or low
 #    _check_place_pages          - W186-W189: place pages (SPEC §15) out of step
 #                                   with places.yaml: two for one place, a place
 #                                   gone, a title unlike the name, stale aliases:
@@ -1025,6 +1028,27 @@ def _place_page_title(text: str) -> str | None:
         if m and m.group(1):
             return m.group(1)
     return None
+
+
+def _check_question_priority(registry: Registry, findings: list[Finding]) -> None:
+    """W190: a question's `priority:` is not `high`, `normal` or `low`.
+
+    For the owner: `fha report` lists the questions to put to a relative with
+    the `high` ones first. A word it does not know ("urgent", "hi") is listed
+    as normal, so a question he meant to ask first could sit in the middle of
+    the list. One gentle warning per question, naming it and the three words;
+    case does not matter and no line at all is fine (SPEC §17b). Read through
+    the same `_lib.parse_question_blocks` the report uses, over the same two
+    places: notes/questions.md and every person research file."""
+    sources = [(registry.archive_root / 'notes' / 'questions.md', registry.questions_content)]
+    sources += sorted(registry.research_content.items())
+    for path, text in sources:
+        for heading, info in parse_question_blocks(text or '').items():
+            if question_priority(info['priority']) is None:
+                findings.append(Finding('W', 'W190', path,
+                    f'The question "{heading}" has `priority: {info["priority"]}`, which the '
+                    'report reads as normal. Write high, normal or low (or remove the line '
+                    'for normal).'))
 
 
 def _check_place_pages(registry: Registry, findings: list[Finding]) -> None:
@@ -4107,6 +4131,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W186-W189: place pages out of step with places.yaml (SPEC §15).
     _check_place_pages(registry, findings)
     registry.lap('place pages')
+
+    # W190: a question's `priority:` that is not high, normal or low.
+    _check_question_priority(registry, findings)
 
     # E001: duplicate person profiles
     for pid, paths in registry.person_profile_paths.items():

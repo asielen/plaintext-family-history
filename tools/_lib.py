@@ -322,8 +322,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    QUESTION_HEADING_RE, QUESTION_STATUS_RE, QUESTION_REFS_RE - the block grammar
 #    question_state            - a question status -> open | answered | closed
 #                                (answered and resolved are one state, SPEC §17b)
+#    question_priority         - a `priority:` value -> high | normal | low, None
+#                                when it is none of the three
 #    parse_question_blocks     - split one file's text into {heading: {status, refs,
-#                                origin, id, guess, basis, verify, block}}
+#                                origin, id, guess, basis, verify, share, ask,
+#                                priority, block}}
 #    parse_questions            - notes/questions.md + every person research file ->
 #                                 {'{file} :: {heading}': {status, refs, block, heading, file}}
 #                                 (issue #117: the one place `fha report` and `fha site`
@@ -9409,8 +9412,10 @@ QUESTION_REFS_RE = re.compile(r'^- refs:\s*\[(.*?)\]', re.M)
 # an indented `context:` finding that happens to say "guess:" is never read.
 _QUESTION_FIELD_RES = {
     name: re.compile(rf'^- {name}:[ \t]*(.*)$', re.M)
-    for name in ('origin', 'id', 'guess', 'basis', 'verify', 'share')
+    for name in ('origin', 'id', 'guess', 'basis', 'verify', 'share', 'ask', 'priority')
 }
+# SPEC §17b: how much a question matters to the owner. No line means normal.
+QUESTION_PRIORITIES = ('high', 'normal', 'low')
 # Where one entry's own field lines end: the next `#`/`##` heading of any
 # kind. The last question in a research file is followed by other sections
 # (its `## Research Log`), and a field line there is not this question's.
@@ -9435,6 +9440,21 @@ def question_state(status: str) -> str:
     if word == 'open':
         return 'open'
     return ''
+
+
+def question_priority(value: str) -> str | None:
+    """A question's `priority:` text -> 'high' | 'normal' | 'low', or None.
+
+    So the owner's most important questions for a relative come first in the
+    report, read the way he typed them: case does not matter, and a question
+    with no `priority:` line is `normal` (SPEC §17b). None means the line holds
+    some other word ("urgent", "hi"); `fha report` then lists the question as
+    normal and `fha lint` (W190) names the line, so nothing drops out of view.
+    """
+    word = (value or '').strip().lower()
+    if not word:
+        return 'normal'
+    return word if word in QUESTION_PRIORITIES else None
 
 
 def _strip_field_quotes(value: str) -> str:
@@ -9463,7 +9483,9 @@ def parse_question_blocks(text: str) -> dict[str, dict]:
     (SPEC §17a step 2), '' when the question has no guess yet; `guess`,
     `basis`, `verify`, `origin` and `share` (SPEC §17b: `family` puts the
     question on the shared site's questions page) are the field text, ''
-    when absent.
+    when absent. So are `ask` (who could answer it, often a living relative)
+    and `priority` (`high`/`normal`/`low`, read by `question_priority`): both
+    are for the owner's own report and never leave the archive.
     """
     out: dict[str, dict] = {}
     blocks = re.split(r'(?=^## Q:)', text, flags=re.M)

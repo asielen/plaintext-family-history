@@ -946,6 +946,9 @@ Your session briefing: what's new and what to work on next.
   fha report                    The research feed (discoveries first, chores next)
   fha report --full             Everything, not just the highlights
   fha report --section NAME     Just one section
+  fha report --section questions-to-ask
+                                Before a call or visit: your open questions,
+                                by who to ask (their ask: line), high first
 
 Refreshes the index, runs the checks, and compares against last session. Usually
 you'll hear this narrated by asking "what should I work on?".
