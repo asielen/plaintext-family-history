@@ -3397,6 +3397,26 @@ def _fan_years(dates: dict | None) -> str:
     return _chart_lifespan(dates, '-')
 
 
+def _age_at_death_text(dates: dict | None) -> str:
+    """'aged 100' or 'aged about 100' for a person's header (#606), or ''.
+    Only from a birth and a death each known to within a couple of years
+    (`_stat_year`); 'about' unless both are known to the year."""
+    dates = dates or {}
+    by, dy = _stat_year(dates.get('birth')), _stat_year(dates.get('death'))
+    if by is None or dy is None or not 0 <= dy - by <= 120:
+        return ''
+
+    def to_the_year(edtf) -> bool:
+        try:
+            lo, hi = edtf_bounds_strict(str(edtf))
+        except (ValueError, TypeError):
+            return False
+        return lo[:4] == hi[:4] and '~' not in str(edtf) and '?' not in str(edtf)
+
+    exact = to_the_year(dates.get('birth')) and to_the_year(dates.get('death'))
+    return f'aged {dy - by}' if exact else f'aged about {dy - by}'
+
+
 def _chart_lifespan(dates: dict | None, join: str) -> str:
     """'b<join>d', 'b. b', 'd. d' or '' from a {'birth', 'death'} map. When
     either date is a range ('1918–1920'), the two are spelled out as
@@ -8032,7 +8052,12 @@ class _SiteBuilder:
         family = self._person_family(pid, page_dir)
         photos = self._person_photos(pid, page_dir)
         name = row['name'] or fmt_id_display(pid)
-        alt_names, tags = self._person_header_meta(pid, name)
+        alt_names, tags, summary_line = self._person_header_meta(pid, name)
+        vitals = self._vitals_cached(pid)
+        # Show died or buried, never both (#606): a burial row stays only
+        # when no death is known.
+        if any(r['label'] == _VITAL_LABELS['death'] and not r.get('missing') for r in summary):
+            summary = [r for r in summary if r['label'] != _VITAL_LABELS['burial']]
         # One Ahnentafel walk feeds both charts: the horizontal pedigree (subject +
         # parents + grandparents, slots 1-7) and the deeper radial fan. The pedigree
         # is then widened into a family chart with the subject's spouse(s) and
@@ -8131,6 +8156,19 @@ class _SiteBuilder:
             'fan_chart': _chart_name(name, 'ancestor-fan') if fan else None,
             'family_tree': family_tree,
             'summary': summary,
+            # The page header (#606): one line of years and age, the
+            # owner's summary, and a page with almost nothing on it says so.
+            'years': _chart_lifespan(vitals, ' to '),
+            'age_text': _age_at_death_text(vitals),
+            'summary_line': summary_line,
+            # A birth or later name keeps its word (née, later); the other
+            # spellings read "also recorded as".
+            'alt_labelled': [a for a in alt_names if a.split(' ', 1)[0] in ('né', 'née', 'later')],
+            'alt_plain': [a for a in alt_names if a.split(' ', 1)[0] not in ('né', 'née', 'later')],
+            'given': bracket_given_name(name) or name,
+            'thin': not (biography_html or stories_html
+                         or any(g['entries'] for g in timeline)),
+            'last_updated': self._person_last_reviewed(pid),
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
             'stories_html': self._markup(stories_html) if stories_html else None,
@@ -8414,7 +8452,18 @@ class _SiteBuilder:
                 'checks': checks,
                 'met': result['met'], 'applicable': result['applicable']}
 
-    def _person_header_meta(self, pid: str, display_name: str) -> tuple[list[str], list[str]]:
+    def _person_last_reviewed(self, pid: str) -> str | None:
+        """The latest day an accepted claim about this person was reviewed,
+        for the page's "last updated" line: read from the records, so two
+        builds of one archive print the same date."""
+        row = self.conn.execute(
+            'SELECT MAX(c.reviewed) FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id '
+            "WHERE cp.person_id = ? AND c.status = 'accepted' AND c.reviewed IS NOT NULL",
+            (pid,)).fetchone()
+        value = str(row[0]).strip() if row and row[0] else ''
+        return value[:10] if re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', value) else None
+
+    def _person_header_meta(self, pid: str, display_name: str) -> tuple[list[str], list[str], str | None]:
         """Alternate-name lines and editorial tag pills for the page header, read
         from the person `.md` front-matter (the index carries neither). Names come
         from `name_at_birth` (né/née), `married_name` (later), and the
@@ -8423,7 +8472,7 @@ class _SiteBuilder:
         `restricted` name variant (e.g. a deadname) is still dropped in standalone."""
         row = self.person_meta.get(pid)
         if not row:
-            return [], []
+            return [], [], None
         try:
             rec = read_record(self.archive_root / row['path'],
                                on_decode_error=_ignore_decode_error)
@@ -8432,7 +8481,7 @@ class _SiteBuilder:
             self.messages.append(
                 f'WARNING: could not read {row["path"]} ({e}); this person\'s '
                 f'alternate names and editorial tags are omitted from their page.')
-            return [], []
+            return [], [], None
         if rec.get('undecodable'):
             # This one speaks where its silent neighbours (`_provisional_vital`,
             # `_person_hypothesis_ties`, `_build_family_wings`) do not, and the
@@ -8451,7 +8500,7 @@ class _SiteBuilder:
                 f'cp1252, is the usual cause); this person\'s alternate names '
                 f'and editorial tags are omitted from their page. Open it and '
                 f'save it again choosing UTF-8, then run `fha site` again.')
-            return [], []
+            return [], [], None
         meta = rec['meta']
         restricted = set() if self.linked else self.restricted_names.get(pid, set())
         seen = {display_name.strip().lower()}
@@ -8485,7 +8534,12 @@ class _SiteBuilder:
         raw = meta.get('tags')
         tags = ([str(t).strip() for t in raw if str(t).strip()] if isinstance(raw, list)
                 else [raw.strip()] if isinstance(raw, str) and raw.strip() else [])
-        return alts, tags
+        # The owner's one-line summary (SPEC §9): his own words, shown as
+        # written. A list or a multi-line value is lint's W193, not shown.
+        summary = meta.get('summary')
+        summary = (str(summary).strip() if isinstance(summary, (str, int, float))
+                   and '\n' not in str(summary).strip() else None) or None
+        return alts, tags, summary
 
     def _claim_is_own_vital(self, pid: str, claim_id: str, claim_type: str) -> bool:
         """Is this vital claim a record of THIS person, or of somebody else it
