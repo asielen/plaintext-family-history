@@ -15810,8 +15810,23 @@ class PersonPageHeadTests(_Base):
         html = self._read(f'persons/{self.PID}.html')
         line = re.search(r'<p class="alt-names person-line">(.*?)</p>', html, re.S).group(1)
         self.assertIn('1840 to 1941', line)
-        self.assertIn('aged 101', line)
+        self.assertIn('aged 100 or 101', line)        # year-only dates: both ages
         self.assertIn('also recorded as T. E. Hartley', line)
+
+    def test_age_counts_the_birthday(self):
+        # Born on the last day of 1840, died on the first day of 1941: 100,
+        # not 101, because the records give the day.
+        self._seed_person(self.PID, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Record', people=(self.PID,))
+        self._seed_claim('c-1111111111', 's-1111111111', 'birth', 'Born', date_edtf='1840-12-31',
+                         persons=(self.PID,))
+        self._seed_claim('c-2222222222', 's-1111111111', 'death', 'Died', date_edtf='1941-01-01',
+                         persons=(self.PID,))
+        self._run()
+        line = re.search(r'<p class="alt-names person-line">(.*?)</p>',
+                         self._read(f'persons/{self.PID}.html'), re.S).group(1)
+        self.assertIn('aged 100', line)
+        self.assertNotIn('101', line.split('aged', 1)[1])
 
     def test_the_owners_summary_and_at_most_three_tags(self):
         self._seed_life('summary: Railroad bookkeeper in Fairview.\n'
@@ -15889,3 +15904,56 @@ class PersonPageHeadTests(_Base):
                           for p in self.out_dir.rglob('*') if p.is_file()
                           and p.suffix in ('.html', '.js', '.json'))
         self.assertNotIn('Topeka', shipped)
+
+
+class PersonPageHeadAuditTests(_Base):
+    """Review fixes on the head of the person page (#606)."""
+
+    PID = 'p-aaaaaaaaaa'
+    KID = 'p-bbbbbbbbbb'
+
+    def test_a_living_relative_linked_in_the_summary_is_not_named(self):
+        # "father of [[Nell]]" in Grandpa's summary must not put his living
+        # daughter's name or record code on the shared site.
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill',
+                          frontmatter_extra=f'summary: Farmer and father of [[{self.KID}|Nell Quill]].')
+        self._seed_person(self.KID, 'Nell Quill', surname='Quill', living='true', sex='F')
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        summary = re.search(r'<p class="person-summary">(.*?)</p>', html, re.S).group(1)
+        self.assertNotIn('Nell', summary)
+        self.assertNotIn(self.KID, summary)
+        self.assertNotIn('[[', summary)
+        self.assertIn('Living Person', summary)
+
+    def test_last_checked_never_comes_from_a_hidden_record(self):
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill')
+        self._seed_source('s-1111111111', 'Census', people=(self.PID,))
+        self._seed_source('s-2222222222', 'Asylum record', people=(self.PID,), restricted=1)
+        self._seed_claim('c-1111111111', 's-1111111111', 'birth', 'Born', date_edtf='1840',
+                         persons=(self.PID,), reviewed='2026-01-05')
+        self._seed_claim('c-2222222222', 's-2222222222', 'residence', 'Admitted', date_edtf='1890',
+                         persons=(self.PID,), reviewed='2026-11-30')
+        self._run()
+        cite = re.search(r'<p class="cite-page">(.*?)</p>',
+                         self._read(f'persons/{self.PID}.html'), re.S).group(1)
+        self.assertIn('2026-01-05', cite)
+        self.assertNotIn('2026-11-30', cite)
+
+    def test_an_unsourced_death_estimate_never_hides_a_proved_burial(self):
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill', frontmatter_extra='death: 1901~')
+        self._seed_source('s-1111111111', 'Cemetery record', people=(self.PID,))
+        self._seed_claim('c-3333333333', 's-1111111111', 'burial', 'Buried', date_edtf='1901-05-02',
+                         persons=(self.PID,))
+        self._run(linked=True, workbench=True)
+        self.assertIn('Buried</dt>', self._read(f'persons/{self.PID}.html'))
+
+    def test_a_yes_or_no_summary_is_not_shown_as_true_or_false(self):
+        self._seed_person(self.PID, 'Ezra Quill', surname='Quill', frontmatter_extra='summary: No')
+        self._run()
+        self.assertNotIn('class="person-summary"', self._read(f'persons/{self.PID}.html'))
+
+    def test_the_invitation_uses_a_plain_name(self):
+        self.assertEqual(site._invite_name('"Peggy" Quill'), 'Peggy')
+        self.assertEqual(site._invite_name('Unknown Quill'), 'Unknown Quill')
+        self.assertEqual(site._invite_name('Ezra Quill'), 'Ezra')
