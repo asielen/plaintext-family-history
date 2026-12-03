@@ -4334,6 +4334,20 @@ class AncestryChildTieNewerDownloadTestCase(_ArchiveCase):
         ged.write_text(text, encoding='utf-8')
         return ged
 
+    @staticmethod
+    @contextlib.contextmanager
+    def _old_reader():
+        """Import the way imports did before #508: _FREL/_MREL unread, and no
+        note in the record saying they were read."""
+        real = gedcom_import._map_family
+
+        def _old_reading(*args, **kwargs):
+            kwargs['parent_ties'] = False
+            return real(*args, **kwargs)
+
+        with mock.patch.object(gedcom_import, '_map_family', _old_reading),                 mock.patch.object(gedcom_import, '_has_parent_tie_tags', return_value=False):
+            yield
+
     def _import_v1(self, frel: str, mrel: str) -> Path:
         self._run(self._ged('v1.ged', _ancestry_family(frel, mrel, date='1 JAN 2025')),
                   apply=True)
@@ -4361,13 +4375,7 @@ class AncestryChildTieNewerDownloadTestCase(_ArchiveCase):
     def test_tree_imported_before_the_tags_were_read_gets_the_adoption(self) -> None:
         # The first download goes in the way imports did before #508: one
         # birth tie to both parents.
-        real = gedcom_import._map_family
-
-        def _old_reading(*args, **kwargs):
-            kwargs['parent_ties'] = False
-            return real(*args, **kwargs)
-
-        with mock.patch.object(gedcom_import, '_map_family', _old_reading):
+        with self._old_reader():
             self._import_v1('Adopted', 'Adopted')
         self.assertEqual(self._ties_planned('Adopted', 'Adopted'), {'adoptive': 'new'})
 
@@ -4382,14 +4390,8 @@ class AncestryChildTieNewerDownloadTestCase(_ArchiveCase):
         self._two_old_downloads_then_adoption(lists_lost=True)
 
     def _two_old_downloads_then_adoption(self, lists_lost: bool) -> None:
-        real = gedcom_import._map_family
         occupations = ('1 OCCU Worker',)
-
-        def _old_reading(*args, **kwargs):
-            kwargs['parent_ties'] = False
-            return real(*args, **kwargs)
-
-        with mock.patch.object(gedcom_import, '_map_family', _old_reading):
+        with self._old_reader():
             self._import_v1('Adopted', 'Adopted')
             self._run(self._ged('v2.ged', _ancestry_family(
                 'Adopted', 'Adopted', date='1 JUN 2025', extra=('1 OCCU Clerk',),
@@ -4422,6 +4424,17 @@ class AncestryChildTieNewerDownloadTestCase(_ArchiveCase):
         record.write_text(text.replace('subtype: adoptive', 'subtype: biological'),
                           encoding='utf-8')
         self.assertEqual(self._ties_planned('Adopted', 'Adopted'), {'adoptive': 'same'})
+
+    def test_a_nature_and_wording_he_changed_by_hand_are_not_offered_again(self) -> None:
+        # The same, with the claim's words corrected too: nothing left in the
+        # claim says the import read the adoption, but the record's notes do.
+        record = self._import_v1('Adopted', 'Adopted')
+        text = record.read_text(encoding='utf-8')
+        text = text.replace('subtype: adoptive', 'subtype: biological')
+        text = text.replace('is a child (adoptive) of', 'is a child of')
+        record.write_text(text, encoding='utf-8')
+        self.assertEqual(self._ties_planned('Adopted', 'Adopted'), {'adoptive': 'same'})
+        self.assertIn("Each parent's tie to a child was read", text)
 
 
 class EditorLineNumbersTestCase(_ArchiveCase):

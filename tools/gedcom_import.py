@@ -1157,6 +1157,7 @@ class ImportPlan:
     # 1869": dates in the file that cannot all be true, one plain sentence
     # each (TOOLING §3's W163-W170 rules, read off the file's own statements).
     plausibility: list[str] = field(default_factory=list)
+    parent_tie_tags: bool = False          # the file writes each parent's tie (_FREL/_MREL)
 
 
 # ── Mapping ───────────────────────────────────────────────────────────────────
@@ -1700,6 +1701,16 @@ _FAMILY_TYPES = _COUPLE_TYPES | {'relationship'}            # value ends in a FA
 # The words an update's record opens with. They also tell an update from a
 # first import when the import lists that say so are gone.
 _UPDATE_LEAD = 'This is a newer download of the family tree first imported as'
+# The sentence a record made from a file with _FREL/_MREL carries in its
+# Notes. It tells the reader an adopted child was filed as adopted, and tells
+# a later download that this import read each parent's tie, whatever he has
+# since done to the claims themselves.
+_TIES_READ_NOTE = ("Each parent's tie to a child was read from the file's "
+                   '_FREL/_MREL tags, so an adopted child is filed as adopted.')
+
+
+def _has_parent_tie_tags(text: str) -> bool:
+    return '_FREL' in text or '_MREL' in text
 _SETTLED_STATUSES = frozenset({'rejected', 'superseded'})   # he already decided these
 _SAME_TREE_SHARE = 0.5     # share of an earlier import's people a newer download must hold
 _NEW_PERSON = 'new:'       # stands in for the id of a person the plan would add
@@ -2092,7 +2103,7 @@ def _read_filed_copy(archive_root: Path, fha_config: dict,
     # `_read_prior_import` join those claims to what they were made from, so a
     # newer download's adoption shows as a change rather than being lost.
     legacy: list[_Claim] = []
-    if '_FREL' in text or '_MREL' in text:
+    if _has_parent_tie_tags(text):
         legacy = [c for c in _map_file(indis, fams, old_pids, {}, set(),
                                        parent_ties=False).claims
                   if c.claim_type == 'relationship']
@@ -2116,6 +2127,8 @@ def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: di
             break
     copy = _read_filed_copy(archive_root, fha_config, file_alias)
     copy_hash, old_indis, old, legacy_ties = copy if copy else ('', [], None, [])
+    if _TIES_READ_NOTE in str(rec.get('body') or ''):
+        legacy_ties = []    # this import read each parent's tie: no older reading
     folder_missing = ''
     if copy is None and file_alias:
         try:
@@ -3898,6 +3911,7 @@ def build_plan(archive_root: Path, fha_config: dict, ged_path: Path, *,
     plan = ImportPlan(
         archive_root=archive_root, ged_path=ged_path, ged_hash=ged_hash,
         line_count=len(_editor_lines(text)),
+        parent_tie_tags=_has_parent_tie_tags(text),
         sid=sid, slug=slug, doc_dest_path=doc_dest, doc_dest_alias=doc_alias,
         record_path=record_path, title=title,
         repository=repository or 'unknown genealogy program',
@@ -4133,6 +4147,8 @@ def _render_source_record(plan: ImportPlan, today: str) -> str:
         for title, count in plan.cited_sources:
             plural = 's' if count != 1 else ''
             lines.append(f'- {title} (cited by {count} event{plural})')
+    if plan.parent_tie_tags:
+        lines += ['', _TIES_READ_NOTE]
     lines.extend(_photo_notes_lines(plan, _planned_link_writer(plan)))
     lines.append('')
     return '\n'.join(lines)
