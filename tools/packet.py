@@ -988,8 +988,8 @@ def _redact_profile_text(
     text: str, *, include_restricted: bool, include_dna: bool,
 ) -> tuple[str, int] | None:
     """Strip withheld names (a restricted entry in `name_variants`,
-    `name_at_birth`, `married_name` or `also_known_as`, and their `aliases:`
-    mirrors) and guessed `relationships:` entries (`status: hypothesis`) from
+    `name_at_birth`, `married_name` or `also_known_as`, its `aliases:`
+    mirrors, and any plain copy of it in another name field) and guessed `relationships:` entries (`status: hypothesis`) from
     a profile copy's frontmatter.
 
     A `{value:, restricted: …}` name variant is a private prior name (SPEC
@@ -1064,29 +1064,43 @@ def _redact_profile_text(
     if not removed:
         return text[:fm_start] + fm_text + text[fm_end:], 0, guess_count
 
-    # A mirror copied in with two spaces or with its accent as a separate
-    # mark names the same private name (`same_name_key`).
+    # A name he marked private in one field stays home when it also sits,
+    # unmarked, in another name field or in `aliases:` - the family site and
+    # the alias mirror leave that plain copy out too. A copy typed with two
+    # spaces or with its accent as a separate mark names the same private
+    # name (`same_name_key`). Only the names this packet withholds count:
+    # with --include-restricted the marked name ships, and so do its copies.
     hidden_values = {
         same_name_key(item.get('value') or '')
         for item in removed_items if isinstance(item, dict)
     }
     hidden_values.discard('')
     if hidden_values:
-        def _strip_alias(item) -> bool:
+        def _strip_copy(item) -> bool:
             if isinstance(item, dict):
                 return False
             if isinstance(item, list):
                 parts = _flatten_alias_strings(item)
                 target = strip_link_wrapper(f'[[{" ".join(parts)}]]') if parts else ''
+            elif item is None:
+                return False
             else:
                 target = strip_link_wrapper(str(item))
             return same_name_key(target) in hidden_values
 
-        alias_result = _strip_frontmatter_list_entries(fm_text, 'aliases', _strip_alias)
-        if alias_result is None:
-            return None
-        fm_text, alias_removed, _ = alias_result
-        removed += alias_removed
+        for field in PERSON_OTHER_NAME_FIELDS + ('aliases',):
+            result = _strip_frontmatter_list_entries(fm_text, field, _strip_copy)
+            if result is None:
+                return None
+            fm_text, n, _ = result
+            removed += n
+            if field == 'aliases':
+                continue
+            scalar = _strip_frontmatter_scalar_key(fm_text, field, _strip_copy)
+            if scalar is None:
+                return None
+            fm_text, items = scalar
+            removed += len(items)
 
     return text[:fm_start] + fm_text + text[fm_end:], removed, guess_count
 

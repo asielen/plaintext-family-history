@@ -126,6 +126,67 @@ class PacketTests(unittest.TestCase):
                 self.assertNotIn('Quenby', out[0])
                 self.assertIn('Thomas Edward Hartley', out[0])
 
+    def test_a_plain_copy_in_another_name_field_leaves_with_the_private_name(self):
+        # #600: he marked his birth name private, and the same name also sits,
+        # unmarked, in his other names. The packet leaves it out of every
+        # name field, as the family site and the alias mirror do; a public
+        # name in the same list stays.
+        for field in ('name_variants', 'also_known_as'):
+            for label, copy in (('as marked', PRIVATE),) + COPIES:
+                for form in (f'{field}: [{copy}, T. E. Hartley]\n',
+                             f'{field}:\n  - {copy}\n  - T. E. Hartley\n'):
+                    with self.subTest(field, copy=label, form=form):
+                        text = _person(f'aliases: [{PID}, Thomas Edward Hartley]\n',
+                                       extra=form)
+                        out = packet._redact_profile_text(
+                            text, include_restricted=False, include_dna=False)
+                        self.assertIsNotNone(out)
+                        self.assertNotIn('Quenby', out[0])
+                        self.assertIn('T. E. Hartley', out[0])
+                        self.assertIn(f'{field}:', out[0])
+
+    def test_a_plain_copy_as_a_single_value_leaves_too(self):
+        text = _person(f'aliases: [{PID}, Thomas Edward Hartley]\n',
+                       extra=f'married_name: {DOUBLED}\n')
+        out = packet._redact_profile_text(
+            text, include_restricted=False, include_dna=False)
+        self.assertIsNotNone(out)
+        self.assertNotIn('Quenby', out[0])
+        self.assertNotIn('married_name', out[0])
+
+    def test_a_plain_copy_ships_when_he_includes_his_private_names(self):
+        text = _person(f'aliases: [{PID}, Thomas Edward Hartley]\n',
+                       extra=f'name_variants: [{DECOMPOSED}, T. E. Hartley]\n')
+        out = packet._redact_profile_text(
+            text, include_restricted=True, include_dna=False)
+        self.assertEqual(out[0], text)
+
+    def test_the_packet_leaves_the_copy_out_and_his_record_untouched(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        arch = tmp / 'arch'
+        shutil.copytree(ROOT / 'example-archive', arch,
+                        ignore=shutil.ignore_patterns('.cache', 'generated'))
+        rec = next(arch.rglob(f'hartley__thomas_edward_{PID}.md'))
+        text = rec.read_text(encoding='utf-8')
+        self.assertIn('name_variants: [T. E. Hartley]\n', text)
+        text = text.replace(
+            'name_variants: [T. E. Hartley]\n',
+            f'name_variants: [{DECOMPOSED}, T. E. Hartley]\n'
+            f'name_at_birth: {{value: {PRIVATE}, restricted: true}}\n'
+            f'also_known_as: [{DOUBLED}]\n', 1)
+        rec.write_bytes(text.encode('utf-8'))
+        before = rec.read_bytes()
+        out = tmp / 'packet'
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index.build_index(arch, {})
+            result = packet.run_packet(arch, PID, out, no_photos=True)
+        self.assertEqual(result['status'], 'ok', result)
+        copied = next(out.rglob(rec.name)).read_text(encoding='utf-8')
+        self.assertNotIn('Quenby', copied)
+        self.assertIn('T. E. Hartley', copied)
+        self.assertEqual(rec.read_bytes(), before)
+
 
 class WikiTreeTests(unittest.TestCase):
 
