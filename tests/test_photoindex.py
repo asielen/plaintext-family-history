@@ -8234,6 +8234,43 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(result['status'], 'working-copy')
         self.assertEqual(self.writes, [])
 
+    def test_a_folder_name_is_literal_not_a_pattern(self):
+        # Codex P1 on #622: `_` and `%` are characters, and case is the
+        # folder's own, so marking photos/1950_a never marks photos/1950-a.
+        for name in ('1950_a', '1950-a', '1950Xa'):
+            (self.archive / 'photos' / name).mkdir()
+            (self.archive / 'photos' / name / 'x.jpg').write_bytes(b'\xff\xd8\xff\xd9')
+        photoindex.run_scan(self.archive, self.CFG)
+        planned = [i['path'] for i in self.plan(['photos/1950_a'])['plan']]
+        self.assertEqual(planned, ['photos/1950_a/x.jpg'])
+
+    def test_remove_takes_off_a_code_that_names_nothing(self):
+        # W196's advice must work: the code on the photo is mistyped or
+        # unknown, and --remove matches the text, not the archive.
+        conn = sqlite3.connect(self.archive / '.cache' / 'photos.sqlite')
+        conn.executemany('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', [
+            ('photos/family_reunion.jpg', 'RELATED: p-zzzzzzzzzz'),
+            ('photos/family_reunion.jpg', 'related:  Grandma'),
+            ('photos/family_reunion.jpg', f'RELATED: {self.FARM}')])
+        conn.commit()
+        conn.close()
+        plan = self.plan(['photos/family_reunion.jpg'], related=['P-ZZZZZZZZZZ', 'grandma'],
+                         remove=True)
+        self.assertEqual(sorted(plan['plan'][0]['remove']),
+                         ['RELATED: p-zzzzzzzzzz', 'related:  Grandma'])
+
+    def test_find_by_keyword_reads_underscore_as_a_character(self):
+        conn = sqlite3.connect(self.archive / '.cache' / 'photos.sqlite')
+        conn.executemany('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', [
+            ('photos/family_reunion.jpg', 'farm_1950'),
+            ('photos/wedding_1902.jpg', 'farmX1950')])
+        conn.commit()
+        try:
+            self.assertEqual(photoindex._paths_by_keyword(conn, 'farm_1950'),
+                             {'photos/family_reunion.jpg'})
+        finally:
+            conn.close()
+
     def test_a_stale_catalog_is_refused(self):
         (self.archive / 'photos' / 'new.jpg').write_bytes(b'\xff\xd8\xff\xd9')
         code, _out = self._cli()

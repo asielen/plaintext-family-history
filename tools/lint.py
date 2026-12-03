@@ -6272,6 +6272,9 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
     person, or comes from a record kept off the site."""
     db = registry.archive_root / '.cache' / 'photos.sqlite'
     if not db.is_file():
+        # No catalog: what lint can still see without one is a hand-placed
+        # `s-` code or file of a record the site keeps off (W197).
+        _check_hand_picked_related(registry, findings, [], [], [])
         return
     _mode, albums, _warnings = site_photo_settings(registry.fha_config)
     listed = {album_name_key(a): a for a in albums}
@@ -6290,6 +6293,9 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
     except sqlite3.Error:
         return
     known = set(registry.all_known_ids())
+    # A photo a source record lists in `files:` is a source photo even when
+    # the file never got its SOURCE: keyword, as the site reads it.
+    owned = _w137_owned_paths(registry)
     group_of: dict[str, str] = {}
     groups: dict[str, dict] = {}
     for path, group_id, source_id in photo_rows:
@@ -6298,7 +6304,7 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
         g = groups.setdefault(key, {'paths': [], 'source': False, 'publish': False,
                                     'people': False, 'home_related': False, 'albums': set()})
         g['paths'].append(path)
-        if source_id:
+        if source_id or _w137_key(path) in owned:
             g['source'] = True
     for (path,) in people_rows:
         if path in group_of:
@@ -6319,20 +6325,28 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
                 g['home_related'] = True
             elif (path, keyword) not in reported_bad:
                 reported_bad.add((path, keyword))
+                old_code = keyword.split(':', 1)[1].strip()
                 findings.append(Finding('W', 'W196', _photo_finding_path(registry, path),
                     f'The photo {path} carries `{keyword}`, which names no person, event or '
-                    'place in the archive. Check the code with `fha find`, then fix it with '
-                    '`fha photoindex publish --remove --related <old code>` and '
-                    '`fha photoindex publish --related <right code>`.'))
+                    f'place in the archive. Check the code with `fha find`, then fix it with '
+                    f'`fha photoindex publish {path} --remove --related "{old_code}"` '
+                    f'and `fha photoindex publish {path} --related <right code>`.'))
     used_albums: set[str] = set()
     for key, g in sorted(groups.items()):
         if g['publish'] or g['source']:
             used_albums |= g['albums']
         if not g['publish'] or g['source'] or g['people'] or g['home_related']:
             continue
-        if g['albums'] & set(listed):
-            continue
         path = sorted(g['paths'])[0]
+        if g['albums'] & set(listed):
+            # The gallery that shows albums is not built yet (#608), so an
+            # album is not yet a place on the site.
+            findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
+                f'The photo {path} is marked for the family site and its only place is a '
+                'gallery album. Its album shows once the gallery is built; until then give '
+                'it a person, event or place with `fha photoindex tag-person` or '
+                '`fha photoindex publish --related <code>`.'))
+            continue
         findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
             f'The photo {path} is marked for the family site but has no place on it: nobody '
             'is tagged in it, and it is not tied to a person, event, place or listed album. '
@@ -6399,10 +6413,19 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         if path in by_path and normalize_id(str(pid or '')) in private:
             reasons.setdefault(by_path[path][0], set()).add(
                 'shows someone living, whose status is unknown, or who is kept private')
+    kept_off_reason = 'comes from a record kept off the shared site'
+    kept_off_sids = {sid for sid, meta in registry.source_meta.items() if _source_kept_off(meta)}
+    kept_off_files: set[str] = set()
+    for sid in kept_off_sids:
+        for entry in registry.source_meta[sid].get('files') or []:
+            alias = entry.get('file') if isinstance(entry, dict) else entry
+            if alias:
+                kept_off_files.add(_w137_key(alias))
     for path, (group, sid) in by_path.items():
-        if sid and _source_kept_off(registry.source_meta.get(normalize_id(sid))):
-            reasons.setdefault(group, set()).add('comes from a record kept off the shared site')
-    if not reasons:
+        if ((sid and normalize_id(sid) in kept_off_sids)
+                or _w137_key(path) in kept_off_files):
+            reasons.setdefault(group, set()).add(kept_off_reason)
+    if not reasons and not kept_off_sids:
         return
 
     def groups_for(ref: str) -> set[str]:
@@ -6432,6 +6455,8 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
     for sid, body in registry.source_bodies.items():
         texts.append((registry.source_paths.get(sid, sid), body))
     for extra in [registry.archive_root / 'notes' / 'home.md',
+                  registry.archive_root / 'notes' / 'discoveries.md',
+                  *sorted((registry.archive_root / 'notes' / 'surnames').glob('*.md')),
                   *[path for path, _lid in registry.place_pages],
                   *[e.path for e in registry.events],
                   *narrative_paths(registry.archive_root)]:
@@ -6440,9 +6465,21 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
     for where, text in texts:
         for m in _EMBED_RE.finditer(text or ''):
             uses.append((m.group(1), where, 'a picture placed in the writing'))
+    def direct_reasons(ref: str) -> set[str]:
+        # Read from the source records, with or without the catalog: an
+        # `s-` code of a withheld record, or a file one of them lists.
+        ref = ref.strip().replace('\\', '/')
+        if _id_like(ref) and ref.lower().startswith('s-'):
+            return {kept_off_reason} if normalize_id(ref) in kept_off_sids else set()
+        key = _w137_key(ref)
+        base = key.rsplit('/', 1)[-1]
+        if key in kept_off_files or any(f.rsplit('/', 1)[-1] == base for f in kept_off_files):
+            return {kept_off_reason}
+        return set()
+
     seen: set[tuple[str, str]] = set()
     for ref, where, what in uses:
-        why = set().union(*(reasons.get(g, set()) for g in groups_for(ref)))
+        why = set().union(direct_reasons(ref), *(reasons.get(g, set()) for g in groups_for(ref)))
         if why and (ref, str(where)) not in seen:
             seen.add((ref, str(where)))
             findings.append(Finding('W', 'W197', where,

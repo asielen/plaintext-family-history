@@ -2239,7 +2239,9 @@ class AssetTests(_Base):
         pconn.close()
         self._make_photos_fresh()
         self._run(linked=False)
-        derivs = list((self.out_dir / 'media' / 'people').glob('scan_*.jpg'))
+        derivs = [p for p in (self.out_dir / 'media' / 'people').glob('*.jpg')
+                  if p.name in {site.media_file_name('photos/1880/scan.jpg'),
+                                site.media_file_name('photos/1890/scan.jpg')}]
         self.assertEqual(len(derivs), 2, 'both same-stem photos should get distinct derivatives')
 
     def test_standalone_non_image_kept_in_archive(self):
@@ -2409,7 +2411,7 @@ class DerivativeCacheTests(_Base):
         # The published picture is the new scan's, not the saved old one.
         expected = self.archive_root / 'expected.jpg'
         self.assertTrue(site._make_derivative(changed, expected))
-        published = [data for rel, data in self._media().items() if 'changed_' in rel]
+        published = [data for rel, data in self._media().items() if rel.endswith('/' + site.media_file_name('photos/1880/changed.png'))]
         self.assertEqual(published, [expected.read_bytes()])
         # The saved copies of the two old versions are gone: no build could use them.
         self.assertEqual(len(self._cache_notes()), 3)
@@ -2435,8 +2437,10 @@ class DerivativeCacheTests(_Base):
         pconn.close()
         self._make_photos_fresh()
         self._run(linked=False)
-        self.assertTrue(any('private_' in rel for rel in self._media()))
-        self.assertTrue(any('jane_' in rel for rel in self._media()))
+        self.assertTrue(any(rel.endswith(site.media_file_name('photos/1880/private.png'))
+                            for rel in self._media()))
+        self.assertTrue(any(rel.endswith(site.media_file_name('photos/1890/jane.png'))
+                            for rel in self._media()))
         saved = self._cache_notes()
         self.assertEqual(len(saved), 3, 'expected all three pictures saved for reuse')
 
@@ -2445,8 +2449,9 @@ class DerivativeCacheTests(_Base):
         res, decoded = self._run_spied(linked=False)
         self.assertEqual(res['status'], 'ok', res['messages'])
         self.assertEqual(decoded, [], 'the public picture should have come from the cache')
-        self.assertEqual([rel.split('/')[-1].split('_')[0] for rel in self._media()],
-                         ['public'], 'a withheld picture was published')
+        self.assertEqual([rel.split('/')[-1] for rel in self._media()],
+                         [site.media_file_name('photos/1900/public.png')],
+                         'a withheld picture was published')
         self.assertIn('image omitted - tagged to a living person',
                       self._read('sources/s-2222222222.html'))
         # Still saved (the originals did not change) - just not published.
@@ -2796,7 +2801,8 @@ class DerivativeCacheTests(_Base):
         _, decoded = self._run_spied(linked=False)
         self.assertEqual(decoded, ['family.png'])
         for pid in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
-            self.assertIn('media/people/family_', self._read(f'persons/{pid}.html'))
+            self.assertIn('media/people/' + site.media_file_name('photos/1880/family.png'),
+                          self._read(f'persons/{pid}.html'))
 
     def test_the_linked_preview_neither_reads_nor_writes_saved_pictures(self):
         self._image('photos/1880/pic.png')
@@ -2892,7 +2898,7 @@ class DerivativeCacheTests(_Base):
         self.assertEqual(decoded, ['b.png'])
         expected = self.archive_root / 'expected.jpg'
         self.assertTrue(site._make_derivative(changed, expected))
-        self.assertEqual([data for rel, data in self._media().items() if '/b_' in rel],
+        self.assertEqual([data for rel, data in self._media().items() if rel.endswith('/' + site.media_file_name('photos/1895/b.png'))],
                          [expected.read_bytes()])
         self.assertEqual(len(self._cache_notes()), 3, "b.png's old entry was not pruned")
 
@@ -3290,7 +3296,8 @@ class ParallelPictureTests(_Base):
             res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok', res['messages'])
         self.assertEqual(_InlineExecutor.submitted, ['public.png'])
-        self.assertEqual([rel.split('/')[-1].split('_')[0] for rel in self._media()], ['public'])
+        self.assertEqual([rel.split('/')[-1] for rel in self._media()],
+                         [site.media_file_name('photos/1900/public.png')])
         self.assertEqual(len(self._cache_notes()), 1, 'only the public picture may be made')
         self.assertIn('image omitted - tagged to a living person',
                       self._read('sources/s-2222222222.html'))
@@ -3515,7 +3522,8 @@ class ParallelPictureTests(_Base):
             res = self._run(linked=False)
         self.assertEqual(_InlineExecutor.submitted, ['broken3.jpg'])
         self.assertEqual(run.call_count, 1)
-        self.assertTrue(any('broken3_' in rel for rel in self._media()))
+        self.assertTrue(any(rel.endswith(site.media_file_name('photos/1890/broken3.jpg'))
+                            for rel in self._media()))
         self.assertEqual(len([m for m in res['messages'] if 'could not build a web image' in m]), 9)
         # Its old note is pruned with the old version of the file.
         self.assertEqual(len(list(self._cache_dir().glob('*.failed'))), 9)
@@ -3962,10 +3970,11 @@ class LivingPhotoCheckUnavailableTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true', surname='Larry')
 
     def _picture_published(self):
-        """Whether reunion.png reached the snapshot: a derivative in media/, or
-        any page naming it."""
+        """Whether reunion.png reached the snapshot: a derivative in media/ (it
+        is the site's only picture, and copies are named by a hash), or any
+        page naming it."""
         media = self.out_dir / 'media'
-        if media.is_dir() and any('reunion' in p.name for p in media.rglob('*')):
+        if media.is_dir() and any(p.is_file() for p in media.rglob('*')):
             return True
         return any('reunion' in p.read_text(encoding='utf-8', errors='replace')
                    for p in self.out_dir.rglob('*')
@@ -14085,8 +14094,7 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
     def _assert_ships_where_placed_after_marking_living(self, stem: str, subdir: str) -> None:
         # Before: the picture was published.
         self.assertEqual(self.before['status'], 'ok', self.before['messages'])
-        self.assertTrue(any(n.startswith(stem + '_') for n in self.media_before),
-                        self.media_before)
+        self.assertIn(site.media_file_name(f'{stem}.jpg'), self.media_before)
         # The state the bug needs: the catalog is out of date, not absent.
         self.assertEqual(self.catalog_status, 'stale')
         # After: the owner placed it by hand, so it ships where it was put
@@ -14096,8 +14104,9 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
         self.assertEqual(self.after['status'], 'ok', self.after['messages'])
         self.assertTrue(hand_picked_warnings(self.after, f'{stem}.jpg', 'shows someone living'),
                         self.after['messages'])
-        self.assertIn(f'media/{subdir}/{stem}_', self.pages_after)
-        self.assertNotIn(f'media/people/{stem}_', self.pages_after)
+        self.assertIn(f'media/{subdir}/' + site.media_file_name(f'{stem}.jpg'), self.pages_after)
+        self.assertNotIn(f'media/people/' + site.media_file_name(f'photos/{stem}.jpg'),
+                         self.pages_after)
         self.assertNotIn(self.FRANCES, '\n'.join(
             m for m in self.after['messages'] if HAND_PICKED_WARNING in m))
 
@@ -14213,8 +14222,7 @@ class WithheldSourcePictureTests(unittest.TestCase):
         # The source's own page is still withheld, and nothing links it.
         self.assertNotIn(f'sources/{self.SID.lower()}.html', pages)
         self.assertFalse([n for n, t in pages.items() if f'{self.SID.lower()}.html' in t])
-        self.assertTrue([m for m in media if m.startswith(f'media/{subdir}/{self.STEM}_')],
-                        media)
+        self.assertIn(f'media/{subdir}/' + site.media_file_name(f'{self.STEM}.jpg'), media)
         self.assertTrue(hand_picked_warnings(res, self.STEM, 'record is kept off'),
                         res['messages'])
 
@@ -14254,7 +14262,7 @@ class WithheldSourcePictureTests(unittest.TestCase):
                 tree = pages.get(f'data/tree_{self.THOMAS.lower()}_descendants.json')
                 self.assertIsNotNone(tree, sorted(pages))
                 self.assertIn(self.THOMAS.lower(), tree)
-                self.assertIn(self.STEM, tree)
+                self.assertIn(site.media_file_name(f'{self.STEM}.jpg'), tree)
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
@@ -14769,8 +14777,9 @@ class SameNameHoldIsExplainedTests(_Base):
 
     def _published(self, stem):
         media = self.out_dir / 'media'
+        names = {site.media_file_name(f'photos/other/{stem}.png')}
         return [p.name for p in media.rglob('*')
-                if p.is_file() and p.name.startswith(stem + '_')] if media.is_dir() else []
+                if p.is_file() and p.name in names] if media.is_dir() else []
 
     def _check_explained(self, kind):
         self._seed(kind)

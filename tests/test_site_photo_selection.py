@@ -33,6 +33,7 @@ from _lib import (  # noqa: E402
 import test_event_privacy as tep  # noqa: E402
 
 site_mod = tep.site_mod
+MF = site_mod.media_file_name   # a web copy's name: a hash, never the file's own name
 THOMAS, LIVIA, E1 = tep.THOMAS, tep.LIVIA, tep.E1
 FAIRVIEW = 'l-aaaaaaaaaa'
 PORCH = 's-6666666666'
@@ -145,41 +146,41 @@ class SharedSitePhotoSelectionTests(_PhotoSite):
 
     def test_an_unmarked_photo_of_a_person_stays_off_the_shared_site(self):
         thomas = self.page(f'persons/{THOMAS}.html')
-        self.assertNotIn('/unmarked_', thomas)
+        self.assertNotIn(MF('photos/unmarked.jpg'), thomas)
 
     def test_a_marked_photo_shows_on_the_page_of_the_person_in_it(self):
         strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="photo-strip"')
-        self.assertIn('/marked_', strip)
+        self.assertIn(MF('photos/marked.jpg'), strip)
 
     def test_the_mark_is_read_whatever_its_case_and_spacing(self):
         strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="photo-strip"')
-        self.assertIn('/marked-oddly_', strip)
+        self.assertIn(MF('photos/marked-oddly.jpg'), strip)
 
     def test_a_source_photo_shows_without_a_mark(self):
         strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="photo-strip"')
-        self.assertIn('/porch_', strip)
+        self.assertIn(MF('photos/porch.jpg'), strip)
 
     def test_a_related_photo_shows_in_its_own_group_and_not_as_him_in_it(self):
         thomas = self.page(f'persons/{THOMAS}.html')
         self.assertIn('Connected to Thomas', thomas)
         connected = self.section(thomas, 'class="photo-strip photo-strip-related"')
         own = self.section(thomas, '<div class="photo-strip">')
-        self.assertIn('/house_', connected)
-        self.assertNotIn('/house_', own)
+        self.assertIn(MF('photos/house.jpg'), connected)
+        self.assertNotIn(MF('photos/house.jpg'), own)
 
     def test_a_related_photo_needs_the_mark_too(self):
-        self.assertNotIn('/house-unmarked_', self.page(f'persons/{THOMAS}.html'))
+        self.assertNotIn(MF('photos/house-unmarked.jpg'), self.page(f'persons/{THOMAS}.html'))
 
     def test_a_photo_related_to_a_living_person_is_withheld_everywhere(self):
         for rel in (f'persons/{THOMAS}.html', f'places/{FAIRVIEW}.html', f'events/{E1}.html'):
-            self.assertNotIn('/livia-house_', self.page(rel), rel)
-        self.assertFalse(list((self.out / 'media').rglob('livia-house_*')))
+            self.assertNotIn(MF('photos/livia-house.jpg'), self.page(rel), rel)
+        self.assertFalse(list((self.out / 'media').rglob(MF('photos/livia-house.jpg'))))
 
     def test_an_event_page_shows_the_photos_related_to_it(self):
-        self.assertIn('/reunion_', self.page(f'events/{E1}.html'))
+        self.assertIn(MF('photos/reunion.jpg'), self.page(f'events/{E1}.html'))
 
     def test_a_place_page_shows_the_photos_related_to_it(self):
-        self.assertIn('/town_', self.page(f'places/{FAIRVIEW}.html'))
+        self.assertIn(MF('photos/town.jpg'), self.page(f'places/{FAIRVIEW}.html'))
 
     def test_a_face_from_an_unmarked_photo_never_becomes_the_portrait(self):
         self.assertFalse(list((self.out / 'media').rglob('faces*')))
@@ -198,11 +199,11 @@ class AllPhotosSettingTests(_PhotoSite):
 
     def test_site_photos_all_shows_every_photo_with_a_home(self):
         thomas = self.page(f'persons/{THOMAS}.html')
-        self.assertIn('/unmarked_', thomas)
-        self.assertIn('/house-unmarked_', thomas)
+        self.assertIn(MF('photos/unmarked.jpg'), thomas)
+        self.assertIn(MF('photos/house-unmarked.jpg'), thomas)
 
     def test_privacy_still_wins_with_all(self):
-        self.assertNotIn('/livia-house_', self.page(f'persons/{THOMAS}.html'))
+        self.assertNotIn(MF('photos/livia-house.jpg'), self.page(f'persons/{THOMAS}.html'))
 
     def test_nothing_is_reported_left_out(self):
         self.assertFalse([m for m in self.messages if 'not marked for the family site' in m])
@@ -283,8 +284,16 @@ class LintSitePhotoTests(unittest.TestCase):
         self.assertIn('homeless', w194)
         self.assertIn('unlisted-album', w194)
         self.assertIn('bad-code', w194)
-        for fine in ('in-album', 'tagged', 'related', 'not-marked'):
+        for fine in ('tagged', 'related', 'not-marked'):
             self.assertNotIn(f'photos/{fine}.jpg', w194)
+
+    def test_an_album_only_photo_warns_until_the_gallery_is_built(self):
+        # The gallery that shows albums is #608; until it lands an album is
+        # not a place on the site, and the warning says what to do meanwhile.
+        album_only = [m for m in self.codes().get('W194', []) if 'photos/in-album.jpg' in m]
+        self.assertEqual(len(album_only), 1, album_only)
+        self.assertIn('once the gallery is built', album_only[0])
+        self.assertIn('person, event or place', album_only[0])
 
     def test_a_listed_album_no_published_photo_carries_is_reported(self):
         w195 = self.codes().get('W195', [])
@@ -371,9 +380,10 @@ class HandPickedPhotoTests(unittest.TestCase):
         cls.media = [p.name for p in (cls.out / 'media').rglob('*') if p.is_file()]
         cls.files = {p.relative_to(cls.out).as_posix() for p in cls.out.rglob('*') if p.is_file()}
 
-    def shipped(self, stem: str) -> bool:
-        return any(name.startswith(stem + '_') or name.startswith(stem + '.')
-                   for name in self.media)
+    def shipped(self, ref: str) -> bool:
+        """Was a web copy made for `ref`, the reference as it was placed (a
+        file name, or an s- code), or a catalog path for a strip photo?"""
+        return MF(ref) in self.media
 
     def warning(self, stem: str, use: str, why: str) -> list[str]:
         return [m for m in self.messages
@@ -383,16 +393,16 @@ class HandPickedPhotoTests(unittest.TestCase):
         return (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
 
     def test_an_embedded_file_tied_to_a_living_person_ships_with_a_warning(self):
-        self.assertTrue(self.shipped('hp-embed'), self.media)
+        self.assertTrue(self.shipped('hp-embed.jpg'), self.media)
         self.assertTrue(self.warning('hp-embed', f'persons/{THOMAS}.html', TIED), self.messages)
 
     def test_an_embedded_file_showing_a_living_person_ships_with_a_warning(self):
-        self.assertTrue(self.shipped('hp-depicted'), self.media)
+        self.assertTrue(self.shipped('hp-depicted.jpg'), self.media)
         self.assertTrue(self.warning('hp-depicted', f'persons/{THOMAS}.html', SHOWS),
                         self.messages)
 
     def test_a_source_embedded_by_its_code_showing_a_living_person_ships_with_a_warning(self):
-        self.assertTrue(self.shipped(GARDEN), self.media)   # named by the code it was placed with
+        self.assertTrue(self.shipped(GARDEN), self.media)
         self.assertTrue(self.warning('hp-source', f'persons/{THOMAS}.html', SHOWS), self.messages)
 
     def test_a_photo_from_a_restricted_record_ships_where_placed_with_a_warning(self):
@@ -403,11 +413,11 @@ class HandPickedPhotoTests(unittest.TestCase):
         self.assertNotIn(f'{SECRET}.html', self.page_thomas())
 
     def test_a_chosen_portrait_showing_a_living_person_ships_with_a_warning(self):
-        self.assertTrue(self.shipped('hp-portrait'), self.media)
+        self.assertTrue(self.shipped('hp-portrait.jpg'), self.media)
         self.assertTrue(self.warning('hp-portrait', 'profile_photo:', SHOWS), self.messages)
 
     def test_the_banner_showing_a_living_person_ships_with_a_warning(self):
-        self.assertTrue(self.shipped('hp-hero'), self.media)
+        self.assertTrue(self.shipped('hp-hero.jpg'), self.media)
         self.assertTrue(self.warning('hp-hero', 'site: hero', SHOWS), self.messages)
 
     def test_no_name_or_link_of_the_living_person_appears(self):
@@ -424,10 +434,10 @@ class HandPickedPhotoTests(unittest.TestCase):
         self.assertFalse([f for f in self.files if f.endswith('/hp-depicted.jpg')], self.files)
 
     def test_a_strip_photo_showing_a_living_person_is_still_withheld(self):
-        self.assertFalse(self.shipped('hp-strip'), self.media)
+        self.assertFalse(self.shipped('photos/hp-strip.jpg'), self.media)
 
     def test_a_strip_photo_related_to_a_living_person_is_still_withheld(self):
-        self.assertFalse(self.shipped('hp-strip-related'), self.media)
+        self.assertFalse(self.shipped('photos/hp-strip-related.jpg'), self.media)
 
     def test_the_source_page_itself_still_withholds_it(self):
         page = (self.out / 'sources' / f'{GARDEN}.html').read_text(encoding='utf-8')
@@ -450,6 +460,197 @@ class HandPickedLintTests(unittest.TestCase):
                 self.assertIn(ref, text)
             self.assertNotIn('hp-strip', text)
             self.assertNotIn(LIVIA, text)
+
+
+def _build_site(root: Path, photos):
+    """Index, a hand-built catalog (or none), and a shared build of `root`."""
+    cfg = load_fha_yaml(root)
+    index_mod.build_index(root, cfg)
+    if photos is not None:
+        _build_catalog(root, photos)
+    conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+    conn.row_factory = sqlite3.Row
+    out = root / '.cache' / 'site'
+    builder = site_mod._SiteBuilder(conn, root, cfg, out, linked=False)
+    try:
+        builder.prepare()
+        with redirect_stdout(io.StringIO()):
+            builder.run()
+        return out, list(builder.messages)
+    finally:
+        builder.close()
+        conn.close()
+
+
+def _fixture(root: Path) -> None:
+    tep.build_fixture_archive(root)
+    (root / 'fha.yaml').write_text(
+        'roots:\n  documents: documents\n  photos: photos\n', encoding='utf-8')
+
+
+SEALED_DOC = 's-9999999999'
+
+
+def _sealed_letter(root: Path) -> None:
+    """A restricted letter whose scan lives under documents/, placed by hand
+    in Thomas's biography by its code."""
+    doc = root / 'documents' / 'letter'
+    doc.mkdir(parents=True, exist_ok=True)
+    if _PIL:
+        Image.new('RGB', (300, 200), (10, 20, 30)).save(doc / f'sealed-letter_{SEALED_DOC}.jpg')
+    tep._source(root, SEALED_DOC, 'Sealed letter', 'letter', [THOMAS],
+                extra=f'restricted: true\nfiles:\n  - file: documents/letter/'
+                      f'sealed-letter_{SEALED_DOC}.jpg\n    role: front\n')
+    thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+    thomas.write_text(thomas.read_text(encoding='utf-8')
+                      + f'\n## Biography\nHe wrote.\n\n![[{SEALED_DOC}|A letter]]\n',
+                      encoding='utf-8')
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class HandPickedWarningPlaceTests(unittest.TestCase):
+    """The warning for a hand-placed photo names the page it is on, even on
+    pages that are not a person, event, place or source page (#622 audit C1)."""
+
+    def test_discoveries_and_surname_notes_are_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            (root / 'notes' / 'surnames').mkdir(parents=True)
+            (root / 'notes' / 'discoveries.md').write_text(
+                '# Discoveries\n\n- 2026-10-02: Found the visit photo.\n\n'
+                '![[disc-livia.jpg|A visit]]\n', encoding='utf-8')
+            (root / 'notes' / 'surnames' / 'hartley.md').write_text(
+                '---\n---\nThe Hartleys.\n\n![[surname-livia.jpg|Cousins]]\n', encoding='utf-8')
+            _out, msgs = _build_site(root, {'disc-livia': ([LIVIA], [], None),
+                                            'surname-livia': ([LIVIA], [], None)})
+            warned = [m for m in msgs if 'because you placed it there' in m]
+            disc = [m for m in warned if 'disc-livia' in m]
+            surname = [m for m in warned if 'surname-livia' in m]
+            self.assertTrue(disc and all('discoveries.html' in m or 'index.html' in m for m in disc),
+                            warned)
+            self.assertTrue(any('discoveries.html' in m for m in disc), warned)
+            self.assertTrue(surname and all('surnames/hartley.html' in m for m in surname), warned)
+            self.assertFalse([m for m in warned if 'events/' in m], warned)
+            w197 = ' '.join(f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                            if f.code == 'W197')
+            self.assertIn('disc-livia.jpg', w197)
+            self.assertIn('surname-livia.jpg', w197)
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class SealedDocumentByCodeTests(unittest.TestCase):
+    """`![[s-…]]` of a restricted record whose scan sits under documents/
+    (#622 audit C2, N1, N2)."""
+
+    def test_one_warning_no_code_in_the_address_and_lint_sees_it(self):
+        for with_catalog in (True, False):
+            with self.subTest(with_catalog=with_catalog), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                _fixture(root)
+                _sealed_letter(root)
+                out, msgs = _build_site(root, {'other': ([THOMAS], [], None)}
+                                        if with_catalog else None)
+                warned = [m for m in msgs if 'because you placed it there' in m]
+                self.assertEqual(len(warned), 1, warned)          # N2: one per file
+                media = [p.relative_to(out).as_posix() for p in (out / 'media').rglob('*')
+                         if p.is_file()]
+                self.assertTrue(media, media)
+                self.assertFalse([m for m in media if SEALED_DOC in m or 'letter' in m], media)  # N1
+                page = (out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+                self.assertNotIn(SEALED_DOC, page)
+                w197 = [f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                        if f.code == 'W197']
+                self.assertTrue([m for m in w197 if SEALED_DOC in m and 'kept off' in m], w197)
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class WebCopyNameTests(unittest.TestCase):
+    """No web copy's address carries the file's own name (#622 audit N1)."""
+
+    def test_strip_and_hand_placed_copies_are_named_by_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+            thomas.write_text(thomas.read_text(encoding='utf-8')
+                              + '\n## Biography\nThe day.\n\n![[jane-smith-wedding.jpg|A day]]\n',
+                              encoding='utf-8')
+            out, _msgs = _build_site(root, {
+                'jane-smith-wedding': ([], [], None),
+                'bob-jones-picnic': ([THOMAS], ['PUBLISH: Family Site'], None)})
+            media = [p.name for p in (out / 'media').rglob('*') if p.is_file()]
+            self.assertEqual(len(media), 2, media)
+            for name in media:
+                self.assertRegex(name, r'^[0-9a-f]{16}\.jpg$')
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class LeftOutCountTests(unittest.TestCase):
+    """The "left out" line counts only photos marking would publish (#622 C5)."""
+
+    def test_a_photo_showing_a_living_person_is_not_counted(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            _out, msgs = _build_site(root, {'with-livia': ([THOMAS, LIVIA], [], None),
+                                            'plain': ([THOMAS], [], None)})
+            notes = [m for m in msgs if 'not marked for the family site' in m]
+            self.assertEqual(len(notes), 1, msgs)
+            self.assertIn('1 photo ', notes[0])
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class FiledWithoutKeywordTests(unittest.TestCase):
+    """A photo a source record lists in `files:` is a source photo even when
+    the file has no SOURCE: keyword (Codex P2 on #622)."""
+
+    def _archive(self, root: Path) -> None:
+        _fixture(root)
+        tep._source(root, 's-7777777777', 'Porch photo', 'photo', [THOMAS],
+                    extra='files:\n  - file: photos/porch-by-hand.jpg\n    role: front\n')
+
+    def test_the_strip_shows_it_without_a_mark(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._archive(root)
+            out, msgs = _build_site(root, {'porch-by-hand': ([THOMAS], [], None)})
+            page = (out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+            self.assertIn(MF('photos/porch-by-hand.jpg'), page)
+            self.assertFalse([m for m in msgs if 'not marked for the family site' in m], msgs)
+
+    def test_lint_and_publish_treat_it_as_a_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._archive(root)
+            index_mod.build_index(root, load_fha_yaml(root))
+            _build_catalog(root, {'porch-by-hand': ([], ['PUBLISH: Family Site'], None)})
+            w194 = [f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                    if f.code == 'W194']
+            self.assertEqual(w194, [])
+            import photoindex
+            plan = photoindex.run_publish_plan(root, load_fha_yaml(root), ['photos/porch-by-hand.jpg'])
+            self.assertEqual(plan['sources'], ['photos/porch-by-hand.jpg'])
+            self.assertEqual(plan['plan'], [])
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class LiteralFileNameTests(unittest.TestCase):
+    """A `_` in a hand-placed file name is a character, not a wildcard (sweep
+    of Codex P1 on #622)."""
+
+    def test_an_embed_never_finds_a_photo_that_only_matches_by_wildcard(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+            thomas.write_text(thomas.read_text(encoding='utf-8')
+                              + '\n## Biography\nThe day.\n\n![[a_b.jpg|A day]]\n',
+                              encoding='utf-8')
+            out, _msgs = _build_site(root, {'aXb': ([LIVIA], [], None)})
+            # Only aXb.jpg exists; a_b.jpg must not be read as a pattern for it.
+            self.assertFalse(list((out / 'media').rglob('*.jpg')) if (out / 'media').is_dir()
+                             else [])
 
 
 if __name__ == '__main__':

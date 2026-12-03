@@ -5232,6 +5232,14 @@ def _tree_row_subtype(row) -> str | None:
     """A tree row's claim subtype, lower-cased (None when unset: genetic)."""
     return (row['subtype'] or '').strip().lower() or None
 
+
+def media_file_name(alias_path: str) -> str:
+    """The web copy's file name for a picture (`_SiteBuilder._media_dest`):
+    a hash of the path or reference, and nothing a reader could recognise."""
+    norm = str(alias_path).replace('\\', '/')
+    return hashlib.sha1(norm.encode('utf-8')).hexdigest()[:16] + '.jpg'
+
+
 class _SiteBuilder:
     """Holds the shared state for one site build and renders every page.
 
@@ -5331,12 +5339,19 @@ class _SiteBuilder:
         self.site_photos_mode, _albums, photo_warnings = site_photo_settings(fha_config)
         self._switch_warnings += photo_warnings
         self._photo_marks_cache: dict[str, dict] | None = None
+        # Photo groups found among the files source records list, and those
+        # files' keys (`_group_is_filed`, `_source_file_keys`).
+        self._filed_groups: dict[str, bool] = {}
+        self._source_files_rows: list[str] = []
+        self._source_files_spelled: set[str] | None = None
+        self._source_files_canon: set[str] | None = None
         # While a hand-picked image (an embed, a `profile_photo:`, the
         # `site.hero` banner) is being resolved: what it is for, in words.
         # A `RELATED:` tie to a living person does not withhold one of those
         # (owner decision on #622); the build says so instead.
         self._hand_pick: str | None = None
-        self._hand_pick_warned: set[tuple[str, str, str]] = set()
+        self._hand_pick_warned: set[tuple[str, str]] = set()
+        self._hand_pick_reasons: list[str] = []
         self._page_label = ''
         # Photo groups of people left off this shared build only because
         # nobody marked them for the family site; counted for one closing line.
@@ -6232,10 +6247,11 @@ class _SiteBuilder:
 
     def _audio_dest(self, alias_path: str, sid: str) -> Path:
         """Where the shared copy of a recording goes: media/{sid}/, named like
-        the web pictures (`_media_dest`) but keeping the recording's type."""
+        the web pictures (`_media_dest`, a hash and nothing a reader could
+        recognise, since a recording's file name usually names who is on it)
+        but keeping the recording's type."""
         norm = alias_path.replace('\\', '/')
-        digest = hashlib.sha1(norm.encode('utf-8')).hexdigest()[:8]
-        return self.media_dir / sid / f'{Path(norm).stem}_{digest}{Path(norm).suffix.lower()}'
+        return self.media_dir / sid / (Path(media_file_name(norm)).stem + Path(norm).suffix.lower())
 
     def _remux_audio(self, src: Path, dest: Path) -> bool:
         """Make the copy of a recording the shared site plays, without the
@@ -7456,10 +7472,13 @@ class _SiteBuilder:
         publish the wrong image. A short hash of the full alias path makes the
         name unique while staying deterministic - the same asset always maps to
         the same derivative, so it is built once and reused across pages rather
-        than churning or colliding."""
-        norm = alias_path.replace('\\', '/')
-        digest = hashlib.sha1(norm.encode('utf-8')).hexdigest()[:8]
-        return self.media_dir / subdir / f'{Path(norm).stem}_{digest}.jpg'
+        than churning or colliding.
+
+        The name is the hash alone. A file name often says who is in the
+        picture (`jane-smith-wedding.jpg`), and a reference may be the code of
+        a record the site withholds; neither belongs in a web address anyone
+        with the site can read."""
+        return self.media_dir / subdir / media_file_name(alias_path)
 
     def _derive(self, src: Path, dest: Path, max_px: int = _DERIVATIVE_MAX_PX,
                 crop: tuple[float, float, float, float] | None = None) -> bool:
@@ -9222,6 +9241,7 @@ class _SiteBuilder:
 
     def build_graves_page(self) -> None:
         """Write graves.html when anyone has an accepted burial to list."""
+        self._page_label = 'graves.html'
         groups = self._graves()
         if not groups:
             return
@@ -9439,6 +9459,7 @@ class _SiteBuilder:
         draws over the vendored world outline; the same places are listed as
         plain links, grouped by country (the last part of the place's full
         name), for a reader without script and for printing."""
+        self._page_label = 'map.html'
         data = self._map_data()
         if data is None:
             return
@@ -10725,10 +10746,69 @@ class _SiteBuilder:
             return True
         if row['source_id']:
             return True
-        mark = self._photo_marks().get(row['group_id'] or row['path'])
-        if mark is None:
-            return False
-        return mark['source'] or mark['publish'] or self.site_photos_mode == 'all'
+        key = row['group_id'] or row['path']
+        mark = self._photo_marks().get(key)
+        if mark is not None and (mark['source'] or mark['publish']
+                                 or self.site_photos_mode == 'all'):
+            return True
+        # A photo a source record lists in `files:` is a source photo even
+        # when the file never got its SOURCE: keyword (attached by hand).
+        return self._group_is_filed(key)
+
+    def _group_is_filed(self, key: str) -> bool:
+        """Is any version of this photo group a file some source record lists
+        (`source_files`), matched the way `_file_has_withheld_source` matches:
+        by the record's spelling, then by the file itself (links, `.` and
+        `..`, case where the disk ignores it)? Read once per group."""
+        if key in self._filed_groups:
+            return self._filed_groups[key]
+        spelled, canon = self._source_file_keys()
+        found = False
+        try:
+            paths = [r[0] for r in self.photos_conn.execute(
+                'SELECT path FROM photos WHERE group_id = ? OR path = ?', (key, key))]
+        except (sqlite3.DatabaseError, AttributeError):
+            paths = []
+        for path in paths:
+            alias = _live_alias(path)
+            if posixpath.normpath(alias).lower() in spelled:
+                found = True
+                break
+            try:
+                c = self._canonical_file(resolve_path(alias, self.fha_config, self.archive_root))
+            except Exception:  # noqa: BLE001 - an unresolvable row is no source file
+                c = None
+            if c is not None and c in canon():
+                found = True
+                break
+        self._filed_groups[key] = found
+        return found
+
+    def _source_file_keys(self):
+        """Every file a source record lists: (lowercased normalised
+        spellings, a function giving their canonical on-disk paths, worked out
+        the first time it is asked)."""
+        if self._source_files_spelled is None:
+            try:
+                rows = [r[0] for r in self.conn.execute('SELECT path FROM source_files') if r[0]]
+            except sqlite3.DatabaseError:
+                rows = []
+            self._source_files_rows = [posixpath.normpath(str(r).replace('\\', '/')) for r in rows]
+            self._source_files_spelled = {r.lower() for r in self._source_files_rows}
+
+        def canon() -> set[str]:
+            if self._source_files_canon is None:
+                out: set[str] = set()
+                for r in self._source_files_rows:
+                    try:
+                        c = self._canonical_file(resolve_path(r, self.fha_config, self.archive_root))
+                    except Exception:  # noqa: BLE001
+                        c = None
+                    if c is not None:
+                        out.add(c)
+                self._source_files_canon = out
+            return self._source_files_canon
+        return self._source_files_spelled, canon
 
     def _path_may_ship(self, path: str) -> bool:
         """`_group_may_ship` for one catalog path. An automatic face-crop
@@ -10762,14 +10842,11 @@ class _SiteBuilder:
         photo whose source has no page here, and every group that also
         pictures, or is marked related to, a living, unknown or restricted
         person; the linked preview shows them all."""
-        if not self.linked:
-            kept = []
-            for r in rows:
-                if self._group_may_ship(r):
-                    kept.append(r)
-                else:
-                    self._unmarked_left_out.add(r['group_id'] or r['path'])
-            rows = kept
+        # Photos nobody marked are taken off last, after every privacy hold,
+        # so the closing "left out" count names only photos that marking
+        # would really put on the site - never one showing a living person.
+        unmarked = ({r['group_id'] or r['path'] for r in rows if not self._group_may_ship(r)}
+                    if not self.linked else set())
         # Standalone: exclude photos from withheld sources.
         # photos.source_id is stored lowercase by normalize_id; compare case-insensitively.
         # The catalog's source_id comes from the file's SOURCE: keyword, which
@@ -10815,6 +10892,10 @@ class _SiteBuilder:
                 )
                 (unsafe if has_living else safe).add(gkey)
             rows = [r for r in rows if (r['group_id'] or r['path']) not in unsafe]
+        if unmarked:
+            self._unmarked_left_out.update(
+                k for k in (r['group_id'] or r['path'] for r in rows) if k in unmarked)
+            rows = [r for r in rows if (r['group_id'] or r['path']) not in unmarked]
 
         # One representative per group: prefer the group's primary.
         best: dict[str, sqlite3.Row] = {}
@@ -11177,7 +11258,8 @@ class _SiteBuilder:
         # banner. `use` says which; while it is set, a privacy hold lets the
         # picture through with a warning (`_hand_pick_allows`, owner decision
         # on #622). Automatic choices never run under it.
-        self._hand_pick = use or f'a photo placed by hand ({ref})'
+        self._hand_pick = use or 'a photo placed by hand'
+        self._hand_pick_reasons = []
         try:
             found = self._find_image_source(ref)
             if found is None or self.linked:
@@ -11186,9 +11268,11 @@ class _SiteBuilder:
                     and not self._hand_pick_allows(self._display_path(found),
                                                    'its record is kept off the shared site')):
                 return None
+            self._warn_hand_picked(found)
             return found
         finally:
             self._hand_pick = None
+            self._hand_pick_reasons = []
 
     def _find_image_source(self, ref: str) -> Path | None:
         """The on-disk source file for a photo reference. Prefers a catalogued
@@ -11410,10 +11494,13 @@ class _SiteBuilder:
                     'SELECT path FROM photos WHERE path = ?', (rel,)).fetchone()
                 if row:
                     return row['path']
+            # The file name matched literally (a `_` in it is not a wildcard,
+            # as it was under LIKE), case folded as LIKE folded it.
+            tail = '/' + disk.name
             row = self.photos_conn.execute(
-                'SELECT path FROM photos WHERE path = ? OR path LIKE ? '
-                'ORDER BY (path LIKE ?), path',
-                (disk.name, '%/' + disk.name, f'{_MISSING_PREFIX}%')).fetchone()
+                'SELECT path FROM photos WHERE path = ? OR lower(substr(path, -?)) = lower(?) '
+                'ORDER BY (substr(path, 1, ?) = ?), path',
+                (disk.name, len(tail), tail, len(_MISSING_PREFIX), _MISSING_PREFIX)).fetchone()
             if row:
                 return row['path']
         except sqlite3.DatabaseError:
@@ -11509,8 +11596,10 @@ class _SiteBuilder:
         if hit:
             return hit
         base = r.rsplit('/', 1)[-1]
-        return pick('SELECT path, is_primary FROM photos WHERE path = ? OR path LIKE ?',
-                    (base, '%/' + base))
+        tail = '/' + base   # literal: a `_` in the name is not a wildcard; case folded
+        return pick('SELECT path, is_primary FROM photos WHERE path = ? '
+                    'OR lower(substr(path, -?)) = lower(?)',
+                    (base, len(tail), tail))
 
     def _photo_is_public(self, path: str) -> bool:
         """Standalone gate for a single photo: its source (if any) must be
@@ -11562,14 +11651,31 @@ class _SiteBuilder:
         where it was placed and why, never the person."""
         if not self._hand_pick:
             return False
-        key = (photo, self._hand_pick, why)
-        if key not in self._hand_pick_warned:
-            self._hand_pick_warned.add(key)
-            self.messages.append(
-                f'WARNING: {_live_alias(photo)} is on the shared site as {self._hand_pick}, '
-                f'because you placed it there, although {why}. If it should stay private, '
-                f'take it out there.')
+        # Collected, not said yet: one reference can trip several holds on
+        # the way to its file (an s- code, then the file itself), and the
+        # warning is given once, for the file that ships
+        # (`_warn_hand_picked`).
+        if why not in self._hand_pick_reasons:
+            self._hand_pick_reasons.append(why)
         return True
+
+    def _warn_hand_picked(self, found: Path) -> None:
+        """One warning per shipped file and place, naming the file, where it
+        was placed and every reason it would otherwise be held back."""
+        if not self._hand_pick_reasons:
+            return
+        try:
+            key_file = str(found.resolve())
+        except OSError:
+            key_file = str(found)
+        key = (key_file, self._hand_pick or '')
+        if key in self._hand_pick_warned:
+            return
+        self._hand_pick_warned.add(key)
+        self.messages.append(
+            f'WARNING: {self._display_path(found)} is on the shared site as {self._hand_pick}, '
+            f'because you placed it there, although {" and ".join(self._hand_pick_reasons)}. '
+            f'If it should stay private, take it out there.')
 
     def _image_href(self, ref: str, page_dir: Path, subdir: str,
                     use: str | None = None) -> str | None:
@@ -11606,7 +11712,7 @@ class _SiteBuilder:
         embed TARGET is never scrubbed - it is an id/path, not prose."""
         href = self._image_href(
             target, page_dir, 'embeds',
-            use=f'a picture in the writing on {self._page_label or page_dir.name + "/"}')
+            use=f'a picture in the writing on {self._page_label or "a page in " + page_dir.name + "/"}')
         if not href:
             if not self._last_hold_explained:
                 self.messages.append(f'WARNING: embed {target!r} matched no publishable photo; skipped.')
@@ -12150,6 +12256,7 @@ class _SiteBuilder:
         """Write questions.html: the open questions he marked `share: family`,
         so relatives can see what he is still trying to find out. Written even
         when none qualify, because the nav link points at it."""
+        self._page_label = 'questions.html'
         self._write_page(self.out_dir / 'questions.html', 'questions.html', {
             'questions': self._shared_questions(), 'root_prefix': '.',
         })
@@ -12162,6 +12269,7 @@ class _SiteBuilder:
         renderer, so a living person named in a discovery never leaks here under
         standalone. A missing or empty file yields a plain "nothing logged yet"
         page rather than a broken link from the home teaser."""
+        self._page_label = 'discoveries.html'
         body, _entries = self._read_discoveries()
         page_dir = self.out_dir
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
@@ -12421,6 +12529,7 @@ class _SiteBuilder:
 
     def build_whats_new_page(self) -> None:
         """Write whats-new.html (fha.yaml `site: whats_new: true`)."""
+        self._page_label = 'whats-new.html'
         months, older_not_listed = self._whats_new(self.out_dir)
         self._write_page(self.out_dir / 'whats-new.html', 'whats-new.html', {
             'months': months, 'older_not_listed': older_not_listed, 'root_prefix': '.'})
@@ -14341,6 +14450,7 @@ class _SiteBuilder:
         is the build's own (`_today`): the site is a snapshot, and a rebuild
         next January makes next year's. A 29 February moves to the 28th in a
         year without one, as on the printed calendar."""
+        self._page_label = 'calendar.html'
         try:
             year = int(_today()[:4])
         except ValueError:
@@ -14703,6 +14813,7 @@ class _SiteBuilder:
         Called only when `site: search` is on; `_reset_targets` removes an
         old `search.html` on every rebuild, so turning search off, or a
         person becoming private, never leaves a stale copy behind."""
+        self._page_label = 'search.html'
         data = {'v': 1, 'fold': _search_fold_table(), **self._search_entries()}
         path = self.data_dir / 'search-data.js'
         try:
@@ -14999,6 +15110,7 @@ class _SiteBuilder:
         their first marriage, how many children they had, the commonest
         names, and the direct line generation by generation. Written only
         when fha.yaml says `site: statistics: true`."""
+        self._page_label = 'statistics.html'
         ctx = self._statistics_context()
 
         def table(rows: list[dict]) -> list[dict]:
@@ -15276,6 +15388,7 @@ class _SiteBuilder:
         read the way `notes/home.md` is: the private fence and unaccepted AI
         drafts come out of a shared build, and a damaged draft marker
         withholds the whole note."""
+        self._page_label = f'surnames/{slug}.html'
         path = self.archive_root / 'notes' / 'surnames' / f'{slug}.md'
         if not path.is_file():
             return None
@@ -15304,6 +15417,7 @@ class _SiteBuilder:
         written when no name qualifies: an empty page would reveal that a name
         exists only because someone hidden carries it. `_reset_targets`
         clears the folder on every rebuild."""
+        self._page_label = 'surnames/index.html'
         groups = self._surname_groups()
         if not groups:
             return
@@ -15367,6 +15481,14 @@ class _SiteBuilder:
     def _write_page(self, path: Path, template: str, ctx: dict) -> None:
         """Render `template` with shared context and write it. Per-page failures
         are caught and reported so one bad page never aborts the whole build."""
+        try:
+            self._write_page_now(path, template, ctx)
+        finally:
+            # The page is done: a hand-placed photo's warning on the next page
+            # must never name this one (`_page_label`).
+            self._page_label = ''
+
+    def _write_page_now(self, path: Path, template: str, ctx: dict) -> None:
         try:
             tmpl = self.env.get_template(template)
             site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}

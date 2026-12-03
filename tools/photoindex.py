@@ -213,6 +213,7 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shlex
 import sqlite3
@@ -262,6 +263,7 @@ from _lib import (
     write_embedded_keywords,
     PUBLISH_KEYWORD, RELATED_KEYWORD_PREFIX, ALBUM_KEYWORD_PREFIX,
     is_publish_keyword, related_keyword_target, album_keyword_name, album_name_key,
+    is_related_keyword,
     site_photo_settings, read_events, read_places_registry,
     is_nonspec_photo_date_keyword as _is_nonspec_date_keyword,
     is_valid_edtf,
@@ -302,6 +304,7 @@ from _lib import (
     scan_person_record_ids,
     select_variation_primary,
     sqlite_cache_schema_status,
+    sqlite_readonly_uri,
     unreadable_dir_hold_mtimes,
     update_path_manifest,
     variant_role as _variant_role,
@@ -1452,10 +1455,12 @@ def _paths_by_person(conn: sqlite3.Connection, person_id: str) -> set[str]:
 
 def _paths_by_keyword(conn: sqlite3.Connection, term: str) -> set[str]:
     """Case-insensitive substring match against cached keywords."""
-    like = f'%{term.lower()}%'
+    # instr, not LIKE: a `_` or `%` in the term is a character to find, not a
+    # wildcard that widens the search.
     return {
         row[0] for row in conn.execute(
-            'SELECT path FROM photo_keywords WHERE LOWER(keyword) LIKE ?', (like,)
+            'SELECT path FROM photo_keywords WHERE instr(LOWER(keyword), ?) > 0',
+            (term.lower(),)
         )
     }
 
@@ -5970,6 +5975,41 @@ def _cmd_tag_person(args: argparse.Namespace) -> int:
 
 # ── Publish (fha photoindex publish) ───────────────────────────────
 
+def _filed_paths(archive_root: Path) -> set[str]:
+    """Every file a source record lists (the index's `source_files`), as
+    lowercased normalised paths. A photo listed there is a source photo even
+    when the file never got its SOURCE: keyword, so `publish` does not mark
+    it. Empty when there is no index to ask."""
+    db = archive_root / '.cache' / 'index.sqlite'
+    if not db.is_file():
+        return set()
+    try:
+        conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
+        try:
+            rows = conn.execute('SELECT path FROM source_files').fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return set()
+    return {posixpath.normpath(str(r[0]).replace('\\', '/')).lower() for r in rows if r[0]}
+
+
+def _filed_group(conn: sqlite3.Connection, path: str, group_id: str | None,
+                 filed: set[str]) -> bool:
+    """Is this photo, or any version of it, a file some source record lists?"""
+    if not filed:
+        return False
+    paths = [path]
+    if group_id:
+        paths += [r[0] for r in conn.execute('SELECT path FROM photos WHERE group_id=?', (group_id,))]
+    return any(posixpath.normpath(_live_alias(p)).lower() in filed for p in paths)
+
+
+def _squash_keyword(text: str) -> str:
+    """A keyword as `--remove` compares it: no spaces, case folded."""
+    return re.sub(r'\s+', '', str(text)).casefold()
+
+
 def _known_related_targets(archive_root: Path) -> set[str]:
     """Every person, event and place id a `RELATED:` keyword may name."""
     known = {normalize_id(p) for p in scan_person_record_ids(archive_root)}
@@ -6008,9 +6048,14 @@ def _publish_targets(conn: sqlite3.Connection, archive_root: Path, fha_config: d
             raise ValueError(f'{raw!r} is not a folder under the photos root')
         prefix = prefix.rstrip('/')
         out = []
+        # A literal prefix, case and all: LIKE would read `_` and `%` in a
+        # folder name as wildcards and fold case, so `publish photos/1950_a`
+        # would also mark photos/1950-a and photos/1950Xa - photos the owner
+        # never named, written into for good.
+        head = prefix + '/'
         for (path,) in conn.execute(
-                'SELECT path FROM photos WHERE path LIKE ? AND path NOT LIKE ? ORDER BY path',
-                (prefix + '/%', f'{_MISSING_PREFIX}%')):
+                'SELECT path FROM photos WHERE substr(path, 1, ?) = ? ORDER BY path',
+                (len(head), head)):
             rest = path[len(prefix) + 1:]
             if recursive or '/' not in rest:
                 out.append(path)
@@ -6046,7 +6091,11 @@ def run_publish_plan(
     if not targets:
         raise ValueError('name at least one photo or folder')
     related_ids: list[str] = []
-    for raw in related or []:
+    # Taking a RELATED: mark off matches the text on the photo, whatever it
+    # says: a mistyped or unknown code (lint W196) must be removable with the
+    # command W196 names, so --remove checks nothing about the code.
+    related_off = {_squash_keyword(f'{RELATED_KEYWORD_PREFIX}{raw}') for raw in related or []}
+    for raw in ([] if remove else related or []):
         if not is_valid_id(raw) or id_type_of(raw) not in ('P', 'E', 'L'):
             raise ValueError(f'{raw!r} is not a person, event or place id (p-…, e-… or l-…)')
         related_ids.append(normalize_id(raw))
@@ -6076,6 +6125,7 @@ def run_publish_plan(
                 for p in _publish_targets(conn, archive_root, fha_config, raw, recursive):
                     if p not in paths:
                         paths.append(p)
+            filed = _filed_paths(archive_root)
             source_groups = {
                 r['group_id'] for r in conn.execute(
                     "SELECT DISTINCT group_id FROM photos WHERE source_id IS NOT NULL "
@@ -6084,19 +6134,21 @@ def run_publish_plan(
             for path in paths:
                 row = conn.execute('SELECT group_id, source_id FROM photos WHERE path=?',
                                    (path,)).fetchone()
-                is_source = bool(row['source_id']) or (row['group_id'] in source_groups)
+                is_source = (bool(row['source_id']) or (row['group_id'] in source_groups)
+                             or _filed_group(conn, path, row['group_id'], filed))
                 held = [r['keyword'] for r in conn.execute(
                     'SELECT keyword FROM photo_keywords WHERE path=?', (path,))]
                 add: list[str] = []
                 drop: list[str] = []
                 if remove:
-                    if album is None and not related_ids:
+                    if album is None and not related_off:
                         drop = [k for k in held if is_publish_keyword(k)]
                     if album is not None:
                         drop += [k for k in held if album_keyword_name(k) is not None
                                  and album_name_key(album_keyword_name(k)) == album_name_key(album)]
-                    if related_ids:
-                        drop += [k for k in held if related_keyword_target(k) in related_ids]
+                    if related_off:
+                        drop += [k for k in held if is_related_keyword(k)
+                                 and _squash_keyword(k) in related_off]
                 else:
                     if is_source:
                         sources.append(path)
