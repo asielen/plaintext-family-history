@@ -17773,6 +17773,15 @@ def _recording_names_only_the_shareable(conn: sqlite3.Connection, sid: str, meta
     return True
 
 
+# So an old Android memo (.3gpp) or a camcorder tape (.MOD, .TOD) can still
+# be shared: ffmpeg picks how to write a copy from its file name, and these
+# names it does not know, so the step names the container itself.
+_RECORDING_COPY_FORMATS = {
+    '.3ga': '3gp', '.3gpp': '3gp', '.m4r': 'ipod', '.mod': 'vob', '.qt': 'mov',
+    '.tod': 'mpegts',
+}
+
+
 def copy_recording_without_tags(src: Path, dest: Path, ffmpeg: str) -> bool:
     """Make the copy of a family recording that leaves the archive (the
     shared site's player, a relative's packet) without the place and phone
@@ -17790,8 +17799,11 @@ def copy_recording_without_tags(src: Path, dest: Path, ffmpeg: str) -> bool:
     cmd = [ffmpeg, '-nostdin', '-loglevel', 'error', '-y',
            '-i', str(src), '-map', '0:V?', '-map', '0:a?', '-c', 'copy',
            '-map_metadata', '-1', '-map_chapters', '-1',
-           '-fflags', '+bitexact', '-flags:v', '+bitexact', '-flags:a', '+bitexact',
-           str(dest)]
+           '-fflags', '+bitexact', '-flags:v', '+bitexact', '-flags:a', '+bitexact']
+    fmt = _RECORDING_COPY_FORMATS.get(dest.suffix.lower())
+    if fmt:
+        cmd += ['-f', fmt]
+    cmd.append(str(dest))
     try:
         done = subprocess.run(cmd, capture_output=True, timeout=600, check=False)
         ok = done.returncode == 0 and dest.is_file() and dest.stat().st_size > 0

@@ -3757,11 +3757,18 @@ def _packet_payload(
                         continue
                     dest = _unique_dest_path(files_dir, asset_path.name)
                     if not copy_recording_without_tags(asset_path, dest, ffmpeg):
+                        # He is told how to send it after all, not only
+                        # that it stayed home (AGENTS.md: name the next step).
                         kept_out.add(asset_path)
+                        what = ('the recording' if is_recording_path(asset_path)
+                                else 'the file (it may be a recording)')
+                        next_step = ('If it plays on this computer, save a copy of it as '
+                                     '.m4a (sound) or .mp4 (video), add that copy to the same '
+                                     'source, and build the packet again.')
                         messages.append(
-                            f'WARNING: could not make a copy of the recording {asset_path.name} '
-                            'without the place and phone it was made with (ffmpeg could not '
-                            'read it), so it was kept out of the packet.')
+                            f'WARNING: ffmpeg could not make a copy of {what} {asset_path.name} '
+                            'without the place and phone it was made with, so it was kept '
+                            f'out of the packet. {next_step}')
                         redaction_notes.append(_recording_kept_note(
                             asset_path, 'A copy without the place and phone it was '
                             'recorded with could not be made.'))

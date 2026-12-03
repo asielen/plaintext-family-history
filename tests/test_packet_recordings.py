@@ -196,6 +196,15 @@ class PacketRecordingTests(_Base):
         self.assertTrue(any(m.startswith('WARNING:') and f'{SESSION}_{SID}.m4a' in m
                             for m in res['messages']), res['messages'])
 
+    def test_a_copy_that_fails_tells_him_how_to_send_it_after_all(self):
+        # He is told what to do next, not only that it stayed home: a copy
+        # saved as .m4a or .mp4 and added to the same source can go.
+        self.source()
+        res = self.build(strip=lambda src, dest, ffmpeg: False)
+        warning = next(m for m in res['messages'] if m.startswith('WARNING:'))
+        self.assertIn('.m4a', warning)
+        self.assertIn('build the packet again', warning)
+
     def test_without_the_owners_yes_the_recording_stays_home(self):
         self.source(recording_ok=None)
         self.build()
@@ -353,6 +362,26 @@ class RealFfmpegPacketTests(_Base):
                                   '-of', 'csv=p=0', str(copy)],
                                  capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual(sorted(streams), ['audio', 'video'])
+
+    def test_an_android_memo_and_a_camcorder_tape_go_without_their_location(self):
+        # An old Android phone saves .3gpp and a JVC camcorder .MOD/.TOD;
+        # ffmpeg cannot tell from those names how to write the copy, so the
+        # step names the container itself rather than keep them home.
+        made = []
+        for name, fmt, codec in (('memo.3gpp', '3gp', ['-c:a', 'aac']),
+                                 ('tape.MOD', 'vob', ['-c:a', 'mp2']),
+                                 ('tape2.TOD', 'mpegts', ['-c:a', 'mp2']),
+                                 ('memo.qt', 'mov', ['-c:a', 'aac']),
+                                 ('ring.m4r', 'ipod', ['-c:a', 'aac'])):
+            rel = f'documents/interviews/{SESSION}/{SESSION}-{name.split(".")[0]}_{SID}.{name.split(".")[1]}'
+            made.append(self.phone_recording(rel, '-f', 'lavfi', '-i', 'sine=duration=1',
+                                             *codec, '-f', fmt))
+        self.source(files=[str(p.relative_to(self.root)).replace('\\', '/') for p in made])
+        self.real_build()
+        for src in made:
+            copy = self.packet_dir / 'files' / src.name
+            self.assertTrue(copy.is_file(), (src.name, self.shipped()))
+            self.assertNotIn('location', _tags(copy))
 
 
 if __name__ == '__main__':
