@@ -17497,28 +17497,22 @@ def export_privacy(conn: sqlite3.Connection, archive_root: str | Path) -> Export
     `public_source_sql` covers the index's own restricted=1 / DNA /
     publication_ok=0; this catches what it cannot see.
 
-    Person files are read for every record that is not merged, then for every
-    merged record whose claims now count for a survivor: a restricted record
-    merged into someone still governs, because the index gave its claims to
-    the survivor (SPEC §9), so the survivor's name and facts are withheld too
-    (#304 review)."""
+    A relative who asked to be left out stays out of every export whatever
+    state their record is in, as on the family site: the marker is read on
+    every person record, merged or not. A restricted record merged into
+    someone still governs, because the index gave its claims to the survivor
+    (SPEC §9), so the survivor's name and facts are withheld too (#304
+    review). A merge left half done by hand (`status: merged` with no
+    `merged_into:`, lint W140) keeps its claims under its own id, so its
+    marker holds on that id (#575)."""
     archive_root = Path(archive_root)
     unreadable_persons: list[str] = []
     unreadable_sources: list[tuple[str, str]] = []
     person_paths = {pid: path for pid, path in conn.execute(
-        "SELECT id, path FROM persons WHERE status != 'merged'").fetchall()}
-    restricted_persons = _export_restricted_person_ids(
-        archive_root, person_paths, unreadable_persons)
-    survivors = index_merge_survivors(conn)
-    tombstones = {
-        pid: path for pid, path in conn.execute(
-            'SELECT id, path FROM persons WHERE id IN (%s)' % ','.join('?' * len(survivors)),
-            sorted(survivors)).fetchall()
-    } if survivors else {}
+        'SELECT id, path FROM persons').fetchall()}
     restricted_persons = restricted_with_survivors(
-        restricted_persons | _export_restricted_person_ids(
-            archive_root, tombstones, unreadable_persons),
-        survivors)
+        _export_restricted_person_ids(archive_root, person_paths, unreadable_persons),
+        index_merge_survivors(conn))
     restricted_sources = _export_restricted_source_ids(conn, archive_root, unreadable_sources)
     restricted_claims = _export_restricted_claim_ids(conn, archive_root)
     return ExportPrivacy(restricted_persons, restricted_sources, restricted_claims,
