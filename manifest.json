@@ -881,7 +881,7 @@
     {
       "path": ".fha/tools/gedcom_import.py",
       "category": "operating",
-      "sha256": "fde046c49847584711c65f0c8e5cafca7db6ef130d424d69acf4e9f32e0c0c6c",
+      "sha256": "67c779b19dfaaecbcb22c0d00a1d9d5415467730753d7d99d779ba4cc6487ccf",
       "spec_version": "2.56",
       "src": "tools/gedcom_import.py"
     },
@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "61fc168c535a8751b479268954807dabe5ecc67f908c8680d12d4baa3ae704eb",
+      "sha256": "d795c9e5b67960deb012093bbbcd8613dadac52ad9198a20321403b71e20cbfc",
       "spec_version": "2.56",
       "src": "TOOLING.md"
     },

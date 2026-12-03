@@ -236,10 +236,24 @@ _EVENT_MAP: dict[str, tuple[str, str]] = {
     '_MILT': ('military', 'military service'),
 }
 
-# FAMC PEDI value → relationship subtype (SPEC §8.2). `birth` (and absence)
-# is the biological default and stays unwritten; anything unlisted passes
-# through as free text - the subtype vocabulary is mostly closed, not sealed.
-_PEDI_SUBTYPES = {'adopted': 'adoptive', 'foster': 'foster'}
+# The word a tree uses for a child's tie (FAMC PEDI, or Ancestry/Family Tree
+# Maker's _FREL/_MREL under FAM.CHIL) → relationship subtype (SPEC §8.2), so
+# an adopted child comes in as adopted. A birth word (or none) is the
+# biological default and stays unwritten. Anything unlisted passes through as
+# free text - the subtype vocabulary is mostly closed, not sealed - so a tree
+# that says "Unknown" or "Private" is never read as saying "birth".
+_PEDI_SUBTYPES = {'adopted': 'adoptive', 'foster': 'foster', 'step': 'step',
+                  'guardian': 'guardian'}
+_BIRTH_TIE_WORDS = {'', 'birth', 'natural', 'biological'}
+
+
+def _tie_subtype(raw: str) -> str | None:
+    """A tree's word for a child's tie as a relationship subtype; None for a
+    birth tie, which is the unwritten default."""
+    word = raw.strip().lower()
+    if word in _BIRTH_TIE_WORDS:
+        return None
+    return _PEDI_SUBTYPES.get(word, word)
 
 # Administrative audit stamps most programs put on every record (CHAN = last
 # changed, CREA = created). They carry a DATE but are metadata about the file,
@@ -430,6 +444,17 @@ def _decode_gedcom_bytes(raw: bytes, path: Path) -> str:
         )
 
 
+def _editor_lines(text: str) -> list[str]:
+    """The file's lines as his editor numbers them, so "line 412" in the plan
+    is line 412 on his screen. Only a newline, a carriage return or the pair
+    ends a line; `str.splitlines()` also splits on a form feed, U+2028 and
+    0x85, which a note pasted from a web page can hold."""
+    lines = re.split(r'\r\n|\r|\n', text)
+    if lines and lines[-1] == '':
+        lines.pop()
+    return lines
+
+
 def parse_gedcom(text: str) -> tuple[list[_Node], list[str], list[int]]:
     """Parse GEDCOM text into a list of level-0 record nodes.
 
@@ -454,7 +479,7 @@ def parse_gedcom(text: str) -> tuple[list[_Node], list[str], list[int]]:
     last_level = 0
     malformed: list[str] = []
     joined: list[int] = []
-    lines = text.splitlines()
+    lines = _editor_lines(text)
     # Whether the file has level-less lines at all. This keeps the plain
     # "starts with a digit" test on purpose: a line reported by the stricter
     # _looks_like_level must never switch the prose rule off for the file.
@@ -1132,6 +1157,7 @@ class ImportPlan:
     # 1869": dates in the file that cannot all be true, one plain sentence
     # each (TOOLING §3's W163-W170 rules, read off the file's own statements).
     plausibility: list[str] = field(default_factory=list)
+    parent_tie_tags: bool = False          # the file writes each parent's tie (_FREL/_MREL)
 
 
 # ── Mapping ───────────────────────────────────────────────────────────────────
@@ -1375,8 +1401,12 @@ def _map_family(
     cid_pool: list[str], sour_titles: dict[str, str], sour_use: Counter,
     pedi: dict[tuple[str, str], str], consumed: set[int],
     date_downgrades: list[str], date_loose: list[str], warnings: list[str],
+    parent_ties: bool = True,
 ) -> list[_Claim]:
     """One FAM record → marriage/divorce claims + one relationship claim per child.
+
+    `parent_ties=False` ignores `_FREL`/`_MREL`, the way imports made before
+    they were read saw the file (see `_read_filed_copy`).
 
     Roles follow the exporter's convention (`roles: {spouse: [...]}` on couple
     events; `{child: P-c, parent: [...]}` on parent-child edges - E015 requires
@@ -1385,20 +1415,22 @@ def _map_family(
     consumed.add(id(fam))
     claims: list[_Claim] = []
 
-    def _resolve(tag: str) -> list[str]:
+    def _resolve(tag: str) -> list[_Node]:
         out = []
         for node in fam.children_tagged(tag):
             consumed.add(id(node))
             ref = node.value.strip()
             if ref in xref_pid:
-                out.append(ref)
+                out.append(node)
             else:
                 warnings.append(
                     f'family {fam.xref} points at {ref} ({tag}) which is not in the '
                     'file; that link was skipped (the filed copy keeps the reference).')
         return out
 
-    spouses = _resolve('HUSB') + _resolve('WIFE')
+    husbands = [n.value.strip() for n in _resolve('HUSB')]
+    wives = [n.value.strip() for n in _resolve('WIFE')]
+    spouses = husbands + wives
     children = _resolve('CHIL')
     spouse_pids = [xref_pid[x] for x in spouses]
 
@@ -1450,24 +1482,45 @@ def _map_family(
     if div is not None:
         _couple_event(div, 'divorce', 'divorced (from)')
 
-    for child_xref in children:
+    for chil in children:
+        child_xref = chil.value.strip()
         child_pid = xref_pid[child_xref]
-        subtype_raw = pedi.get((child_xref, fam.xref), '')
-        subtype = _PEDI_SUBTYPES.get(subtype_raw, subtype_raw or None)
-        if subtype_raw in ('birth', ''):
-            subtype = None      # biological is the unwritten default (§8.2)
-        parent_names = ' and '.join(names.get(x) or xref_pid[x] for x in spouses) or 'unknown parents'
+        # An adopted child in an Ancestry tree comes in as adopted, and a
+        # child adopted by only one parent keeps a birth tie to the other:
+        # Ancestry and Family Tree Maker write each parent's tie as
+        # _FREL/_MREL under CHIL. A PEDI on the child's FAMC speaks for both
+        # parents and wins; parents of differing nature become one claim each.
+        frel, mrel = chil.child('_FREL'), chil.child('_MREL')
+        for node in (frel, mrel):
+            if node is not None:
+                consumed.add(id(node))
+        if not parent_ties:
+            frel = mrel = None      # how an import made before #508 read it
+        pedi_raw = pedi.get((child_xref, fam.xref), '')
+        if pedi_raw:
+            nature_of = {x: _tie_subtype(pedi_raw) for x in spouses}
+        else:
+            nature_of = {x: _tie_subtype(frel.value if frel else '') for x in husbands}
+            nature_of.update({x: _tie_subtype(mrel.value if mrel else '') for x in wives})
+        groups: dict[str | None, list[str]] = {}
+        for x in spouses:
+            groups.setdefault(nature_of[x], []).append(x)
+        if not groups:
+            groups[_tie_subtype(pedi_raw)] = []
         child_name = names.get(child_xref) or child_pid
-        nature = f' ({subtype})' if subtype else ''
-        claims.append(_Claim(
-            cid=cid_pool.pop(0), claim_type='relationship',
-            value=f'{child_name} is a child{nature} of {parent_names} (GEDCOM {fam.xref})',
-            persons=[child_pid] + spouse_pids, date=None, place_text=None,
-            confidence='low', anchor=f'line {fam.line}',
-            subtype=subtype,
-            roles={'child': child_pid, 'parent': list(spouse_pids)},
-            fam_xref=fam.xref,
-        ))
+        for subtype, parents in groups.items():
+            parent_pids = [xref_pid[x] for x in parents]
+            parent_names = ' and '.join(names.get(x) or xref_pid[x] for x in parents) or 'unknown parents'
+            nature = f' ({subtype})' if subtype else ''
+            claims.append(_Claim(
+                cid=cid_pool.pop(0), claim_type='relationship',
+                value=f'{child_name} is a child{nature} of {parent_names} (GEDCOM {fam.xref})',
+                persons=[child_pid] + parent_pids, date=None, place_text=None,
+                confidence='low', anchor=f'line {fam.line}',
+                subtype=subtype,
+                roles={'child': child_pid, 'parent': parent_pids},
+                fam_xref=fam.xref,
+            ))
     return claims
 
 
@@ -1645,6 +1698,19 @@ _GEDCOM_SUBTYPE_RE = re.compile(rb'^subtype:[ \t]*[\'"]?gedcom\b', re.M | re.I)
 _SINGLE_TYPES = frozenset({'birth', 'death', 'burial'})     # one per person
 _COUPLE_TYPES = frozenset({'marriage', 'divorce'})          # one per couple
 _FAMILY_TYPES = _COUPLE_TYPES | {'relationship'}            # value ends in a FAM number
+# The words an update's record opens with. They also tell an update from a
+# first import when the import lists that say so are gone.
+_UPDATE_LEAD = 'This is a newer download of the family tree first imported as'
+# The sentence a record made from a file with _FREL/_MREL carries in its
+# Notes. It tells the reader an adopted child was filed as adopted, and tells
+# a later download that this import read each parent's tie, whatever he has
+# since done to the claims themselves.
+_TIES_READ_NOTE = ("Each parent's tie to a child was read from the file's "
+                   '_FREL/_MREL tags, so an adopted child is filed as adopted.')
+
+
+def _has_parent_tie_tags(text: str) -> bool:
+    return '_FREL' in text or '_MREL' in text
 _SETTLED_STATUSES = frozenset({'rejected', 'superseded'})   # he already decided these
 _SAME_TREE_SHARE = 0.5     # share of an earlier import's people a newer download must hold
 _NEW_PERSON = 'new:'       # stands in for the id of a person the plan would add
@@ -1851,6 +1917,12 @@ def _norm_text(text: object) -> str:
     return ' '.join(str(text or '').casefold().split())
 
 
+def _tie_word(subtype: object) -> str:
+    """A child tie's nature as compared: '' for a birth tie, written or not."""
+    word = _norm_text(subtype)
+    return '' if word == 'biological' else word
+
+
 def _statement_text(value: object, labels: list[str] | tuple[str, ...] = ()) -> str:
     """A claim value as plain comparable words: no trailing `(GEDCOM @x@)`,
     and no leading `Name: ` when the name is one the person is known by."""
@@ -1990,7 +2062,8 @@ def _read_prior_imports(archive_root: Path, fha_config: dict, record_paths: list
             continue
         priors.append(_read_prior_import(
             archive_root, fha_config, path, rec, sid, alias_map, by_pid,
-            audits.get(sid, {})))
+            audits.get(sid, {}), is_update=bool(updated.get(sid)) or _UPDATE_LEAD
+            in str(rec.get('body') or '')))
     # Newest first. `created:` is only a day: on the same day an update comes
     # after every import it updated (the more it updated, the later it is),
     # never in the order of its random id, or which download's record
@@ -2001,8 +2074,10 @@ def _read_prior_imports(archive_root: Path, fha_config: dict, record_paths: list
 
 
 def _read_filed_copy(archive_root: Path, fha_config: dict,
-                     file_alias: str) -> tuple[str, list[_Node], _Mapped] | None:
-    """The earlier download itself: (sha256, its INDI records, its statements).
+                     file_alias: str
+                     ) -> tuple[str, list[_Node], _Mapped, list[_Claim]] | None:
+    """The earlier download itself: (sha256, its INDI records, its statements,
+    its child ties read without `_FREL`/`_MREL`, empty when it has none).
 
     The filed copy is byte for byte what he downloaded then, so it says what
     the tree said, whatever has been edited here since. People carry `old:@I1@`
@@ -2021,13 +2096,24 @@ def _read_filed_copy(archive_root: Path, fha_config: dict,
     if len({i.xref for i in indis}) != len(indis):
         return None
     fams = [r for r in records if r.tag == 'FAM']
-    mapped = _map_file(indis, fams, {i.xref: _OLD_PERSON + i.xref for i in indis}, {}, set())
-    return hashlib.sha256(raw).hexdigest(), indis, mapped
+    old_pids = {i.xref: _OLD_PERSON + i.xref for i in indis}
+    mapped = _map_file(indis, fams, old_pids, {}, set())
+    # A tree imported before `_FREL`/`_MREL` were read has its adopted child's
+    # tie on file as a birth tie. The child ties as that import read them let
+    # `_read_prior_import` join those claims to what they were made from, so a
+    # newer download's adoption shows as a change rather than being lost.
+    legacy: list[_Claim] = []
+    if _has_parent_tie_tags(text):
+        legacy = [c for c in _map_file(indis, fams, old_pids, {}, set(),
+                                       parent_ties=False).claims
+                  if c.claim_type == 'relationship']
+    return hashlib.sha256(raw).hexdigest(), indis, mapped, legacy
 
 
 def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: dict,
                        sid: str, alias_map, by_pid: dict[str, dict],
-                       audit: dict[str, tuple[str, str]]) -> _PriorImport:
+                       audit: dict[str, tuple[str, str]],
+                       is_update: bool = False) -> _PriorImport:
     """One earlier import: its people (who each record number became) and its
     statements, each tied to its line in the filed copy when that can be read."""
     meta = rec.get('meta') or {}
@@ -2040,7 +2126,9 @@ def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: di
                 or Path(file_alias).name
             break
     copy = _read_filed_copy(archive_root, fha_config, file_alias)
-    copy_hash, old_indis, old = copy if copy else ('', [], None)
+    copy_hash, old_indis, old, legacy_ties = copy if copy else ('', [], None, [])
+    if _TIES_READ_NOTE in str(rec.get('body') or ''):
+        legacy_ties = []    # this import read each parent's tie: no older reading
     folder_missing = ''
     if copy is None and file_alias:
         try:
@@ -2144,13 +2232,68 @@ def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: di
     # who they are, and each claim finds the statement it was made from.
     labels = {p.pid: p.labels for p in people if p.pid}
     old_fam: dict[tuple, _Claim] = {}
+    # A child's ties in one family, by (line, child): one statement per
+    # nature, since a birth father and an adoptive mother are two ties.
+    old_ties: dict[tuple, list[_Claim]] = {}
+    old_statements = list(old.claims) if old else []
     if old:
         became = {_OLD_PERSON + p.xref: p.pid for p in people if p.xref and p.pid}
-        for old_claim in old.claims:
+        for old_claim in old.claims + legacy_ties:
             _rename_people(old_claim, became)
-            if old_claim.claim_type == 'relationship':
-                old_fam[(old_claim.anchor, 'relationship', old_claim.roles['child'])] = old_claim
-            elif old_claim.fam_xref:
+
+        def _ties(statements: list[_Claim]) -> dict[tuple, list[_Claim]]:
+            out: dict[tuple, list[_Claim]] = {}
+            for s in statements:
+                if s.claim_type == 'relationship':
+                    out.setdefault((s.anchor, s.roles['child']), []).append(s)
+            return out
+
+        old_ties = _ties(old.claims)
+        # Where the claims on file match the ties as an import made before
+        # `_FREL`/`_MREL` were read saw them (a birth tie to an adoptive
+        # mother), that older reading is what they were made from.
+        # Compared by nature and parents, so a tie he deleted since is not
+        # mistaken for the older reading; and a claim whose words still name
+        # a nature ("a child (adoptive) of") was made by this reading, so a
+        # nature he changed by hand stays his.
+        on_file: dict[tuple, set[tuple]] = {}
+        named: set[tuple] = set()
+        for claim in claims:
+            if _type(claim) == 'relationship':
+                child = sorted(claim_role_pids(claim, 'child', alias_map))
+                if len(child) == 1:
+                    key = (_anchor(claim), child[0])
+                    on_file.setdefault(key, set()).add((
+                        _tie_word(claim.get('subtype')),
+                        frozenset(claim_role_pids(claim, 'parent', alias_map))))
+                    if ' is a child (' in str(claim.get('value') or ''):
+                        named.add(key)
+
+        def _shape(statements: list[_Claim]) -> set[tuple]:
+            return {(_tie_word(s.subtype), frozenset(s.roles['parent'])) for s in statements}
+
+        for key, before in _ties(legacy_ties).items():
+            now = old_ties.get(key, [])
+            if _shape(before) == _shape(now):
+                continue
+            have = on_file.get(key)
+            gone = {id(s) for s in now}
+            if have is None and is_update:
+                # An update holding no tie for the child filed none: it files
+                # only what changed, and which reading it was compared under
+                # cannot be told. Neither is counted as a tie he deleted, or a
+                # newer download's adoption would be held back as one he removed.
+                old_statements = [s for s in old_statements if id(s) not in gone]
+            elif have is None:
+                # A first import's ties he deleted, made under either reading:
+                # both stay deleted, so the next download does not bring back
+                # a parent link he took out.
+                old_statements += before
+            elif key not in named and have == _shape(before):
+                old_ties[key] = before
+                old_statements = [s for s in old_statements if id(s) not in gone] + before
+        for old_claim in old_statements:
+            if old_claim.claim_type != 'relationship' and old_claim.fam_xref:
                 old_fam[(old_claim.anchor, old_claim.claim_type)] = old_claim
     facts: list[_OldFact] = []
     used: set[int] = set()
@@ -2158,7 +2301,11 @@ def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: di
         ctype = _type(claim)
         if ctype == 'relationship':
             child = sorted(claim_role_pids(claim, 'child', alias_map))
-            source = old_fam.get((_anchor(claim), ctype, child[0])) if len(child) == 1 else None
+            ties = old_ties.get((_anchor(claim), child[0]), []) if len(child) == 1 else []
+            # The statement of the same nature; failing that, a family's only
+            # tie for the child, so a nature he changed by hand reads as his.
+            same = [s for s in ties if _tie_word(s.subtype) == _tie_word(claim.get('subtype'))]
+            source = same[0] if same else (ties[0] if len(ties) == 1 else None)
         elif ctype in _COUPLE_TYPES:
             source = old_fam.get((_anchor(claim), ctype))
         else:
@@ -2169,7 +2316,7 @@ def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: di
         if source is not None:
             used.add(id(source))
         facts.append(fact)
-    for old_claim in (old.claims if old else []):
+    for old_claim in old_statements:
         # A statement of the earlier file with no claim today: he deleted it.
         # It is remembered as settled, so the newer file cannot bring it back.
         if id(old_claim) in used or any(p.startswith(_OLD_PERSON) for p in old_claim.persons):
@@ -3492,7 +3639,8 @@ class _DeferredPool(list):
 
 
 def _map_file(indis: list[_Node], fams: list[_Node], xref_pid: dict[str, str],
-              sour_titles: dict[str, str], consumed: set[int]) -> _Mapped:
+              sour_titles: dict[str, str], consumed: set[int],
+              parent_ties: bool = True) -> _Mapped:
     """Map every INDI, then every FAM, into stubs and claims (no ids minted).
 
     One function for the three files the importer reads the same way: a first
@@ -3516,7 +3664,8 @@ def _map_file(indis: list[_Node], fams: list[_Node], xref_pid: dict[str, str],
     for fam in fams:
         out.claims.extend(_map_family(
             fam, xref_pid, display_names, cid_pool, sour_titles, out.sour_use,
-            pedi, consumed, out.date_downgrades, out.date_loose, out.warnings))
+            pedi, consumed, out.date_downgrades, out.date_loose, out.warnings,
+            parent_ties=parent_ties))
     out.claim_count = cid_pool.count
     return out
 
@@ -3761,7 +3910,8 @@ def build_plan(archive_root: Path, fha_config: dict, ged_path: Path, *,
 
     plan = ImportPlan(
         archive_root=archive_root, ged_path=ged_path, ged_hash=ged_hash,
-        line_count=len(text.splitlines()),
+        line_count=len(_editor_lines(text)),
+        parent_tie_tags=_has_parent_tie_tags(text),
         sid=sid, slug=slug, doc_dest_path=doc_dest, doc_dest_alias=doc_alias,
         record_path=record_path, title=title,
         repository=repository or 'unknown genealogy program',
@@ -3997,6 +4147,8 @@ def _render_source_record(plan: ImportPlan, today: str) -> str:
         for title, count in plan.cited_sources:
             plural = 's' if count != 1 else ''
             lines.append(f'- {title} (cited by {count} event{plural})')
+    if plan.parent_tie_tags:
+        lines += ['', _TIES_READ_NOTE]
     lines.extend(_photo_notes_lines(plan, _planned_link_writer(plan)))
     lines.append('')
     return '\n'.join(lines)
@@ -4032,7 +4184,7 @@ def _update_notes_lead(plan: ImportPlan, today: str) -> str:
     earlier = [links.convert(f'[[{fmt_id_display(p.sid)}]]')
                + f' (imported {p.imported or "earlier"})' for p in reversed(plan.prior)]
     lead = (f'Imported from {plan.ged_path.name} with `fha gedcom import` on {today}. '
-            f'This is a newer download of the family tree first imported as {earlier[0]}')
+            f'{_UPDATE_LEAD} {earlier[0]}')
     if earlier[1:]:
         lead += ', and added to by ' + ', '.join(earlier[1:])
     changed = count('changed')
