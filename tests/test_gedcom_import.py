@@ -4242,7 +4242,7 @@ class PlausibilityReimportPlanTestCase(_ReimportCase):
 
 
 def _ancestry_family(frel: str | None, mrel: str | None, pedi: str | None = None,
-                     date: str | None = None) -> str:
+                     date: str | None = None, extra: tuple[str, ...] = ()) -> str:
     """An Ancestry-style family: a father, a mother born 1840, and a son born
     1900 when she was 60, the tie's nature written as _FREL/_MREL under CHIL."""
     chil = ['1 CHIL @C1@']
@@ -4259,7 +4259,7 @@ def _ancestry_family(frel: str | None, mrel: str | None, pedi: str | None = None
              '0 @W1@ INDI', '1 NAME Mary /Price/', '1 SEX F', '1 BIRT', '2 DATE 1840',
              '1 FAMS @F1@',
              '0 @C1@ INDI', '1 NAME Thomas /Price/', '1 SEX M', '1 BIRT', '2 DATE 1900',
-             *famc,
+             *famc, *extra,
              '0 @F1@ FAM', '1 HUSB @H1@', '1 WIFE @W1@', *chil, '0 TRLR']
     return '\n'.join(lines) + '\n'
 
@@ -4369,6 +4369,26 @@ class AncestryChildTieNewerDownloadTestCase(_ArchiveCase):
         with mock.patch.object(gedcom_import, '_map_family', _old_reading):
             self._import_v1('Adopted', 'Adopted')
         self.assertEqual(self._ties_planned('Adopted', 'Adopted'), {'adoptive': 'new'})
+
+    def test_two_downloads_imported_before_the_tags_were_read(self) -> None:
+        # The second, an update, filed only a new occupation; the adoption in
+        # the third download must not be held back as a tie he removed.
+        real = gedcom_import._map_family
+
+        def _old_reading(*args, **kwargs):
+            kwargs['parent_ties'] = False
+            return real(*args, **kwargs)
+
+        with mock.patch.object(gedcom_import, '_map_family', _old_reading):
+            self._import_v1('Adopted', 'Adopted')
+            self._run(self._ged('v2.ged', _ancestry_family(
+                'Adopted', 'Adopted', date='1 JUN 2025', extra=('1 OCCU Clerk',))),
+                apply=True)
+        ged = self._ged('v3.ged', _ancestry_family(
+            'Adopted', 'Adopted', date='1 JAN 2026', extra=('1 OCCU Clerk',)))
+        plan = gedcom_import.build_plan(self.archive, self.config, ged)
+        self.assertEqual({f.claim.subtype: f.outcome for f in plan.facts
+                          if f.claim.claim_type == 'relationship'}, {'adoptive': 'new'})
 
     def test_a_nature_he_changed_by_hand_is_not_offered_again(self) -> None:
         # He read the adoption papers and made the tie a birth tie; the same

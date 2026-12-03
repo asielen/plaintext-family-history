@@ -2256,11 +2256,18 @@ def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: di
 
         for key, before in _ties(legacy_ties).items():
             now = old_ties.get(key, [])
+            if _shape(before) == _shape(now):
+                continue
             have = on_file.get(key)
-            if (have is not None and key not in named
-                    and have == _shape(before) and have != _shape(now)):
+            gone = {id(s) for s in now}
+            if have is None:
+                # This record holds no tie for the child: an update files only
+                # what changed, and which reading it was compared under cannot
+                # be told. Neither is counted as a tie he deleted, or a newer
+                # download's adoption would be held back as one he removed.
+                old_statements = [s for s in old_statements if id(s) not in gone]
+            elif key not in named and have == _shape(before):
                 old_ties[key] = before
-                gone = {id(s) for s in now}
                 old_statements = [s for s in old_statements if id(s) not in gone] + before
         for old_claim in old_statements:
             if old_claim.claim_type != 'relationship' and old_claim.fam_xref:

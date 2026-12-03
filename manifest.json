@@ -881,7 +881,7 @@
     {
       "path": ".fha/tools/gedcom_import.py",
       "category": "operating",
-      "sha256": "0006e99eb16ea7361bf550cb6aa8add1ce595bacf71a0b5d986d8cc6d75ae6c3",
+      "sha256": "009f385381afd910b092988df03bd897b2eb827b5a995d6a75e1b72446f13e5e",
       "spec_version": "2.56",
       "src": "tools/gedcom_import.py"
     },
