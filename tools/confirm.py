@@ -254,6 +254,7 @@ from _lib import (
     scan_person_record_ids,
     yaml_inline,
     safe_load_yaml,
+    same_name_key,
     NOT_AN_EVENT_KEY,
     event_candidate_key,
     event_candidates,
@@ -3491,7 +3492,7 @@ def _plan_merge_name_folds(survivor_meta: dict, merged_meta: dict,
     survivor_private = person_restricted_names(survivor_meta)
     survivor_name = _name_key(survivor_meta.get('name'))
     for key, (marker, text) in private_markers.items():
-        if key in plan['prefold_known'] and key not in survivor_private \
+        if key in plan['prefold_known'] and same_name_key(key) not in survivor_private \
                 and key != survivor_name:
             item = {'value': text, 'restricted': marker}
             plan['name_variants'].append(_render_scalar(item))
@@ -3702,8 +3703,8 @@ def run_confirm_merge(
     for a in _alias_strings(merged_meta):
         if not a or normalize_id(a) == pm or id_type_of(a):
             continue
-        if a.lower() in merged_private:
-            continue
+        if same_name_key(a) in merged_private:
+            continue   # a copy with two spaces or a separate accent mark too
         if a.lower() not in merged_variant_values:
             merged_stems.append(a)
     survivor_has_aliases = bool(survivor_meta.get('aliases'))

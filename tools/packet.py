@@ -312,6 +312,7 @@ from _lib import (
     write_text_exact_atomic,
     yaml_inline,
     safe_load_yaml,
+    same_name_key,
 )
 
 configure_utf8_stdout()
@@ -1063,8 +1064,10 @@ def _redact_profile_text(
     if not removed:
         return text[:fm_start] + fm_text + text[fm_end:], 0, guess_count
 
+    # A mirror copied in with two spaces or with its accent as a separate
+    # mark names the same private name (`same_name_key`).
     hidden_values = {
-        str(item.get('value') or '').strip().lower()
+        same_name_key(item.get('value') or '')
         for item in removed_items if isinstance(item, dict)
     }
     hidden_values.discard('')
@@ -1077,7 +1080,7 @@ def _redact_profile_text(
                 target = strip_link_wrapper(f'[[{" ".join(parts)}]]') if parts else ''
             else:
                 target = strip_link_wrapper(str(item))
-            return target.strip().lower() in hidden_values
+            return same_name_key(target) in hidden_values
 
         alias_result = _strip_frontmatter_list_entries(fm_text, 'aliases', _strip_alias)
         if alias_result is None:
