@@ -132,7 +132,7 @@
     {
       "path": ".agents/skills/share-and-export/SKILL.md",
       "category": "operating",
-      "sha256": "25af60c5e037d23f8b1a6a557642aaad9ffecb07020a4dc3e2b2ecbc88b9a0be",
+      "sha256": "24c6520bbb8f772f00302f2edda4191c0f1da8e1380cd8c04fef225c53997f20",
       "spec_version": "2.56",
       "src": ".claude/skills/share-and-export/SKILL.md"
     },
@@ -310,7 +310,7 @@
     {
       "path": ".claude/skills/share-and-export/SKILL.md",
       "category": "operating",
-      "sha256": "25af60c5e037d23f8b1a6a557642aaad9ffecb07020a4dc3e2b2ecbc88b9a0be",
+      "sha256": "24c6520bbb8f772f00302f2edda4191c0f1da8e1380cd8c04fef225c53997f20",
       "spec_version": "2.56"
     },
     {
@@ -713,7 +713,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "56a4988435a76aa7850ecf14e817a061eb596b036e6b03dc67addea78feeb95d",
+      "sha256": "921845294bf856a02809d056adf5ba8932569d256d4b6c750f7e309b37dea1ca",
       "spec_version": "2.56",
       "src": "tools/_lib.py"
     },
@@ -846,7 +846,7 @@
     {
       "path": ".fha/tools/doctor.py",
       "category": "operating",
-      "sha256": "efd23f0d894a8e17c92033e134d64e586ecffea7b2425564ddc5b40fe624b992",
+      "sha256": "c3edd4af8ca536958fdb86cdbd83308ba84eac7fac8d16d323d73f3bd6b7368f",
       "spec_version": "2.56",
       "src": "tools/doctor.py"
     },
@@ -930,7 +930,7 @@
     {
       "path": ".fha/tools/packet.py",
       "category": "operating",
-      "sha256": "ab99406b413e5a4279bb4d2e7bdae3641683106a490d775a834293611b33ee25",
+      "sha256": "3e2c901aa98b87e1b6bf32fc4571de79a7569c2ece205733cb97933003f29a10",
       "spec_version": "2.56",
       "src": "tools/packet.py"
     },
@@ -1217,7 +1217,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "aa3d0662ba450a4bccab5f9d38d2a8e7a79793e31dce82edb1c476a4650ee16f",
+      "sha256": "4a71cdc9c53ce9746664cf56f4193124ef03e77ee6d9b2fe61c2b36a19e8828f",
       "spec_version": "2.56",
       "src": "tools/site.py"
     },
@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "f61542a656272341cbb4c518b392246ff4d5a2b173efeced8c2416d25d74baf3",
+      "sha256": "5de26a42f80dc7ff2302083df1f1b2e4362c72a03ea59248861d89edd9e64394",
       "spec_version": "2.56",
       "src": "TOOLING.md"
     },
