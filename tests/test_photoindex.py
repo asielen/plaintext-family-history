@@ -8043,5 +8043,203 @@ class NoTestLeavesTheKeywordWriterPatchedTests(unittest.TestCase):
             photoindex._run_exiftool_write = real
 
 
+class PublishTests(unittest.TestCase):
+    """`fha photoindex publish` (TOOLING §9): an owner marks photos for the
+    family site without a photo manager. The exiftool seams are faked; every
+    test runs on a temp copy of the photo fixture."""
+
+    CFG = {'roots': {'photos': 'photos'}}
+    GRANDMA = 'p-de957bcda1'
+    PICNIC = 'e-1111111111'
+    FARM = 'l-aaaaaaaaaa'
+
+    def setUp(self) -> None:
+        self._orig_run_exiftool = photoindex._run_exiftool
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.archive = _copy_fixture(Path(self._tmp.name))
+        (self.archive / 'photos' / 'trip').mkdir()
+        (self.archive / 'photos' / 'trip' / 'lake.jpg').write_bytes(b'\xff\xd8\xff\xd9')
+        (self.archive / 'photos' / 'trip' / 'day2').mkdir()
+        (self.archive / 'photos' / 'trip' / 'day2' / 'boat.jpg').write_bytes(b'\xff\xd8\xff\xd9')
+        (self.archive / 'people').mkdir(exist_ok=True)
+        (self.archive / 'people' / f'grandma_{self.GRANDMA}.md').write_text(
+            f'---\nid: {self.GRANDMA}\nname: Grandma Test\n---\n', encoding='utf-8')
+        (self.archive / 'events').mkdir(exist_ok=True)
+        (self.archive / 'events' / f'picnic_{self.PICNIC}.md').write_text(
+            f'---\nid: {self.PICNIC}\ntitle: Picnic\nkind: reunion\ndate: 1950\n---\n',
+            encoding='utf-8')
+        (self.archive / 'places').mkdir(exist_ok=True)
+        (self.archive / 'places' / 'places.yaml').write_text(
+            f'- id: {self.FARM}\n  name: The Farm\n', encoding='utf-8')
+
+        def fake_exiftool(paths: list[Path]) -> list[dict]:
+            rows = {'portrait_1880.jpg': {'Keywords': ['SOURCE: s-1111111111']},
+                    'wedding_1902.jpg': {'Keywords': ['publish:  FAMILY site']}}
+            return [{'SourceFile': str(p), **rows.get(p.name, {})} for p in paths]
+
+        photoindex._run_exiftool = fake_exiftool
+        photoindex.run_scan(self.archive, self.CFG)
+        self.writes: list[tuple[str, list, list]] = []
+
+        def fake_write(path, *, add=(), remove=(), backup, command, **kw):
+            self.writes.append((Path(path).name, list(add), list(remove)))
+            return None
+
+        patcher = mock.patch.object(photoindex, 'write_embedded_keywords', fake_write)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self) -> None:
+        photoindex._run_exiftool = self._orig_run_exiftool
+
+    def plan(self, targets, **kw):
+        return photoindex.run_publish_plan(self.archive, self.CFG, targets, **kw)
+
+    def keywords(self, path: str) -> list[str]:
+        conn = sqlite3.connect(self.archive / '.cache' / 'photos.sqlite')
+        try:
+            return [k for (k,) in conn.execute(
+                'SELECT keyword FROM photo_keywords WHERE path=? ORDER BY keyword', (path,))]
+        finally:
+            conn.close()
+
+    def test_one_photo_gets_the_publish_mark(self):
+        plan = self.plan(['photos/family_reunion.jpg'])
+        self.assertEqual(plan['plan'], [{'path': 'photos/family_reunion.jpg',
+                                         'add': ['PUBLISH: Family Site'], 'remove': []}])
+
+    def test_a_folder_means_its_own_photos_and_recursive_adds_subfolders(self):
+        flat = [i['path'] for i in self.plan(['photos/trip'])['plan']]
+        self.assertEqual(flat, ['photos/trip/lake.jpg'])
+        deep = [i['path'] for i in self.plan(['photos/trip'], recursive=True)['plan']]
+        self.assertEqual(deep, ['photos/trip/day2/boat.jpg', 'photos/trip/lake.jpg'])
+        on_disk = [i['path'] for i in self.plan([str(self.archive / 'photos' / 'trip')])['plan']]
+        self.assertEqual(on_disk, ['photos/trip/lake.jpg'])
+
+    def test_several_targets_are_planned_once_each(self):
+        plan = self.plan(['photos/trip/lake.jpg', 'photos/trip', 'photos/family_reunion.jpg'])
+        self.assertEqual([i['path'] for i in plan['plan']],
+                         ['photos/trip/lake.jpg', 'photos/family_reunion.jpg'])
+
+    def test_a_source_photo_needs_no_mark(self):
+        plan = self.plan(['photos/portrait_1880.jpg', 'photos/portrait_1880-back.jpg'])
+        self.assertEqual(plan['plan'], [])
+        self.assertEqual(plan['sources'],
+                         ['photos/portrait_1880.jpg', 'photos/portrait_1880-back.jpg'])
+
+    def test_a_source_photo_still_takes_a_related_code(self):
+        plan = self.plan(['photos/portrait_1880.jpg'], related=[self.FARM])
+        self.assertEqual(plan['plan'][0]['add'], [f'RELATED: {self.FARM}'])
+
+    def test_an_already_marked_photo_is_left_alone_whatever_its_spelling(self):
+        plan = self.plan(['photos/wedding_1902.jpg'])
+        self.assertEqual(plan['plan'], [])
+        self.assertEqual(plan['unchanged'], ['photos/wedding_1902.jpg'])
+
+    def test_album_and_related_are_written_beside_the_mark(self):
+        plan = self.plan(['photos/family_reunion.jpg'], album='  The   Farm ',
+                         related=['P-DE957BCDA1', self.PICNIC, self.FARM])
+        self.assertEqual(plan['plan'][0]['add'], [
+            'PUBLISH: Family Site', 'ALBUM: The Farm', f'RELATED: {self.GRANDMA}',
+            f'RELATED: {self.PICNIC}', f'RELATED: {self.FARM}'])
+        self.assertIs(plan['album_listed'], False)
+        listed = photoindex.run_publish_plan(
+            self.archive, {**self.CFG, 'site': {'albums': ['the farm']}},
+            ['photos/family_reunion.jpg'], album='The Farm')
+        self.assertIs(listed['album_listed'], True)
+
+    def test_a_bad_or_unknown_code_is_refused(self):
+        for bad in ('s-1111111111', 'Grandma', 'p-zzzzzzzzzz'):
+            with self.assertRaises(ValueError, msg=bad):
+                self.plan(['photos/family_reunion.jpg'], related=[bad])
+
+    def test_a_target_that_is_not_a_photo_or_folder_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.plan(['photos/nothing-here.jpg'])
+        with self.assertRaises(ValueError):
+            self.plan([])
+
+    def test_apply_writes_every_field_and_patches_the_catalog(self):
+        plan = self.plan(['photos/family_reunion.jpg'], related=[self.FARM])
+        result = photoindex.apply_publish(self.archive, self.CFG, plan['plan'])
+        self.assertEqual(result['written'], ['photos/family_reunion.jpg'])
+        self.assertEqual(self.writes, [('family_reunion.jpg',
+                                        ['PUBLISH: Family Site', f'RELATED: {self.FARM}'], [])])
+        self.assertEqual(self.keywords('photos/family_reunion.jpg'),
+                         ['PUBLISH: Family Site', f'RELATED: {self.FARM}'])
+        status, _lag = photoindex.photoindex_status(self.archive, self.CFG)
+        self.assertEqual(status, 'fresh')
+
+    def test_remove_takes_off_the_mark_as_it_was_spelled(self):
+        plan = self.plan(['photos/wedding_1902.jpg'], remove=True)
+        self.assertEqual(plan['plan'], [{'path': 'photos/wedding_1902.jpg', 'add': [],
+                                         'remove': ['publish:  FAMILY site']}])
+        photoindex.apply_publish(self.archive, self.CFG, plan['plan'])
+        self.assertEqual(self.keywords('photos/wedding_1902.jpg'), [])
+
+    def test_remove_with_related_takes_off_only_that_code(self):
+        first = self.plan(['photos/family_reunion.jpg'], related=[self.FARM])
+        photoindex.apply_publish(self.archive, self.CFG, first['plan'])
+        plan = self.plan(['photos/family_reunion.jpg'], related=[self.FARM], remove=True)
+        self.assertEqual(plan['plan'][0]['remove'], [f'RELATED: {self.FARM}'])
+
+    def test_a_failed_write_is_reported_and_the_rest_still_land(self):
+        def failing(path, **kw):
+            return 'locked' if Path(path).name == 'lake.jpg' else None
+        with mock.patch.object(photoindex, 'write_embedded_keywords', failing):
+            plan = self.plan(['photos/trip', 'photos/family_reunion.jpg'])
+            result = photoindex.apply_publish(self.archive, self.CFG, plan['plan'])
+        self.assertEqual(result['written'], ['photos/family_reunion.jpg'])
+        self.assertEqual(result['failed'], [('photos/trip/lake.jpg', 'locked')])
+        self.assertEqual(self.keywords('photos/trip/lake.jpg'), [])
+
+    def _cli(self, *extra, answer=True):
+        args = argparse.Namespace(root=str(self.archive), targets=['photos/family_reunion.jpg'],
+                                  album=None, related=None, remove=False, recursive=False,
+                                  dry_run=False)
+        for key, value in extra:
+            setattr(args, key, value)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = photoindex._cmd_publish(args, confirm=lambda _p: answer)
+        return code, out.getvalue()
+
+    def test_dry_run_previews_and_writes_nothing(self):
+        code, out = self._cli(('dry_run', True))
+        self.assertEqual(code, photoindex.EXIT_CLEAN)
+        self.assertIn('Will mark 1 photo(s)', out)
+        self.assertIn('dry-run', out)
+        self.assertEqual(self.writes, [])
+
+    def test_no_means_no_write(self):
+        code, out = self._cli(answer=False)
+        self.assertIn('Aborted', out)
+        self.assertEqual(self.writes, [])
+
+    def test_yes_writes(self):
+        code, out = self._cli()
+        self.assertEqual(code, photoindex.EXIT_CLEAN)
+        self.assertIn('Changed 1 photo(s).', out)
+        self.assertEqual(len(self.writes), 1)
+
+    def test_working_copy_refuses(self):
+        (self.archive / 'WORKING_COPY').write_text('x', encoding='utf-8')
+        code, _out = self._cli()
+        self.assertEqual(code, photoindex.EXIT_CLEAN)
+        self.assertEqual(self.writes, [])
+        result = photoindex.apply_publish(
+            self.archive, self.CFG, [{'path': 'photos/family_reunion.jpg',
+                                      'add': ['PUBLISH: Family Site'], 'remove': []}])
+        self.assertEqual(result['status'], 'working-copy')
+        self.assertEqual(self.writes, [])
+
+    def test_a_stale_catalog_is_refused(self):
+        (self.archive / 'photos' / 'new.jpg').write_bytes(b'\xff\xd8\xff\xd9')
+        code, _out = self._cli()
+        self.assertNotEqual(code, photoindex.EXIT_CLEAN)
+        self.assertEqual(self.writes, [])
+
+
 if __name__ == '__main__':
     unittest.main()

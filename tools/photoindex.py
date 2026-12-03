@@ -260,6 +260,9 @@ from _lib import (
     index_manifest_path,
     is_catalogued_photo_name,
     write_embedded_keywords,
+    PUBLISH_KEYWORD, RELATED_KEYWORD_PREFIX, ALBUM_KEYWORD_PREFIX,
+    is_publish_keyword, related_keyword_target, album_keyword_name, album_name_key,
+    site_photo_settings, read_events, read_places_registry,
     is_nonspec_photo_date_keyword as _is_nonspec_date_keyword,
     is_valid_edtf,
     is_valid_id,
@@ -5261,6 +5264,17 @@ def _add_photoindex_args(p: argparse.ArgumentParser) -> None:
     tag_p.add_argument('--dry-run', action='store_true', dest='dry_run', help='Preview the candidate list without writing or prompting')
     tag_p.set_defaults(func=_cmd_tag_person)
 
+    publish_p = deferred.add_parser(
+        'publish', help='Mark photos for the family site (PUBLISH: Family Site), with an album or a related person, event or place')
+    publish_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (overrides auto-detection)')
+    publish_p.add_argument('targets', nargs='+', metavar='PHOTO-OR-FOLDER', help='Photos (as fha photoindex find prints them, or file paths) or folders')
+    publish_p.add_argument('--album', metavar='NAME', help='Also write ALBUM: NAME (the site shows albums listed in fha.yaml site: albums:)')
+    publish_p.add_argument('--related', action='append', metavar='ID', help='Also write RELATED: ID for a person, event or place the photo belongs with (repeatable)')
+    publish_p.add_argument('--remove', action='store_true', help='Take the marks off instead (PUBLISH, or only the --album / --related ones named)')
+    publish_p.add_argument('--recursive', action='store_true', help='Include photos in subfolders of a folder target')
+    publish_p.add_argument('--dry-run', action='store_true', dest='dry_run', help='Preview the changes without writing or prompting')
+    publish_p.set_defaults(func=_cmd_publish)
+
     summary_p = deferred.add_parser(
         'set-summary', help='Write an AI summary into a photo\'s embedded comment, preserving human text'
     )
@@ -5282,6 +5296,7 @@ Make your photo library searchable without opening Lightroom.
   fha photoindex gallery --person <p-id>  A clickable HTML page of the same photos
   fha photoindex triage --top 20       Un-filed photos to process next
   fha photoindex tag-person <p-id>     Tag a face across every copy
+  fha photoindex publish <photos or folder>   Mark photos for the family site
   fha photoindex set-summary <path> --text "..."   Update a photo's AI summary
 
 Photos are never renamed; identity lives in the embedded metadata."""
@@ -5950,6 +5965,309 @@ def _cmd_tag_person(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
 
     print(f"Tagged {len(result['tagged'])} photo(s).")
+    return EXIT_CLEAN
+
+
+# ── Publish (fha photoindex publish) ───────────────────────────────
+
+def _known_related_targets(archive_root: Path) -> set[str]:
+    """Every person, event and place id a `RELATED:` keyword may name."""
+    known = {normalize_id(p) for p in scan_person_record_ids(archive_root)}
+    try:
+        known |= {normalize_id(e.id) for e in read_events(archive_root) if getattr(e, 'id', None)}
+    except Exception:  # noqa: BLE001 - an unreadable event folder just names no events
+        pass
+    rows, _err = read_places_registry(archive_root)
+    known |= {normalize_id(str(r['id'])) for r in rows if r.get('id')}
+    return known
+
+
+def _publish_targets(conn: sqlite3.Connection, archive_root: Path, fha_config: dict,
+                     raw: str, recursive: bool) -> list[str]:
+    """The catalog paths one `publish` target names: a photo, or a folder's
+    catalogued photos (its own photos only, unless `recursive`). Raises
+    ValueError for a target that is neither."""
+    text = raw.replace('\\', '/').rstrip('/')
+    disk = Path(raw)
+    if not disk.is_dir():
+        try:
+            alias_disk = resolve_path(text, fha_config, archive_root)
+        except Exception:  # noqa: BLE001 - not an alias form; tried as a photo below
+            alias_disk = None
+        if alias_disk is not None and alias_disk.is_dir():
+            disk = alias_disk
+    if disk.is_dir():
+        if text == 'photos' or text.startswith('photos/'):
+            prefix = text
+        else:
+            try:
+                prefix = path_to_alias(disk.resolve(), 'photos', fha_config, archive_root)
+            except OSError:
+                prefix = None
+        if not prefix:
+            raise ValueError(f'{raw!r} is not a folder under the photos root')
+        prefix = prefix.rstrip('/')
+        out = []
+        for (path,) in conn.execute(
+                'SELECT path FROM photos WHERE path LIKE ? AND path NOT LIKE ? ORDER BY path',
+                (prefix + '/%', f'{_MISSING_PREFIX}%')):
+            rest = path[len(prefix) + 1:]
+            if recursive or '/' not in rest:
+                out.append(path)
+        if not out:
+            raise ValueError(f'no catalogued photos in {raw!r}'
+                             + ('' if recursive else ' (add --recursive to include its subfolders)'))
+        return out
+    return [_resolve_catalog_path(conn, archive_root, fha_config, raw)]
+
+
+def run_publish_plan(
+    archive_root: Path,
+    fha_config: dict,
+    targets: list[str],
+    *,
+    album: str | None = None,
+    related: list[str] | None = None,
+    remove: bool = False,
+    recursive: bool = False,
+) -> Result:
+    """
+    Work out what `fha photoindex publish` would write, without writing
+    (TOOLING §9). Marking a photo `PUBLISH: Family Site` is how a photo that
+    is not a source reaches the shared family site (SPEC §21); `--album`
+    adds `ALBUM: name` and `--related` adds `RELATED: <id>` beside it.
+
+    Returns a Result whose data is {'status', 'plan': [{'path', 'add',
+    'remove'}], 'sources': [path], 'unchanged': [path], 'album_listed':
+    bool|None}. A source photo is never marked PUBLISH (it is on the site
+    anyway) but still takes an album or a RELATED keyword. Raises
+    ValueError for a bad target or id.
+    """
+    if not targets:
+        raise ValueError('name at least one photo or folder')
+    related_ids: list[str] = []
+    for raw in related or []:
+        if not is_valid_id(raw) or id_type_of(raw) not in ('P', 'E', 'L'):
+            raise ValueError(f'{raw!r} is not a person, event or place id (p-…, e-… or l-…)')
+        related_ids.append(normalize_id(raw))
+    if related_ids:
+        known = _known_related_targets(archive_root)
+        for rid in related_ids:
+            if rid not in known:
+                raise ValueError(f'{rid} is not a known person, event or place in the archive')
+    album = ' '.join(album.split()) if album else None
+    if album is not None and not album:
+        raise ValueError('--album needs a name')
+
+    status, _lag = photoindex_status(archive_root, fha_config)
+    empty = {'status': status, 'plan': [], 'sources': [], 'unchanged': [], 'album_listed': None}
+    if status in ('absent', 'unreadable'):
+        return Result(ok=False, exit_code=EXIT_FAILURE, data=empty)
+
+    conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
+    conn.row_factory = sqlite3.Row
+    try:
+        if not _schema_is_usable(conn):
+            return Result(ok=False, exit_code=EXIT_FAILURE,
+                          data={**empty, 'status': _unusable_status(status)})
+        try:
+            paths: list[str] = []
+            for raw in targets:
+                for p in _publish_targets(conn, archive_root, fha_config, raw, recursive):
+                    if p not in paths:
+                        paths.append(p)
+            source_groups = {
+                r['group_id'] for r in conn.execute(
+                    "SELECT DISTINCT group_id FROM photos WHERE source_id IS NOT NULL "
+                    "AND source_id != '' AND group_id IS NOT NULL")}
+            plan, sources, unchanged = [], [], []
+            for path in paths:
+                row = conn.execute('SELECT group_id, source_id FROM photos WHERE path=?',
+                                   (path,)).fetchone()
+                is_source = bool(row['source_id']) or (row['group_id'] in source_groups)
+                held = [r['keyword'] for r in conn.execute(
+                    'SELECT keyword FROM photo_keywords WHERE path=?', (path,))]
+                add: list[str] = []
+                drop: list[str] = []
+                if remove:
+                    if album is None and not related_ids:
+                        drop = [k for k in held if is_publish_keyword(k)]
+                    if album is not None:
+                        drop += [k for k in held if album_keyword_name(k) is not None
+                                 and album_name_key(album_keyword_name(k)) == album_name_key(album)]
+                    if related_ids:
+                        drop += [k for k in held if related_keyword_target(k) in related_ids]
+                else:
+                    if is_source:
+                        sources.append(path)
+                    elif not any(is_publish_keyword(k) for k in held):
+                        add.append(PUBLISH_KEYWORD)
+                    if album is not None and not any(
+                            album_keyword_name(k) is not None
+                            and album_name_key(album_keyword_name(k)) == album_name_key(album)
+                            for k in held):
+                        add.append(f'{ALBUM_KEYWORD_PREFIX}{album}')
+                    have = {related_keyword_target(k) for k in held}
+                    add += [f'{RELATED_KEYWORD_PREFIX}{rid}' for rid in related_ids if rid not in have]
+                if add or drop:
+                    plan.append({'path': path, 'add': add, 'remove': drop})
+                elif not (is_source and not remove and album is None and not related_ids):
+                    unchanged.append(path)
+            album_listed = None
+            if album is not None and not remove:
+                _mode, listed, _w = site_photo_settings(fha_config)
+                album_listed = album_name_key(album) in {album_name_key(a) for a in listed}
+            return Result(data={'status': status, 'plan': plan, 'sources': sources,
+                                'unchanged': unchanged, 'album_listed': album_listed})
+        except sqlite3.Error:
+            return Result(ok=False, exit_code=EXIT_FAILURE, data={**empty, 'status': 'unreadable'})
+    finally:
+        conn.close()
+
+
+def apply_publish(
+    archive_root: Path, fha_config: dict, plan: list[dict],
+    backup: OriginalBackup | None = None,
+) -> Result:
+    """
+    Write a `run_publish_plan` plan into the photos (every keyword field,
+    SPEC §20 rule 3, through the one keyword writer) and patch the catalog
+    so the site sees the marks without a rescan. Each photo is written and
+    cached on its own: one locked file never undoes the others. Same
+    contract as `apply_tag_person` for a cache failure after files changed.
+    """
+    if is_working_copy(archive_root):
+        return Result(
+            ok=True, exit_code=EXIT_CLEAN,
+            data={'status': 'working-copy', 'written': [], 'failed': []},
+        ).add('warning',
+              'photoindex publish is not available in working-copy mode - the photo '
+              'files are on the main machine. Run this command there.')
+    if not plan:
+        return Result(data={'written': [], 'failed': []})
+    if backup is None:
+        backup = OriginalBackup(archive_root, fha_config)
+        backup.announce()
+    written: list[str] = []
+    failed: list[tuple[str, str]] = []
+    abs_by_path: dict[str, Path] = {}
+    conn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
+    try:
+        try:
+            for item in plan:
+                path = item['path']
+                abs_path = resolve_path(path, fha_config, archive_root)
+                abs_by_path[path] = abs_path
+                error = write_embedded_keywords(
+                    abs_path, add=item['add'], remove=item['remove'],
+                    backup=backup, command='fha photoindex publish')
+                if error is not None:
+                    failed.append((path, error))
+                    continue
+                written.append(path)
+                for kw in item['remove']:
+                    conn.execute('DELETE FROM photo_keywords WHERE path=? AND keyword=?', (path, kw))
+                for kw in item['add']:
+                    conn.execute(
+                        'INSERT INTO photo_keywords(path, keyword) SELECT ?, ? WHERE NOT EXISTS '
+                        '(SELECT 1 FROM photo_keywords WHERE path=? AND keyword=?)',
+                        (path, kw, path, kw))
+            if written:
+                _refresh_photo_fts_keywords(conn, written)
+            conn.commit()
+        except sqlite3.Error as e:
+            done = ', '.join(written) if written else 'none'
+            raise RuntimeError(
+                f'photo cache update failed after writing keywords to: {done} ({e})') from e
+    finally:
+        conn.close()
+    if written:
+        # The files' bytes changed; record their new times so the catalog
+        # does not read as out of date because of this command (#48).
+        updates: dict[str, float] = {}
+        for path in written:
+            try:
+                updates[path] = abs_by_path[path].stat().st_mtime
+            except OSError:
+                pass
+        if updates:
+            update_path_manifest(photoindex_manifest_path(archive_root), updates)
+    result = Result(ok=(not failed), exit_code=(EXIT_FAILURE if failed else EXIT_CLEAN),
+                    data={'written': written, 'failed': failed}, changed=list(written))
+    return _add_backup_messages(result, backup)
+
+
+def _cmd_publish(args: argparse.Namespace, confirm=None) -> int:
+    resolved = _resolve_root_and_config(args)
+    if isinstance(resolved, int):
+        return resolved
+    archive_root, fha_config = resolved
+    if is_working_copy(archive_root):
+        print('photoindex publish is not available in working-copy mode - the photo '
+              'files are on the main machine. Run this command there.', file=sys.stderr)
+        return EXIT_CLEAN
+    remove = bool(getattr(args, 'remove', False))
+    try:
+        plan = run_publish_plan(
+            archive_root, fha_config, list(getattr(args, 'targets', None) or []),
+            album=getattr(args, 'album', None), related=getattr(args, 'related', None) or [],
+            remove=remove, recursive=bool(getattr(args, 'recursive', False)))
+    except ValueError as e:
+        print(f'ERROR: {e}', file=sys.stderr)
+        return EXIT_FAILURE
+
+    exit_code = _print_photoindex_status(
+        plan['status'], require_fresh=True, archive_root=archive_root, fha_config=fha_config)
+    if exit_code is not None:
+        return exit_code
+
+    if plan['sources']:
+        print(f"{len(plan['sources'])} photo(s) are sources, which the family site shows "
+              "already, so they get no PUBLISH mark:")
+        for path in plan['sources']:
+            print(f'  {path}')
+    if plan['unchanged']:
+        print(f"{len(plan['unchanged'])} photo(s) already "
+              + ('have none of these marks:' if remove else 'carry these marks:'))
+        for path in plan['unchanged']:
+            print(f'  {path}')
+    items = plan['plan']
+    if not items:
+        print('Nothing to change.')
+        return EXIT_CLEAN
+    verb = 'take marks off' if remove else 'mark'
+    print(f'Will {verb} {len(items)} photo(s):')
+    for item in items:
+        change = ', '.join([f'+ {k}' for k in item['add']] + [f'- {k}' for k in item['remove']])
+        print(f"  {item['path']}  ({change})")
+    if plan['album_listed'] is False:
+        print(f"\nNote: the album is not in fha.yaml `site: albums:` yet, so the family "
+              f"site will not show it as an album until you add it there.")
+
+    backup = OriginalBackup(archive_root, fha_config)
+    backup.announce()
+    _print_backup_messages(backup)
+
+    if getattr(args, 'dry_run', False):
+        print('\n(dry-run: no changes written)')
+        return EXIT_CLEAN
+    ask = confirm or _confirm_write
+    if not ask('\nWrite these marks into the photos? [y/N] '):
+        print('Aborted - no changes written.')
+        return EXIT_CLEAN
+    try:
+        result = apply_publish(archive_root, fha_config, items, backup=backup)
+    except RuntimeError as e:
+        print(f'ERROR: {e}', file=sys.stderr)
+        return EXIT_FAILURE
+    _print_backup_messages(result)
+    if result['failed']:
+        print(f"Changed {len(result['written'])} photo(s); {len(result['failed'])} failed:",
+              file=sys.stderr)
+        for path, error in result['failed']:
+            print(f'  {path}: {error}', file=sys.stderr)
+        return EXIT_FAILURE
+    print(f"Changed {len(result['written'])} photo(s).")
     return EXIT_CLEAN
 
 

@@ -9978,6 +9978,83 @@ def select_variation_primary(members: list, parsed_of) -> object:
     return min(own or members)
 
 
+# The family-site photo keywords (SPEC §20 rule 9). A photo that is not a
+# source reaches the shared site only when the owner marks it, so a private
+# snapshot of a cousin's wedding never goes out just because Grandma is in it.
+PUBLISH_KEYWORD = 'PUBLISH: Family Site'
+RELATED_KEYWORD_PREFIX = 'RELATED: '
+ALBUM_KEYWORD_PREFIX = 'ALBUM: '
+
+
+def _keyword_squash(text: str) -> str:
+    return re.sub(r'\s+', '', str(text)).casefold()
+
+
+def album_name_key(name) -> str:
+    """An album name as the site compares it: case and spacing do not matter,
+    so `ALBUM: the farm` and `site: albums: [The  Farm]` are one album."""
+    return ' '.join(str(name).split()).casefold()
+
+
+def is_publish_keyword(keyword) -> bool:
+    """`PUBLISH: Family Site`, however it is capitalised or spaced."""
+    return _keyword_squash(keyword) == 'publish:familysite'
+
+
+def related_keyword_target(keyword) -> str | None:
+    """The id a `RELATED: p-…`/`e-…`/`l-…` keyword names, lowercase; None for
+    any other keyword, and for a `RELATED:` value that is not a person, event
+    or place id (lint W196 reports those)."""
+    squashed = re.sub(r'\s+', '', str(keyword))
+    if not squashed.casefold().startswith('related:'):
+        return None
+    value = squashed[len('related:'):]
+    if is_valid_id(value) and id_type_of(value) in ('P', 'E', 'L'):
+        return normalize_id(value)
+    return None
+
+
+def is_related_keyword(keyword) -> bool:
+    """Any `RELATED:` keyword, well-formed or not."""
+    return _keyword_squash(keyword).startswith('related:')
+
+
+def album_keyword_name(keyword) -> str | None:
+    """The album an `ALBUM: name` keyword names (as written), else None."""
+    m = re.fullmatch(r'\s*album\s*:\s*(.*?)\s*', str(keyword), re.IGNORECASE)
+    return m.group(1) if m and m.group(1) else None
+
+
+def site_photo_settings(fha_config: dict) -> tuple[str, list[str], list[str]]:
+    """fha.yaml `site: photos:` and `site: albums:` (SPEC §12).
+
+    Returns (mode, album names as written, warnings). `mode` is `marked` (the
+    default: a photo that is not a source needs `PUBLISH: Family Site`) or
+    `all` (every photo with a home ships). Anything else reads as `marked`,
+    with a warning, since the cautious reading of a typo is the one that
+    publishes less. `albums:` may be one name or a list."""
+    site_cfg = fha_config.get('site') if isinstance(fha_config.get('site'), dict) else {}
+    warnings: list[str] = []
+    raw = site_cfg.get('photos')
+    mode = 'marked'
+    if raw is not None:
+        word = str(raw).strip().lower()
+        if word == 'all':
+            mode = 'all'
+        elif word not in ('', 'marked'):
+            warnings.append(
+                f'WARNING: fha.yaml site.photos {raw!r} is not `marked` or `all`; '
+                'showing only photos marked for the family site.')
+    raw_albums = site_cfg.get('albums')
+    if raw_albums is None:
+        albums: list[str] = []
+    elif isinstance(raw_albums, (list, tuple)):
+        albums = [str(a).strip() for a in raw_albums if a is not None and str(a).strip()]
+    else:
+        albums = [str(raw_albums).strip()] if str(raw_albums).strip() else []
+    return mode, albums, warnings
+
+
 def flag_true(value) -> bool:
     """A yes/no frontmatter flag as a human or a tool might have written it
     (`true`, `yes`, `True`, `"true"`; `read_record` hands booleans back as

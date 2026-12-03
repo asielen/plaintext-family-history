@@ -46,6 +46,8 @@ site:
   whats_new: true                      # a "What's new" page for relatives who come back (off unless set to true)
   surname_pages: true                  # a page for each family name (on unless set to false)
   statistics: true                     # a "Family statistics" page (off unless set to true)
+  photos: marked                       # which other photos the shareable site shows: marked or all
+  albums: [Reunions, The Farm]         # the photo albums the shareable site shows
 ```
 
 - **`archive_name`** is the title at the top of every page.
@@ -61,6 +63,7 @@ site:
 - **`contact_email`** (optional) puts a "Tell me what you know" link at the bottom of every person's page on the shareable site. It opens an email to this address with the person's name and record number filled in, and a few questions to answer. Anyone who has a copy of the site can read the address, and spammers collect addresses from public web pages. Use a separate address made for this (a free one is fine), not your everyday one, and expect to see it exposed once the site is shared. The private preview and the workbench don't show the link. When a relative writes back, save the reply into your `inbox` folder as a `.notes.md` file (and put any photo they attached beside it) and process it like any other note.
 - **`whats_new`** (off unless set to `true`) adds a "What's new" page, linked from the homepage, that lists what was added, month by month, using the date each fact was accepted, so relatives who come back can see what is new. It lists new facts by person, people who got a page, new records and your dated discoveries, newest month first, up to the last twelve months. It lists only what the shareable site already shows: nothing about a living person, a private record or a fact you marked private, and no count of what was left out.
 - **`surname_pages`** (on unless set to `false`) gives each family name its own page: the people who carried it, from the first year to the last, the places they are most often found, and the records that mention them. A Polish or Czech feminine form (Kowalska, Nováková) shares the page of the masculine form when that form is on the site too. A name only living or private people carry gets no page, and no page says how many people are left out.
+- **`photos`** and **`albums`** decide which photos the shareable site shows, beyond your records' own photos. See "Which photos the family site shows" below.
 - **`statistics`** (off unless set to `true`) adds a "Family statistics" page, linked from the homepage under People. It says how long the family lived and how old they were when they married, by century of birth, how many children families had, the commonest first names and surnames, and, for the direct line from the person the homepage chart centres on, how many ancestors are known in each generation (when that person is you and you're living, the line starts with your parents). It uses the middle figure (the median), not an average, so one very long life doesn't skew it, and it counts only dates known to within a couple of years. A figure from fewer than three people says "Too few to say." Living relatives and anyone you marked private are never counted, even in the private preview.
 
 The photo you name in `image` is handled like every other photo on the site: a web-sized copy is made, its hidden location and camera data is removed, and if it shows a living person it's left out of the shareable version.
@@ -137,6 +140,28 @@ In `notes/home.md` (and other writing), you can place a specific photo using the
 ```
 
 The part before the `|` is the photo's source ID; the part after is the caption. When you build, the site shows the photo with that caption. Like the banner photo, it gets a web-sized copy with the hidden data removed, and a photo showing a living person is left out of the shareable version. If you don't know a photo's ID, ask the assistant: "put the porch photo on the homepage" is enough.
+
+## Which photos the family site shows
+
+A photo you used as a record (one with a source ID) and every scanned document go on the shareable site by themselves, under the usual privacy rules. So do the photos you chose yourself: one put in your writing, the banner photo, a person's portrait (`profile_photo:`). Choosing them was the decision.
+
+Every other photo in your library stays home until you mark it for the family site. That keeps a snapshot of a cousin's wedding off the site just because Grandma is in it. To mark photos, ask the assistant ("put the Hartley reunion photos on the family site"), or run:
+
+```
+fha photoindex publish photos/1950s/reunion --album Reunions
+```
+
+It takes one photo or several, or a whole folder (add `--recursive` for the folders inside it). It shows you what it will write and asks before writing. It writes the keyword `PUBLISH: Family Site` into each photo, where Lightroom and other photo programs see it too, so you can also add the keyword there yourself.
+
+A marked photo shows where it has a place:
+
+- on the page of each person tagged in it;
+- on the page of a person, event or place you tie it to with `--related` (for example `--related p-de957bcda1` for a photo Thomas took, or the house he built). Those go in their own group, "Connected to Thomas", so nobody reads them as photos of him;
+- in a photo album, when the photo carries `ALBUM: Reunions` and `Reunions` is listed under `albums:` above. Any other `ALBUM:` keyword you use means nothing to the site.
+
+A marked photo with none of these has nowhere to go, so it stays home and `fha lint` tells you. A photo with a living or private person in it stays home whatever it is marked, and so does one tied with `--related` to a living or private person. To take a mark off, run the same command with `--remove`.
+
+If you would rather share every photo that has a place on the site, set `photos: all` under `site:` in `fha.yaml`. The privacy rules still apply. After a build, the site says how many photos it left out because nobody marked them.
 
 ## Recordings on the site
 

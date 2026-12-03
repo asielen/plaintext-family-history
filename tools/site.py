@@ -320,6 +320,7 @@ from urllib.parse import quote as _urlquote
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    site_photo_settings, is_publish_keyword, related_keyword_target,
     anchor_seconds,
     _chart_year, _chart_bare_year,
     claim_date_order_sql,
@@ -5322,6 +5323,14 @@ class _SiteBuilder:
         self._switch_warnings = [w for w in (ring_warning, calendar_warning, search_warning,
                                              surname_warning, statistics_warning, whats_new_warning,
                                              questions_warning, contact_warning) if w]
+        # Which photos that are not sources reach a shared site (SPEC §21):
+        # only those marked `PUBLISH: Family Site`, unless `site: photos: all`.
+        self.site_photos_mode, _albums, photo_warnings = site_photo_settings(fha_config)
+        self._switch_warnings += photo_warnings
+        self._photo_marks_cache: dict[str, dict] | None = None
+        # Photo groups of people left off this shared build only because
+        # nobody marked them for the family site; counted for one closing line.
+        self._unmarked_left_out: set[str] = set()
         self._surname_cache: list[dict] | None = None
         # The person page's ancestor fan: its angle and how many generations.
         self.fan_degrees, self.fan_generations, fan_warnings = _fan_settings(site_cfg)
@@ -7991,6 +8000,12 @@ class _SiteBuilder:
             entry = self._photo_entry({'path': path, 'caption': ''}, page_dir)
             if entry:
                 photos.append(entry)
+        # Photos marked `RELATED: e-…` for this event and for the family site,
+        # under the strips' rules (`_photo_strip`); one already shown as a
+        # member record's picture is not repeated.
+        shown = {p['href'] for p in photos}
+        photos += [p for p in self._photo_strip(self._related_photo_rows([eid]), page_dir)
+                   if p['href'] not in shown]
 
         date, _lo, _hi = self._event_date(view)
         subjects = set(view.subjects)
@@ -8066,6 +8081,7 @@ class _SiteBuilder:
         sources = self._person_sources(pid, page_dir)
         family = self._person_family(pid, page_dir)
         photos = self._person_photos(pid, page_dir)
+        related_photos = self._person_related_photos(pid, page_dir, photos)
         vitals = self._vitals_cached(pid)
         # Show died or buried, never both (#606): a burial row stays only
         # when no death is known.
@@ -8213,7 +8229,7 @@ class _SiteBuilder:
                                 'html': self._markup(q['html'])}
                                for q in (self._person_open_questions(pid, page_dir)
                                          if self.linked else [])],
-            'timeline': timeline, 'sources': sources, 'family': family, 'photos': photos,
+            'timeline': timeline, 'sources': sources, 'family': family, 'photos': photos, 'related_photos': related_photos,
             'recordings': recordings, 'quote': quote,
             'has_play': bool(recordings or (quote and quote['play'])
                              or any(e.get('listen') for g in timeline for e in g['entries'])),
@@ -10249,7 +10265,28 @@ class _SiteBuilder:
             # full _person_is_redacted predicate.
             if person and self._person_is_redacted(person):
                 return True
-        return False
+        # A photo marked `RELATED: p-…` for a living person names them as
+        # surely as a face tag does (SPEC §21): withheld the same way.
+        return any(self._pid_is_redacted(t) for t in self._related_people_of(conn, keys))
+
+    @staticmethod
+    def _related_people_of(conn: sqlite3.Connection, keys) -> set[str]:
+        """The people any version of the photo at `keys` is marked
+        `RELATED:` to, read from `conn` (fresh or out-of-date catalog)."""
+        out: set[str] = set()
+        try:
+            rows = conn.execute(
+                'SELECT pk.keyword FROM photo_keywords pk JOIN photos ph ON ph.path = pk.path '
+                'WHERE ph.path IN (?, ?) OR (ph.group_id IS NOT NULL AND ph.group_id IN '
+                '(SELECT group_id FROM photos WHERE path IN (?, ?)))',
+                (*keys, *keys)).fetchall()
+        except sqlite3.DatabaseError:
+            return out
+        for r in rows:
+            target = related_keyword_target(r[0])
+            if target and target.startswith('p-'):
+                out.add(target)
+        return out
 
     def _warn_living_photo_check_unavailable(self, *, unknown_to_catalog: bool = False) -> None:
         """Say once that this build published photos nobody checked for living-person tags.
@@ -10577,32 +10614,145 @@ class _SiteBuilder:
             return []
         return self._photo_strip(rows, page_dir)
 
-    def _place_photos(self, source_ids, page_dir: Path) -> list[dict]:
-        """A place page's photo strip: the pictures of the photo sources that
-        name the place in `places:` or hold a claim the page shows, under the
-        person strip's rules (`_photo_strip`), so a photo taken on the farm
-        with a living grandchild in it stays off the shared page."""
-        wanted = sorted({str(s).lower() for s in source_ids if s})
+    def _related_photo_rows(self, targets) -> list:
+        """Catalog rows of every photo group carrying `RELATED:` one of
+        `targets` (person, event or place ids), every version of the group,
+        so the strip can pick its primary. Present files only."""
+        wanted = {normalize_id(str(t)) for t in targets if t}
         if self.photos_conn is None or not wanted:
             return []
-        marks = ','.join('?' * len(wanted))
+        keys = {key for key, m in self._photo_marks().items() if m['related'] & wanted}
+        if not keys:
+            return []
+        rows = []
         try:
-            rows = self.photos_conn.execute(
-                'SELECT DISTINCT group_id, path, caption, is_primary, source_id FROM photos '
-                f'WHERE lower(source_id) IN ({marks}) AND path NOT LIKE ? ORDER BY path',
-                (*wanted, f'{_MISSING_PREFIX}%'),
-            ).fetchall()
+            for r in self.photos_conn.execute(
+                    'SELECT group_id, path, caption, is_primary, source_id FROM photos '
+                    'WHERE path NOT LIKE ? ORDER BY path', (f'{_MISSING_PREFIX}%',)):
+                if (r['group_id'] or r['path']) in keys:
+                    rows.append(r)
         except sqlite3.DatabaseError:
             return []
+        return rows
+
+    def _person_related_photos(self, pid: str, page_dir: Path, shown: list[dict]) -> list[dict]:
+        """"Connected to Thomas": photos marked `RELATED: p-…` for him - one he
+        took, his house, his tools - that he is not in. A photo already in
+        his own strip is not repeated here."""
+        rows = self._related_photo_rows([pid])
+        if not rows:
+            return []
+        hrefs = {p['href'] for p in shown}
+        return [p for p in self._photo_strip(rows, page_dir) if p['href'] not in hrefs]
+
+    def _place_photos(self, source_ids, page_dir: Path, place_ids=()) -> list[dict]:
+        """A place page's photo strip: the pictures of the photo sources that
+        name the place in `places:` or hold a claim the page shows, and the
+        photos marked `RELATED: l-…` for it, under the person strip's rules
+        (`_photo_strip`), so a photo taken on the farm with a living
+        grandchild in it stays off the shared page."""
+        wanted = sorted({str(s).lower() for s in source_ids if s})
+        rows = []
+        if self.photos_conn is not None and wanted:
+            marks = ','.join('?' * len(wanted))
+            try:
+                rows = self.photos_conn.execute(
+                    'SELECT DISTINCT group_id, path, caption, is_primary, source_id FROM photos '
+                    f'WHERE lower(source_id) IN ({marks}) AND path NOT LIKE ? ORDER BY path',
+                    (*wanted, f'{_MISSING_PREFIX}%'),
+                ).fetchall()
+            except sqlite3.DatabaseError:
+                rows = []
+        rows = list(rows) + self._related_photo_rows(place_ids)
+        if not rows:
+            return []
         return self._photo_strip(rows, page_dir)
+
+    def _photo_marks(self) -> dict[str, dict]:
+        """For each photo group in the fresh catalog (its group id, or the
+        path of a photo with none): is any version a source, is any version
+        marked `PUBLISH: Family Site`, and which people, events and places a
+        `RELATED:` keyword ties it to (SPEC §20 rule 9). Keywords count for
+        the whole group, so marking the front marks its back. Read once."""
+        if self._photo_marks_cache is None:
+            marks: dict[str, dict] = {}
+            conn = self.photos_conn
+            if conn is not None:
+                try:
+                    for r in conn.execute('SELECT path, group_id, source_id FROM photos'):
+                        m = marks.setdefault(r['group_id'] or r['path'],
+                                             {'source': False, 'publish': False, 'related': set()})
+                        if r['source_id']:
+                            m['source'] = True
+                    for r in conn.execute(
+                            'SELECT ph.path, ph.group_id, pk.keyword FROM photo_keywords pk '
+                            'JOIN photos ph ON ph.path = pk.path'):
+                        m = marks.setdefault(r['group_id'] or r['path'],
+                                             {'source': False, 'publish': False, 'related': set()})
+                        if is_publish_keyword(r['keyword']):
+                            m['publish'] = True
+                        target = related_keyword_target(r['keyword'])
+                        if target:
+                            m['related'].add(target)
+                except sqlite3.DatabaseError:
+                    pass
+            self._photo_marks_cache = marks
+        return self._photo_marks_cache
+
+    def _group_may_ship(self, row) -> bool:
+        """May a shared build show this photo at all, before the privacy
+        gates? A source photo always may; any other photo only when the owner
+        marked it `PUBLISH: Family Site`, or `site: photos: all` says every
+        photo with a home goes (SPEC §21). The linked preview shows all."""
+        if self.linked:
+            return True
+        if row['source_id']:
+            return True
+        mark = self._photo_marks().get(row['group_id'] or row['path'])
+        if mark is None:
+            return False
+        return mark['source'] or mark['publish'] or self.site_photos_mode == 'all'
+
+    def _path_may_ship(self, path: str) -> bool:
+        """`_group_may_ship` for one catalog path. An automatic face-crop
+        portrait is cut only from a photo that may ship, so a face from an
+        unmarked snapshot never becomes the portrait on a shared page."""
+        if self.linked:
+            return True
+        if self.photos_conn is None:
+            return False
+        try:
+            row = self.photos_conn.execute(
+                'SELECT group_id, path, source_id FROM photos WHERE path = ?', (path,)).fetchone()
+        except sqlite3.DatabaseError:
+            return False
+        return row is not None and self._group_may_ship(row)
+
+    def _group_related_redacted(self, key: str) -> bool:
+        """Is this photo group marked `RELATED:` to a living, unknown or
+        restricted person? Then the shared build withholds it like a photo
+        showing them: the keyword names them (SPEC §21)."""
+        mark = self._photo_marks().get(key)
+        return bool(mark) and any(t.startswith('p-') and self._pid_is_redacted(t)
+                                  for t in mark['related'])
 
     def _photo_strip(self, rows: list, page_dir: Path) -> list[dict]:
         """The photos of `rows` (photo catalog rows: group_id, path, caption,
         is_primary, source_id) a page may show, one entry per variation group.
-        Shared by the person and place strips, so a photo one leaves out the
-        other leaves out too. A shared build drops a photo whose source has no
-        page here and every group that also pictures a living, unknown or
-        restricted person; the linked preview shows them all."""
+        Shared by the person, place and event strips, so a photo one leaves
+        out the others leave out too. A shared build drops a photo that is not
+        a source and not marked for the family site (`_group_may_ship`), a
+        photo whose source has no page here, and every group that also
+        pictures, or is marked related to, a living, unknown or restricted
+        person; the linked preview shows them all."""
+        if not self.linked:
+            kept = []
+            for r in rows:
+                if self._group_may_ship(r):
+                    kept.append(r)
+                else:
+                    self._unmarked_left_out.add(r['group_id'] or r['path'])
+            rows = kept
         # Standalone: exclude photos from withheld sources.
         # photos.source_id is stored lowercase by normalize_id; compare case-insensitively.
         # The catalog's source_id comes from the file's SOURCE: keyword, which
@@ -10615,13 +10765,17 @@ class _SiteBuilder:
                 if (not r['source_id'] or r['source_id'].lower() in source_pages_lower)
                 and not self._photo_row_has_withheld_source(r['path'])
             ]
-        # Standalone: exclude groups that are also tagged to a living person.
+        # Standalone: exclude groups that are also tagged to a living person,
+        # or marked related to one.
         if not self.linked:
             safe: set[str] = set()
             unsafe: set[str] = set()
             for r in rows:
                 gkey = r['group_id'] or r['path']
                 if gkey in safe or gkey in unsafe:
+                    continue
+                if self._group_related_redacted(gkey):
+                    unsafe.add(gkey)
                     continue
                 try:
                     if r['group_id']:
@@ -10775,7 +10929,8 @@ class _SiteBuilder:
             except (ValueError, TypeError, KeyError):
                 continue
         for _primary, _area, path, box, source_id in sorted(found):
-            if not self._photo_is_public(path) or self._photo_row_has_withheld_source(path):
+            if (not self._path_may_ship(path) or not self._photo_is_public(path)
+                    or self._photo_row_has_withheld_source(path)):
                 continue
             try:
                 src = resolve_path(path, self.fha_config, self.archive_root)
@@ -11349,6 +11504,8 @@ class _SiteBuilder:
             m = self.person_meta.get(ref['person_ref'])
             if m is not None and self._person_is_redacted(m):
                 return False
+        if self._group_related_redacted(row['group_id'] or path):
+            return False
         return True
 
     def _image_href(self, ref: str, page_dir: Path, subdir: str) -> str | None:
@@ -11746,7 +11903,10 @@ class _SiteBuilder:
         event_sources = {s for v in self.event_views.values() if v.place in in_scope
                          for s in v.sources}
         sources = self._place_sources(named_here | page_sources | event_sources, page_dir)
-        photos = self._place_photos(named_here | page_sources, page_dir)
+        # Photos marked `RELATED: l-…` for this place or one within it; a
+        # restricted place has no page, so a photo tied to it alone stays off.
+        photos = self._place_photos(named_here | page_sources, page_dir,
+                                    place_ids=[p for p in scope if p in self.place_pages])
 
         # A restricted place inside this one is left off the list, so the
         # town's page never points at a private address (SPEC §15).
@@ -15211,6 +15371,14 @@ class _SiteBuilder:
             self.build_place_page(lid)
         for eid in sorted(self.event_views):
             self.build_event_page(eid)
+        if self._unmarked_left_out and not self.linked:
+            n = len(self._unmarked_left_out)
+            self.messages.append(
+                f'NOTE: {n} photo{"s" if n != 1 else ""} of people, places or events '
+                f'{"are" if n != 1 else "is"} not marked for the family site and '
+                f'{"were" if n != 1 else "was"} left out. Mark the ones to share with '
+                '`fha photoindex publish`, or set `site: photos: all` in fha.yaml to '
+                'show every photo.')
         self.build_graves_page()
         self.build_map_page()
         self.build_discoveries_page()

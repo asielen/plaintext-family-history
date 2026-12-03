@@ -319,8 +319,9 @@
   <figure class="recording"><audio id="{{ r.audio_id }}" controls preload="none"><source src="{{ r.audio_href }}" type="{{ r.audio_type }}">Your browser cannot play this recording. <a href="{{ r.audio_href }}">Download it</a>.</audio>
   <figcaption>{{ r.title_html }}{% if r.date %}, {{ r.date }}{% endif %}</figcaption></figure>
   {% endfor %}
-  {% endif %}{% if person.photos %}
+  {% endif %}{% if person.photos or person.related_photos %}
   <h2 id="photos">Photographs</h2>
+  {%- if person.photos %}
   <div class="photo-strip">
     {% for p in person.photos %}
     <figure>
@@ -329,6 +330,20 @@
     </figure>
     {% endfor %}
   </div>
+  {%- endif %}
+  {%- if person.related_photos %}
+  {#- Photos marked RELATED: for this person: ones they took, their house,
+      their things. They are not in them, so the heading never says so. #}
+  <h3 id="photos-connected">Connected to {{ person.given }}</h3>
+  <div class="photo-strip photo-strip-related">
+    {% for p in person.related_photos %}
+    <figure>
+      {% if p.href %}<a href="{{ p.full_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ p.href }}" alt="{{ p.caption or ('Connected to ' ~ person.given) }}"></a>{% endif %}
+      {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
+    </figure>
+    {% endfor %}
+  </div>
+  {%- endif %}
   {% endif %}
 
   {% if person.stories_html or workbench %}

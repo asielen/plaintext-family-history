@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.57, 2026-12-03**
+**Version 2.58, 2026-12-03**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -304,6 +304,7 @@ profile_photo: hartley-portrait-1895.jpg   # optional; the person's main portrai
                                  # index (§20) so it survives Lightroom moves. Same export privacy
                                  # gate as the photo strip: a portrait that co-depicts a living person,
                                  # or whose source is withheld, is dropped from public output (§19).
+                                 # Choosing it is the mark: it needs no `PUBLISH:` keyword (§21).
 sex: M                           # optional; birth-assigned where a record states it; M | F | intersex | unknown
                                  #   (write `unknown` to say it is not known)
 living: false                    # required; true | false | unknown - drives export redaction (§19)
@@ -582,6 +583,11 @@ site:                         # `fha site` presentation
   search: true                # a search box on every page (TOOLING §12; default on)
   whats_new: false            # a "What's new" page for returning relatives (TOOLING §12; default off)
   statistics: false           # a "Family statistics" page (TOOLING §12; default off)
+  photos: marked              # which photos that are not sources a shared site shows (§21):
+                              #   marked (the default) = only those marked `PUBLISH: Family Site`;
+                              #   all = every photo with a place on the site
+  albums: [Reunions, The Farm]   # the `ALBUM:` names the site's gallery shows as albums (§20 rule 9);
+                              #   any other `ALBUM:` keyword means nothing to the site
 ```
 
 **How a path resolves.** Every record path keeps the alias form (`photos/1880/…`); tools resolve the first segment through the mapping (absolute → used as-is, relative → joined to the archive root, missing → an internal folder of that name). Moving a library is a one-line edit and **no record changes**. The spec's internal structure (`photos/{year}`, `documents/{type}`) describes the tree *under each root*, wherever it lives.
@@ -1235,6 +1241,10 @@ An AI photo-categorization pipeline (a separate tool, not part of this kit) is a
 6. AI-derived assertions raised into claims enter at `status: suggested`.
 7. **A wrongly-embedded keyword is cleared or corrected only through `fha source clear-keyword`, never by hand**: the same durable-layer discipline as every other write in this section; the stray value comes out of every keyword field and a correction goes into all of them (rule 3). Scope is documents-root only (photos-root person-keyword correction is a separate, undesigned decision); `fha lint --with-exif` is what finds the candidates.
 8. **Face regions are read, never written.** A photo manager that marks faces (Lightroom, digiKam, Picasa, Apple Photos on export) stores each as a named box in the photo's XMP (the Metadata Working Group `mwg-rs:Regions` list). The photo index reads those boxes and keeps each as its name and its position as fractions of the picture's width and height, in its cache (`.cache/photos.sqlite`), never in a record. A box's name resolves to a person the way a face tag does (rule 4, `face_tags:`); one that resolves to no one is an unidentified face. No tool writes, moves or removes a region: they are the photo manager's, and the cache is rebuilt from the photos. Public output follows the photo's own rule (§21): a photo showing a living person stays withheld, so no living person's box ever ships, and a box that resolves to no one ships, where the photo does, with no name.
+9. **Photos marked for the family site.** Three keywords say what the shared family site does with a photo that is not a source. `fha photoindex publish` writes each into all three keyword fields (rule 3); a photo manager can add them by hand. Case and spacing do not matter. Like every keyword, they count for the whole physical photo: marking the front marks its back.
+   - **`PUBLISH: Family Site`** marks the photo for the site. It is the one switch: without it, a photo that is not a source stays off a shared site (§21), whatever else it carries.
+   - **`RELATED: p-…`**, **`RELATED: e-…`**, **`RELATED: l-…`** tie the photo to a person, an event or a place it belongs with but does not show: a photo the person took, their house, the hall where the reunion was held. A bare `p-` keyword (rule 4) still means the person is in the photo; `RELATED:` never does, so it adds no one to a face count or to a packet's "photos of them".
+   - **`ALBUM: name`** is an ordinary keyword the owner may use for anything. The site reads it only for album names listed under `site: albums:` in `fha.yaml` (§12); there it puts a marked photo into that album of the gallery.
 
 ## 21. Publication and export
 
@@ -1255,6 +1265,14 @@ Generated output that leaves the archive falls into two categories with differen
 - A narrative (§17e) is published only when it says `share: true` and carries no `restricted`, and then under the prose rule of §21a: linked living and restricted people are anonymized, drafts and private fences dropped.
 - A restricted place (§15) follows the connection rule instead: its name may appear anywhere, and public output gives it no page, link, map pin, search entry or list of the people at it, and none of its coordinates.
 - DNA evidence always carries `restricted: true`. No DNA-derived conclusions appear in public output without an additional, independent non-DNA source establishing the same fact.
+
+**Public output, which photos the family site shows (mandatory):** a photo that is not evidence is a choice, and the owner makes it, so a snapshot of a cousin's wedding never goes out only because the grandmother is in it.
+- A photo used as a source, and every document, is shown under the rules above. It needs no mark.
+- A photo put into a page's writing (`![[s-…]]`, or the picture's own file name) or chosen in `fha.yaml` or a record (`site: hero`, `profile_photo:`) is shown where it was put, under the rules above. Choosing it is the mark.
+- Any other photo is shown only when it is marked `PUBLISH: Family Site` (§20 rule 9), and only where it has a place: the page of a person in it (a bare `p-` keyword or a face tag), a "Connected to" group on the page of a person it is `RELATED:` to, the page of an event or place it is `RELATED:` to, or a gallery album listed in `site: albums:`. A marked photo with none of these is not shown, and lint says so.
+- An automatic portrait, a face cut from a photo when no `profile_photo:` is chosen, is cut only from a photo the site may show.
+- A photo marked `RELATED:` to a living, unknown or restricted person is withheld everywhere, as a photo showing them is: the keyword names them.
+- `site: photos: all` in `fha.yaml` (§12) shows every photo that has a place, marked or not; every other rule in this section still applies.
 
 **Scope (what "public output" covers):**
 - `fha site`: the static HTML snapshot (not its `--linked` local preview).

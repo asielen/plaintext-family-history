@@ -2221,6 +2221,9 @@ class AssetTests(_Base):
                           (f'photos/{sub}/scan.jpg', f'g{group}', 1, f'Scan {sub}'))
             pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                           (f'photos/{sub}/scan.jpg', 'p-aaaaaaaaaa', 'pid-keyword'))
+            # Marked for the family site: a shared build shows no other photo (SPEC §21).
+            pconn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                          (f'photos/{sub}/scan.jpg', 'PUBLISH: Family Site'))
         pconn.commit()
         pconn.close()
         self._make_photos_fresh()
@@ -2774,6 +2777,8 @@ class DerivativeCacheTests(_Base):
         for pid in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
             pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                           ('photos/1880/family.png', pid, 'pid-keyword'))
+        pconn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                      ('photos/1880/family.png', 'PUBLISH: Family Site'))
         pconn.commit()
         pconn.close()
         self._make_photos_fresh()
@@ -14710,6 +14715,8 @@ class SameNameHoldIsExplainedTests(_Base):
                           (f'photos/other/{name}', 'g1', 1, ''))
             pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                           (f'photos/other/{name}', 'p-bbbbbbbbbb', 'pid-keyword'))
+            pconn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                          (f'photos/other/{name}', 'PUBLISH: Family Site'))
             pconn.commit()
             pconn.close()
             db = self.archive_root / '.cache' / 'photos.sqlite'

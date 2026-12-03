@@ -176,6 +176,8 @@ from _lib import (
     records_to_get_path,
     NARRATIVES_REL,                 # W191: notes/narratives/ (SPEC §17e)
     narrative_paths, read_narrative,
+    site_photo_settings, album_name_key, album_keyword_name, is_publish_keyword,
+    is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
     source_original_problem,        # W182: a source `original:` the tools cannot read
@@ -423,6 +425,8 @@ configure_utf8_stdout()
 #    _check_records_to_get       - W182: a notes/records-to-get.md line the tools
 #                                   cannot read (no person, no heading, a stamp
 #                                   with no date)
+#    _check_site_photo_marks     - W194-W196: a photo marked for the family site with
+#                                  no home, an unused site album, a bad RELATED: code
 #    _check_story_records        - W191-W193: a narrative (SPEC §17e) or a census
 #                                   ## Household block (§14) the tools cannot read,
 #                                   or linking nothing; a summary: or series: that
@@ -5037,6 +5041,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W191-W193: narratives, census households, summary and series lines
     _check_story_records(registry, findings)
 
+    # W194-W196: photos marked for the family site (SPEC §20 rule 9, §21)
+    _check_site_photo_marks(registry, findings)
+
     # W183, W184: documents loose or left behind where `fha reorganize`
     # would move them (SPEC §12.1)
     _check_source_folders(registry, findings)
@@ -6246,6 +6253,105 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
         if fm:
             _check_frontmatter_text_cut_by_hash(event.path, fm.group(1),
                                                 {'title': TEXT, 'series': TEXT}, findings)
+
+
+# ── W194-W196: photos marked for the family site (SPEC §20 rule 9, §21) ─────
+#
+# A photo marked `PUBLISH: Family Site` with nowhere to live never reaches
+# the site, and the owner who marked it would not know why. These read the
+# photo catalog only when it exists, read-only, like W137: lint never needs
+# `fha photoindex` to have run.
+
+def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None:
+    """W194 a photo marked for the family site with no home on it (not a
+    source, nobody tagged in it, no `RELATED:` record, no listed album);
+    W195 a `site: albums:` name no published photo carries; W196 a
+    `RELATED:` keyword that names no person, event or place in the archive."""
+    db = registry.archive_root / '.cache' / 'photos.sqlite'
+    if not db.is_file():
+        return
+    _mode, albums, _warnings = site_photo_settings(registry.fha_config)
+    listed = {album_name_key(a): a for a in albums}
+    try:
+        conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
+        try:
+            photo_rows = conn.execute(
+                "SELECT path, group_id, source_id FROM photos WHERE path NOT LIKE 'MISSING:%' "
+                'ORDER BY path').fetchall()
+            keyword_rows = conn.execute('SELECT path, keyword FROM photo_keywords').fetchall()
+            people_rows = conn.execute('SELECT DISTINCT path FROM photo_people').fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return
+    known = set(registry.all_known_ids())
+    group_of: dict[str, str] = {}
+    groups: dict[str, dict] = {}
+    for path, group_id, source_id in photo_rows:
+        key = group_id or path
+        group_of[path] = key
+        g = groups.setdefault(key, {'paths': [], 'source': False, 'publish': False,
+                                    'people': False, 'home_related': False, 'albums': set()})
+        g['paths'].append(path)
+        if source_id:
+            g['source'] = True
+    for (path,) in people_rows:
+        if path in group_of:
+            groups[group_of[path]]['people'] = True
+    reported_bad: set[tuple[str, str]] = set()
+    for path, keyword in keyword_rows:
+        if path not in group_of:
+            continue
+        g = groups[group_of[path]]
+        if is_publish_keyword(keyword):
+            g['publish'] = True
+        name = album_keyword_name(keyword)
+        if name is not None:
+            g['albums'].add(album_name_key(name))
+        if is_related_keyword(keyword):
+            target = related_keyword_target(keyword)
+            if target and target in known:
+                g['home_related'] = True
+            elif (path, keyword) not in reported_bad:
+                reported_bad.add((path, keyword))
+                findings.append(Finding('W', 'W196', _photo_finding_path(registry, path),
+                    f'The photo {path} carries `{keyword}`, which names no person, event or '
+                    'place in the archive. Check the code with `fha find`, then fix it with '
+                    '`fha photoindex publish --remove --related <old code>` and '
+                    '`fha photoindex publish --related <right code>`.'))
+    used_albums: set[str] = set()
+    for key, g in sorted(groups.items()):
+        if g['publish'] or g['source']:
+            used_albums |= g['albums']
+        if not g['publish'] or g['source'] or g['people'] or g['home_related']:
+            continue
+        if g['albums'] & set(listed):
+            continue
+        path = sorted(g['paths'])[0]
+        findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
+            f'The photo {path} is marked for the family site but has no place on it: nobody '
+            'is tagged in it, and it is not tied to a person, event, place or listed album. '
+            'Give it one with `fha photoindex tag-person`, `fha photoindex publish '
+            '--related <code>` or `--album <name>` (an album the site shows is listed in '
+            'fha.yaml under `site: albums:`), or take the mark off with '
+            '`fha photoindex publish --remove`.'))
+    fha_yaml = registry.archive_root / 'fha.yaml'
+    for key, name in sorted(listed.items()):
+        if key not in used_albums:
+            findings.append(Finding('W', 'W195', fha_yaml,
+                f'fha.yaml lists the album "{name}" under `site: albums:`, and no photo marked '
+                'for the family site carries `ALBUM: ' + name + '`. Check the spelling '
+                'against the album keyword on the photos, or mark them with '
+                f'`fha photoindex publish <photos> --album "{name}"`.'))
+
+
+def _photo_finding_path(registry: Registry, alias: str) -> Path | str:
+    """Where a photo finding points: the file on disk when its alias
+    resolves, else the catalog's alias form."""
+    try:
+        return resolve_path(alias, registry.fha_config, registry.archive_root)
+    except Exception:  # noqa: BLE001 - an unresolvable alias still names the photo
+        return alias
 
 
 # ── W183, W184: documents out of their source's folder (SPEC §12.1) ─────────

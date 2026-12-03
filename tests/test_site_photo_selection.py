@@ -1,0 +1,305 @@
+"""Which photos the shared family site shows (SPEC §20 rule 9, §21).
+
+A relative opening the family site sees the photos the owner chose to share
+and no others: a source photo always (it is evidence), any other photo only
+when it is marked `PUBLISH: Family Site`, on the page of the person in it or
+the person, event or place it is marked `RELATED:` to. A photo marked
+related to a living person stays off, as a photo showing them does.
+"""
+from __future__ import annotations
+
+import io
+import os
+import sqlite3
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+import index as index_mod  # noqa: E402
+import lint  # noqa: E402
+from photoindex import _DDL as PHOTOS_DDL  # noqa: E402
+from _lib import (  # noqa: E402
+    album_keyword_name, album_name_key, is_publish_keyword, load_fha_yaml, path_to_alias,
+    photoindex_manifest_path, photoindex_record_manifest, related_keyword_target,
+    site_photo_settings, write_path_manifest,
+)
+import test_event_privacy as tep  # noqa: E402
+
+site_mod = tep.site_mod
+THOMAS, LIVIA, E1 = tep.THOMAS, tep.LIVIA, tep.E1
+FAIRVIEW = 'l-aaaaaaaaaa'
+PORCH = 's-6666666666'
+
+try:
+    from PIL import Image
+    _PIL = True
+except ImportError:   # pragma: no cover - Pillow ships with the tools
+    _PIL = False
+
+# name -> (people in it, keywords, source id)
+PHOTOS = {
+    'unmarked': ([THOMAS], [], None),
+    'marked': ([THOMAS], ['PUBLISH: Family Site'], None),
+    'marked-oddly': ([THOMAS], ['publish :   family  site'], None),
+    'porch': ([THOMAS], [], PORCH),
+    'house': ([], ['PUBLISH: Family Site', f'RELATED: {THOMAS}'], None),
+    'house-unmarked': ([], [f'RELATED: {THOMAS}'], None),
+    'reunion': ([], ['PUBLISH: Family Site', f'RELATED: {E1}'], None),
+    'town': ([], ['PUBLISH: Family Site', f'RELATED: {FAIRVIEW}'], None),
+    'livia-house': ([], ['PUBLISH: Family Site', f'RELATED: {THOMAS}', f'RELATED: {LIVIA}'],
+                    None),
+    'faces': ([THOMAS], [], None),
+}
+
+
+def _build_catalog(root: Path, photos: dict) -> None:
+    """A photo catalog as `fha photoindex` leaves it, written by hand, and
+    stamped fresh (the site reads only a fresh catalog)."""
+    folder = root / 'photos'
+    folder.mkdir(exist_ok=True)
+    (root / '.cache').mkdir(exist_ok=True)
+    conn = sqlite3.connect(str(root / '.cache' / 'photos.sqlite'))
+    conn.executescript(PHOTOS_DDL)
+    for i, (name, (people, keywords, sid)) in enumerate(photos.items()):
+        path = f'photos/{name}.jpg'
+        if _PIL:
+            Image.new('RGB', (400, 300), (20 * i % 255, 90, 60)).save(folder / f'{name}.jpg')
+        else:
+            (folder / f'{name}.jpg').write_bytes(b'x')
+        conn.execute('INSERT INTO photos(path, group_id, is_primary, caption, source_id) '
+                     'VALUES (?,?,?,?,?)', (path, f'g-{name}', 1, '', sid))
+        for kw in keywords + ([f'SOURCE: {sid}'] if sid else []):
+            conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', (path, kw))
+        for pid in people:
+            via = 'face-tag' if name == 'faces' else 'pid-keyword'
+            conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                         (path, pid, via))
+        if name == 'faces':
+            conn.execute('INSERT INTO photo_face_regions(path, name, region_type, area_json) '
+                         'VALUES (?,?,?,?)', (path, 'Thomas Hartley', 'Face',
+                                              '{"X": 0.5, "Y": 0.5, "W": 0.3, "H": 0.4}'))
+    conn.commit()
+    conn.close()
+    future = time.time() + 10_000
+    os.utime(root / '.cache' / 'photos.sqlite', (future, future))
+    manifest = {path_to_alias(p, 'photos', {}, root): p.stat().st_mtime
+                for p in folder.rglob('*') if p.is_file()}
+    manifest.update(photoindex_record_manifest(root))
+    write_path_manifest(photoindex_manifest_path(root), manifest)
+
+
+class _PhotoSite(unittest.TestCase):
+    """The event-privacy fixture archive (Thomas has died, Livia is living,
+    the wedding E1 is at Fairview), with photos, built as a shared site."""
+    site_yaml = ''
+    linked = False
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        root = cls.root = Path(cls._tmp.name)
+        tep.build_fixture_archive(root)
+        (root / 'fha.yaml').write_text(
+            'roots:\n  documents: documents\n  photos: photos\n' + cls.site_yaml,
+            encoding='utf-8')
+        (root / 'places' / 'places.yaml').write_text(
+            f'- id: {FAIRVIEW}\n  name: Fairview\n', encoding='utf-8')
+        event = root / 'events' / f'event_{E1}.md'
+        event.write_text(event.read_text(encoding='utf-8').replace(
+            'date: 1900\n', f'date: 1900\nplace: "[[{FAIRVIEW}]]"\n', 1), encoding='utf-8')
+        tep._source(root, PORCH, 'Porch photo', 'photo', [THOMAS])
+        cfg = load_fha_yaml(root)
+        index_mod.build_index(root, cfg)
+        _build_catalog(root, PHOTOS)
+        conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+        conn.row_factory = sqlite3.Row
+        cls.addClassCleanup(conn.close)
+        cls.out = root / '.cache' / 'site'
+        builder = site_mod._SiteBuilder(conn, root, cfg, cls.out, linked=cls.linked)
+        cls.addClassCleanup(builder.close)
+        builder.prepare()
+        with redirect_stdout(io.StringIO()):
+            builder.run()
+        cls.messages = list(builder.messages)
+
+    def page(self, rel: str) -> str:
+        return (self.out / rel).read_text(encoding='utf-8')
+
+    def section(self, html: str, start: str, end: str = '</div>') -> str:
+        if start not in html:
+            return ''
+        i = html.index(start)
+        return html[i:html.index(end, i)]
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class SharedSitePhotoSelectionTests(_PhotoSite):
+
+    def test_an_unmarked_photo_of_a_person_stays_off_the_shared_site(self):
+        thomas = self.page(f'persons/{THOMAS}.html')
+        self.assertNotIn('/unmarked_', thomas)
+
+    def test_a_marked_photo_shows_on_the_page_of_the_person_in_it(self):
+        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="photo-strip"')
+        self.assertIn('/marked_', strip)
+
+    def test_the_mark_is_read_whatever_its_case_and_spacing(self):
+        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="photo-strip"')
+        self.assertIn('/marked-oddly_', strip)
+
+    def test_a_source_photo_shows_without_a_mark(self):
+        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="photo-strip"')
+        self.assertIn('/porch_', strip)
+
+    def test_a_related_photo_shows_in_its_own_group_and_not_as_him_in_it(self):
+        thomas = self.page(f'persons/{THOMAS}.html')
+        self.assertIn('Connected to Thomas', thomas)
+        connected = self.section(thomas, 'class="photo-strip photo-strip-related"')
+        own = self.section(thomas, '<div class="photo-strip">')
+        self.assertIn('/house_', connected)
+        self.assertNotIn('/house_', own)
+
+    def test_a_related_photo_needs_the_mark_too(self):
+        self.assertNotIn('/house-unmarked_', self.page(f'persons/{THOMAS}.html'))
+
+    def test_a_photo_related_to_a_living_person_is_withheld_everywhere(self):
+        for rel in (f'persons/{THOMAS}.html', f'places/{FAIRVIEW}.html', f'events/{E1}.html'):
+            self.assertNotIn('/livia-house_', self.page(rel), rel)
+        self.assertFalse(list((self.out / 'media').rglob('livia-house_*')))
+
+    def test_an_event_page_shows_the_photos_related_to_it(self):
+        self.assertIn('/reunion_', self.page(f'events/{E1}.html'))
+
+    def test_a_place_page_shows_the_photos_related_to_it(self):
+        self.assertIn('/town_', self.page(f'places/{FAIRVIEW}.html'))
+
+    def test_a_face_from_an_unmarked_photo_never_becomes_the_portrait(self):
+        self.assertFalse(list((self.out / 'media').rglob('faces*')))
+
+    def test_the_build_says_how_many_photos_were_left_out_unmarked(self):
+        notes = [m for m in self.messages if 'not marked for the family site' in m]
+        self.assertEqual(len(notes), 1, self.messages)
+        # unmarked, faces (Thomas's strip) and house-unmarked (connected group).
+        self.assertIn('3 photos', notes[0])
+        self.assertIn('fha photoindex publish', notes[0])
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class AllPhotosSettingTests(_PhotoSite):
+    site_yaml = 'site:\n  photos: all\n'
+
+    def test_site_photos_all_shows_every_photo_with_a_home(self):
+        thomas = self.page(f'persons/{THOMAS}.html')
+        self.assertIn('/unmarked_', thomas)
+        self.assertIn('/house-unmarked_', thomas)
+
+    def test_privacy_still_wins_with_all(self):
+        self.assertNotIn('/livia-house_', self.page(f'persons/{THOMAS}.html'))
+
+    def test_nothing_is_reported_left_out(self):
+        self.assertFalse([m for m in self.messages if 'not marked for the family site' in m])
+
+
+class LinkedPreviewTests(_PhotoSite):
+    linked = True
+
+    def test_the_owners_own_preview_shows_unmarked_photos(self):
+        self.assertIn('unmarked.jpg', self.page(f'persons/{THOMAS}.html'))
+
+
+class KeywordReaderTests(unittest.TestCase):
+
+    def test_publish_keyword_ignores_case_and_spacing(self):
+        for kw in ('PUBLISH: Family Site', 'publish:family site', ' Publish :  FAMILY   SITE '):
+            self.assertTrue(is_publish_keyword(kw), kw)
+        for kw in ('PUBLISH: Family', 'PUBLISHED: Family Site', 'Family Site'):
+            self.assertFalse(is_publish_keyword(kw), kw)
+
+    def test_related_reads_person_event_and_place_codes_only(self):
+        self.assertEqual(related_keyword_target('RELATED: P-AAAAAAAAAA'), 'p-aaaaaaaaaa')
+        self.assertEqual(related_keyword_target('related:e-1111111111'), 'e-1111111111')
+        self.assertEqual(related_keyword_target('RELATED: l-aaaaaaaaaa'), 'l-aaaaaaaaaa')
+        self.assertIsNone(related_keyword_target('RELATED: s-1111111111'))
+        self.assertIsNone(related_keyword_target('RELATED: Grandma'))
+        self.assertIsNone(related_keyword_target('p-aaaaaaaaaa'))
+
+    def test_album_names_compare_without_case_or_spacing(self):
+        self.assertEqual(album_keyword_name('ALBUM:  The Farm '), 'The Farm')
+        self.assertEqual(album_name_key('the  farm'), album_name_key('The Farm'))
+        self.assertIsNone(album_keyword_name('ALBUMS: x'))
+
+    def test_site_settings(self):
+        self.assertEqual(site_photo_settings({})[:2], ('marked', []))
+        self.assertEqual(site_photo_settings({'site': {'photos': 'ALL', 'albums': 'Farm'}})[:2],
+                         ('all', ['Farm']))
+        mode, albums, warnings = site_photo_settings(
+            {'site': {'photos': 'everything', 'albums': ['A', ' ', 'B']}})
+        self.assertEqual((mode, albums), ('marked', ['A', 'B']))
+        self.assertEqual(len(warnings), 1)
+
+
+class LintSitePhotoTests(unittest.TestCase):
+    """W194 a marked photo with nowhere to live, W195 a listed album nobody
+    published, W196 a RELATED: code that names nothing."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        tep.build_fixture_archive(self.root)
+        (self.root / 'fha.yaml').write_text(
+            'roots:\n  documents: documents\n  photos: photos\n'
+            'site:\n  albums: [The Farm, Reunions]\n', encoding='utf-8')
+        (self.root / 'places' / 'places.yaml').write_text(
+            f'- id: {FAIRVIEW}\n  name: Fairview\n', encoding='utf-8')
+        _build_catalog(self.root, {
+            'homeless': ([], ['PUBLISH: Family Site'], None),
+            'in-album': ([], ['PUBLISH: Family Site', 'ALBUM: the  farm'], None),
+            'unlisted-album': ([], ['PUBLISH: Family Site', 'ALBUM: Vacations'], None),
+            'tagged': ([THOMAS], ['PUBLISH: Family Site'], None),
+            'related': ([], ['PUBLISH: Family Site', f'RELATED: {FAIRVIEW}'], None),
+            'bad-code': ([], ['PUBLISH: Family Site', 'RELATED: p-zzzzzzzzzz'], None),
+            'not-marked': ([], [], None),
+        })
+
+    def codes(self) -> dict[str, list[str]]:
+        findings, _reg = lint._run_lint_core(self.root, load_fha_yaml(self.root))
+        out: dict[str, list[str]] = {}
+        for f in findings:
+            if f.code in ('W194', 'W195', 'W196'):
+                out.setdefault(f.code, []).append(f'{f.path} {f.message}')
+        return out
+
+    def test_a_marked_photo_with_no_home_is_reported(self):
+        w194 = ' '.join(self.codes().get('W194', []))
+        self.assertIn('homeless', w194)
+        self.assertIn('unlisted-album', w194)
+        self.assertIn('bad-code', w194)
+        for fine in ('in-album', 'tagged', 'related', 'not-marked'):
+            self.assertNotIn(f'photos/{fine}.jpg', w194)
+
+    def test_a_listed_album_no_published_photo_carries_is_reported(self):
+        w195 = self.codes().get('W195', [])
+        self.assertEqual(len(w195), 1, w195)
+        self.assertIn('Reunions', w195[0])
+
+    def test_a_related_code_that_names_nothing_is_reported(self):
+        w196 = self.codes().get('W196', [])
+        self.assertEqual(len(w196), 1, w196)
+        self.assertIn('p-zzzzzzzzzz', w196[0])
+
+    def test_no_catalog_means_no_photo_findings(self):
+        (self.root / '.cache' / 'photos.sqlite').unlink()
+        self.assertEqual(self.codes(), {})
+
+
+if __name__ == '__main__':
+    unittest.main()
