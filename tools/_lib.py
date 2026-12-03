@@ -9450,10 +9450,10 @@ def question_priority(value: str) -> str | None:
     with no `priority:` line is `normal` (SPEC §17b). None means the line holds
     some other word ("urgent", "hi"); `fha report` then lists the question as
     normal and `fha lint` (W190) names the line, so nothing drops out of view.
-    A `# ...` note after the word is ignored: the questions template ships one
+    A ` # ...` note after the word is ignored: the questions template ships one
     on its example line, and a copy that keeps it is still `high`.
     """
-    word = (value or '').split('#', 1)[0].strip().lower()
+    word = re.split(r'\s#', value or '', maxsplit=1)[0].strip().lower()
     if not word:
         return 'normal'
     return word if word in QUESTION_PRIORITIES else None

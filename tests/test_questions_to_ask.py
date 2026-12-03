@@ -62,7 +62,8 @@ class ParseAskAndPriorityTests(unittest.TestCase):
         # a copy that keeps the explanation is still a high-priority question.
         self.assertEqual(question_priority(
             'high           # optional: high, normal or low (no line means normal)'), 'high')
-        self.assertEqual(question_priority('# optional: high, normal or low'), 'normal')
+        # A word written as a tag is not a note: it still gets W190's warning.
+        self.assertIsNone(question_priority('#high'))
 
 
 class _Archive(unittest.TestCase):
