@@ -4241,5 +4241,93 @@ class PlausibilityReimportPlanTestCase(_ReimportCase):
         self.assertNotIn('cannot all be true', out)
 
 
+def _ancestry_family(frel: str | None, mrel: str | None, pedi: str | None = None) -> str:
+    """An Ancestry-style family: a father, a mother born 1840, and a son born
+    1900 when she was 60, the tie's nature written as _FREL/_MREL under CHIL."""
+    chil = ['1 CHIL @C1@']
+    if frel:
+        chil.append(f'2 _FREL {frel}')
+    if mrel:
+        chil.append(f'2 _MREL {mrel}')
+    famc = ['1 FAMC @F1@'] + ([f'2 PEDI {pedi}'] if pedi else [])
+    lines = ['0 HEAD', '1 SOUR Ancestry.com Family Trees', '1 GEDC', '2 VERS 5.5.1',
+             '1 CHAR UTF-8',
+             '0 @H1@ INDI', '1 NAME John /Price/', '1 SEX M', '1 BIRT', '2 DATE 1838',
+             '1 FAMS @F1@',
+             '0 @W1@ INDI', '1 NAME Mary /Price/', '1 SEX F', '1 BIRT', '2 DATE 1840',
+             '1 FAMS @F1@',
+             '0 @C1@ INDI', '1 NAME Thomas /Price/', '1 SEX M', '1 BIRT', '2 DATE 1900',
+             *famc,
+             '0 @F1@ FAM', '1 HUSB @H1@', '1 WIFE @W1@', *chil, '0 TRLR']
+    return '\n'.join(lines) + '\n'
+
+
+class AncestryChildTieTestCase(_ArchiveCase):
+    """#508: Ancestry and Family Tree Maker mark an adopted child with
+    `_FREL Adopted` / `_MREL Adopted` under the family's CHIL line. The
+    import must bring that in as an adoptive tie, not a birth tie, so Mary
+    Price is not called Thomas's birth mother and the plan raises no false
+    alarm about her age."""
+
+    def _plan(self, text: str):
+        ged = Path(self._tmp.name) / 'price.ged'
+        ged.write_text(text, encoding='utf-8')
+        return gedcom_import.build_plan(self.archive, self.config, ged)
+
+    @staticmethod
+    def _ties(plan) -> dict[str | None, list[str]]:
+        names = {s.pid: s.name for s in plan.stubs}
+        ties = [c for c in plan.claims if c.claim_type == 'relationship']
+        return {c.subtype: sorted(names[p] for p in c.roles['parent']) for c in ties}
+
+    def test_adopted_by_both_is_one_adoptive_tie_and_no_age_alarm(self) -> None:
+        plan = self._plan(_ancestry_family('Adopted', 'Adopted'))
+        self.assertEqual(self._ties(plan), {'adoptive': ['John Price', 'Mary Price']})
+        self.assertEqual(plan.plausibility, [])
+        self.assertNotIn('_FREL', dict(plan.unread_top))
+        self.assertNotIn('_MREL', dict(plan.unread_top))
+
+    def test_without_the_tags_the_age_alarm_still_rings(self) -> None:
+        # The control: the same family read as a birth tie is still flagged.
+        plan = self._plan(_ancestry_family(None, None))
+        self.assertEqual(self._ties(plan), {None: ['John Price', 'Mary Price']})
+        self.assertEqual(len(plan.plausibility), 1, plan.plausibility)
+
+    def test_mixed_natures_split_into_two_ties(self) -> None:
+        plan = self._plan(_ancestry_family('Natural', 'Adopted'))
+        self.assertEqual(self._ties(plan), {None: ['John Price'], 'adoptive': ['Mary Price']})
+        self.assertEqual(plan.plausibility, [])
+        adoptive = next(c for c in plan.claims if c.subtype == 'adoptive')
+        self.assertIn('Thomas Price is a child (adoptive) of Mary Price', adoptive.value)
+
+    def test_step_and_foster_words(self) -> None:
+        plan = self._plan(_ancestry_family('Step', 'Foster'))
+        self.assertEqual(self._ties(plan), {'step': ['John Price'], 'foster': ['Mary Price']})
+
+    def test_pedi_wins_over_frel_and_mrel(self) -> None:
+        plan = self._plan(_ancestry_family('Adopted', 'Adopted', pedi='birth'))
+        self.assertEqual(self._ties(plan), {None: ['John Price', 'Mary Price']})
+        self.assertNotIn('_FREL', dict(plan.unread_top))   # read, then overruled
+        plan = self._plan(_ancestry_family('Natural', 'Natural', pedi='adopted'))
+        self.assertEqual(self._ties(plan), {'adoptive': ['John Price', 'Mary Price']})
+
+
+class EditorLineNumbersTestCase(_ArchiveCase):
+    """#508: a NOTE pasted from a web page can hold a line separator (U+2028),
+    a form feed or 0x85. An editor shows those inside one line, so the plan's
+    line numbers after it must not run one too high."""
+
+    def test_odd_separators_inside_a_line_do_not_shift_line_numbers(self) -> None:
+        ged = Path(self._tmp.name) / 'note.ged'
+        ged.write_text('0 HEAD\n1 SOUR App\n1 CHAR UTF-8\n'
+                       '0 @I1@ INDI\n1 NAME Rose /Hartley/\n'
+                       '1 NOTE From the web\u2028page\x0cwith\x85breaks\n'
+                       '1 BIRT\n2 DATE 1878\n0 TRLR\n', encoding='utf-8')
+        plan = gedcom_import.build_plan(self.archive, self.config, ged)
+        birth = next(c for c in plan.claims if c.claim_type == 'birth')
+        self.assertEqual(birth.anchor, 'line 7')
+        self.assertEqual(plan.line_count, 9)
+
+
 if __name__ == '__main__':
     unittest.main()

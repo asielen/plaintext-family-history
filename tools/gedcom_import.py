@@ -236,10 +236,23 @@ _EVENT_MAP: dict[str, tuple[str, str]] = {
     '_MILT': ('military', 'military service'),
 }
 
-# FAMC PEDI value → relationship subtype (SPEC §8.2). `birth` (and absence)
+# The word a tree uses for a child's tie (FAMC PEDI, or Ancestry/Family Tree
+# Maker's _FREL/_MREL under FAM.CHIL) → relationship subtype (SPEC §8.2), so
+# an adopted child comes in as adopted. A birth word (or none, or "unknown")
 # is the biological default and stays unwritten; anything unlisted passes
 # through as free text - the subtype vocabulary is mostly closed, not sealed.
-_PEDI_SUBTYPES = {'adopted': 'adoptive', 'foster': 'foster'}
+_PEDI_SUBTYPES = {'adopted': 'adoptive', 'foster': 'foster', 'step': 'step',
+                  'guardian': 'guardian'}
+_BIRTH_TIE_WORDS = {'', 'birth', 'natural', 'biological', 'unknown', 'private'}
+
+
+def _tie_subtype(raw: str) -> str | None:
+    """A tree's word for a child's tie as a relationship subtype; None for a
+    birth tie, which is the unwritten default."""
+    word = raw.strip().lower()
+    if word in _BIRTH_TIE_WORDS:
+        return None
+    return _PEDI_SUBTYPES.get(word, word)
 
 # Administrative audit stamps most programs put on every record (CHAN = last
 # changed, CREA = created). They carry a DATE but are metadata about the file,
@@ -430,6 +443,17 @@ def _decode_gedcom_bytes(raw: bytes, path: Path) -> str:
         )
 
 
+def _editor_lines(text: str) -> list[str]:
+    """The file's lines as his editor numbers them, so "line 412" in the plan
+    is line 412 on his screen. Only a newline, a carriage return or the pair
+    ends a line; `str.splitlines()` also splits on a form feed, U+2028 and
+    0x85, which a note pasted from a web page can hold."""
+    lines = re.split(r'\r\n|\r|\n', text)
+    if lines and lines[-1] == '':
+        lines.pop()
+    return lines
+
+
 def parse_gedcom(text: str) -> tuple[list[_Node], list[str], list[int]]:
     """Parse GEDCOM text into a list of level-0 record nodes.
 
@@ -454,7 +478,7 @@ def parse_gedcom(text: str) -> tuple[list[_Node], list[str], list[int]]:
     last_level = 0
     malformed: list[str] = []
     joined: list[int] = []
-    lines = text.splitlines()
+    lines = _editor_lines(text)
     # Whether the file has level-less lines at all. This keeps the plain
     # "starts with a digit" test on purpose: a line reported by the stricter
     # _looks_like_level must never switch the prose rule off for the file.
@@ -1385,20 +1409,22 @@ def _map_family(
     consumed.add(id(fam))
     claims: list[_Claim] = []
 
-    def _resolve(tag: str) -> list[str]:
+    def _resolve(tag: str) -> list[_Node]:
         out = []
         for node in fam.children_tagged(tag):
             consumed.add(id(node))
             ref = node.value.strip()
             if ref in xref_pid:
-                out.append(ref)
+                out.append(node)
             else:
                 warnings.append(
                     f'family {fam.xref} points at {ref} ({tag}) which is not in the '
                     'file; that link was skipped (the filed copy keeps the reference).')
         return out
 
-    spouses = _resolve('HUSB') + _resolve('WIFE')
+    husbands = [n.value.strip() for n in _resolve('HUSB')]
+    wives = [n.value.strip() for n in _resolve('WIFE')]
+    spouses = husbands + wives
     children = _resolve('CHIL')
     spouse_pids = [xref_pid[x] for x in spouses]
 
@@ -1450,24 +1476,43 @@ def _map_family(
     if div is not None:
         _couple_event(div, 'divorce', 'divorced (from)')
 
-    for child_xref in children:
+    for chil in children:
+        child_xref = chil.value.strip()
         child_pid = xref_pid[child_xref]
-        subtype_raw = pedi.get((child_xref, fam.xref), '')
-        subtype = _PEDI_SUBTYPES.get(subtype_raw, subtype_raw or None)
-        if subtype_raw in ('birth', ''):
-            subtype = None      # biological is the unwritten default (§8.2)
-        parent_names = ' and '.join(names.get(x) or xref_pid[x] for x in spouses) or 'unknown parents'
+        # An adopted child in an Ancestry tree comes in as adopted, and a
+        # child adopted by only one parent keeps a birth tie to the other:
+        # Ancestry and Family Tree Maker write each parent's tie as
+        # _FREL/_MREL under CHIL. A PEDI on the child's FAMC speaks for both
+        # parents and wins; parents of differing nature become one claim each.
+        frel, mrel = chil.child('_FREL'), chil.child('_MREL')
+        for node in (frel, mrel):
+            if node is not None:
+                consumed.add(id(node))
+        pedi_raw = pedi.get((child_xref, fam.xref), '')
+        if pedi_raw:
+            nature_of = {x: _tie_subtype(pedi_raw) for x in spouses}
+        else:
+            nature_of = {x: _tie_subtype(frel.value if frel else '') for x in husbands}
+            nature_of.update({x: _tie_subtype(mrel.value if mrel else '') for x in wives})
+        groups: dict[str | None, list[str]] = {}
+        for x in spouses:
+            groups.setdefault(nature_of[x], []).append(x)
+        if not groups:
+            groups[_tie_subtype(pedi_raw)] = []
         child_name = names.get(child_xref) or child_pid
-        nature = f' ({subtype})' if subtype else ''
-        claims.append(_Claim(
-            cid=cid_pool.pop(0), claim_type='relationship',
-            value=f'{child_name} is a child{nature} of {parent_names} (GEDCOM {fam.xref})',
-            persons=[child_pid] + spouse_pids, date=None, place_text=None,
-            confidence='low', anchor=f'line {fam.line}',
-            subtype=subtype,
-            roles={'child': child_pid, 'parent': list(spouse_pids)},
-            fam_xref=fam.xref,
-        ))
+        for subtype, parents in groups.items():
+            parent_pids = [xref_pid[x] for x in parents]
+            parent_names = ' and '.join(names.get(x) or xref_pid[x] for x in parents) or 'unknown parents'
+            nature = f' ({subtype})' if subtype else ''
+            claims.append(_Claim(
+                cid=cid_pool.pop(0), claim_type='relationship',
+                value=f'{child_name} is a child{nature} of {parent_names} (GEDCOM {fam.xref})',
+                persons=[child_pid] + parent_pids, date=None, place_text=None,
+                confidence='low', anchor=f'line {fam.line}',
+                subtype=subtype,
+                roles={'child': child_pid, 'parent': parent_pids},
+                fam_xref=fam.xref,
+            ))
     return claims
 
 
@@ -3761,7 +3806,7 @@ def build_plan(archive_root: Path, fha_config: dict, ged_path: Path, *,
 
     plan = ImportPlan(
         archive_root=archive_root, ged_path=ged_path, ged_hash=ged_hash,
-        line_count=len(text.splitlines()),
+        line_count=len(_editor_lines(text)),
         sid=sid, slug=slug, doc_dest_path=doc_dest, doc_dest_alias=doc_alias,
         record_path=record_path, title=title,
         repository=repository or 'unknown genealogy program',
