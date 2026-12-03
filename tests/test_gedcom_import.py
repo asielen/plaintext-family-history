@@ -4390,6 +4390,16 @@ class AncestryChildTieNewerDownloadTestCase(_ArchiveCase):
         self.assertEqual({f.claim.subtype: f.outcome for f in plan.facts
                           if f.claim.claim_type == 'relationship'}, {'adoptive': 'new'})
 
+    def test_every_tie_he_deleted_stays_deleted(self) -> None:
+        # He took Thomas's parent links out of the first import; the same
+        # tree downloaded again must not bring them back.
+        record = self._import_v1('Natural', 'Adopted')
+        text = record.read_text(encoding='utf-8')
+        start = text.index('- value: Thomas Price is a child')
+        record.write_text(text[:start], encoding='utf-8')
+        self.assertEqual(self._ties_planned('Natural', 'Adopted'),
+                         {None: 'decided', 'adoptive': 'decided'})
+
     def test_a_nature_he_changed_by_hand_is_not_offered_again(self) -> None:
         # He read the adoption papers and made the tie a birth tie; the same
         # tree downloaded again must not offer the adoption back.

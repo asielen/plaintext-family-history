@@ -2048,7 +2048,7 @@ def _read_prior_imports(archive_root: Path, fha_config: dict, record_paths: list
             continue
         priors.append(_read_prior_import(
             archive_root, fha_config, path, rec, sid, alias_map, by_pid,
-            audits.get(sid, {})))
+            audits.get(sid, {}), is_update=bool(updated.get(sid))))
     # Newest first. `created:` is only a day: on the same day an update comes
     # after every import it updated (the more it updated, the later it is),
     # never in the order of its random id, or which download's record
@@ -2097,7 +2097,8 @@ def _read_filed_copy(archive_root: Path, fha_config: dict,
 
 def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: dict,
                        sid: str, alias_map, by_pid: dict[str, dict],
-                       audit: dict[str, tuple[str, str]]) -> _PriorImport:
+                       audit: dict[str, tuple[str, str]],
+                       is_update: bool = False) -> _PriorImport:
     """One earlier import: its people (who each record number became) and its
     statements, each tied to its line in the filed copy when that can be read."""
     meta = rec.get('meta') or {}
@@ -2260,12 +2261,17 @@ def _read_prior_import(archive_root: Path, fha_config: dict, path: Path, rec: di
                 continue
             have = on_file.get(key)
             gone = {id(s) for s in now}
-            if have is None:
-                # This record holds no tie for the child: an update files only
-                # what changed, and which reading it was compared under cannot
-                # be told. Neither is counted as a tie he deleted, or a newer
-                # download's adoption would be held back as one he removed.
+            if have is None and is_update:
+                # An update holding no tie for the child filed none: it files
+                # only what changed, and which reading it was compared under
+                # cannot be told. Neither is counted as a tie he deleted, or a
+                # newer download's adoption would be held back as one he removed.
                 old_statements = [s for s in old_statements if id(s) not in gone]
+            elif have is None:
+                # A first import's ties he deleted, made under either reading:
+                # both stay deleted, so the next download does not bring back
+                # a parent link he took out.
+                old_statements += before
             elif key not in named and have == _shape(before):
                 old_ties[key] = before
                 old_statements = [s for s in old_statements if id(s) not in gone] + before
