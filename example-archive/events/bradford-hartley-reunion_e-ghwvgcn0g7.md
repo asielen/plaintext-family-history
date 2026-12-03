@@ -13,6 +13,7 @@ people:
   - "[[p-2b3c4d5e6f|James Robert Bradford]]"
   - "[[p-3c4d5e6f7g|Carol Anne Simmons]]"
   - "[[p-0a1b2c3d4e|Alex James Bradford]]"
+series: Bradford and Hartley reunions
 created: 2026-11-29
 ---
 

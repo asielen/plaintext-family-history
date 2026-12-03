@@ -823,7 +823,8 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
             # print A's orphaned back; suggesting it would file print B's
             # writing on print A's record (#209 audit; the same rule
             # `process._find_back_sibling` applies).
-            if candidate_parsed.variant_id is not None or candidate_parsed.is_crop:
+            if (candidate_parsed.variant_id is not None or candidate_parsed.is_crop
+                    or candidate_parsed.is_restored):
                 continue
             if grouping_stem(candidate_parsed).lower() == base_id_norm:
                 matches.append(candidate)
@@ -1125,7 +1126,7 @@ def _main_image_rank(parsed) -> int:
     group share a base name, so the selector's attachment rule never applies
     here.
     """
-    if parsed.is_crop:
+    if parsed.is_crop or parsed.is_restored:
         return 3
     if parsed.variant_id is None and parsed.part_kind == 'none':
         return 0
@@ -1152,6 +1153,8 @@ def _what_the_scan_is(parsed) -> str:
         return f'print {parsed.variant_id.upper()} (a second copy)'
     if parsed.is_crop:
         return 'a cropped copy'
+    if parsed.is_restored:
+        return 'a restored copy'
     if parsed.part_kind == 'bw':
         return 'a black-and-white copy'
     return 'another scan of the photo'

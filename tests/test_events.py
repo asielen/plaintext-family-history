@@ -471,7 +471,8 @@ class LintEventTests(_EventArchive):
 
 
 class ExampleArchiveEventsTests(unittest.TestCase):
-    """The three example events read cleanly and raise no event warning."""
+    """The four example events (two of them a reunion series) read cleanly and
+    raise no event warning."""
 
     def test_example_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -479,7 +480,7 @@ class ExampleArchiveEventsTests(unittest.TestCase):
             shutil.copytree(ROOT / 'example-archive', root,
                             ignore=shutil.ignore_patterns('generated', '.cache'))
             events = read_events(root)
-            self.assertEqual(len(events), 3)
+            self.assertEqual(len(events), 4)
             self.assertTrue(all(e.readable for e in events))
             findings, _reg = lint._run_lint_core(root, load_fha_yaml(root))
             self.assertEqual([f for f in findings if f.code in (

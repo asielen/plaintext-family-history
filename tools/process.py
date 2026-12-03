@@ -1530,7 +1530,8 @@ def _find_back_sibling(file_path: Path) -> Path | None:
     case for a source-stub sidecar).
     """
     parsed = parse_media_filename(file_path.stem)
-    if parsed.variant_id is not None or parsed.part_kind != 'none' or parsed.is_crop:
+    if (parsed.variant_id is not None or parsed.part_kind != 'none' or parsed.is_crop
+            or parsed.is_restored):
         return None
     base_id = parsed.base_id.lower()
     try:
@@ -1553,7 +1554,9 @@ def _find_back_sibling(file_path: Path) -> Path | None:
         # print, and a crop of the back is a detail of it, not a second back.
         # Neither may make the real back look ambiguous (#200, #209 audit;
         # doctor's `_find_back_on_disk` applies the same rule).
-        if candidate_parsed.variant_id is not None or candidate_parsed.is_crop:
+        # A restored copy of the back is a version of it, never the back.
+        if (candidate_parsed.variant_id is not None or candidate_parsed.is_crop
+                or candidate_parsed.is_restored):
             continue
         if candidate_parsed.base_id.lower() == base_id:
             matches.append(candidate)

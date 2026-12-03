@@ -174,6 +174,10 @@ from _lib import (
     RECORDS_TO_GET_REL,             # W182: notes/records-to-get.md (SPEC §17d)
     read_records_to_get,
     records_to_get_path,
+    NARRATIVES_REL,                 # W191: notes/narratives/ (SPEC §17e)
+    narrative_paths, read_narrative,
+    read_household,                 # W192: a census source's ## Household block (SPEC §14)
+    TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
     source_original_problem,        # W182: a source `original:` the tools cannot read
     source_documents_layout,        # W183, W184: SPEC §12.1's rule, the one reorganize moves by
     DOCUMENTS_TYPE_FOLDERS,
@@ -419,6 +423,10 @@ configure_utf8_stdout()
 #    _check_records_to_get       - W182: a notes/records-to-get.md line the tools
 #                                   cannot read (no person, no heading, a stamp
 #                                   with no date)
+#    _check_story_records        - W191-W193: a narrative (SPEC §17e) or a census
+#                                   ## Household block (§14) the tools cannot read,
+#                                   or linking nothing; a summary: or series: that
+#                                   is not one line of text
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
 #    _check_question_priority    - W190: a question's priority: that is not
@@ -5026,6 +5034,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W182: lines in notes/records-to-get.md the tools cannot read (SPEC §17d)
     _check_records_to_get(registry, findings)
 
+    # W191-W193: narratives, census households, summary and series lines
+    _check_story_records(registry, findings)
+
     # W183, W184: documents loose or left behind where `fha reorganize`
     # would move them (SPEC §12.1)
     _check_source_folders(registry, findings)
@@ -6152,6 +6163,89 @@ def _check_records_to_get(registry: Registry, findings: list[Finding]) -> None:
             findings.append(Finding('W', 'W182', path,
                 f'Line {entry["line"]} of {RECORDS_TO_GET_REL} ({entry["text"][:60]!r}): '
                 f'{problem}.'))
+
+
+# ── W191-W193: what the family site's story pages read (SPEC §14, §15a, §17e) ─
+#
+# A narrative, a census household or a summary line written so the tools
+# cannot read it would drop out of the family site with nothing said: a story
+# with no page, a household with no rows, a summary that never shows. Each
+# warning names the file and the fix; nothing is edited.
+
+def _read_text_quietly(path: Path) -> str:
+    """The file's text, or '' when it cannot be read (W191 says so)."""
+    try:
+        return path.read_text(encoding='utf-8-sig')
+    except (OSError, UnicodeDecodeError):
+        return ''
+
+
+def _id_like(ref: str) -> bool:
+    return bool(re.fullmatch(r'[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}', ref or '', re.I))
+
+
+def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
+    """W191 a narrative the site cannot read, or one linking a record that is
+    not in the archive; W192 a `## Household` block the tools cannot read, or
+    a row linking a person who is not in the archive; W193 a person's
+    `summary:` or an event's `series:` that is not one line of text."""
+    known = set(registry.all_known_ids())
+    # An ID kept in a record's aliases: (a source merged into another, SPEC
+    # §9) still resolves, so a story naming it is pointed at the survivor
+    # (W107), never told the record is gone.
+    for meta in list(registry.source_meta.values()) + list(registry.person_meta.values()):
+        aliases = meta.get('aliases') if isinstance(meta, dict) else None
+        for alias in aliases if isinstance(aliases, list) else []:
+            if _id_like(str(alias)):
+                known.add(normalize_id(str(alias)))
+    for path in narrative_paths(registry.archive_root):
+        narrative = read_narrative(path)
+        rel = f'{NARRATIVES_REL}/{path.name}'
+        for problem in narrative['problems']:
+            findings.append(Finding('W', 'W191', path, f'The story {rel} {problem}.'))
+        fm = FRONT_RE.match(_read_text_quietly(path))
+        if fm:
+            _check_frontmatter_text_cut_by_hash(path, fm.group(1),
+                                                {'title': TEXT, 'summary': TEXT}, findings)
+        for key in ('people', 'places', 'events', 'sources'):
+            for ref in narrative[key]:
+                if _id_like(ref) and normalize_id(ref) not in known:
+                    findings.append(Finding('W', 'W191', path,
+                        f'The story {rel} lists {ref} under `{key}:`, and no record has that '
+                        'ID. Check the spelling with `fha find`, or remove the line.'))
+    for sid, body in sorted(registry.source_bodies.items()):
+        household, problems = read_household(body)
+        path = registry.source_paths.get(sid)
+        for problem in problems:
+            findings.append(Finding('W', 'W192', path, f'Source {sid}: {problem}.'))
+        for row in (household or {}).get('rows', []):
+            for ref in row['refs']:
+                if _id_like(ref) and not registry.has_person(ref):
+                    findings.append(Finding('W', 'W192', path,
+                        f'Source {sid}: row {row["number"]} of the household links {ref}, '
+                        'and no person has that ID. Check it with `fha find`, or write the '
+                        'name as the census gives it.'))
+    for pid, meta in sorted(registry.person_meta.items()):
+        if 'summary' not in meta:
+            continue
+        value = meta.get('summary')
+        if isinstance(value, (list, dict)) or '\n' in str(value or '').strip():
+            paths = registry.person_profile_paths.get(pid) or [None]
+            findings.append(Finding('W', 'W193', paths[0],
+                f'Person {pid}: `summary:` should be one sentence on one line, like '
+                '`summary: Railroad bookkeeper who raised three children in Fairview.`, '
+                'so the site can show it under the name.'))
+    for event in registry.events:
+        value = (getattr(event, 'meta', None) or {}).get('series')
+        if isinstance(value, (list, dict)):
+            findings.append(Finding('W', 'W193', event.path,
+                f'Event {event.id or event.path.name}: `series:` should be the name of the '
+                'series as plain text, like `series: Hartley reunions`, so its other events '
+                'can be listed beside it.'))
+        fm = FRONT_RE.match(_read_text_quietly(event.path))
+        if fm:
+            _check_frontmatter_text_cut_by_hash(event.path, fm.group(1),
+                                                {'title': TEXT, 'series': TEXT}, findings)
 
 
 # ── W183, W184: documents out of their source's folder (SPEC §12.1) ─────────
