@@ -3438,9 +3438,11 @@ def _person_alias_gaps(meta: dict, pid: str) -> tuple[list[str], bool]:
     present = {alias_entry_key(a) for a in aliases if a is not None}
     missing = [] if normalize_id(pid) in present else [fmt_id_display(pid)]
     missing += [v for v in person_alias_mirror(meta) if v.lower() not in present]
-    public = {v.lower() for v in person_alias_mirror(meta)}
+    # A private name copied in with two spaces or a separate accent mark is
+    # still the private name (`same_name_key`).
+    public = {same_name_key(v) for v in person_alias_mirror(meta)}
     restricted = person_restricted_names(meta)
-    return missing, bool((restricted - public) & present)
+    return missing, bool((restricted - public) & {same_name_key(a) for a in present})
 
 
 def _name_marked_private_field(meta: dict) -> str | None:

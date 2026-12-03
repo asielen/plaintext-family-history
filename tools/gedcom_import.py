@@ -1191,12 +1191,13 @@ def _event_words(verb: str, node: _Node) -> str:
 
 def _source_citation_bits(node: _Node, sour_titles: dict[str, str],
                           sour_use: Counter) -> list[str]:
-    """Resolve an event's SOUR children to citation titles (and count usage).
+    """Resolve a node's SOUR children to citation titles (and count usage).
 
     A pointer (`2 SOUR @S1@`) resolves to that record's TITL (falling back to
     the xref); an inline text SOUR is used verbatim. These are the persona's
-    years of citations - they ride each claim's notes as research leads, and
-    their presence lifts confidence to medium."""
+    years of citations. On an event they ride the claim's notes as research
+    leads and lift confidence to medium; on a person or a name they only
+    count toward the record's list of cited sources."""
     bits: list[str] = []
     for s in node.children_tagged('SOUR'):
         ref = s.value.strip()
@@ -1236,6 +1237,14 @@ def _map_individual(
         nsfx_node = n.child('NSFX')
         if nsfx_node:
             consumed.add(id(nsfx_node))
+    # A source his tree cites on the person as a whole (`1 SOUR`) or on the
+    # name (`2 SOUR` under NAME) is a research lead like an event's: it joins
+    # the record's list of cited sources. It rides no claim's notes, since
+    # it backs no one statement (#450).
+    for holder in [indi, *names]:
+        _source_citation_bits(holder, sour_titles, sour_use)
+        for s in holder.children_tagged('SOUR'):
+            consumed.add(id(s))
     display, given, surname = ('', '', '')
     variants: list[str] = []
     if names:
@@ -1294,7 +1303,7 @@ def _map_individual(
 
     for node in indi.children:
         tag = node.tag
-        if tag in ('NAME', 'SEX'):
+        if tag in ('NAME', 'SEX', 'SOUR'):
             continue
         if tag == 'FAMS':
             consumed.add(id(node))      # families come from the FAM records
@@ -4146,7 +4155,7 @@ def _render_source_record(plan: ImportPlan, today: str) -> str:
         ]
         for title, count in plan.cited_sources:
             plural = 's' if count != 1 else ''
-            lines.append(f'- {title} (cited by {count} event{plural})')
+            lines.append(f'- {title} (cited {count} time{plural})')
     if plan.parent_tie_tags:
         lines += ['', _TIES_READ_NOTE]
     lines.extend(_photo_notes_lines(plan, _planned_link_writer(plan)))
