@@ -88,7 +88,7 @@ The names you can change are listed in DESIGN.md under "Tokens". The main ones: 
 }
 ```
 
-**If your `custom.css` already sets things.** Colours set with `--paper`, `--accent`, `--ink`, `--muted` and the other names in DESIGN.md work as they say. `--paper` is the white page itself, so a cream `--paper` gives a cream page (on light screens; dark mode keeps its own dark page). A rule that names a typeface the site does not ship (Fraunces or Literata, for example) falls back to Georgia unless that font is installed on the reader's computer; set `--font-serif` and `--font-sans` instead.
+**If your `custom.css` already sets things.** Colours set with `--paper`, `--accent`, `--ink`, `--muted` and the other names in DESIGN.md work as they say. `--paper` is the white page itself, so a cream `--paper` gives a cream page (on light screens; dark mode keeps its own dark page). A printed page always comes out on white paper with black ink; to change a printed colour, put it in `@media print { html:root { … } }`, with `html:root` as for dark screens. A rule that names a typeface the site does not ship (Fraunces or Literata, for example) falls back to Georgia unless that font is installed on the reader's computer; set `--font-serif` and `--font-sans` instead.
 
 **Where to find it.** In an archive set up with `fha install`, the site design lives in the hidden `.fha/` folder with the tools, so the file is `.fha/design/custom.css`. (An archive whose tools sit at the top level instead has it at `design/custom.css`.) An update never overwrites it.
 

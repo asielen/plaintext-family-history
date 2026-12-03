@@ -135,6 +135,43 @@ class DarkModeTests(unittest.TestCase):
         printed = _block_after(css[start:], '@media print')
         self.assertRegex(printed, r'html:root\s*\{')
 
+    def _light_colour_tokens(self) -> set:
+        """Every token in the light :root block that holds a colour: a hex
+        value, or a var() pointing at another colour token."""
+        css = _rules_only(_css())
+        light = css[css.index(':root {'):]
+        light = light[:light.index('}')]
+        tokens = set()
+        for name, value in re.findall(r'(--[\w-]+)\s*:\s*([^;]+);', light):
+            value = value.strip()
+            if value.startswith('#') or re.fullmatch(r'var\(--[\w-]+\)', value):
+                if not re.match(r'--(font|text|space|page-pad|measure|content|figure|sheet)', name):
+                    tokens.add(name)
+        return tokens
+
+    def test_dark_names_every_colour_token(self):
+        # An owner who sets any colour in custom.css (`--link`, not just
+        # `--accent`) must not have it carry into dark mode: the dark block
+        # names every colour token, the ones that only point at another too.
+        css = _rules_only(_css())
+        dark = _block_after(css, '@media (prefers-color-scheme: dark)')
+        tokens = self._light_colour_tokens()
+        self.assertIn('--link', tokens)
+        for token in sorted(tokens):
+            with self.subTest(token):
+                self.assertRegex(dark, re.escape(token) + r'\s*:')
+
+    def test_a_saved_picture_uses_the_print_colours(self):
+        # "Save as a picture" on a dark screen copies the chart in the light
+        # colours print uses, so the two blocks set the same tokens.
+        css = _rules_only(_css())
+        on_request = _block_after(css, 'html:root[data-fha-light]')
+        start = css.rfind('@media print')
+        printed = _block_after(_block_after(css[start:], '@media print'), 'html:root')
+        tokens = lambda b: set(re.findall(r'(--[\w-]+)\s*:', b))
+        self.assertEqual(tokens(on_request), tokens(printed))
+        self.assertTrue(self._light_colour_tokens() <= tokens(printed))
+
     def test_print_resets_every_colour_a_dark_screen_changes(self):
         # Printing from a phone in dark mode still gives white paper with
         # readable ink: every colour token the dark block sets is set again

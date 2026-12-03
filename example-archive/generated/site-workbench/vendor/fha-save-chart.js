@@ -144,12 +144,36 @@
     return '#ffffff';
   }
 
+  function darkScreen() {
+    return !!(global.matchMedia && global.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+
+  // Put the page in its light colours (styles.css, html:root[data-fha-light])
+  // and return the function that takes it back out. A page already marked is
+  // left as it is.
+  function setLight(root) {
+    if (!root || root.hasAttribute('data-fha-light')) return null;
+    root.setAttribute('data-fha-light', '');
+    return function () { root.removeAttribute('data-fha-light'); };
+  }
+
   function buildCopy(live) {
     var vb = viewBoxOf(live);
     if (!vb) return null;
     var copy = live.cloneNode(true);
     var drop = [];
-    inlineStyles(live, copy, drop);
+    // On a dark screen, copy the chart in the light print colours, so the
+    // saved picture is a white sheet with dark ink, ready to print. The
+    // attribute is set and removed before the browser paints, so the page
+    // itself never changes on screen.
+    var lightOn = darkScreen() ? setLight(global.document.documentElement) : null;
+    var bg;
+    try {
+      inlineStyles(live, copy, drop);
+      bg = backgroundUnder(live);
+    } finally {
+      if (lightOn) lightOn();
+    }
     drop.forEach(function (el) { if (el.parentNode) el.parentNode.removeChild(el); });
     cleanCopy(copy);
     copy.removeAttribute('style');
@@ -157,7 +181,6 @@
     copy.setAttribute('viewBox', vb.join(' '));
     copy.setAttribute('width', String(Math.ceil(vb[2])));
     copy.setAttribute('height', String(Math.ceil(vb[3])));
-    var bg = backgroundUnder(live);
     var rect = global.document.createElementNS(SVGNS, 'rect');
     rect.setAttribute('x', String(vb[0]));
     rect.setAttribute('y', String(vb[1]));
@@ -258,7 +281,8 @@
     return built ? svgText(built.svg) : null;
   }
 
-  var api = { attach: attach, pngScale: pngScale, svgFor: svgFor, backgroundUnder: backgroundUnder };
+  var api = { attach: attach, pngScale: pngScale, svgFor: svgFor, backgroundUnder: backgroundUnder,
+              setLight: setLight };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (global.document) {
     global.FhaSaveChart = api;

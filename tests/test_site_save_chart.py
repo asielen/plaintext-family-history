@@ -103,6 +103,30 @@ class SaveChartScriptTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_a_chart_saved_on_a_dark_screen_is_copied_in_light_colours(self):
+        # On a phone in dark mode the saved picture is still white paper with
+        # dark ink: the page is marked light while the chart is copied, and
+        # the mark always comes off again.
+        code = ("var c=require(process.argv[1]);"
+                "var a={};var root={hasAttribute:function(k){return k in a;},"
+                "setAttribute:function(k,v){a[k]=v;},removeAttribute:function(k){delete a[k];}};"
+                "var off=c.setLight(root);"
+                "if(!('data-fha-light' in a))throw new Error('not marked');"
+                "off();"
+                "if('data-fha-light' in a)throw new Error('mark left on');"
+                "a['data-fha-light']='';"
+                "if(c.setLight(root)!==null)throw new Error('took over an existing mark');")
+        r = subprocess.run(['node', '-e', code, str(SAVE_JS)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_the_light_mark_is_always_taken_off(self):
+        js = SAVE_JS.read_text(encoding='utf-8')
+        body = js[js.index('function buildCopy'):js.index('function svgText')]
+        self.assertIn('darkScreen()', body)
+        self.assertRegex(body, r'try \{[^}]*inlineStyles[^}]*\} finally \{\s*if \(lightOn\) lightOn\(\);')
+
+
 class ChartTagTests(unittest.TestCase):
     def test_tag_adds_the_name_to_the_root_svg_only(self):
         out = site._tag_chart('<svg class="x"><svg></svg></svg>', 'a-b')

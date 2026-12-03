@@ -155,7 +155,34 @@
     --status-accepted-fg:  #86c7a3;
     --status-review-fg:    #d9b56a;
     --status-suggested-fg: #9fb8d6;
+    /* Every colour token is named here, including the ones that only point
+       at another, so a light value an owner gave one of them in custom.css
+       never carries into dark mode. */
+    --link:                var(--accent);
+    --focus-ring:          var(--ink);
+    --status-rejected-fg:  var(--muted);
+    --branch-1: var(--clay);  --branch-2: var(--sage);   --branch-3: var(--ochre);
+    --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
+    --branch-7: var(--warm-grey);
   }
+}
+
+/* Light, on request: "Save as a picture" sets data-fha-light on the page
+   while it copies a chart on a dark screen, so the saved picture comes out
+   on white paper with dark ink, ready to print. The values are print's
+   (section 10). */
+html:root[data-fha-light] {
+  --page: #fff; --paper: #fff; --surface: #f6f5f2; --surface-sunken: #e6e4df;
+  --ink: #000; --ink-soft: #222; --muted: #444; --rule: #ccc; --rule-strong: #999;
+  --accent: #000; --link: var(--accent); --link-hover: #000; --focus-ring: var(--ink);
+  --status-accepted-fg: #2e7d4f; --status-review-fg: #7a5a12;
+  --status-suggested-fg: #34506e; --status-rejected-fg: #444;
+  --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
+  --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
+  --branch-1: var(--clay); --branch-2: var(--sage); --branch-3: var(--ochre);
+  --branch-4: var(--navy); --branch-5: var(--rose); --branch-6: var(--crimson);
+  --branch-7: var(--warm-grey);
+  color-scheme: light;
 }
 
 
@@ -889,13 +916,19 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .wb-add-hint, audio, .play-from, .contribute { display: none !important; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
-  html:root { --page: #fff; --paper: #fff; --surface: #f6f5f2; --surface-sunken: #e6e4df;
-          --ink: #000; --ink-soft: #222; --muted: #444; --rule: #ccc; --rule-strong: #999;
-          --accent: #000; --link-hover: #000; color-scheme: light;
-          --status-accepted-fg: #2e7d4f; --status-review-fg: #7a5a12;
-          --status-suggested-fg: #34506e; --status-rejected-fg: #444;
-          --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
-          --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e; }
+  html:root {
+    --page: #fff; --paper: #fff; --surface: #f6f5f2; --surface-sunken: #e6e4df;
+    --ink: #000; --ink-soft: #222; --muted: #444; --rule: #ccc; --rule-strong: #999;
+    --accent: #000; --link: var(--accent); --link-hover: #000; --focus-ring: var(--ink);
+    --status-accepted-fg: #2e7d4f; --status-review-fg: #7a5a12;
+    --status-suggested-fg: #34506e; --status-rejected-fg: #444;
+    --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
+    --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
+    --branch-1: var(--clay); --branch-2: var(--sage); --branch-3: var(--ochre);
+    --branch-4: var(--navy); --branch-5: var(--rose); --branch-6: var(--crimson);
+    --branch-7: var(--warm-grey);
+    color-scheme: light;
+  }
   html, body { background: #fff; color: #000; }
   body { font-size: 11pt; }
   .site-header { padding: 0 0 var(--space-3); border-bottom: var(--rule-heavy); margin-bottom: var(--space-4); }
