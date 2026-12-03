@@ -154,6 +154,28 @@ class PacketTests(unittest.TestCase):
         self.assertNotIn('Quenby', out[0])
         self.assertNotIn('married_name', out[0])
 
+    def test_an_accented_name_kept_beside_the_copy_stays_readable(self):
+        # A married name with an accent, kept in the same list as the dropped
+        # copy, must read as he typed it in the relative's copy, not as
+        # "Zo\xEB" escape codes.
+        text = _person(f'aliases: [{PID}, Thomas Edward Hartley]\n',
+                       extra=f'married_name: [{PRIVATE}, Zoë Müller]\n')
+        out = packet._redact_profile_text(
+            text, include_restricted=False, include_dna=False)
+        self.assertIsNotNone(out)
+        self.assertNotIn('Quenby', out[0])
+        self.assertIn('married_name: [Zoë Müller]\n', out[0])
+
+    def test_an_accented_file_path_left_in_a_flow_files_list_stays_readable(self):
+        fm = ('id: s-aaaaaaaaaa\n'
+              'files: [{file: documents/Müller letter.pdf, role: original}, '
+              '{file: /Users/someone/Zoë.pdf, role: transcript}]\n')
+        out = packet._redact_frontmatter_files_field(fm)
+        self.assertIsNotNone(out)
+        self.assertEqual(out[1], 1)
+        self.assertIn('Müller letter.pdf', out[0])
+        self.assertNotIn('\\x', out[0])
+
     def test_a_plain_copy_ships_when_he_includes_his_private_names(self):
         text = _person(f'aliases: [{PID}, Thomas Edward Hartley]\n',
                        extra=f'name_variants: [{DECOMPOSED}, T. E. Hartley]\n')

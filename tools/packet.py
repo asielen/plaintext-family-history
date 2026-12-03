@@ -693,7 +693,8 @@ def _redact_frontmatter_files_field(fm_text: str) -> tuple[str, int] | None:
             return fm_text, 0
         eol = '\r\n' if key_line.endswith('\r\n') else ('\n' if key_line.endswith('\n') else '')
         dumped = yaml.safe_dump(
-            new_value, default_flow_style=True, sort_keys=False, width=10 ** 6,
+            new_value, default_flow_style=True, sort_keys=False, allow_unicode=True,
+            width=10 ** 6,
         ).strip()
         new_line = f'files: {dumped}{eol}'
         return fm_text[:key_start] + new_line + fm_text[key_end:], redacted
@@ -885,7 +886,8 @@ def _strip_frontmatter_list_entries(
         eol = '\r\n' if key_line.endswith('\r\n') else ('\n' if key_line.endswith('\n') else '')
         if kept:
             dumped = yaml.safe_dump(
-                kept, default_flow_style=True, sort_keys=False, width=10 ** 6,
+                kept, default_flow_style=True, sort_keys=False, allow_unicode=True,
+                width=10 ** 6,
             ).strip()
             new_line = f'{key}: {dumped}{eol}'
         else:
