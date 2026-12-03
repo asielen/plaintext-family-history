@@ -105,6 +105,21 @@ class QuestionsPageTests(_QBase):
         self.assertNotIn('SECRETASK', html)
         self.assertNotIn('priority', html.lower())
 
+    def test_who_to_ask_stays_off_every_shared_page(self):
+        # The report lists questions by who to ask (TOOLING §15a §5d); the
+        # shared site still shows neither line anywhere, including the person
+        # page of the person the question is about.
+        self.config(ON)
+        self.research_file(ME, 'hartley', q('Where was Anne baptised?', refs=[ME],
+                                            extra='- ask: Aunt SECRETASK\n- priority: high\n'))
+        self.build()
+        for rel in ('questions.html', f'persons/{ME}.html'):
+            with self.subTest(rel):
+                html = self.page(rel)
+                self.assertNotIn('SECRETASK', html)
+                self.assertNotIn('priority: high', html)
+        self.assertIn('Where was Anne baptised?', self.page('questions.html'))
+
     def test_a_ref_to_a_living_person_drops_the_question(self):
         self.config(ON)
         self.questions(q('Who married Liv?', refs=[ME, LIVE]),

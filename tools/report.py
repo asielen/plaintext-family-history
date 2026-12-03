@@ -81,6 +81,8 @@ CODE MAP
                                     still to get (their `original:`), by
                                     repository, then what notes/records-to-get.md
                                     lists open and waiting
+    _section_questions_to_ask    - §5d: open questions with an `ask:` line,
+                                    by who to ask, high priority first
     _live_alias, _is_missing_key - reconcile's 'MISSING:' catalog key, read/tested
     _photo_scan_notes            - §6: what this session's photo scan could NOT see
     _section_photo_triage        - §6: photoindex.run_triage embed
@@ -183,9 +185,12 @@ from _lib import (
     repository_labels,
     source_original,
     normalize_id,
+    id_type_of,
     open_index_db,
     parse_questions,
+    question_priority,
     question_state,
+    strip_link_wrapper,
     read_places_registry,
     read_record,
     is_working_copy,
@@ -218,6 +223,7 @@ SECTIONS: list[tuple[str, str, str]] = [
     ('search-log', '5', 'Search-log awareness'),
     ('answerable-questions', '5b', 'Answerable questions'),
     ('records-to-get', '5c', 'Records to get'),
+    ('questions-to-ask', '5d', 'Questions to ask'),
     ('photo-triage', '6', 'Photo processing triage'),
     ('place-candidates', '6b', 'Place candidates'),
     ('event-candidates', '6c', 'Event candidates'),
@@ -1111,6 +1117,61 @@ def _section_records_to_get(archive_root: Path, registry) -> list[str]:
     return lines or [
         'Nothing to order: no source names an `original:` still to get, and '
         f'`{RECORDS_TO_GET_REL}` lists nothing open.']
+
+
+# ── Section 5d: Questions to ask (SPEC §17b `ask:` / `priority:`) ─────────────
+
+_PRIORITY_ORDER = {'high': 0, 'normal': 1, 'low': 2}
+
+
+def _section_questions_to_ask(conn, archive_root: Path) -> list[str]:
+    """Before a call or visit, the open questions a relative could answer.
+
+    For the owner: he writes `- ask: Aunt Rose` under a question someone living
+    could settle, and `- priority: high` (or `low`) on the ones that matter
+    more (or less). This lists every open question that has an `ask:` line,
+    one group per person to ask, the `high` ones first, then `normal` (or no
+    line), then `low`, so "what should I ask Aunt Rose on Sunday?" is one
+    look. Questions with no `ask:` are research questions and are left out.
+
+    Read through `_lib.parse_questions`, the same reader the rest of the
+    report and the site use, so a question in a person's research file is
+    found as surely as one in notes/questions.md. Who to ask is grouped as
+    written, folded for case and spacing; a person ID (bare or `[[p-…|…]]`)
+    groups by the ID and shows the person's name. A name and that person's
+    ID stay two groups: telling that "Aunt Rose" is p-… would be a guess.
+    A `priority:` word the tools do not know is listed as normal (lint W190
+    names it). The owner's private view, so living people are named; the
+    shared site never shows either line (SPEC §17b).
+    """
+    questions = parse_questions(archive_root)
+    groups: dict[str, dict] = {}
+    for _key, info in sorted(questions.items()):
+        ask = ' '.join((info.get('ask') or '').split())
+        if not ask or question_state(info['status']) != 'open':
+            continue
+        plain = ' '.join(strip_link_wrapper(ask).split()) or ask
+        if id_type_of(plain) == 'P':
+            key = normalize_id(plain)
+            label = _person_label(conn, key)
+        else:
+            key, label = plain.casefold(), plain
+        group = groups.setdefault(key, {'label': label, 'items': []})
+        priority = question_priority(info.get('priority', '')) or 'normal'
+        group['items'].append((_PRIORITY_ORDER[priority], priority, info))
+
+    if not groups:
+        return ['No open question names someone to ask. When a living relative could '
+                'answer one, add a line such as `- ask: Aunt Rose` under its `refs:` '
+                'line (and `- priority: high` if it matters most).']
+
+    lines: list[str] = []
+    for group in sorted(groups.values(), key=lambda g: g['label'].casefold()):
+        lines.append(f"**{group['label']}** ({len(group['items'])}):")
+        for _rank, priority, info in sorted(group['items'], key=lambda item: item[0]):
+            tag = '' if priority == 'normal' else f'{priority} priority, '
+            lines.append(f"- {info['heading']} ({tag}in `{info['file']}`)")
+    return lines
 
 
 # ── Section 6: Photo processing triage ────────────────────────────────────────
@@ -2570,6 +2631,7 @@ def run_report(
             'search-log': _section_search_log(conn, current),
             'answerable-questions': _section_answerable_questions(conn, archive_root),
             'records-to-get': _section_records_to_get(archive_root, registry),
+            'questions-to-ask': _section_questions_to_ask(conn, archive_root),
             'photo-triage': _section_photo_triage(
                 archive_root, fha_config, photo_scan_error, photo_scan_notes),
             'place-candidates': _section_place_candidates(
@@ -2669,6 +2731,9 @@ Your session briefing: what's new and what to work on next.
   fha report                    The research feed (discoveries first, chores next)
   fha report --full             Everything, not just the highlights
   fha report --section NAME     Just one section
+  fha report --section questions-to-ask
+                                Before a call or visit: your open questions,
+                                by who to ask (their ask: line), high first
 
 Refreshes the index, runs the checks, and compares against last session. Usually
 you'll hear this narrated by asking "what should I work on?"."""
