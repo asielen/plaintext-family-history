@@ -41,7 +41,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `gedcom_import.py` | fha gedcom import: import a family tree file such as an Ancestry export (TOOLING §13a2) |
 | `id.py` | fha id: mint and check archive IDs |
 | `index.py` | fha index: build the SQLite query surface |
-| `lint.py` | fha lint: verify the archive against the spec |
+| `lint.py` | fha lint: verify the archive against the spec. Every E and W code in the TOOLING §3 lint table, W191-W193 (narratives, census households, summary and series lines) included, is ✓ implemented; `tests/test_commands_doc.py` (LintCatalogueTests) fails if the table and the codes lint emits ever differ |
 | `media.py` | fha media: content-hash dedupe and recording-metadata probe for incoming audio and video |
 | `metrics.py` | fha metrics: person completeness checks and archive totals (TOOLING §7a) |
 | `normalize_links.py` | fha normalize-links: settle citations to their canonical form |

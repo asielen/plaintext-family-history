@@ -109,6 +109,15 @@ class ReaderTests(unittest.TestCase):
         self.assertIn('row 2', problems[0])
         self.assertIn('2 answers for 4 columns', problems[0])
 
+    def test_a_row_with_no_answers_yet_is_named_as_unfinished(self):
+        # `answers: []` is a transcription not done yet, not a blank row.
+        text = HOUSEHOLD.replace('[Anna Lindqvist, Servant, 19, Sweden]', '[]')
+        household, problems = _lib.read_household(text)
+        self.assertEqual(len(household['rows']), 2)
+        self.assertEqual(len(problems), 1)
+        self.assertIn('row 2', problems[0])
+        self.assertIn('0 answers for 4 columns', problems[0])
+
     def test_no_household_section_is_no_problem(self):
         self.assertEqual(_lib.read_household('## Notes\n\nNothing.\n'), (None, []))
 
@@ -164,6 +173,21 @@ class PhotoVersionTests(unittest.TestCase):
                 parsed = _lib.parse_media_filename(name)
                 self.assertEqual(_lib.grouping_stem(parsed), 'quorn-1910')
                 self.assertEqual(_lib.variant_role(parsed), role)
+
+    def test_a_restored_back_is_never_filed_as_the_original_back(self):
+        # A repaired copy of the photo's reverse is a version, not the back
+        # itself: processing the front must not rename it to plain -back,
+        # and beside the real back it must not make the back look ambiguous.
+        import process
+        import doctor  # noqa: F401  (imported for its own twin of the rule)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ('photo.jpg', 'photo-back-restored.jpg'):
+                (folder / name).write_bytes(b'x')
+            self.assertIsNone(process._find_back_sibling(folder / 'photo.jpg'))
+            (folder / 'photo-back.jpg').write_bytes(b'x')
+            self.assertEqual(process._find_back_sibling(folder / 'photo.jpg'),
+                             folder / 'photo-back.jpg')
 
     def test_the_original_scan_stays_the_main_picture(self):
         pick = lambda names: _lib.select_variation_primary(names, self._parsed)

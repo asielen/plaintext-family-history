@@ -727,14 +727,14 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "873d023eebc7f511ec3ea3c34da8ffbb2e806e603fa9ebe4926e1af10f5a328d",
+      "sha256": "a9e5e6134033171d79a7e0f29520bdda9d068bd01045398f2ec1693b58f53c35",
       "spec_version": "2.57",
       "src": "tools/README.md"
     },
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "6e5ee10bd2d7ee423e17d3c5a25af15ad1ef0d182a0c35f921d6ac26604c4225",
+      "sha256": "cc84c5758f3e616148f2fef3a79675ac42c1c5d79f047312961e6310425db080",
       "spec_version": "2.57",
       "src": "tools/_lib.py"
     },
@@ -867,7 +867,7 @@
     {
       "path": ".fha/tools/doctor.py",
       "category": "operating",
-      "sha256": "a38f6a506c32d120a6a476b0c8406702b70d2487c65f54438a4ea626aec29cdc",
+      "sha256": "7733788457e79cda47aebb5d97afa99c13cfdf90b35f179da3158f608c6e038e",
       "spec_version": "2.57",
       "src": "tools/doctor.py"
     },
@@ -979,7 +979,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "b9009a17dd09df45c8833534d649472552ca6eafd730586cefac1f2633a3fe57",
+      "sha256": "4eb224aeed6a7688b6dcf687aa3707f7437248b52dbec24d33b40082b94e401c",
       "spec_version": "2.57",
       "src": "tools/process.py"
     },

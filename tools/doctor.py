@@ -823,7 +823,8 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
             # print A's orphaned back; suggesting it would file print B's
             # writing on print A's record (#209 audit; the same rule
             # `process._find_back_sibling` applies).
-            if candidate_parsed.variant_id is not None or candidate_parsed.is_crop:
+            if (candidate_parsed.variant_id is not None or candidate_parsed.is_crop
+                    or candidate_parsed.is_restored):
                 continue
             if grouping_stem(candidate_parsed).lower() == base_id_norm:
                 matches.append(candidate)

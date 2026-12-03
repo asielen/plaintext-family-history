@@ -22100,11 +22100,14 @@ def read_household(body: str | None) -> tuple[dict | None, list[str]]:
             problems.append(f'row {number} of the household names no `person:`; write the '
                             'name as the census gives it, or a link to their record')
         answers = row.get('answers')
-        if not isinstance(answers, list):
+        has_list = isinstance(answers, list)
+        if not has_list:
             problems.append(f'row {number} of the household has no `answers:` list')
             answers = []
         answers = ['' if a is None else str(a) for a in answers]
-        if answers and len(answers) != len(columns):
+        # An empty list is an unfinished row, not a blank one: a blank answer
+        # is written `""`, one per column.
+        if has_list and len(answers) != len(columns):
             problems.append(
                 f'row {number} of the household has {len(answers)} answer{"" if len(answers) == 1 else "s"} for '
                 f'{len(columns)} columns; give one answer per column, `""` for a blank')
