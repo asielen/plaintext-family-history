@@ -4242,7 +4242,8 @@ class PlausibilityReimportPlanTestCase(_ReimportCase):
 
 
 def _ancestry_family(frel: str | None, mrel: str | None, pedi: str | None = None,
-                     date: str | None = None, extra: tuple[str, ...] = ()) -> str:
+                     date: str | None = None, extra: tuple[str, ...] = (),
+                     parent_extra: tuple[str, ...] = ()) -> str:
     """An Ancestry-style family: a father, a mother born 1840, and a son born
     1900 when she was 60, the tie's nature written as _FREL/_MREL under CHIL."""
     chil = ['1 CHIL @C1@']
@@ -4255,9 +4256,9 @@ def _ancestry_family(frel: str | None, mrel: str | None, pedi: str | None = None
              *([f'1 DATE {date}'] if date else []), '1 GEDC', '2 VERS 5.5.1',
              '1 CHAR UTF-8',
              '0 @H1@ INDI', '1 NAME John /Price/', '1 SEX M', '1 BIRT', '2 DATE 1838',
-             '1 FAMS @F1@',
+             '1 FAMS @F1@', *parent_extra,
              '0 @W1@ INDI', '1 NAME Mary /Price/', '1 SEX F', '1 BIRT', '2 DATE 1840',
-             '1 FAMS @F1@',
+             '1 FAMS @F1@', *parent_extra,
              '0 @C1@ INDI', '1 NAME Thomas /Price/', '1 SEX M', '1 BIRT', '2 DATE 1900',
              *famc, *extra,
              '0 @F1@ FAM', '1 HUSB @H1@', '1 WIFE @W1@', *chil, '0 TRLR']
@@ -4373,7 +4374,16 @@ class AncestryChildTieNewerDownloadTestCase(_ArchiveCase):
     def test_two_downloads_imported_before_the_tags_were_read(self) -> None:
         # The second, an update, filed only a new occupation; the adoption in
         # the third download must not be held back as a tie he removed.
+        self._two_old_downloads_then_adoption(lists_lost=False)
+
+    def test_two_old_downloads_with_the_import_lists_lost(self) -> None:
+        # On a new computer without notes/gedcom-imports or .cache, the
+        # update's own record still says it is an update.
+        self._two_old_downloads_then_adoption(lists_lost=True)
+
+    def _two_old_downloads_then_adoption(self, lists_lost: bool) -> None:
         real = gedcom_import._map_family
+        occupations = ('1 OCCU Worker',)
 
         def _old_reading(*args, **kwargs):
             kwargs['parent_ties'] = False
@@ -4382,10 +4392,14 @@ class AncestryChildTieNewerDownloadTestCase(_ArchiveCase):
         with mock.patch.object(gedcom_import, '_map_family', _old_reading):
             self._import_v1('Adopted', 'Adopted')
             self._run(self._ged('v2.ged', _ancestry_family(
-                'Adopted', 'Adopted', date='1 JUN 2025', extra=('1 OCCU Clerk',))),
-                apply=True)
+                'Adopted', 'Adopted', date='1 JUN 2025', extra=('1 OCCU Clerk',),
+                parent_extra=occupations)), apply=True)
+        if lists_lost:
+            shutil.rmtree(self.archive / 'notes' / 'gedcom-imports')
+            shutil.rmtree(self.archive / '.cache' / 'gedcom_import')
         ged = self._ged('v3.ged', _ancestry_family(
-            'Adopted', 'Adopted', date='1 JAN 2026', extra=('1 OCCU Clerk',)))
+            'Adopted', 'Adopted', date='1 JAN 2026', extra=('1 OCCU Clerk',),
+            parent_extra=occupations))
         plan = gedcom_import.build_plan(self.archive, self.config, ged)
         self.assertEqual({f.claim.subtype: f.outcome for f in plan.facts
                           if f.claim.claim_type == 'relationship'}, {'adoptive': 'new'})

@@ -1697,6 +1697,9 @@ _GEDCOM_SUBTYPE_RE = re.compile(rb'^subtype:[ \t]*[\'"]?gedcom\b', re.M | re.I)
 _SINGLE_TYPES = frozenset({'birth', 'death', 'burial'})     # one per person
 _COUPLE_TYPES = frozenset({'marriage', 'divorce'})          # one per couple
 _FAMILY_TYPES = _COUPLE_TYPES | {'relationship'}            # value ends in a FAM number
+# The words an update's record opens with. They also tell an update from a
+# first import when the import lists that say so are gone.
+_UPDATE_LEAD = 'This is a newer download of the family tree first imported as'
 _SETTLED_STATUSES = frozenset({'rejected', 'superseded'})   # he already decided these
 _SAME_TREE_SHARE = 0.5     # share of an earlier import's people a newer download must hold
 _NEW_PERSON = 'new:'       # stands in for the id of a person the plan would add
@@ -2048,7 +2051,8 @@ def _read_prior_imports(archive_root: Path, fha_config: dict, record_paths: list
             continue
         priors.append(_read_prior_import(
             archive_root, fha_config, path, rec, sid, alias_map, by_pid,
-            audits.get(sid, {}), is_update=bool(updated.get(sid))))
+            audits.get(sid, {}), is_update=bool(updated.get(sid)) or _UPDATE_LEAD
+            in str(rec.get('body') or '')))
     # Newest first. `created:` is only a day: on the same day an update comes
     # after every import it updated (the more it updated, the later it is),
     # never in the order of its random id, or which download's record
@@ -4164,7 +4168,7 @@ def _update_notes_lead(plan: ImportPlan, today: str) -> str:
     earlier = [links.convert(f'[[{fmt_id_display(p.sid)}]]')
                + f' (imported {p.imported or "earlier"})' for p in reversed(plan.prior)]
     lead = (f'Imported from {plan.ged_path.name} with `fha gedcom import` on {today}. '
-            f'This is a newer download of the family tree first imported as {earlier[0]}')
+            f'{_UPDATE_LEAD} {earlier[0]}')
     if earlier[1:]:
         lead += ', and added to by ' + ', '.join(earlier[1:])
     changed = count('changed')
