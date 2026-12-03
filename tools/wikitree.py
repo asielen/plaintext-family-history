@@ -149,6 +149,7 @@ from _lib import (
     unlink_event_links,
     withhold_private_and_drafts,
     safe_load_yaml,
+    same_name_key,
 )
 
 configure_utf8_stdout()
@@ -784,7 +785,9 @@ def _restricted_name_refs(conn: sqlite3.Connection, archive_root: Path, text: st
     variant_cache: dict[str, set[str]] = {}
 
     def _restricted_variants(pid: str) -> set[str]:
-        """Lowercased restricted name values from pid's record file (every
+        """Restricted name values from pid's record file, as `same_name_key`
+        gives them, so a copy typed with two spaces or with its accent as a
+        separate mark still matches (every
         name field, `_lib.person_restricted_names`)
         (the index carries no name-level `restricted`), memoized per export. An
         absent or unreadable record contributes no variants here, but that is not
@@ -809,6 +812,26 @@ def _restricted_name_refs(conn: sqlite3.Connection, archive_root: Path, text: st
             variant_cache[pid] = values
         return variant_cache[pid]
 
+    # A bare [[Zoë  Quenby]] typed with two spaces, or with its accent as a
+    # separate mark, names the same person as the private name the index
+    # holds, so the alias table is also read by `same_name_key` (built once,
+    # only when a name-link needs it).
+    alias_by_key: dict[str, set[str]] | None = None
+
+    def _alias_candidates(target: str, key: str) -> list[str]:
+        nonlocal alias_by_key
+        ids = [row['canonical_id'] for row in conn.execute(
+            'SELECT canonical_id FROM aliases WHERE alias = ? COLLATE NOCASE',
+            (target,),
+        ).fetchall()]
+        if alias_by_key is None:
+            alias_by_key = {}
+            for row in conn.execute('SELECT alias, canonical_id FROM aliases').fetchall():
+                alias_by_key.setdefault(same_name_key(row['alias'] or ''), set()).add(
+                    row['canonical_id'])
+        ids += sorted(alias_by_key.get(key, set()) - set(ids))
+        return ids
+
     flagged: list[tuple[str, str]] = []
     seen: set[str] = set()
     for m in _WIKILINK_TARGET_RE.finditer(text):
@@ -820,8 +843,8 @@ def _restricted_name_refs(conn: sqlite3.Connection, archive_root: Path, text: st
         # resolved person leaks the deadname even though the target itself is a
         # public name - so check both halves against the person's variants.
         display = (m.group(2) or '').split('#', 1)[0].strip()
-        key = target.lower()
-        disp_key = display.lower()
+        key = same_name_key(target)
+        disp_key = same_name_key(display)
         if key in seen and (not disp_key or disp_key in seen):
             continue
         # An ambiguous alias resolves to EVERY candidate, so collect every
@@ -829,11 +852,7 @@ def _restricted_name_refs(conn: sqlite3.Connection, archive_root: Path, text: st
         # name each of them. (A `break` after the first match here once
         # silently dropped the rest of the list - round-2 finding 19/X4.)
         matched_ids: set[str] = set()
-        for row in conn.execute(
-            'SELECT canonical_id FROM aliases WHERE alias = ? COLLATE NOCASE',
-            (target,),
-        ).fetchall():
-            cid = row['canonical_id']
+        for cid in _alias_candidates(target, key):
             if not cid or id_type_of(cid) != 'P' or cid in matched_ids:
                 continue
             variants = _restricted_variants(cid)
@@ -852,7 +871,7 @@ def _restricted_name_refs(conn: sqlite3.Connection, archive_root: Path, text: st
     for tid, display, _fragment, _span in extract_tokens(text):
         if not display or id_type_of(tid) != 'P':
             continue
-        key = display.strip().lower()
+        key = same_name_key(display)
         if not key or key in seen:
             continue
         pid = normalize_id(tid)
