@@ -301,5 +301,126 @@ class LintSitePhotoTests(unittest.TestCase):
         self.assertEqual(self.codes(), {})
 
 
+GARDEN = 's-7777777777'
+HAND_PICKED = {
+    # The four ways the owner places a photo by hand, each marked RELATED: to
+    # living Livia (her house, say) but not showing her.
+    'hp-embed': ([], [f'RELATED: {LIVIA}'], None),
+    'hp-source': ([], [f'RELATED: {LIVIA}'], GARDEN),
+    'hp-portrait': ([], [f'RELATED: {LIVIA}'], None),
+    'hp-hero': ([], [f'RELATED: {LIVIA}'], None),
+    # Automatic choices still withhold on the same tie.
+    'hp-strip': ([THOMAS], ['PUBLISH: Family Site', f'RELATED: {LIVIA}'], None),
+    # A photo SHOWING Livia stays off even when placed by hand.
+    'hp-depicted': ([LIVIA], ['PUBLISH: Family Site'], None),
+}
+
+
+def _hand_picked_archive(root: Path) -> None:
+    tep.build_fixture_archive(root)
+    (root / 'fha.yaml').write_text(
+        'roots:\n  documents: documents\n  photos: photos\nsite:\n  hero: hp-hero.jpg\n',
+        encoding='utf-8')
+    tep._source(root, GARDEN, 'Garden scan', 'photo', [THOMAS],
+                extra='files:\n  - file: photos/hp-source.jpg\n    role: front\n')
+    thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+    text = thomas.read_text(encoding='utf-8').replace(
+        'tier: curated\n', 'tier: curated\nprofile_photo: hp-portrait.jpg\n', 1)
+    thomas.write_text(text + (
+        '\n## Biography\nThomas kept a garden.\n\n![[hp-embed.jpg|The house]]\n\n'
+        f'![[{GARDEN}|The garden]]\n\n![[hp-depicted.jpg|Livia]]\n'), encoding='utf-8')
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class HandPickedRelatedTests(unittest.TestCase):
+    """Owner decision on #622: a photo placed by hand (an embed, a
+    `profile_photo:`, `site.hero`) ships even when it is marked RELATED: to a
+    living person, and the build warns; a strip still withholds it, and a
+    photo SHOWING a living person stays off however it was placed."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        root = cls.root = Path(cls._tmp.name)
+        _hand_picked_archive(root)
+        cfg = load_fha_yaml(root)
+        index_mod.build_index(root, cfg)
+        _build_catalog(root, HAND_PICKED)
+        conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+        conn.row_factory = sqlite3.Row
+        cls.addClassCleanup(conn.close)
+        cls.out = root / '.cache' / 'site'
+        builder = site_mod._SiteBuilder(conn, root, cfg, cls.out, linked=False)
+        cls.addClassCleanup(builder.close)
+        builder.prepare()
+        with redirect_stdout(io.StringIO()):
+            builder.run()
+        cls.messages = list(builder.messages)
+        cls.media = [p.name for p in (cls.out / 'media').rglob('*') if p.is_file()]
+
+    def shipped(self, stem: str) -> bool:
+        return any(name.startswith(stem + '_') or name.startswith(stem + '.')
+                   for name in self.media)
+
+    def warning(self, stem: str, use: str) -> list[str]:
+        return [m for m in self.messages
+                if m.startswith('WARNING') and f'{stem}.jpg' in m and 'RELATED:' in m and use in m]
+
+    def test_an_embedded_file_ships_with_a_warning(self):
+        self.assertTrue(self.shipped('hp-embed'), self.media)
+        self.assertIn('hp-embed', self.page_thomas())
+        self.assertTrue(self.warning('hp-embed', f'persons/{THOMAS}.html'), self.messages)
+
+    def test_a_source_embedded_by_its_code_ships_with_a_warning(self):
+        self.assertTrue(self.shipped(GARDEN), self.media)   # named by the code it was placed with
+        self.assertTrue(self.warning('hp-source', f'persons/{THOMAS}.html'), self.messages)
+
+    def test_a_chosen_portrait_ships_with_a_warning(self):
+        self.assertTrue(self.shipped('hp-portrait'), self.media)
+        self.assertTrue(self.warning('hp-portrait', 'profile_photo:'), self.messages)
+
+    def test_the_banner_ships_with_a_warning(self):
+        self.assertTrue(self.shipped('hp-hero'), self.media)
+        self.assertTrue(self.warning('hp-hero', 'site: hero'), self.messages)
+
+    def test_the_warning_never_names_the_living_person(self):
+        for m in self.messages:
+            if 'RELATED:' in m:
+                self.assertNotIn(LIVIA, m)
+                self.assertNotIn('Livia', m)
+
+    def test_a_strip_photo_related_to_a_living_person_is_still_withheld(self):
+        self.assertFalse(self.shipped('hp-strip'), self.media)
+
+    def test_the_source_page_itself_still_withholds_it(self):
+        # The source page picks its own image automatically, so the tie holds it back.
+        page = (self.out / 'sources' / f'{GARDEN}.html').read_text(encoding='utf-8')
+        self.assertIn('image omitted', page)
+
+    def test_a_photo_showing_a_living_person_stays_off_even_by_hand(self):
+        self.assertFalse(self.shipped('hp-depicted'), self.media)
+
+    def page_thomas(self) -> str:
+        return (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+
+
+class HandPickedRelatedLintTests(unittest.TestCase):
+
+    def test_each_hand_picked_use_gets_a_warning(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _hand_picked_archive(root)
+            _build_catalog(root, HAND_PICKED)
+            findings, _reg = lint._run_lint_core(root, load_fha_yaml(root))
+            w197 = [f for f in findings if f.code == 'W197']
+            text = ' '.join(f.message for f in w197)
+            self.assertTrue(all(f.severity == 'W' for f in w197))
+            for ref in ('hp-hero.jpg', 'hp-portrait.jpg', 'hp-embed.jpg', GARDEN):
+                self.assertIn(ref, text)
+            self.assertNotIn('hp-strip', text)
+            self.assertNotIn('hp-depicted', text)
+
+
 if __name__ == '__main__':
     unittest.main()

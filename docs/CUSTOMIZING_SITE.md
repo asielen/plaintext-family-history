@@ -159,7 +159,7 @@ A marked photo shows where it has a place:
 - on the page of a person, event or place you tie it to with `--related` (for example `--related p-de957bcda1` for a photo Thomas took, or the house he built). Those go in their own group, "Connected to Thomas", so nobody reads them as photos of him;
 - in a photo album, when the photo carries `ALBUM: Reunions` and `Reunions` is listed under `albums:` above. Any other `ALBUM:` keyword you use means nothing to the site.
 
-A marked photo with none of these has nowhere to go, so it stays home and `fha lint` tells you. A photo with a living or private person in it stays home whatever it is marked, and so does one tied with `--related` to a living or private person. To take a mark off, run the same command with `--remove`.
+A marked photo with none of these has nowhere to go, so it stays home and `fha lint` tells you. A photo with a living or private person in it stays home whatever it is marked. One tied with `--related` to a living or private person stays out of the photo strips too, but if you placed it yourself (in your writing, as a portrait, as the banner) it still goes, and the build and `fha lint` warn you so you can decide. To take a mark off, run the same command with `--remove`.
 
 If you would rather share every photo that has a place on the site, set `photos: all` under `site:` in `fha.yaml`. The privacy rules still apply. After a build, the site says how many photos it left out because nobody marked them.
 

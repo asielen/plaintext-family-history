@@ -5328,6 +5328,13 @@ class _SiteBuilder:
         self.site_photos_mode, _albums, photo_warnings = site_photo_settings(fha_config)
         self._switch_warnings += photo_warnings
         self._photo_marks_cache: dict[str, dict] | None = None
+        # While a hand-picked image (an embed, a `profile_photo:`, the
+        # `site.hero` banner) is being resolved: what it is for, in words.
+        # A `RELATED:` tie to a living person does not withhold one of those
+        # (owner decision on #622); the build says so instead.
+        self._hand_pick: str | None = None
+        self._hand_pick_warned: set[tuple[str, str]] = set()
+        self._page_label = ''
         # Photo groups of people left off this shared build only because
         # nobody marked them for the family site; counted for one closing line.
         self._unmarked_left_out: set[str] = set()
@@ -7671,6 +7678,7 @@ class _SiteBuilder:
         falls back to the title-only citation and a plain warning, and the rest
         of the site still renders (M8 UX bar (a)+(c)).
         """
+        self._page_label = f'sources/{sid}.html'
         row = self.source_meta[sid]
         page_dir = self.sources_dir
 
@@ -7959,6 +7967,7 @@ class _SiteBuilder:
         living and restricted names already anonymized, and only the
         sources, claims and photos this site shows on their own. A living
         guest is not listed and no count says anyone was left off."""
+        self._page_label = f'events/{eid}.html'
         view = self.event_views[eid]
         page_dir = self.events_dir
         self._footnotes = {}          # the story's citations become numbered footnotes
@@ -8038,6 +8047,7 @@ class _SiteBuilder:
     def build_person_page(self, pid: str) -> None:
         """Render one person page (TOOLING §12) - curated persons, plus
         stub-tier persons in workbench mode (see the person_pages build)."""
+        self._page_label = f'persons/{pid}.html'
         row = self.person_meta[pid]
         page_dir = self.persons_dir
         self._footnotes = {}          # start this page's source-footnote numbering
@@ -10267,7 +10277,12 @@ class _SiteBuilder:
                 return True
         # A photo marked `RELATED: p-…` for a living person names them as
         # surely as a face tag does (SPEC §21): withheld the same way.
-        return any(self._pid_is_redacted(t) for t in self._related_people_of(conn, keys))
+        if any(self._pid_is_redacted(t) for t in self._related_people_of(conn, keys)):
+            if self._hand_pick:
+                self._warn_related_hand_pick(alias_path)
+                return False
+            return True
+        return False
 
     @staticmethod
     def _related_people_of(conn: sqlite3.Connection, keys) -> set[str]:
@@ -11143,7 +11158,7 @@ class _SiteBuilder:
             return Path(cand)
         return None
 
-    def _resolve_image_source(self, ref: str) -> Path | None:
+    def _resolve_image_source(self, ref: str, use: str | None = None) -> Path | None:
         """The publishable on-disk file for a photo reference, or None.
 
         Standalone: a file attached to a source that gets no page in this
@@ -11155,7 +11170,13 @@ class _SiteBuilder:
         missing or out of date; the main index's `source_files` is not (#236
         audit)."""
         self._last_hold_explained = False
-        found = self._find_image_source(ref)
+        # Every caller places the image by hand: an embed, a portrait, the
+        # banner. `use` says which, for the RELATED: warning.
+        self._hand_pick = use or f'a photo placed by hand ({ref})'
+        try:
+            found = self._find_image_source(ref)
+        finally:
+            self._hand_pick = None
         if found is None or self.linked:
             return found
         if self._file_has_withheld_source(found):
@@ -11418,7 +11439,9 @@ class _SiteBuilder:
         ref = str((rec.get('meta') or {}).get('profile_photo') or '').strip()
         if not ref:
             return None
-        resolved = self._resolve_image_source(ref)
+        resolved = self._resolve_image_source(
+            ref, use=f'the portrait of {meta["name"] or fmt_id_display(pid)} '
+                     f'(profile_photo: in {fmt_id_display(pid)})')
         if resolved is None:
             if not self._last_hold_explained:
                 self.messages.append(
@@ -11505,16 +11528,36 @@ class _SiteBuilder:
             if m is not None and self._person_is_redacted(m):
                 return False
         if self._group_related_redacted(row['group_id'] or path):
+            if self._hand_pick:
+                self._warn_related_hand_pick(path)
+                return True
             return False
         return True
 
-    def _image_href(self, ref: str, page_dir: Path, subdir: str) -> str | None:
+    def _warn_related_hand_pick(self, path: str) -> None:
+        """A photo the owner placed by hand is marked `RELATED:` to a living,
+        unknown or private person. It still goes on the shared site (owner
+        decision on #622: a hand-picked photo is a choice already made), and
+        the build says so once per photo and use, without naming the person."""
+        key = (path, self._hand_pick or '')
+        if key in self._hand_pick_warned:
+            return
+        self._hand_pick_warned.add(key)
+        self.messages.append(
+            f'WARNING: {_live_alias(path)} is marked RELATED: to someone living, whose '
+            f'status is unknown, or who is kept private, and it is on the shared site as '
+            f'{self._hand_pick}, because you placed it there. If that tie should stay '
+            f'private, take the photo out there or take the RELATED: mark off '
+            f'(fha photoindex publish --remove --related <code>).')
+
+    def _image_href(self, ref: str, page_dir: Path, subdir: str,
+                    use: str | None = None) -> str | None:
         """Resolve a photo reference (S-id, path, or filename) to a publishable
         image href, or None. Shared by prose embeds and the homepage hero: a
         catalogued photo goes through the strip's privacy gate; a hand-written
         path/filename resolves directly on disk (no catalog / exiftool needed).
         Standalone emits an EXIF-stripped derivative; linked points at the file."""
-        resolved = self._resolve_image_source(ref)
+        resolved = self._resolve_image_source(ref, use=use)
         if resolved is None:
             return None
         if self.linked:
@@ -11540,7 +11583,9 @@ class _SiteBuilder:
         claim id would otherwise leak into both the visible <figcaption>
         text and the image's alt attribute (P2, PR #158 follow-up). The
         embed TARGET is never scrubbed - it is an id/path, not prose."""
-        href = self._image_href(target, page_dir, 'embeds')
+        href = self._image_href(
+            target, page_dir, 'embeds',
+            use=f'a picture in the writing on {self._page_label or page_dir.name + "/"}')
         if not href:
             if not self._last_hold_explained:
                 self.messages.append(f'WARNING: embed {target!r} matched no publishable photo; skipped.')
@@ -11759,6 +11804,7 @@ class _SiteBuilder:
         redaction rule, and "Who was here" omits redacted persons entirely so a
         standalone place page never links to - or even names - a living
         person."""
+        self._page_label = f'places/{lid}.html'
         row = self.place_meta[lid]
         page_dir = self.places_dir
         # The owner's own words about the place come first, their citations
@@ -14026,6 +14072,7 @@ class _SiteBuilder:
         navigation so every generated page is reachable. The surname index is
         built from `person_pages`, which already excludes redacted persons under
         standalone - so the home page never lists or links a living person."""
+        self._page_label = 'index.html'
         page_dir = self.out_dir
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
         embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
@@ -14171,7 +14218,8 @@ class _SiteBuilder:
             hero_tagline = None
         hero_image = None
         if hero_ref:
-            hero_image = self._image_href(hero_ref, page_dir, 'hero')
+            hero_image = self._image_href(hero_ref, page_dir, 'hero',
+                                          use='the homepage banner (site: hero)')
             if not hero_image and not self._last_hold_explained:
                 self.messages.append(
                     f'WARNING: site.hero {hero_ref!r} matched no publishable photo; using the default banner.')

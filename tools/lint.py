@@ -425,8 +425,9 @@ configure_utf8_stdout()
 #    _check_records_to_get       - W182: a notes/records-to-get.md line the tools
 #                                   cannot read (no person, no heading, a stamp
 #                                   with no date)
-#    _check_site_photo_marks     - W194-W196: a photo marked for the family site with
-#                                  no home, an unused site album, a bad RELATED: code
+#    _check_site_photo_marks     - W194-W197: a photo marked for the family site with
+#                                  no home, an unused site album, a bad RELATED: code,
+#                                  a hand-picked photo RELATED: to a living person
 #    _check_story_records        - W191-W193: a narrative (SPEC §17e) or a census
 #                                   ## Household block (§14) the tools cannot read,
 #                                   or linking nothing; a summary: or series: that
@@ -5041,7 +5042,7 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W191-W193: narratives, census households, summary and series lines
     _check_story_records(registry, findings)
 
-    # W194-W196: photos marked for the family site (SPEC §20 rule 9, §21)
+    # W194-W197: photos marked for the family site (SPEC §20 rule 9, §21)
     _check_site_photo_marks(registry, findings)
 
     # W183, W184: documents loose or left behind where `fha reorganize`
@@ -6255,7 +6256,7 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
                                                 {'title': TEXT, 'series': TEXT}, findings)
 
 
-# ── W194-W196: photos marked for the family site (SPEC §20 rule 9, §21) ─────
+# ── W194-W197: photos marked for the family site (SPEC §20 rule 9, §21) ─────
 #
 # A photo marked `PUBLISH: Family Site` with nowhere to live never reaches
 # the site, and the owner who marked it would not know why. These read the
@@ -6266,7 +6267,8 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
     """W194 a photo marked for the family site with no home on it (not a
     source, nobody tagged in it, no `RELATED:` record, no listed album);
     W195 a `site: albums:` name no published photo carries; W196 a
-    `RELATED:` keyword that names no person, event or place in the archive."""
+    `RELATED:` keyword that names no person, event or place in the archive;
+    W197 a hand-picked photo marked `RELATED:` to a living or private person."""
     db = registry.archive_root / '.cache' / 'photos.sqlite'
     if not db.is_file():
         return
@@ -6335,6 +6337,7 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
             '--related <code>` or `--album <name>` (an album the site shows is listed in '
             'fha.yaml under `site: albums:`), or take the mark off with '
             '`fha photoindex publish --remove`.'))
+    _check_hand_picked_related(registry, findings, photo_rows, keyword_rows)
     fha_yaml = registry.archive_root / 'fha.yaml'
     for key, name in sorted(listed.items()):
         if key not in used_albums:
@@ -6343,6 +6346,85 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
                 'for the family site carries `ALBUM: ' + name + '`. Check the spelling '
                 'against the album keyword on the photos, or mark them with '
                 f'`fha photoindex publish <photos> --album "{name}"`.'))
+
+
+_EMBED_RE = re.compile(r'!\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]')
+
+
+def _private_person(meta) -> bool:
+    """Living, unknown (or never said) or restricted: the people a shared
+    site never names (SPEC §21)."""
+    if not isinstance(meta, dict):
+        return False
+    living = normalize_living(meta.get('living'))
+    restricted = meta.get('restricted')
+    return living != 'false' or (restricted not in (None, False, 'false', ''))
+
+
+def _check_hand_picked_related(registry: Registry, findings: list[Finding],
+                               photo_rows, keyword_rows) -> None:
+    """W197: a photo the owner placed by hand (an embed in writing, a
+    `profile_photo:`, `site.hero`) is marked `RELATED:` to a living, unknown
+    or private person. The shared site still shows it, as the owner chose it
+    (owner decision on #622); this warning is how the owner hears about it."""
+    by_path = {path: (group_id or path, source_id) for path, group_id, source_id in photo_rows}
+    related: dict[str, set[str]] = {}
+    for path, keyword in keyword_rows:
+        target = related_keyword_target(keyword)
+        if path in by_path and target and target.startswith('p-'):
+            related.setdefault(by_path[path][0], set()).add(target)
+    if not related:
+        return
+    private = {pid for pid, meta in registry.person_meta.items() if _private_person(meta)}
+    risky = {g for g, pids in related.items() if pids & private}
+    if not risky:
+        return
+
+    def groups_for(ref: str) -> set[str]:
+        ref = ref.strip().replace('\\', '/')
+        if _id_like(ref) and ref.lower().startswith('s-'):
+            sid = normalize_id(ref)
+            return {g for _p, (g, src) in by_path.items() if src and normalize_id(src) == sid}
+        base = ref.rsplit('/', 1)[-1].lower()
+        return {g for path, (g, _src) in by_path.items()
+                if path.lower() == ref.lower() or path.rsplit('/', 1)[-1].lower() == base}
+
+    uses: list[tuple[str, Path | str, str]] = []   # (ref, where, what)
+    site_cfg = registry.fha_config.get('site') if isinstance(registry.fha_config.get('site'), dict) else {}
+    hero = site_cfg.get('hero')
+    if isinstance(hero, dict):
+        hero = hero.get('image')
+    if isinstance(hero, str) and hero.strip():
+        uses.append((hero, registry.archive_root / 'fha.yaml', 'the homepage banner (`site: hero`)'))
+    for pid, meta in sorted(registry.person_meta.items()):
+        ref = meta.get('profile_photo') if isinstance(meta, dict) else None
+        if isinstance(ref, str) and ref.strip():
+            where = (registry.person_profile_paths.get(pid) or [registry.archive_root])[0]
+            uses.append((ref, where, f'the portrait of {pid} (`profile_photo:`)'))
+    texts: list[tuple[Path | str, str]] = []
+    for pid, body in registry.person_bodies.items():
+        texts.append(((registry.person_profile_paths.get(pid) or [pid])[0], body))
+    for sid, body in registry.source_bodies.items():
+        texts.append((registry.source_paths.get(sid, sid), body))
+    for extra in [registry.archive_root / 'notes' / 'home.md',
+                  *[path for path, _lid in registry.place_pages],
+                  *[e.path for e in registry.events],
+                  *narrative_paths(registry.archive_root)]:
+        if Path(extra).is_file():
+            texts.append((extra, _read_text_quietly(Path(extra))))
+    for where, text in texts:
+        for m in _EMBED_RE.finditer(text or ''):
+            uses.append((m.group(1), where, 'a picture placed in the writing'))
+    seen: set[tuple[str, str]] = set()
+    for ref, where, what in uses:
+        if groups_for(ref) & risky and (ref, str(where)) not in seen:
+            seen.add((ref, str(where)))
+            findings.append(Finding('W', 'W197', where,
+                f'{what} uses the photo {ref}, which is marked RELATED: to someone living, '
+                'whose status is unknown, or who is kept private. The shared site shows it '
+                'anyway, because you placed it there by hand. If that tie should stay '
+                'private, use another photo or take the mark off with '
+                '`fha photoindex publish <photo> --remove --related <code>`.'))
 
 
 def _photo_finding_path(registry: Registry, alias: str) -> Path | str:
