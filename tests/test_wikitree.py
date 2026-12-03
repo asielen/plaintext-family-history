@@ -565,6 +565,70 @@ class WikitreeRenderTests(unittest.TestCase):
         self.assertNotIn('Secret whereabouts', r['text'])
         self.assertNotIn('== Research Notes ==', r['text'])   # nothing eligible → no section
 
+    def test_a_by_request_source_keeps_its_claims_off_the_generated_items(self):
+        # #438: a source a relative asked to keep private (`restricted:
+        # by-request`) stays out of the GEDCOM file, so its facts stay out of
+        # the WikiTree infobox and Research Notes too, read from the file
+        # as `fha gedcom` reads it - here the index row says 0, so only the
+        # file can tell. The profile never cites it, so the body-prose
+        # refusal never sees it.
+        (self.root / 'sources' / 'letter.md').write_text(
+            '---\nid: S-0000000003\ntitle: Aunt Ada letter\nsource_type: letter\n'
+            'restricted: by-request\n---\n', encoding='utf-8')
+        conn = self._reopen()
+        _add_source(conn, 's-0000000003', 'Aunt Ada letter', 'sources/letter.md',
+                    source_type='letter')
+        _add_claim(conn, 'c-0000000004', 'residence', ['p-0000000001'],
+                   source_id='s-0000000003', status='suggested', reviewed='2026-03-01',
+                   value='Secret whereabouts')
+        _add_claim(conn, 'c-0000000005', 'residence', ['p-0000000001'],
+                   place_text='Hidden Hollow', source_id='s-0000000003', value='lived there')
+        conn.commit()
+        templates = {'residence': {'template': 'Residence', 'fields': {'location': 'place'}}}
+        infobox = wikitree._render_templates(conn, self.root, 'p-0000000001', templates)
+        conn.close()
+        _freshen_index(self.root)
+        self.assertNotIn('{{Residence|location=Hidden Hollow}}', infobox)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok')
+        self.assertNotIn('Secret whereabouts', r['text'])
+        self.assertNotIn('Aunt Ada letter', r['text'])
+
+    def test_a_claim_marked_private_puts_no_place_or_date_on_a_sentence(self):
+        # #438: the birth claim behind "He was born in 1875 [S-0000000001]"
+        # is marked `restricted:` in its source, so its place and date stay
+        # off the published sentence, as they stay out of a GEDCOM file.
+        (self.root / 'sources' / 'birth.md').write_text(
+            '---\nid: S-0000000001\ntitle: Birth cert\nsource_type: vital-record\n'
+            'citation: "Birth certificate of John Smith, 1875."\n---\n\n'
+            '## Claims\n\n```yaml\n- id: C-0000000001\n  type: birth\n'
+            '  restricted: true\n```\n', encoding='utf-8')
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok')
+        self.assertNotIn('data-date="1875-01-01"', r['text'])
+        # The marriage claim is not marked, so its sentence keeps its span.
+        self.assertIn('data-date="1900-01-01"', r['text'])
+
+    def test_a_half_finished_merge_marked_private_keeps_its_claims_off(self):
+        # #438 with #575: a record left `status: merged` with no
+        # `merged_into:` keeps its claims under its own id, and its
+        # `restricted:` marker still withholds a claim naming it.
+        (self.root / 'people' / 'ada.md').write_text(
+            '---\nid: P-0000000005\nname: Ada Smith\nliving: false\n'
+            'status: merged\nrestricted: by-request\n---\n\n# Ada Smith\n', encoding='utf-8')
+        conn = self._reopen()
+        _add_person(conn, 'p-0000000005', 'Ada Smith', tier='stub', path='people/ada.md',
+                    surname='Smith')
+        _add_claim(conn, 'c-0000000006', 'residence', ['p-0000000001', 'p-0000000005'],
+                   source_id='s-0000000001', status='suggested', reviewed='2026-03-01',
+                   value='Lodged with Ada')
+        conn.commit(); conn.close()
+        _freshen_index(self.root)
+        r = wikitree.run_wikitree(self.root, 'p-0000000001')
+        self.assertEqual(r['status'], 'ok')
+        self.assertNotIn('Lodged with Ada', r['text'])
+
     def test_person_link_with_wikitree_id(self):
         r = wikitree.run_wikitree(self.root, 'p-0000000001')
         # "Mary Jones [P-...]" folds into a single WikiTree link, not doubled.

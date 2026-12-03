@@ -17420,8 +17420,8 @@ def _export_restricted_claim_ids(conn: sqlite3.Connection, archive_root: Path) -
     `public_source_sql`) to collect per-claim ids that are withheld.
 
     A record whose claims cannot all be read hides which of them were marked,
-    so every claim the index attributes to it is withheld (the same rule as
-    `fha wikitree`'s `_restricted_claim_ids`): a claims block that will not
+    so every claim the index attributes to it is withheld (`fha gedcom` and
+    `fha wikitree` both read this set, #438): a claims block that will not
     parse, a file that will not decode, or a frontmatter the marker reader
     refuses. A broken claims block alone withholds only the claims - the
     source's own frontmatter marker was read and stands (#267 review)."""
