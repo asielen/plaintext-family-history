@@ -1125,7 +1125,7 @@ def _main_image_rank(parsed) -> int:
     group share a base name, so the selector's attachment rule never applies
     here.
     """
-    if parsed.is_crop:
+    if parsed.is_crop or parsed.is_restored:
         return 3
     if parsed.variant_id is None and parsed.part_kind == 'none':
         return 0
@@ -1152,6 +1152,8 @@ def _what_the_scan_is(parsed) -> str:
         return f'print {parsed.variant_id.upper()} (a second copy)'
     if parsed.is_crop:
         return 'a cropped copy'
+    if parsed.is_restored:
+        return 'a restored copy'
     if parsed.part_kind == 'bw':
         return 'a black-and-white copy'
     return 'another scan of the photo'

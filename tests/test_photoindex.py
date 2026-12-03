@@ -879,12 +879,20 @@ class PhotoindexTests(unittest.TestCase):
         # #200: an unrecognised word stays in base_id. It is reported as
         # freeform_role (a label for bundle files), but it neither splits the
         # name nor counts as a role, so the file is its own plain scan.
-        freeform = parse_media_filename('portrait_1880b-restored')
-        self.assertEqual(freeform.base_id, 'portrait_1880b-restored')
+        freeform = parse_media_filename('portrait_1880b-garden')
+        self.assertEqual(freeform.base_id, 'portrait_1880b-garden')
         self.assertIsNone(freeform.variant_id)
         self.assertEqual(freeform.part_kind, 'none')
-        self.assertEqual(freeform.freeform_role, 'restored')
+        self.assertEqual(freeform.freeform_role, 'garden')
         self.assertIsNone(variant_role(freeform))
+
+        # A restored copy is a version of the photo (SPEC §14), so its
+        # suffix is grammar: it groups with print B and says what it is.
+        restored = parse_media_filename('portrait_1880b-restored')
+        self.assertEqual(restored.base_id, 'portrait_1880')
+        self.assertEqual(restored.variant_id, 'b')
+        self.assertTrue(restored.is_restored)
+        self.assertEqual(variant_role(restored), 'restored')
 
         dash_variant = parse_media_filename('portrait_1880-b')
         self.assertEqual(dash_variant.base_id, 'portrait_1880')

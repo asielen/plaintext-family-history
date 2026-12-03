@@ -67,6 +67,7 @@ The family remembered it as a place where everyone knew the depot clock, and set
 - 22 April 1898 - marriage: [[p-fa7541e871|Calvin George Hartley]], [[p-8h9jkambne|Harriet Frances Webb]] - Calvin George Hartley married Harriet Frances Webb, 22 April 1898, Fairview, Kansas [[s-fb2345678c]]
 - 10 September 1903 - marriage: [[p-fa7541e871|Calvin George Hartley]], [[p-nf819w33dy|Louisa May Denton]] - Calvin George Hartley married Louisa May Denton, 10 September 1903, Fairview, Kansas [[s-ha06hegpmx]]
 - 15 March 1955 - birth: [[p-2b3c4d5e6f|James Robert Bradford]] - James Robert Bradford born 15 March 1955, Fairview, Breton County, Kansas [[s-fd4567890e]]
+- about August 1962 - event: [[e-f5srb3vf0q|Bradford and Hartley family reunion, 1962]]
 - 1978 to 2012 - occupation: [[p-2b3c4d5e6f|James Robert Bradford]] - James Bradford - occupation: history teacher, then principal, Fairview Consolidated High School [[s-fe5678901f]]
 - 14 June 1979 - marriage: [[p-2b3c4d5e6f|James Robert Bradford]], [[p-3c4d5e6f7g|Carol Anne Simmons]] - James Robert Bradford married Carol Anne Simmons, 14 June 1979, Fairview, Kansas [[s-fc3456789d]]
 - about 1980 - residence: [[p-3c4d5e6f7g|Carol Anne Simmons]], [[p-0a1b2c3d4e|Alex James Bradford]] - Carol Anne Simmons and Alex James Bradford lived at 88 Elm Street (about 1980) @ [[l-n97978c2y1|88 Elm St]] [[s-fc3456789d]]

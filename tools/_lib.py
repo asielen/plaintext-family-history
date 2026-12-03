@@ -738,7 +738,11 @@ WIKILINK_RE = re.compile(
 FRONT_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---\r?\n', re.S)
 
 # Extracts fenced YAML claims block under ## Claims
-CLAIMS_RE = re.compile(r'^## Claims.*?```yaml\r?\n(.*?)```', re.S | re.M)
+# The fence must sit inside the `## Claims` section: the match stops at the
+# next `## ` heading, so a later fenced block (a census `## Household`) is
+# never read as the claims, and claims typed without a fence still reach
+# the forgiving reader below.
+CLAIMS_RE = re.compile(r'^## Claims[^\n]*\n(?:(?!^## ).)*?```yaml\r?\n(.*?)```', re.S | re.M)
 
 # ── Significance table (SPEC §8.2) ────────────────────────────────────────────
 
@@ -2242,6 +2246,7 @@ class EventRecord:
     people: list[str] = dataclasses.field(default_factory=list)
     sources: list[str] = dataclasses.field(default_factory=list)
     claims: list[str] = dataclasses.field(default_factory=list)
+    series: str = ''
     restricted: Any = None
     created: str | None = None
     purpose: str = ''
@@ -2365,6 +2370,7 @@ def read_event(path: str | Path, on_decode_error=None) -> EventRecord:
     ev.people = link_field_refs(meta.get('people'))
     ev.sources = link_field_refs(meta.get('sources'))
     ev.claims = link_field_refs(meta.get('claims'))
+    ev.series = str(optional_scalar(meta.get('series')) or '')
     ev.restricted = meta.get('restricted')
     ev.created = optional_scalar(meta.get('created'))
     ev.purpose = _event_purpose(ev.body)
@@ -9642,6 +9648,9 @@ class ParsedName:
                  no recognised suffix or copy letter applies, else None. A
                  LABEL only (`bundle_role`), never split off base_id (#200).
     is_crop    - True if a '-crop' derivative-detail suffix was stripped.
+    is_restored - True if a '-restored' suffix was stripped: a cleaned or
+                 repaired copy of the photo (SPEC §14 "Photo versions"),
+                 grouped with it and never its main image.
     """
     base_id: str
     variant_id: str | None
@@ -9650,6 +9659,7 @@ class ParsedName:
     freeform_role: str | None
     is_crop: bool
     attached: str | None = None
+    is_restored: bool = False
 
 
 # Things kept WITH a photo and scanned on their own (SPEC §13): the studio
@@ -9679,6 +9689,7 @@ def is_attached_role(role: str | None) -> bool:
 
 
 _CROP_SUFFIX_RE = re.compile(r'[-_]crop$', re.I)
+_RESTORED_SUFFIX_RE = re.compile(r'[-_]restored$', re.I)
 _NEGATIVE_SUFFIX_RE = re.compile(r'[-_]negative$', re.I)
 _BACK_SUFFIX_RE = re.compile(r'[-_]back$', re.I)
 _FRONT_SUFFIX_RE = re.compile(r'[-_]front$', re.I)
@@ -9701,7 +9712,8 @@ def parse_media_filename(stem: str) -> ParsedName:
     grammar is ambiguous if read in any other sequence - e.g. 'portrait_1880b'
     must lose the bare trailing letter only after confirming no dash-suffix
     role applies first:
-      1. '-crop'                         (stacks on any other suffix)
+      1. '-crop', then '-restored'       (each stacks on any other suffix:
+                                          'x-restored-crop', 'x-back-restored')
       2. part-kind: '-negative' before '-back'/'-front'/'-page[-]N'/'-bw'
       3. trailing variant letter: '-b' (dash) or bare 'b' right after a digit
       4. whatever remains is base_id.
@@ -9728,6 +9740,9 @@ def parse_media_filename(stem: str) -> ParsedName:
     is_crop = bool(_CROP_SUFFIX_RE.search(remaining))
     if is_crop:
         remaining = _CROP_SUFFIX_RE.sub('', remaining)
+    is_restored = bool(_RESTORED_SUFFIX_RE.search(remaining))
+    if is_restored:
+        remaining = _RESTORED_SUFFIX_RE.sub('', remaining)
 
     part_kind = 'none'
     page_num: int | None = None
@@ -9793,6 +9808,7 @@ def parse_media_filename(stem: str) -> ParsedName:
     return ParsedName(
         base_id=remaining, variant_id=variant_id, part_kind=part_kind,
         page_num=page_num, freeform_role=freeform_role, is_crop=is_crop,
+        is_restored=is_restored,
         attached=attached,
     )
 
@@ -9840,6 +9856,8 @@ def variant_role(parsed: ParsedName) -> str | None:
         base = parsed.part_kind
     else:
         base = None
+    if parsed.is_restored:
+        base = f'{base}-restored' if base else 'restored'
     if parsed.is_crop:
         return f'{base}-crop' if base else 'crop'
     return base
@@ -9908,7 +9926,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         m for m in members
         if parsed_of(m).variant_id is None
         and parsed_of(m).part_kind == 'none'
-        and not parsed_of(m).is_crop
+        and not parsed_of(m).is_crop and not parsed_of(m).is_restored
     ]
     # A plain scan whose name extends ANY member's - a plain one, a front,
     # a back - is that member's attachment, never the picture:
@@ -9926,7 +9944,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         m for m in members
         if parsed_of(m).variant_id in (None, 'a')
         and parsed_of(m).part_kind == 'front'
-        and not parsed_of(m).is_crop
+        and not parsed_of(m).is_crop and not parsed_of(m).is_restored
     ]
     if fronts:
         # Same attachment rule ('portrait-envelope-front' is the envelope's).
@@ -9949,8 +9967,10 @@ def select_variation_primary(members: list, parsed_of) -> object:
             if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                        for o in members)
         ]
+        # A restored copy is still the picture, but the original scan wins
+        # whenever there is one.
         return min(picture_roots or picture_side,
-                   key=lambda m: (parsed_of(m).variant_id or '', m))
+                   key=lambda m: (parsed_of(m).is_restored, parsed_of(m).variant_id or '', m))
     # Anything of the photo's own - a back, a negative, a page, a crop -
     # beats what was kept with it: a negative stored in its envelope stays
     # the main image, whatever the names sort to (SPEC §13).
@@ -21317,7 +21337,7 @@ PERSON_FREE_TEXT_FIELDS = {
     'aliases': TEXT, 'name': TEXT, 'surname': TEXT, 'name_variants': TEXT,
     'name_at_birth': TEXT, 'married_name': TEXT, 'also_known_as': TEXT,
     'face_tags': TEXT, 'birth_place': TEXT, 'death_place': TEXT,
-    'tags': TEXT, 'gender': TEXT, 'merge_reason': TEXT,
+    'tags': TEXT, 'gender': TEXT, 'merge_reason': TEXT, 'summary': TEXT,
 }
 SOURCE_FREE_TEXT_FIELDS = {
     'aliases': TEXT, 'title': TEXT, 'subtype': TEXT, 'repository': TEXT,
@@ -21921,6 +21941,182 @@ def source_original_problem(meta: dict) -> str | None:
                 '`original: Breton County clerk`')
     return ('its `original:` is not an office name; write the office that holds the '
             'original as `repository:`, like `original: Breton County clerk`')
+
+
+# ── Narratives (SPEC §17e) and census households (SPEC §14) ───────────────
+#
+# The owner's write-ups of stories, and a census page's full answers. Both are
+# read here once so lint, the index and the site read them the same way; each
+# reader returns what it read plus plain-words problems, and never raises on
+# a hand-edited file.
+
+NARRATIVES_REL = 'notes/narratives'
+_NARRATIVE_LINK_KEYS = ('people', 'places', 'events', 'sources')
+
+
+def narrative_paths(archive_root: str | Path) -> list[Path]:
+    """Every narrative file: the `.md` files directly in notes/narratives/,
+    sorted, so two runs read them in the same order. Missing folder: []."""
+    folder = Path(archive_root) / NARRATIVES_REL
+    try:
+        return sorted(p for p in folder.glob('*.md') if p.is_file())
+    except OSError:
+        return []
+
+
+def read_narrative(path: str | Path) -> dict:
+    """One narrative as written (SPEC §17e).
+
+    Returns `{'path', 'meta', 'body', 'title', 'summary', 'date', 'share',
+    'restricted', 'people', 'places', 'events', 'sources', 'problems'}`.
+    `share` is True only for a written `share: true`; the link lists hold the
+    targets as written (`link_field_refs`). `problems` is a list of plain
+    sentences, one per thing the owner should fix; empty when it reads."""
+    path = Path(path)
+    out: dict = {'path': path, 'meta': {}, 'body': '', 'title': '', 'summary': None,
+                 'date': None, 'share': False, 'restricted': None, 'problems': []}
+    for key in _NARRATIVE_LINK_KEYS:
+        out[key] = []
+    try:
+        text = path.read_text(encoding='utf-8-sig')
+    except (OSError, UnicodeDecodeError) as e:
+        out['problems'].append(
+            f'could not be read ({e.__class__.__name__}); open it in a text editor '
+            'and save it as UTF-8 text')
+        return out
+    fm = FRONT_RE.match(text)
+    meta = parse_frontmatter_strict(text) if fm else None
+    out['body'] = text[fm.end():] if fm else text
+    if meta is None:
+        out['problems'].append(
+            'has no readable frontmatter; it starts with a `---` line, then '
+            '`title: The story\'s name`, then another `---` line')
+        return out
+    out['meta'] = meta
+    title = meta.get('title')
+    if isinstance(title, str) and title.strip():
+        out['title'] = title.strip()
+    else:
+        out['problems'].append('has no `title:`; add a line like `title: How the Hartleys came to Fairview`')
+    summary = meta.get('summary')
+    if summary is not None:
+        if isinstance(summary, (str, int, float)) and '\n' not in str(summary).strip():
+            out['summary'] = str(summary).strip() or None
+        else:
+            out['problems'].append('`summary:` should be one sentence on one line')
+    if 'share' in meta:
+        if isinstance(meta['share'], bool):
+            out['share'] = meta['share']
+        else:
+            out['problems'].append(
+                f'`share: {meta["share"]}` is not `true` or `false`, so the story stays '
+                'off the shared site; write `share: true` to give it a page')
+    date = meta.get('date')
+    if date is not None and str(date).strip():
+        if is_valid_edtf(str(date).strip()):
+            out['date'] = str(date).strip()
+        else:
+            out['problems'].append(
+                f'`date: {date}` is not a date the archive can read; write the years the '
+                'story covers like `1868`, `1868/1871` or `186X`')
+    out['restricted'] = meta.get('restricted')
+    for key in _NARRATIVE_LINK_KEYS:
+        value = meta.get(key)
+        if value is None:
+            continue
+        if isinstance(value, dict):
+            out['problems'].append(f'`{key}:` should be a list of links, one per line')
+            continue
+        out[key] = link_field_refs(value)
+    return out
+
+
+def narrative_is_restricted(narrative: dict) -> bool:
+    """The narrative carries a `restricted:` marker (any value but false)."""
+    return narrative.get('restricted') not in (None, False, '', 'false')
+
+
+def series_key(value: object) -> str:
+    """The text two events' `series:` are compared by (SPEC §15a): case,
+    spacing and punctuation aside. '' when there is no series."""
+    text = optional_scalar(value)
+    if not text:
+        return ''
+    text = ''.join(c for c in unicodedata.normalize('NFKD', str(text))
+                   if not unicodedata.combining(c))
+    folded = re.sub(r'[^\w\s]', ' ', text.casefold())
+    return ' '.join(folded.split())
+
+
+def read_household(body: str | None) -> tuple[dict | None, list[str]]:
+    """A census source's `## Household` block (SPEC §14), as written.
+
+    Returns `(household, problems)`. `household` is None when the section is
+    absent or its block cannot be read at all; otherwise
+    `{'columns': [str], 'rows': [{'number', 'person', 'refs', 'line',
+    'answers'}]}`, every answer a string ('' for a blank) and `refs` the
+    person link's targets (`link_field_refs`). A row with the wrong number of
+    answers is kept, and named in `problems`, so nothing the owner typed is
+    lost from view."""
+    section = prose_section(body, 'Household')
+    if section is None:
+        return None, []
+    block = re.search(r'^```ya?ml[ \t]*\r?\n(.*?)^```', section, re.S | re.M)
+    if not block:
+        return None, ['the `## Household` section has no ```yaml block, so its answers '
+                      'cannot be read; put them between a ```yaml line and a ``` line']
+    try:
+        # Read as plain text: an enumerator's "Yes", "No" or "010" stays as
+        # written, never True, False or 8.
+        data = yaml.load(block.group(1), Loader=yaml.BaseLoader)
+    except yaml.YAMLError as e:
+        mark = getattr(e, 'problem_mark', None)
+        where = f' near line {mark.line + 1} of the block' if mark is not None else ''
+        return None, [f'the `## Household` block is not readable{where}; check the '
+                      'indentation and that each list is in square brackets']
+    if not isinstance(data, dict):
+        return None, ['the `## Household` block should start with `columns:` and `rows:`']
+    problems: list[str] = []
+    columns = data.get('columns')
+    if not isinstance(columns, list) or not columns:
+        return None, ['the `## Household` block has no `columns:` list of the census\'s '
+                      'column headings']
+    columns = ['' if c is None else str(c) for c in columns]
+    rows = data.get('rows')
+    if rows is None:
+        rows = []
+    if not isinstance(rows, list):
+        return None, ['`rows:` in the `## Household` block should be a list, one `- person:` per person']
+    out_rows: list[dict] = []
+    for number, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            problems.append(f'row {number} of the household is not a `- person:` entry')
+            continue
+        person = row.get('person')
+        refs = link_field_refs(person)
+        if not refs:
+            problems.append(f'row {number} of the household names no `person:`; write the '
+                            'name as the census gives it, or a link to their record')
+        answers = row.get('answers')
+        if not isinstance(answers, list):
+            problems.append(f'row {number} of the household has no `answers:` list')
+            answers = []
+        answers = ['' if a is None else str(a) for a in answers]
+        if answers and len(answers) != len(columns):
+            problems.append(
+                f'row {number} of the household has {len(answers)} answer{"" if len(answers) == 1 else "s"} for '
+                f'{len(columns)} columns; give one answer per column, `""` for a blank')
+        line = row.get('line')
+        if isinstance(line, str) and line.strip().isdigit():
+            line = int(line.strip())
+        if line is not None and not (isinstance(line, int) and not isinstance(line, bool)):
+            problems.append(f'row {number} of the household has `line: {line}`; a line '
+                            'number is a plain number, like `line: 12`')
+            line = None
+        name = refs[0] if refs else ''
+        out_rows.append({'number': number, 'person': name, 'refs': refs,
+                         'line': line, 'answers': answers})
+    return {'columns': columns, 'rows': out_rows}, problems
 
 
 # ── Names that sound alike (Daitch-Mokotoff and census Soundex) ──────────────

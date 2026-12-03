@@ -1530,7 +1530,8 @@ def _find_back_sibling(file_path: Path) -> Path | None:
     case for a source-stub sidecar).
     """
     parsed = parse_media_filename(file_path.stem)
-    if parsed.variant_id is not None or parsed.part_kind != 'none' or parsed.is_crop:
+    if (parsed.variant_id is not None or parsed.part_kind != 'none' or parsed.is_crop
+            or parsed.is_restored):
         return None
     base_id = parsed.base_id.lower()
     try:

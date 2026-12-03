@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.56, 2026-12-02**
+**Version 2.57, 2026-12-03**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -313,6 +313,8 @@ death: 1941                      #   birth_place / death_place: optional, as wri
 death_place: Riverton, California   # going with the estimate beside them
 tags: [brick-wall]               # optional; the owner's own labels for finding and grouping people
                                  #   (research status, a project) - never facts; shown on the site
+summary: Railroad bookkeeper who raised three children in Fairview.   # optional; who this person
+                                 #   was, in one sentence of the owner's words; reads as story (below)
 restricted: false                # optional; keeps this person out of public output, and out of packets
                                  #   unless --include-restricted. A type (restricted: by-request) is
                                  #   a no-override exclusion honored by every export path (§19).
@@ -337,6 +339,8 @@ tier: curated                    # stub | curated
 The person record is identity, flags, and prose; sourced facts live with evidence, as claims. Tools write the frontmatter keys in the order shown above (`id`, `aliases`, `name`, `surname`, …, `created`, `tier`); a reader must not depend on order.
 
 **Provisional vital estimates.** The record may carry optional **provisional** `birth:` / `death:` estimates: the unsourced date the researcher knows before finding the record, which most genealogists expect to record as a core data point. They are assertions of current knowledge, not sourced facts, and recording what is known before it can be proved is a legitimate starting state, not an error. Like any fact they want a source: add a `birth`/`death` claim tagged to the person, and that sourced claim supersedes the frontmatter estimate. When run, the linter matches the provisional `birth:`/`death:` values against sourced birth/death claims to keep them aligned, and lists any still needing a source.
+
+**The summary line.** `summary:` is one sentence saying who the person was ("Railroad bookkeeper who raised three children in Fairview"), in the owner's words. It reads as story, never as fact (§18): it carries no citation, and no tool reads a fact out of it. It always holds the owner's own text: an AI may suggest a line in conversation, and what is stored is only what the owner writes or adopts as his own, so the field never holds AI-drafted text (§6). No tool writes it, and a shared build never makes one up. The site shows it under the person's name; a living, unknown or restricted person's summary never appears in public output (§21). It is not the generated summary lines under a profile's H1 (§16), which are facts with citations. A place's summary is the first paragraph of its page's `## Description` (§15), and an event's is the first sentence of its `## Story` (§15a), each read after `AI-DRAFT` spans and private fences are dropped (§16c). A person, place or event with none shows none.
 
 A person's `name` and each public value of their other-name fields (`name_variants`, `name_at_birth`, `married_name`, `also_known_as`) are mirrored into `aliases:`, after the ID, so a `[[Thomas Edward Hartley]]` link resolves to that person in the tools without the unique ID, and an editor that reads `aliases:` (Obsidian) suggests the record when the name, a nickname, a birth name or a married name is typed after `[[`. Every tool that writes a name keeps the mirror in step; the linter reports a record whose mirror is behind (TOOLING §3). People can share a name, though: if two `John Smith`s exist, the linter flags an **alias clash**, and the clashing name is pinned to its ID (`[[p-…|John Smith]]`). The link keeps both the stable unique ID and an easy-to-read name. An entry in any of those fields may be written as a `{value:, restricted: true}` mapping rather than a bare string when the name should stay private: a prior name someone no longer uses, for instance. It still resolves internally (so existing links keep working) and is redacted on export (§18, §19). It is never mirrored into `aliases:`, where it would sit as plain text with nothing marking it private, and a public entry with the same text is not mirrored either; the tools take a restricted name out of `aliases:` when they find it there. It is the general `restricted` marker (§19) applied to a name, not a separate mechanism.
 
@@ -433,6 +437,7 @@ family_archive/              ← the root (default name; rename freely - nothing
 
 **Files in `notes/` that tools read.** Besides the research workspace of §17:
 
+- `notes/narratives/{slug}.md`: the owner's write-ups of stories (§17e); `fha site` gives each one marked `share: true` a page.
 - `notes/home.md`: the site homepage's introduction, plain markdown written by the human (or drafted by an AI and accepted); `fha site` shows it when present.
 - `notes/discoveries.md`: the log of research wins, appended by `fha confirm discovery`.
 - `notes/cooccur_dismissed.json`: pairs of people the human has said are *not* connected, and pairs he has said are *not the same person*, written by `fha confirm dismiss` and taken back by `fha confirm undismiss`, and event candidates he has said are *not one event* (§15a), written and taken back by `fha confirm event`, so the report stops suggesting them.
@@ -766,6 +771,8 @@ The `files:` inventory documents roles and provenance for humans. Each entry's k
 
 **Languages.** A source whose evidence is not in English carries `original_language:` (BCP-47 / ISO-639: `de`, `la`). It tells a reader the original needs reading in that language, says which language a `transcript` is written in (a transcript is always in the original language), and marks the source as wanting a `translation`, an English rendering filed as a derivative beside the original, the same way a corrected transcript is. A file's role says its language, so `files:` entries carry none.
 
+**Photo versions.** A photograph's files say what each one is by role: `front` (the picture itself, usually the main file), `back` (its reverse, where writing often is), and the other scans the photo index groups as one photo: a negative, a black-and-white copy, numbered pages, a crop of the back, or something kept with it such as an envelope (TOOLING §6). Two roles name **versions** of the picture itself: `restored` (a cleaned or repaired copy of the front) and `crop` (a part of the front, such as one face from a group). A version is the same physical photo, never a second one: the photo index counts it once with the rest of its group (Part IV, the photo index row), and a page shows the versions together under the front. Several prints of one photo are told apart by `copy:`, and each print may have its own back, restored copy or crop.
+
 **Per-file dates.** Each `files:` entry may carry an optional `date:` (EDTF), that file's own date, distinct from the source's own `source_date:`, for a source whose files are facets of one piece of evidence (§7) but were not all created on the same day: a multi-page letter written across several sittings, a ledger whose entries span months. It is optional and human-paced, never required, even when a source has more than one dated file.
 
 - It does not license bundling separately published items (several newspaper clippings about one event) under a shared s-id because they share a date range; each remains its own source, per §7.
@@ -788,6 +795,29 @@ The frontmatter `people:` / `places:` are the human cross-link surface: link-val
 *Where ephemera shows up.* A person's profile source list, packet, timeline, and draft queue all select a source the way `fha views sources-index` does (§16): by the frontmatter `people:` link **or** by any claim's own `persons:`. So an ephemera source with empty `people:` and empty claims (the ordinary case) is unreachable from every person-scoped surface, while one that still carries a claim naming a person (an occasional contextual claim) reaches that person's surfaces. Tooling checks only the `people:` half of that pair. Either way it is not lost: `fha site` gives it its own source page and lists it, alongside every other source, on the homepage's general Sources index (grouped by decade), and its `## Notes` prose is full-text searched.
 
 **DNA sources.** `source_type: dna`, **always** `restricted: true`; raw files live in `documents/dna/`. The fields that describe the test are an extension (Appendix A.8). Export rule: DNA is excluded from every packet, site, and export by default, and `--include-restricted` alone does **not** include it; a packet includes DNA only when `--include-dna` is passed as well as `--include-restricted` (§21).
+
+**Census households.** A census page answers the same questions for everyone in a household, and the claims carry only what matters as facts (a birth year, a residence, an occupation). The page's full answers may be kept in a `## Household` section of the census source, as one fenced YAML block:
+
+````markdown
+## Household
+
+```yaml
+columns: [Name, Relation, Sex, Age, Occupation, Birthplace, Father's birthplace, Mother's birthplace]
+rows:
+  - person: "[[p-de957bcda1|Thomas Edward Hartley]]"
+    answers: ["Hartley, Thomas", "", M, 40, "Book Keeper, Plains Junction RR", New York, New York, New York]
+  - person: "[[p-cd795c61e0|Margaret A. Cole]]"
+    answers: ["---, Margaret", Wife, F, 29, Keeping house, New York, New York, Vermont]
+  - person: "[[p-c4b26bb4bc|Ethel Hartley]]"
+    answers: ["---, Ethel", Daughter, F, 7, At school, Kansas, New York, New York]
+```
+````
+
+- `columns:` are the census's own column headings, as the form prints them, in the form's order. A column left blank on the page is still listed.
+- Each row is one person on the page: `person:` (a link in the source's `people:` form, resolved like any link (§18), or the name as written when the person has no record), the optional `line:` number on the page, and `answers:`, one per column in the same order, written as the enumerator wrote them (spelling kept, `Yes` and `010` kept as text; `""` for a blank answer).
+- The block is a transcription, never a fact: claims stay the facts, and a household answer becomes a fact only by a claim drafted and accepted like any other (§8). The block may hold answers no claim uses.
+- An AI that fills the block from the page images marks the section with `<!-- AI-DRAFT … -->` until a human has checked it against the page, as for a transcript (§16c); public output does not show an unchecked block.
+- Public output applies the claim rules of §21 row by row. A row whose person is living, unknown or restricted, or does not resolve to a person (which counts as living, as everywhere in §21), shows nothing of them: no name, link, answers or line number, and no placeholder or count, so a reader cannot tell that a row was left out.
 
 **Draft-prose markers.** `(TODO: import source)` is the recognized marker for useful factual prose awaiting its source; the linter lists every one. A marked sentence is uncited, so it already reads as story or context (§18) and needs no export rule of its own.
 
@@ -888,6 +918,7 @@ sources:                         # the sources that record it; hand-editable
   - "[[s-ea61339378|Marriage notice, Fairview Champion]]"
 claims:                          # the assertions that are part of the happening
   - "[[c-60730c8524]]"
+series: Hartley reunions         # optional; free text naming a run of events (below)
 restricted: true                 # only when applicable (§19)
 created: 2026-11-28              # required
 ---
@@ -912,6 +943,7 @@ Tools write the frontmatter keys in the order shown; a reader must not depend on
 - `date:` and `place:` store the settled answer, the way a place stores its name and coordinates. The linter checks them against the member claims and reports a stored date that cannot overlap an accepted member claim's date, or a stored place that is not the place of any accepted member claim that has one (nor contains it through `within`, Appendix A.9). It never rewrites them.
 - `people:` and `sources:` are the hand-editable cross-link surface, in the link form of a source's `people:` (§14). Tools add the people and the source of each member claim and never remove an entry a human added.
 - `claims:` lists the assertions that are part of the happening, as `[[c-…]]` links. This is **membership**, which differs from `corroborates:` (§8.4): a license being issued, the ceremony and "both of Fairview" are three different assertions about one day, and none of them corroborates another. A claim belongs to at most one event. A source may belong to several (an obituary records a death and a funeral).
+- `series:` names a run of related events in the owner's words ("Hartley reunions", "Christmas at the farm"). Events whose `series:` match, case, spacing and punctuation aside, are one series, listed in date order on each of their pages. A series is only that shared text: there is no series file, and an event belongs to at most one. Each event in it is published or withheld on its own (§21a), so a series on a shared site lists only its public events and never says how many are left out.
 - A person or source named on an event that was merged resolves through `merged_into` and `aliases:` (§9), as everywhere else.
 
 **The event holds no fact of its own.** Its facts are its member claims, on their sources. Deleting every event file loses the groupings and the stories, and changes no claim and no completeness score.
@@ -999,7 +1031,7 @@ All three fail closed, and drafts and fences are judged together on the text as 
 `notes/` is the **general** workspace: research strategy, todos, surname studies, multi-person narratives.
 
 - `notes/research/`: working notes spanning people or topics.
-- `notes/narratives/`: formal multi-person write-ups; every factual claim cites a source or is explicitly marked context/speculation; exportable. A narrative may link event records (`[[e-…]]`, §15a), and it is the home for a write-up that spans several of them (a war service, an emigration), since events do not nest.
+- `notes/narratives/`: the owner's write-ups of stories that span people, places or events (§17e); every factual sentence cites a source or reads as story; a narrative marked `share: true` has a page on the shared site. A narrative may link event records (`[[e-…]]`, §15a), and it is the home for a write-up that spans several of them (a war service, an emigration), since events do not nest.
 - `notes/questions.md`: the questions and working answers that span people or concern no one person (§17b). A question about one person may instead live under `## Open Questions` in that person's research file (§16b); the format is the same and tools read both.
 - `notes/research-log.md`: the research log (§17c).
 - `notes/records-to-get.md`: records to order, request or visit (§17d).
@@ -1115,6 +1147,38 @@ Entries are **dated** because collections grow: a nil from 2024 is worth re-runn
 - **Private.** The file stays in the archive: no public output, packet or export reads it (a backup copies it like every record). It may name living people and what was paid.
 - Optional: a missing file, or one with no list items, means nothing recorded yet.
 
+### 17e. Narratives
+
+A narrative is the owner's own write-up of a story that spans people, places or events: the move west, a war service, how the farm was lost. It lives at `notes/narratives/{slug}.md`, one file per story, named by the owner (any lowercase slug), and is what the family site's story pages are made from.
+
+```markdown
+---
+title: How the Hartleys came to Fairview          # required; the story's name
+summary: Thomas and Margaret leave New York for a railroad town in Kansas.   # optional; one sentence
+date: 1868/1871                                   # optional; EDTF (§11): the years the story covers
+share: true                                       # optional; true gives it a page on the shared site
+people:                                           # optional link lists, in a source's form (§14):
+  - "[[p-de957bcda1|Thomas Edward Hartley]]"      #   who, where and which happenings it is about
+places:
+  - "[[l-7c1a9f4e22|Fairview]]"
+events:
+  - "[[e-5h4rq3mh5j|Hartley-Cole wedding]]"
+restricted: true                                  # only when applicable (§19)
+---
+
+# How the Hartleys came to Fairview
+
+(prose, one paragraph per line; every factual sentence cites [[s-…]] (§18) and uncited prose
+reads as story; people, places and events linked by ID; photos embedded with ![[s-…|caption]];
+AI-DRAFT and private markers work as in §16c)
+```
+
+- `title` is required; everything else is optional. `date:` says what period the story covers, for ordering stories; it asserts no fact. The `people:` list is read the way other notes' `persons:` is (§17).
+- **Sharing is a choice.** A narrative appears on a shared site only with `share: true`; without it, it stays in the archive and on the owner's own working copies. `share:` is a choice to publish, not a privacy flag (§19): a narrative carrying `restricted` stays out of every public output and every packet, whatever `share:` says. Of everything that leaves the archive, only `fha site` reads narratives; packets, GEDCOM, WikiTree and the printed reports leave them out.
+- **Published like an event's story** (§21a): `AI-DRAFT` spans and private fences are dropped and fail closed as in §16c; a linked living or unknown person reads `[Living Person]` and a linked restricted person `[Restricted Person]`; a photo embed follows the photo's own rule; a link to an event, place or source that may not be published shows its words with no link; a name typed as plain text is published as written, and the private fence (§16c) is the owner's tool for a sentence about someone living. A narrative is not a source and is never cited as evidence; it cites sources.
+- The `people:`, `places:` and `events:` lists are cross-links for finding the story ("Stories about Thomas"). On a shared site a living or restricted person in `people:` is left off it with no placeholder and no count; a narrative is not withheld because someone living is in it.
+- Research notes, questions and the logs in `notes/` are never published; §12 lists the other files there that the site reads.
+
 ## 18. Citations and linking
 
 Double-bracket ID links, greppable and tool-verifiable:
@@ -1137,7 +1201,7 @@ Double-bracket ID links, greppable and tool-verifiable:
 Two privacy flags; no tier system. Flags appear only where they apply.
 
 - `living: true | false | unknown` (Person): drives redaction in any external export, packet, or publication. **`unknown` is treated as living** for all external-facing output; stubs default to `unknown` (uncertainty is safe by default).
-- `restricted`: a marker placed on whatever should stay out of public output: a **source**, a single **claim**, a whole **person**, a **name** (an entry in any of a person's name fields, `name_variants`, `name_at_birth`, `married_name` or `also_known_as`, written as `{value:, restricted: true}`, how a private prior name is recorded), an **event** record (§15a), which then stays out whole (§21a), or a **place** in the registry, which then has no page, link or pin in public output while its name may still be written anywhere (§15). An address whose every tie stays out is restricted with no marker, and `restricted: false` turns that off (§15). A restricted place changes nothing in a packet, GEDCOM, WikiTree or a printed report, which name places only as text. On the other kinds, plain `restricted: true` is excluded from public output and from packets unless `--include-restricted` is passed. It may carry a free-text **type** instead (`restricted: dna`, `restricted: by-request`, …) when types must be told apart; two are **no-override**: `dna` (always restricted; a packet includes it only when `--include-dna` is passed as well as `--include-restricted`, §21) and `by-request` (a person who asked to be left out, honored by every export path with no opt-in). The marker keeps material in the archive and out of what leaves it; nothing is deleted, and a restricted name still resolves internally (§18).
+- `restricted`: a marker placed on whatever should stay out of public output: a **source**, a single **claim**, a whole **person**, a **name** (an entry in any of a person's name fields, `name_variants`, `name_at_birth`, `married_name` or `also_known_as`, written as `{value:, restricted: true}`, how a private prior name is recorded), an **event** record (§15a), which then stays out whole (§21a), a **narrative** (§17e), which then stays out of every public output and packet, or a **place** in the registry, which then has no page, link or pin in public output while its name may still be written anywhere (§15). An address whose every tie stays out is restricted with no marker, and `restricted: false` turns that off (§15). A restricted place changes nothing in a packet, GEDCOM, WikiTree or a printed report, which name places only as text. On the other kinds, plain `restricted: true` is excluded from public output and from packets unless `--include-restricted` is passed. It may carry a free-text **type** instead (`restricted: dna`, `restricted: by-request`, …) when types must be told apart; two are **no-override**: `dna` (always restricted; a packet includes it only when `--include-dna` is passed as well as `--include-restricted`, §21) and `by-request` (a person who asked to be left out, honored by every export path with no opt-in). The marker keeps material in the archive and out of what leaves it; nothing is deleted, and a restricted name still resolves internally (§18).
 
 **Recordings.** A voice cannot be redacted the way a name can, and a recording often names people who are still alive. A recording is any audio or video file on a source, whatever role its entry gives it. A source's `speakers:` (Appendix A.10) lists who is heard on its recordings. Public output plays or copies a recording only when all of these hold:
 
@@ -1170,6 +1234,7 @@ An AI photo-categorization pipeline (a separate tool, not part of this kit) is a
 5. **AI output stays marked as AI** (analysis keywords, marker blocks); human captions are preserved.
 6. AI-derived assertions raised into claims enter at `status: suggested`.
 7. **A wrongly-embedded keyword is cleared or corrected only through `fha source clear-keyword`, never by hand**: the same durable-layer discipline as every other write in this section; the stray value comes out of every keyword field and a correction goes into all of them (rule 3). Scope is documents-root only (photos-root person-keyword correction is a separate, undesigned decision); `fha lint --with-exif` is what finds the candidates.
+8. **Face regions are read, never written.** A photo manager that marks faces (Lightroom, digiKam, Picasa, Apple Photos on export) stores each as a named box in the photo's XMP (the Metadata Working Group `mwg-rs:Regions` list). The photo index reads those boxes and keeps each as its name and its position as fractions of the picture's width and height, in its cache (`.cache/photos.sqlite`), never in a record. A box's name resolves to a person the way a face tag does (rule 4, `face_tags:`); one that resolves to no one is an unidentified face. No tool writes, moves or removes a region: they are the photo manager's, and the cache is rebuilt from the photos. Public output follows the photo's own rule (§21): a photo showing a living person stays withheld, so no living person's box ever ships, and a box that resolves to no one ships, where the photo does, with no name.
 
 ## 21. Publication and export
 
@@ -1187,6 +1252,7 @@ Generated output that leaves the archive falls into two categories with differen
 
 **Public output, restricted material (mandatory):**
 - Anything carrying `restricted` (a source, a claim, a person, a name, or an event record) is never included in any public output. A restricted source's claim contributions (dates, vitals) may appear only if an unrestricted co-source also establishes the same fact independently; a restricted claim, person, or name is withheld (a restricted name is rendered as the person's unrestricted display name). A claim naming a restricted person in any part is withheld whole, whatever else it names.
+- A narrative (§17e) is published only when it says `share: true` and carries no `restricted`, and then under the prose rule of §21a: linked living and restricted people are anonymized, drafts and private fences dropped.
 - A restricted place (§15) follows the connection rule instead: its name may appear anywhere, and public output gives it no page, link, map pin, search entry or list of the people at it, and none of its coordinates.
 - DNA evidence always carries `restricted: true`. No DNA-derived conclusions appear in public output without an additional, independent non-DNA source establishing the same fact.
 

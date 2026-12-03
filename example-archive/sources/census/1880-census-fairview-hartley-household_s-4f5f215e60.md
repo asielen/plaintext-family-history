@@ -134,5 +134,19 @@ created: 2026-06-12
   evidence: direct
 ```
 
+## Household
+```yaml
+columns: [Name, Relation, Sex, Age, Occupation, Birthplace, Father's birthplace, Mother's birthplace]
+rows:
+  - person: "[[p-de957bcda1|Thomas Edward Hartley]]"
+    answers: ["Hartley, Thomas", "", M, 40, "Book Keeper, Plains Junction RR", New York, New York, New York]
+  - person: "[[p-cd795c61e0|Margaret A. Cole]]"
+    answers: ["---, Margaret", Wife, F, 29, Keeping house, New York, New York, Vermont]
+  - person: "[[p-c4b26bb4bc|Ethel Hartley]]"
+    answers: ["---, Ethel", Daughter, F, 7, At school, Kansas, New York, New York]
+  - person: "[[p-83e768cacb|Frances Hartley]]"
+    answers: ["---, Frances", Daughter, F, 4, "", Kansas, New York, New York]
+```
+
 ## Notes
 Fictional census household used throughout the example. The 1880 schedule is the first federal census to name each person's relationship to the head.

@@ -7,6 +7,7 @@ profile_photo: thomas-hartley-portrait.jpg
 sex: M
 living: false
 tags: [brick-wall, railroad]
+summary: Railroad bookkeeper who raised three children in Fairview, Kansas.
 relationships:
   - to: "[[p-075114a0f8|Caleb Comstock Hartley]]"
     type: parent

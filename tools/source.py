@@ -1248,6 +1248,8 @@ def _what_the_file_is(parsed) -> str:
         return f'print {parsed.variant_id.upper()} (a second copy)'
     if parsed.is_crop:
         return 'a cropped copy'
+    if parsed.is_restored:
+        return 'a restored copy'
     if parsed.part_kind == 'bw':
         return 'a black-and-white copy'
     return 'another scan of the photo'
