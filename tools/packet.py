@@ -3773,8 +3773,14 @@ def _packet_payload(
                             asset_path, 'A copy without the place and phone it was '
                             'recorded with could not be made.'))
             # A packet whose only file was a recording kept home has no files/.
-            if files_dir.is_dir() and not any(files_dir.iterdir()):
-                files_dir.rmdir()
+            # rmdir removes only an empty folder; it never lists files/, so a
+            # folder it cannot read still reaches the zip's own check, which
+            # refuses to hand over a packet missing part of itself.
+            if files_dir.is_dir():
+                try:
+                    files_dir.rmdir()
+                except OSError:
+                    pass
 
             # photos/
             photo_count = 0
