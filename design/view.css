@@ -17,43 +17,45 @@
 /* Tokens (styles.css §2, trimmed; fonts swapped to system stacks) */
 
 :root {
-  --paper:          #F2EDE2;  /* page ground (toned register paper)  */
-  --surface:        #F8F5EE;  /* faintly raised areas                */
-  --surface-sunken: #E8E0D0;  /* wells                               */
-  --ink:            #2A2420;  /* primary text                        */
-  --ink-soft:       #574E42;  /* secondary text, heavy rules         */
-  --muted:          #6E6656;  /* meta text                           */
-  --rule:           #D8D0BF;  /* hairlines                           */
-  --rule-strong:    #B9AD98;  /* emphasized hairlines                */
-  --accent:         #6E3A26;  /* deep sienna; used sparingly         */
+  --paper:          #ffffff;  /* the page                            */
+  --surface:        #f6f5f2;  /* panels                              */
+  --surface-sunken: #dcd9d3;  /* where a picture is missing          */
+  --ink:            #111111;  /* text, thick rules                   */
+  --ink-soft:       #3d4044;  /* secondary text                      */
+  --muted:          #62666b;  /* captions, labels                    */
+  --rule:           #dcdcda;  /* row dividers                        */
+  --rule-strong:    #b8b8b4;  /* outlines                            */
+  --accent:         #b3261e;  /* the one red                         */
   --link:           var(--accent);
 
   /* Claim / review status inks (text only - no fills) */
-  --status-accepted-fg:  #3F5130;
-  --status-review-fg:    #6F5214;
-  --status-suggested-fg: #2F4256;
+  --status-accepted-fg:  #2e7d4f;
+  --status-review-fg:    #7a5a12;
+  --status-suggested-fg: #34506e;
   --status-rejected-fg:  var(--muted);
 
-  /* System stacks - single-file artifacts embed no webfonts */
+  /* System stacks - single-file artifacts embed no webfonts. The serif
+     stands in for Playfair Display, the sans for Lato. */
   --font-serif: Georgia, 'Times New Roman', 'Iowan Old Style', serif;
-  --font-sans:  system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-sans:  'Helvetica Neue', Arial, system-ui, sans-serif;
   --font-mono:  ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
-  --text-xs:   0.8rem;
-  --text-sm:   0.9rem;
-  --text-base: 1.05rem;
-  --text-lg:   1.1rem;
-  --text-xl:   1.2rem;
-  --text-2xl:  1.5rem;
-  --text-3xl:  2.2rem;
+  --text-xs:   0.8125rem;
+  --text-sm:   0.9375rem;
+  --text-base: 1.0625rem;
+  --text-lg:   1.1875rem;
+  --text-xl:   1.625rem;
+  --text-2xl:  2.125rem;
+  --text-3xl:  2.5rem;
 
-  --leading-body:  1.6;
+  --leading-body:  1.55;
   --leading-tight: 1.15;
   --tracking-caps: 0.08em;
 
   --space-1: 0.25rem;  --space-2: 0.5rem;  --space-3: 0.75rem;  --space-4: 1rem;
-  --space-5: 1.5rem;   --space-6: 2rem;    --space-8: 3rem;
+  --space-5: 1.5rem;   --space-6: 2rem;    --space-7: 3.5rem;   --space-8: 4.5rem;
 
+  --rule-heavy:  3px solid var(--ink);
   --measure:     68ch;
   --content-max: 54rem;
   --page-pad:    var(--space-5);
@@ -66,22 +68,22 @@
 
 body {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: var(--leading-body);
   color: var(--ink);
   background: var(--paper);
 }
 
-h1, h2, h3 { font-weight: 600; line-height: var(--leading-tight); color: var(--ink); margin: 0 0 var(--space-3); }
-h1 { font-size: var(--text-3xl); letter-spacing: -0.01em; }
-h2 { font-size: var(--text-2xl); margin-top: var(--space-8);
-     border-bottom: 2px solid var(--ink-soft); padding-bottom: var(--space-2); }
+h1, h2, h3 { font-family: var(--font-serif); font-weight: 700; line-height: var(--leading-tight);
+             color: var(--ink); margin: 0 0 var(--space-3); }
+h1 { font-size: var(--text-3xl); font-weight: 900; }
+h2 { font-size: var(--text-2xl); margin-top: var(--space-7); }
 h3 { font-size: var(--text-xl); margin-top: var(--space-6); }
 
 p { margin: 0 0 var(--space-4); max-width: var(--measure); }
 a { color: var(--link); }
-strong, b { font-weight: 600; }
+strong, b { font-weight: 700; }
 em, i { font-style: italic; }
 small { font-size: var(--text-sm); }
 code { font-family: var(--font-mono); font-size: 0.88em;
@@ -93,15 +95,11 @@ li { margin: 0.15em 0; }
 main { max-width: var(--content-max); margin: 0 auto; padding: var(--space-6) var(--page-pad); }
 
 
-/* Masthead - the thick-thin double rule off a record-book title page */
+/* Masthead - the archive's name in italic serif over the thick rule */
 
 .view-masthead {
-  font-size: var(--text-xl); font-weight: 600; color: var(--ink);
-  padding: var(--space-5) var(--page-pad) 0;
-}
-.view-masthead::after {
-  content: ""; display: block; margin-top: var(--space-3);
-  height: 8px; border-top: 3px solid var(--ink); border-bottom: 1px solid var(--ink);
+  font-family: var(--font-serif); font-style: italic; font-size: var(--text-xl); color: var(--ink);
+  padding: var(--space-5) var(--page-pad) var(--space-2); border-bottom: var(--rule-heavy);
 }
 
 
@@ -128,15 +126,15 @@ main { max-width: var(--content-max); margin: 0 auto; padding: var(--space-6) va
 /* Ledger table & typographic statuses (styles.css §6) */
 
 table.claims { border-collapse: collapse; width: 100%; font-size: var(--text-sm);
-               margin-top: var(--space-3); }
+               margin-top: var(--space-3); border-top: var(--rule-heavy); }
 table.claims th, table.claims td { border: none; border-bottom: 1px solid var(--rule);
                padding: var(--space-2) var(--space-4) var(--space-2) 0;
                text-align: left; vertical-align: baseline; }
-table.claims thead th { background: none; border-bottom: 1.5px solid var(--ink-soft);
-               font-family: var(--font-sans); font-weight: 600; font-size: var(--text-xs);
-               text-transform: uppercase; letter-spacing: var(--tracking-caps); color: var(--muted); }
+table.claims thead th { background: none; border-bottom: 1px solid var(--rule);
+               font-family: var(--font-sans); font-weight: 700; font-size: var(--text-sm);
+               color: var(--ink); vertical-align: bottom; }
 
-.status { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 600;
+.status { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700;
           letter-spacing: 0.02em; white-space: nowrap; }
 .status-accepted     { color: var(--status-accepted-fg); }
 .status-suggested    { color: var(--status-suggested-fg); }

@@ -8,10 +8,13 @@
    Example (delete the surrounding comment to try it):
 
      :root {
-       --paper:  #f4f1ea;                        // cooler paper
-       --accent: #3e4a3a;                        // bottle-green links & emphasis
-       --font-serif: "Iowan Old Style", Georgia, serif;  // your own text face
+       --page:   #eef1f4;                        // a cooler grey behind the page
+       --accent: #3e4a3a;                        // bottle-green links
+       --font-serif: "Iowan Old Style", Georgia, serif;  // your own heading face
+     }
+     @media (prefers-color-scheme: dark) {
+       html:root { --accent: #9fc29a; }              // the same green, for dark screens
      }
 
-     h2 { border-bottom-width: 3px; }            // reach past tokens if needed
+     h2 { font-weight: 900; }                    // reach past tokens if needed
    ============================================================================ */

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon, label_icon %}
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="person">
@@ -37,7 +38,7 @@
   {% if person.summary %}
   <dl class="summary">
     {% for row in person.summary %}
-    <dt>{{ row.label }}</dt>
+    <dt>{{ label_icon(row.label) }}{{ row.label }}</dt>
     {%- if row.missing %}
     <dd><span class="empty">not recorded</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-fill="mtype={{ row.label }}">add</a>{% endif %}</dd>
@@ -97,7 +98,7 @@
     {% set fs = person.family_strip or {} %}
     {% for grp, label, rel in [('parents','Parents','parent'), ('spouses','Spouse','spouse'), ('siblings','Siblings','sibling'), ('children','Children','child')] %}
     {% if fs[grp] or workbench %}
-    <div class="fs-group"><span class="fs-label">{{ label }}</span>
+    <div class="fs-group"><span class="fs-label">{{ label_icon(label) }} {{ label }}</span>
       <ul>{% for m in (fs[grp] or []) %}<li>{{ m }}</li>{% else %}{% if workbench %}<li><span class="empty">(none recorded)</span></li>{% endif %}{% endfor %}</ul>
       {% if workbench %}<a class="wb-add" href="#" data-wb-open="tpl-add-family" data-wb-args='{{ {"person_id": person.display_id, "relation_type": rel} | tojson }}' data-wb-fill="relation_type={{ rel }}">+ add</a>{% endif %}</div>
     {% endif %}
@@ -193,7 +194,7 @@
   {% if person.biography_html or workbench %}
   <h2>Biography{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-edit-bio" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">edit&hellip;</a>{% endif %}</h2>
-  {% if person.biography_html %}{{ person.biography_html }}{% endif %}
+  {% if person.biography_html %}<div class="prose">{{ person.biography_html }}</div>{% endif %}
   {% endif %}
 
   <h2>Timeline</h2>
@@ -309,7 +310,7 @@
        data-wb-args='{{ {"person_id": person.display_id, "section": "stories", "old_text": e.raw} | tojson }}'
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
-  {%- elif person.stories_html %}{{ person.stories_html }}{% elif workbench %}<p class="empty">(none yet)</p>{% endif %}
+  {%- elif person.stories_html %}<div class="prose">{{ person.stories_html }}</div>{% elif workbench %}<p class="empty">(none yet)</p>{% endif %}
   {% if workbench %}
   <p><button class="btn btn-sm" data-wb-open="tpl-note" data-wb-args='{{ {"person_id": person.display_id} | tojson }}'>Add a story or note&hellip;</button>
     <span class="wb-later">appends to this record, marked human-written - never overwrites.</span></p>
@@ -326,7 +327,7 @@
        data-wb-args='{{ {"person_id": person.display_id, "section": "research", "old_text": e.raw} | tojson }}'
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
-  {%- elif person.research_html %}{{ person.research_html }}{% endif %}
+  {%- elif person.research_html %}<div class="prose">{{ person.research_html }}</div>{% endif %}
   {% endif %}
 
   {#- Linked-or-workbench (issue #117): open questions naming this person,

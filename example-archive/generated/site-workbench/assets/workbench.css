@@ -1,7 +1,7 @@
 /* ============================================================================
    workbench.css - the chrome `fha serve` adds to the linked site.
    Loaded after styles.css / custom.css, only in workbench mode. Design language
-   follows styles.css: flat, ruled, square, register-paper. Adapted from the
+   follows styles.css: plain words for controls, light rules, the same tokens. Adapted from the
    plan-17 wireframe; the wireframe-only scaffolding (ribbon, about-notes, hub
    terminal, "nothing written" badges) is intentionally dropped.
    ============================================================================ */

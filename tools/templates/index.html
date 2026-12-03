@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ site_title }}{% endblock %}
-{% block content %}
-<article class="home">
+{% block banner %}
   {% if hero %}
   <div class="site-hero{% if not hero.image %} site-hero-default{% endif %}"{% if not hero.image %} aria-hidden="true"{% endif %}>
     {% if hero.image %}<img src="{{ hero.image }}" alt="">{% endif %}
@@ -15,6 +14,9 @@
   {% else %}
   <div class="site-hero site-hero-default" aria-hidden="true"></div>
   {% endif %}
+{% endblock %}
+{% block content %}
+<article class="home">
 
   <h1>{{ site_title }}{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-edit-home" style="font-size:1rem;font-weight:400">edit intro&hellip;</a>{% endif %}</h1>

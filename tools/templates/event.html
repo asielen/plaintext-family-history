@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon, label_icon %}
 {% block title %}{{ event.title }} - {{ site_title }}{% endblock %}
 {% block content %}
 {#- One wedding, funeral or reunion (SPEC §15a), built only from the shared
@@ -10,15 +11,15 @@
   {% if event.kind %}<p class="ids">{{ event.kind }}</p>{% endif %}
 
   <dl class="meta">
-    {% if event.date %}<dt>Date</dt><dd>{{ event.date }}</dd>{% endif %}
-    {% if event.place_html %}<dt>Place</dt><dd>{{ event.place_html }}</dd>{% endif %}
-    {% if event.subjects %}<dt>Whose event</dt><dd>{{ event.subjects | join(', ') }}</dd>{% endif %}
-    {% if event.others %}<dt>{% if event.group %}Who was there{% else %}Also there{% endif %}</dt><dd>{{ event.others | join(', ') }}</dd>{% endif %}
+    {% if event.date %}<dt>{{ icon('date') }}Date</dt><dd>{{ event.date }}</dd>{% endif %}
+    {% if event.place_html %}<dt>{{ icon('place') }}Place</dt><dd>{{ event.place_html }}</dd>{% endif %}
+    {% if event.subjects %}<dt>{{ icon('people') }}Whose event</dt><dd>{{ event.subjects | join(', ') }}</dd>{% endif %}
+    {% if event.others %}<dt>{{ icon('people') }}{% if event.group %}Who was there{% else %}Also there{% endif %}</dt><dd>{{ event.others | join(', ') }}</dd>{% endif %}
   </dl>
 
   {% if event.story_html %}
   <h2>The story</h2>
-  {{ event.story_html }}
+  <div class="prose">{{ event.story_html }}</div>
   {% endif %}
 
   {% if event.photos %}

@@ -74,7 +74,9 @@ class LintCatalogueTests(unittest.TestCase):
 class PresentTenseTests(unittest.TestCase):
 
     def test_core_docs_carry_no_history(self) -> None:
-        issue_re = re.compile(r'(?<![\w&/])#\d{2,}\b')
+        # Two to five digits: an issue number. Six is a hex colour such as
+        # #101010 in DESIGN.md's token tables, never an issue.
+        issue_re = re.compile(r'(?<![\w&/])#\d{2,5}\b')
         for name in CORE_DOCS:
             text = (ROOT / name).read_text(encoding='utf-8')
             with self.subTest(doc=name):

@@ -49,6 +49,9 @@
   </form>
   {%- endif %}
 </header>
+{#- The banner: a page may put a photograph here, and the white sheet (main)
+    rides up over its foot. The home page fills it from site.hero. #}
+{% block banner %}{% endblock %}
 <main>
 {% block content %}{% endblock %}
 </main>
