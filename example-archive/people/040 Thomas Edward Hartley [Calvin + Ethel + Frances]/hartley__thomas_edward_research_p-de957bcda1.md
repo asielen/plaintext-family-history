@@ -18,6 +18,8 @@ The family is in Fairview by the March 1871 marriage notice and in the 1880 cens
 - origin: human
 - status: open
 - refs: [p-de957bcda1, p-cd795c61e0]
+- ask: Breton County Historical Society
+- priority: high
 - id: h-3f2a8c1d04
 - guess: by 1869, when the Plains Junction Railroad reached Fairview
 - basis: Thomas was the railroad's bookkeeper by 1880, and he married in Fairview in early 1871

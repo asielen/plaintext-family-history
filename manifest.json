@@ -111,7 +111,7 @@
     {
       "path": ".agents/skills/research-next/SKILL.md",
       "category": "operating",
-      "sha256": "b03acdbe9f2faa661b3c82cdd85a84bb212f558657eafda8aa3a2d2540fb1ea1",
+      "sha256": "1ae1ae8b75de6bd5630fb74f6d1ca60366addf8b80da95855c95c3c031bb7aff",
       "spec_version": "2.56",
       "src": ".claude/skills/research-next/SKILL.md"
     },
@@ -139,7 +139,7 @@
     {
       "path": ".agents/skills/today/SKILL.md",
       "category": "operating",
-      "sha256": "bc34b598a69aea7b10b39fe0f72b8bdc385b843ae3103c2116b935f5af1cfecb",
+      "sha256": "ccdc9be03d004d0df9e1d8766c5f8aa03e1ece8db6aee02b7c87f1a3742d833b",
       "spec_version": "2.56",
       "src": ".claude/skills/today/SKILL.md"
     },
@@ -292,7 +292,7 @@
     {
       "path": ".claude/skills/research-next/SKILL.md",
       "category": "operating",
-      "sha256": "b03acdbe9f2faa661b3c82cdd85a84bb212f558657eafda8aa3a2d2540fb1ea1",
+      "sha256": "1ae1ae8b75de6bd5630fb74f6d1ca60366addf8b80da95855c95c3c031bb7aff",
       "spec_version": "2.56"
     },
     {
@@ -316,7 +316,7 @@
     {
       "path": ".claude/skills/today/SKILL.md",
       "category": "operating",
-      "sha256": "bc34b598a69aea7b10b39fe0f72b8bdc385b843ae3103c2116b935f5af1cfecb",
+      "sha256": "ccdc9be03d004d0df9e1d8766c5f8aa03e1ece8db6aee02b7c87f1a3742d833b",
       "spec_version": "2.56"
     },
     {
@@ -713,7 +713,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "abc923031a50fffcb71be9509002b932ac0f894d2f39c95538416dcfa68e8c9a",
+      "sha256": "4655740666bc9b3b1d4eb80cd66bebcdffb69df03a70d02dfcd1f4e0e5a41471",
       "spec_version": "2.56",
       "src": "tools/_lib.py"
     },
@@ -902,7 +902,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "42e23500f47814d8a4e927ff030835f8f925001222059076f8b0373f135dee7d",
+      "sha256": "c4e6b2def29fbe177df3202e2ea85b0850785f43e5c32e1ef7741f16b97dea46",
       "spec_version": "2.56",
       "src": "tools/lint.py"
     },
@@ -993,7 +993,7 @@
     {
       "path": ".fha/tools/report.py",
       "category": "operating",
-      "sha256": "0b6fef2fb97d713f2ea0688676308dd9efd4817b8be11efb86b6c47e45b6c6cf",
+      "sha256": "8c45581bb36a8b9433e7d561dcb7b6a8587b1d46d5f9b831ec5eca9a093d3cf0",
       "spec_version": "2.56",
       "src": "tools/report.py"
     },
@@ -1609,7 +1609,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "29fec4362b59852c72e5d2e3f8c09f7d6d8c3db95ebc212f3f3c7a3104f24ec1",
+      "sha256": "f86932e6912d27f43cab83ecfa8e07ef6090330871b65e44dca818277c513476",
       "spec_version": "2.56"
     },
     {
@@ -1628,13 +1628,13 @@
     {
       "path": "docs/CHEATSHEET.md",
       "category": "operating",
-      "sha256": "e0d4b535d1120994f76fb95833823b45ed5a82526fac54c1c9d64d536d5404d1",
+      "sha256": "e29fda6f07ee7f8a058682512105c102f7b48033319d29f161c66c5094f276fd",
       "spec_version": "2.56"
     },
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "ff6fb2155724ad2c947d271b3ce636b5d07b1e6b096fbc7d60a62f050ece496b",
+      "sha256": "83bce0cfaa0dcb0da21a8e9a7bbca1e5ae750c6399bc8d1b32d67b40c31bd122",
       "spec_version": "2.56"
     },
     {
@@ -1701,7 +1701,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "00a3b251ebe19d7ba573a0a0a2bf16f087f58afd9380051bc59ca3923bd44176",
+      "sha256": "2e9e3f56093b4210a2359a1b9dd98afdf023ffa0e44866fdc5dd131b04a49c5a",
       "spec_version": "2.56",
       "src": "TOOLING.md"
     },
@@ -1780,7 +1780,7 @@
     {
       "path": "notes/questions.md",
       "category": "skeleton",
-      "sha256": "f0a0441a7ab55cf7c874be647f3fbfe83134effd1da14099b5aab0d7a4fd0987",
+      "sha256": "8c7a65e74ab8b29391aa17e99ceea63eee3ff85b4bfce8d94cb583538b5d0252",
       "spec_version": "2.56",
       "src": "archive-template/notes/questions.md"
     },
