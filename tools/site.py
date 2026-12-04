@@ -11266,7 +11266,10 @@ class _SiteBuilder:
         caption = (row['caption'] or '').strip()
         if not resolved.exists():
             return None
-        key = row['group_id'] or row['path']
+        try:
+            key = row['group_id'] or row['path']
+        except (KeyError, IndexError):   # an event's member-record photo: a path alone
+            key = self._path_group_key(row['path'])
         # The photo's own page, where its back, its other versions and the
         # people in it are; the strip links there rather than to the file.
         page = (_rel_href(self.photos_dir / photo_page_name(key), page_dir)

@@ -42,6 +42,7 @@ THOMAS, LIVIA = tep.THOMAS, tep.LIVIA
 OLD_LEO = 'p-hhhhhhhhhh'      # a second Leo Hartley, who died; tep.LEO is living
 PORCH = 's-6666666666'
 PORCH_CLAIM = 'c-6666666666'
+PORCH_EVENT = 'e-6666666666'
 PHOTO_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-photo.js'
 HAS_NODE = shutil.which('node') is not None
 
@@ -108,7 +109,12 @@ def _make_archive(root: Path, site_yaml: str) -> None:
         'roots:\n  documents: documents\n  photos: photos\n' + site_yaml, encoding='utf-8')
     tep._person(root, OLD_LEO, 'Leo Hartley')
     tep._source(root, PORCH, 'Porch photo', 'photo', [THOMAS],
-                tep._claim(PORCH_CLAIM, 'residence', [THOMAS], f'{{subject: [{THOMAS}]}}', '1901'))
+                tep._claim(PORCH_CLAIM, 'residence', [THOMAS], f'{{subject: [{THOMAS}]}}', '1901'),
+                extra='files:\n  - file: photos/porch.jpg\n    role: front\n    is_primary: true\n')
+    # An event whose member record is the porch photo: its page shows the
+    # photo through the event reader, by path alone.
+    tep._event(root, PORCH_EVENT, kind='gathering', subjects=[THOMAS], people=[THOMAS],
+               sources=[PORCH], claims=[PORCH_CLAIM], title='Porch gathering')
     index_mod.build_index(root, load_fha_yaml(root))
     _build_catalog(root)
 
@@ -234,6 +240,11 @@ class PhotoPageTests(_PhotoPages):
         self.assertIn('residence', html)
         # A source's record page lists its files already.
         self.assertIn('porch.jpg', html)
+
+    def test_an_events_record_photo_links_its_photo_page(self):
+        html = self.page(f'events/{PORCH_EVENT}.html')
+        self.assertIn(MF('photos/porch.jpg'), html)
+        self.assertIn('href="../photos/' + site_mod.photo_page_name('g-porch') + '"', html)
 
     def test_an_unmarked_photo_has_no_page(self):
         self.assertFalse((self.out / 'photos' / site_mod.photo_page_name('g-unmarked')).exists())
