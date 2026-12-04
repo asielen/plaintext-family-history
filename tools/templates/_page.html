@@ -1,0 +1,66 @@
+{#- The parts every record page shares, so a person, a place and an event
+    read as pages of one site (docs/DESIGN.md, "Component conventions").
+
+    Use:  {% from "_page.html" import crumbs, key_facts, page_menu, photo_strip, sources_list, cite_line %}
+
+    crumbs(items)          the trail above the page type: [{'label', 'href'}],
+                           a crumb with no href is plain words
+    key_facts(rows)        "Key facts" over a dl.summary of [{'label', 'html'}],
+                           each label with its icon; a caller block adds rows
+    page_menu(items)       the page's own menu, [(anchor, label)], drawn only
+                           when it lists three sections or more
+    photo_strip(photos, gallery, alt)
+                           the small pictures and "See all N photos"
+    sources_list(sources)  the numbered Sources list footnotes point into
+    cite_line(title, site_title, last_updated)
+                           how to cite the page, and when its facts were checked -#}
+{% from "_icons.html" import label_icon %}
+
+{%- macro crumbs(items) -%}
+<nav class="crumbs" aria-label="Where this is">
+  {%- for c in items %}{% if not loop.first %} <span class="crumb-sep" aria-hidden="true">›</span> {% endif %}
+  {%- if c.href %}<a href="{{ c.href }}">{{ c.label }}</a>{% else %}<span>{{ c.label }}</span>{% endif %}
+  {%- endfor -%}
+</nav>
+{%- endmacro %}
+
+{%- macro key_facts(rows) -%}
+<p class="facts-head" id="key-facts">Key facts</p>
+<dl class="summary">
+  {%- for row in rows %}
+  <dt>{{ label_icon(row.label) }}{{ row.label }}</dt><dd>{{ row.html }}</dd>
+  {%- endfor %}
+  {%- if caller is defined %}{{ caller() }}{% endif %}
+</dl>
+{%- endmacro %}
+
+{%- macro page_menu(items) -%}
+{%- if items | length > 2 %}
+<nav class="page-menu" aria-label="On this page">{% for anchor, label in items %}<a href="#{{ anchor }}">{{ label }}</a>{% endfor %}</nav>
+{%- endif %}
+{%- endmacro %}
+
+{%- macro photo_strip(photos, gallery, alt) -%}
+<div class="photo-strip">
+  {%- for p in photos %}
+  <figure>
+    {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ p.caption or alt }}"></a>{% endif %}
+    {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
+  </figure>
+  {%- endfor %}
+</div>
+{%- if gallery %}
+<p class="photo-strip-more"><a href="{{ gallery.href }}">See all {{ '{:,}'.format(gallery.count) }} photo{{ '' if gallery.count == 1 else 's' }}</a></p>
+{%- endif %}
+{%- endmacro %}
+
+{%- macro sources_list(sources) -%}
+<ol class="footnotes">
+  {% for s in sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
+</ol>
+{%- endmacro %}
+
+{%- macro cite_line(title, site_title, last_updated) -%}
+<p class="cite-page">Cite this page: "{{ title }}." {{ site_title }}.
+  {%- if last_updated %} Facts last checked {{ last_updated }}.{% endif %}</p>
+{%- endmacro %}

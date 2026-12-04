@@ -688,7 +688,8 @@ class Fixture15WithheldLeavesNoTraceTests(_BuiltSite):
         # Fairview's page lists the wedding, not the withheld party there.
         place = self.page(f'places/{FAIRVIEW}.html')
         self.assertIn(f'../{href}', place)
-        self.assertEqual(place.count('../events/'), 1)
+        # Key facts and the timeline both link it; no other event is linked.
+        self.assertEqual(set(re.findall(r'\.\./events/(e-[0-9a-z]{10})\.html', place)), {E1})
         # The notice's page names the wedding; the obituary's page lists the
         # shown events it belongs to and no more.
         self.assertIn(f'../{href}', self.page(f'sources/{NOTICE}.html'))

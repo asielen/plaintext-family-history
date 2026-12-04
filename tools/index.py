@@ -310,7 +310,8 @@ CREATE TABLE IF NOT EXISTS claims(
   anchor TEXT,
   hypothesis TEXT,
   negated INTEGER DEFAULT 0,
-  notes TEXT
+  notes TEXT,
+  value_org TEXT              -- the organization a claim names (SPEC §8.4), as written
 );
 -- claim_persons: ordered people and roles named by each claim. One row per
 -- persons: entry; `role` holds EVERY role that person carries on the claim,
@@ -1707,13 +1708,14 @@ def _index_source(
         # like `merged_into:`/`superseded_by:` above.
         hypothesis_id = _optional_id_ref(claim.get('hypothesis'))
         notes = optional_scalar(claim.get('notes'))
+        value_org = optional_scalar(claim.get('value_org'))
 
         conn.execute(
             '''INSERT OR REPLACE INTO claims
                (id, source_id, type, subtype, date_edtf, date_min, date_max,
                 place_id, place_text, value, status, reviewed, confidence,
-                information, evidence, anchor, hypothesis, negated, notes)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                information, evidence, anchor, hypothesis, negated, notes, value_org)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (
                 cid, sid,
                 str(claim.get('type', '')),
@@ -1731,6 +1733,7 @@ def _index_source(
                 hypothesis_id,
                 negated,
                 notes,
+                value_org,
             ),
         )
 

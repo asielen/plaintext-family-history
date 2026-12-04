@@ -706,7 +706,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "ca74797766843076f3dfa71f6c5d09274a5321a8a2091396b92fa511e87cd58a",
+      "sha256": "98f379ebb943e1fc29652a38daad174f21180fbdf5fd2af406d73340dde9cd4b",
       "spec_version": "2.61",
       "src": "design/styles.css"
     },
@@ -720,7 +720,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "a668ccd1a910c398856efea287017c9ce6c32d03973efc1563426edd80899bd4",
+      "sha256": "06de875b6dfca3bdb94e8a9b769dd8f5c4d9767680b58d213fabbbda70408876",
       "spec_version": "2.61",
       "src": "docs/DESIGN.md"
     },
@@ -734,7 +734,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "dd85c54f84b63b4691c53401bbeb7db1e3bfe18664605cb45370f01b6f3ebb82",
+      "sha256": "a5530207746c991dee882dc6a610751e1013ac856d6f0418d17315b609a66881",
       "spec_version": "2.61",
       "src": "tools/_lib.py"
     },
@@ -986,7 +986,7 @@
     {
       "path": ".fha/tools/index.py",
       "category": "operating",
-      "sha256": "f76ff2574b58e916904e9671ae9d9edac8f2049948ca43c6aaae606fc9bd849e",
+      "sha256": "b5e3ddb76f7d8d51ffec90a4ac97f89deba59b841ceea76f866bffd89ad0efb6",
       "spec_version": "2.61",
       "src": "tools/index.py"
     },
@@ -1308,7 +1308,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "4a8c186d2bb32229a3ea0fc6f42f4c9e5520c2d7fcb14e6de6a94729da1b8190",
+      "sha256": "e439d167a512c3f8d21186ce29940e152b33d400944663692b03c1b8c5883bbd",
       "spec_version": "2.61",
       "src": "tools/site.py"
     },
@@ -1329,7 +1329,7 @@
     {
       "path": ".fha/tools/templates/_icons.html",
       "category": "operating",
-      "sha256": "73e91a0c3cba85dfd76e754ecfcabe58decec553970ee27edd3175e620468a93",
+      "sha256": "436ac137871a4bb275570d61ece679bc3b236c6cebfcc24caba69bd7a60fe0a2",
       "spec_version": "2.61",
       "src": "tools/templates/_icons.html"
     },
@@ -1339,6 +1339,13 @@
       "sha256": "7bd71e7eef70407eecff630bf871485e0a2b21ba944ff445388877d3f960eab6",
       "spec_version": "2.61",
       "src": "tools/templates/_index.html"
+    },
+    {
+      "path": ".fha/tools/templates/_page.html",
+      "category": "operating",
+      "sha256": "b52ba4975d758c7d6efe4d6931b0cc86c251587e17325be7fd9ceb448b946f7c",
+      "spec_version": "2.61",
+      "src": "tools/templates/_page.html"
     },
     {
       "path": ".fha/tools/templates/_pedigree_home.html",
@@ -1490,7 +1497,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "c5f6f954d045790637310f9a2bef5cab97fa318fe95cc9506d0ea04094a72af6",
+      "sha256": "80971db33a8c3b9d79f7d76fd1c4e02571766155f8bdf7f8265317c29589e115",
       "spec_version": "2.61",
       "src": "tools/templates/person.html"
     },
@@ -1518,7 +1525,7 @@
     {
       "path": ".fha/tools/templates/place.html",
       "category": "operating",
-      "sha256": "38525f2baeea76d1522db17153df8f613c262285c3f0628eb20bde1dfc85d621",
+      "sha256": "fb0f4824c93c6bb56a7b3f1bb31a45c0be2580cd4a2a25afba80858535290478",
       "spec_version": "2.61",
       "src": "tools/templates/place.html"
     },
@@ -1665,7 +1672,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-search.js",
       "category": "operating",
-      "sha256": "e0098f6d7e92ef3698af00ba08879e395134e4e01b3133fbe77d2e26f792fd59",
+      "sha256": "ded1303877973770a81a8dbc7bde72c69f7dff4b8aab30fb2810a0fbabb16b49",
       "spec_version": "2.61",
       "src": "tools/templates/vendor/fha-search.js"
     },
@@ -1877,7 +1884,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "6318856e62595ddf5282840eac4b3edffa9ebe26da30835e8c882a442da4e7a3",
+      "sha256": "d012d9ad582b2772aef8a749e0dc56f6ed71cd92e248f002a6eec3cf2ec5e6b5",
       "spec_version": "2.61"
     },
     {
@@ -1932,7 +1939,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "e1f295ce53de9137291a4c87372684f5cd1a57c2772771d56cbad4bd9395c23e",
+      "sha256": "96df52fabc2bf035d911d40445f00d5d854ae6f5cb8b6c45a22d77e135180752",
       "spec_version": "2.61",
       "src": "TOOLING.md"
     },
