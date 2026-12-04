@@ -3184,6 +3184,19 @@ class EventClaimSaysWhoseEventE021Tests(unittest.TestCase):
         found = [f for f in self._lint_all(birth) if f.code == 'W198']
         self.assertNotIn('Change', found[0].message)
         self.assertIn('mark the person the birth is about with `child:`', found[0].message)
+        # A child already named: the extra `subject:` beside them is what to
+        # fix, not a missing `child:`, and following the advice clears it.
+        both = (f'- value: "Paul was born 1880"\n  id: c-9999999999\n  type: birth\n'
+                f'  persons: [{self.SON}, {self.FATHER}]\n'
+                f'  roles:\n    child: [{self.SON}]\n    subject: [{self.FATHER}]\n'
+                '  date: 1880\n  status: accepted\n  confidence: high\n')
+        found = [f for f in self._lint_all(both) if f.code == 'W198']
+        self.assertEqual(len(found), 1)
+        self.assertIn(f'already names {self.SON} as `child:`', found[0].message)
+        self.assertIn(f'also names {self.FATHER} as `subject:`', found[0].message)
+        self.assertNotIn('mark the person the birth is about', found[0].message)
+        fixed = both.replace(f'    subject: [{self.FATHER}]\n', f'    parent: [{self.FATHER}]\n')
+        self.assertEqual([f for f in self._lint_all(fixed) if f.code == 'W198'], [])
         # A descriptive role beside the child is the owner's, and quiet.
         godparent = right.replace(f'    parent: [{self.FATHER}]\n',
                                   f'    godparent: [{self.FATHER}]\n')

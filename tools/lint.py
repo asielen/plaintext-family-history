@@ -8068,7 +8068,22 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
                          and role_near_miss(w) is None), None)
                     if word and not any(w in CLAIM_ROLE_WORDS for w in r if w != word):
                         slips.append((p, word))
-                if slips and all_roled:
+                if slips and not nobody_own:
+                    # Someone already carries the event's own role: the
+                    # `subject:` beside them is extra, and asking for the role
+                    # again would leave the warning standing after the fix.
+                    holders = ', '.join(fmt_id_display(p) for p, r in by_person.items()
+                                        if right in r)
+                    extra = ', '.join(fmt_id_display(p) for p, _w in slips)
+                    findings.append(Finding('W', 'W198', src_path,
+                        f'Claim {claim.get("id", "?")} (type: {ctype}) already names '
+                        f'{holders} as `{right}:`, and also names {extra} as `subject:`, '
+                        f'the role for facts that are not events. Remove that `subject:` '
+                        f'line, or replace it with the part they played on the record '
+                        f'(`parent:`, `informant:`, `witness:`, ...). Until then the tools '
+                        f'treat them as the one the {ctype} is about too, so a living '
+                        'person\'s own date stays off shared copies.'))
+                elif slips and all_roled:
                     named = ', '.join(f'{fmt_id_display(p)} as `{w}:`' for p, w in slips)
                     findings.append(Finding('W', 'W198', src_path,
                         f'Claim {claim.get("id", "?")} (type: {ctype}) names {named}, '
