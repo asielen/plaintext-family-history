@@ -3552,18 +3552,146 @@ class ByRequestRelativeInACopiedSourceTests(unittest.TestCase):
         self.assert_no_wilbur(everything)
         self.assertIn('Ask [Restricted Person] about the boarding house.', everything)
 
-    def test_a_link_in_the_profile_reads_restricted_person(self) -> None:
+    def _add_claim(self, claim: str) -> None:
+        self._write_census('## Claims\n```yaml\n', '## Claims\n```yaml\n' + claim + '\n')
+
+    def test_a_link_in_his_landlords_own_profile_reads_restricted_person(self) -> None:
         profile = next(self.root.rglob(f'hartley__thomas_edward_{self.THOMAS}.md'))
         text = profile.read_bytes().decode('utf-8')
         self.assertIn('## Biography\n', text)
         profile.write_bytes(text.replace(
             '## Biography\n',
             f'## Biography\nHe lodged [[{self.WILBUR}|Wilbur Quentin Pellow]] for a year.\n',
+            1).replace(
+            'relationships:\n',
+            f'relationships:\n  - to: "[[{self.WILBUR}|Wilbur Quentin Pellow]]"\n    type: friend\n',
             1).encode('utf-8'))
         everything, _copy, readme = self._packet_text()
         self.assert_no_wilbur(everything)
         self.assertIn('He lodged [Restricted Person] for a year.', everything)
+        self.assertIn('  - to: "[[p-075114a0f8|Caleb Comstock Hartley]]"', everything)
         self.assertIn(f'1 link in hartley__thomas_edward_{self.THOMAS}.md', readme)
+
+    def test_the_source_people_list_drops_him_without_a_trace(self) -> None:
+        self._write_census('people:\n',
+                           f'people:\n  - "[[{self.WILBUR}|Wilbur Quentin Pellow]]"\n')
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('people:\n  - "[[p-de957bcda1|Thomas Edward Hartley]]"\n', copy)
+        self.assertNotIn('Restricted Person', copy)
+
+    def test_a_claim_naming_him_stays_without_him(self) -> None:
+        # Living as well: not even the README's living-relatives caution names him.
+        person = next(self.root.rglob(f'*{self.WILBUR}.md'))
+        person.write_bytes(person.read_bytes().replace(b'living: false', b'living: true'))
+        self._add_claim(
+            '- value: Wilbur Pellow boarded with Thomas Hartley\n'
+            '  id: c-w7bvrq3n2y\n  type: residence\n'
+            f'  persons: ["[[{self.THOMAS}|Thomas Edward Hartley]]", {self.WILBUR}]\n'
+            f'  roles:\n    head: {self.THOMAS}\n    household_member: [{self.WILBUR}]\n'
+            '  date: 1880-06\n  status: accepted\n  reviewed: 2026-06-12\n'
+            '  confidence: medium\n  notes: Pellow is listed as a boarder.\n')
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('id: c-w7bvrq3n2y', copy)
+        entry = copy[copy.index('id: c-w7bvrq3n2y') - 300:copy.index('id: c-w7bvrq3n2y') + 400]
+        self.assertIn(f'[[{self.THOMAS}|Thomas Edward Hartley]]', entry)
+        self.assertNotIn('household_member', entry)
+        timeline = next(Path(self._tmp.name).rglob('timeline.md')).read_text(encoding='utf-8')
+        self.assertIn(f'residence: [[{self.THOMAS}|Thomas Edward Hartley]]', timeline)
+
+    def test_a_kept_claim_keeps_only_its_structured_fields(self) -> None:
+        # The free-text fields name him as surely as the wording: an anchor
+        # quoting the census line, a written place, an organisation, a free
+        # subtype. Only his surname is typed in some of them.
+        self._add_claim(
+            '- value: Boarder in the Hartley house\n'
+            '  id: c-w7bvrq3n2y\n  type: residence\n'
+            f'  persons: ["[[{self.THOMAS}|Thomas Edward Hartley]]", {self.WILBUR}]\n'
+            f'  roles:\n    head: {self.THOMAS}\n    household_member: [{self.WILBUR}]\n'
+            '  date: 1880-06\n  place: l-7c1a9f4e22\n'
+            '  place_text: "the Pellow room, Fairview City"\n'
+            '  anchor: "line 14, Pellow, Wilbur, boarder"\n'
+            '  value_org: Pellow and Sons\n  subtype: pellow lodging\n'
+            '  status: accepted\n  reviewed: 2026-06-12\n  confidence: medium\n'
+            '  information: primary\n  evidence: direct\n')
+        everything, copy, _readme = self._packet_text()
+        self.assertNotIn('pellow', everything.lower())
+        self.assert_no_wilbur(everything)
+        start = copy.index('id: c-w7bvrq3n2y')
+        entry = copy[start - 80:copy.index('\n- ', start)]
+        for kept in ('type: residence', 'date: 1880-06', 'place: l-7c1a9f4e22',
+                     'information: primary', 'evidence: direct'):
+            self.assertIn(kept, entry)
+        for gone in ('anchor:', 'place_text:', 'value_org:', 'subtype:'):
+            self.assertNotIn(gone, entry)
+        timeline = next(Path(self._tmp.name).rglob('timeline.md')).read_text(encoding='utf-8')
+        line = next(l for l in timeline.splitlines() if 'residence: [[' in l)
+        self.assertNotIn('@', line)
+
+    def _flow_people(self, extra: str) -> None:
+        """Write the census `people:` list as one flow list over several
+        lines (valid YAML that the entry-by-entry cut cannot follow)."""
+        text = self.census.read_bytes().decode('utf-8')
+        start = text.index('people:\n')
+        end = text.index('places:\n', start)
+        self.census.write_bytes((
+            text[:start]
+            + 'people: ["[[p-de957bcda1|Thomas Edward Hartley]]",\n'
+              '  "[[p-cd795c61e0|Margaret A. Cole]]",' + extra + '\n'
+              '  "[[p-c4b26bb4bc|Ethel Hartley]]"]\n'
+            + text[end:]).encode('utf-8'))
+
+    def test_a_flow_people_list_naming_nobody_left_out_ships_as_written(self) -> None:
+        self._flow_people('')
+        everything, copy, readme = self._packet_text()
+        self.assertIn('people: ["[[p-de957bcda1|Thomas Edward Hartley]]",\n'
+                      '  "[[p-cd795c61e0|Margaret A. Cole]]",\n', copy)
+        self.assertNotIn('could not be', readme)
+
+    def test_a_flow_people_list_naming_him_is_rewritten_without_him(self) -> None:
+        self._flow_people(f'\n  "[[{self.WILBUR}|Wilbur Quentin Pellow]]",')
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('[[p-c4b26bb4bc|Ethel Hartley]]', copy[:copy.index('\n---\n', 4)])
+        self.assertIn('places:', copy)
+
+    def test_a_claim_naming_his_merged_away_id_is_read_through_the_merge(self) -> None:
+        # Wilbur stood godfather to Ethel. The claim lists him by an old id
+        # merged into his record and gives the godparent role to the
+        # survivor id; read as the index reads it, he is the godparent, so
+        # the baptism is Ethel's and stays, without him.
+        old = 'p-w7bvrq3n2w'
+        (self.root / 'people' / 'stubs' / f'MERGED-INTO-{self.WILBUR}__pellow__w_{old}.md'
+         ).write_bytes((f'---\nid: {old}\nname: W. Q. Pellow\nstatus: merged\n'
+                        f'merged_into: {self.WILBUR}\nliving: false\ntier: stub\n---\n'
+                        ).encode('utf-8'))
+        self._add_claim(
+            '- value: Ethel baptized, W. Q. Pellow godfather\n'
+            '  id: c-w7bvrq3n2v\n  type: baptism\n'
+            f'  persons: ["[[p-c4b26bb4bc|Ethel Hartley]]", {old}, {self.THOMAS}]\n'
+            f'  roles:\n    child: p-c4b26bb4bc\n    godparent: [{self.WILBUR}]\n'
+            f'    parent: [{self.THOMAS}]\n'
+            '  date: 1873-05\n  status: accepted\n  reviewed: 2026-06-12\n'
+            '  confidence: medium\n')
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertNotIn(old, everything)
+        self.assertIn('id: c-w7bvrq3n2v', copy)
+
+    def test_his_own_birth_is_left_out_whole(self) -> None:
+        self._add_claim(
+            '- value: Wilbur, son of Thomas Hartley, born 4 March 1858\n'
+            '  id: c-w7bvrq3n2z\n  type: birth\n'
+            f'  persons: [{self.WILBUR}, {self.THOMAS}]\n'
+            f'  roles:\n    child: {self.WILBUR}\n    parent: {self.THOMAS}\n'
+            '  date: 1858-03-04\n  status: accepted\n  reviewed: 2026-06-12\n'
+            '  confidence: medium\n')
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertNotIn('c-w7bvrq3n2z', everything)
+        self.assertNotIn('1858-03-04', everything)
+        self.assertIn('id: c-a63ebf9152', copy)     # the family's own claims stay
 
 
 if __name__ == '__main__':
