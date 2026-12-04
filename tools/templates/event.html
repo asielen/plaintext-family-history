@@ -27,10 +27,13 @@
   <div class="photo-strip">
     {% for p in event.photos %}
     <figure>
-      <a href="{{ p.full_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ p.href }}" alt="{{ event.title }}"></a>
+      {% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ event.title }}"></a>
     </figure>
     {% endfor %}
   </div>
+  {%- if event.gallery %}
+  <p class="photo-strip-more"><a href="{{ event.gallery.href }}">See all {{ '{:,}'.format(event.gallery.count) }} photo{{ '' if event.gallery.count == 1 else 's' }}</a></p>
+  {%- endif %}
   {% endif %}
 
   {% if event.claims %}

@@ -90,6 +90,8 @@ CODE MAP
                              withhold (fail closed, #267), `_lib.public_source_sql`
                              the index's own source filter: one reader for every
                              exporter that is not the site
+    _PlaceNames, _place_name - a claim's place as the file names it: a
+                             restricted one as its public parent (SPEC 15)
 
   Emission
     _emit_header, _emit_individual, _emit_family, _emit_source, run_gedcom
@@ -110,6 +112,7 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    export_place_names,
     export_privacy,
     public_source_sql,
     recorded_surname,
@@ -626,20 +629,36 @@ def _load_marriages(
     return out
 
 
+class _PlaceNames:
+    """The place names a GEDCOM file writes, looked up once per place.
+
+    A GEDCOM file is public output (SPEC §21), so a claim at a place marked
+    restricted in places.yaml is written at the nearest place above it that
+    is not, or with no place when there is none (SPEC §15,
+    `_lib.export_place_names`): a cousin's tree program never learns the
+    private address."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.names: dict[str, str] = {}
+        self.shared = export_place_names(conn)
+
+
 def _place_name(conn: sqlite3.Connection, place_id: str | None, place_text: str | None,
-                place_cache: dict[str, str]) -> str | None:
-    """Resolve a claim's place to a display string (place_text preferred)."""
+                place_cache: _PlaceNames) -> str | None:
+    """Resolve a claim's place to a display string (place_text preferred),
+    naming a restricted place's public parent instead (`_PlaceNames`)."""
+    place_text, place_id = place_cache.shared.shown(place_text, place_id)
     if place_text:
         return _escape(place_text)
     if place_id:
-        if place_id not in place_cache:
+        if place_id not in place_cache.names:
             row = conn.execute(
                 'SELECT hierarchy, name FROM places WHERE id = ?', (place_id,)
             ).fetchone()
-            place_cache[place_id] = (
+            place_cache.names[place_id] = (
                 _escape(row['hierarchy'] or row['name']) if row else ''
             )
-        return place_cache[place_id] or None
+        return place_cache.names[place_id] or None
     return None
 
 
@@ -678,7 +697,7 @@ def _redacted_name(person: sqlite3.Row, restricted_persons: set[str]) -> str:
 
 
 def _emit_event(tag: str, claim: sqlite3.Row | None, conn: sqlite3.Connection,
-                src_xref: dict[str, str], place_cache: dict[str, str]) -> list[str]:
+                src_xref: dict[str, str], place_cache: _PlaceNames) -> list[str]:
     if claim is None:
         return []
     date = _edtf_to_gedcom(claim['date_edtf'])
@@ -704,7 +723,7 @@ def _emit_individual(
     person_fams: dict[str, set[frozenset[str]]],
     child_fam: dict[str, frozenset[str]],
     fam_xref: dict[frozenset[str], str],
-    src_xref: dict[str, str], place_cache: dict[str, str],
+    src_xref: dict[str, str], place_cache: _PlaceNames,
     include_living: bool, restricted_persons: set[str] = frozenset(),
     with_ids: bool = True,
     no_surname_ids: set[str] = frozenset(),
@@ -749,7 +768,7 @@ def _emit_family(
     key: frozenset[str], children: set[str], xref: str,
     persons: dict[str, sqlite3.Row], person_xref: dict[str, str],
     marriages: dict[frozenset[str], sqlite3.Row], conn: sqlite3.Connection,
-    src_xref: dict[str, str], place_cache: dict[str, str], include_living: bool,
+    src_xref: dict[str, str], place_cache: _PlaceNames, include_living: bool,
     restricted_persons: set[str] = frozenset(),
 ) -> list[str]:
     lines = [f'0 @{xref}@ FAM']
@@ -967,7 +986,7 @@ def _gedcom_payload(
                 src_titles[row['id']] = row['title']
         src_xref = {sid: f'S{i}' for i, sid in enumerate(sorted(used_sources), start=1)}
 
-        place_cache: dict[str, str] = {}
+        place_cache = _PlaceNames(conn)
         lines: list[str] = _emit_header()
         no_surname_ids = _recorded_no_surname_ids(
             archive_root, [persons[p] for p in included])

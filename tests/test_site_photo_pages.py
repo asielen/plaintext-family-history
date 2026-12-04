@@ -1,0 +1,347 @@
+"""A photo's own page on the family site (TOOLING §12, "Photo pages").
+
+A relative clicks a photo on her great-grandfather's page and reaches the
+photo's own page: the picture large, its back and its other versions in a
+row under it, a box over each marked face with the person's name, who is in
+it and how they are related, what is written on the back, and where else the
+photo appears. A photo showing a living person never gets a page on the
+shared site, and a face that might be a living relative's is never boxed as
+"Unidentified".
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+import index as index_mod  # noqa: E402
+from photoindex import _DDL as PHOTOS_DDL  # noqa: E402
+from _lib import (  # noqa: E402
+    load_fha_yaml, path_to_alias, photoindex_manifest_path, photoindex_record_manifest,
+    write_path_manifest,
+)
+import test_event_privacy as tep  # noqa: E402
+
+site_mod = tep.site_mod
+MF = site_mod.media_file_name
+THOMAS, LIVIA = tep.THOMAS, tep.LIVIA
+OLD_LEO = 'p-hhhhhhhhhh'      # a second Leo Hartley, who died; tep.LEO is living
+PORCH = 's-6666666666'
+PORCH_CLAIM = 'c-6666666666'
+PORCH_EVENT = 'e-6666666666'
+PHOTO_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-photo.js'
+HAS_NODE = shutil.which('node') is not None
+
+try:
+    from PIL import Image
+    _PIL = True
+except ImportError:   # pragma: no cover - Pillow ships with the tools
+    _PIL = False
+
+MARK = 'PUBLISH: Family Site'
+
+# path -> (group, is_primary, role, caption, source id, keywords, people,
+#          face regions [(name, type, area)])
+FILES = {
+    'family.jpg': ('g-family', 1, None, '', None, [MARK], [THOMAS],
+                   [('Thomas Hartley', 'Face', {'X': 0.5, 'Y': 0.4, 'W': 0.2, 'H': 0.3}),
+                    ('Mystery Guest', 'Face', {'X': 0.8, 'Y': 0.5, 'W': 0.1, 'H': 0.2}),
+                    ('Rex', 'Pet', {'X': 0.2, 'Y': 0.8, 'W': 0.1, 'H': 0.1})]),
+    'family-back.jpg': ('g-family', 0, 'back', 'Grandpa and a friend, 1901', None, [], [], []),
+    'family-crop.jpg': ('g-family', 0, 'crop', '', None, [], [], []),
+    'garden.jpg': ('g-garden', 1, None, 'In the garden', None, [MARK], [THOMAS, LIVIA], []),
+    'leo.jpg': ('g-leo', 1, None, '', None, [MARK], [THOMAS],
+                [('Leo Hartley', 'Face', {'X': 0.5, 'Y': 0.5, 'W': 0.2, 'H': 0.2})]),
+    'unmarked.jpg': ('g-unmarked', 1, None, '', None, [], [THOMAS], []),
+    'porch.jpg': ('g-porch', 1, None, 'On the porch', PORCH, [], [THOMAS], []),
+}
+
+
+def _build_catalog(root: Path) -> None:
+    """A fresh photo catalog as `fha photoindex` leaves it, written by hand."""
+    folder = root / 'photos'
+    folder.mkdir(exist_ok=True)
+    (root / '.cache').mkdir(exist_ok=True)
+    conn = sqlite3.connect(str(root / '.cache' / 'photos.sqlite'))
+    conn.executescript(PHOTOS_DDL)
+    for i, (name, (group, primary, role, caption, sid, kws, people, faces)) in enumerate(FILES.items()):
+        path = f'photos/{name}'
+        Image.new('RGB', (400, 300), (30 * i % 255, 90, 60)).save(folder / name)
+        conn.execute('INSERT INTO photos(path, group_id, is_primary, variant_role, caption, source_id) '
+                     'VALUES (?,?,?,?,?,?)', (path, group, primary, role, caption, sid))
+        for kw in kws + ([f'SOURCE: {sid}'] if sid else []):
+            conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', (path, kw))
+        for pid in people:
+            conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                         (path, pid, 'pid-keyword'))
+        for fname, ftype, area in faces:
+            conn.execute('INSERT INTO photo_face_regions(path, name, region_type, area_json) '
+                         'VALUES (?,?,?,?)', (path, fname, ftype, json.dumps(area)))
+    conn.execute("INSERT INTO photo_groups(group_id, primary_path, edtf_resolved, file_count) "
+                 "VALUES ('g-family', 'photos/family.jpg', '1901~', 3)")
+    conn.commit()
+    conn.close()
+    future = time.time() + 10_000
+    os.utime(root / '.cache' / 'photos.sqlite', (future, future))
+    manifest = {path_to_alias(p, 'photos', {}, root): p.stat().st_mtime
+                for p in folder.rglob('*') if p.is_file()}
+    manifest.update(photoindex_record_manifest(root))
+    write_path_manifest(photoindex_manifest_path(root), manifest)
+
+
+def _make_archive(root: Path, site_yaml: str) -> None:
+    tep.build_fixture_archive(root)
+    (root / 'fha.yaml').write_text(
+        'roots:\n  documents: documents\n  photos: photos\n' + site_yaml, encoding='utf-8')
+    tep._person(root, OLD_LEO, 'Leo Hartley')
+    tep._source(root, PORCH, 'Porch photo', 'photo', [THOMAS],
+                tep._claim(PORCH_CLAIM, 'residence', [THOMAS], f'{{subject: [{THOMAS}]}}', '1901'),
+                extra='files:\n  - file: photos/porch.jpg\n    role: front\n    is_primary: true\n')
+    # An event whose member record is the porch photo: its page shows the
+    # photo through the event reader, by path alone.
+    tep._event(root, PORCH_EVENT, kind='gathering', subjects=[THOMAS], people=[THOMAS],
+               sources=[PORCH], claims=[PORCH_CLAIM], title='Porch gathering')
+    index_mod.build_index(root, load_fha_yaml(root))
+    _build_catalog(root)
+
+
+def _build(root: Path, out: Path, *, linked: bool = False, dry_run: bool = False):
+    cfg = load_fha_yaml(root)
+    conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+    conn.row_factory = sqlite3.Row
+    builder = site_mod._SiteBuilder(conn, root, cfg, out, linked=linked)
+    try:
+        builder.prepare()
+        if dry_run:
+            return builder._page_count(), builder
+        with redirect_stdout(io.StringIO()):
+            pages = builder.run()
+        return pages, builder
+    finally:
+        builder.close()
+        conn.close()
+
+
+class _PhotoPages(unittest.TestCase):
+    site_yaml = 'site:\n  contact_email: keeper@example.com\n'
+    linked = False
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.root = Path(cls._tmp.name)
+        _make_archive(cls.root, cls.site_yaml)
+        cls.out = cls.root / '.cache' / 'site'
+        cls.pages, builder = _build(cls.root, cls.out, linked=cls.linked)
+        cls.messages = list(builder.messages)
+
+    def page(self, rel: str) -> str:
+        return (self.out / rel).read_text(encoding='utf-8')
+
+    def photo_page(self, key: str) -> str:
+        return self.page('photos/' + site_mod.photo_page_name(key))
+
+    def all_photo_pages(self) -> str:
+        return ''.join(p.read_text(encoding='utf-8')
+                       for p in sorted((self.out / 'photos').glob('*.html')))
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class PhotoPageTests(_PhotoPages):
+
+    def test_a_front_back_and_crop_build_one_page_with_three_versions(self):
+        html = self.photo_page('g-family')
+        versions = re.findall(r'class="version-label">([^<]+)<', html)
+        self.assertEqual(versions, ['Front, main', 'Cropped', 'Back'])
+        self.assertIn('Versions of this photo <span class="count">3</span>', html)
+        for name in ('family.jpg', 'family-crop.jpg', 'family-back.jpg'):
+            self.assertIn(MF(f'photos/{name}'), html)
+
+    def test_the_strip_shows_the_photo_once_and_links_to_its_page(self):
+        strip = self.page(f'persons/{THOMAS}.html')
+        strip = strip[strip.index('class="photo-strip"'):]
+        strip = strip[:strip.index('</div>')]
+        self.assertEqual(strip.count(MF('photos/family.jpg')), 1)
+        self.assertNotIn(MF('photos/family-back.jpg'), strip)
+        self.assertIn('href="../photos/' + site_mod.photo_page_name('g-family') + '"', strip)
+
+    def test_the_page_address_never_carries_the_file_name(self):
+        for p in (self.out / 'photos').glob('*.html'):
+            self.assertRegex(p.name, r'^photo-[0-9a-f]{16}\.html$')
+
+    def test_a_named_face_is_boxed_where_the_photo_tool_put_it(self):
+        html = self.photo_page('g-family')
+        box = re.search(r'<span class="face-box" data-face="' + THOMAS + r'" style="([^"]+)">'
+                        r'<span class="face-name">Thomas Hartley</span>', html)
+        self.assertIsNotNone(box, html)
+        self.assertEqual(box.group(1), 'left:40.0%;top:25.0%;width:20.0%;height:30.0%')
+
+    def test_a_face_that_names_nobody_reads_unidentified_with_a_way_to_say_who(self):
+        html = self.photo_page('g-family')
+        self.assertIn('face-box face-unknown', html)
+        self.assertIn('<span class="face-name">Unidentified</span>', html)
+        self.assertIn('I know who this is', html)
+        self.assertIn('mailto:keeper@example.com?subject=', html)
+        self.assertNotIn('Mystery Guest', html)
+
+    def test_a_region_that_is_not_a_face_is_not_boxed(self):
+        html = self.photo_page('g-family')
+        self.assertEqual(html.count('class="face-box'), 2)
+        self.assertIn('2 faces marked', html)
+
+    def test_people_in_the_photo_are_listed_with_a_link(self):
+        html = self.photo_page('g-family')
+        people = html[html.index('class="photo-people"'):]
+        self.assertIn(f'data-face="{THOMAS}"', people)
+        self.assertIn(f'../persons/{THOMAS}.html', people)
+
+    def test_the_back_inscription_shows_with_a_way_to_view_the_back(self):
+        html = self.photo_page('g-family')
+        self.assertIn('<h2>On the back</h2>', html)
+        self.assertIn('Grandpa and a friend, 1901', html)
+        self.assertIn('data-show-version="3">View the back</a>', html)
+
+    def test_the_date_is_the_photos_own(self):
+        html = self.photo_page('g-family')
+        self.assertIn('<dd>1901~</dd>', html)
+        self.assertIn('A best guess, written on the photo', html)
+
+    def test_a_photo_that_is_not_a_source_names_no_files(self):
+        html = self.photo_page('g-family')
+        self.assertNotIn('family-back.jpg', html)
+        self.assertIn('400 by 300 pixels', html)
+
+    def test_where_it_appears_lists_the_pages_that_show_it(self):
+        html = self.photo_page('g-family')
+        appears = html[html.index('Where this photo appears'):]
+        self.assertIn(f'../persons/{THOMAS}.html', appears)
+
+    def test_a_source_photo_says_so_and_shows_its_evidence(self):
+        html = self.photo_page('g-porch')
+        self.assertIn('<p class="photo-kind">Photo, Source</p>', html)
+        self.assertIn('<h1>Porch photo</h1>', html)
+        self.assertIn(f'Used as a source: <a href="../sources/{PORCH}.html">', html)
+        self.assertIn('What it shows as evidence', html)
+        self.assertIn('residence', html)
+        # A source's record page lists its files already.
+        self.assertIn('porch.jpg', html)
+
+    def test_an_events_record_photo_links_its_photo_page(self):
+        html = self.page(f'events/{PORCH_EVENT}.html')
+        self.assertIn(MF('photos/porch.jpg'), html)
+        self.assertIn('href="../photos/' + site_mod.photo_page_name('g-porch') + '"', html)
+
+    def test_an_unmarked_photo_has_no_page(self):
+        self.assertFalse((self.out / 'photos' / site_mod.photo_page_name('g-unmarked')).exists())
+
+    def test_the_dry_run_counts_the_photo_pages_the_build_writes(self):
+        out = self.root / '.cache' / 'site-dry'
+        preview, _ = _build(self.root, out, dry_run=True)
+        self.assertEqual(preview, self.pages)
+        self.assertEqual(len(list((self.out / 'photos').glob('*.html'))), 2)
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class PhotoPagePrivacyTests(_PhotoPages):
+    """Nothing about a living person reaches the shared build's photo pages."""
+
+    def test_a_photo_showing_a_living_person_has_no_page_and_no_picture(self):
+        self.assertFalse((self.out / 'photos' / site_mod.photo_page_name('g-garden')).exists())
+        self.assertNotIn(MF('photos/garden.jpg'), self.all_photo_pages())
+        self.assertFalse(list((self.out / 'media').rglob(MF('photos/garden.jpg'))))
+
+    def test_no_photo_page_names_or_counts_the_living_person(self):
+        pages = self.all_photo_pages()
+        self.assertNotIn('Livia', pages)
+        self.assertNotIn(LIVIA, pages)
+
+    def test_a_face_whose_name_could_be_a_living_relative_keeps_the_photo_off(self):
+        # Two Leo Hartleys, one living: the catalog ties the face to no one,
+        # and the photo stays off rather than calling him "Unidentified".
+        self.assertFalse((self.out / 'photos' / site_mod.photo_page_name('g-leo')).exists())
+        self.assertNotIn(MF('photos/leo.jpg'), self.page(f'persons/{THOMAS}.html'))
+        self.assertFalse(list((self.out / 'media').rglob(MF('photos/leo.jpg'))))
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class LinkedPreviewPhotoPageTests(_PhotoPages):
+    """The owner's own preview shows every photo, with its real files."""
+    site_yaml = ''
+    linked = True
+
+    def test_the_preview_gives_the_living_persons_photo_a_page(self):
+        html = self.photo_page('g-garden')
+        self.assertIn('Livia Hartley', html)
+        self.assertIn('garden.jpg', html)
+
+    def test_the_preview_has_no_email_link(self):
+        self.assertNotIn('mailto:', self.photo_page('g-family'))
+
+
+class VersionWordsTests(unittest.TestCase):
+
+    def test_each_version_is_named_in_a_readers_words(self):
+        words = site_mod._version_words
+        self.assertEqual(words(None, None), ('Front', 'The picture itself'))
+        self.assertEqual(words('back', None), ('Back', 'Reverse side, with any inscription'))
+        self.assertEqual(words('restored', None), ('Restored', 'A cleaned or repaired copy of the front'))
+        self.assertEqual(words('crop', None), ('Cropped', 'A part of the front'))
+        self.assertEqual(words('back-crop', None), ('Back, cropped', 'A part of the back'))
+        self.assertEqual(words('page-2', None)[0], 'Page 2')
+        self.assertEqual(words('envelope-back', None)[0], 'Envelope, back')
+        self.assertEqual(words('back', 'b')[0], 'Back (copy b)')
+
+    def test_versions_sort_picture_first_then_back_then_what_came_with_it(self):
+        roles = ['envelope', 'back', 'crop', None, 'restored', 'negative']
+        ordered = sorted(roles, key=site_mod._version_rank)
+        self.assertEqual(ordered, [None, 'restored', 'crop', 'back', 'negative', 'envelope'])
+
+
+class FaceBoxTurnTests(unittest.TestCase):
+    """A face box follows the picture when a browser turns it upright."""
+
+    def test_an_upright_picture_keeps_its_box(self):
+        self.assertEqual(site_mod._upright_area((0.2, 0.3, 0.1, 0.2), None), (0.2, 0.3, 0.1, 0.2))
+        self.assertEqual(site_mod._upright_area((0.2, 0.3, 0.1, 0.2), 1), (0.2, 0.3, 0.1, 0.2))
+
+    def test_a_picture_turned_a_quarter_clockwise_turns_its_box(self):
+        x, y, w, h = site_mod._upright_area((0.2, 0.3, 0.1, 0.2), 6)
+        self.assertAlmostEqual(x, 0.7)
+        self.assertAlmostEqual(y, 0.2)
+        self.assertEqual((w, h), (0.2, 0.1))
+
+    def test_a_picture_turned_upside_down_turns_its_box(self):
+        x, y, w, h = site_mod._upright_area((0.2, 0.3, 0.1, 0.2), 3)
+        self.assertAlmostEqual(x, 0.8)
+        self.assertAlmostEqual(y, 0.7)
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class PhotoScriptTests(unittest.TestCase):
+
+    def test_zoom_steps_stay_between_the_smallest_and_largest(self):
+        script = ('const p = require(process.argv[1]);'
+                  'console.log(JSON.stringify([p.nextZoom(1, -1), p.nextZoom(1, 1), '
+                  'p.nextZoom(4, 1), p.nextZoom(3, -1)]));')
+        r = subprocess.run(['node', '-e', script, str(PHOTO_JS)], capture_output=True,
+                           text=True, check=True)
+        self.assertEqual(json.loads(r.stdout), [1, 1.5, 4, 2])
+
+
+if __name__ == '__main__':
+    unittest.main()

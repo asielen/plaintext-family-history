@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% import "_index.html" as idx %}
+{% block title %}Photos - {{ site_title }}{% endblock %}
+{% block content %}
+{#- The Photos index (TOOLING 12, "Galleries"): every gallery on the site,
+    the albums first, then the people, places and events with photos, each
+    with how many photos it holds. vendor/fha-index.js adds the box, the
+    kind filter and the sort; without it the list is complete. Every count
+    is of photos the site shows. -#}
+<article class="index-page" data-index="photos" data-noun-one="gallery" data-noun="galleries">
+  <h1>Photos</h1>
+  <p class="index-lede">{{ '{:,}'.format(total) }} photo{{ '' if total == 1 else 's' }}, in a gallery for each person, place and event they belong to{% if kinds | selectattr('value', 'equalto', 'album') | list %} and in the family's albums{% endif %}. Each photo shows once in a gallery, with its back and other versions inside.</p>
+  <div class="index-tools" data-index-tools hidden>
+    {{ idx.search_box('Find a gallery', 'Find a person, place, event or album') }}
+    {%- if kinds | length > 1 %}
+    {{ idx.filter_links('kind', 'Show', kinds) }}
+    {%- endif %}
+    {{ idx.sort_links([{'value': '', 'label': 'By kind'}, {'value': 'photos', 'label': 'Most photos', 'desc': true}]) }}
+  </div>
+  {{ idx.count_line(count_text) }}
+  <ul class="index-rows" data-index-list>
+    {%- for r in rows %}
+    <li class="index-row" data-f-kind="{{ r.kind }}" data-s-photos="{{ r.count }}" data-text="{{ r.title }}"><span class="index-main"><a href="{{ r.href }}">{{ r.title }}</a><span class="index-line">{{ {'album': 'Album', 'person': 'Person', 'place': 'Place', 'event': 'Event'}[r.kind] }}. {{ r.line }}</span></span></li>
+    {%- endfor %}
+  </ul>
+  {{ idx.more_link() }}
+</article>
+<script src="vendor/fha-index.js"></script>
+{% endblock %}

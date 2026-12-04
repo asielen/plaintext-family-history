@@ -1,0 +1,132 @@
+/*
+ * viewer_harness.js - runs a gallery's photo viewer (vendor/fha-gallery.js)
+ * outside a browser so tests/test_site_gallery_map.py can check that the
+ * keyboard keeps working: after opening the last photo or the only one,
+ * after Next becomes disabled while it has focus, and after a click on the
+ * picture leaves focus on the page.
+ *
+ *   node tests/js/viewer_harness.js
+ *
+ * A stand-in DOM with just what the viewer uses: elements with attributes,
+ * children, focus, listeners and disabled; a document with body,
+ * activeElement and its own listeners. Prints one JSON object of results.
+ */
+'use strict';
+const path = require('path');
+const gallery = require(path.join(__dirname, '..', '..', 'tools', 'templates', 'vendor', 'fha-gallery.js'));
+
+class El {
+  constructor(doc, tag) {
+    this.doc = doc; this.tagName = tag.toUpperCase(); this.attrs = {}; this.children = [];
+    this.listeners = {}; this.hidden = false; this.disabled = false; this.textContent = '';
+    this.className = ''; this.parent = null;
+    this.classList = { add() {}, remove() {} };
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  appendChild(c) { c.parent = this; this.children.push(c); return c; }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter(g => g !== f); }
+  focusable() {
+    if (this.hidden || this.disabled) return false;
+    if (this.tagName === 'BUTTON') return true;
+    if (this.tagName === 'A') return !!this.href;
+    return this.getAttribute('tabindex') !== null;
+  }
+  focus() { if (this.focusable()) this.doc.activeElement = this; }
+  descendants() { return this.children.flatMap(c => [c].concat(c.descendants ? c.descendants() : [])); }
+  querySelectorAll(sel) {
+    // Only the one selector the viewer asks for.
+    if (sel !== 'button, a[href]') throw new Error('unexpected selector ' + sel);
+    return this.descendants().filter(n => n.tagName === 'BUTTON' || (n.tagName === 'A' && n.href));
+  }
+  click() { (this.listeners.click || []).forEach(f => f({ target: this })); }
+}
+
+class Doc {
+  constructor() {
+    this.listeners = {};
+    this.body = new El(this, 'body');
+    this.activeElement = this.body;
+  }
+  createElement(tag) { return new El(this, tag); }
+  createTextNode(text) { return { text, descendants: () => [] }; }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter(g => g !== f); }
+  key(key, shift) {
+    const ev = { key, shiftKey: !!shift, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    (this.listeners.keydown || []).slice().forEach(f => f(ev));
+    return ev.defaultPrevented;
+  }
+}
+
+function setup(count) {
+  const doc = new Doc();
+  const rows = Array.from({ length: count }, (_, i) => ({ h: `p${i}.html`, w: `w${i}.jpg`, c: `Photo ${i}` }));
+  const v = gallery.viewer(() => rows, doc);
+  const buttons = v.box.querySelectorAll('button, a[href]');
+  const byText = t => v.box.descendants().find(n => n.textContent === t);
+  return { doc, v, byText, buttons };
+}
+
+function focusName(doc, v) {
+  const a = doc.activeElement;
+  if (a === v.box) return 'viewer';
+  if (a === doc.body) return 'page';
+  return a.textContent || a.tagName;
+}
+
+const out = {};
+
+// Opening the last of three photos: focus is on something that can hold it,
+// and the arrows and Escape work.
+{
+  const { doc, v } = setup(3);
+  v.open(2, null);
+  out.lastFocus = focusName(doc, v);
+  doc.key('ArrowLeft');
+  out.lastAfterLeft = v.state().at;
+  doc.key('Escape');
+  out.lastClosed = !v.state().open;
+}
+
+// A one-photo gallery: nothing to step to, Escape still closes.
+{
+  const { doc, v } = setup(1);
+  v.open(0, null);
+  out.oneFocus = focusName(doc, v);
+  out.oneFocusDisabled = !!doc.activeElement.disabled;
+  doc.key('Escape');
+  out.oneClosed = !v.state().open;
+}
+
+// Next pressed until it disables itself while it has focus.
+{
+  const { doc, v, byText } = setup(3);
+  v.open(1, null);
+  const next = byText('Next');
+  next.focus();
+  next.click();
+  out.nextAt = v.state().at;
+  out.nextFocus = focusName(doc, v);
+  doc.key('ArrowLeft');
+  out.nextAfterLeft = v.state().at;
+}
+
+// A click on the picture leaves focus on the page: the keys still work,
+// and Tab goes back into the viewer.
+{
+  const { doc, v } = setup(3);
+  v.open(1, null);
+  doc.activeElement = doc.body;
+  doc.key('ArrowRight');
+  out.clickAt = v.state().at;
+  doc.key('Tab');
+  out.clickTab = focusName(doc, v);
+  doc.key('Escape');
+  out.clickClosed = !v.state().open;
+  // Closed: the keys belong to the page again.
+  out.closedKeyHandled = doc.key('ArrowLeft');
+}
+
+console.log(JSON.stringify(out));

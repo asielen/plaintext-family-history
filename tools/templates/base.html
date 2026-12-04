@@ -29,6 +29,9 @@
     <a href="{{ root_prefix }}/map.html">Map</a>
     {%- endif %}
     <a href="{{ root_prefix }}/sources.html"{% if nav_current == 'sources' %} aria-current="page"{% endif %}>Sources</a>
+    {%- if has_photos %}
+    <a href="{{ root_prefix }}/photos.html"{% if nav_current == 'photos' %} aria-current="page"{% endif %}>Photos</a>
+    {%- endif %}
     {%- if has_events %}
     <a href="{{ root_prefix }}/events.html"{% if nav_current == 'events' %} aria-current="page"{% endif %}>Events</a>
     {%- endif %}
