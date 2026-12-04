@@ -1,0 +1,826 @@
+"""
+test_site_indexes.py: the index pages of the family site (TOOLING 12,
+"Indexes"): People, Places, Sources and Events, the boxes that pick a person
+or a place, and the search box's suggestions.
+
+What a relative sees: a People page that lists nobody until she types a name
+or opens a family name ("Hartley, 12 people"), a Places page laid out from
+country down to street with how many people and records belong to each, a
+Sources page showing the first 50 records with filters, a sort and "Show 50
+more", and an Events page. On an archive of 2,000 people and 10,000 records
+every one of them opens at once, because no page carries the whole list.
+
+What must never show on the shared copy: a living, unknown, restricted or
+by-request person by name, by count or by link, in a page or in a list file
+a picker reads.
+
+The pages are built from a synthetic .cache/index.sqlite the way
+tests/test_site_search.py does. The browser half (vendor/fha-index.js,
+vendor/fha-search.js) is run in node where node is installed. The timing
+tests at the end build a generated archive of 2,000 people and 10,000
+sources (tests/make_large_archive.py) and take a few minutes.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import unittest.mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+import test_site_search as base   # noqa: E402  (its fixture helpers)
+
+site = base.site
+INDEX_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
+SEARCH_JS = base.SEARCH_JS
+HAS_NODE = shutil.which('node') is not None
+CHROME = next((c for c in (shutil.which('chrome'), shutil.which('google-chrome'),
+                           shutil.which('chromium'),
+                           r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+               if c and Path(c).is_file()), None)
+
+THOMAS, MARGARET, EDITH, LIVE, UNK, SECRET = (
+    base.THOMAS, base.MARGARET, base.EDITH, base.LIVE, base.UNK, base.SECRET)
+CHILD = 'p-kkkkkkkkkk'       # Thomas and Margaret's daughter, deceased
+GRANDSON = 'p-mmmmmmmmmm'    # living, Edith's son: never named
+FAIRVIEW = 'l-aaaaaaaaaa'
+ELM_ST = 'l-cccccccccc'      # a house within Fairview
+PRIVATE_ST = 'l-dddddddddd'  # a house within Fairview, restricted
+KANSAS_TOWN = 'l-eeeeeeeeee'  # registered by hierarchy text only
+
+
+def _node(script: str, payload: dict) -> object:
+    """Run `script` in node with fha-search.js and fha-index.js loaded as
+    `S` and `I` and the payload as `input`; return what it prints as JSON."""
+    prelude = ('const S = require(process.argv[1]); const I = require(process.argv[2]);'
+               'const input = JSON.parse(require("fs").readFileSync(0, "utf8"));')
+    r = subprocess.run(['node', '-e', prelude + script, str(SEARCH_JS), str(INDEX_JS)],
+                       input=json.dumps(payload), capture_output=True, text=True,
+                       encoding='utf-8')
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout)
+
+
+class _Indexes(base._Base):
+    def text(self, rel: str) -> str:
+        return (self.out / rel).read_text(encoding='utf-8')
+
+    def sources_data(self) -> dict:
+        return base._js_data(self.text('data/sources-data.js'), 'FHA_SOURCES')
+
+    def relate(self, cid, sid, parent, child):
+        """An accepted parent claim and the two edges `fha index` derives."""
+        self.claim(cid, sid, 'relationship', None, [child, parent],
+                   roles={child: 'child', parent: 'parent'})
+        self.conn.execute('INSERT INTO relationships(person_id, rel, other_id, claim_id) '
+                          'VALUES (?,?,?,?)', (child, 'parent', parent, cid))
+        self.conn.execute('INSERT INTO relationships(person_id, rel, other_id, claim_id) '
+                          'VALUES (?,?,?,?)', (parent, 'child', child, cid))
+
+    def seed_family(self):
+        """Thomas Hartley and Margaret Cole (married), their daughter Edith
+        Hartley who married a Bradford, Edith's living son, a living man, an
+        unknown-status woman and a restricted man, with places: Fairview
+        (USA > Kansas > Breton County by its hierarchy), a house within it,
+        a private house within it, and a town registered by hierarchy only."""
+        self.config(f'root_person: {THOMAS}\n')
+        self.seed_couple()
+        self.person(EDITH, 'Edith Louise Hartley',
+                    extra='married_name: Edith Bradford\n')
+        self.person(GRANDSON, 'Walter Bradford', living='true', sex='M')
+        self.person(LIVE, 'Walter Livesey', living='true', sex='M')
+        self.person(UNK, 'Ursula Unwin', living='unknown')
+        self.person(SECRET, 'Rupert Sequester', sex='M', extra='restricted: true\n')
+        self.source('s-cccccccccc', 'Hartley family Bible', date='1880')
+        self.relate('c-dddddddddd', 's-cccccccccc', THOMAS, EDITH)
+        self.relate('c-eeeeeeeeee', 's-cccccccccc', MARGARET, EDITH)
+        self.birth('c-ffffffffff', 's-cccccccccc', EDITH, '1872')
+        self.claim('c-gggggggggg', 's-cccccccccc', 'death', '1950', [EDITH])
+        self.birth('c-hhhhhhhhhh', 's-cccccccccc', THOMAS, '1840')
+        self.conn.execute('INSERT INTO places(id, name, hierarchy, within) VALUES (?,?,?,?)',
+                          (FAIRVIEW, 'Fairview', 'Fairview, Breton County, Kansas, USA', None))
+        self.conn.execute('INSERT INTO places(id, name, hierarchy, within) VALUES (?,?,?,?)',
+                          (ELM_ST, '12 Elm Street', '', FAIRVIEW))
+        self.conn.execute('INSERT INTO places(id, name, hierarchy, within) VALUES (?,?,?,?)',
+                          (KANSAS_TOWN, 'Millbrook', 'Millbrook, Ash County, Kansas, USA', None))
+        # Residence claims: Thomas at Fairview, Edith at the house, the
+        # living man at Millbrook, so Millbrook has nobody to show.
+        self.source('s-dddddddddd', '1880 census, Fairview', source_type='census', date='1880')
+        self.claim('c-jjjjjjjjjj', 's-dddddddddd', 'residence', '1880', [THOMAS])
+        self.claim('c-kkkkkkkkkk', 's-dddddddddd', 'residence', '1880', [EDITH])
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-jjjjjjjjjj'", (FAIRVIEW,))
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-kkkkkkkkkk'", (ELM_ST,))
+        self.source('s-eeeeeeeeee', 'Livesey household, Millbrook', source_type='census', date='1990')
+        self.claim('c-mmmmmmmmmm', 's-eeeeeeeeee', 'residence', '1990', [LIVE])
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-mmmmmmmmmm'", (KANSAS_TOWN,))
+        self.source('s-ffffffffff', 'Bradford birth register', date='1975')
+        self.birth('c-nnnnnnnnnn', 's-ffffffffff', GRANDSON, '1975')
+        self.relate('c-pppppppppp', 's-ffffffffff', EDITH, GRANDSON)
+
+
+class PeopleIndexTests(_Indexes):
+    def test_nobody_is_listed_until_she_searches_or_opens_a_surname(self):
+        self.seed_family()
+        self.build()
+        page = self.text('people.html')
+        # Family names with their counts, each linking its surname page.
+        self.assertIn('<a class="nm" href="surnames/hartley.html">Hartley</a>', page)
+        self.assertRegex(page, r'surnames/hartley\.html">Hartley</a><span class="dots"></span>'
+                               r'<span class="ct">2 people</span>')
+        self.assertRegex(page, r'surnames/cole\.html">Cole</a>.*?1 person</span>')
+        # The A to Z row links only the letters that have a family name.
+        self.assertIn('<a href="#letter-h">H</a>', page)
+        self.assertIn('<span>Z</span>', page)
+        # No person's own page is linked from the static page.
+        self.assertNotIn('persons/', page)
+        # The box, sort and results are there for the script, hidden without it.
+        self.assertIn('data-index-tools hidden', page)
+        self.assertIn('placeholder="Search 3 people by name"', page)
+        self.assertIn('<script src="data/search-data.js"></script>', page)
+        self.assertIn('<script src="vendor/fha-index.js"></script>', page)
+
+    def test_living_people_are_not_listed_said_once_and_never_counted(self):
+        self.seed_family()
+        self.build()
+        page = self.text('people.html')
+        self.assertEqual(page.count('Living people are not listed.'), 1)
+        for hidden in ('Livesey', 'Unwin', 'Sequester', 'Walter', 'Bradford'):
+            self.assertNotIn(hidden, page)
+        # Bradford is carried only by the living grandson: no letter B link.
+        self.assertIn('<span>B</span>', page)
+        self.assertNotRegex(page, r'\b\d+ (other|hidden|living)\b|\band \d+ more\b')
+
+    def test_linked_preview_lists_everyone_and_drops_the_living_line(self):
+        self.seed_family()
+        self.build(linked=True)
+        page = self.text('people.html')
+        self.assertNotIn('Living people are not listed', page)
+        self.assertIn('surnames/livesey.html', page)
+
+    def test_each_person_carries_a_line_that_tells_two_of_a_name_apart(self):
+        self.seed_family()
+        self.build()
+        edith = self.person_entry('Edith Louise Hartley')
+        self.assertEqual(edith['line'], "Thomas Edward Hartley's daughter")
+        self.assertEqual(edith['full'], 'Edith Louise (Hartley) Bradford')
+        self.assertEqual(edith['born'], '1872')
+        # Thomas is the home person: no relationship, so his birthplace or nothing.
+        self.assertNotIn('daughter', self.person_entry('Thomas Edward Hartley').get('line', ''))
+
+    def test_a_private_married_name_is_never_written_into_the_full_name(self):
+        self.seed_family()
+        self.conn.execute('DELETE FROM persons WHERE id = ?', (EDITH,))
+        self.person(EDITH, 'Edith Louise Hartley',
+                    extra='married_name:\n  value: Edith Quayle\n  restricted: true\n')
+        self.build()
+        edith = self.person_entry('Edith Louise Hartley')
+        self.assertNotIn('full', edith)
+        self.assertNotIn('Quayle', self.data_text())
+
+    def test_with_search_and_surname_pages_off_everyone_is_listed_plainly(self):
+        self.seed_family()
+        self.config(f'root_person: {THOMAS}\nsite:\n  search: false\n  surname_pages: false\n')
+        self.build()
+        page = self.text('people.html')
+        self.assertIn(f'persons/{EDITH}.html', page)
+        self.assertNotIn('Livesey', page)
+        self.assertNotIn('data/search-data.js', page)
+
+
+class SurnamePageTests(_Indexes):
+    def test_rows_show_the_married_name_the_relationship_and_load_fifty_at_a_time(self):
+        self.seed_family()
+        self.build()
+        page = self.text('surnames/hartley.html')
+        self.assertIn('Edith Louise (Hartley) Bradford</a>', page)
+        self.assertIn('Thomas Edward Hartley&#39;s daughter', page)
+        # Birth order: Thomas (1840) before Edith (1872).
+        self.assertLess(page.index('Thomas Edward Hartley</a>'),
+                        page.index('Edith Louise (Hartley) Bradford</a>'))
+        self.assertIn('data-index="surname"', page)
+        self.assertIn('data-index-more hidden', page)
+        self.assertIn('<script src="../vendor/fha-index.js"></script>', page)
+        self.assertIn('<a href="../people.html">All family names</a>', page)
+        self.assertNotIn('Walter', page)
+
+
+class SourcesIndexTests(_Indexes):
+    def seed_many(self, n=120):
+        self.seed_couple()
+        for i in range(n):
+            sid = 's-' + base_id(i)
+            self.source(sid, f'Register page {i:03d}', source_type='census' if i % 2 else 'newspaper',
+                        date=str(1850 + i % 60))
+            self.claim('c-' + base_id(i), sid, 'residence', str(1850 + i % 60), [THOMAS])
+
+    def test_the_page_holds_the_first_fifty_oldest_first_under_decade_headings(self):
+        self.seed_many()
+        self.build()
+        page = self.text('sources.html')
+        rows = re.findall(r'<li class="index-row">', page)
+        self.assertEqual(len(rows), 50)
+        self.assertIn('Showing 50 of 122 records', page)
+        self.assertRegex(page, r'<span class="index-group-name">1850s</span>'
+                               r'<span class="index-group-count">\d+</span>')
+        years = re.findall(r'<span class="index-year">(\d{4})</span>', page)
+        self.assertEqual(years, sorted(years))
+        # Filters by type and decade, a sort, the person and place boxes.
+        self.assertIn('data-filter="type"', page)
+        self.assertIn('data-value="Census">Census</a>', page)
+        self.assertIn('data-value="1880">1880s</a>', page)
+        self.assertIn('data-sort="new">Newest first</a>', page)
+        self.assertIn('data-picker="person"', page)
+        self.assertIn('data-index-more hidden', page)
+
+    def test_the_list_file_holds_every_record_with_its_type_decade_and_people(self):
+        self.seed_family()
+        self.build()
+        data = self.sources_data()['sources']
+        by_title = {s['title']: s for s in data}
+        bible = by_title['Hartley family Bible']
+        self.assertEqual((bible['type'], bible['d'], bible['year']), ('Vital record', 1880, '1880'))
+        people = [p['name'] for p in self.data()['people']]
+        self.assertEqual(sorted(people[i] for i in bible['p']),
+                         ['Edith Louise Hartley', 'Margaret Cole', 'Thomas Edward Hartley'])
+        census = by_title['1880 census, Fairview']
+        places = [p['name'] for p in self.data()['places']]
+        self.assertIn('Fairview', [places[i] for i in census['l']])
+
+
+class SourcesPrivacyTests(_Indexes):
+    def test_no_withheld_person_or_record_reaches_the_page_or_the_list_file(self):
+        self.seed_family()
+        self.build()
+        text = self.text('sources.html') + self.text('data/sources-data.js')
+        for hidden in ('Livesey', 'Unwin', 'Sequester', 'Walter', LIVE, UNK, SECRET, GRANDSON):
+            self.assertNotIn(hidden, text)
+        # The living man's census and the grandson's birth register name only
+        # living people, so they have no page and no line.
+        self.assertNotIn('Livesey household', text)
+        self.assertNotIn('Bradford birth register', text)
+        # No record points at a person missing from the people list.
+        people = self.data()['people']
+        for s in self.sources_data()['sources']:
+            for i in s.get('p', ()):
+                self.assertLess(i, len(people))
+
+    def test_without_search_the_list_file_carries_no_positions(self):
+        self.seed_family()
+        self.config(f'root_person: {THOMAS}\nsite:\n  search: false\n')
+        self.build()
+        for s in self.sources_data()['sources']:
+            self.assertNotIn('p', s)
+            self.assertNotIn('l', s)
+        self.assertNotIn('data-picker', self.text('sources.html'))
+
+
+class PlacesIndexTests(_Indexes):
+    def test_places_form_a_tree_by_hierarchy_and_within_with_counts(self):
+        self.seed_family()
+        self.conn.execute('INSERT INTO places(id, name, hierarchy, within) VALUES (?,?,?,?)',
+                          (PRIVATE_ST, '9 Hidden Lane', '', FAIRVIEW))
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, within, restricted) "
+                          "VALUES ('l-ffffffffff', 'Sealed Farm', 'Sealed Farm, Ash County, Kansas, USA', NULL, 'true')")
+        self.build()
+        page = self.text('places.html')
+        names = re.findall(r'<li data-name="([^"]+)"', page)
+        # USA > Kansas > Ash County > Millbrook, then Breton County > Fairview
+        # > 12 Elm Street: each county once, under the one Kansas.
+        self.assertEqual(names, ['USA', 'Kansas', 'Ash County', 'Millbrook', 'Breton County',
+                                 'Fairview', '12 Elm Street'])
+        self.assertRegex(page, r'(?s)data-name="Kansas".*<ul>.*data-name="Breton County".*<ul>.*'
+                               r'data-name="Fairview".*<ul>.*data-name="12 Elm Street"')
+        self.assertIn('<span class="place-heading">Kansas</span>', page)
+        self.assertIn(f'<a href="places/{FAIRVIEW}.html">Fairview</a>', page)
+        # Fairview counts Thomas and Edith (the house is within it).
+        self.assertRegex(page, r'>Fairview</a> <span class="ct">2 people, 1 record</span>')
+        self.assertRegex(page, r'>12 Elm Street</a> <span class="ct">1 person, 1 record</span>')
+        # A private house is no node; nor is a restricted farm.
+        self.assertNotIn('9 Hidden Lane', page)
+        self.assertNotIn(PRIVATE_ST, page)
+        self.assertNotIn('l-ffffffffff', page)
+        self.assertNotIn('Sealed Farm', page)
+
+    def test_a_place_where_only_the_living_were_counts_nobody(self):
+        self.seed_family()
+        self.build()
+        page = self.text('places.html')
+        self.assertNotIn('Livesey', page)
+        # Millbrook may have a page or not; it never counts the living man.
+        m = re.search(r'>Millbrook</a>( <span class="ct">[^<]*</span>)?', page)
+        if m and m.group(1):
+            self.assertNotIn('person', m.group(1))
+            self.assertNotIn('people', m.group(1))
+
+
+class ReviewFixTests(_Indexes):
+    """Findings from the review of the first version of the indexes."""
+
+    def test_a_restricted_birthplace_is_never_written_into_a_list(self):
+        # A deceased woman born at a private address (registered and
+        # restricted, or written out in words) has no relationship to the
+        # home person, so her line would be "born in ...".
+        self.seed_family()
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, within, restricted) "
+                          "VALUES (?, '9 Hidden Lane', '', ?, 'true')", (PRIVATE_ST, FAIRVIEW))
+        self.person('p-nnnnnnnnnn', 'Ida Wren')
+        self.person('p-pppppppppp', 'Opal Wren')
+        self.source('s-gggggggggg', 'Wren family Bible', date='1890')
+        self.birth('c-qqqqqqqqqq', 's-gggggggggg', 'p-nnnnnnnnnn', '1890')
+        self.birth('c-rrrrrrrrrr', 's-gggggggggg', 'p-pppppppppp', '1892')
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-qqqqqqqqqq'", (PRIVATE_ST,))
+        # Written out in full: the words name that one registered place.
+        self.conn.execute("UPDATE claims SET place_text = "
+                          "'9 Hidden Lane, Fairview, Breton County, Kansas, USA' "
+                          "WHERE id = 'c-rrrrrrrrrr'")
+        self.build()
+        for rel in ('data/search-data.js', 'surnames/wren.html', 'people.html', 'places.html'):
+            with self.subTest(rel):
+                self.assertNotIn('Hidden Lane', self.text(rel))
+        self.assertIn('Ida Wren', self.text('data/search-data.js'))
+
+    def test_a_place_hung_by_within_and_one_by_hierarchy_share_one_heading(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.seed_couple()
+        for lid, name, hierarchy, within in (
+                ('l-ffffffffff', 'USA', '', None),
+                ('l-gggggggggg', 'Kansas', '', 'l-ffffffffff'),
+                (FAIRVIEW, 'Fairview', 'Fairview, Kansas, USA', None)):
+            self.conn.execute('INSERT INTO places(id, name, hierarchy, within) VALUES (?,?,?,?)',
+                              (lid, name, hierarchy, within))
+        # A state inside a country, with nothing recorded at it, is not
+        # an address: the owner marks it so (SPEC 15).
+        self.conn.execute("UPDATE places SET restricted = 'false' WHERE id = 'l-gggggggggg'")
+        self.claim('c-ssssssssss', 's-aaaaaaaaaa', 'residence', '1880', [THOMAS])
+        self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-ssssssssss'", (FAIRVIEW,))
+        self.build()
+        page = self.text('places.html')
+        self.assertEqual(re.findall(r'<li data-name="([^"]+)"', page), ['USA', 'Kansas', 'Fairview'])
+        self.assertIn('<a href="places/l-gggggggggg.html">Kansas</a>', page)
+
+    def test_the_places_count_counts_places_not_headings(self):
+        self.seed_family()
+        self.build()
+        page = self.text('places.html')
+        pages = len(re.findall(r'<li data-name="[^"]+" data-people="\d+" data-page>', page))
+        self.assertEqual(pages, 3)    # Fairview, the house, Millbrook
+        self.assertIn('<p class="index-count" data-index-count aria-live="polite">3 places</p>', page)
+
+    def test_without_surname_pages_everyone_is_listed_even_with_the_box(self):
+        self.seed_family()
+        self.config(f'root_person: {THOMAS}\nsite:\n  surname_pages: false\n')
+        self.build()
+        page = self.text('people.html')
+        self.assertIn(f'persons/{EDITH}.html', page)
+        self.assertNotIn('Type a name in the box above', page)
+        self.assertNotIn('Livesey', page)
+
+    def test_a_person_with_no_family_name_is_listed_under_its_own_heading(self):
+        self.seed_family()
+        self.person('p-qqqqqqqqqq', 'Cher')
+        self.conn.execute("UPDATE persons SET surname = NULL WHERE id = 'p-qqqqqqqqqq'")
+        self.build()
+        page = self.text('people.html')
+        self.assertIn('<h2 id="letter-none" class="index-letter">No family name</h2>', page)
+        self.assertIn('<a href="persons/p-qqqqqqqqqq.html">Cher</a>', page)
+        self.assertIn('<a href="#letter-none">No family name</a>', page)
+        # Everyone else is on a surname page, so only Cher is under it.
+        section = page.split('id="letter-none"', 1)[1]
+        self.assertEqual(section.count('persons/'), 1)
+
+    def test_an_empty_site_says_so_once(self):
+        self.build()
+        page = self.text('sources.html')
+        self.assertIn('No sources are published yet.', page)
+        self.assertNotIn('data-index-count', page)
+
+
+class CodexFixTests(_Indexes):
+    """Findings from the automated review of the first version."""
+
+    def test_a_hidden_control_stays_hidden_whatever_its_own_display(self):
+        # "Show 50 more" is a .btn (display: inline-flex); the scripts hide
+        # it with the hidden attribute, which only works if [hidden] wins.
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'(?m)^\[hidden\] \{ display: none !important; \}')
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_a_chosen_sort_still_orders_the_matches_of_a_search(self):
+        script = ('const rows = [{title: "census a", y: 1850}, {title: "census b", y: 1900},'
+                  ' {title: "letter", y: 1950}];'
+                  'const cfg = {filters: {}, sortDefault: "old",'
+                  ' sorts: {old: (a, b) => a.y - b.y, "new": (a, b) => b.y - a.y},'
+                  ' query: (list, q) => list.filter(r => r.title.indexOf(q) === 0)};'
+                  'process.stdout.write(JSON.stringify(['
+                  ' I.select(rows, {q: "census", sort: "new"}, cfg).map(r => r.y),'
+                  ' I.select(rows, {q: "census"}, cfg).map(r => r.y)]));')
+        newest, best = _node(script, {})
+        self.assertEqual(newest, [1900, 1850])
+        self.assertEqual(best, [1850, 1900], 'with no sort chosen, best match order stays')
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_enter_after_new_words_never_opens_the_old_suggestion(self):
+        # She highlights "Ann", types "b" and presses Enter before the list
+        # redraws: the suggestion for the new words opens, not Ann.
+        script = r"""
+        function node(tag) {
+          return {tag, children: [], attrs: {}, handlers: {}, hidden: false, id: '',
+            className: '', textContent: '', parentNode: null,
+            setAttribute(k, v) { this.attrs[k] = String(v); },
+            removeAttribute(k) { delete this.attrs[k]; },
+            appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+            removeChild(c) { this.children.splice(this.children.indexOf(c), 1); },
+            get firstChild() { return this.children[0] || null; },
+            insertBefore(c) { this.children.push(c); c.parentNode = this; },
+            addEventListener(t, fn) { (this.handlers[t] = this.handlers[t] || []).push(fn); },
+            fire(t, ev) { (this.handlers[t] || []).forEach(fn => fn(ev || {preventDefault() {}, key: ''})); }};
+        }
+        global.window = {};
+        global.document = {createElement: node, createTextNode: t => ({t}),
+          addEventListener() {}, querySelectorAll: () => [], head: node('head')};
+        delete require.cache[require.resolve(process.argv[1])];
+        require(process.argv[1]);
+        const form = node('form');
+        const box = node('input');
+        form.appendChild(box);
+        box.value = 'a';
+        let chosen = null;
+        window.FhaSearch.combobox(box, {
+          options: q => q === 'a' ? [{text: 'Ann'}, {text: 'Abe'}] : [{text: 'Bob'}],
+          choose: opt => { chosen = opt.text; }
+        });
+        const key = k => ({key: k, preventDefault() {}});
+        box.fire('keydown', key('ArrowDown'));
+        box.value = 'b';
+        box.fire('input');
+        box.fire('keydown', key('Enter'));
+        process.stdout.write(JSON.stringify(chosen));
+        process.exit(0);
+        """
+        self.assertEqual(_node(script, {}), 'Bob')
+
+    @unittest.skipUnless(CHROME, 'Chrome is not installed')
+    def test_most_people_puts_the_busier_country_first(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.seed_couple()
+        for lid, name, hierarchy in (('l-ffffffffff', 'Ottawa', 'Ottawa, Canada'),
+                                     (FAIRVIEW, 'Fairview', 'Fairview, USA')):
+            self.conn.execute('INSERT INTO places(id, name, hierarchy) VALUES (?,?,?)',
+                              (lid, name, hierarchy))
+        for cid, pid, lid in (('c-ssssssssss', THOMAS, FAIRVIEW), ('c-tttttttttt', MARGARET, FAIRVIEW),
+                              ('c-vvvvvvvvvv', THOMAS, 'l-ffffffffff')):
+            self.claim(cid, 's-aaaaaaaaaa', 'residence', '1880', [pid])
+            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (lid, cid))
+        self.build()
+        names = lambda dom: [n for n in re.findall(r'<li data-name="([^"]+)"', dom)
+                             if n in ('Canada', 'USA')]
+        self.assertEqual(names(self.chrome_dom('places.html')), ['Canada', 'USA'])
+        self.assertEqual(names(self.chrome_dom('places.html#sort=people')), ['USA', 'Canada'])
+
+    def chrome_dom(self, rel: str) -> str:
+        url = (self.out / rel.split('#')[0]).as_uri() + ('#' + rel.split('#')[1] if '#' in rel else '')
+        r = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                            '--virtual-time-budget=3000', '--dump-dom', url],
+                           capture_output=True, text=True, encoding='utf-8', timeout=120)
+        return r.stdout
+
+
+class PathNotNameTests(_Indexes):
+    """A private place is matched by its id or its whole path, never by a
+    name a public place may share (owner rule)."""
+
+    def farmhouse(self):
+        # A private farmhouse that happens to be called Fairview.
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, within, restricted) "
+                          "VALUES ('l-hhhhhhhhhh', 'Fairview', 'Fairview, Ash County, Kansas, USA', "
+                          "NULL, 'true')")
+
+    def test_a_public_town_keeps_its_places_when_a_private_one_shares_its_name(self):
+        self.seed_family()
+        self.farmhouse()
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, within) VALUES "
+                          "('l-jjjjjjjjjj', 'Oak Street', 'Oak Street, Fairview, Breton County, Kansas, USA', NULL)")
+        self.claim('c-wwwwwwwwww', 's-dddddddddd', 'residence', '1880', [MARGARET])
+        self.conn.execute("UPDATE claims SET place_id = 'l-jjjjjjjjjj' WHERE id = 'c-wwwwwwwwww'")
+        self.build()
+        page = self.text('places.html')
+        depth, at = 0, {}
+        for m in re.finditer(r'<ul[ >]|</ul>|<li data-name="([^"]+)"', page):
+            if m.group(0) == '</ul>':
+                depth -= 1
+            elif m.group(0).startswith('<ul'):
+                depth += 1
+            else:
+                at[m.group(1)] = depth
+        self.assertEqual(at['Oak Street'], at['Fairview'] + 1, 'Oak Street sits inside Fairview')
+        self.assertEqual(page.count('data-name="Fairview"'), 1)
+        self.assertNotIn('l-hhhhhhhhhh', page)
+
+    def test_a_birthplace_sharing_a_private_name_or_held_back_only_by_the_address_rule_shows(self):
+        self.seed_family()
+        self.farmhouse()
+        self.person('p-nnnnnnnnnn', 'Ida Wren')
+        self.person('p-pppppppppp', 'Opal Wren')
+        self.source('s-gggggggggg', 'Wren family Bible', date='1890')
+        self.birth('c-qqqqqqqqqq', 's-gggggggggg', 'p-nnnnnnnnnn', '1890')
+        self.birth('c-rrrrrrrrrr', 's-gggggggggg', 'p-pppppppppp', '1892')
+        # Fairview, Kansas: the public town's name, which the farmhouse shares.
+        self.conn.execute("UPDATE claims SET place_text = 'Fairview, Kansas' WHERE id = 'c-qqqqqqqqqq'")
+        # Millbrook, made an address inside Fairview with nothing linked
+        # recorded at it, has no page (the address rule), but its name
+        # written in a claim is no private address.
+        self.conn.execute('UPDATE places SET within = ? WHERE id = ?', (FAIRVIEW, KANSAS_TOWN))
+        self.conn.execute("UPDATE claims SET place_text = 'Millbrook, Kansas' WHERE id = 'c-rrrrrrrrrr'")
+        self.build()
+        lines = {p['name']: p.get('line') for p in self.data()['people']}
+        self.assertEqual(lines['Ida Wren'], 'born in Fairview, Kansas')
+        self.assertEqual(lines['Opal Wren'], 'born in Millbrook, Kansas')
+
+
+class NavAndCountTests(_Indexes):
+    def test_every_page_menu_points_at_the_indexes(self):
+        self.seed_family()
+        self.build()
+        for rel in ('index.html', f'persons/{EDITH}.html', 'people.html'):
+            page = self.text(rel)
+            prefix = '..' if '/' in rel else '.'
+            with self.subTest(rel):
+                self.assertIn(f'<a href="{prefix}/people.html"', page)
+                self.assertIn(f'<a href="{prefix}/places.html"', page)
+                self.assertIn(f'<a href="{prefix}/sources.html"', page)
+                self.assertNotIn('/events.html', page, 'no events, no Events link')
+                self.assertNotIn('Surnames</a>', page)
+        self.assertIn('href="./people.html" aria-current="page"', self.text('people.html'))
+        self.assertFalse((self.out / 'events.html').exists())
+
+    def test_no_page_loads_a_list_file_on_opening_except_the_pages_that_need_it(self):
+        # The header box loads the lists the first time it is used, so a
+        # person page downloads none of them.
+        self.seed_family()
+        self.build()
+        page = self.text(f'persons/{EDITH}.html')
+        self.assertNotIn('data/search-data.js', page)
+        self.assertNotIn('data/sources-data.js', page)
+        self.assertIn('<script src="../vendor/fha-search.js" defer></script>', page)
+        self.assertIn('data-root=".."', page)
+
+    def test_page_counts_match_and_rebuild_is_identical(self):
+        self.seed_family()
+        preview = self.build(dry_run=True)['pages']
+        real = self.build()['pages']
+        self.assertEqual(preview, real)
+        self.assertEqual(real, len(list(self.out.rglob('*.html'))))
+        names = ('people.html', 'places.html', 'sources.html', 'data/sources-data.js',
+                 'data/search-data.js')
+        before = {n: (self.out / n).read_bytes() for n in names}
+        self.build()
+        self.assertEqual(before, {n: (self.out / n).read_bytes() for n in names})
+
+
+def base_id(i: int) -> str:
+    """A valid 10-character id body from a number (test fixtures only)."""
+    alphabet = '0123456789abcdefghjkmnpqrstvwxyz'
+    out = ''
+    for _ in range(10):
+        out = alphabet[i % 32] + out
+        i //= 32
+    return 'y' + out[1:]
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class BrowserHalfTests(_Indexes):
+    """vendor/fha-index.js run in node over a real build's list files."""
+
+    def payload(self):
+        return {'names': self.data(), 'sources': self.sources_data()}
+
+    def test_the_script_parses(self):
+        r = subprocess.run(['node', '--check', str(INDEX_JS)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_address_keeps_every_choice_and_reads_back_the_same(self):
+        out = _node('process.stdout.write(JSON.stringify(['
+                    'I.parseHash("#type=Vital%20record&decade=1880&person=p-aaaaaaaaaa"),'
+                    'I.hashOf({type: "Vital record", decade: "1880", q: ""}),'
+                    'I.parseHash("#letter-h")]));', {})
+        self.assertEqual(out[0], {'type': 'Vital record', 'decade': '1880', 'person': 'p-aaaaaaaaaa'})
+        self.assertEqual(out[1], 'decade=1880&type=Vital%20record')
+        self.assertEqual(out[2], {})
+
+    def test_records_filter_by_person_place_type_and_decade_and_sort(self):
+        self.seed_family()
+        self.build()
+        script = ('const cfg = I.sourceConfig(input.names);'
+                  'const rows = input.sources.sources;'
+                  'const t = s => I.select(rows, s, cfg).map(r => r.title);'
+                  'process.stdout.write(JSON.stringify({'
+                  ' edith: t({person: "' + EDITH + '"}),'
+                  ' fair: t({place: "' + FAIRVIEW + '"}),'
+                  ' census: t({type: "Census"}),'
+                  ' d1880: t({decade: "1880"}),'
+                  ' newest: t({sort: "new"}),'
+                  ' word: t({q: "bible"})}));')
+        out = _node(script, self.payload())
+        self.assertEqual(out['edith'], ['1880 census, Fairview', 'Hartley family Bible'])
+        self.assertEqual(out['fair'], ['1880 census, Fairview'])
+        self.assertEqual(out['census'], ['1880 census, Fairview'])
+        self.assertEqual(sorted(out['d1880']), ['1880 census, Fairview', 'Hartley family Bible'])
+        self.assertEqual(out['newest'][:2], ['1880 census, Fairview', 'Hartley family Bible'])
+        self.assertEqual(set(out['newest'][-2:]),     # undated last
+                         {'Breton County marriages', 'Margaret Cole birth register'})
+        self.assertEqual(out['word'], ['Hartley family Bible'])
+
+    def test_the_picker_suggests_names_with_years_and_a_line_and_finds_spellings(self):
+        self.seed_family()
+        self.build()
+        script = ('const n = input.names;'
+                  'process.stdout.write(JSON.stringify({'
+                  ' edith: I.pickerOptions(n, n.people, "people", "edyth hart"),'
+                  ' none: I.pickerOptions(n, n.people, "people", "walter"),'
+                  ' one: I.pickerOptions(n, n.people, "people", "e"),'
+                  ' place: I.pickerOptions(n, n.places, "places", "fairv")}));')
+        out = _node(script, self.payload())
+        self.assertEqual([o['text'] for o in out['edith']], ['Edith Louise Hartley'])
+        self.assertEqual(out['edith'][0]['detail'], "1872-1950, Thomas Edward Hartley's daughter")
+        self.assertEqual(out['edith'][0]['value'], EDITH)
+        self.assertEqual(out['none'], [], 'a living person can never be picked')
+        self.assertEqual(out['one'], [], 'one letter suggests nothing')
+        self.assertEqual([o['value'] for o in out['place']], [FAIRVIEW])
+
+    def test_the_header_box_suggests_each_kind_under_its_heading(self):
+        self.seed_family()
+        self.build()
+        script = ('const data = S.collect({FHA_SEARCH: input.names, FHA_SOURCES: input.sources});'
+                  'process.stdout.write(JSON.stringify(S.suggestions(data, "hartley")));')
+        out = _node(script, self.payload())
+        groups = [o['group'] for o in out if o['group']]
+        self.assertEqual(groups, ['People', 'Records'])
+        self.assertEqual({o['text'] for o in out if o['kind'] == 'people'},
+                         {'Edith Louise Hartley', 'Thomas Edward Hartley', 'Margaret Cole'})
+        self.assertTrue(all(o['href'] for o in out))
+
+    def test_searching_a_larger_place_shows_the_places_inside_it(self):
+        # Kansas > Breton County (a heading) > Fairview (a page) > the house.
+        nodes = [{'name': 'Kansas', 'page': False, 'parent': None},
+                 {'name': 'Breton County', 'page': False, 'parent': 0},
+                 {'name': 'Fairview', 'page': True, 'parent': 1},
+                 {'name': '12 Elm Street', 'page': True, 'parent': 2},
+                 {'name': 'Ash County', 'page': False, 'parent': 0},
+                 {'name': 'Millbrook', 'page': True, 'parent': 4}]
+        script = ('const nodes = input.nodes.map(n => Object.assign({}, n));'
+                  'nodes.forEach(n => { n.parent = n.parent === null ? null : nodes[n.parent]; });'
+                  'process.stdout.write(JSON.stringify(['
+                  ' I.placeMatches(nodes, "breton"), I.placeMatches(nodes, ""),'
+                  ' I.placeMatches(nodes, "elm")]));')
+        breton, everything, elm = _node(script, {'nodes': nodes})
+        self.assertEqual(breton['visible'], [True, True, True, True, False, False])
+        self.assertEqual(breton['places'], 2)
+        self.assertEqual(everything['visible'], [True] * 6)
+        self.assertEqual(everything['total'], 3, 'headings are not counted as places')
+        self.assertEqual(elm['visible'], [True, True, True, True, False, False])
+        self.assertEqual(elm['open'][:3], [True, True, True])
+
+    def test_a_broken_address_is_read_as_far_as_it_makes_sense(self):
+        out = _node('process.stdout.write(JSON.stringify(['
+                    'I.parseHash("#q=50%"), I.parseHash("#q=50%&type=Census")]));', {})
+        self.assertEqual(out, [{}, {'type': 'Census'}])
+
+    def test_the_header_box_does_not_load_a_list_the_page_already_has(self):
+        script = (
+            'const added = [];'
+            'global.window = {FHA_SEARCH: {people: []}};'
+            'global.document = {head: {appendChild: t => added.push(t.src)},'
+            ' createElement: () => ({}), addEventListener() {}};'
+            'delete require.cache[require.resolve(process.argv[1])];'
+            'require(process.argv[1]);'
+            'let done = 0;'
+            'window.FhaSearch.load(".", ["search-data.js", "sources-data.js"], () => { done++; });'
+            'process.stdout.write(JSON.stringify({added, done}));')
+        out = _node(script, {})
+        self.assertEqual(out['added'], ['./data/sources-data.js'])
+
+    def test_the_count_line_says_how_many_are_shown_of_how_many(self):
+        out = _node('process.stdout.write(JSON.stringify(['
+                    'I.countText(50, 9812, ["record", "records"]),'
+                    'I.countText(3, 3, ["record", "records"]),'
+                    'I.countText(1, 1, ["person", "people"])]));', {})
+        self.assertEqual(out, ['Showing 50 of 9,812 records', '3 records', '1 person'])
+        self.assertEqual(site._index_count_text(50, 9812, ('record', 'records')), out[0])
+
+
+# The size of data/search-data.js on the generated 2,000-person,
+# 10,000-source archive before the records moved to their own file: the
+# list every visitor's search box downloads may not grow past it.
+SEARCH_DATA_BYTES_BEFORE = 1_248_640
+
+
+@unittest.skipUnless(os.environ.get('FHA_SKIP_SCALE') != '1', 'FHA_SKIP_SCALE=1')
+class ScaleTests(unittest.TestCase):
+    """The owner's archive is about 2,000 people and 10,000 records. Build a
+    made-up one that size (tests/make_large_archive.py), index it, and build
+    the site with the person and source pages left out (the indexes do not
+    read them, and they are most of the build's time), then check that
+    every index page is small enough to open at once and that the browser
+    half answers as fast as she types."""
+
+    @classmethod
+    def setUpClass(cls):
+        import make_large_archive
+        from index import build_index
+        from _lib import load_fha_yaml
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls._tmp.name) / 'archive'
+        cls.summary = make_large_archive.make_archive(cls.root, people=2000, sources=10000)
+        started = time.monotonic()
+        build_index(cls.root, load_fha_yaml(cls.root))
+        cls.index_seconds = time.monotonic() - started
+        cls.out = cls.root / 'generated' / 'site'
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_person_page', lambda self, pid: None), \
+                unittest.mock.patch.object(site._SiteBuilder, 'build_source_page', lambda self, sid: None):
+            started = time.monotonic()
+            cls.result = site.run_site(cls.root, cls.out)
+            cls.site_seconds = time.monotonic() - started
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def size(self, rel):
+        return (self.out / rel).stat().st_size
+
+    def test_every_index_page_is_small_whatever_the_archive_holds(self):
+        for rel, limit in (('people.html', 150_000), ('places.html', 150_000),
+                           ('sources.html', 150_000)):
+            with self.subTest(rel):
+                self.assertLess(self.size(rel), limit)
+        sources = (self.out / 'sources.html').read_text(encoding='utf-8')
+        self.assertEqual(sources.count('<li class="index-row">'), 50)
+        self.assertRegex(sources, r'Showing 50 of [0-9],[0-9]{3} records')
+
+    def test_the_search_list_is_smaller_than_before_and_no_page_loads_it_on_opening(self):
+        self.assertLess(self.size('data/search-data.js'), SEARCH_DATA_BYTES_BEFORE)
+        place = next((self.out / 'places').glob('*.html')).read_text(encoding='utf-8')
+        self.assertNotIn('data/search-data.js', place)
+        self.assertNotIn('data/sources-data.js', place)
+
+    def test_nobody_living_or_restricted_reaches_an_index_or_a_list_file(self):
+        hidden = set(self.summary['living']) | set(self.summary['restricted'])
+        text = ''.join((self.out / rel).read_text(encoding='utf-8') for rel in (
+            'people.html', 'places.html', 'sources.html', 'data/search-data.js',
+            'data/sources-data.js'))
+        found = set(re.findall(r'p-z[0-9a-z]{9}', text))
+        self.assertTrue(found, 'expected people in the lists')
+        self.assertFalse(found & hidden)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_picker_and_the_filters_answer_as_fast_as_she_types(self):
+        script = (
+            'const fs = require("fs"); const vm = require("vm");'
+            'const box = {};'
+            'vm.runInNewContext(fs.readFileSync(input.names, "utf8"), {window: box});'
+            'vm.runInNewContext(fs.readFileSync(input.sources, "utf8"), {window: box});'
+            'const names = box.FHA_SEARCH, rows = box.FHA_SOURCES.sources;'
+            'const cfg = I.sourceConfig(names);'
+            'const time = fn => { const t = process.hrtime.bigint(); const r = fn();'
+            '  return [Number(process.hrtime.bigint() - t) / 1e6, r]; };'
+            'const typed = ["m", "ma", "mab", "mabe", "mabel", "mabel a", "ed", "edi", "edith"];'
+            'const picks = typed.map(q => time(() => I.pickerOptions(names, names.people, "people", q).length));'
+            'const pid = I.idOf(names.people[0].href);'
+            'const filters = [{}, {type: "Census"}, {decade: "1880"}, {person: pid},'
+            '  {sort: "new"}, {sort: "type"}, {q: "census"}, {type: "Census", decade: "1880", sort: "new"}]'
+            '  .map(s => time(() => I.select(rows, s, cfg).length));'
+            'const header = typed.map(q => time(() => S.suggestions(S.collect(box), q).length));'
+            'process.stdout.write(JSON.stringify({picks, filters, header, rows: rows.length,'
+            '  people: names.people.length}));')
+        out = _node(script, {'names': str(self.out / 'data' / 'search-data.js'),
+                             'sources': str(self.out / 'data' / 'sources-data.js')})
+        self.assertGreater(out['rows'], 7500)   # the rest name only living or private people
+        self.assertGreater(out['people'], 1500)
+        # A keystroke is about 100 ms apart; each answer must come well inside it.
+        for label in ('picks', 'header'):
+            for ms, found in out[label]:
+                with self.subTest(label, ms=ms):
+                    self.assertLess(ms, 60)
+        for ms, found in out['filters']:
+            with self.subTest('filters', ms=ms):
+                self.assertLess(ms, 150)
+        self.assertTrue(any(found for _ms, found in out['picks']))
+
+    def test_the_build_itself_reports_no_trouble(self):
+        warnings = [m for m in self.result['messages'] if m.startswith('WARNING')
+                    and 'photo catalog' not in m]
+        self.assertEqual(warnings, [])
+
+
+if __name__ == '__main__':
+    unittest.main()

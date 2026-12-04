@@ -13,11 +13,17 @@
   {% endif %}
   {% if prose %}<div class="surname-notes">{{ prose }}</div>{% endif %}
 
+  {#- In birth order, 50 at a time once the page's script runs
+      (vendor/fha-index.js); with JavaScript off every row shows. -#}
+  <section class="index-page index-embedded" data-index="surname" data-noun-one="person" data-noun="people">
   <h2>People</h2>
-  <ul class="index-list">
-    {% for p in people %}<li>{{ p.html }}{% if p.years %} ({{ p.years }}){% endif %}{% if p.place %}, born in {{ p.place }}{% endif %}</li>
+  <ul class="index-rows" data-index-list>
+    {% for p in people %}<li class="index-row"><span class="index-year">{{ p.years }}</span><span class="index-main">{{ p.html }}{% if p.kin or p.place %}<span class="index-line">{{ p.kin }}{% if p.kin and p.place %}, {% endif %}{% if p.place %}born in {{ p.place }}{% endif %}</span>{% endif %}</span></li>
     {% endfor %}
   </ul>
+  <p class="index-count" data-index-count aria-live="polite"></p>
+  <p class="index-more"><a href="#" class="btn" data-index-more hidden>Show 50 more</a></p>
+  </section>
 
   {% if records %}
   <h2>Records that mention them</h2>
@@ -29,6 +35,7 @@
   {% endfor %}
   {% if more_records %}<p class="note">and {{ more_records }} more.</p>{% endif %}
   {% endif %}
-  <p><a href="index.html">All family names</a></p>
+  <p><a href="../people.html">All family names</a></p>
 </article>
+<script src="../vendor/fha-index.js"></script>
 {% endblock %}

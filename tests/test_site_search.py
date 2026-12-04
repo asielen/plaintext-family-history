@@ -70,9 +70,9 @@ WITHHELD = {
 }
 
 
-def _js_data(text: str) -> dict:
-    """The JSON inside `window.FHA_SEARCH = {...};`."""
-    prefix = 'window.FHA_SEARCH = '
+def _js_data(text: str, name: str = 'FHA_SEARCH') -> dict:
+    """The JSON inside `window.FHA_SEARCH = {...};` (or another global)."""
+    prefix = f'window.{name} = '
     assert text.startswith(prefix), text[:60]
     body = text[len(prefix):].rstrip()
     assert body.endswith(';'), body[-20:]
@@ -171,10 +171,23 @@ class _Base(unittest.TestCase):
             return site.run_site(self.root, out or self.out, linked=linked, dry_run=dry_run)
 
     def data_text(self, out=None) -> str:
-        return ((out or self.out) / 'data' / 'search-data.js').read_text(encoding='utf-8')
+        """Both list files a visitor can download: the names, places and
+        events, then the records."""
+        folder = (out or self.out) / 'data'
+        text = (folder / 'search-data.js').read_text(encoding='utf-8')
+        records = folder / 'sources-data.js'
+        if records.is_file():
+            text += records.read_text(encoding='utf-8')
+        return text
 
     def data(self, out=None) -> dict:
-        return _js_data(self.data_text(out))
+        """The search box's lists as one object, the way the browser
+        joins the two files (`FhaSearch.collect`)."""
+        folder = (out or self.out) / 'data'
+        data = _js_data((folder / 'search-data.js').read_text(encoding='utf-8'))
+        records = _js_data((folder / 'sources-data.js').read_text(encoding='utf-8'), 'FHA_SOURCES')
+        data['sources'] = records['sources']
+        return data
 
     def person_entry(self, name, out=None):
         for p in self.data(out)['people']:
@@ -286,7 +299,9 @@ class SwitchTests(_Base):
         self.build()
         page = (self.out / 'search.html').read_text(encoding='utf-8')
         self.assertIn('<script src="data/search-data.js"></script>', page)
-        self.assertIn('<script src="vendor/fha-search.js"></script>', page)
+        self.assertIn('<script src="data/sources-data.js"></script>', page)
+        self.assertIn('<script src="./vendor/fha-search.js" defer></script>', page)
+        self.assertEqual(page.count('vendor/fha-search.js'), 1, 'loaded once, by base.html')
         self.assertTrue((self.out / 'vendor' / 'fha-search.js').is_file())
         self.assertNotIn('http', page, 'search works offline: nothing is fetched')
 
@@ -344,7 +359,9 @@ class PrivacyTests(_Base):
         data = self.data()
         self.assertEqual(set(data), {'v', 'fold', 'people', 'places', 'sources'})
         for p in data['people']:
-            self.assertLessEqual(set(p), {'name', 'years', 'href', 't', 'm'})
+            self.assertLessEqual(set(p), {'name', 'years', 'href', 't', 'm', 'born', 'line', 'full'})
+        for s in data['sources']:
+            self.assertLessEqual(set(s), {'title', 'href', 't', 'year', 'type', 'd', 'p', 'l'})
         page = (self.out / 'search.html').read_text(encoding='utf-8')
         self.assertNotRegex(page, r'\b[0-9]+ (more|other|hidden|living)\b')
 
@@ -603,7 +620,7 @@ class QueryTests(_Base):
         page = (self.out / 'search.html').read_text(encoding='utf-8')
         m = re.search(r'<p id="search-missing"[^>]*hidden[^>]*>(.*?)</p>', page, re.S)
         self.assertIsNotNone(m, 'search.html has no hidden missing-list message')
-        self.assertIn('href="index.html#people"', m.group(1))
+        self.assertIn('href="people.html"', m.group(1))
         self.assertIn('copy the whole site folder again', m.group(1))
         # The page shows it when the list did not load.
         script = (
@@ -614,6 +631,7 @@ class QueryTests(_Base):
             'let ready = null;'
             'global.window = {location: {search: "?q=cole"}};'
             'global.document = {getElementById: id => nodes[id] || null,'
+            ' querySelectorAll: () => [],'
             ' addEventListener: (ev, fn) => { ready = fn; }};'
             'require(process.argv[1]); ready();'
             'process.stdout.write(JSON.stringify(nodes["search-missing"].hidden));')

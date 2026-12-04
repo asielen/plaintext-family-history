@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "_index.html" as idx %}
+{% block title %}Places - {{ site_title }}{% endblock %}
+{% block content %}
+{#- The Places index (TOOLING 12, "Indexes"): every place with a page, as a
+    tree from country down to address, each with the people and records its
+    pages list. The tree opens and closes with no script; vendor/fha-index.js
+    adds the box and the sort. -#}
+<article class="index-page" data-index="places">
+  <h1>Places</h1>
+  <p class="index-lede">Every place on this site, from country down to street, with how many people and records are tied to each.{% if has_map %} The <a href="map.html">map</a> shows the ones with a known position, and lists the rest under it.{% endif %}</p>
+  <div class="index-tools" data-index-tools hidden>
+    {{ idx.search_box('Find a place', 'Search the places by name') }}
+    {{ idx.sort_links([{'value': 'name', 'label': 'A to Z'}, {'value': 'people', 'label': 'Most people'}]) }}
+  </div>
+  {{ idx.count_line(count_text) }}
+  {% if tree %}
+  <ul class="place-tree" data-place-tree>
+    {%- for node in tree recursive %}
+    <li data-name="{{ node.name }}" data-people="{{ node.people }}"{% if node.href %} data-page{% endif %}>
+      {%- set label -%}
+        {% if node.href %}<a href="{{ node.href }}">{{ node.name }}</a>{% else %}<span class="place-heading">{{ node.name }}</span>{% endif %}
+        {%- if node.people or node.sources %} <span class="ct">
+          {%- if node.people %}{{ '{:,}'.format(node.people) }} {{ 'person' if node.people == 1 else 'people' }}{% endif %}
+          {%- if node.people and node.sources %}, {% endif %}
+          {%- if node.sources %}{{ '{:,}'.format(node.sources) }} {{ 'record' if node.sources == 1 else 'records' }}{% endif %}</span>{% endif %}
+      {%- endset %}
+      {%- if node.children %}
+      <details{% if loop.depth == 1 %} open{% endif %}><summary>{{ label }}</summary>
+        <ul>{{ loop(node.children) }}</ul>
+      </details>
+      {%- else %}{{ label }}{% endif %}
+    </li>
+    {%- endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No places are published yet.</p>
+  {% endif %}
+</article>
+<script src="vendor/fha-index.js"></script>
+{% endblock %}
