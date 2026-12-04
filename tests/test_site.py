@@ -1839,6 +1839,101 @@ class FamilySentenceTests(_Base):
         self._run(linked=True)
         self.assertIn('(second marriage)', self._family(self._read('persons/p-1111111111.html')))
 
+    def test_a_remarried_father_names_each_childs_own_mother(self):
+        """Calvin's son Warren is Harriet's; Louisa is his stepmother. His
+        page must not call Louisa Warren's mother."""
+        self._two_marriages()
+        self._run(linked=False)
+        fam = self._family(self._read('persons/p-3333333333.html'))
+        self.assertIn('Father of <a href="p-6666666666.html">Warren Hartley</a> with '
+                      '<a href="p-7777777777.html">Harriet Webb</a>, and of '
+                      '<a href="p-5555555555.html">Ada Hartley</a> with '
+                      '<a href="p-1111111111.html">Louisa Denton</a>.', fam)
+
+    def _bell(self):
+        self._seed_person('p-aaaaaaaaaa', 'Arthur Bell', surname='Bell')
+        self._seed_person('p-bbbbbbbbbb', 'Ann Bell', surname='Bell', sex='F')
+        self._seed_person('p-cccccccccc', 'Beth Bell', surname='Bell', sex='F')
+        self._seed_person('p-dddddddddd', 'Living Cora', surname='Bell', sex='F', living='true')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1950-01-01')
+        self._spouses('p-aaaaaaaaaa', 'p-cccccccccc', '1960-01-01')
+
+    def test_a_hidden_third_marriage_takes_the_numbers_away(self):
+        """Two marriages shown and dated, a third to a living wife left out:
+        "first" and "second" would tell a cousin there is a third."""
+        self._bell()
+        self._spouses('p-aaaaaaaaaa', 'p-dddddddddd', '1970-01-01')
+        self._run(linked=False)
+        fam = self._family(self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertIn('Husband of <a href="p-bbbbbbbbbb.html">Ann Bell</a> and '
+                      '<a href="p-cccccccccc.html">Beth Bell</a>.', fam)
+        self.assertNotIn('marriage', fam)
+
+    def test_a_living_mother_is_never_the_with(self):
+        self._bell()
+        self._seed_person('p-eeeeeeeeee', 'Dora Bell', surname='Bell', sex='F')
+        self._seed_person('p-ffffffffff', 'Ed Bell', surname='Bell')
+        for kid, mom in (('p-eeeeeeeeee', 'p-bbbbbbbbbb'), ('p-ffffffffff', 'p-dddddddddd')):
+            self._parent(kid, 'p-aaaaaaaaaa')
+            self._parent(kid, mom)
+        self._run(linked=False)
+        fam = self._family(self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertIn('Father of <a href="p-eeeeeeeeee.html">Dora Bell</a> with '
+                      '<a href="p-bbbbbbbbbb.html">Ann Bell</a>, and of '
+                      '<a href="p-ffffffffff.html">Ed Bell</a>.', fam)
+        self.assertNotIn('Living', fam)
+        self.assertNotIn('p-dddddddddd', fam)
+
+    def test_a_sealed_mother_tie_is_never_the_with(self):
+        self._bell()
+        self._seed_person('p-eeeeeeeeee', 'Dora Bell', surname='Bell', sex='F')
+        self._seed_person('p-ffffffffff', 'Ed Bell', surname='Bell')
+        self._seed_source('s-5e00000001', 'Sealed birth', source_type='vital-record',
+                          restricted=1)
+        self._seed_claim('c-5e00000001', 's-5e00000001', 'relationship', 'Beth is his mother',
+                         persons=('p-ffffffffff', 'p-cccccccccc'),
+                         roles={'p-ffffffffff': 'child', 'p-cccccccccc': 'parent'})
+        self._parent('p-eeeeeeeeee', 'p-aaaaaaaaaa')
+        self._parent('p-eeeeeeeeee', 'p-bbbbbbbbbb')
+        self._parent('p-ffffffffff', 'p-aaaaaaaaaa')
+        self._parent('p-ffffffffff', 'p-cccccccccc', claim_id='c-5e00000001')
+        self._run(linked=False)
+        fam = self._family(self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertIn(', and of <a href="p-ffffffffff.html">Ed Bell</a>.', fam)
+        self.assertNotIn('Ed Bell</a> with', fam)
+
+    def test_a_proven_stepchild_must_be_shown_and_tied_publicly(self):
+        """Louisa married Calvin in 1903; his sons were born before. A
+        living son is in no sentence, and neither is one whose tie to Calvin
+        rests only on a sealed record. The third, public son is her stepson."""
+        self._seed_person('p-1111111111', 'Louisa Denton', surname='Denton', sex='F')
+        self._seed_person('p-3333333333', 'Calvin Hartley', surname='Hartley')
+        self._seed_person('p-6666666666', 'Warren Hartley', surname='Hartley')
+        self._seed_person('p-7777777777', 'Living Son', surname='Hartley', living='true')
+        self._seed_person('p-8888888888', 'Sealed Son', surname='Hartley')
+        self._spouses('p-1111111111', 'p-3333333333', '1903-09-10')
+        self._seed_source('s-5e00000002', 'Sealed register', source_type='vital-record',
+                          restricted=1)
+        self._seed_claim('c-5e00000002', 's-5e00000002', 'relationship', 'his son',
+                         persons=('p-8888888888', 'p-3333333333'),
+                         roles={'p-8888888888': 'child', 'p-3333333333': 'parent'})
+        self._parent('p-6666666666', 'p-3333333333')
+        self._parent('p-7777777777', 'p-3333333333')
+        self._parent('p-8888888888', 'p-3333333333', claim_id='c-5e00000002')
+        self._seed_source('s-b000000003', 'Births', source_type='vital-record')
+        for n, kid in enumerate(('p-6666666666', 'p-7777777777', 'p-8888888888')):
+            cid = f'c-b00000000{n + 3}'
+            self._seed_claim(cid, 's-b000000003', 'birth', 'Born', date_edtf='1900-05-01',
+                             persons=(kid,), roles={kid: 'child'})
+            self.conn.execute("UPDATE claims SET date_min = '1900-05-01', "
+                              "date_max = '1900-05-01' WHERE id = ?", (cid,))
+        self._run(linked=False)
+        fam = self._family(self._read('persons/p-1111111111.html'))
+        self.assertIn('Stepmother of <a href="p-6666666666.html">Warren Hartley</a> '
+                      '(b. 1900).', fam)
+        self.assertNotIn('Living Son', fam)
+        self.assertNotIn('Sealed Son', fam)
+
     def test_a_childs_years_follow_the_name(self):
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
         self._seed_person('p-bbbbbbbbbb', 'Ethel Hartley', surname='Hartley', sex='F')
