@@ -608,7 +608,7 @@
     {
       "path": ".fha/design/design-system.html",
       "category": "operating",
-      "sha256": "51ca9bc57fb85a2cf69e79508f599cf3b45533492167fb4d147932cc49dbdea8",
+      "sha256": "fd9ea4b0869eb311cc0df66a9b63e2f1b7bf95df4838a9bdfe1bd91a688c0e54",
       "spec_version": "2.61",
       "src": "design/design-system.html"
     },
@@ -706,7 +706,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "a79c33748ca5888a6c3d61bd870f6284729ef72d5d16f1eb1c437fb749ee437a",
+      "sha256": "c5851088f04aa657ba1ffdef204c0680ff3762294e16db75929d509ece2a5d4e",
       "spec_version": "2.61",
       "src": "design/styles.css"
     },
@@ -720,21 +720,21 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "0e13164ddce876eb9bedd092ed80e468695c51be99a7e4dc0683730999cd99b1",
+      "sha256": "4a00e8a81de3d66bb3e85bc640ed7cff79700e37f9efb2667991c6b134a8207c",
       "spec_version": "2.61",
       "src": "docs/DESIGN.md"
     },
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "f090f47d2d4fd9cabbacc1c45c112635c1c50619c16753a508fc6ce9169f4ce4",
+      "sha256": "d7e616448934a5d9453704a8c257ebd4b822fad740d78b7ff2181e6e737b4d2f",
       "spec_version": "2.61",
       "src": "tools/README.md"
     },
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "b77a4d5e9e5ca3abdf8f8b178260ab4f73c1c46b140477dd7ca2224cbc03cf16",
+      "sha256": "dd85c54f84b63b4691c53401bbeb7db1e3bfe18664605cb45370f01b6f3ebb82",
       "spec_version": "2.61",
       "src": "tools/_lib.py"
     },
@@ -993,7 +993,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "2c3baeb8fbf461d2797771284ddd2cf37a9650d4f3154256448a520303b33639",
+      "sha256": "7d320060942a3235aa42a858eb8ce87675519a5967730576be0669cc9827f778",
       "spec_version": "2.61",
       "src": "tools/lint.py"
     },
@@ -1308,7 +1308,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "8ab32f50508fee6be5b8fb4bc42e69afee8b1ba453bd57e8f8b0f2fcc777bcd7",
+      "sha256": "137103a57bd3dfead48afea073b7fd2c4e5dad503377ea5a465cd068d9b41e4b",
       "spec_version": "2.61",
       "src": "tools/site.py"
     },
@@ -1364,7 +1364,7 @@
     {
       "path": ".fha/tools/templates/base.html",
       "category": "operating",
-      "sha256": "624ec8ae9db9dce1313e3a7c202f8bb8299045a6059d530336a433003947960d",
+      "sha256": "38e1072883e472627695f5901349a9b805da11ba31edab01bc5c9203304fc66a",
       "spec_version": "2.61",
       "src": "tools/templates/base.html"
     },
@@ -1399,7 +1399,7 @@
     {
       "path": ".fha/tools/templates/event.html",
       "category": "operating",
-      "sha256": "d2daf8139e80ae3513198dc897c33f85d87122995584050b3df9065818639497",
+      "sha256": "835b542e4c91251d0910db420afbfb55999b73a0fe5ee79745f47a485a0bc5ab",
       "spec_version": "2.61",
       "src": "tools/templates/event.html"
     },
@@ -1434,7 +1434,7 @@
     {
       "path": ".fha/tools/templates/index.html",
       "category": "operating",
-      "sha256": "15e94a101134ce0affe6fadff6ef361f537b1ca5f5a1448498225adfd1d92850",
+      "sha256": "b5864985d4f3e78fb1226e62527d463279bee3bc315402d8e5fc75ee0102cdaa",
       "spec_version": "2.61",
       "src": "tools/templates/index.html"
     },
@@ -1483,7 +1483,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "fbdf5ea660f61adeef0138aa87f7c80e953803883c47a5821164fcf60bbde582",
+      "sha256": "f01c675837b6f1f94af49ab27aa31e9bab74c5d7ada097be5174aca08728a87c",
       "spec_version": "2.61",
       "src": "tools/templates/person.html"
     },
@@ -1511,7 +1511,7 @@
     {
       "path": ".fha/tools/templates/place.html",
       "category": "operating",
-      "sha256": "38525f2baeea76d1522db17153df8f613c262285c3f0628eb20bde1dfc85d621",
+      "sha256": "90812b7ed10c32084768c91c40580865ba69f9a7cbe8bf05b8ff7dfb36da1a92",
       "spec_version": "2.61",
       "src": "tools/templates/place.html"
     },
@@ -1563,20 +1563,6 @@
       "sha256": "03caedffe52d86541e43349a68d156132236534f43263514f36db891a6eb08fa",
       "spec_version": "2.61",
       "src": "tools/templates/statistics.html"
-    },
-    {
-      "path": ".fha/tools/templates/stories.html",
-      "category": "operating",
-      "sha256": "3dafb6fb4c9c359b96725d19bc23844436dd4fa073ad1b51a3d0ff43a4ec0a3e",
-      "spec_version": "2.61",
-      "src": "tools/templates/stories.html"
-    },
-    {
-      "path": ".fha/tools/templates/story.html",
-      "category": "operating",
-      "sha256": "e25f96f3c0bea0c4dca321dbc40e651ac8387b86acd3bbb788897cfe78b30485",
-      "spec_version": "2.61",
-      "src": "tools/templates/story.html"
     },
     {
       "path": ".fha/tools/templates/surname.html",
@@ -1863,7 +1849,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "a1b14c9477071bc80a82514250174bdc74d0d3a9315eec18af575db26047366a",
+      "sha256": "c175b30fc51b233973838cc611cccdeada1b424f4d501d22d00936f715e2127a",
       "spec_version": "2.61"
     },
     {
@@ -1911,14 +1897,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "cb4a3dbc9c83742a94b9ae5cd54529f782f3b0753c1909fee5b5e34cce9c8b60",
+      "sha256": "aa9cf60839ea8f151b8add4bccba450b560e74fad1a7021ea4be19df3a46faa0",
       "spec_version": "2.61",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "edb1fa8fc127965de0cc7eb5d6c71a26ab03222056f93c54619c205c7297ff91",
+      "sha256": "6e4fb928d61fc2761ad9afd9fd173b34dd0279e1c51e99e0a795da5d6f035769",
       "spec_version": "2.61",
       "src": "TOOLING.md"
     },
@@ -1962,7 +1948,7 @@
     {
       "path": "fha.yaml",
       "category": "skeleton",
-      "sha256": "24f6733ff0f105af9861ac12ec4117de66f30eaf253f79c8b0588f8c3e3c9b04",
+      "sha256": "63b7a1acd4ab62adbdce22cf9bf12a868296635466c30fab21adac0997c994da",
       "spec_version": "2.61",
       "src": "archive-template/fha.yaml"
     },

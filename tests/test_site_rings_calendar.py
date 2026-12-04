@@ -1,11 +1,8 @@
 """
-test_site_rings_calendar.py - the two optional `fha site` panels (TOOLING §12):
-completeness rings on person pages (`site: completeness_rings: true`) and
-"This month in the family" on the home page (`site: calendar: true`).
-
-Both are off unless fha.yaml turns them on. The ring draws the five checks of
-`_lib.person_completeness` (TOOLING §7a) and is never shown for a living or
-unknown person, in any build. The calendar lists `_lib.family_calendar_events`
+test_site_rings_calendar.py - the optional `fha site` calendar panel (TOOLING
+§12), "This month in the family" on the home page (`site: calendar: true`),
+and the old `site: completeness_rings` switch, which no longer puts a ring on
+the shared site (the workbench's ring is in test_workbench_rings_calendar.py). The calendar lists `_lib.family_calendar_events`
 (TOOLING §7b) after the site's own privacy rules (SPEC §19, §21) have dropped
 every event that names a withheld person or rests on a withheld claim or
 source. Expected answers come from those rules, not from the code's output.
@@ -163,20 +160,6 @@ class RingTests(_Base):
         self.build()
         self.assertNotIn('completeness-ring', self.page(f'persons/{ME}.html'))
 
-    def test_deceased_person_gets_a_ring_with_each_check_state(self):
-        self.seed_me()
-        self.config(BOTH_ON)
-        self.build()
-        html = self.page(f'persons/{ME}.html')
-        self.assertIn('class="completeness-ring"', html)
-        states = {check: state for state, check in
-                  re.findall(r'<g class="ring-(\w+)" data-check="([\w-]+)"', html)}
-        self.assertEqual(states, {'birth': 'met', 'census': 'na', 'parents': 'partial',
-                                  'marriage': 'missing', 'end-of-life': 'met'})
-        # Not colour-only: each segment names its check, state and detail.
-        self.assertIn('<title>Parents: partly found - one parent named', html)
-        self.assertIn('Marriage records</strong>: not found yet', html)
-        self.assertIn('How well documented: 2 of 4 found', html)
 
     def test_no_ring_for_a_living_person_in_any_build(self):
         self.person(LIVE, 'Cleo Example', living='true')
@@ -194,121 +177,17 @@ class RingTests(_Base):
         self.build(linked=True)
         self.assertNotIn('completeness-ring', self.page(f'persons/{UNK}.html'))
 
-    def test_a_restricted_birth_record_does_not_fill_the_public_ring(self):
-        # The only birth record is marked private: the shared site must not
-        # tell visitors one exists. The linked preview counts it.
-        self.person(ME, 'Ada Example')
-        self.source('s-1111111111', 'Birth register', restricted_claims=('c-1111111111',))
-        self.claim('c-1111111111', 's-1111111111', 'birth', '1850-03-14', [ME])
-        self.config(BOTH_ON)
-        self.build()
-        self.assertIn('<g class="ring-missing" data-check="birth"',
-                      self.page(f'persons/{ME}.html'))
-        self.build(linked=True)
-        self.assertIn('<g class="ring-met" data-check="birth"',
-                      self.page(f'persons/{ME}.html'))
 
     def ring_section(self):
         html = self.page(f'persons/{ME}.html')
         return html.split('<details class="chart completeness"', 1)[1].split('</details>', 1)[0]
 
-    def test_a_shared_build_says_what_is_missing_in_plain_words(self):
-        # TOOLING §12: visitors get a few plain words per check, never the
-        # owner's detail, which names a command to run (here: no record at a
-        # registered place, so the census country cannot be told).
-        self.person(ME, 'Ada Example')
-        self.person(OTHER, 'Fern Example')
-        self.source('s-1111111111', 'Marriage register')
-        self.claim('c-1111111111', 's-1111111111', 'death', '1900-06-02', [ME])
-        self.source('s-2222222222', 'Church letter', source_type='letter')
-        self.claim('c-2222222222', 's-2222222222', 'marriage', '1875-06-01', [ME, OTHER])
-        self.config(BOTH_ON)
-        self.build()
-        ring = self.ring_section()
-        self.assertNotIn('fha ', ring)
-        self.assertNotIn('`', ring)
-        self.assertNotIn('remove', ring)
-        self.assertIn('Censuses</strong>: not found yet - census country not known', ring)
-        self.assertIn('<title>Censuses: not found yet - census country not known</title>', ring)
-        self.assertIn('Marriage records</strong>: not found yet - no marriage record', ring)
-        self.assertIn('Parents</strong>: not found yet - no parents named', ring)
-        self.assertIn('Birth record</strong>: not found yet - no birth record', ring)
-        self.assertIn('Death or burial</strong>: found</li>', ring)
-
-    def test_the_linked_preview_keeps_the_owners_full_detail(self):
-        self.person(ME, 'Ada Example')
-        self.source('s-1111111111', 'Death register')
-        self.claim('c-1111111111', 's-1111111111', 'death', '1900-06-02', [ME])
-        self.config(BOTH_ON)
-        self.build(linked=True)
-        self.assertIn('fha report --section place-candidates', self.ring_section())
 
     def ring_state(self, check):
         m = re.search(r'<g class="ring-(\w+)" data-check="' + check + '"',
                       self.page(f'persons/{ME}.html'))
         return m.group(1) if m else None
 
-    def test_a_record_about_a_living_person_does_not_fill_the_public_ring(self):
-        # Her birth record is shared with her living twin, so it is his
-        # birth too: her timeline leaves it off the shared site, and the
-        # ring must not count it either, or a visitor would read "found"
-        # with nothing on the page behind it.
-        self.person(ME, 'Ada Example')
-        self.person(LIVE, 'Cleo Example', living='true')
-        self.source('s-1111111111', 'Birth register')
-        self.claim('c-1111111111', 's-1111111111', 'birth', '1900-06-02', [ME, LIVE],
-                   roles={ME: 'child', LIVE: 'child'})
-        self.config(BOTH_ON)
-        self.build()
-        self.assertEqual(self.ring_state('birth'), 'missing')
-        self.build(linked=True)
-        self.assertEqual(self.ring_state('birth'), 'met')
-
-    def test_a_record_also_naming_a_living_informant_fills_the_public_ring(self):
-        # Her death record names a living informant. The record is about
-        # her, so her timeline shows it (without the informant) and the
-        # ring counts it.
-        self.person(ME, 'Ada Example')
-        self.person(LIVE, 'Cleo Example', living='true')
-        self.source('s-1111111111', 'Death register')
-        self.claim('c-1111111111', 's-1111111111', 'death', '1900-06-02', [ME, LIVE],
-                   roles={ME: 'deceased', LIVE: 'informant'})
-        self.config(BOTH_ON)
-        self.build()
-        self.assertEqual(self.ring_state('end-of-life'), 'met')
-        self.assertIn('1900-06-02', self.page(f'persons/{ME}.html'))
-
-    def test_an_unreviewed_death_still_marks_a_death_certificate(self):
-        # TOOLING §7a: a source that records her own death is her death record,
-        # read from accepted and suggested claims alike, so the birth date it
-        # gives is later evidence (partial), on the site as in fha metrics.
-        self.person(ME, 'Ada Example')
-        self.source('s-1111111111', 'Death certificate')
-        self.claim('c-1111111111', 's-1111111111', 'birth', '1850-03-14', [ME])
-        self.claim('c-2222222222', 's-1111111111', 'death', '1900-06-02', [ME],
-                   status='suggested')
-        self.config(BOTH_ON)
-        self.build()
-        self.assertEqual(self.ring_state('birth'), 'partial')
-
-    def test_never_married_by_the_flag_reads_as_confirmed(self):
-        self.person(ME, 'Ada Example')
-        self.conn.execute('UPDATE persons SET no_known_marriages = 1 WHERE id = ?', (ME,))
-        self.config(BOTH_ON)
-        self.build()
-        self.assertEqual(self.ring_state('marriage'), 'met')
-        self.assertIn('Marriage records</strong>: found - never married (confirmed)',
-                      self.ring_section())
-
-    def test_never_married_by_a_negated_claim_reads_as_confirmed(self):
-        self.person(ME, 'Ada Example')
-        self.source('s-1111111111', 'Parish letter', source_type='letter')
-        self.claim('c-1111111111', 's-1111111111', 'marriage', None, [ME], negated=1)
-        self.config(BOTH_ON)
-        self.build()
-        self.assertEqual(self.ring_state('marriage'), 'met')
-        self.assertIn('<title>Marriage records: found - never married (confirmed)</title>',
-                      self.ring_section())
 
     def test_an_unreadable_setting_leaves_the_ring_off_with_a_warning(self):
         self.seed_me()

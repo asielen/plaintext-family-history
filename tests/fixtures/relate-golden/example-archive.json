@@ -79,9 +79,17 @@
   "json_sha256": "923e160f56b02f37cd2dd117d3efa215e261dbcc84d111518d1f2ed2b2e028b9",
   "text": "[[p-075114a0f8|Caleb Comstock Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Caleb Comstock Hartley is Louisa May Denton's grandfather-in-law  (Louisa May Denton's husband's grandfather)\nPath:         your son's son's wife\n"
  },
+ "p-075114a0f8 p-pk4bz9swq7": {
+  "json_sha256": "0551f46647527a16ca1122183615d5a0cd6ae112bd9dfd2bb1efea3b51d1413e",
+  "text": "[[p-075114a0f8|Caleb Comstock Hartley]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's son's wife's husband\n"
+ },
  "p-075114a0f8 p-s5a8g87at3": {
   "json_sha256": "ee9c2cc97fe00f33085589d6afff5f6ba38d4b2f0d719419c7bd3da0baccb1b9",
   "text": "[[p-075114a0f8|Caleb Comstock Hartley]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-075114a0f8 p-wrpdnf9nhn": {
+  "json_sha256": "eda1939704ee371ed5c4f6f656eea171cac30072e48499d96858e1e6b86f534c",
+  "text": "[[p-075114a0f8|Caleb Comstock Hartley]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's son's son's sister\n"
  },
  "p-0a1b2c3d4e --all": {
   "json_sha256": "96c9f709efef8b0c32a6f689f6e55428a45de72117fdd2a3c297f86c9638e881",
@@ -160,12 +168,20 @@
   "text": "[[p-0a1b2c3d4e|Alex James Bradford]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        Alex James Bradford is Ada Jane Hartley's half great-great-niece or half great-great-nephew  (common ancestor: [[p-fa7541e871|Calvin George Hartley]])\nDNA:          a half great-great-aunt or half great-great-uncle and a half great-great-niece or half great-great-nephew share about 208 cM on average; nearly all share between 103 and 284 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your father's mother's father's sister\n"
  },
  "p-0a1b2c3d4e p-nf819w33dy": {
-  "json_sha256": "dd4069bedd34b35c064b485223cbf066986735fd1daa156e038a91a684cba311",
-  "text": "[[p-0a1b2c3d4e|Alex James Bradford]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Alex James Bradford is Louisa May Denton's husband's great-great-grandchild\nPath:         your father's mother's father's father's wife\n"
+  "json_sha256": "f3ae7ff7b754c2a267d2a9107e3ea2cb7d715dcf8a1b3140b82bc042c8604c92",
+  "text": "[[p-0a1b2c3d4e|Alex James Bradford]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Alex James Bradford is Louisa May Denton's husband's great-great-grandchild\nPath:         your father's mother's father's stepmother\n"
+ },
+ "p-0a1b2c3d4e p-pk4bz9swq7": {
+  "json_sha256": "edb0f5166e32d71d96ca62772a37c15e1d2d5f518ae120bd5a5a8957277de8fb",
+  "text": "[[p-0a1b2c3d4e|Alex James Bradford]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your father's mother's father's stepmother's husband\n"
  },
  "p-0a1b2c3d4e p-s5a8g87at3": {
   "json_sha256": "20c038e1c7c814cb92fc1662b277342b6aca48c2d21a62669e51aa83b0e58f3d",
   "text": "[[p-0a1b2c3d4e|Alex James Bradford]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-0a1b2c3d4e p-wrpdnf9nhn": {
+  "json_sha256": "65bb29647865edfee08233e14ea8b6e98a8aae0e1f076e82aa765da65161336d",
+  "text": "[[p-0a1b2c3d4e|Alex James Bradford]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your father's mother's father's sister\n"
  },
  "p-2b3c4d5e6f --all": {
   "json_sha256": "13d89f1fea6aeef45cdd4ad7482151b7f21693d4169a6fd64d846df948a407f8",
@@ -244,12 +260,20 @@
   "text": "[[p-2b3c4d5e6f|James Robert Bradford]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        James Robert Bradford is Ada Jane Hartley's half great-nephew  (common ancestor: [[p-fa7541e871|Calvin George Hartley]])\nDNA:          a half great-aunt or half great-uncle and a half great-niece or half great-nephew share about 431 cM on average; nearly all share between 184 and 668 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your mother's father's sister\n"
  },
  "p-2b3c4d5e6f p-nf819w33dy": {
-  "json_sha256": "4ed2eed929723d6b567c29cd90cd9de865fbe4f316ae393fc431d491c5974a64",
-  "text": "[[p-2b3c4d5e6f|James Robert Bradford]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  James Robert Bradford is Louisa May Denton's husband's great-grandson\nPath:         your mother's father's father's wife\n"
+  "json_sha256": "f757f83f444196a02bbf2947c4f91892e1c7ba07015cfc3c90537ec90fa34118",
+  "text": "[[p-2b3c4d5e6f|James Robert Bradford]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  James Robert Bradford is Louisa May Denton's husband's great-grandson\nPath:         your mother's father's stepmother\n"
+ },
+ "p-2b3c4d5e6f p-pk4bz9swq7": {
+  "json_sha256": "2da6eae7fd7b91e7538f7f04917efe80957332740ef5a3150f891ccf82b772c6",
+  "text": "[[p-2b3c4d5e6f|James Robert Bradford]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your mother's father's stepmother's husband\n"
  },
  "p-2b3c4d5e6f p-s5a8g87at3": {
   "json_sha256": "212f31f7d52e28c2a6c3f9d108d5b71bacfd8cabf82c85ca81cac0813bece884",
   "text": "[[p-2b3c4d5e6f|James Robert Bradford]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-2b3c4d5e6f p-wrpdnf9nhn": {
+  "json_sha256": "a4dc3d9de4e84ddeda21468703744270198f4043fbd0d0da53d895fd128212a3",
+  "text": "[[p-2b3c4d5e6f|James Robert Bradford]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your mother's father's sister\n"
  },
  "p-3c4d5e6f7g --all": {
   "json_sha256": "77aec4dbdae7fd484589bc3fe8039fe316bdb4c0ead512fdff22c148b8e716f2",
@@ -328,12 +352,20 @@
   "text": "[[p-3c4d5e6f7g|Carol Anne Simmons]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Carol Anne Simmons is Ada Jane Hartley's great-niece by marriage  (Ada Jane Hartley's half great-nephew's wife)\nPath:         your husband's mother's father's sister\n"
  },
  "p-3c4d5e6f7g p-nf819w33dy": {
-  "json_sha256": "b58d99bf9e3b41035d63528c38cc7745909b7deb518ea4c8cd5708546b5971ef",
-  "text": "[[p-3c4d5e6f7g|Carol Anne Simmons]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your husband's mother's father's father's wife\n"
+  "json_sha256": "d39f26f72f528ba7276d2a41a22d1eac051e85397ee49157f8486016c236a8ea",
+  "text": "[[p-3c4d5e6f7g|Carol Anne Simmons]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your husband's mother's father's stepmother\n"
+ },
+ "p-3c4d5e6f7g p-pk4bz9swq7": {
+  "json_sha256": "64d8ca57c8073ae0a7d6a11aa617aa7635056b8b38298d343888006cc27fe3ae",
+  "text": "[[p-3c4d5e6f7g|Carol Anne Simmons]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your husband's mother's father's stepmother's husband\n"
  },
  "p-3c4d5e6f7g p-s5a8g87at3": {
   "json_sha256": "a160e7928a625a1d8791d384f58062158aff2e16599d0b4e93f8255fcb890465",
   "text": "[[p-3c4d5e6f7g|Carol Anne Simmons]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-3c4d5e6f7g p-wrpdnf9nhn": {
+  "json_sha256": "84edc91159e088cbe616cdf36cb258816715ef2cb50db9c69e4715016d5169a5",
+  "text": "[[p-3c4d5e6f7g|Carol Anne Simmons]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your husband's mother's father's sister\n"
  },
  "p-3kq9v8x2m1 --all": {
   "json_sha256": "c4ffe818f02bced6765588b9b71fe82b3bf77bbcf415d6721a12d4681ac70c9f",
@@ -415,9 +447,17 @@
   "json_sha256": "3e34dc2d0398949e1105a083d213326586bc4c6fc31360afb2a18586ef45bf8d",
   "text": "[[p-3kq9v8x2m1|Caesar]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
  },
+ "p-3kq9v8x2m1 p-pk4bz9swq7": {
+  "json_sha256": "a558abe9633381e1207f7a7eae21b974641b5120883771b072e4fd2181a39d3f",
+  "text": "[[p-3kq9v8x2m1|Caesar]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
  "p-3kq9v8x2m1 p-s5a8g87at3": {
   "json_sha256": "1cad11002a026b1458c9df969393e7eaf607f35b7ca44c737bf9ab85c1907d75",
   "text": "[[p-3kq9v8x2m1|Caesar]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-3kq9v8x2m1 p-wrpdnf9nhn": {
+  "json_sha256": "bf6dc214355af077c7351db4480e57c9938404f353f6c398c8246092d382c10a",
+  "text": "[[p-3kq9v8x2m1|Caesar]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
  },
  "p-4d5e6f7g8h --all": {
   "json_sha256": "35ef00ecef5e286795e700831a389fd16c14afe438391a6f2d6267933aa7d4ad",
@@ -496,12 +536,20 @@
   "text": "[[p-4d5e6f7g8h|George Arthur Bradford]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's mother's father's sister\n"
  },
  "p-4d5e6f7g8h p-nf819w33dy": {
-  "json_sha256": "fc6af68ea7adc72f956201157383c5807b175ebe1e0573e275fc0dc89ab097d2",
-  "text": "[[p-4d5e6f7g8h|George Arthur Bradford]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's mother's father's father's wife\n"
+  "json_sha256": "67274dfa1cb5a25a8faddfa7997d19f75a9211a559e12cd52732b8283da74611",
+  "text": "[[p-4d5e6f7g8h|George Arthur Bradford]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's mother's father's stepmother\n"
+ },
+ "p-4d5e6f7g8h p-pk4bz9swq7": {
+  "json_sha256": "963fcaa48e5959799622c3e3c0f758a58ef10ce48c82e3679d12250465dccf8d",
+  "text": "[[p-4d5e6f7g8h|George Arthur Bradford]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's mother's father's stepmother's husband\n"
  },
  "p-4d5e6f7g8h p-s5a8g87at3": {
   "json_sha256": "459206647a1ec0b52b2c79b4d11df3f0c1ef79d01c4e40a0ef91413da7b941a3",
   "text": "[[p-4d5e6f7g8h|George Arthur Bradford]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-4d5e6f7g8h p-wrpdnf9nhn": {
+  "json_sha256": "f1044940f5a417bec44b2c7fc5138cb526145c425b4a9836904b633c0161e3d1",
+  "text": "[[p-4d5e6f7g8h|George Arthur Bradford]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's mother's father's sister\n"
  },
  "p-5e6f7g8h9j --all": {
   "json_sha256": "107db4a0db2903f2d4780010418446333e7ab617ebc0a215794396c67d8a8861",
@@ -580,16 +628,24 @@
   "text": "[[p-5e6f7g8h9j|Edith Louise Hartley]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        Edith Louise Hartley is Ada Jane Hartley's half-niece  (common ancestor: [[p-fa7541e871|Calvin George Hartley]])\nDNA:          a half-aunt or half-uncle and a half-niece or half-nephew share about 871 cM on average; nearly all share between 492 and 1,315 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your father's sister\n"
  },
  "p-5e6f7g8h9j p-nf819w33dy": {
-  "json_sha256": "ed63980edb4beed91338c532e9462a15893a54179fc2b3305565edef538c55a0",
-  "text": "[[p-5e6f7g8h9j|Edith Louise Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Edith Louise Hartley is Louisa May Denton's husband's granddaughter\nPath:         your father's father's wife\n"
+  "json_sha256": "20656530692c0b758e296776ac0df605f46227cc4d51dd4aa7963eb68cb669a1",
+  "text": "[[p-5e6f7g8h9j|Edith Louise Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Edith Louise Hartley is Louisa May Denton's husband's granddaughter\nPath:         your father's stepmother\n"
+ },
+ "p-5e6f7g8h9j p-pk4bz9swq7": {
+  "json_sha256": "1d45acd60e2372f24dae3b5e2de7fa69e62089bf74fd80b29f921cd7060d8abe",
+  "text": "[[p-5e6f7g8h9j|Edith Louise Hartley]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your father's stepmother's husband\n"
  },
  "p-5e6f7g8h9j p-s5a8g87at3": {
   "json_sha256": "fcad39a77ec2df72bcad09d4a55f268bd5ce61606ae4dc9679bf17b627ff65e4",
   "text": "[[p-5e6f7g8h9j|Edith Louise Hartley]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
  },
+ "p-5e6f7g8h9j p-wrpdnf9nhn": {
+  "json_sha256": "889ebfc5a0099ed9aa019144c9ba2ad4b475c56029f850055374abfe3282e9fb",
+  "text": "[[p-5e6f7g8h9j|Edith Louise Hartley]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your father's sister\n"
+ },
  "p-6f7g8h9jka --all": {
-  "json_sha256": "13088b70ce9382be1cc1ca2702d9507a362288d188813c3771d0ae590137ca83",
-  "text": "Everyone related to [[p-6f7g8h9jka|Warren Calvin Hartley]] in the recorded tree: 14 people\n\nBlood relatives (12), nearest first\n  [[p-fa7541e871|Calvin George Hartley]]   father\n  [[p-5e6f7g8h9j|Edith Louise Hartley]]    daughter\n  [[p-8h9jkambne|Harriet Frances Webb]]    mother\n  [[p-htyn3mpg9g|Ada Jane Hartley]]        half-sister\n  [[p-2b3c4d5e6f|James Robert Bradford]]   grandson\n  [[p-cd795c61e0|Margaret A. Cole]]        grandmother\n  [[p-de957bcda1|Thomas Edward Hartley]]   grandfather\n  [[p-c4b26bb4bc|Ethel Hartley]]           aunt\n  [[p-83e768cacb|Frances Hartley]]         aunt\n  [[p-0a1b2c3d4e|Alex James Bradford]]     great-grandchild\n  [[p-075114a0f8|Caleb Comstock Hartley]]  great-grandfather\n  [[p-d00c678c1a|Chastina Augusta Reed]]   great-grandmother\n\nRelated by marriage (2)\n  [[p-nf819w33dy|Louisa May Denton]]   stepmother (dates not all recorded)\n  [[p-3c4d5e6f7g|Carol Anne Simmons]]  granddaughter-in-law\n"
+  "json_sha256": "c3b4eb3b3514f85d8f4e3ca753aec3ee2578c88ebb2f0440657f0291fa570ab0",
+  "text": "Everyone related to [[p-6f7g8h9jka|Warren Calvin Hartley]] in the recorded tree: 15 people\n\nBlood relatives (12), nearest first\n  [[p-fa7541e871|Calvin George Hartley]]   father\n  [[p-5e6f7g8h9j|Edith Louise Hartley]]    daughter\n  [[p-8h9jkambne|Harriet Frances Webb]]    mother\n  [[p-htyn3mpg9g|Ada Jane Hartley]]        half-sister\n  [[p-2b3c4d5e6f|James Robert Bradford]]   grandson\n  [[p-cd795c61e0|Margaret A. Cole]]        grandmother\n  [[p-de957bcda1|Thomas Edward Hartley]]   grandfather\n  [[p-c4b26bb4bc|Ethel Hartley]]           aunt\n  [[p-83e768cacb|Frances Hartley]]         aunt\n  [[p-0a1b2c3d4e|Alex James Bradford]]     great-grandchild\n  [[p-075114a0f8|Caleb Comstock Hartley]]  great-grandfather\n  [[p-d00c678c1a|Chastina Augusta Reed]]   great-grandmother\n\nRelated by marriage (3)\n  [[p-nf819w33dy|Louisa May Denton]]   stepmother\n  [[p-wrpdnf9nhn|Nora Pryor]]          stepsister\n  [[p-3c4d5e6f7g|Carol Anne Simmons]]  granddaughter-in-law\n"
  },
  "p-6f7g8h9jka p-075114a0f8": {
   "json_sha256": "c51b4331c5f24f0df730822815366ec8ab08ec3ceb2ebfb503975dcb082e2ca7",
@@ -664,12 +720,20 @@
   "text": "[[p-6f7g8h9jka|Warren Calvin Hartley]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        Warren Calvin Hartley is Ada Jane Hartley's half-brother  (common ancestor: [[p-fa7541e871|Calvin George Hartley]])\nDNA:          half-siblings share about 1,759 cM on average; nearly all share between 1,160 and 2,436 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your sister\n"
  },
  "p-6f7g8h9jka p-nf819w33dy": {
-  "json_sha256": "3e266a8c89aa9120b2246af68623349b09815d117ce5903e64acb6cd6aa5977e",
-  "text": "[[p-6f7g8h9jka|Warren Calvin Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Warren Calvin Hartley is Louisa May Denton's stepson  (Louisa May Denton's husband's son)\n              The marriage and birth dates that would settle this aren't all recorded, so Warren Calvin Hartley may instead have been born after Calvin George Hartley's marriage to Louisa May Denton ended.\nPath:         your father's wife\n"
+  "json_sha256": "5c3e54331cf0e6ea9715c49d7a002aec57b71eddf6c314c3750f369e8886c008",
+  "text": "[[p-6f7g8h9jka|Warren Calvin Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Warren Calvin Hartley is Louisa May Denton's stepson\nPath:         your stepmother\n"
+ },
+ "p-6f7g8h9jka p-pk4bz9swq7": {
+  "json_sha256": "b18860386b7b4ca415c1d12303cc326fef0187c97f87eb5213cac560393d4d6e",
+  "text": "[[p-6f7g8h9jka|Warren Calvin Hartley]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your stepmother's husband\n"
  },
  "p-6f7g8h9jka p-s5a8g87at3": {
   "json_sha256": "29874e963dab11908489de2ebbde99b7562bf55295601a8679557b6447e1a057",
   "text": "[[p-6f7g8h9jka|Warren Calvin Hartley]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-6f7g8h9jka p-wrpdnf9nhn": {
+  "json_sha256": "30577e274aba0361b242e3851ff6e62f82dd869100b4e84887049129071178a5",
+  "text": "[[p-6f7g8h9jka|Warren Calvin Hartley]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Warren Calvin Hartley is Nora Pryor's stepbrother  (Nora Pryor's mother's stepson)\nPath:         your sister\n"
  },
  "p-7g8h9jkamb --all": {
   "json_sha256": "07c2eb9c87aefbe531f08e3a58a35db5d29393da8c1f404418d6cb51ee7504b0",
@@ -748,12 +812,20 @@
   "text": "[[p-7g8h9jkamb|Clara Mabel Frost]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's father's sister\n"
  },
  "p-7g8h9jkamb p-nf819w33dy": {
-  "json_sha256": "3f8fcf22b9c54b2d4af62dc522d0b9005b0eda69a1210e4e4b22fc2338c58a31",
-  "text": "[[p-7g8h9jkamb|Clara Mabel Frost]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's father's father's wife\n"
+  "json_sha256": "6040c30639d5e2f83e74a20eb32c0c43fb3fa67fc7cfdcdd907232c291324c5f",
+  "text": "[[p-7g8h9jkamb|Clara Mabel Frost]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's father's stepmother\n"
+ },
+ "p-7g8h9jkamb p-pk4bz9swq7": {
+  "json_sha256": "c6b1fdfdeed68a475a02dfc9414ca02f073e4e8883b7f6474f3b7722bb7c8320",
+  "text": "[[p-7g8h9jkamb|Clara Mabel Frost]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's father's stepmother's husband\n"
  },
  "p-7g8h9jkamb p-s5a8g87at3": {
   "json_sha256": "db0f149bd14c6c125c91ac0916510eaa158f82e923c6410570fcbbdac109103f",
   "text": "[[p-7g8h9jkamb|Clara Mabel Frost]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-7g8h9jkamb p-wrpdnf9nhn": {
+  "json_sha256": "bac0d3d3ccf20437330db8a63e3c7a80cf6f9c9d5e528e4bd1bcde72d2c11b43",
+  "text": "[[p-7g8h9jkamb|Clara Mabel Frost]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's father's sister\n"
  },
  "p-83e768cacb --all": {
   "json_sha256": "c7c7cb4f3779efb47debf3dff43c80adca15c2b17a94646d98f547a7b38d3620",
@@ -835,9 +907,17 @@
   "json_sha256": "8e07ee599f09fdbafe48f05300ad4001a48ab4d72994736463f22f4c79c0e98f",
   "text": "[[p-83e768cacb|Frances Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Frances Hartley is Louisa May Denton's sister-in-law  (Louisa May Denton's husband's sister)\nPath:         your brother's wife\n"
  },
+ "p-83e768cacb p-pk4bz9swq7": {
+  "json_sha256": "44eafb53caa2c2dd591607e887e691bf182da5d0bb7512f7719cc4c8cdc43e53",
+  "text": "[[p-83e768cacb|Frances Hartley]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's wife's husband\n"
+ },
  "p-83e768cacb p-s5a8g87at3": {
   "json_sha256": "d2d9f5e22b8524d8e86f51e594c9ca947b39d78f339ddc68f589ef1318c43b84",
   "text": "[[p-83e768cacb|Frances Hartley]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-83e768cacb p-wrpdnf9nhn": {
+  "json_sha256": "e2672bce0398997ed8a0ea7a53d7a1564b78558fe96d0420e3d7d631736d9a22",
+  "text": "[[p-83e768cacb|Frances Hartley]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's son's sister\n"
  },
  "p-8h9jkambne --all": {
   "json_sha256": "b7f4616abb1ad4856d3125d33c1e1ae31db91bbe438b93a7085349241807f607",
@@ -916,12 +996,20 @@
   "text": "[[p-8h9jkambne|Harriet Frances Webb]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Harriet Frances Webb is Ada Jane Hartley's stepmother  (Ada Jane Hartley's father's wife)\n              The marriage and birth dates that would settle this aren't all recorded, so Harriet Frances Webb may instead have been Calvin George Hartley's wife only before Ada Jane Hartley was born.\nPath:         your son's sister\n"
  },
  "p-8h9jkambne p-nf819w33dy": {
-  "json_sha256": "222428b9270187b5545a630eeffd166618be598822c51833434a7ebe08176241",
-  "text": "[[p-8h9jkambne|Harriet Frances Webb]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your husband's wife\n"
+  "json_sha256": "621a165d84045c0bc542ed30817a9c8c070ca71502ca3428a6a8cd0f3750c069",
+  "text": "[[p-8h9jkambne|Harriet Frances Webb]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's stepmother\n"
+ },
+ "p-8h9jkambne p-pk4bz9swq7": {
+  "json_sha256": "9b393ca32dd1248402c1b0e190539014b18a5a2510b246c40abf35e7834b30fa",
+  "text": "[[p-8h9jkambne|Harriet Frances Webb]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's stepmother's husband\n"
  },
  "p-8h9jkambne p-s5a8g87at3": {
   "json_sha256": "1fe8f59b3b3ea525377ddedb1e9c89c83de5ad2477a58d20df8f8a630185638e",
   "text": "[[p-8h9jkambne|Harriet Frances Webb]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-8h9jkambne p-wrpdnf9nhn": {
+  "json_sha256": "7b910c96515ee8842924e8dc9796a4e9557ccd18ca7dcb330293fc23cd9b24c4",
+  "text": "[[p-8h9jkambne|Harriet Frances Webb]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's sister\n"
  },
  "p-ajnng40q36 --all": {
   "json_sha256": "147ba19d41d35d5128b3508d76465a1a7e80b874d34f1c56cf236d89b5516fa0",
@@ -1003,9 +1091,17 @@
   "json_sha256": "2dd48b94a5f76a567dba21a55170d12088865aa099fd671b3bb1f0ec568dde96",
   "text": "[[p-ajnng40q36|Charley Layng]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your associate's son's wife\n"
  },
+ "p-ajnng40q36 p-pk4bz9swq7": {
+  "json_sha256": "6d8351095a2352480d5b2685b8835f33e0935510213e9e426b4ed900cbb1e4f6",
+  "text": "[[p-ajnng40q36|Charley Layng]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your associate's son's wife's husband\n"
+ },
  "p-ajnng40q36 p-s5a8g87at3": {
   "json_sha256": "18c5e48f022f5b515e2c0e297ab5cfffd88998a386f5960533a5b3f547b5512e",
   "text": "[[p-ajnng40q36|Charley Layng]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-ajnng40q36 p-wrpdnf9nhn": {
+  "json_sha256": "12b81af8cfee1d7cd8a7df2c254405b5fcd130b422582ee8068d6388802e4448",
+  "text": "[[p-ajnng40q36|Charley Layng]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your associate's son's son's sister\n"
  },
  "p-c4b26bb4bc --all": {
   "json_sha256": "0b82ada3d7e3a4459d1553b8fb08678d0b10370ba1ca38d77a474eb7f63b27b7",
@@ -1087,9 +1183,17 @@
   "json_sha256": "109775d52cce491614f0a6515c9410bf9fea679de5cec2ad396a065744799356",
   "text": "[[p-c4b26bb4bc|Ethel Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Ethel Hartley is Louisa May Denton's sister-in-law  (Louisa May Denton's husband's sister)\nPath:         your brother's wife\n"
  },
+ "p-c4b26bb4bc p-pk4bz9swq7": {
+  "json_sha256": "1063304335334d181431777c40c256fd1182249c60116d9e00882a713bc0a14c",
+  "text": "[[p-c4b26bb4bc|Ethel Hartley]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's wife's husband\n"
+ },
  "p-c4b26bb4bc p-s5a8g87at3": {
   "json_sha256": "7413c39df58491fc44ba500c5b13a21d184b81e951ac86296cc5ca209fdda879",
   "text": "[[p-c4b26bb4bc|Ethel Hartley]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-c4b26bb4bc p-wrpdnf9nhn": {
+  "json_sha256": "af8d9fca96e785c8552e1e725ea4495536f039dad71018621aa8cd1bfb6659a3",
+  "text": "[[p-c4b26bb4bc|Ethel Hartley]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's son's sister\n"
  },
  "p-cd795c61e0 --all": {
   "json_sha256": "8dbabe5cc6dc6d3e02bd9b70804b6a7c244490fa2396c5bb96fe867d60596f94",
@@ -1171,9 +1275,17 @@
   "json_sha256": "3a9eaa5a5ff607c72f115ccbd3ca816c4602a3071eb4cf297b0858f559e8f257",
   "text": "[[p-cd795c61e0|Margaret A. Cole]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Margaret A. Cole is Louisa May Denton's mother-in-law  (Louisa May Denton's husband's mother)\nPath:         your son's wife\n"
  },
+ "p-cd795c61e0 p-pk4bz9swq7": {
+  "json_sha256": "7b59f9e53a91b29c757f3cf89a63fe9abfb44dc5979e1e4540f1320180c0c63c",
+  "text": "[[p-cd795c61e0|Margaret A. Cole]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's wife's husband\n"
+ },
  "p-cd795c61e0 p-s5a8g87at3": {
   "json_sha256": "4d7868e02c1a56c69be557b578458dd36fdbc4c952b89353edd9c39fe4875ce1",
   "text": "[[p-cd795c61e0|Margaret A. Cole]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-cd795c61e0 p-wrpdnf9nhn": {
+  "json_sha256": "9b64660f86595ecf4b89398eed61f88ebb38e7ff52fd4874eef02ed075d4174e",
+  "text": "[[p-cd795c61e0|Margaret A. Cole]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's son's sister\n"
  },
  "p-d00c678c1a --all": {
   "json_sha256": "e1dbf7d2409897ccc7a587463b3208a1bc372b79023fc6e760e0db6153a858ad",
@@ -1255,9 +1367,17 @@
   "json_sha256": "54ffca4dff7065826d9e7e96977a0e7345788de38df45ed5d5031d9a2ae6ad4e",
   "text": "[[p-d00c678c1a|Chastina Augusta Reed]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Chastina Augusta Reed is Louisa May Denton's grandmother-in-law  (Louisa May Denton's husband's grandmother)\nPath:         your son's son's wife\n"
  },
+ "p-d00c678c1a p-pk4bz9swq7": {
+  "json_sha256": "949318d94e68650f1f84264b7dd7630740dc7ec6509345f6d1ac2677f5f736e0",
+  "text": "[[p-d00c678c1a|Chastina Augusta Reed]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's son's wife's husband\n"
+ },
  "p-d00c678c1a p-s5a8g87at3": {
   "json_sha256": "e00a36ea653e10a46261c07ea0798a30fce203f9c96354f5941b2e6ace06e76b",
   "text": "[[p-d00c678c1a|Chastina Augusta Reed]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-d00c678c1a p-wrpdnf9nhn": {
+  "json_sha256": "2bfc1ecd2dd5ce30cd6cfc6a1c09bf53c2aff6c74796cfbac3b29420ff4a315c",
+  "text": "[[p-d00c678c1a|Chastina Augusta Reed]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's son's son's sister\n"
  },
  "p-de957bcda1 --all": {
   "json_sha256": "1b4ab466ed755289b0eff2b4ddf59cd51c6d6d90fab680c8f0b2ee1e15fc0c1e",
@@ -1339,13 +1459,21 @@
   "json_sha256": "ee59f0b3a51d496087289e8b761d31f239955d4694e0c0c26cfa451a2865d9b3",
   "text": "[[p-de957bcda1|Thomas Edward Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Thomas Edward Hartley is Louisa May Denton's father-in-law  (Louisa May Denton's husband's father)\nPath:         your son's wife\n"
  },
+ "p-de957bcda1 p-pk4bz9swq7": {
+  "json_sha256": "e6bbbec302263da8d16ae39c290135e0ce19c3410b29128c3049acd797703482",
+  "text": "[[p-de957bcda1|Thomas Edward Hartley]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's wife's husband\n"
+ },
  "p-de957bcda1 p-s5a8g87at3": {
   "json_sha256": "dea695da664aecafe719714e6f9a8a563d3237d96eb71d97571db8e3bb58a1c4",
   "text": "[[p-de957bcda1|Thomas Edward Hartley]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
  },
+ "p-de957bcda1 p-wrpdnf9nhn": {
+  "json_sha256": "fc0d350120d5183700d512207c7b8fecef10ed3f99fa04559adff56d6b572349",
+  "text": "[[p-de957bcda1|Thomas Edward Hartley]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your son's son's sister\n"
+ },
  "p-fa7541e871 --all": {
-  "json_sha256": "dc5201aa5a57741c39b9260c39ad00a9fc63f435a174893d1edc1dcd5b9443ef",
-  "text": "Everyone related to [[p-fa7541e871|Calvin George Hartley]] in the recorded tree: 14 people\n\nBlood relatives (11), nearest first\n  [[p-htyn3mpg9g|Ada Jane Hartley]]        daughter\n  [[p-cd795c61e0|Margaret A. Cole]]        mother\n  [[p-de957bcda1|Thomas Edward Hartley]]   father\n  [[p-6f7g8h9jka|Warren Calvin Hartley]]   son\n  [[p-c4b26bb4bc|Ethel Hartley]]           sister\n  [[p-83e768cacb|Frances Hartley]]         sister\n  [[p-075114a0f8|Caleb Comstock Hartley]]  grandfather\n  [[p-d00c678c1a|Chastina Augusta Reed]]   grandmother\n  [[p-5e6f7g8h9j|Edith Louise Hartley]]    granddaughter\n  [[p-2b3c4d5e6f|James Robert Bradford]]   great-grandson\n  [[p-0a1b2c3d4e|Alex James Bradford]]     great-great-grandchild\n\nRelated by marriage (3)\n  [[p-8h9jkambne|Harriet Frances Webb]]  wife\n  [[p-nf819w33dy|Louisa May Denton]]     wife\n  [[p-3c4d5e6f7g|Carol Anne Simmons]]    great-granddaughter-in-law\n"
+  "json_sha256": "cfb9122fce987f8c0d103c1145ff8f456b43fbd818512c0fc54f7036f5e720c3",
+  "text": "Everyone related to [[p-fa7541e871|Calvin George Hartley]] in the recorded tree: 15 people\n\nBlood relatives (11), nearest first\n  [[p-htyn3mpg9g|Ada Jane Hartley]]        daughter\n  [[p-cd795c61e0|Margaret A. Cole]]        mother\n  [[p-de957bcda1|Thomas Edward Hartley]]   father\n  [[p-6f7g8h9jka|Warren Calvin Hartley]]   son\n  [[p-c4b26bb4bc|Ethel Hartley]]           sister\n  [[p-83e768cacb|Frances Hartley]]         sister\n  [[p-075114a0f8|Caleb Comstock Hartley]]  grandfather\n  [[p-d00c678c1a|Chastina Augusta Reed]]   grandmother\n  [[p-5e6f7g8h9j|Edith Louise Hartley]]    granddaughter\n  [[p-2b3c4d5e6f|James Robert Bradford]]   great-grandson\n  [[p-0a1b2c3d4e|Alex James Bradford]]     great-great-grandchild\n\nRelated by marriage (4)\n  [[p-8h9jkambne|Harriet Frances Webb]]  wife\n  [[p-nf819w33dy|Louisa May Denton]]     wife\n  [[p-wrpdnf9nhn|Nora Pryor]]            stepdaughter\n  [[p-3c4d5e6f7g|Carol Anne Simmons]]    great-granddaughter-in-law\n"
  },
  "p-fa7541e871 p-075114a0f8": {
   "json_sha256": "5449e72ba8dd441e48ad0d0e9760259a7eff57f258d263aa93a4682f803ea6ab",
@@ -1423,13 +1551,21 @@
   "json_sha256": "c3c5f31455716702da5afa80568ab3d5528dbee908c085ae82f90bfe76473ce4",
   "text": "[[p-fa7541e871|Calvin George Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Calvin George Hartley is Louisa May Denton's husband\nPath:         your wife\n"
  },
+ "p-fa7541e871 p-pk4bz9swq7": {
+  "json_sha256": "25f7179a0c2af1443d8d507e5ed1b75e3aa4201e2979b23763dc29d8efd9b3a3",
+  "text": "[[p-fa7541e871|Calvin George Hartley]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your wife's husband\n"
+ },
  "p-fa7541e871 p-s5a8g87at3": {
   "json_sha256": "51af9029ce6eb04c1f1f79f7bd73df914f1f66d431a73d2f0fb22498a302f6ca",
   "text": "[[p-fa7541e871|Calvin George Hartley]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
  },
+ "p-fa7541e871 p-wrpdnf9nhn": {
+  "json_sha256": "8833b5c21cb24c694ab6d992eedb78840950cc384972dac36c3669f0b6f028eb",
+  "text": "[[p-fa7541e871|Calvin George Hartley]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Calvin George Hartley is Nora Pryor's stepfather  (Nora Pryor's mother's husband)\nPath:         your son's sister\n"
+ },
  "p-htyn3mpg9g --all": {
-  "json_sha256": "4b2c76573ffc21740117ebbcbfac1ef2006abc9ddaefb1e4bd7c8342c01b950a",
-  "text": "Everyone related to [[p-htyn3mpg9g|Ada Jane Hartley]] in the recorded tree: 14 people\n\nBlood relatives (12), nearest first\n  [[p-fa7541e871|Calvin George Hartley]]   father\n  [[p-nf819w33dy|Louisa May Denton]]       mother\n  [[p-6f7g8h9jka|Warren Calvin Hartley]]   half-brother\n  [[p-cd795c61e0|Margaret A. Cole]]        grandmother\n  [[p-de957bcda1|Thomas Edward Hartley]]   grandfather\n  [[p-5e6f7g8h9j|Edith Louise Hartley]]    half-niece\n  [[p-c4b26bb4bc|Ethel Hartley]]           aunt\n  [[p-83e768cacb|Frances Hartley]]         aunt\n  [[p-075114a0f8|Caleb Comstock Hartley]]  great-grandfather\n  [[p-d00c678c1a|Chastina Augusta Reed]]   great-grandmother\n  [[p-2b3c4d5e6f|James Robert Bradford]]   half great-nephew\n  [[p-0a1b2c3d4e|Alex James Bradford]]     half great-great-niece or half great-great-nephew\n\nRelated by marriage (2)\n  [[p-8h9jkambne|Harriet Frances Webb]]  stepmother (dates not all recorded)\n  [[p-3c4d5e6f7g|Carol Anne Simmons]]    great-niece by marriage\n"
+  "json_sha256": "3eebc4df11c29cd8f3950fb06b447452da66d9c47fef5a9f918a55b26f2f5cef",
+  "text": "Everyone related to [[p-htyn3mpg9g|Ada Jane Hartley]] in the recorded tree: 16 people\n\nBlood relatives (13), nearest first\n  [[p-fa7541e871|Calvin George Hartley]]   father\n  [[p-nf819w33dy|Louisa May Denton]]       mother\n  [[p-wrpdnf9nhn|Nora Pryor]]              half-sister\n  [[p-6f7g8h9jka|Warren Calvin Hartley]]   half-brother\n  [[p-cd795c61e0|Margaret A. Cole]]        grandmother\n  [[p-de957bcda1|Thomas Edward Hartley]]   grandfather\n  [[p-5e6f7g8h9j|Edith Louise Hartley]]    half-niece\n  [[p-c4b26bb4bc|Ethel Hartley]]           aunt\n  [[p-83e768cacb|Frances Hartley]]         aunt\n  [[p-075114a0f8|Caleb Comstock Hartley]]  great-grandfather\n  [[p-d00c678c1a|Chastina Augusta Reed]]   great-grandmother\n  [[p-2b3c4d5e6f|James Robert Bradford]]   half great-nephew\n  [[p-0a1b2c3d4e|Alex James Bradford]]     half great-great-niece or half great-great-nephew\n\nRelated by marriage (3)\n  [[p-pk4bz9swq7|Edwin Pryor]]           stepfather (dates not all recorded)\n  [[p-8h9jkambne|Harriet Frances Webb]]  stepmother (dates not all recorded)\n  [[p-3c4d5e6f7g|Carol Anne Simmons]]    great-niece by marriage\n"
  },
  "p-htyn3mpg9g p-075114a0f8": {
   "json_sha256": "534173ad68d051118528ca4eeddc4ea551a815a3638c3bdc14a4bf9b16c39f55",
@@ -1507,57 +1643,65 @@
   "json_sha256": "c89cd31050d966d00565ce11d2146ad1edf861b7104f0b70625766332e149c60",
   "text": "[[p-htyn3mpg9g|Ada Jane Hartley]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        Ada Jane Hartley is Louisa May Denton's daughter  (common ancestor: [[p-nf819w33dy|Louisa May Denton]])\nDNA:          a parent and child share about 3,485 cM on average; nearly all share between 2,376 and 3,720 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your mother\n"
  },
+ "p-htyn3mpg9g p-pk4bz9swq7": {
+  "json_sha256": "6a22c25238b01666f98bb024f7cd4fb4c01575b1389a3e3ca884ec440cf289c8",
+  "text": "[[p-htyn3mpg9g|Ada Jane Hartley]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Ada Jane Hartley is Edwin Pryor's stepdaughter  (Edwin Pryor's wife's daughter)\n              The marriage and birth dates that would settle this aren't all recorded, so Ada Jane Hartley may instead have been born after Louisa May Denton's marriage to Edwin Pryor ended.\nPath:         your mother's husband\n"
+ },
  "p-htyn3mpg9g p-s5a8g87at3": {
   "json_sha256": "b6761df02d09f6a96ac43f5528bfc43b2d054a988889ca74ceee000dd6b2fd6e",
   "text": "[[p-htyn3mpg9g|Ada Jane Hartley]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
  },
+ "p-htyn3mpg9g p-wrpdnf9nhn": {
+  "json_sha256": "76de34aa1ee0ec3a444d4cef758871e5f52c98047a6ae6c1e72dd81375e26cb5",
+  "text": "[[p-htyn3mpg9g|Ada Jane Hartley]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        Ada Jane Hartley is Nora Pryor's half-sister  (common ancestor: [[p-nf819w33dy|Louisa May Denton]])\nDNA:          half-siblings share about 1,759 cM on average; nearly all share between 1,160 and 2,436 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your sister\n"
+ },
  "p-nf819w33dy --all": {
-  "json_sha256": "73c74d9f265053d3d8457aad593dfc3904cf9592088f981f0e3533a57efa6e89",
-  "text": "Everyone related to [[p-nf819w33dy|Louisa May Denton]] in the recorded tree: 12 people\n\nBlood relatives (1), nearest first\n  [[p-htyn3mpg9g|Ada Jane Hartley]]  daughter\n\nRelated by marriage (11)\n  [[p-fa7541e871|Calvin George Hartley]]   husband\n  [[p-cd795c61e0|Margaret A. Cole]]        mother-in-law\n  [[p-de957bcda1|Thomas Edward Hartley]]   father-in-law\n  [[p-6f7g8h9jka|Warren Calvin Hartley]]   stepson (dates not all recorded)\n  [[p-075114a0f8|Caleb Comstock Hartley]]  grandfather-in-law\n  [[p-d00c678c1a|Chastina Augusta Reed]]   grandmother-in-law\n  [[p-5e6f7g8h9j|Edith Louise Hartley]]    husband's granddaughter\n  [[p-c4b26bb4bc|Ethel Hartley]]           sister-in-law\n  [[p-83e768cacb|Frances Hartley]]         sister-in-law\n  [[p-2b3c4d5e6f|James Robert Bradford]]   husband's great-grandson\n  [[p-0a1b2c3d4e|Alex James Bradford]]     husband's great-great-grandchild\n"
+  "json_sha256": "27dc88dfb900d7e9dc1b9abb135f401e29cdc0def2fc1700a0d217209dd8ac82",
+  "text": "Everyone related to [[p-nf819w33dy|Louisa May Denton]] in the recorded tree: 14 people\n\nBlood relatives (2), nearest first\n  [[p-htyn3mpg9g|Ada Jane Hartley]]  daughter\n  [[p-wrpdnf9nhn|Nora Pryor]]        daughter\n\nRelated by marriage (12)\n  [[p-fa7541e871|Calvin George Hartley]]   husband\n  [[p-pk4bz9swq7|Edwin Pryor]]             husband\n  [[p-6f7g8h9jka|Warren Calvin Hartley]]   stepson\n  [[p-cd795c61e0|Margaret A. Cole]]        mother-in-law\n  [[p-de957bcda1|Thomas Edward Hartley]]   father-in-law\n  [[p-075114a0f8|Caleb Comstock Hartley]]  grandfather-in-law\n  [[p-d00c678c1a|Chastina Augusta Reed]]   grandmother-in-law\n  [[p-5e6f7g8h9j|Edith Louise Hartley]]    husband's granddaughter\n  [[p-c4b26bb4bc|Ethel Hartley]]           sister-in-law\n  [[p-83e768cacb|Frances Hartley]]         sister-in-law\n  [[p-2b3c4d5e6f|James Robert Bradford]]   husband's great-grandson\n  [[p-0a1b2c3d4e|Alex James Bradford]]     husband's great-great-grandchild\n"
  },
  "p-nf819w33dy p-075114a0f8": {
   "json_sha256": "d4c60a393684d5f461be4f7505b1e29052b54316b46b54e39b49c01b92c69245",
   "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-075114a0f8|Caleb Comstock Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is Caleb Comstock Hartley's granddaughter-in-law  (Caleb Comstock Hartley's grandson's wife)\nPath:         your husband's father's father\n"
  },
  "p-nf819w33dy p-0a1b2c3d4e": {
-  "json_sha256": "ed02bc9f3201e07fb7fd1cdad6c03833789e1677bbed911b7707d3cbf87c2e04",
-  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-0a1b2c3d4e|Alex James Bradford]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is Alex James Bradford's great-great-grandfather's wife\nPath:         your daughter's brother's daughter's son's child\n"
+  "json_sha256": "35c350c877df50fd5b08933f9ad956fe96fb55391d2920c5f801a890a92f0076",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-0a1b2c3d4e|Alex James Bradford]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is Alex James Bradford's great-great-grandfather's wife\nPath:         your stepson's daughter's son's child\n"
  },
  "p-nf819w33dy p-2b3c4d5e6f": {
-  "json_sha256": "f392b059248a17eef9954e043f2461491e0e5dc02cb3a3abb8f7186ef4057f81",
-  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-2b3c4d5e6f|James Robert Bradford]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is James Robert Bradford's great-grandfather's wife\nPath:         your daughter's brother's daughter's son\n"
+  "json_sha256": "025728fb47264998774c2657c38ebdc63368126077d953714cc078a14a9e6b90",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-2b3c4d5e6f|James Robert Bradford]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is James Robert Bradford's great-grandfather's wife\nPath:         your stepson's daughter's son\n"
  },
  "p-nf819w33dy p-3c4d5e6f7g": {
-  "json_sha256": "a62ce15eba95db017b0e1d1df411baa33496862ecd4f69e4cf8002ec45432f32",
-  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-3c4d5e6f7g|Carol Anne Simmons]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's daughter's son's wife\n"
+  "json_sha256": "7b41eec188b415bd7899d0307e31c2b9d579f2351a684477bdbedad228dbd387",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-3c4d5e6f7g|Carol Anne Simmons]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your stepson's daughter's son's wife\n"
  },
  "p-nf819w33dy p-3kq9v8x2m1": {
   "json_sha256": "e0b809cc5d0bba6b98c35df62a3a777e901e7a7b9f228b1851423257fb388999",
   "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-3kq9v8x2m1|Caesar]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
  },
  "p-nf819w33dy p-4d5e6f7g8h": {
-  "json_sha256": "ea0b14a39725bdcbf635dea77349cec64da66c7e5257d13365cbe2b7c01e5504",
-  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-4d5e6f7g8h|George Arthur Bradford]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's daughter's son's father\n"
+  "json_sha256": "2ff811b4077c05c2071ccf7dfd6c02c51f72687bcb7a33f74b41f5744ace7a8c",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-4d5e6f7g8h|George Arthur Bradford]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your stepson's daughter's son's father\n"
  },
  "p-nf819w33dy p-5e6f7g8h9j": {
-  "json_sha256": "d0d3d0d9f9d470d727c56c2ac4e45a19a3ed225e3aef11d20b6fc0f42b8cfc0b",
-  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-5e6f7g8h9j|Edith Louise Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is Edith Louise Hartley's grandfather's wife\nPath:         your daughter's brother's daughter\n"
+  "json_sha256": "37ee1feea2dab40b5acc908d35cea2037766e14a33344e5ccc33b8874b0428af",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-5e6f7g8h9j|Edith Louise Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is Edith Louise Hartley's grandfather's wife\nPath:         your stepson's daughter\n"
  },
  "p-nf819w33dy p-6f7g8h9jka": {
-  "json_sha256": "db89348d4aa8c29a3b576b3a184ca15fdf6da4340764072a22d1a86978672032",
-  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-6f7g8h9jka|Warren Calvin Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is Warren Calvin Hartley's stepmother  (Warren Calvin Hartley's father's wife)\n              The marriage and birth dates that would settle this aren't all recorded, so Louisa May Denton may instead have been Calvin George Hartley's wife only before Warren Calvin Hartley was born.\nPath:         your daughter's brother\n"
+  "json_sha256": "32ff4d2cafaa905e78c07aa4c465ebbbbef4ae3d79d16a7ce2170b1a5e86c6d7",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-6f7g8h9jka|Warren Calvin Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is Warren Calvin Hartley's stepmother\nPath:         your stepson\n"
  },
  "p-nf819w33dy p-7g8h9jkamb": {
-  "json_sha256": "69aaa3d337188a407e7ff1ea076bc04ca96f7091ea68df327c7ced3c78b43cd6",
-  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-7g8h9jkamb|Clara Mabel Frost]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's daughter's mother\n"
+  "json_sha256": "88a2ff20cfede5b2d35a66d31d1edf5fac2229ac773114cf53cf1172dccdce59",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-7g8h9jkamb|Clara Mabel Frost]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your stepson's daughter's mother\n"
  },
  "p-nf819w33dy p-83e768cacb": {
   "json_sha256": "33bb7c43b4dd2ff71aa8b31c3c8113520fdee272842a71910fb0696fb9b2c747",
   "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-83e768cacb|Frances Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is Frances Hartley's sister-in-law  (Frances Hartley's brother's wife)\nPath:         your husband's sister\n"
  },
  "p-nf819w33dy p-8h9jkambne": {
-  "json_sha256": "76f07fbeda8acbe87721a6088bc91187547496b23b50d6f48ad2b3e1f9f1dc5e",
-  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-8h9jkambne|Harriet Frances Webb]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your husband's wife\n"
+  "json_sha256": "0b486626fe7ef4d353cbdb66f5ae17c138bb768b4ad2304ac0175ce5c7d6ca5a",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-8h9jkambne|Harriet Frances Webb]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your stepson's mother\n"
  },
  "p-nf819w33dy p-ajnng40q36": {
   "json_sha256": "f2b588f403c08ca5908bae3140e2594a4ddb313bf15d17db69909ae2d4499e14",
@@ -1591,9 +1735,109 @@
   "json_sha256": "6cbac85f7246b33ac8a0c7cc757ab8dd93bbd4386ed11a10fb5576214c955f01",
   "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        Louisa May Denton is Louisa May Denton's the same person  (common ancestor: [[p-nf819w33dy|Louisa May Denton]])\nPath:         the same person\n"
  },
+ "p-nf819w33dy p-pk4bz9swq7": {
+  "json_sha256": "3f7315ae93a16adb64f57cd313b1f09864106fe2f0403a5ddf4fb42be2207940",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Louisa May Denton is Edwin Pryor's wife\nPath:         your husband\n"
+ },
  "p-nf819w33dy p-s5a8g87at3": {
   "json_sha256": "066d38638fc32fe72a078fae0305b350a0a965867b90ad2a6a47ca420bcc952c",
   "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-nf819w33dy p-wrpdnf9nhn": {
+  "json_sha256": "beced706703a0525e65c9a78f6689777ec2e97bf7297a2d09fcd1dc41da97f12",
+  "text": "[[p-nf819w33dy|Louisa May Denton]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        Louisa May Denton is Nora Pryor's mother  (common ancestor: [[p-nf819w33dy|Louisa May Denton]])\nDNA:          a parent and child share about 3,485 cM on average; nearly all share between 2,376 and 3,720 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your daughter\n"
+ },
+ "p-pk4bz9swq7 --all": {
+  "json_sha256": "0e5d79f8be3cfd8f95385826a82188c558440b16151832dbf918ae1f9c605b4f",
+  "text": "Everyone related to [[p-pk4bz9swq7|Edwin Pryor]] in the recorded tree: 3 people\n\nBlood relatives (1), nearest first\n  [[p-wrpdnf9nhn|Nora Pryor]]  daughter\n\nRelated by marriage (2)\n  [[p-nf819w33dy|Louisa May Denton]]  wife\n  [[p-htyn3mpg9g|Ada Jane Hartley]]   stepdaughter (dates not all recorded)\n"
+ },
+ "p-pk4bz9swq7 p-075114a0f8": {
+  "json_sha256": "817390a97c019b9f03e1d3b17949a5a94e1ff1211d345b9f0f4742748181cb2d",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-075114a0f8|Caleb Comstock Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your wife's husband's father's father\n"
+ },
+ "p-pk4bz9swq7 p-0a1b2c3d4e": {
+  "json_sha256": "ca3a1327d9c3b8dd7a53bc886d55fe54dedf8a666636453b9e56e72ea96c6a32",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-0a1b2c3d4e|Alex James Bradford]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's daughter's son's child\n"
+ },
+ "p-pk4bz9swq7 p-2b3c4d5e6f": {
+  "json_sha256": "266ab000ce6a7a3fa28e10a1da61f3f184d3f3b013b0a93d39a332c729b3d898",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-2b3c4d5e6f|James Robert Bradford]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's daughter's son\n"
+ },
+ "p-pk4bz9swq7 p-3c4d5e6f7g": {
+  "json_sha256": "525aaea202f23eea234ced903dc2b9e7a88989100cba83111fd1e0b4c728464e",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-3c4d5e6f7g|Carol Anne Simmons]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's daughter's son's wife\n"
+ },
+ "p-pk4bz9swq7 p-3kq9v8x2m1": {
+  "json_sha256": "b545543816b2d9bc967b73cc6fd0b85bd7489b0cbbb7dcd903636b2d049ec60c",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-3kq9v8x2m1|Caesar]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-pk4bz9swq7 p-4d5e6f7g8h": {
+  "json_sha256": "6afb591e6f311592d9d2034c4f15d4b95f393a373d7aef99db5aff2458aefe51",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-4d5e6f7g8h|George Arthur Bradford]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's daughter's son's father\n"
+ },
+ "p-pk4bz9swq7 p-5e6f7g8h9j": {
+  "json_sha256": "c0c463892871ad30f16fe1fd26c7c5f89057473062e67d21d600d0618f092b45",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-5e6f7g8h9j|Edith Louise Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's daughter\n"
+ },
+ "p-pk4bz9swq7 p-6f7g8h9jka": {
+  "json_sha256": "56b9749191f0d675eafa00e651cf726ca369c11b12a74565d7a191474fab7ae8",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-6f7g8h9jka|Warren Calvin Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother\n"
+ },
+ "p-pk4bz9swq7 p-7g8h9jkamb": {
+  "json_sha256": "2c7ed456847479cc6ba84b5b616b7e3893bbcd817dd6a882c57c2f58cf03794d",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-7g8h9jkamb|Clara Mabel Frost]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's daughter's mother\n"
+ },
+ "p-pk4bz9swq7 p-83e768cacb": {
+  "json_sha256": "a7d5d1e4df0c9de9ba202141a59682f7c001bbdbaf1bfb2c1fff3eb897763b96",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-83e768cacb|Frances Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your wife's husband's sister\n"
+ },
+ "p-pk4bz9swq7 p-8h9jkambne": {
+  "json_sha256": "9ff4dc5fc0b0c111a86a2da14e5dd51107521b60873d46859ab3a95c706f50e5",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-8h9jkambne|Harriet Frances Webb]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your daughter's brother's mother\n"
+ },
+ "p-pk4bz9swq7 p-ajnng40q36": {
+  "json_sha256": "46265082e7163e6bc0f3a608b255d005797155e63067f038aa5774af56e58f80",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-ajnng40q36|Charley Layng]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your wife's husband's father's associate\n"
+ },
+ "p-pk4bz9swq7 p-c4b26bb4bc": {
+  "json_sha256": "e29f22f3cb55d6d49f34aecc6f8bee2639b52e6cb6e5e5520fccfb5163c022ca",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-c4b26bb4bc|Ethel Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your wife's husband's sister\n"
+ },
+ "p-pk4bz9swq7 p-cd795c61e0": {
+  "json_sha256": "cc28ae6d89c4d27f6d41a520945a40e7fd7b50076a970cf920cde30338381ce1",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-cd795c61e0|Margaret A. Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your wife's husband's mother\n"
+ },
+ "p-pk4bz9swq7 p-d00c678c1a": {
+  "json_sha256": "3d2eb4e7387d13e756c1c04283cb1d05e66641dc860486c713a70fe9a0b39d18",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-d00c678c1a|Chastina Augusta Reed]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your wife's husband's father's mother\n"
+ },
+ "p-pk4bz9swq7 p-de957bcda1": {
+  "json_sha256": "d196cf62fedc302b511459a08a4c19d96f0eaa45a850e96e31addd630e30f964",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-de957bcda1|Thomas Edward Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your wife's husband's father\n"
+ },
+ "p-pk4bz9swq7 p-fa7541e871": {
+  "json_sha256": "b44ece448b452686800f17ea0ca4e83462617ec09ecdd79f603b3ad19b1c4c47",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-fa7541e871|Calvin George Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your wife's husband\n"
+ },
+ "p-pk4bz9swq7 p-htyn3mpg9g": {
+  "json_sha256": "5516c2cd3fcc19216c6e78b2741f3ddc42c504bd25bc1675d5bd58b9cfdcdcd9",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Edwin Pryor is Ada Jane Hartley's stepfather  (Ada Jane Hartley's mother's husband)\n              The marriage and birth dates that would settle this aren't all recorded, so Edwin Pryor may instead have been Louisa May Denton's husband only before Ada Jane Hartley was born.\nPath:         your daughter's sister\n"
+ },
+ "p-pk4bz9swq7 p-nf819w33dy": {
+  "json_sha256": "748c6fe0738866033e68f2912cb822f7fe8d9f5f76420e57fca71ec105108984",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Edwin Pryor is Louisa May Denton's husband\nPath:         your wife\n"
+ },
+ "p-pk4bz9swq7 p-pk4bz9swq7": {
+  "json_sha256": "26e69122e579c908c4325cda299b57dba2a0a091b38312bf286032df51dabb7e",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        Edwin Pryor is Edwin Pryor's the same person  (common ancestor: [[p-pk4bz9swq7|Edwin Pryor]])\nPath:         the same person\n"
+ },
+ "p-pk4bz9swq7 p-s5a8g87at3": {
+  "json_sha256": "05d4cfebebde7801c29a5ca038654a8f77e2220073b6ba700b5bc29bd943cc30",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-pk4bz9swq7 p-wrpdnf9nhn": {
+  "json_sha256": "388497b50b3f77699040dbf42dee3e0bddc69995fc6b15dde2f9532a3909520a",
+  "text": "[[p-pk4bz9swq7|Edwin Pryor]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        Edwin Pryor is Nora Pryor's father  (common ancestor: [[p-pk4bz9swq7|Edwin Pryor]])\nDNA:          a parent and child share about 3,485 cM on average; nearly all share between 2,376 and 3,720 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your daughter\n"
  },
  "p-s5a8g87at3 --all": {
   "json_sha256": "f491ebf6575c0ac36a8825cc4b3754aa43c308755e89d5cae44f03bb2529e0f5",
@@ -1675,8 +1919,108 @@
   "json_sha256": "bcdf148bcf6d48b8c08e7cafae92e224495485ceed24a31d3dbc95f036824597",
   "text": "[[p-s5a8g87at3|Susan Cole]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
  },
+ "p-s5a8g87at3 p-pk4bz9swq7": {
+  "json_sha256": "fdd6e8312c10762ed2b72f322f7b834ba00dcc92a615721398ae6179c1cf1b88",
+  "text": "[[p-s5a8g87at3|Susan Cole]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
  "p-s5a8g87at3 p-s5a8g87at3": {
   "json_sha256": "81bbbcbe61f22887c5d24a2dfd357e7f94210a41f3896ec3e554701e252427a4",
   "text": "[[p-s5a8g87at3|Susan Cole]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        Susan Cole is Susan Cole's the same person  (common ancestor: [[p-s5a8g87at3|Susan Cole]])\nPath:         the same person\n"
+ },
+ "p-s5a8g87at3 p-wrpdnf9nhn": {
+  "json_sha256": "92f35a2afba9557008d7920aa9ac01bb88c0a394d807cd3678974515aac3f9bb",
+  "text": "[[p-s5a8g87at3|Susan Cole]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-wrpdnf9nhn --all": {
+  "json_sha256": "7e7865392abdfd4b3d78187a49ebe0e08731bde18a449b4da58e73bd23307867",
+  "text": "Everyone related to [[p-wrpdnf9nhn|Nora Pryor]] in the recorded tree: 5 people\n\nBlood relatives (3), nearest first\n  [[p-pk4bz9swq7|Edwin Pryor]]        father\n  [[p-nf819w33dy|Louisa May Denton]]  mother\n  [[p-htyn3mpg9g|Ada Jane Hartley]]   half-sister\n\nRelated by marriage (2)\n  [[p-fa7541e871|Calvin George Hartley]]  stepfather\n  [[p-6f7g8h9jka|Warren Calvin Hartley]]  stepbrother\n"
+ },
+ "p-wrpdnf9nhn p-075114a0f8": {
+  "json_sha256": "bf7e0bbf2e44a0ca191947bed365d01d645c0f4fadb8b4dd4684d14a2c2b7ac0",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-075114a0f8|Caleb Comstock Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your mother's husband's father's father\n"
+ },
+ "p-wrpdnf9nhn p-0a1b2c3d4e": {
+  "json_sha256": "078e884b921cc21b749fb0a0a5c678eca72c01181f3eebeb2d92f6f5e84bd51c",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-0a1b2c3d4e|Alex James Bradford]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's daughter's son's child\n"
+ },
+ "p-wrpdnf9nhn p-2b3c4d5e6f": {
+  "json_sha256": "6a17499bd46b319adbe5f8781e893b0a40b52ed1671a124226a58eb61a0f6c48",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-2b3c4d5e6f|James Robert Bradford]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's daughter's son\n"
+ },
+ "p-wrpdnf9nhn p-3c4d5e6f7g": {
+  "json_sha256": "43d10c2d14b4dc3ff3ef50241e57e2cc92e7f7dadf2c330c608ffce88d534a64",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-3c4d5e6f7g|Carol Anne Simmons]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's daughter's son's wife\n"
+ },
+ "p-wrpdnf9nhn p-3kq9v8x2m1": {
+  "json_sha256": "8e66e961e68169873fe1e7bf2585fcc1add7f3cd8fe91086973e048a2166d02d",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-3kq9v8x2m1|Caesar]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-wrpdnf9nhn p-4d5e6f7g8h": {
+  "json_sha256": "e0144fc55c0f5c0adef45e1cb413d7742afe3911ae4f3a831e03b75914631ad7",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-4d5e6f7g8h|George Arthur Bradford]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's daughter's son's father\n"
+ },
+ "p-wrpdnf9nhn p-5e6f7g8h9j": {
+  "json_sha256": "369a05b654ae6ea72e4042555f3a97a60f1cc41af5a94dd0714052a5bffbee57",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-5e6f7g8h9j|Edith Louise Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's daughter\n"
+ },
+ "p-wrpdnf9nhn p-6f7g8h9jka": {
+  "json_sha256": "8af82d04ba681f5e3bcc69e747acc77b9cd8ed32548bf9dcd489ef922e5fe917",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-6f7g8h9jka|Warren Calvin Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Nora Pryor is Warren Calvin Hartley's stepsister  (Warren Calvin Hartley's stepmother's daughter)\nPath:         your brother\n"
+ },
+ "p-wrpdnf9nhn p-7g8h9jkamb": {
+  "json_sha256": "413e75c410cda5ca7809addce98a5738a4d96e4e55f4b0410887e9eeb386742e",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-7g8h9jkamb|Clara Mabel Frost]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's daughter's mother\n"
+ },
+ "p-wrpdnf9nhn p-83e768cacb": {
+  "json_sha256": "973fd5f7679f5682bb9dae982f94ae9c1bf9d01bbdd846952b6d9c8c68bb5b16",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-83e768cacb|Frances Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your mother's husband's sister\n"
+ },
+ "p-wrpdnf9nhn p-8h9jkambne": {
+  "json_sha256": "7992580f3582a367860365da1f8dd1411de2334bca859021a98bcd1570383fe7",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-8h9jkambne|Harriet Frances Webb]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your brother's mother\n"
+ },
+ "p-wrpdnf9nhn p-ajnng40q36": {
+  "json_sha256": "69443dc240bdfc8c28a49b63775a5a3bc93fc229af365d42c3d646f9cb165b65",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-ajnng40q36|Charley Layng]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your mother's husband's father's associate\n"
+ },
+ "p-wrpdnf9nhn p-c4b26bb4bc": {
+  "json_sha256": "6ba55e3d2611d02f220a1fe916d146df5888d982cf4eaf0cf7193de8d50cc0f6",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-c4b26bb4bc|Ethel Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your mother's husband's sister\n"
+ },
+ "p-wrpdnf9nhn p-cd795c61e0": {
+  "json_sha256": "fdc4941f3ab39e7abb4844226f7bd7f081cb30da01884af7facd5ca09b5338dd",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-cd795c61e0|Margaret A. Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your mother's husband's mother\n"
+ },
+ "p-wrpdnf9nhn p-d00c678c1a": {
+  "json_sha256": "5fae130cc0fb16a1807842f414604b45e0e135ee79eaee072aba4ab59c91d5f6",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-d00c678c1a|Chastina Augusta Reed]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your mother's husband's father's mother\n"
+ },
+ "p-wrpdnf9nhn p-de957bcda1": {
+  "json_sha256": "a23909ae5e12b3b14c8553bbae87945616af3b37183e6cb4ff760e67fdf7228f",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-de957bcda1|Thomas Edward Hartley]]\nBlood:        no blood relationship found in the recorded tree\nPath:         your mother's husband's father\n"
+ },
+ "p-wrpdnf9nhn p-fa7541e871": {
+  "json_sha256": "a39d638739c4b13db0d6d2a2eb1edf0f8d5bde8f44149f844e8620888966ac47",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-fa7541e871|Calvin George Hartley]]\nBlood:        no blood relationship found in the recorded tree\nBy marriage:  Nora Pryor is Calvin George Hartley's stepdaughter  (Calvin George Hartley's wife's daughter)\nPath:         your mother's husband\n"
+ },
+ "p-wrpdnf9nhn p-htyn3mpg9g": {
+  "json_sha256": "37965590798e70de47a91023533bc38b095210e768ad24504cde1b4b5587fc8d",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-htyn3mpg9g|Ada Jane Hartley]]\nBlood:        Nora Pryor is Ada Jane Hartley's half-sister  (common ancestor: [[p-nf819w33dy|Louisa May Denton]])\nDNA:          half-siblings share about 1,759 cM on average; nearly all share between 1,160 and 2,436 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your sister\n"
+ },
+ "p-wrpdnf9nhn p-nf819w33dy": {
+  "json_sha256": "6dfaef83ed80a8c20191f7c82c88d11137b546e5829d75057abff87062ee024b",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-nf819w33dy|Louisa May Denton]]\nBlood:        Nora Pryor is Louisa May Denton's daughter  (common ancestor: [[p-nf819w33dy|Louisa May Denton]])\nDNA:          a parent and child share about 3,485 cM on average; nearly all share between 2,376 and 3,720 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your mother\n"
+ },
+ "p-wrpdnf9nhn p-pk4bz9swq7": {
+  "json_sha256": "6f7381c1dc262bf8b951e562112b3411976e3586a46a1dc0d18a428ab634ea5c",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-pk4bz9swq7|Edwin Pryor]]\nBlood:        Nora Pryor is Edwin Pryor's daughter  (common ancestor: [[p-pk4bz9swq7|Edwin Pryor]])\nDNA:          a parent and child share about 3,485 cM on average; nearly all share between 2,376 and 3,720 cM.\n              Figures: Shared cM Project 4.0 (Blaine T. Bettinger, 2020), CC BY 4.0.\nPath:         your father\n"
+ },
+ "p-wrpdnf9nhn p-s5a8g87at3": {
+  "json_sha256": "222d74c023fd543de2c68c702c747d54c879fb7fc18298c12f34707ab92b3d18",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-s5a8g87at3|Susan Cole]]\nBlood:        no blood relationship found in the recorded tree\nPath:         no recorded connection between them\n"
+ },
+ "p-wrpdnf9nhn p-wrpdnf9nhn": {
+  "json_sha256": "e1fa57fbc746fa39df8bc46105b4d25d024c272a794b2af1eeefe183fef76d15",
+  "text": "[[p-wrpdnf9nhn|Nora Pryor]]  <->  [[p-wrpdnf9nhn|Nora Pryor]]\nBlood:        Nora Pryor is Nora Pryor's the same person  (common ancestor: [[p-wrpdnf9nhn|Nora Pryor]])\nPath:         the same person\n"
  }
 }

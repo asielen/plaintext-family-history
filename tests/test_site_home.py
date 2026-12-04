@@ -313,6 +313,23 @@ class FeaturedPersonTests(_Home):
                 self.assertEqual(len(warned), 1, res['messages'])
                 self.assertNotIn(name, warned[0])
 
+    def test_the_warning_says_who_is_featured_instead(self):
+        # A dead home person is featured himself: the warning must not say
+        # an ancestor was chosen.
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
+        self._config(f'  featured_person: {LIVE}\n')
+        res = self._run()
+        warned = [m for m in res['messages'] if 'site.featured_person' in m]
+        self.assertIn('featuring the home person instead', warned[0])
+        self.assertNotIn('ancestor', warned[0])
+        # A living home person hands off to his nearest dead ancestor.
+        self._seed_person('p-ffffffffff', 'Living Lou', living='true', surname='Hartley')
+        self._parent('p-ffffffffff', THOMAS)
+        self._config(f'  featured_person: {LIVE}\n', root='p-ffffffffff')
+        res = self._run()
+        warned = [m for m in res['messages'] if 'site.featured_person' in m]
+        self.assertIn("home person's nearest ancestor who has died", warned[0])
+
     def test_a_stub_choice_has_no_page_to_open(self):
         self._seed_person('p-ffffffffff', 'Stub Stan', tier='stub', surname='Stan')
         self._config('  featured_person: p-ffffffffff\n')
@@ -469,6 +486,55 @@ class HomeListsTests(_Home):
         self.assertIn('Thomas Hartley', home)
         self.assertIn('data-wb-open="tpl-mint"', home)
         self.assertIn('P-ZZZZZZZZZZ', home.upper())
+
+
+class OldHomeTextTests(_Home):
+    """A notes/home.md written for the old layout links `#tree`, `#people`
+    and `#sources`, parts of the homepage that are now pages of their own.
+    His words are kept as written; the build and lint say where to point
+    each link."""
+
+    OLD = ('Start with the [family tree](#tree) below, browse the [people](#people) by '
+           'surname, or look through the [sources](#sources). See [the chart](#pedigree).\n')
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._config()
+
+    def _home_md(self, text: str) -> Path:
+        path = self.archive_root / 'notes' / 'home.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode('utf-8'))
+        return path
+
+    def test_the_build_names_each_dead_link_and_where_it_should_go(self):
+        path = self._home_md(self.OLD)
+        res = self._run()
+        warned = [m for m in res['messages'] if 'notes/home.md' in m and '#tree' in m]
+        self.assertEqual(len(warned), 1, res['messages'])
+        for anchor, page in (('#tree', 'charts.html'), ('#people', 'people.html'),
+                             ('#sources', 'sources.html'), ('#pedigree', 'charts.html')):
+            self.assertIn(f'"{anchor}" to {page}', warned[0])
+        self.assertEqual(path.read_bytes().decode('utf-8'), self.OLD)   # his words untouched
+
+    def test_new_style_links_draw_no_warning(self):
+        self._home_md('Browse the [people](people.html) or jump to [the top](#top).\n')
+        res = self._run()
+        self.assertFalse([m for m in res['messages'] if 'notes/home.md' in m])
+
+    def test_lint_gives_the_same_warning(self):
+        import lint
+        from types import SimpleNamespace
+        self._home_md(self.OLD)
+        findings = []
+        lint._check_home_links(SimpleNamespace(archive_root=self.archive_root), findings)
+        self.assertEqual([f.code for f in findings], ['W200'])
+        self.assertIn('"#people" to people.html', findings[0].message)
+        self._home_md('Plain words.\n')
+        findings = []
+        lint._check_home_links(SimpleNamespace(archive_root=self.archive_root), findings)
+        self.assertEqual(findings, [])
 
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
