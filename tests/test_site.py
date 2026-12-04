@@ -1989,10 +1989,10 @@ class AssetTests(_Base):
         self.assertIn('Jane in 1880', html)
         self.assertIn('jane.jpg', html)
 
-    def test_photo_strip_link_opens_in_new_tab(self):
-        # #122: the Photographs strip opens the real photo file, not another
-        # page on this site - it must not replace the person page a visitor
-        # was reading.
+    def test_photo_strip_opens_the_photos_page_and_the_page_the_file(self):
+        # A strip tile opens the photo's own page on this site (its back,
+        # versions and people), in the same tab like any link between pages;
+        # that page's "Full size" opens the picture itself.
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
         img = self.archive_root / 'photos' / '1880' / 'jane.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
@@ -2014,8 +2014,11 @@ class AssetTests(_Base):
         strip_start = html.index('class="photo-strip"')
         strip = html[strip_start:html.index('</figure>', strip_start)]
         self.assertIn('jane.jpg', strip)
-        self.assertIn('target="_blank"', strip)
-        self.assertIn('rel="noopener"', strip)
+        page = 'photos/' + site.photo_page_name('g1')
+        self.assertIn(f'<a href="../{page}">', strip)
+        self.assertNotIn('target="_blank"', strip)
+        photo = self._read(page)
+        self.assertRegex(photo, r'<a class="btn" href="[^"]*jane\.jpg" data-full-size>Full size</a>')
 
     def test_missing_photo_row_does_not_hide_its_live_variant(self):
         # `fha photoindex reconcile` re-keys a vanished photo 'MISSING:…' and
