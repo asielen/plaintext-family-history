@@ -1,0 +1,308 @@
+"""
+test_site_place_layout.py: a place's page laid out like a person's page
+(TOOLING §12 "Place", the span rule "Where they lived"; SPEC §9 summary,
+§15 places and restricted places, §21 privacy).
+
+What the owner gets: a relative who follows a link from Thomas's page to
+Fairview lands on a page that looks like the one she left. A trail says
+where Fairview is, a sentence says what it was, Key facts say when the
+family was there and who, and a chart draws each person's years in the town
+with the same bars Thomas's own page draws. The timeline tells what happened
+there once (the wedding is one line, not two), the town's old names wait
+behind "Show town history", and every source is numbered as on a person's
+page. A living cousin recorded in Fairview is not drawn, named or counted.
+
+Builds temp copies of the example archive; the committed copy is never
+written. Expected answers come from the rules (SPEC, TOOLING), not from the
+code's output.
+"""
+
+import contextlib
+import importlib.util
+import io
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+_spec = importlib.util.spec_from_file_location('fha_site_place_layout', ROOT / 'tools' / 'site.py')
+site = importlib.util.module_from_spec(_spec)
+sys.modules['fha_site_place_layout'] = site
+_spec.loader.exec_module(site)
+
+FAIRVIEW = 'l-7c1a9f4e22'
+HOUSE = 'l-t5dgrd3rxj'          # 214 N 5th St, restricted: true
+CEMETERY = 'l-cem0000000'       # added here: Fairview Cemetery, within Fairview
+THOMAS = 'p-de957bcda1'
+LOUISA = 'p-nf819w33dy'
+CAROL = 'p-3c4d5e6f7g'          # living unknown
+ALEX = 'p-0a1b2c3d4e'           # living unknown
+CALEB = 'p-075114a0f8'          # died; given an undated claim at Fairview here
+WEDDING_CLAIM = 'c-60730c8524'  # the marriage the Hartley-Cole wedding gathers
+THOMAS_NOTES = 'sources/other/hartley-family-notes_s-fa1234567b.md'
+OBITUARY_1948 = 'sources/newspaper/fairview-gazette-hartley-obituary-1948_s-vme3hhkdm1.md'
+
+
+def _copy_example(dest: Path) -> Path:
+    root = dest / 'archive'
+    shutil.copytree(ROOT / 'example-archive', root,
+                    ignore=shutil.ignore_patterns('generated', '.cache'))
+    return root
+
+
+def _add_claims(root: Path, source_rel: str, claim_yaml: str) -> None:
+    path = root / source_rel
+    text = path.read_text(encoding='utf-8')
+    head, sep, tail = text.rpartition('```\n\n## Notes')
+    assert sep, f'{source_rel} has no claims block to add to'
+    path.write_text(head + '\n' + claim_yaml + sep + tail, encoding='utf-8', newline='')
+
+
+def _set_up(root: Path) -> None:
+    """Fairview Cemetery inside Fairview, Louisa buried there in 1948, and
+    Caleb recorded in Fairview with no date."""
+    reg = root / 'places' / 'places.yaml'
+    reg.write_text(reg.read_text(encoding='utf-8').rstrip('\n')
+                   + f'\n- id: {CEMETERY}\n  name: Fairview Cemetery\n  within: {FAIRVIEW}\n',
+                   encoding='utf-8', newline='')
+    _add_claims(root, OBITUARY_1948, (
+        f'- value: Louisa May Hartley buried in Fairview Cemetery\n  id: c-cem0000001\n'
+        f'  type: burial\n  persons:\n    - "[[{LOUISA}|Louisa May Denton]]"\n'
+        f'  roles:\n    deceased: {LOUISA}\n  date: 1948-03\n  place: {CEMETERY}\n'
+        '  status: accepted\n  reviewed: 2026-12-03\n'))
+    _add_claims(root, THOMAS_NOTES, (
+        f'- value: Caleb Comstock Hartley once kept a shop in Fairview\n  id: c-cem0000002\n'
+        f'  type: residence\n  persons:\n    - "[[{CALEB}|Caleb Comstock Hartley]]"\n'
+        f'  roles:\n    subject: {CALEB}\n  place: {FAIRVIEW}\n'
+        '  status: accepted\n  reviewed: 2026-12-03\n'))
+
+
+def _build(root: Path, out: Path, **mode):
+    import index as index_mod
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        index_mod.build_index(root, {})
+        res = site.run_site(root, out, **mode)
+    assert res['status'] == 'ok', res['messages']
+    return res
+
+
+def _section(page: str, anchor: str) -> str:
+    m = re.search(rf'<section[^>]*id="{anchor}".*?</section>', page, re.S)
+    return m.group(0) if m else ''
+
+
+def _text(fragment: str) -> str:
+    return ' '.join(re.sub(r'<[^>]+>', ' ', fragment).split())
+
+
+def _rows(page: str) -> list[str]:
+    who = _section(page, 'who-was-here')
+    return [_text(m) for m in re.findall(
+        r'<div class="who-row(?! who-axis)[^"]*">(.*?)</div>', who, re.S)]
+
+
+def _row_of(page: str, name: str) -> str:
+    return next((r for r in _rows(page) if r.startswith(name)), '')
+
+
+def _facts(page: str) -> dict[str, str]:
+    m = re.search(r'<dl class="summary">(.*?)</dl>', page, re.S)
+    pairs = re.findall(r'<dt>(.*?)</dt><dd>(.*?)</dd>', m.group(1), re.S) if m else []
+    return {_text(k): v for k, v in pairs}
+
+
+class SharedFairviewTests(unittest.TestCase):
+    """One shared build of the example archive with the cemetery added."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls._tmp.name)
+        cls.root = _copy_example(tmp)
+        _set_up(cls.root)
+        cls.out = tmp / 'site'
+        _build(cls.root, cls.out)
+        cls.page = (cls.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
+        cls.cemetery = (cls.out / 'places' / f'{CEMETERY}.html').read_text(encoding='utf-8')
+        cls.thomas = (cls.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_trail_runs_down_the_hierarchy(self):
+        trail = _text(re.search(r'<nav class="crumbs".*?</nav>', self.page, re.S).group(0))
+        self.assertEqual(trail, 'Places › USA › Kansas › Breton County')
+        self.assertIn('href="../places.html"', self.page)
+
+    def test_a_place_inside_a_town_ends_its_trail_at_the_town(self):
+        nav = re.search(r'<nav class="crumbs".*?</nav>', self.cemetery, re.S).group(0)
+        self.assertEqual(_text(nav), 'Places › USA › Kansas › Breton County › Fairview')
+        self.assertIn(f'href="{FAIRVIEW}.html">Fairview</a>', nav)
+
+    def test_the_page_says_what_it_is_and_the_summary_is_the_first_paragraph(self):
+        self.assertIn('<p class="page-kind">Place</p>', self.page)
+        summary = re.search(r'<div class="person-summary record-summary">(.*?)</div>',
+                            self.page, re.S).group(1)
+        self.assertIn('Fairview is a small river town', summary)
+        self.assertNotIn('depot clock', summary)      # the second paragraph
+        self.assertIn('depot clock', _section(self.page, 'history'))
+
+    def test_who_was_here_draws_the_same_years_as_the_persons_own_page(self):
+        strip = re.search(r'<ol class="lived-strip".*?</ol>', self.thomas, re.S).group(0)
+        at_fairview = [_text(y) for y, place in re.findall(
+            r'<span class="lived-years">(.*?)</span> <span class="lived-place">(.*?)</span>',
+            strip, re.S) if _text(place) == 'Fairview']
+        self.assertTrue(at_fairview)
+        row = _row_of(self.page, 'Thomas Edward Hartley')
+        self.assertTrue(row.startswith('Thomas Edward Hartley ' + ', '.join(at_fairview)), row)
+
+    def test_a_bar_for_a_span_and_a_dot_for_one_record(self):
+        who = _section(self.page, 'who-was-here')
+        thomas = re.search(rf'<div class="who-row">(?:(?!</div>).)*?{THOMAS}\.html.*?</div>',
+                           who, re.S).group(0)
+        self.assertIn('class="who-bar"', thomas)      # 1871 to 85
+        ethel = next(m for m in re.findall(r'<div class="who-row">.*?</div>', who, re.S)
+                     if 'Ethel Hartley' in m)
+        self.assertIn('class="who-mark"', ethel)      # the 1880 census alone
+        self.assertNotIn('class="who-bar"', ethel)
+
+    def test_a_person_here_with_no_date_gets_a_dashed_row(self):
+        row = _row_of(self.page, 'Caleb Comstock Hartley')
+        self.assertIn('here for a period; dates not yet known', row)
+        self.assertIn('who-unknown', _section(self.page, 'who-was-here'))
+
+    def test_the_private_house_counts_as_the_town(self):
+        # Thomas's "about 1885" residence is at the restricted house; the
+        # shared page draws it in Fairview's bar and never names the house.
+        self.assertIn('1871 to 85', _row_of(self.page, 'Thomas Edward Hartley'))
+        self.assertNotIn('214 N 5th St', self.page)
+        self.assertNotIn(HOUSE, self.page)
+
+    def test_an_address_page_draws_who_was_at_the_address(self):
+        row = _row_of(self.cemetery, 'Louisa May Denton')
+        self.assertTrue(row.startswith('Louisa May Denton 1948'), row)
+
+    def test_living_cousins_are_not_drawn_named_or_counted(self):
+        for text in (CAROL, ALEX, 'Carol Anne Simmons', 'Alex James Bradford'):
+            self.assertNotIn(text, self.page)
+        people = _facts(self.page)['People']
+        shown = len(re.findall(r'class="stub-ref"|href="\.\./persons/', people))
+        more = re.search(r'and (\d+) more', people)
+        self.assertEqual(shown + (int(more.group(1)) if more else 0), len(_rows(self.page)))
+
+    def test_key_facts_say_when_the_family_was_here_and_link_the_events(self):
+        facts = _facts(self.page)
+        self.assertTrue(_text(facts['Family here']).startswith('1871 to 85'))
+        self.assertIn('Hartley-Cole wedding</a>, 1871', facts['Events'])
+        self.assertIn('Fairview Cemetery', facts['Places within'])
+        self.assertIn('Fairview City', facts['Also known as'])
+        self.assertIn('href="#records"', facts['Sources'])
+
+    def test_the_source_count_is_the_list_it_links_to(self):
+        count = int(re.match(r'(\d+) record', _text(_facts(self.page)['Sources'])).group(1))
+        listed = _section(self.page, 'records').count('<li id="fn-')
+        self.assertEqual(count, listed)
+
+    def test_the_wedding_is_one_line_on_the_timeline(self):
+        timeline = _section(self.page, 'timeline')
+        self.assertIn('Hartley-Cole wedding', timeline)
+        self.assertNotIn('Thomas Hartley married Margaret A. Cole', timeline)
+
+    def test_the_towns_old_name_waits_behind_the_switch(self):
+        timeline = _section(self.page, 'timeline')
+        self.assertIn('<input type="checkbox" class="tl-toggle" id="town-history">', timeline)
+        self.assertIn('Show town history', timeline)
+        line = re.search(r'<li class="tl-context">.*?</li>', timeline, re.S).group(0)
+        self.assertIn('Called Fairview, Breton Co., Kansas Territory, USA', line)
+        # The 1850s hold only the old name, so the whole decade hides with it.
+        self.assertRegex(timeline, r'<div class="tl-group tl-group-context">\s*<h3>1850s</h3>')
+
+    def test_citations_are_numbered_in_page_order(self):
+        first = re.search(r'<sup class="fn-ref"><a href="#fn-(\d+)">', self.page).group(1)
+        self.assertEqual(first, '1')
+        self.assertIn('<li id="fn-1">', _section(self.page, 'records'))
+
+    def test_the_menu_lists_only_sections_on_the_page(self):
+        menu = re.search(r'<nav class="page-menu".*?</nav>', self.page, re.S).group(0)
+        for anchor in re.findall(r'href="#([^"]+)"', menu):
+            self.assertIn(f'id="{anchor}"', self.page)
+        self.assertNotIn('#photos', menu)             # no photo here on this build
+
+    def test_the_page_ends_with_how_to_cite_it(self):
+        self.assertIn('<p class="cite-page">Cite this page: "Fairview, Breton County, '
+                      'Kansas, USA."', self.page)
+        self.assertIn('Facts last checked 2026-', self.page)
+
+
+class ThinPlaceTests(unittest.TestCase):
+    """A place with little known: the head, who was there and its sources,
+    and nothing else."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls._tmp.name)
+        cls.root = _copy_example(tmp)
+        _set_up(cls.root)
+        cls.out = tmp / 'site'
+        _build(cls.root, cls.out)
+        cls.page = (cls.out / 'places' / f'{CEMETERY}.html').read_text(encoding='utf-8')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_only_what_is_known_is_shown(self):
+        self.assertIn('id="who-was-here"', self.page)
+        self.assertIn('id="timeline"', self.page)
+        self.assertNotIn('id="history"', self.page)
+        self.assertNotIn('id="stories"', self.page)
+        self.assertNotIn('record-summary', self.page)
+        self.assertNotIn('Show town history', self.page)
+
+
+class LinkedPreviewTests(unittest.TestCase):
+    """The owner's own copy draws everyone, the living cousins included."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls._tmp.name)
+        cls.root = _copy_example(tmp)
+        _set_up(cls.root)
+        cls.out = tmp / 'site'
+        _build(cls.root, cls.out, linked=True)
+        cls.page = (cls.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_preview_draws_the_living_too(self):
+        self.assertTrue(_row_of(self.page, 'Carol Anne Simmons'))
+
+
+class AxisAndYearsTests(unittest.TestCase):
+    def test_the_axis_starts_and_ends_on_round_years(self):
+        self.assertEqual(site._who_axis(1871, 1885), (1870, 1890, [1870, 1880, 1890]))
+
+    def test_a_long_axis_takes_a_wider_step(self):
+        start, end, ticks = site._who_axis(1871, 2015)
+        self.assertEqual((start, end), (1860, 2020))
+        self.assertLessEqual(len(ticks), 9)
+        self.assertEqual(ticks[1] - ticks[0], 20)
+
+    def test_family_years_join_only_where_spans_touch(self):
+        self.assertEqual(site._family_years([(1880, 1880), (1871, 1885), (1895, 1903), (1948, 1948)]),
+                         '1871 to 85, 1895 to 1903, 1948')
+        self.assertEqual(site._family_years([(1880, 1885), (1886, 1890)]), '1880 to 90')
+
+
+if __name__ == '__main__':
+    unittest.main()

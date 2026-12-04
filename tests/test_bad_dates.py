@@ -219,13 +219,14 @@ class BadDateEntryPointsTest(unittest.TestCase):
     def test_site(self) -> None:
         out = self.assertRuns('site', '--standalone', '--out', str(self.tmp / 'site'))
         self.assertIn('Site built', out)
-        # The wedding's bad date files it with the undated rows of Fairview's
-        # history, not first, above the town's 1858 name.
+        # The wedding's bad date files it with the undated lines of
+        # Fairview's timeline, not first, above the town's 1858 name.
         page = (self.tmp / 'site' / 'places' / 'l-7c1a9f4e22.html').read_text(encoding='utf-8')
-        table = page.split('Through the years', 1)[1].split('</table>', 1)[0]
-        self.assertIn('1858', table)
-        self.assertIn('1871-22', table)
-        self.assertLess(table.index('1858'), table.index('1871-22'))
+        timeline = page.split('<h2>Timeline</h2>', 1)[1].split('</section>', 1)[0]
+        self.assertIn('1858', timeline)
+        undated = timeline.split('<h3>Undated</h3>', 1)[1]
+        self.assertIn('Hartley-Cole wedding', undated)
+        self.assertLess(timeline.index('1858'), timeline.index('Hartley-Cole wedding'))
 
 
 if __name__ == '__main__':
