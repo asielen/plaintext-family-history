@@ -289,7 +289,8 @@ class SiteTests(unittest.TestCase):
                         contextlib.redirect_stderr(io.StringIO()):
                     index.build_index(arch, {})
                     fha_site.run_site(arch, out)
-                page = next(out.rglob(f'*{PID}*.html')).read_text(encoding='utf-8')
+                # His own page (a family group sheet's file name holds his id too).
+                page = (out / 'persons' / f'{PID}.html').read_text(encoding='utf-8')
                 shown = page.split('As a child he was ', 1)[1].split(' at home', 1)[0]
                 self.assertIn('Thomas Edward Hartley', shown)
                 self.assertNotIn('Living Person', shown)

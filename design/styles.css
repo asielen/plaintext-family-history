@@ -953,6 +953,16 @@ a.ftree-node:hover { border-color: var(--link); }
 .ftree-key { font-size: var(--text-xs); }
 @media print { .ftree-mode, .ftree-label { display: none; } }
 
+/* A family group page (families/*.html): the couple side by side on a
+   wide screen, then the children as a ledger table. It prints as a family
+   group sheet, the two still side by side. */
+.family-couple { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-6); }
+@media (max-width: 48rem) { .family-couple { grid-template-columns: minmax(0, 1fr); } }
+.family-spouse h2 { margin-top: 0; }
+.family-children td:first-child { width: 3rem; }
+.family-cite { margin-top: var(--space-6); }
+@media print { .family-couple { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 /* The Charts page (charts.html, vendor/fha-charts.js): one style for the
    fan, pedigree and descendants. Boxes are tree boxes on --surface; with
    "Shade by branch" the father's side is pale blue and the mother's lilac.
