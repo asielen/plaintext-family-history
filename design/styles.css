@@ -689,8 +689,8 @@ table.claims thead th { background: none; border-bottom: 1px solid var(--rule);
 /* On a phone a wide table scrolls sideways inside its own box. */
 @media (max-width: 40rem) { table.claims { display: block; overflow-x: auto; } }
 
-/* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the plain map link
-   above it always works). */
+/* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the Map row in Key facts
+   beside it always works). */
 .place-map { margin: var(--space-4) 0 var(--space-6); max-width: var(--measure); }
 .place-map iframe { display: block; width: 100%; height: 20rem; border: 1px solid var(--rule-strong); }
 
@@ -886,6 +886,19 @@ a.ftree-node:hover { border-color: var(--link); }
 .page-menu a:hover { color: var(--link); }
 .cite-page { margin-top: var(--space-7); padding-top: var(--space-3); border-top: 1px solid var(--rule);
              font-style: italic; font-size: var(--text-sm); color: var(--muted); max-width: none; }
+
+/* Place and event pages share the person page's head: a trail above the
+   page type (.crumbs), the summary, then Key facts beside a map
+   (.record-top, the map in .record-rail on a wide screen). */
+.crumbs { font-size: var(--text-sm); color: var(--muted); margin: 0 0 var(--space-3); }
+.crumbs a { color: var(--ink-soft); }
+.crumb-sep { color: var(--muted); padding: 0 var(--space-1); }
+.record-summary p { margin: 0 0 var(--space-2); }
+.record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
+.record-top-rail { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+@media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }
+.record-rail { margin: var(--space-5) 0 0; max-width: none; }
+.record-rail iframe { height: 16rem; }
 
 /* Index with dotted leaders — surname & place indexes, finding-aid style */
 ul.leaders, .index-list.leaders { list-style: none; padding: 0; max-width: var(--measure); }

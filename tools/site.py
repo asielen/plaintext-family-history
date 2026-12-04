@@ -9730,6 +9730,20 @@ class _SiteBuilder:
             'directions_url': f'https://www.openstreetmap.org/directions?to={lat}%2C{lon}',
         }
 
+    @staticmethod
+    def _map_embed_url(lat: float | None, lon: float | None) -> str | None:
+        """The embedded OpenStreetMap view a place or event page shows beside
+        its Key facts (owner decision, review 2026-07-16): a town-scale
+        window around one pin, or None without coordinates. It needs the
+        internet and is an empty frame without it; the page's map link
+        always works."""
+        if lat is None or lon is None:
+            return None
+        d_lat, d_lon = 0.03, 0.05
+        return ('https://www.openstreetmap.org/export/embed.html'
+                f'?bbox={lon - d_lon}%2C{lat - d_lat}%2C{lon + d_lon}%2C{lat + d_lat}'
+                f'&layer=mapnik&marker={lat}%2C{lon}')
+
     def _grave_place(self, burial: sqlite3.Row, page_dir: Path) -> dict | None:
         """Where one picked burial is, for the person page and the graves
         list: the registered place with its hierarchy and links, or the

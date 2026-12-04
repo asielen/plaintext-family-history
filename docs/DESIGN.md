@@ -39,6 +39,8 @@ design/
   view.css            the inline stylesheet for single-file views (system fonts)
 tools/templates/
   _icons.html         the site's icons, one Jinja macro
+  _page.html          the parts record pages share: trail, Key facts, menu,
+                      photo strip, Sources list, citation line
 ```
 
 Generated pages link the stylesheet, then the override:
@@ -125,6 +127,7 @@ The size scale is 13, 15, 17, 19, 26, 34, and 34 to 48 for the page title (`--te
 - **Key facts** (`dl.summary`, `dl.meta`): a label and its value per row, the label muted with a small icon before it, rows on light rules, the block under the thick rule. On a phone each label sits over its value.
 - **Family tree** (`.family-tree`, `.ftree-node`, `.ftree-union`): the Family section of a person page, boxes in rows (6px corners, a grey outline on `--surface`; the person's own box a 2px ink outline), each marriage on a black rule with its children on a hairline under it. Three views (Ancestors, Hourglass, Descendants) are switched by plain underlined words with no script (`.ftree-mode` radios); the chosen one is bold. A stepchild is a dashed box, a parent not yet recorded a dotted "Not recorded", and a living relative a muted "Private" in small capitals.
 - **Life at a glance** (`.glance`, `.lived-strip`): where the person lived, beside the timeline. Each place is its years in bold over the place's name; a span sits on the thick ink rule and a single record on a hairline, so the two differ without colour.
+- **Record page head** (`.crumbs`, `.page-kind`, `.record-summary`, `.record-top`, `.record-rail`): a place or an event page opens like a person page. A trail in small muted text ("Places › USA › Kansas", the separator hidden from screen readers), the page type in muted italic, the name, the summary in the serif at 19px, then Key facts with the map beside them on a wide screen (`.record-top-rail`) and under them on a phone. The parts come from `tools/templates/_page.html`, which the person page shares for its Sources list and citation line.
 - **Family sentences** (`.family-sentences`): a person's family written out ("Son of …", "Half-sister of …", "Wife of … (first marriage; he died) and … (second marriage)"), one sentence a line under a small "Family" heading on the thick rule. On a wide screen it sits beside Key facts (`.person-facts`, a two-column grid); on a phone it follows them.
 - **Icons** (`.icon`, from `tools/templates/_icons.html`): small line drawings on a 20-unit grid, one 1.5 stroke, drawn in `currentColor`. Each sits beside a word that says the same thing and is `aria-hidden`, so the page reads the same without it. `icon(name)` draws one by name; `label_icon(label)` draws the one that belongs to a label such as "Born", and nothing for a label it doesn't know. The set: born, baptized, married, people, home, work, died, buried, date, place, source, archive, research, photo, map, name, event. No icon library is used.
 - **Narrative** (`.prose`, `.home-intro`): biography, stories, notes and an event's story read in Playfair Display at 19px on a 780px line. Quotes in narrative are large italic serif with no bar.

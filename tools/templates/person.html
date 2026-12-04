@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, label_icon %}
+{% from "_page.html" import sources_list, cite_line %}
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="person">
@@ -416,9 +417,7 @@
 
   <h2 id="records">Sources</h2>
   {% if person.sources %}
-  <ol class="footnotes">
-    {% for s in person.sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
-  </ol>
+  {{ sources_list(person.sources) }}
   {% else %}
   <p class="empty">No sources cite this person yet.</p>
   {% endif %}
@@ -426,8 +425,7 @@
   {#- How to cite this page, and when its facts were last checked (#606).
       The date is the latest review of an accepted claim about the person,
       read from the records, so two builds print the same page. -#}
-  <p class="cite-page">Cite this page: "{{ person.name }}{% if person.years %} ({{ person.years }}){% endif %}." {{ site_title }}.
-    {%- if person.last_updated %} Facts last checked {{ person.last_updated }}.{% endif %}</p>
+  {{ cite_line(person.name ~ ((' (' ~ person.years ~ ')') if person.years else ''), site_title, person.last_updated) }}
 
   {%- if person.contribute_href %}
   <aside class="contribute"><p>Do you have a story, a photo or a correction for {{ person.name }}? <a href="{{ person.contribute_href }}">Tell me what you know</a>.</p></aside>
