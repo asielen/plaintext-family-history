@@ -47,8 +47,9 @@ page uses, scaled to a configurable depth and re-seeded per build mode; see
 One optional panel, off unless fha.yaml `site:` turns it on: "This month in
 the family" on the home page (`calendar`, from `_lib.family_calendar_events`),
 through this file's own privacy rules, not the engine's flags alone. The
-person page of a shared build draws no chart; its Family section is a plain
-family tree (`_person_family_tree`). The workbench (`fha serve`, the owner's
+person page's Family section is a plain family tree (`_person_family_tree`)
+and, under it, a chart of everyone who shares records with the person
+(`_person_shared_records`). The workbench (`fha serve`, the owner's
 private view) shows a completeness ring on each person page (drawn by
 `_lib.completeness_ring_svg` from `_lib.person_completeness`), with a pointer
 under each gap to what would fill it, and puts "This week in the family" on its home page in place
@@ -288,6 +289,10 @@ CODE MAP
                                  withheld people's rows left out without a trace
       ._source_texts           - the transcription and translation a page may print
       ._kin_line               - "Thomas Hartley's granddaughter", or ''
+      ._person_shared_records  - the Family section's chart of everyone who
+                                 shares records or photos with the person
+                                 (`_shared_record_people`, `_shared_photo_counts`,
+                                 `_swarm_group`; drawn by vendor/fha-swarm.js)
       ._claim_mark             - a claim against the person's page: agrees, says
                                  less, or conflicts (fha compare's rule)
       ._source_people_named    - "People named": part in the record and tie
@@ -4961,6 +4966,18 @@ def _json_for_script(obj) -> str:
             .replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026'))
 
 
+def _swarm_counts_text(sources: int, photos: int) -> str:
+    """"3 shared sources, 1 photograph": what one person on the shared-records
+    chart shares with the page's person, as the list without script and the
+    tooltip both say it."""
+    parts = []
+    if sources:
+        parts.append(f"{sources} shared source{'' if sources == 1 else 's'}")
+    if photos:
+        parts.append(f"{photos} photograph{'' if photos == 1 else 's'}")
+    return ', '.join(parts)
+
+
 def _journey_when(date_edtf, date_min, date_max) -> tuple[int, int] | None:
     """When a record puts someone at a stop on the family map's journey
     line: (the year the stop is labelled with, a finer sort key), or None
@@ -5548,6 +5565,18 @@ def media_file_name(alias_path: str) -> str:
 
 # A page's photo strip shows this many photos; the rest are in its gallery.
 _STRIP_MAX = 8
+# The person page's shared-records chart draws at most this many people,
+# the ones who share the most records; the rest are counted ("and 12 more").
+_SWARM_CAP = 60
+# The chart's four colour groups, nearest first, with the words its key uses.
+_SWARM_GROUPS = (('immediate', 'Immediate family'), ('close', 'Close family'),
+                 ('family', 'Other family'), ('other', 'Other connections'))
+# Blood relatives by (their generations up to the common ancestor, the
+# page person's): parents, grandparents, children, grandchildren and
+# brothers and sisters (half ones too) are immediate family; aunts, uncles,
+# nieces, nephews and first cousins are close family.
+_SWARM_IMMEDIATE_GENS = frozenset({(0, 1), (0, 2), (1, 0), (2, 0), (1, 1)})
+_SWARM_CLOSE_GENS = frozenset({(1, 2), (2, 1), (2, 2)})
 # A gallery page holds its first photos in the page itself and the rest in
 # its data file, shown this many at a time ("Show 60 more").
 _GALLERY_PAGE_SIZE = 60
@@ -5912,6 +5941,11 @@ class _SiteBuilder:
         self._completeness_ctx: dict | None = None
         # Built on first use by `_kinship_context` (relationship line + number).
         self._kinship: dict | None = None
+        # The shared-records chart's reading of the index, made once on the
+        # first person page (`_shared_record_people`), and the family graph
+        # it names relationships from when no home person gives one.
+        self._shared_records: tuple[dict, dict] | None = None
+        self._swarm_graph = None
         if self.derivative_cache is not None:
             workers, self._picture_setting_warning = _picture_workers_setting(site_cfg)
             if picture_pool and workers > 1:
@@ -9259,6 +9293,8 @@ class _SiteBuilder:
             'family_sentences': self._person_family_sentences(pid, page_dir),
             'kinship': self._person_kinship(pid),
             'family_tree': family_tree,
+            # Under the tree: everyone who shares records with the person.
+            'shared_records': self._person_shared_records(pid, page_dir),
             # One family group page link per marriage that has one.
             'family_groups': self._person_family_groups(pid, page_dir),
             # The key this person has on the Charts page (data/chart-data.js).
@@ -15833,6 +15869,220 @@ class _SiteBuilder:
         return {'lead_html': self._markup(lead) if lead else None,
                 'note': note, 'ahnentafel': number,
                 'see_how': f'../{see_how}' if see_how else None}
+
+    # - who shares records with the person (the shared-records chart) -
+
+    def _shared_record_people(self) -> tuple[dict, dict]:
+        """Once per build: who is in which record, as (people_of, sources_of):
+        source id -> the people in it, person id -> the sources they are in.
+
+        A person is in a record when a claim on it names them or the
+        record's own `people:` list does. A shared build counts only records
+        that have a page here and claims it shows (accepted, publishable,
+        not withheld for a living person's sake), and names only the people
+        those claims may name (`_shown_claim_people`'s rule). A merged
+        duplicate's old id counts as the person it was merged into. The
+        linked preview and the workbench count everything, as the person's
+        own Sources list does there."""
+        if self._shared_records is not None:
+            return self._shared_records
+        people_of: dict[str, set[str]] = {}
+        shown_id: dict[str, str | None] = {}
+
+        def shown(pid) -> str | None:
+            if pid not in shown_id:
+                meta = self.person_meta.get(pid)
+                if meta is None or (not self.linked and self._person_is_redacted(meta)):
+                    shown_id[pid] = None
+                else:
+                    shown_id[pid] = self._shown_row(meta)['id']
+            return shown_id[pid]
+
+        def source_ok(raw) -> str | None:
+            sid = normalize_id(str(raw)) if raw else None
+            if not sid or sid not in self.source_meta:
+                return None
+            return sid if (self.linked or sid in self.source_pages) else None
+
+        status = '' if self.linked else "AND c.status = 'accepted'"
+        for r in self.conn.execute(
+                'SELECT c.id, c.source_id, c.status, cp.person_id FROM claims c '
+                'JOIN claim_persons cp ON cp.claim_id = c.id '
+                f'WHERE c.source_id IS NOT NULL {status} ORDER BY c.id, cp.position'):
+            sid = source_ok(r['source_id'])
+            if sid is None:
+                continue
+            if not self.linked and (
+                    not self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])
+                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD):
+                continue
+            pid = shown(r['person_id'])
+            if pid:
+                people_of.setdefault(sid, set()).add(pid)
+        for r in self.conn.execute('SELECT source_id, person_id FROM source_people ORDER BY 1, 2'):
+            sid = source_ok(r['source_id'])
+            pid = shown(r['person_id']) if sid else None
+            if pid:
+                people_of.setdefault(sid, set()).add(pid)
+        sources_of: dict[str, set[str]] = {}
+        for sid, pids in people_of.items():
+            for pid in pids:
+                sources_of.setdefault(pid, set()).add(sid)
+        self._shared_records = (people_of, sources_of)
+        return self._shared_records
+
+    def _shared_photo_counts(self, pid: str) -> dict[str, int]:
+        """How many of the person's photographs each other person is also
+        tagged in, one count per physical photo (a front and its back are one
+        photo). Only the photos the person's own strip may show count
+        (`_photo_strip_keep`), so a shared build counts no photo it holds
+        back, and none showing a living or private person."""
+        if self.photos_conn is None:
+            return {}
+        counts: dict[str, int] = {}
+        for r in self._photo_strip_keep(self._person_photo_rows(pid), count_unmarked=False):
+            key = r['group_id'] or r['path']
+            try:
+                refs = self.photos_conn.execute(
+                    'SELECT DISTINCT pp.person_ref FROM photo_people pp '
+                    'JOIN photos ph ON pp.path = ph.path '
+                    'WHERE (ph.group_id = ? OR ph.path = ?) AND ph.path NOT LIKE ?',
+                    (key, key, f'{_MISSING_PREFIX}%')).fetchall()
+            except sqlite3.DatabaseError:
+                continue
+            seen: set[str] = set()
+            for ref in refs:
+                meta = self.person_meta.get(ref['person_ref'])
+                if meta is None:
+                    continue
+                other = self._shown_row(meta)['id']
+                if other != pid and other not in seen:
+                    seen.add(other)
+                    counts[other] = counts.get(other, 0) + 1
+        return counts
+
+    def _swarm_kin(self):
+        """The family graph the chart reads relationships from: the one the
+        relationship line under each name uses (`_kinship_context`, under
+        `_kinship_edge_ok`), or the same graph built here when the site has
+        no home person to give one. Returns (graph, life cache)."""
+        kc = self._kinship_context()
+        if kc['graph'] is not None:
+            return kc['graph'], kc['life_cache']
+        if self._swarm_graph is None:
+            self._swarm_graph = kin_graph(self.conn, None if self.linked else self._kinship_edge_ok)
+        return self._swarm_graph, kc['life_cache']
+
+    def _swarm_group(self, pid: str, other: str) -> tuple[str, str]:
+        """(group, words) for `other` on `pid`'s chart: how they are related
+        to the page's person in `fha relate`'s words ("wife", "first
+        cousin", '' for no tie), and which of the four colours that is.
+
+        Immediate family is parents, grandparents, a husband or wife,
+        brothers and sisters (half ones too), children and grandchildren,
+        with an adoptive, foster or step parent or child counted as a
+        parent or child.
+        Close family is aunts, uncles, nieces, nephews, first cousins and the
+        in-laws one marriage away: a husband's or wife's parents and brothers
+        and sisters, and a brother's, sister's, son's or daughter's husband
+        or wife. Anyone else with a tie is other family; no tie at all is
+        another connection."""
+        graph, life_cache = self._swarm_kin()
+        life = lambda p: person_life_dates(self.conn, p, life_cache)  # noqa: E731
+        rel = kin_relationship(graph, pid, other, life=life)
+        if rel['kind'] == 'none':
+            return 'other', ''
+        words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
+        # A parent who raised the child is immediate family, whatever the
+        # paper calls the tie: adoptive, foster or step, recorded as such,
+        # or a step-parent the records show as a parent's husband or wife.
+        raised = ('adoptive', 'foster', 'step')
+        if (graph.other_parents.get(pid, {}).get(other) in raised
+                or graph.other_parents.get(other, {}).get(pid) in raised):
+            return 'immediate', words
+
+        def parents(p: str) -> set[str]:
+            return set(graph.genetic_parents.get(p, ())) | set(graph.other_parents.get(p, {}))
+
+        if rel['kind'] == 'step' and (
+                any(other in graph.spouses.get(par, {}) for par in parents(pid))
+                or any(pid in graph.spouses.get(par, {}) for par in parents(other))):
+            return 'immediate', words
+
+        def gens(a: str, b: str) -> tuple[int, int] | None:
+            # The nearest common ancestor's distance from each of them, read
+            # straight off the graph's remembered ancestor lists: the groups
+            # need only the generations, and `blood_answer` would also work
+            # out half ties and every route, a large share of a big build.
+            anc_a, anc_b = graph.ancestors(a), graph.ancestors(b)
+            common = [(anc_a[c], anc_b[c]) for c in anc_a.keys() & anc_b.keys()]
+            return min(common, key=lambda g: (max(g), sum(g), g)) if common else None
+
+        if rel['kind'] == 'blood':
+            g = gens(other, pid)
+            if g in _SWARM_IMMEDIATE_GENS:
+                return 'immediate', words
+            if g in _SWARM_CLOSE_GENS:
+                return 'close', words
+            return 'family', words
+        if rel['kind'] == 'marriage':
+            spouses = graph.spouses.get(pid, {})
+            if other in spouses:
+                return 'immediate', words
+            # A husband's or wife's parent, brother or sister.
+            if any(gens(other, s) in ((0, 1), (1, 1)) for s in spouses):
+                return 'close', words
+            # A brother's, sister's, son's or daughter's husband or wife.
+            if any(gens(r, pid) in ((1, 1), (1, 0)) for r in graph.spouses.get(other, {})):
+                return 'close', words
+        return 'family', words
+
+    def _person_shared_records(self, pid: str, page_dir: Path) -> dict | None:
+        """The Family section's chart of everyone who shares records with
+        the person, or None when nobody does.
+
+        Each person named in the same records (`_shared_record_people`) or
+        tagged in the same photographs (`_shared_photo_counts`) is one
+        bubble, sized by the two counts together and coloured by how they
+        are related (`_swarm_group`). A shared build leaves out everyone its
+        charts leave out (`_tree_card_kind` is not 'shown': living, unknown,
+        restricted or by-request people, SPEC §21) with no trace. The
+        owner's preview draws everyone. The chart holds the `_SWARM_CAP`
+        people who share the most and says how many more there are. A
+        bubble links a page only when the person has one here."""
+        people_of, sources_of = self._shared_record_people()
+        src: dict[str, int] = {}
+        for sid in sources_of.get(pid, ()):
+            for other in people_of.get(sid, ()):
+                if other != pid:
+                    src[other] = src.get(other, 0) + 1
+        pho = self._shared_photo_counts(pid)
+        rows = []
+        for other in set(src) | set(pho):
+            meta = self.person_meta.get(other)
+            if meta is None or self._tree_card_kind(other) != 'shown':
+                continue
+            name = self._shown_row(meta)['name'] or fmt_id_display(other)
+            rows.append((other, name, src.get(other, 0), pho.get(other, 0)))
+        if not rows:
+            return None
+        rows.sort(key=lambda r: (-(r[2] + r[3]), -r[2], fold_accents(r[1]).casefold(), r[0]))
+        nodes = []
+        for other, name, n_src, n_pho in rows[:_SWARM_CAP]:
+            group, words = self._swarm_group(pid, other)
+            href = (_rel_href(self.persons_dir / _page_filename(other), page_dir)
+                    if other in self.person_pages else None)
+            nodes.append({'id': other, 'n': name, 'rel': words, 'g': group,
+                          's': n_src, 'p': n_pho, 'u': href})
+        name = self._shown_row(self.person_meta[pid])['name'] or fmt_id_display(pid)
+        present = {n['g'] for n in nodes}
+        return {
+            'name': name,
+            'nodes': [dict(n, counts=_swarm_counts_text(n['s'], n['p'])) for n in nodes],
+            'more': len(rows) - len(nodes),
+            'groups': [{'id': g, 'label': label} for g, label in _SWARM_GROUPS if g in present],
+            'json': _json_for_script({'name': name, 'nodes': nodes}),
+        }
 
     def _apex_ancestor(self, root_pid: str) -> str | None:
         """Walk `parent` edges up from `root_pid` and return the CLOSEST

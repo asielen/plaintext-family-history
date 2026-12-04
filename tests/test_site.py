@@ -6279,9 +6279,13 @@ class TreeExplorerCouplesTests(_Base):
     # - the built page (runs everywhere) -
 
 
-    def test_a_page_with_no_explorer_loads_no_d3(self):
+    def test_a_page_with_no_explorer_loads_no_explorer_script(self):
+        # D3 itself may load for the "Who shares records" chart; the
+        # explorer's own layout and renderer do not.
         case = self._case('C6')
-        self.assertNotIn('d3.min.js', self._read(f"persons/{case['seed']}.html"))
+        page = self._read(f"persons/{case['seed']}.html")
+        for name in ('d3-flextree.js', 'fha-tree.js', 'tree-adapter.js'):
+            self.assertNotIn(name, page)
 
     @unittest.skipUnless(_NODE, 'node is not installed')
     def test_a_private_couple_is_two_blank_cards_c13(self):
@@ -6473,7 +6477,9 @@ class TreeHourglassTests(_Base):
         case = self._case('C16')
         k = case['people']['k']
         self.assertFalse((self.out_dir / 'data' / f'tree_{k}_hourglass.json').exists())
-        self.assertNotIn('d3.min.js', self._read(f'persons/{k}.html'))
+        page = self._read(f'persons/{k}.html')
+        for name in ('d3-flextree.js', 'fha-tree.js', 'tree-adapter.js'):
+            self.assertNotIn(name, page)
 
 
     # - the drawing (node) -
@@ -13017,7 +13023,7 @@ class VendoredLibraryTests(_Base):
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
     OWN_CODE = {'fha-charts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-save-chart.js',
-                'fha-relate.js', 'fha-search.js', 'fha-site.js', 'fha-source.js',
+                'fha-relate.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
                 'fha-tree.js', 'tree-adapter.js'}
 
     def _readme_entries(self):
