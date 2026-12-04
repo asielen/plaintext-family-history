@@ -9,6 +9,7 @@ not known to be an adult, or a restricted one, leaves no row and no count
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -155,6 +156,40 @@ class FamilyGroupTests(_Base):
         # The children's own family pages link back up.
         self.assertIn('href="../families/p-aaaaaaaaaa_p-cccccccccc.html"',
                       self._read('persons/p-cccccccccc.html'))
+
+    def _labelled_couple(self, sex_a, sex_b):
+        self._seed_person('p-aaaaaaaaaa', 'Ann Bell', surname='Bell', sex=sex_a)
+        self._seed_person('p-bbbbbbbbbb', 'Bob Bell', surname='Bell', sex=sex_b)
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1900-01-01')
+        self._run(linked=False)
+        page = self._read(PAGE)
+        return page, re.findall(r'<p class="page-kind">(Husband|Wife|Spouse)</p>', page)
+
+    def test_a_known_husband_is_first_when_the_wife_has_no_sex(self):
+        # p-aaaa has no sex recorded, p-bbbb is a man: the man is the
+        # husband, and the other is a spouse, never labelled "Husband".
+        page, labels = self._labelled_couple('', 'M')
+        self.assertEqual(labels, ['Husband', 'Spouse'])
+        self.assertIn('Bob Bell &amp; Ann Bell', page)
+
+    def test_a_known_wife_is_second_when_the_husband_has_no_sex(self):
+        page, labels = self._labelled_couple('F', '')
+        self.assertEqual(labels, ['Spouse', 'Wife'])
+        self.assertIn('Bob Bell &amp; Ann Bell', page)
+
+    def _spouse_twice(self, a, b):
+        page, labels = self._labelled_couple(a, b)
+        self.assertEqual(labels, ['Spouse', 'Spouse'])
+        self.assertIn('Ann Bell &amp; Bob Bell', page)
+
+    def test_neither_sex_known_reads_spouse_twice(self):
+        self._spouse_twice('', '')
+
+    def test_two_women_read_spouse_twice(self):
+        self._spouse_twice('F', 'F')
+
+    def test_two_men_read_spouse_twice(self):
+        self._spouse_twice('M', 'M')
 
     def test_a_stepchild_is_not_the_couples_child(self):
         self._seed_person('p-aaaaaaaaaa', 'Calvin Hartley', surname='Hartley')

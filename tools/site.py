@@ -11505,9 +11505,9 @@ class _SiteBuilder:
         marriage. Worked out once, before any page links to one, so a link
         never points at a page that was not built.
 
-        The key is the two ids in order (`p-a_p-b`); the man is named first
-        when the records give one man and one woman, else the order of the
-        ids."""
+        The key is the two ids in order (`p-a_p-b`). The pair is in the
+        order the page names them (`_family_roles`): a recorded man first,
+        else a recorded woman second, else the order of the ids."""
         if self._family_cache is not None:
             return self._family_cache
         couples: dict[str, tuple[str, str]] = {}
@@ -11521,12 +11521,35 @@ class _SiteBuilder:
                         or self._tree_card_kind(other) != 'shown'):
                     continue
                 a, b = sorted((pid, other))
-                sex = {p: ((self.person_meta[p]['sex'] or '').strip().upper()[:1]
-                           if p in self.person_meta else '') for p in (a, b)}
-                pair = (b, a) if (sex[a], sex[b]) == ('F', 'M') else (a, b)
-                couples[f'{a}_{b}'] = pair
+                couples[f'{a}_{b}'] = self._family_roles(a, b)[0]
         self._family_cache = couples
         return couples
+
+    def _family_roles(self, a: str, b: str) -> tuple[tuple[str, str], tuple[str, str]]:
+        """The order a family group page names a couple in, and the word
+        over each: ((first, second), (word, word)). A man the records call
+        male is first and labelled "Husband"; a woman they call female is
+        second and labelled "Wife". Anyone whose sex is not recorded, and
+        both of a couple of one sex, are labelled "Spouse", so a wife is
+        never put in the husband's box by a guess. With no man or woman to
+        place, the ids decide the order."""
+        def sex(p: str) -> str:
+            meta = self.person_meta.get(p)
+            return ((meta['sex'] if meta is not None else '') or '').strip().upper()[:1]
+        sa, sb = sex(a), sex(b)
+        if sa == 'M' and sb != 'M':
+            first, second = a, b
+        elif sb == 'M' and sa != 'M':
+            first, second = b, a
+        elif sb == 'F' and sa != 'F':
+            first, second = a, b
+        elif sa == 'F' and sb != 'F':
+            first, second = b, a
+        else:
+            return (a, b), ('Spouse', 'Spouse')
+        words = ('Husband' if sex(first) == 'M' else 'Spouse',
+                 'Wife' if sex(second) == 'F' else 'Spouse')
+        return (first, second), words
 
     def _family_href(self, a: str, b: str, page_dir: Path) -> str | None:
         """The link to the family group page of `a` and `b`, from `page_dir`,
@@ -11678,6 +11701,7 @@ class _SiteBuilder:
             w = self._family_member(wife, page_dir)
             children = self._family_children(husband, wife, page_dir)
             title = f"{h['name']} & {w['name']}"
+            h['role'], w['role'] = self._family_roles(husband, wife)[1]
             self._write_page(path, 'family.html', {
                 'root_prefix': '..',
                 'family': {'title': title, 'husband': h, 'wife': w,

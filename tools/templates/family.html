@@ -26,9 +26,9 @@
   </dl>
 
   <div class="family-couple">
-  {%- for role, p in (('Husband', f.husband), ('Wife', f.wife)) %}
-    <section class="family-spouse" aria-label="{{ role }}">
-      <p class="page-kind">{{ role }}</p>
+  {%- for p in (f.husband, f.wife) %}
+    <section class="family-spouse" aria-label="{{ p.role }}">
+      <p class="page-kind">{{ p.role }}</p>
       <h2>{% if p.url %}<a href="{{ p.url }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}</h2>
       <dl class="summary">
         {%- if p.years %}<dt>Lived</dt><dd>{{ p.years }}</dd>{% endif %}
