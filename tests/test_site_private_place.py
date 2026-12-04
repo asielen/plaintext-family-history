@@ -233,7 +233,7 @@ class SharedSitePagesTests(_Built):
     def test_event_page_names_the_town(self) -> None:
         page = self.page(f'events/{FUNERAL}.html')
         self.assertNotIn(PRIVATE, page)
-        self.assertRegex(page, 'Place</dt><dd>' + FAIRVIEW_LINK + '</dd>')
+        self.assertRegex(page, 'Where</dt><dd>' + FAIRVIEW_LINK + '</dd>')
 
     def test_events_index_names_the_town(self) -> None:
         page = self.page('events.html')

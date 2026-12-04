@@ -18779,7 +18779,8 @@ class PublicEvent:
     when a damaged marker withholds it; its other links (citations, the
     people shown) are left for the surface's prose renderer. `sources`,
     `claims` and `photos` ((source id, picture path)) are each public on
-    their own by the surface's rules."""
+    their own by the surface's rules. `series` is the owner's `series:`
+    text; a surface lists only the shown events that share it."""
     id: str
     title: str
     kind: str
@@ -18796,6 +18797,9 @@ class PublicEvent:
     # The day the owner made the record (`created:`), as written: the site's
     # "What's new" page lists a new event page in that month.
     created: str | None = None
+    # `series:` as the owner wrote it (SPEC §15a); events whose `series_key`
+    # match are one series, and the site lists the shown ones together.
+    series: str = ''
 
 
 def _event_marker_type(value: Any) -> str | None:
@@ -18933,7 +18937,8 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
         group=event.subjects_form == SUBJECTS_NONE,
         subjects=tuple(links.subjects), people=tuple(people), story=story,
         sources=tuple(sources), claims=claims, photos=tuple(photos),
-        created=None if event.created is None else str(event.created))
+        created=None if event.created is None else str(event.created),
+        series=str(event.series or ''))
 
 
 def _event_public_story(story: str, rules: EventPrivacyRules,

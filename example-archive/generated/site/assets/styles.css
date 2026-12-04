@@ -92,11 +92,6 @@
   --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
   --branch-7: var(--warm-grey);
 
-  /* — Family tree boxes: pale blue for the father's side (and for men),
-       lilac for the mother's side (and for women). Trees only. — */
-  --tree-blue:  #e3ecf6;
-  --tree-lilac: #eee5f4;
-
   /* — Type — */
   --font-serif:   'Playfair Display', Georgia, 'Times New Roman', serif;  /* headings, narrative */
   --font-display: 'Playfair Display', Georgia, serif;                     /* site and page titles */
@@ -169,8 +164,6 @@
     --branch-1: var(--clay);  --branch-2: var(--sage);   --branch-3: var(--ochre);
     --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
     --branch-7: var(--warm-grey);
-    --tree-blue:  #22303f;
-    --tree-lilac: #33283d;
   }
 }
 
@@ -188,7 +181,6 @@ html:root[data-fha-light] {
   --status-suggested-fg: #34506e; --status-rejected-fg: #444;
   --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
   --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
-  --tree-blue: #e3ecf6; --tree-lilac: #eee5f4;
   color-scheme: light;
 }
 
@@ -283,15 +275,22 @@ img { max-width: 100%; height: auto; }
 .site-nav a[aria-current="page"] { font-weight: 700; box-shadow: 0 2px 0 var(--ink); }
 
 /* The banner (site.hero on the home page). The sheet rides up over its foot,
-   so the band keeps that strip clear in its bottom padding. The owner's
-   family line, title and tagline sit on the sheet, under the picture. With
-   no picture set, the band is plain space. */
+   so the band keeps that strip clear in its bottom padding. The picture sits
+   behind; the owner's title and tagline sit in the flow at the top right, so
+   a long tagline or a narrow phone makes the band taller instead of sliding
+   the words under the sheet. With no picture set, the band is plain space. */
 .site-hero { position: relative; margin: 0; min-height: clamp(7.5rem, 22vw, 15.625rem);
              display: flex; justify-content: flex-end; align-items: flex-start;
              padding: var(--space-3) var(--space-4) calc(var(--sheet-overlap) + var(--space-3));
              background: var(--surface-sunken); overflow: hidden; }
 .site-hero img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .site-hero-default { min-height: 6rem; background: none; }
+.site-hero-text { position: relative; max-width: 60%;
+                  text-align: right; background: color-mix(in srgb, var(--paper) 88%, transparent);
+                  padding: var(--space-2) var(--space-3); }
+@media (max-width: 32rem) { .site-hero-text { max-width: 100%; } }
+.site-hero-title { font-family: var(--font-serif); font-style: italic; font-size: var(--text-lg); }
+.site-hero-tagline { font-style: italic; font-size: var(--text-sm); color: var(--muted); }
 
 /* The sheet. */
 main { position: relative; max-width: var(--content-max); margin: var(--space-5) auto 0;
@@ -325,86 +324,8 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; mar
 .tag-pill + .tag-pill::before { content: "\00b7"; font-style: normal; padding: 0 0.45em; }
 
 /* Homepage intro (notes/home.md). First paragraph reads as a lead. */
-.home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); }
+.home-intro { max-width: var(--measure-prose); }
 .home-intro > p:first-child { color: var(--ink-soft); }
-
-/* The home page: the family line over the site's name, one sentence, the
-   search box and the featured ancestor beside them; then the featured
-   article, the family lines and the other ways in. Plain words and hairlines,
-   as everywhere; the only boxes are the image cards. */
-.home-top { display: flex; flex-wrap: wrap; gap: var(--space-5) var(--space-7); align-items: stretch; }
-.home-welcome { flex: 3 1 22rem; display: flex; flex-direction: column; justify-content: center; }
-.home-welcome h1 { margin: var(--space-1) 0 var(--space-3); }
-.home-lede { font-size: var(--text-lg); max-width: 35rem; margin: 0 0 var(--space-4); }
-.site-search.home-search { position: relative; margin: 0; max-width: 35rem; width: 100%;
-                           order: 0; align-self: stretch; }   /* not the header box's place */
-.site-search.home-search input { width: 100%; font-size: var(--text-base); padding: 0.6em 0.2em; }
-.home-examples { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
-.home-ancestor { flex: 1 1 16rem; max-width: 26rem; display: flex; flex-direction: column;
-                 color: var(--ink); text-decoration: none; }
-.home-ancestor-photo-link { display: block; }
-a.home-ancestor-name { color: var(--ink); text-decoration: none; }
-.home-ancestor:hover a.home-ancestor-name, a.home-ancestor-name:focus-visible { color: var(--link); }
-.home-ancestor-photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
-                       border-radius: var(--radius-md); background: var(--surface-sunken); }
-.home-ancestor-none { display: flex; align-items: center; justify-content: center;
-                      color: var(--muted); font-style: italic; font-size: var(--text-sm); }
-.home-ancestor-text { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); }
-.home-ancestor-name { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; line-height: 1.25; }
-.home-ancestor-line { font-size: var(--text-base); color: var(--ink-soft); }
-.home-section { margin-top: var(--space-7); }
-/* "From the newspapers": the headline and the article's opening lines in
-   the narrative serif, under the thick rule. */
-.featured-article { margin-top: var(--space-7); border-top: var(--rule-heavy); padding-top: var(--space-3); }
-.featured-article h2 { margin: var(--space-1) 0 var(--space-2); }
-.featured-article h2 a { color: var(--ink); text-decoration: none; }
-.featured-article h2 a:hover { color: var(--link); }
-.featured-opening { font-family: var(--font-serif); font-size: var(--text-lg); line-height: 1.75;
-                    max-width: var(--measure-prose); margin: 0 0 var(--space-2); }
-.featured-more { margin: 0; }
-/* "Start with a family line": one card per family name, its places in
-   the order the family reached them. */
-ul.family-lines { list-style: none; padding: 0; margin: var(--space-3) 0 0;
-                  display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--space-4); }
-.family-line { display: flex; flex-direction: column; gap: var(--space-1); height: 100%;
-               border-top: var(--rule-heavy); padding-top: var(--space-2); color: var(--ink); text-decoration: none; }
-.family-line-name { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; }
-.family-line:hover .family-line-name { color: var(--link); }
-.family-line-detail { font-size: var(--text-sm); color: var(--ink-soft); }
-.family-line-count { font-size: var(--text-xs); color: var(--muted); font-style: italic; }
-/* "Or explore another way": three columns that stack on a phone. */
-.home-ways { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-7); }
-.home-way { flex: 1 1 16rem; }
-.home-way h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
-               border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2); }
-.home-way h3:first-child { margin-top: var(--space-3); }
-
-/* A story page (story.html): the narrative serif on its 780px line, with
-   "In this story" beside it on a wide screen and under it on a phone. A
-   figure in a story is numbered ("Fig. 1") and links its photo page. */
-.story-summary { font-size: var(--text-lg); max-width: var(--measure-prose); margin: var(--space-2) 0 var(--space-1); }
-.story-years { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
-.story-layout { display: flex; flex-wrap: wrap; gap: var(--space-5) var(--space-7); align-items: flex-start; }
-.story-body { flex: 999 1 30rem; min-width: 0; }
-.story-body h2 { margin-top: var(--space-6); }
-.story-panel { flex: 1 1 15rem; border-top: var(--rule-heavy); padding-top: var(--space-2); }
-.story-panel h2 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700; margin: 0 0 var(--space-2); }
-.story-panel dl.meta { margin: 0; }
-figure.embed .fig-num { font-style: normal; font-weight: 700; }
-figure.embed a { display: block; }
-/* The Stories index (stories.html): one card per written story, then the
-   newspaper stories as a plain list. */
-ul.story-cards { list-style: none; padding: 0; margin: var(--space-3) 0 0;
-                 display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--space-5); }
-.story-card { display: flex; flex-direction: column; gap: var(--space-1); height: 100%;
-              border-top: var(--rule-heavy); padding-top: var(--space-2); color: var(--ink); text-decoration: none; }
-.story-card-title { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; line-height: 1.25; }
-.story-card:hover .story-card-title { color: var(--link); }
-.story-card-summary { color: var(--ink-soft); }
-.story-card-years { color: var(--muted); font-style: italic; font-size: var(--text-sm); }
-ul.story-list { list-style: none; padding: 0; margin: 0; }
-ul.story-list li { padding: 0.4em 0; border-bottom: 1px solid var(--rule); }
-ul.story-list .index-line { display: block; }
 
 /* A figure: centred, up to 640px, caption beneath in italic. Photo embeds in
    prose (`![[S-id|Caption]]`) use it. A big scan is height-capped. */
@@ -772,6 +693,17 @@ table.claims thead th { background: none; border-bottom: 1px solid var(--rule);
    beside it always works). */
 .place-map { margin: var(--space-4) 0 var(--space-6); max-width: var(--measure); }
 .place-map iframe { display: block; width: 100%; height: 20rem; border: 1px solid var(--rule-strong); }
+/* An event page's rail: a small map, then "Part of a series", the other
+   events in date order on light rules, this one in bold with no fill. */
+.place-map.event-map { margin: 0 0 var(--space-4); }
+.event-map iframe { height: 12rem; }
+.event-series .facts-head { margin-top: 0; border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
+.series-list { list-style: none; margin: 0; padding: 0; font-size: var(--text-sm); }
+.series-list li { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+.series-list li.series-this { font-weight: 700; }
+.series-date { display: block; color: var(--muted); font-size: var(--text-xs); font-weight: 400;
+               font-variant-numeric: tabular-nums; }
+.event-claims { padding-left: 1.2em; }
 
 /* Statuses read as words in the status ink, not tinted pills */
 .status { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
@@ -944,74 +876,6 @@ a.ftree-node:hover { border-color: var(--link); }
 .ftree-key { font-size: var(--text-xs); }
 @media print { .ftree-mode, .ftree-label { display: none; } }
 
-/* The Charts page (charts.html, vendor/fha-charts.js): one style for the
-   fan, pedigree and descendants. Boxes are tree boxes on --surface; with
-   "Shade by branch" the father's side is pale blue and the mother's lilac.
-   A dashed box is a parent not recorded yet, "Private" a living relative,
-   a faded box a line resting on weak proof. Controls are plain words. */
-.chart-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
-                  margin: var(--space-2) 0; font-size: var(--text-sm); }
-.chart-types { display: inline-flex; gap: var(--space-3); }
-.chart-word, .chart-link { background: none; border: 0; padding: 0; font: inherit; color: var(--ink);
-  cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong); }
-.chart-word[aria-pressed="true"] { font-weight: 700; text-decoration-color: var(--ink); }
-.chart-link { color: var(--link); font-size: var(--text-sm); }
-.chart-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: baseline; }
-.chart-selection { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2);
-                   display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; }
-.chart-sheet { margin: var(--space-3) 0; }
-.chart-body { overflow-x: auto; }
-/* On screen a chart keeps its own size and scrolls sideways when the
-   screen is narrower, so names stay readable on a phone; the preview and
-   the printer fit it to the paper. */
-.chart-body svg { display: block; max-width: none; height: auto; margin: 0 auto; }
-.chart-body .chart-fallback svg { max-width: 100%; }
-.chart-body svg.chart-fan { width: 100%; min-width: 30rem; max-width: 52rem; }
-.chart-sheet.chart-preview .chart-body svg, .chart-tile svg { width: 100%; height: auto; }
-.family-chart { font-family: var(--font-sans); }
-.family-chart .chart-node { cursor: pointer; }
-.family-chart .chart-node:focus { outline: none; }
-.family-chart .chart-node rect, .family-chart .chart-node path { fill: var(--surface); stroke: var(--rule-strong); stroke-width: 1; }
-.family-chart .chart-node text { fill: var(--ink); }
-.family-chart .chart-years { fill: var(--muted); }
-.family-chart.chart-shaded .chart-side-1 rect, .family-chart.chart-shaded .chart-side-1 path { fill: var(--tree-blue); }
-.family-chart.chart-shaded .chart-side-2 rect, .family-chart.chart-shaded .chart-side-2 path { fill: var(--tree-lilac); }
-.family-chart .chart-root rect { stroke: var(--ink); stroke-width: 2; }
-.family-chart .chart-hub path, .family-chart .chart-hub circle { fill: var(--ink); stroke: var(--ink); }
-.family-chart .chart-hub text { fill: var(--paper); }
-.family-chart .chart-private rect, .family-chart .chart-private path { fill: var(--paper); }
-.family-chart .chart-private text { fill: var(--muted); font-variant: small-caps; letter-spacing: var(--tracking-caps); }
-.family-chart .chart-spouse text { fill: var(--ink-soft); }
-.family-chart .chart-empty rect, .family-chart .chart-empty path { fill: none; stroke: var(--rule-strong); stroke-dasharray: 4 3; }
-.family-chart .chart-empty-text { fill: var(--muted); font-style: italic; }
-.family-chart .chart-weak { opacity: 0.55; }
-.family-chart .chart-weak rect, .family-chart .chart-weak path { stroke-dasharray: 2 2; }
-.family-chart .chart-guess text { font-style: italic; }
-.family-chart .chart-guess rect, .family-chart .chart-guess path { stroke-dasharray: 1 3; stroke: var(--ink-soft); }
-.family-chart .chart-line { fill: none; stroke: var(--rule-strong); stroke-width: 1.2; }
-.family-chart .chart-line-weak { stroke-dasharray: 6 2 1 2; }
-.family-chart .chart-line-guess { stroke-dasharray: 1 3; }
-.family-chart .chart-selected rect, .family-chart .chart-selected path,
-.family-chart .chart-node:focus-visible rect, .family-chart .chart-node:focus-visible path { stroke: var(--link); stroke-width: 2.5; }
-.chart-print-head { display: none; border-top: 1px solid var(--ink); padding-top: var(--space-1);
-                    font-size: var(--text-xs); }
-.chart-print-head p { margin: 0; }
-.chart-print-title { font-weight: 700; }
-.chart-print-legend, .chart-print-from { color: var(--muted); }
-/* The print preview: the chart on an outline of the chosen paper. */
-.chart-sheet.chart-preview { border: 1px solid var(--rule-strong); padding: 3%; margin: var(--space-3) auto;
-  display: flex; flex-direction: column; aspect-ratio: 11 / 8.5; max-width: 62rem; background: var(--paper); }
-.chart-sheet.chart-preview .chart-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.chart-sheet.chart-preview .chart-body svg { max-height: 100%; width: auto; max-width: 100%; }
-.chart-sheet.chart-preview .chart-print-head { display: block; }
-[data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 8.5 / 11; max-width: 40rem; }
-[data-paper="a4"] .chart-sheet.chart-preview, [data-paper="a3"] .chart-sheet.chart-preview { aspect-ratio: 297 / 210; }
-[data-paper="a4"][data-orient="portrait"] .chart-sheet.chart-preview,
-[data-paper="a3"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 210 / 297; }
-[data-paper="tabloid"] .chart-sheet.chart-preview { aspect-ratio: 17 / 11; }
-[data-paper="tabloid"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 11 / 17; }
-.chart-tiles-print { display: none; }
-
 /* Life at a glance: where the person lived (.lived-strip) beside the
    timeline. A span sits on a thick ink rule, a single record on a hairline,
    so the difference never rests on colour. */
@@ -1041,54 +905,11 @@ a.ftree-node:hover { border-color: var(--link); }
 .crumbs a { color: var(--ink-soft); }
 .crumb-sep { color: var(--muted); padding: 0 var(--space-1); }
 .record-summary p { margin: 0 0 var(--space-2); }
-.record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
 .record-top-rail { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 @media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }
 .record-rail { margin: var(--space-5) 0 0; max-width: none; }
 .record-rail iframe { height: 16rem; }
-
-/* "Who was here, when": one row per person on one year axis. A bar is a
-   span of years on the thick ink rule and a dot a single record, drawn with
-   borders so they print; the years are written at the end of each row, so
-   the drawing is never the only way to read it. A dashed row is someone
-   known to have been here with no dates yet. */
-.who-chart { border-top: var(--rule-heavy); margin-top: var(--space-3); font-size: var(--text-sm); }
-.who-row { display: grid; grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr) minmax(6rem, 12rem);
-           gap: var(--space-3); align-items: center; padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
-.who-axis { border-bottom: none; color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.who-track { position: relative; height: 1rem; }
-.who-axis .who-track { height: 1.2rem; }
-.who-tick { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
-.who-bar { position: absolute; top: 0.3rem; height: 0; border-top: 0.4rem solid var(--ink); min-width: 0.4rem; }
-.who-mark { position: absolute; top: 0.2rem; width: 0; height: 0; border: 0.3rem solid var(--ink);
-            border-radius: 50%; transform: translateX(-50%); }
-.who-unknown .who-track::before { content: ""; position: absolute; left: 0; right: 0; top: 0.45rem;
-            border-top: 2px dashed var(--rule-strong); }
-.who-years { font-variant-numeric: tabular-nums; color: var(--ink-soft); }
-.who-unknown .who-years { color: var(--muted); font-style: italic; }
-.who-ties { display: block; color: var(--muted); font-size: var(--text-xs); }
-.who-more summary { cursor: pointer; padding: var(--space-2) 0; text-decoration: underline; }
-@media (max-width: 40rem) {
-  .who-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
-  .who-axis { display: none; }
-}
-
-/* A place's timeline: "Show town history" mixes the place's own dated
-   names in as lighter lines, with no script (the box sits before
-   .timeline). */
-.tl-toggle { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.tl-toggle-label { cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong);
-                   font-size: var(--text-sm); }
-.tl-toggle:checked + .tl-toggle-label { font-weight: 700; text-decoration-color: var(--ink); }
-.tl-toggle:focus-visible + .tl-toggle-label { outline: 2px solid var(--link); outline-offset: 2px; }
-.tl-toggle:not(:checked) + .tl-toggle-label .tl-hide,
-.tl-toggle:checked + .tl-toggle-label .tl-show { display: none; }
-.tl-toggle:not(:checked) ~ .timeline .tl-context,
-.tl-toggle:not(:checked) ~ .timeline .tl-group-context { display: none; }
-.timeline .tl-people { color: var(--muted); font-size: var(--text-sm); }
-.timeline .tl-then { color: var(--muted); font-size: var(--text-sm); }
-@media print { .tl-toggle, .tl-toggle-label { display: none; } }
 
 /* Index with dotted leaders — surname & place indexes, finding-aid style */
 ul.leaders, .index-list.leaders { list-style: none; padding: 0; max-width: var(--measure); }
@@ -1354,44 +1175,6 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 .wall-face { width: 28px; height: 28px; object-fit: cover; vertical-align: middle;
              border: 1px solid var(--rule-strong); background: var(--surface-sunken); }
 
-/* Printing a chart (charts.html). The page sets data-paper and
-   data-orient on <body> from the print preview, and each pair names its
-   own @page, so the paper the preview shows is the paper asked for. A
-   browser that ignores @page size prints on the paper its print window
-   says, and the preview's note says so. */
-@page chart-letter-landscape  { size: letter landscape; margin: 1cm; }
-@page chart-letter-portrait   { size: letter portrait;  margin: 1cm; }
-@page chart-a4-landscape      { size: A4 landscape;     margin: 1cm; }
-@page chart-a4-portrait       { size: A4 portrait;      margin: 1cm; }
-@page chart-tabloid-landscape { size: 17in 11in;        margin: 1cm; }
-@page chart-tabloid-portrait  { size: 11in 17in;        margin: 1cm; }
-@page chart-a3-landscape      { size: A3 landscape;     margin: 1cm; }
-@page chart-a3-portrait       { size: A3 portrait;      margin: 1cm; }
-@media print {
-  .charts-page[data-paper="letter"][data-orient="landscape"] main { page: chart-letter-landscape; --chart-h: 6.6in; }
-  .charts-page[data-paper="letter"][data-orient="portrait"] main { page: chart-letter-portrait; --chart-h: 9.1in; }
-  .charts-page[data-paper="a4"][data-orient="landscape"] main { page: chart-a4-landscape; --chart-h: 160mm; }
-  .charts-page[data-paper="a4"][data-orient="portrait"] main { page: chart-a4-portrait; --chart-h: 245mm; }
-  .charts-page[data-paper="tabloid"][data-orient="landscape"] main { page: chart-tabloid-landscape; --chart-h: 9.1in; }
-  .charts-page[data-paper="tabloid"][data-orient="portrait"] main { page: chart-tabloid-portrait; --chart-h: 15.1in; }
-  .charts-page[data-paper="a3"][data-orient="landscape"] main { page: chart-a3-landscape; --chart-h: 245mm; }
-  .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; }
-  .charts-page .site-header, .charts-page .site-footer, .charts-page h1, .charts-page .index-lede,
-  .chart-tools, .chart-selection, .chart-links, .chart-paper-note { display: none !important; }
-  .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
-  .chart-body { overflow: visible; }
-  .chart-body svg, .chart-tile svg,
-  .chart-sheet.chart-preview .chart-body svg { max-height: var(--chart-h, 6.6in); width: 100%; max-width: 100%; }
-  .chart-sheet.chart-preview .chart-body { display: block; overflow: visible; }
-  .chart-print-head { display: block; }
-  .family-chart { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .family-chart .chart-selected rect, .family-chart .chart-selected path { stroke: var(--rule-strong); stroke-width: 1; }
-  .chart-tiled .chart-sheet { display: none; }
-  .chart-tiled .chart-tiles-print { display: block; }
-  .chart-tile { break-after: page; }
-  .chart-tile:last-child { break-after: auto; }
-}
-
 @media print {
   @page { margin: 1.5cm; }
   .site-nav, .site-search, .site-hero, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
@@ -1400,7 +1183,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .contribute, .page-menu,
   .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle, .lightbox,
-  .gallery-map, .home-examples, [data-featured-another] { display: none !important; }
+  .gallery-map { display: none !important; }
   .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
   .photo-viewport { background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
@@ -1413,7 +1196,6 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
     --status-suggested-fg: #34506e; --status-rejected-fg: #444;
     --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
     --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
-    --tree-blue: #e3ecf6; --tree-lilac: #eee5f4;
     color-scheme: light;
   }
   html, body { background: #fff; color: #000; }

@@ -1,71 +1,123 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, label_icon %}
+{% from "_page.html" import crumbs, key_facts, page_menu, photo_strip, sources_list, cite_line %}
 {% block title %}{{ event.title }} - {{ site_title }}{% endblock %}
 {% block content %}
-{#- One wedding, funeral or reunion (SPEC §15a), built only from the shared
-    reader's public view (SPEC §21a): the people it may name, the story with
-    living and restricted names already taken out, and the records and photos
-    this site shows on their own. Nothing here says anyone was left off. -#}
+{#- One wedding, funeral or reunion (SPEC §15a), laid out like a person's
+    page and built only from the shared reader's public view (SPEC §21a):
+    the people it may name, the story with living and restricted names
+    already taken out, the other public events of its series, and the
+    records and photos this site shows on their own. Nothing here says
+    anyone or anything was left off. An event has no timeline of its own. -#}
 <article class="event">
+  {{ crumbs(event.crumbs) }}
+  <p class="page-kind">{{ event.kind_line }}</p>
   <h1>{{ event.title }}</h1>
-  {% if event.kind %}<p class="ids">{{ event.kind }}</p>{% endif %}
+  {% if event.summary_html %}<div class="person-summary record-summary">{{ event.summary_html }}</div>{% endif %}
 
-  <dl class="meta">
-    {% if event.date %}<dt>{{ icon('date') }}Date</dt><dd>{{ event.date }}</dd>{% endif %}
-    {% if event.place_html %}<dt>{{ icon('place') }}Place</dt><dd>{{ event.place_html }}</dd>{% endif %}
-    {% if event.subjects %}<dt>{{ icon('people') }}Whose event</dt><dd>{{ event.subjects | join(', ') }}</dd>{% endif %}
-    {% if event.others %}<dt>{{ icon('people') }}{% if event.group %}Who was there{% else %}Also there{% endif %}</dt><dd>{{ event.others | join(', ') }}</dd>{% endif %}
-  </dl>
-
-  {% if event.story_html %}
-  <h2>The story</h2>
-  <div class="prose">{{ event.story_html }}</div>
-  {% endif %}
-
-  {% if event.photos %}
-  <h2>Photographs</h2>
-  <div class="photo-strip">
-    {% for p in event.photos %}
-    <figure>
-      {% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ event.title }}"></a>
-    </figure>
-    {% endfor %}
+  {% if event.facts or event.map_embed_url or event.series %}
+  <div class="record-top{% if event.map_embed_url or event.series %} record-top-rail{% endif %}">
+    {% if event.facts %}<div class="record-facts">{{ key_facts(event.facts) }}</div>{% endif %}
+    {% if event.map_embed_url or event.series %}
+    <div class="record-rail">
+      {% if event.map_embed_url %}
+      {#- Needs the internet; an empty frame without it. The place's own
+          page and its map link always work. -#}
+      <figure class="place-map event-map">
+        <iframe src="{{ event.map_embed_url }}" title="Map of {{ event.place_name }}"
+                loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+      </figure>
+      {% endif %}
+      {% if event.series %}
+      {#- The other events the owner grouped with this one (`series:`), in
+          date order, this one in bold. Only events this site shows are
+          listed, and nothing says how many are not. -#}
+      <section class="event-series" aria-labelledby="series-head">
+        <p class="facts-head" id="series-head">Part of a series: {{ event.series.name }}</p>
+        <ol class="series-list">
+          {% for s in event.series.events %}<li{% if s.current %} class="series-this" aria-current="page"{% endif %}>{% if s.date %}<span class="series-date">{{ s.date }}</span> {% endif %}{{ s.html }}</li>
+          {% endfor %}
+        </ol>
+      </section>
+      {% endif %}
+    </div>
+    {% endif %}
   </div>
-  {%- if event.gallery %}
-  <p class="photo-strip-more"><a href="{{ event.gallery.href }}">See all {{ '{:,}'.format(event.gallery.count) }} photo{{ '' if event.gallery.count == 1 else 's' }}</a></p>
-  {%- endif %}
   {% endif %}
 
-  {% if event.claims %}
-  <h2>What the records say</h2>
-  <table class="claims">
-    <thead><tr><th>Type</th><th>Value</th><th>Date</th><th>Place</th><th>Source</th></tr></thead>
+  {%- set menu = [] %}
+  {%- if event.people %}{% set _ = menu.append(('who-was-there', 'Who was there')) %}{% endif %}
+  {%- if event.story_html %}{% set _ = menu.append(('story', 'Story')) %}{% endif %}
+  {%- if event.stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
+  {%- if event.photos %}{% set _ = menu.append(('photos', 'Photos')) %}{% endif %}
+  {%- if event.claims %}{% set _ = menu.append(('what-the-records-say', 'What the records say')) %}{% endif %}
+  {%- if event.sources %}{% set _ = menu.append(('records', 'Sources')) %}{% endif %}
+  {{ page_menu(menu) }}
+
+  {% if event.people %}
+  <section id="who-was-there">
+  <h2>Who was there</h2>
+  <div class="table-scroll">
+  <table class="claims event-people">
+    <thead><tr><th>Person</th>{% if event.has_roles %}<th>Role</th>{% endif %}<th>Relationship</th></tr></thead>
     <tbody>
-    {% for c in event.claims %}
+    {% for p in event.people %}
       <tr>
-        <td>{{ c.type }}</td>
-        <td>{{ c.value }}{% if c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</td>
-        <td>{{ c.date }}</td>
-        <td>{{ c.place }}</td>
-        <td>{{ c.source_html }}</td>
+        <td>{{ p.html }}</td>
+        {% if event.has_roles %}<td>{{ p.role }}</td>{% endif %}
+        <td>{% if p.in_tree %}{{ p.kin }}{% else %}<span class="empty">Not in the tree</span>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  </div>
+  </section>
+  {% endif %}
+
+  {% if event.story_html %}
+  <section id="story">
+  <h2>Story</h2>
+  <div class="prose">{{ event.story_html }}</div>
+  </section>
   {% endif %}
 
   {% if event.stories %}
+  {#- The owner's written stories that mention this event (SPEC §17e). -#}
+  <section id="stories">
   <h2>Stories</h2>
   <ul class="story-list">
     {% for s in event.stories %}<li><a href="{{ s.href }}">{{ s.title }}</a>{% if s.summary %} <span class="index-line">{{ s.summary }}</span>{% endif %}</li>{% endfor %}
   </ul>
+  </section>
+  {% endif %}
+
+  {% if event.photos %}
+  <section id="photos">
+  <h2>Photographs</h2>
+  {{ photo_strip(event.photos, event.gallery, event.title) }}
+  </section>
+  {% endif %}
+
+  {% if event.claims %}
+  {#- The facts are the member claims, on their records (SPEC §15a): the
+      day as each record tells it, one line each. -#}
+  <section id="what-the-records-say">
+  <h2>What the records say</h2>
+  <ul class="event-claims">
+    {% for c in event.claims %}
+    <li>{% if c.date %}{{ c.date }}: {% endif %}{{ c.type }}: {{ c.value }}{% if c.place %} at {{ c.place }}{% endif %} {{ c.source_html }}{% if c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  </section>
   {% endif %}
 
   {% if event.sources %}
+  <section id="records">
   <h2>Sources</h2>
-  <ol class="footnotes">
-    {% for s in event.sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
-  </ol>
+  {{ sources_list(event.sources) }}
+  </section>
   {% endif %}
+
+  {{ cite_line(event.title, site_title, event.last_updated) }}
 </article>
 {% endblock %}
