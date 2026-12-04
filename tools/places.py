@@ -176,6 +176,9 @@ from _lib import (
     place_note_stem,
     place_page_list_bodies,
     render_place_page,
+    GeneratedRegionStamps,
+    PLACE_FACTS_REGION,
+    PLACE_PAGE_LIST_REGIONS,
     resync_place_page_rows,
     catch_up_place_pages,
     place_page_only_changes,
@@ -3469,6 +3472,12 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
     result.data['status'] = 'ok'
     result.note_changed(path)
     result.add('info', f'{what}.', path=path)
+    # Remember the lists as the tools wrote them, so an edit typed into one
+    # before the first refresh is still named, not lost in silence (#623).
+    stamps = GeneratedRegionStamps(archive_root)
+    stamps.stamp(path, text, (PLACE_FACTS_REGION,
+                              *(n for n, _h in PLACE_PAGE_LIST_REGIONS)))
+    stamps.save()
     # The new page counts toward the index's freshness; reading it in now
     # keeps the very next `fha views` or `fha find` from calling it stale.
     if resync_place_page_rows(archive_root, [path]) != 'indexed':
