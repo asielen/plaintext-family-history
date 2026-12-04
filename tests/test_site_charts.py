@@ -283,6 +283,80 @@ class ChartDataPrivacyTests(_ChartsBase):
                          [['p-bbbbbbbbbb', '', 'w']])
 
 
+class ChartReviewFixTests(_ChartsBase):
+    """Review round on #645: guesses stay guesses, marriage years keep
+    their meaning, and a Private parent keeps her place in the pedigree."""
+
+    def _guess(self, kind, to, subtype=None):
+        extra = f'    subtype: {subtype}\n' if subtype else ''
+        return (f'relationships:\n  - type: {kind}\n    to: "[[{to}]]"\n'
+                f'{extra}    status: hypothesis')
+
+    def test_a_guessed_marriage_is_marked_a_guess(self):
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley',
+                          frontmatter_extra=self._guess('spouse', 'p-bbbbbbbbbb'))
+        self._seed_person('p-bbbbbbbbbb', 'Maybe Wife', surname='Cole', sex='F')
+        self._run(linked=True, workbench=True)
+        data = self._data()
+        self.assertEqual(data['people']['p-aaaaaaaaaa']['sp'], [['p-bbbbbbbbbb', '', 'h']])
+        if HAS_NODE:
+            res = _node("""
+                const s = C.initialState(data, '#start=p-aaaaaaaaaa&type=descendants');
+                const d = C.draw(data, s);
+                out([d.svg, C.legend(d.marks, s)]);""", data)
+            self.assertRegex(res[0], r'chart-spouse chart-guess[^>]*>[^<]*<text[^>]*>m\. Maybe Wife')
+            self.assertIn('unsourced guess', res[1])
+
+    def test_a_guessed_step_parent_keeps_its_nature(self):
+        self._seed_person('p-aaaaaaaaaa', 'Warren Hartley', surname='Hartley',
+                          frontmatter_extra=self._guess('parent', 'p-bbbbbbbbbb', 'step'))
+        self._seed_person('p-bbbbbbbbbb', 'Louisa Denton', surname='Denton', sex='F')
+        self._run(linked=True, workbench=True)
+        self.assertEqual(self._data()['people']['p-aaaaaaaaaa']['p'],
+                         [['p-bbbbbbbbbb', 'step', 'h']])
+
+    def test_the_marriage_year_keeps_what_the_record_says(self):
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Second Wife', surname='Webb', sex='F')
+        self._seed_source('s-1111111111', 'Register', source_type='vital-record')
+        for cid, wife, date, low in (('c-1111111111', 'p-bbbbbbbbbb', '1850~', '1849-01-01'),
+                                     ('c-2222222222', 'p-cccccccccc', '[..1920]', '0001-01-01')):
+            self._seed_claim(cid, 's-1111111111', 'marriage', 'Married', date_edtf=date,
+                             persons=('p-aaaaaaaaaa', wife),
+                             roles={'p-aaaaaaaaaa': 'spouse', wife: 'spouse'})
+            self._spouses('p-aaaaaaaaaa', wife, low, claim_id=cid)
+        self._run(linked=False)
+        sp = self._data()['people']['p-aaaaaaaaaa']['sp']
+        self.assertEqual(sp, [['p-cccccccccc', 'bef. 1920'], ['p-bbbbbbbbbb', 'abt. 1850']])
+
+    def test_a_private_mother_sits_in_the_mothers_place(self):
+        # Father not recorded, mother living: her card goes in the mother's
+        # slot, so her dead parents shade lilac (mother's side), not blue.
+        self._seed_person('p-aaaaaaaaaa', 'Dead Son', surname='Bell')
+        self._seed_person('p-bbbbbbbbbb', 'Living Mother', surname='Webb', sex='F',
+                          living='true')
+        self._seed_person('p-cccccccccc', 'Her Father', surname='Webb')
+        self._parent('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self._parent('p-bbbbbbbbbb', 'p-cccccccccc')
+        self._born('p-bbbbbbbbbb', '1940')
+        self._run(linked=False)
+        data = self._data()
+        mother = data['people']['p-aaaaaaaaaa']['p'][0][0]
+        self.assertEqual(set(data['people'][mother]), {'pv', 'p'})
+        if HAS_NODE:
+            res = _node("""
+                const sl = C.slots(data, 'p-aaaaaaaaaa', 3);
+                out([sl.ids[2], sl.ids[3], sl.ids[6]]);""", data)
+            self.assertEqual(res, [None, mother, 'p-cccccccccc'])
+
+    def test_preview_svg_height_gives_way_to_the_paper_in_print(self):
+        css = (Path(__file__).resolve().parent.parent / 'design' / 'styles.css').read_text(encoding='utf-8')
+        block = css[css.index('/* Printing a chart (charts.html).'):]
+        block = block[block.index('@media print {'):]
+        self.assertRegex(block, r'\.chart-sheet\.chart-preview \.chart-body svg[^{]*\{[^}]*max-height: var\(--chart-h')
+
+
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
 class ChartDrawingTests(_ChartsBase):
     """vendor/fha-charts.js run in node over a real build's data file."""
@@ -373,6 +447,26 @@ class ChartDrawingTests(_ChartsBase):
         for r in rots:
             norm = ((r + 180) % 360) - 180
             self.assertLessEqual(abs(norm), 90.5, rots)
+
+    def test_an_adopted_label_survives_a_long_name(self):
+        data = {'start': 'p-a', 'people': {
+            'p-a': {'n': 'Thomas Hartley', 'y': '', 's': 'm'},
+            'p-b': {'n': 'Bartholomew Montgomery Fitzwilliam Hartley', 'y': '', 's': 'm',
+                    'p': [['p-a', 'adoptive', '']]}}}
+        svg = _node("out(C.draw(data, C.initialState(data, '#type=descendants')).svg)", data)
+        self.assertIn('(adopted)', svg)
+
+    def test_every_print_tile_carries_the_title_key_and_footer(self):
+        self._family()
+        self._run(linked=False)
+        data = self._data()
+        lines = _node("""
+            const s = C.initialState(data, '#start=p-aaaaaaaaaa&type=pedigree&gen=4');
+            const d = C.draw(data, s);
+            out(C.tileLines(data, s, d.marks, 'The Archive', new Date(2026, 11, 4), 1, 4));""", data)
+        self.assertEqual(lines[0], 'Pedigree of Thomas Hartley, 4 generations')
+        self.assertIn('father\u2019s side', lines[1])
+        self.assertEqual(lines[2], 'The Archive. Printed 4 December 2026. Page 2 of 4.')
 
     def test_print_tiles_cover_the_chart(self):
         tiles = _node('out([C.tiles([0, 0, 800, 400], 1), C.tiles([0, 0, 800, 400], 4)])', {})

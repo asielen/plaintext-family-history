@@ -15959,9 +15959,12 @@ class _SiteBuilder:
         page). Otherwise {'start', 'people': {key: {...}}}, each person
         {'n' name, 'y' years, 's' 'm'|'f'|'', 'u' page link, 'b' birth year,
         'pv' Private, 'l' living (private builds only), 'p' [[parent key,
-        nature, mark]], 'sp' [[spouse key, marriage year]]}; nature is the
-        tie's subtype ('' for a birth tie), mark 'w' for a tie resting on a
-        low-confidence record, 'h' for an unsourced guess."""
+        nature, mark, place]], 'sp' [[spouse key, marriage year, mark]]};
+        nature is the tie's subtype ('' for a birth tie), mark 'w' for a tie
+        resting on a low-confidence record, 'h' for an unsourced guess;
+        place ('m' or 'f', a Private parent only) is the pedigree slot the
+        card fills; the marriage year is the record's (`_chart_year`:
+        "abt. 1850", "bef. 1920")."""
         if self._chart_cache is not None:
             return self._chart_cache or None
         self._chart_cache = self._chart_people_now() or {}
@@ -15980,9 +15983,28 @@ class _SiteBuilder:
                 kinds[pid] = self._tree_card_kind(pid)
             return kinds[pid]
 
-        # child -> parent -> {'sub', 'conf', 'h'}; frozenset(a, b) -> year.
+        # child -> parent -> {'sub', 'conf', 'h'}; frozenset(a, b) ->
+        # {'start' (the sort bound), 'label' (the year as the record means
+        # it, `_chart_year`), 'h' (an unsourced guess)}.
         parents: dict[str, dict[str, dict]] = {}
-        marriages: dict[frozenset, str] = {}
+        marriages: dict[frozenset, dict] = {}
+        claim_dates: dict[str, str] = {}
+
+        def marriage_label(claim_id, start: str) -> str:
+            # The marriage year as the record means it: `date_start` is only
+            # the earliest bound ("1850~" starts in 1849, "[..1920]" in 0001).
+            # A tie with no claim behind it (written into a person's record)
+            # has only its own date to go by.
+            row = None
+            if claim_id:
+                if claim_id not in claim_dates:
+                    found = self.conn.execute('SELECT date_edtf FROM claims WHERE id = ?',
+                                              (claim_id,)).fetchone()
+                    claim_dates[claim_id] = None if found is None else (found['date_edtf'] or '')
+                row = claim_dates[claim_id]
+            if row is None:
+                return _chart_bare_year(start)
+            return _chart_year(row) if row else ''
         for pid in sorted(self.person_meta):
             a = canon[pid]
             if kind(a) == 'omit':
@@ -16012,9 +16034,11 @@ class _SiteBuilder:
                 if not self.linked and not self._tie_row_shown(pid, other, r):
                     continue
                 key = frozenset((a, b))
-                start = _chart_bare_year(str(r['date_start'] or ''))
-                if key not in marriages or (start and (not marriages[key] or start < marriages[key])):
-                    marriages[key] = start
+                start = str(r['date_start'] or '')
+                have = marriages.get(key)
+                if have is None or (start and (not have['start'] or start < have['start'])):
+                    marriages[key] = {'start': start, 'label': marriage_label(r['claim_id'], start),
+                                      'h': False}
         if self.workbench:
             self._chart_guesses(canon, kind, parents, marriages)
 
@@ -16090,7 +16114,17 @@ class _SiteBuilder:
                 if private and not self.linked and not is_genetic_parent_subtype(sub):
                     continue
                 mark = 'h' if tie['h'] else ('w' if tie['conf'] == 'low' and not private else '')
-                row.append([keys[par], '' if is_genetic_parent_subtype(sub) else sub, mark])
+                entry = [keys[par], '' if is_genetic_parent_subtype(sub) else sub, mark]
+                if kind(par) == 'private' and not self.linked:
+                    # A Private card carries no sex, so the tie says which
+                    # place in the pedigree it fills: father's ('m') or
+                    # mother's ('f'). The chart shows that place anyway, as
+                    # the home tree does; it says nothing more.
+                    meta = self.person_meta.get(par)
+                    sex = ((meta['sex'] if meta is not None else '') or '').strip().lower()[:1]
+                    if sex in ('m', 'f'):
+                        entry.append(sex)
+                row.append(entry)
             if row:
                 people[keys[child]]['p'] = row
         spouse_rows: dict[str, list] = {}
@@ -16103,12 +16137,17 @@ class _SiteBuilder:
             if not self.linked and kind(a) == 'private' and kind(b) == 'private':
                 continue
             private = kind(a) == 'private' or kind(b) == 'private'
-            year = '' if private else (marriages[key] or '')
-            spouse_rows.setdefault(a, []).append([keys[b], year])
-            spouse_rows.setdefault(b, []).append([keys[a], year])
+            m = marriages[key]
+            year = '' if private else m['label']
+            start = '' if private else m['start']
+            tail = ['h'] if m['h'] else []
+            spouse_rows.setdefault(a, []).append((start, [keys[b], year] + tail))
+            spouse_rows.setdefault(b, []).append((start, [keys[a], year] + tail))
         for pid, rows in spouse_rows.items():
-            # Marriages in date order, undated last.
-            people[keys[pid]]['sp'] = sorted(rows, key=lambda s: (s[1] == '', s[1], s[0]))
+            # Marriages in date order (by the record's earliest bound),
+            # undated last.
+            people[keys[pid]]['sp'] = [r for _s, r in sorted(
+                rows, key=lambda x: (x[0] == '', x[0], x[1][0]))]
         start = self._kinship_anchor()
         start = canon.get(start) if start else None
         if start not in included or kind(start) != 'shown' or start not in self.person_pages:
@@ -16160,16 +16199,25 @@ class _SiteBuilder:
             if rec.get('undecodable'):
                 continue
             a = canon[pid]
-            for group, target in self._hypothesis_tie_ids_from_meta(rec['meta'], pid):
+            for entry in (rec['meta'].get('relationships') or []):
+                if not isinstance(entry, dict):
+                    continue
+                found = self._hypothesis_tie_ids_from_meta({'relationships': [entry]}, pid)
+                if not found:
+                    continue
+                group, target = found[0]
                 b = canon.get(target)
                 if b is None or b == a or kind(b) == 'omit':
                     continue
+                # A guessed step or adoptive tie keeps its nature, so it is
+                # never drawn as a birth parent or a descendant.
+                sub = str(entry.get('subtype') or '').strip().lower() or None
                 if group == 'parents':
-                    parents.setdefault(a, {}).setdefault(b, {'sub': None, 'conf': None, 'h': True})
+                    parents.setdefault(a, {}).setdefault(b, {'sub': sub, 'conf': None, 'h': True})
                 elif group == 'children':
-                    parents.setdefault(b, {}).setdefault(a, {'sub': None, 'conf': None, 'h': True})
+                    parents.setdefault(b, {}).setdefault(a, {'sub': sub, 'conf': None, 'h': True})
                 elif group == 'spouses':
-                    marriages.setdefault(frozenset((a, b)), '')
+                    marriages.setdefault(frozenset((a, b)), {'start': '', 'label': '', 'h': True})
 
     def build_charts_page(self) -> None:
         """Write `charts.html` and `data/chart-data.js` (`_chart_people`).

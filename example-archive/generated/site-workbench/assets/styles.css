@@ -1297,7 +1297,9 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .chart-tools, .chart-selection, .chart-links, .chart-paper-note { display: none !important; }
   .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
   .chart-body { overflow: visible; }
-  .chart-body svg, .chart-tile svg { max-height: var(--chart-h, 6.6in); width: 100%; max-width: 100%; }
+  .chart-body svg, .chart-tile svg,
+  .chart-sheet.chart-preview .chart-body svg { max-height: var(--chart-h, 6.6in); width: 100%; max-width: 100%; }
+  .chart-sheet.chart-preview .chart-body { display: block; overflow: visible; }
   .chart-print-head { display: block; }
   .family-chart { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .family-chart .chart-selected rect, .family-chart .chart-selected path { stroke: var(--rule-strong); stroke-width: 1; }

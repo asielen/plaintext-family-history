@@ -89,7 +89,8 @@
     var loose = [];
     ((p && p.p) || []).forEach(function (t) {
       if (t[1]) return;
-      var sex = (data.people[t[0]] || {}).s;
+      // A Private card has no sex; its tie says which place it fills.
+      var sex = (data.people[t[0]] || {}).s || t[3];
       if (sex === 'm' && !out[0]) out[0] = [t[0], t[2]];
       else if (sex === 'f' && !out[1]) out[1] = [t[0], t[2]];
       else loose.push([t[0], t[2]]);
@@ -345,19 +346,23 @@
       var yrs = yearsOf(data, row.key, state);
       var label = nameOf(data, row.key, state);
       var note = row.nature && !isPrivate(data, row.key, state) ? ' (' + (row.nature === 'adoptive' ? 'adopted' : row.nature) + ')' : '';
+      // The name is shortened to fit, never the word for the tie.
       out.push('<g ' + nodeAttrs(data, row.key, state, row.depth === 0 ? 'chart-root' : '', marks,
         { weak: row.mark === 'w', guess: row.mark === 'h' }) + '><rect x="' + x + '" y="' + y + '" width="' + bw +
         '" height="' + bh + '" rx="6"/><text x="' + (x + 10) + '" y="' + (y + (yrs ? 15 : 22)) + '" font-size="12"' +
-        (row.depth === 0 ? ' font-weight="700"' : '') + '>' + esc(fit(label + note, 28)) + '</text>' +
+        (row.depth === 0 ? ' font-weight="700"' : '') + '>' + esc(fit(label, 28 - note.length) + note) + '</text>' +
         (yrs ? '<text class="chart-years" x="' + (x + 10) + '" y="' + (y + 29) + '" font-size="10">' + esc(yrs) + '</text>' : '') + '</g>');
       var sx = x + bw + 10;
       row.spouses.forEach(function (sp, j) {
+        var tie = (data.people[row.key].sp || [])[j] || [];
         var text = (j === 0 ? 'm. ' : '') + nameOf(data, sp, state);
         var year = state.dates && !isPrivate(data, sp, state) && !isPrivate(data, row.key, state) ?
-          ((data.people[row.key].sp || [])[j] || [])[1] : '';
+          tie[1] : '';
         if (year) text += ' (' + year + ')';
         if (j < row.spouses.length - 1) text += ',';
-        out.push('<g ' + nodeAttrs(data, sp, state, 'chart-spouse', marks) + '><text x="' + sx + '" y="' + (y + 22) +
+        // An unsourced guess at a marriage reads as one.
+        out.push('<g ' + nodeAttrs(data, sp, state, 'chart-spouse', marks, { guess: tie[2] === 'h' }) +
+          '><text x="' + sx + '" y="' + (y + 22) +
           '" font-size="12">' + esc(text) + '</text></g>');
         sx += text.length * 6.2 + 8;
       });
@@ -389,6 +394,20 @@
     if (marks.weak) out.push('Faded: a tie that rests on weak proof, such as a family story.');
     if (marks.guess) out.push('Dotted: an unsourced guess, not yet backed by a record.');
     return out.join(' ');
+  }
+
+  /* The lines printed under the chart: its title, its key, and where and
+   * when it was printed. */
+  function printLines(data, state, marks, archive, when) {
+    return [chartTitle(data, state), legend(marks, state),
+      (archive ? archive + '. ' : '') + 'Printed ' + dateWords(when) + '.'];
+  }
+
+  /* The same lines under page i (from 0) of n print tiles, with the page. */
+  function tileLines(data, state, marks, archive, when, i, n) {
+    var lines = printLines(data, state, marks, archive, when);
+    lines[2] += ' Page ' + (i + 1) + ' of ' + n + '.';
+    return lines;
   }
 
   /* The line above the chart for the selected person. */
@@ -439,6 +458,7 @@
     birthParents: birthParents, childrenIndex: childrenIndex, sideOf: sideOf, fanSvg: fanSvg,
     pedigreeSvg: pedigreeSvg, descendantRows: descendantRows, descendantsSvg: descendantsSvg,
     draw: draw, chartTitle: chartTitle, legend: legend, selectionHtml: selectionHtml, tiles: tiles,
+    printLines: printLines, tileLines: tileLines,
     slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (!global.document) return;
@@ -467,9 +487,10 @@
         var vb = (svg.getAttribute('viewBox') || '').split(/\s+/);
         if (vb.length === 4) { svg.setAttribute('width', vb[2]); svg.setAttribute('height', vb[3]); }
       }
-      q('[data-chart-title]').textContent = title;
-      q('[data-chart-legend]').textContent = legend(drawn.marks, state);
-      q('[data-chart-from]').textContent = (archive ? archive + '. ' : '') + 'Printed ' + dateWords(new Date()) + '.';
+      var lines = printLines(data, state, drawn.marks, archive, new Date());
+      q('[data-chart-title]').textContent = lines[0];
+      q('[data-chart-legend]').textContent = lines[1];
+      q('[data-chart-from]').textContent = lines[2];
       sheet.classList.toggle('chart-preview', state.preview);
       body.setAttribute('data-paper', state.paper);
       body.setAttribute('data-orient', state.orient);
@@ -487,11 +508,11 @@
       });
       var picker = q('#chart-start');
       if (picker && doc.activeElement !== picker) picker.value = nameOf(data, state.root, state);
-      buildTiles(svg);
+      buildTiles(svg, drawn.marks);
       select(state.sel && data.people[state.sel] ? state.sel : state.root);
     }
 
-    function buildTiles(svg) {
+    function buildTiles(svg, marks) {
       var box = q('[data-chart-tiles-print]');
       box.innerHTML = '';
       if (!svg || state.tiles < 2) return;
@@ -503,10 +524,16 @@
         copy.removeAttribute('data-fha-chart');
         copy.setAttribute('viewBox', t.map(function (v) { return v.toFixed(1); }).join(' '));
         div.appendChild(copy);
-        var foot = doc.createElement('p');
-        foot.className = 'chart-print-from';
-        foot.textContent = chartTitle(data, state) + '. Page ' + (i + 1) + ' of ' + all.length + '.';
-        div.appendChild(foot);
+        // Every sheet carries the title, the key and where it came from.
+        var head = doc.createElement('div');
+        head.className = 'chart-print-head';
+        tileLines(data, state, marks, archive, new Date(), i, all.length).forEach(function (text, k) {
+          var line = doc.createElement('p');
+          line.className = ['chart-print-title', 'chart-print-legend', 'chart-print-from'][k];
+          line.textContent = text;
+          head.appendChild(line);
+        });
+        div.appendChild(head);
         box.appendChild(div);
       });
     }
