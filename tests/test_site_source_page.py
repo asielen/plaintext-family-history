@@ -125,10 +125,11 @@ class HouseholdTableTests(_SourcePage):
         page = self.page()
         table = page[page.index('household-table'):page.index('</table>', page.index('household-table'))]
         heads = re.findall(r'<th>([^<]*)</th>', table)
-        # Line, then the linked name, then the questions in the form's order
-        # (the census's own Name column is in each person's answers instead).
-        self.assertEqual(heads[:3], ['Line', 'Name', 'Relation'])
-        self.assertNotIn('Name', heads[2:])
+        # The linked name, then the questions in the form's order (the
+        # census's own Name column is in each person's answers instead; no
+        # Line column, since the living lodger's row is left out).
+        self.assertEqual(heads[:2], ['Name', 'Relation'])
+        self.assertNotIn('Name', heads[1:])
         self.assertIn('Highest grade completed', heads)
         self.assertIn(f'persons/{THOMAS}.html">Thomas Edward Hartley</a>', table)
         # How Roland is related to the home person sits under his name.
@@ -203,8 +204,10 @@ class HouseholdPrivacyTests(_SourcePage):
                        'Quayle', 'Prudence', QUIET, 'Nobody Known', 'Known, Nobody',
                        'Lodger', 'Boarder', 'Nebraska', 'Ohio', '777', 'H-3', 'H-2'):
             self.assertNotIn(hidden, page, hidden)
-        lines = re.findall(r'<tr data-answers="answers-\d+"><td>(\d*)</td>', page)
-        self.assertEqual(lines, ['12', '13', '15'])
+        # The form's line numbers would read 12, 13, 15 and show the gap,
+        # so with a row left out there is no Line column at all.
+        self.assertNotIn('<th>Line</th>', page)
+        self.assertNotRegex(page, r'<tr data-answers="answers-[0-9]+"><td>[0-9]')
         # Three people shown, numbered as if nobody was left out.
         self.assertEqual(re.findall(r'id="(answers-\d+)"', page),
                          ['answers-1', 'answers-2', 'answers-3'])
@@ -220,6 +223,20 @@ class HouseholdPrivacyTests(_SourcePage):
         for shown in ('Walter Livesey', 'Ursula Unwin', 'Rupert Sequester', 'Nobody Known'):
             self.assertIn(shown, page)
         self.assertIn('Not in the tree yet', page)
+        lines = re.findall(r'<tr data-answers="answers-\d+"><td>(\d*)</td>', page)
+        self.assertEqual(lines, ['12', '13', '14', '15', '21', '22', '23', '24'])
+
+    def test_with_nobody_left_out_the_line_numbers_show(self):
+        household = HOUSEHOLD_1940.replace(
+            f'  - person: "[[{LIVE}|Walter Livesey]]"\n    line: 14\n'
+            '    answers: ["---, Walter", Lodger, M, W, 19, S, H-3, Nebraska, "0"]\n', '')
+        self.assertNotIn('Livesey', household)
+        self.seed_census(household=household)
+        self.build()
+        page = self.page()
+        self.assertIn('<th>Line</th>', page)
+        lines = re.findall(r'<tr data-answers="answers-\d+"><td>(\d*)</td>', page)
+        self.assertEqual(lines, ['12', '13', '15'])
 
     def test_an_unchecked_ai_reading_of_the_household_stays_off_the_shared_site(self):
         household = HOUSEHOLD_1940.rstrip('\n') + (
@@ -348,14 +365,18 @@ class HeadTests(_SourcePage):
         self.assertIn('data-cite-copy hidden', page)
         self.assertIn('vendor/fha-source.js', page)
 
-    def test_a_newspaper_is_published_somewhere(self):
+    def test_a_newspaper_is_held_somewhere_like_any_record(self):
+        # `repository:` says where the clipping was found (Ancestry.com,
+        # "family collection"), not the paper it was printed in.
         self.seed_couple()
         self.source('s-eeeeeeeeee', 'Wedding notice', source_type='newspaper', date='1866')
         self.conn.execute("UPDATE sources SET repository = 'Fairview Champion' WHERE id = 's-eeeeeeeeee'")
         self.claim('c-eeeeeeeeee', 's-eeeeeeeeee', 'marriage', '1866', [THOMAS, MARGARET],
                    roles={THOMAS: 'spouse', MARGARET: 'spouse'})
         self.build()
-        self.assertIn('Published in</dt><dd>Fairview Champion</dd>', self.page('s-eeeeeeeeee'))
+        page = self.page('s-eeeeeeeeee')
+        self.assertIn('Held at</dt><dd>Fairview Champion</dd>', page)
+        self.assertNotIn('Published in', page)
 
     def test_the_scan_pages_through_every_picture_main_image_first(self):
         self.seed_couple()

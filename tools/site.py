@@ -8028,10 +8028,10 @@ class _SiteBuilder:
             'source_type': source_type, 'citation': citation,
             'kind_line': f'Source, {_source_type_label(source_type)}' if source_type else 'Source',
             'date': row['date_edtf'] or '', 'repository': row['repository'] or '',
-            # A newspaper, a book or a web page is published somewhere; any
-            # other record is held somewhere.
-            'repository_label': ('Published in' if source_type in ('newspaper', 'book', 'website')
-                                 else 'Held at'),
+            # `repository:` is where the record is kept or was found
+            # (an archive, a website, "family collection"), for a newspaper
+            # as for anything else: never the paper it was printed in.
+            'repository_label': 'Held at',
             'reliability': _reliability_words(row['source_class'],
                                               {str(c['information'] or '').strip().lower()
                                                for c in shown_rows}),
@@ -8084,8 +8084,9 @@ class _SiteBuilder:
         unchecked AI reading is not shown; a row whose person is living,
         unknown, restricted, by-request, merged into someone withheld, or does
         not resolve to a person shows nothing of them, with no placeholder,
-        count or line number, and the columns are worked out from the rows
-        left, so an answer only a hidden row gave leaves no column behind.
+        count, and the columns are worked out from the rows left, so an
+        answer only a hidden row gave leaves no column behind. When any row
+        was left out the Line column goes too, since its numbers would skip.
         The linked preview shows every row."""
         if not record_body:
             return None
@@ -8115,11 +8116,13 @@ class _SiteBuilder:
                 implied.setdefault(normalize_id(pid), []).append((c['id'], c['type'], words))
 
         shown: list[dict] = []
+        withheld = False
         for r in household['rows']:
             pid = resolve_typed_ref(r['person'], self.alias_map, want='P') if r['person'] else None
             pid = normalize_id(pid) if pid else None
             meta = self.person_meta.get(pid) if pid else None
             if not self.linked and (meta is None or self._person_is_redacted(meta)):
+                withheld = True
                 continue
             if meta is not None:
                 person = self._shown_row(meta)['id']
@@ -8171,7 +8174,9 @@ class _SiteBuilder:
             'census': fields['census'] if fields else '',
             'columns': [columns[i] for i in visible],
             'rows': out_rows,
-            'has_line': any(r['line'] is not None for r in out_rows),
+            # The form's line numbers would show a gap where a row was left
+            # out ("12, 13, 15"), so a page that left one out shows none.
+            'has_line': not withheld and any(r['line'] is not None for r in out_rows),
             'has_missing': any(c is None for r in out_rows for c in r['cells'])
                            or any(f['code'] is None for r in out_rows
                                   for g in r['groups'] for f in g['fields']),
