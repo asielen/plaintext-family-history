@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% set f = family %}
+{% block title %}{{ f.title }} - {{ site_title }}{% endblock %}
+{% block content %}
+{#- A family group page (TOOLING 12, "Family group page"): one couple,
+    their marriage, each one's parents and their children. It prints as a
+    family group sheet. Every person here has been through the family
+    tree's privacy rule: a living adult child is a row reading "Private",
+    and a living child not known to be an adult leaves no row and no count. -#}
+{% macro who(p) -%}
+{%- if p is none %}<span class="note">Not recorded</span>
+{%- elif p.private %}<span class="ftree-private">Private</span>
+{%- elif p.url %}<a href="{{ p.url }}">{{ p.name }}</a>
+{%- else %}{{ p.name }}{% endif %}
+{%- endmacro %}
+<article class="family-group">
+  <p class="page-kind">Family group</p>
+  <h1>{{ f.title }}</h1>
+  <dl class="summary family-facts">
+    {%- if f.marriage.when or f.marriage.place %}
+    <dt>Married</dt>
+    <dd>{{ f.marriage.when }}{% if f.marriage.when and f.marriage.place %}, {% endif %}{{ f.marriage.place }}{% if f.marriage.event %} (<a href="{{ f.marriage.event.href }}">{{ f.marriage.event.title }}</a>){% endif %}</dd>
+    {%- endif %}
+    <dt>Children</dt>
+    <dd>{{ f.children | length }}</dd>
+  </dl>
+
+  <div class="family-couple">
+  {%- for role, p in (('Husband', f.husband), ('Wife', f.wife)) %}
+    <section class="family-spouse" aria-label="{{ role }}">
+      <p class="page-kind">{{ role }}</p>
+      <h2>{% if p.url %}<a href="{{ p.url }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}</h2>
+      <dl class="summary">
+        {%- if p.years %}<dt>Lived</dt><dd>{{ p.years }}</dd>{% endif %}
+        <dt>Father</dt><dd>{{ who(p.father) }}</dd>
+        <dt>Mother</dt><dd>{{ who(p.mother) }}</dd>
+      </dl>
+      {%- if p.parents_family %}
+      <p><a href="{{ p.parents_family }}">Parents' family</a></p>
+      {%- endif %}
+    </section>
+  {%- endfor %}
+  </div>
+
+  {%- if f.children %}
+  <h2>Children</h2>
+  <div class="table-scroll">
+  <table class="claims family-children">
+    <thead><tr><th>No.</th><th>Name</th><th>Lived</th><th>Married</th><th>Their family</th></tr></thead>
+    <tbody>
+    {%- for c in f.children %}
+    {%- if c.private %}
+      <tr><td>{{ loop.index }}</td><td><span class="ftree-private">Private</span></td><td></td><td></td><td></td></tr>
+    {%- else %}
+      <tr><td>{{ loop.index }}</td>
+        <td>{% if c.url %}<a href="{{ c.url }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}{% if c.nature %} <span class="note">({{ c.nature }})</span>{% endif %}</td>
+        <td>{{ c.years }}</td>
+        <td>{% for m in c.married %}{{ who(m) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+        <td>{% for fam in c.families %}<a href="{{ fam.href }}">With {{ fam.spouse }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+    {%- endif %}
+    {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {%- endif %}
+
+  <p class="note family-cite">Cite this page: {{ site_title }}, &ldquo;{{ f.title }}, family group.&rdquo;{% if f.updated %} Last updated {{ f.updated }}.{% endif %}</p>
+</article>
+{% endblock %}
