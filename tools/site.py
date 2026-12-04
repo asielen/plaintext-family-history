@@ -18682,7 +18682,6 @@ class _SiteBuilder:
                 self.media_dir, self.data_dir, self.vendor_dir, self.assets_dir,
                 self.out_dir / 'index.html', self.out_dir / 'discoveries.html',
                 self.out_dir / 'graves.html', self.out_dir / 'map.html',
-                self.out_dir / 'charts.html',
                 self.out_dir / 'questions.html',
                 # Listed whether the calendar is on or off, so switching it
                 # off, or a person becoming private, removes the old page.

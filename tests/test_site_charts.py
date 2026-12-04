@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_site import _Base  # noqa: E402
+from test_site import _Base, site  # noqa: E402
 
 CHARTS_JS = Path(__file__).resolve().parent.parent / 'tools' / 'templates' / 'vendor' / 'fha-charts.js'
 HAS_NODE = shutil.which('node') is not None
@@ -130,6 +130,22 @@ class ChartsPageTests(_ChartsBase):
         self._run(linked=False)
         self.assertFalse((self.out_dir / 'charts.html').exists())
         self.assertNotIn('charts.html', self._read('index.html'))
+
+    def test_a_rebuild_names_charts_html_once(self):
+        # The stale-file list (`_reset_targets`), which `--dry-run` reports,
+        # names each output once.
+        self._family()
+        self._run(linked=False)
+        conn = site.open_index_db(self.archive_root, site._REQUIRED_TABLES, strict=False)
+        try:
+            builder = site._SiteBuilder(conn, self.archive_root,
+                                        site.load_fha_yaml(self.archive_root, strict=False),
+                                        self.out_dir, linked=False)
+            targets = builder._reset_targets()
+            self.assertEqual(len(targets), len(set(targets)))
+            self.assertEqual(builder.reset_preview().count('charts.html'), 1)
+        finally:
+            conn.close()
 
     def test_hide_living_option_only_on_the_private_preview(self):
         self._family()
