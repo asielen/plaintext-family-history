@@ -401,6 +401,11 @@
   {%- endfor %}
   </div>
   {% if ft.key %}<p class="note ftree-key">{{ ft.key }}</p>{% endif %}
+  {%- if has_charts %}
+  {#- The Charts page draws a fan, pedigree or descendants from anyone;
+      the link opens it on this person. -#}
+  <p class="ftree-links"><a href="../charts.html#start={{ person.chart_id }}">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from {{ person.name }})</span></p>
+  {%- endif %}
   </section>
   {% endif %}
 

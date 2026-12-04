@@ -231,6 +231,12 @@ CODE MAP
                                  list for the home pedigree hub only
     _hub_siblings              - #115: the home pedigree hub's own siblings -
                                  everyone else sharing one of its recorded parents
+    _chart_people              - the Charts page's one data file (data/chart-data.js):
+                                 everyone a chart may draw, with parents and
+                                 spouses, through the shared tree rule
+                                 (`_chart_guesses` adds the workbench's guesses)
+    build_charts_page          - charts.html, drawn by vendor/fha-charts.js; the
+                                 start person's fan is the no-script fallback
     _make_tree_ctx             - build a tree, write data/tree_*.json, return template ctx
     _copy_vendor               - copy the vendored renderer/adapter into the site
 
@@ -680,6 +686,9 @@ _FAN_GENERATIONS_MAX = 6
 # fan and a full circle for a poster.
 _FAN_DEGREES = (180, 270, 360)
 _FAN_DEGREES_DEFAULT = 180
+# The Charts page offers 3 to 6 generations; `site.fan_generations` picks
+# the one it opens on (below 3 opens on 3).
+_CHART_GENERATIONS_MAX = 6
 
 # Fan geometry, in SVG user units (`_render_fan_svg`). A ring's labels follow
 # the arc while its mid-radius arc is at least _FAN_ARC_MIN long; arc rings are
@@ -5577,6 +5586,8 @@ class _SiteBuilder:
         # The person page's ancestor fan: its angle and how many generations.
         self.fan_degrees, self.fan_generations, fan_warnings = _fan_settings(site_cfg)
         self._switch_warnings += fan_warnings
+        # The Charts page's data (`_chart_people`), once per build.
+        self._chart_cache: dict | None = None
         # Search's memos (`_vitals_cached`, `_public_other_names`).
         self._vitals_cache: dict[str, dict] = {}
         self._other_names_cache: dict[str, list[tuple[str, str]]] = {}
@@ -8821,6 +8832,8 @@ class _SiteBuilder:
             'family_sentences': self._person_family_sentences(pid, page_dir),
             'kinship': self._person_kinship(pid),
             'family_tree': family_tree,
+            # The key this person has on the Charts page (data/chart-data.js).
+            'chart_id': pid,
             'lived': lived,
             'summary': summary,
             # The page header (#606): one line of years and age, the
@@ -15819,6 +15832,253 @@ class _SiteBuilder:
             out.append(entry)
         return out
 
+    # - the Charts page (TOOLING §12, "Charts page") -
+
+    def _chart_people(self) -> dict | None:
+        """The Charts page's one data file: every person a chart may draw,
+        with their parents and husbands or wives, so the browser can draw a
+        fan, a pedigree or descendants starting from anyone (a 2,000-person
+        archive is one small file, where a prebuilt page per person and
+        chart type would be thousands of pages).
+
+        The file is the shared site's own family, filtered here and nowhere
+        else, so nothing the shared build withholds is in it to be found:
+
+        - each person goes through `_tree_card_kind`, the rule every family
+          tree on the site follows. Dead and publishable is shown (name,
+          years, sex, a link when they have a page); a living or unknown
+          adult is a card reading "Private" under a placeholder key (`x1`,
+          `x2`, never their id), with no name, years, sex or link; a living
+          person not known to be an adult, and anyone restricted or
+          by-request, is not in the file, and no tie through them is;
+        - each tie goes through `_tie_row_shown`, judged by the record
+          behind that tie, so a sealed record never draws a line;
+        - a Private card enters only next to a person the site shows, or as
+          a parent of a card already in (the ancestors behind a living
+          relative still draw, as on the home tree). A living relative's own
+          living children, husbands and wives never enter through them;
+        - a tie touching a Private card carries no date and no word on how
+          well it is proven.
+
+        Old ids of merged duplicates are read as their survivor. In the
+        linked preview and the workbench everyone is shown, a person the
+        shared site would hold back is marked `l` so "Hide living people"
+        can hide them, and the workbench adds the owner's unsourced
+        `relationships:` guesses, marked `h`.
+
+        Returns None when no person has a page (the site then has no Charts
+        page). Otherwise {'start', 'people': {key: {...}}}, each person
+        {'n' name, 'y' years, 's' 'm'|'f'|'', 'u' page link, 'b' birth year,
+        'pv' Private, 'l' living (private builds only), 'p' [[parent key,
+        nature, mark]], 'sp' [[spouse key, marriage year]]}; nature is the
+        tie's subtype ('' for a birth tie), mark 'w' for a tie resting on a
+        low-confidence record, 'h' for an unsourced guess."""
+        if self._chart_cache is not None:
+            return self._chart_cache or None
+        self._chart_cache = self._chart_people_now() or {}
+        return self._chart_cache or None
+
+    def _chart_people_now(self) -> dict | None:
+        """`_chart_people`, worked out (it is asked by every page's menu, so
+        the answer is kept for the build)."""
+        if not self.person_pages:
+            return None
+        canon = {pid: self._shown_row(meta)['id'] for pid, meta in self.person_meta.items()}
+        kinds: dict[str, str] = {}
+
+        def kind(pid: str) -> str:
+            if pid not in kinds:
+                kinds[pid] = self._tree_card_kind(pid)
+            return kinds[pid]
+
+        # child -> parent -> {'sub', 'conf', 'h'}; frozenset(a, b) -> year.
+        parents: dict[str, dict[str, dict]] = {}
+        marriages: dict[frozenset, str] = {}
+        for pid in sorted(self.person_meta):
+            a = canon[pid]
+            if kind(a) == 'omit':
+                continue
+            for r in self._tree_relationship_rows(pid, 'parent'):
+                other = r['other_id']
+                b = canon.get(other)
+                if b is None or b == a or kind(b) == 'omit':
+                    continue
+                if not self.linked and not self._tie_row_shown(pid, other, r):
+                    continue
+                sub = _tree_row_subtype(r)
+                tie = parents.setdefault(a, {}).get(b)
+                if tie is None:
+                    parents[a][b] = {'sub': sub, 'conf': r['confidence'], 'h': False}
+                    continue
+                # A father with both a birth record and an adoption record
+                # is drawn as the father, as his pedigree seats him.
+                if not is_genetic_parent_subtype(tie['sub']) and is_genetic_parent_subtype(sub):
+                    tie['sub'] = sub
+                tie['conf'] = stronger_confidence(tie['conf'], r['confidence'])
+            for r in self._tree_relationship_rows(pid, 'spouse'):
+                other = r['other_id']
+                b = canon.get(other)
+                if b is None or b == a or kind(b) == 'omit':
+                    continue
+                if not self.linked and not self._tie_row_shown(pid, other, r):
+                    continue
+                key = frozenset((a, b))
+                start = _chart_bare_year(str(r['date_start'] or ''))
+                if key not in marriages or (start and (not marriages[key] or start < marriages[key])):
+                    marriages[key] = start
+        if self.workbench:
+            self._chart_guesses(canon, kind, parents, marriages)
+
+        # Who is in the file: everyone with a page, then outward along the
+        # ties. A Private card comes in only beside someone shown, or as the
+        # parent of a card already in.
+        neighbours: dict[str, set[str]] = {}
+        up: dict[str, set[str]] = {}
+        for child, of in parents.items():
+            for par in of:
+                neighbours.setdefault(child, set()).add(par)
+                neighbours.setdefault(par, set()).add(child)
+                up.setdefault(child, set()).add(par)
+        for key in marriages:
+            a, b = tuple(key)
+            neighbours.setdefault(a, set()).add(b)
+            neighbours.setdefault(b, set()).add(a)
+        included = {canon[p] for p in self.person_pages
+                    if canon.get(p) and kind(canon[p]) == 'shown'}
+        queue = deque(sorted(included))
+        while queue:
+            cur = queue.popleft()
+            for other in sorted(neighbours.get(cur, ())):
+                if other in included:
+                    continue
+                if (kind(other) == 'private' and kind(cur) != 'shown'
+                        and other not in up.get(cur, ())):
+                    continue
+                included.add(other)
+                queue.append(other)
+
+        keys: dict[str, str] = {}
+        n_private = 0
+        for pid in sorted(included):
+            if kind(pid) == 'private':
+                n_private += 1
+                keys[pid] = f'x{n_private}'
+            else:
+                keys[pid] = pid
+        people: dict[str, dict] = {}
+        for pid in sorted(included):
+            if kind(pid) == 'private':
+                people[keys[pid]] = {'pv': 1}
+                continue
+            entry = self._chart_entry(pid, self.out_dir)
+            meta = self.person_meta.get(pid)
+            sex = ((meta['sex'] if meta is not None else '') or '').strip().lower()[:1]
+            person = {'n': entry.get('name') or fmt_id_display(pid),
+                      'y': _pedigree_years(entry.get('dates')),
+                      's': sex if sex in ('m', 'f') else ''}
+            if entry.get('url'):
+                person['u'] = entry['url']
+            born = _chart_bare_year(str((entry.get('dates') or {}).get('birth') or ''))
+            if born:
+                person['b'] = int(born)
+            if self.linked and meta is not None and self._person_is_redacted(meta):
+                person['l'] = 1
+            people[keys[pid]] = person
+        for child in sorted(parents):
+            if child not in included:
+                continue
+            row = []
+            for par in sorted(parents[child]):
+                if par not in included:
+                    continue
+                tie = parents[child][par]
+                private = kind(child) == 'private' or kind(par) == 'private'
+                sub = tie['sub'] or ''
+                mark = 'h' if tie['h'] else ('w' if tie['conf'] == 'low' and not private else '')
+                row.append([keys[par], '' if is_genetic_parent_subtype(sub) else sub, mark])
+            if row:
+                people[keys[child]]['p'] = row
+        spouse_rows: dict[str, list] = {}
+        for key in sorted(marriages, key=sorted):
+            a, b = sorted(key)
+            if a not in included or b not in included:
+                continue
+            private = kind(a) == 'private' or kind(b) == 'private'
+            year = '' if private else (marriages[key] or '')
+            spouse_rows.setdefault(a, []).append([keys[b], year])
+            spouse_rows.setdefault(b, []).append([keys[a], year])
+        for pid, rows in spouse_rows.items():
+            # Marriages in date order, undated last.
+            people[keys[pid]]['sp'] = sorted(rows, key=lambda s: (s[1] == '', s[1], s[0]))
+        start = self._kinship_anchor()
+        start = canon.get(start) if start else None
+        if start not in included or kind(start) != 'shown' or start not in self.person_pages:
+            start = next((canon[p] for p in sorted(self.person_pages)
+                          if canon.get(p) in included and kind(canon[p]) == 'shown'), None)
+        if start is None:
+            return None
+        return {'version': 1, 'start': keys[start], 'people': people}
+
+    def _chart_guesses(self, canon: dict, kind, parents: dict, marriages: dict) -> None:
+        """Workbench only: add the owner's unsourced family guesses (a
+        `relationships:` entry with `status: hypothesis`, SPEC §9) to the
+        Charts page's ties, marked so the chart draws them as guesses. A
+        tie a record already draws keeps the record's line."""
+        for pid in sorted(self.person_pages):
+            row = self.person_meta.get(pid)
+            if row is None:
+                continue
+            try:
+                rec = read_record(self.archive_root / row['path'],
+                                  on_decode_error=_ignore_decode_error)
+            except Exception:  # noqa: BLE001 - an unreadable record adds no guesses
+                continue
+            if rec.get('undecodable'):
+                continue
+            a = canon[pid]
+            for group, target in self._hypothesis_tie_ids_from_meta(rec['meta'], pid):
+                b = canon.get(target)
+                if b is None or b == a or kind(b) == 'omit':
+                    continue
+                if group == 'parents':
+                    parents.setdefault(a, {}).setdefault(b, {'sub': None, 'conf': None, 'h': True})
+                elif group == 'children':
+                    parents.setdefault(b, {}).setdefault(a, {'sub': None, 'conf': None, 'h': True})
+                elif group == 'spouses':
+                    marriages.setdefault(frozenset((a, b)), '')
+
+    def build_charts_page(self) -> None:
+        """Write `charts.html` and `data/chart-data.js` (`_chart_people`).
+        `vendor/fha-charts.js` draws the fan, pedigree and descendants in
+        the browser from the data file, starting from anyone in it. Without
+        script the page shows the ancestor fan of the person it opens on,
+        drawn here by `_render_fan_svg` from the same privacy walk the home
+        tree uses (`_build_ahnentafel` with Private cards)."""
+        self._page_label = 'charts.html'
+        data = self._chart_people()
+        if data is None:
+            return
+        generations = min(max(self.fan_generations, 3), _CHART_GENERATIONS_MAX)
+        data.update({'generations': generations, 'fan_degrees': self.fan_degrees,
+                     'living_option': bool(self.linked)})
+        self._write_data_js('chart-data.js', 'FHA_CHART', data,
+                            'the Charts page cannot draw its charts')
+        start = data['start']
+        start_name = data['people'][start]['n']
+        ahnen, _missing = self._build_ahnentafel(start, generations, self.out_dir,
+                                                 private_cards=True)
+        fan = None
+        if len(ahnen) > 1:
+            # Not marked for saving: saving needs the script, which draws
+            # its own chart in this one's place.
+            fan = self._markup(_render_fan_svg(ahnen, generations, span_deg=self.fan_degrees))
+        self._write_page(self.out_dir / 'charts.html', 'charts.html', {
+            'root_prefix': '.',
+            'nav_current': 'charts',
+            'charts': {'start_name': start_name, 'fan': fan, 'generations': generations,
+                       'living_option': bool(self.linked)},
+        })
+
     def _make_tree_ctx(self, seed: str, mode: str, max_hops: int | None,
                        page_dir: Path, caption: str, *, initial_depth: int | None = None,
                        home_id: str | None = None, chart_name: str = '') -> dict | None:
@@ -17812,7 +18072,8 @@ class _SiteBuilder:
         search is on, plus graves.html when anyone has a grave to list, plus
         calendar.html when the calendar is on (not in the workbench), plus
         statistics.html when statistics are on, plus questions.html when the
-        questions page is on, plus map.html when a place has a pin, plus one
+        questions page is on, plus map.html when a place has a pin, plus
+        charts.html when anyone has a page, plus one
         page per surname and surnames/index.html, plus the indexes (people.html, places.html,
         sources.html, and events.html when an event is shown). `run()` and
         `--dry-run` both report this one number."""
@@ -17827,6 +18088,7 @@ class _SiteBuilder:
                 + (1 if self.show_statistics else 0)
                 + (1 if self.show_questions else 0)
                 + (1 if self._map_data() else 0)
+                + (1 if self._chart_people() is not None else 0)
                 # one page per surname and surnames/index.html, which sends
                 # an old bookmark on to people.html
                 + (len(self._surname_groups()) + 1 if self._surname_groups() else 0)
@@ -17875,6 +18137,8 @@ class _SiteBuilder:
                 'has_events': bool(self.event_views),
                 # The "Photos" link: only when photos.html is built.
                 'has_photos': bool(self._galleries()),
+                # The "Charts" link: only when charts.html is built.
+                'has_charts': self._chart_people() is not None,
             }
             # Workbench chrome (serve only). base.html gates the serve bar, the
             # CSRF meta tag, the workbench assets, and the modal templates on
@@ -17949,6 +18213,7 @@ class _SiteBuilder:
                 'show every photo.')
         self.build_graves_page()
         self.build_map_page()
+        self.build_charts_page()
         self.build_discoveries_page()
         if self.show_whats_new:
             self.build_whats_new_page()
@@ -17991,6 +18256,7 @@ class _SiteBuilder:
                 self.media_dir, self.data_dir, self.vendor_dir, self.assets_dir,
                 self.out_dir / 'index.html', self.out_dir / 'discoveries.html',
                 self.out_dir / 'graves.html', self.out_dir / 'map.html',
+                self.out_dir / 'charts.html',
                 self.out_dir / 'questions.html',
                 # Listed whether the calendar is on or off, so switching it
                 # off, or a person becoming private, removes the old page.

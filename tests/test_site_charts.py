@@ -1,0 +1,335 @@
+"""test_site_charts.py - the Charts page (#612, TOOLING §12 "Charts page").
+
+charts.html offers a fan, a pedigree and descendants starting from anyone,
+drawn in the browser by vendor/fha-charts.js from one data file,
+data/chart-data.js. That file is the shared site's family after its privacy
+rules: a living or unknown adult is a "Private" card under a placeholder key
+with nothing else, and a living child, a restricted or by-request person, or
+a tie only a sealed record backs is not in it at all (SPEC §21). The drawing
+functions run in node where node is installed.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_site import _Base  # noqa: E402
+
+CHARTS_JS = Path(__file__).resolve().parent.parent / 'tools' / 'templates' / 'vendor' / 'fha-charts.js'
+HAS_NODE = shutil.which('node') is not None
+
+
+def _node(script: str, data: dict) -> object:
+    """Run `script` in node with fha-charts.js as `C` and the chart data as
+    `data`; the script writes its answer with `out(value)`."""
+    prelude = ("const C = require(process.argv[1]); const data = JSON.parse(process.argv[2]);"
+               "const out = v => process.stdout.write(JSON.stringify(v));")
+    r = subprocess.run(['node', '-e', prelude + script, str(CHARTS_JS), json.dumps(data)],
+                       capture_output=True, text=True, encoding='utf-8')
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout)
+
+
+class _ChartsBase(_Base):
+
+    def _spouses(self, a, b, date=None, claim_id='c-rrrrrrrrrr'):
+        for x, y in ((a, b), (b, a)):
+            self.conn.execute(
+                'INSERT INTO relationships(person_id, rel, other_id, claim_id, date_start) '
+                'VALUES (?,?,?,?,?)', (x, 'spouse', y, claim_id, date))
+
+    def _parent(self, child, parent, claim_id='c-rrrrrrrrrr'):
+        self._seed_rel(child, 'parent', parent, claim_id=claim_id)
+        self._seed_rel(parent, 'child', child, claim_id=claim_id)
+
+    def _data(self) -> dict:
+        text = self._read('data/chart-data.js')
+        self.assertTrue(text.startswith('window.FHA_CHART = '))
+        return json.loads(text[len('window.FHA_CHART = '):].rstrip().rstrip(';'))
+
+    def _born(self, pid, date):
+        sid, cid = 's-' + pid[2:], 'c-' + pid[2:]
+        self._seed_source(sid, 'Birth', source_type='vital-record')
+        self._seed_claim(cid, sid, 'birth', 'Born', date_edtf=date, persons=(pid,),
+                         roles={pid: 'child'})
+
+    def _family(self):
+        """Thomas and Margaret, their son Calvin; Calvin's living wife and a
+        living grown son with a living daughter of his own; a living little
+        girl; a by-request brother; Thomas's parents."""
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Calvin Hartley', surname='Hartley')
+        self._seed_person('p-dddddddddd', 'Living Wife', surname='Webb', sex='F', living='true')
+        self._seed_person('p-eeeeeeeeee', 'Living Grown Son', surname='Hartley', living='true')
+        self._seed_person('p-ffffffffff', 'Living Granddaughter', surname='Hartley', sex='F',
+                          living='true')
+        self._seed_person('p-gggggggggg', 'Living Little Girl', surname='Hartley', sex='F',
+                          living='true')
+        self._seed_person('p-hhhhhhhhhh', 'Hidden Brother', surname='Hartley',
+                          frontmatter_extra='restricted: by-request')
+        self._seed_person('p-jjjjjjjjjj', 'Caleb Hartley', surname='Hartley')
+        self._seed_person('p-kkkkkkkkkk', 'Chastina Reed', surname='Reed', sex='F')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1871-02-15')
+        self._spouses('p-cccccccccc', 'p-dddddddddd', '1970-06-01')
+        for kid, parents in (('p-cccccccccc', ('p-aaaaaaaaaa', 'p-bbbbbbbbbb')),
+                             ('p-hhhhhhhhhh', ('p-aaaaaaaaaa', 'p-bbbbbbbbbb')),
+                             ('p-eeeeeeeeee', ('p-cccccccccc', 'p-dddddddddd')),
+                             ('p-gggggggggg', ('p-cccccccccc',)),
+                             ('p-ffffffffff', ('p-eeeeeeeeee',)),
+                             ('p-aaaaaaaaaa', ('p-jjjjjjjjjj', 'p-kkkkkkkkkk'))):
+            for par in parents:
+                self._parent(kid, par)
+        self._born('p-dddddddddd', '1945')
+        self._born('p-gggggggggg', '2019')
+        self._born('p-ffffffffff', '1990')
+
+
+class ChartsPageTests(_ChartsBase):
+
+    def test_page_offers_three_charts_and_the_menu_links_it(self):
+        self._family()
+        self._run(linked=False)
+        page = self._read('charts.html')
+        for word in ('>Fan<', '>Pedigree<', '>Descendants<', 'Start from', 'Generations',
+                     'Show unknown ancestors', 'Shade by branch', 'Print preview',
+                     '>Print<', '>Save PDF<', 'Save SVG', 'data-chart-selection'):
+            self.assertIn(word, page)
+        self.assertIn('<script src="data/chart-data.js"></script>', page)
+        self.assertIn('<script src="vendor/fha-charts.js"></script>', page)
+        self.assertTrue((self.out_dir / 'vendor' / 'fha-charts.js').is_file())
+        self.assertIn('href="./charts.html"', self._read('index.html'))
+        # Paper sizes are a choice the print stylesheet reads.
+        for paper in ('letter', 'a4', 'tabloid', 'a3'):
+            self.assertIn(f'value="{paper}"', page)
+
+    def test_without_script_the_page_shows_the_start_persons_fan(self):
+        self._family()
+        self._run(linked=False)
+        page = self._read('charts.html')
+        self.assertIn('fan-chart', page)
+        self.assertIn('Caleb Hartley', page)
+        self.assertIn('Ancestors of Thomas Hartley', page)
+
+    def test_person_page_links_to_the_charts_page_on_that_person(self):
+        self._family()
+        self._run(linked=False)
+        page = self._read('persons/p-cccccccccc.html')
+        self.assertIn('href="../charts.html#start=p-cccccccccc"', page)
+
+    def test_no_charts_page_without_anyone_to_chart(self):
+        self._seed_person('p-aaaaaaaaaa', 'Only Living', surname='Bell', living='true')
+        self._run(linked=False)
+        self.assertFalse((self.out_dir / 'charts.html').exists())
+        self.assertNotIn('charts.html', self._read('index.html'))
+
+    def test_hide_living_option_only_on_the_private_preview(self):
+        self._family()
+        self._run(linked=False)
+        self.assertNotIn('Hide living people', self._read('charts.html'))
+        self.assertFalse(self._data()['living_option'])
+        self._run(linked=True)
+        self.assertIn('Hide living people', self._read('charts.html'))
+        data = self._data()
+        self.assertTrue(data['living_option'])
+        # Everyone is named in the preview; the living are marked so the
+        # option can hide them.
+        self.assertEqual(data['people']['p-dddddddddd']['n'], 'Living Wife')
+        self.assertEqual(data['people']['p-dddddddddd']['l'], 1)
+        self.assertNotIn('l', data['people']['p-aaaaaaaaaa'])
+
+
+class ChartDataPrivacyTests(_ChartsBase):
+    """Nothing the shared build withholds reaches data/chart-data.js."""
+
+    def test_living_and_restricted_people_leave_no_trace(self):
+        self._family()
+        self._run(linked=False)
+        text = self._read('data/chart-data.js')
+        for leak in ('Living Wife', 'Living Grown Son', 'Living Granddaughter',
+                     'Living Little Girl', 'Hidden Brother', 'Webb', '1945', '1970', '1990',
+                     '2019', 'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff', 'p-gggggggggg',
+                     'p-hhhhhhhhhh'):
+            self.assertNotIn(leak, text)
+        data = self._data()
+        private = {k: v for k, v in data['people'].items() if v.get('pv')}
+        # Calvin's wife and grown son are Private cards and nothing else; the
+        # granddaughter (reached only through a Private card), the little
+        # girl and the by-request brother are not in the file at all.
+        self.assertEqual(len(private), 2)
+        for key, card in private.items():
+            self.assertRegex(key, r'^x\d+$')
+            self.assertFalse(set(card) - {'pv', 'p', 'sp'})
+        calvin = data['people']['p-cccccccccc']
+        self.assertEqual(sorted(s[0] for s in calvin['sp']), sorted(
+            k for k, v in private.items() if any(s[0] == 'p-cccccccccc' for s in v.get('sp', []))))
+        # The marriage to a Private card gives no year.
+        self.assertTrue(all(s[1] == '' for s in calvin['sp']))
+        thomas = data['people']['p-aaaaaaaaaa']
+        self.assertEqual(thomas['sp'], [['p-bbbbbbbbbb', '1871']])
+        self.assertEqual(thomas['u'], 'persons/p-aaaaaaaaaa.html')
+
+    def test_a_tie_only_a_sealed_record_backs_is_not_drawn(self):
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Sealed Father', surname='Hartley')
+        self._seed_source('s-1111111111', 'Sealed adoption file', source_type='court',
+                          restricted=1)
+        self._seed_claim('c-1111111111', 's-1111111111', 'relationship', 'Father',
+                         persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                         roles={'p-aaaaaaaaaa': 'child', 'p-bbbbbbbbbb': 'parent'})
+        self._parent('p-aaaaaaaaaa', 'p-bbbbbbbbbb', claim_id='c-1111111111')
+        self._run(linked=False)
+        data = self._data()
+        self.assertNotIn('p', data['people']['p-aaaaaaaaaa'])
+        # He has a page of his own, so he is in the file, with no line to Thomas.
+        self.assertNotIn('p', data['people']['p-bbbbbbbbbb'])
+        self.assertNotIn('sp', data['people']['p-bbbbbbbbbb'])
+
+    def test_ancestors_behind_a_private_parent_still_draw(self):
+        self._seed_person('p-aaaaaaaaaa', 'Dead Child', surname='Bell')
+        self._seed_person('p-bbbbbbbbbb', 'Living Father', surname='Bell', living='unknown')
+        self._seed_person('p-cccccccccc', 'Old Grandfather', surname='Bell')
+        self._parent('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self._parent('p-bbbbbbbbbb', 'p-cccccccccc')
+        self._run(linked=False)
+        data = self._data()
+        self.assertNotIn('Living Father', self._read('data/chart-data.js'))
+        father = data['people']['p-aaaaaaaaaa']['p'][0][0]
+        self.assertTrue(data['people'][father]['pv'])
+        self.assertEqual(data['people'][father]['p'][0][0], 'p-cccccccccc')
+
+    def test_a_private_cards_own_living_family_stays_out(self):
+        # A living adult's living wife and living children are not drawn
+        # through them, even as Private cards.
+        self._seed_person('p-aaaaaaaaaa', 'Dead Mother', surname='Bell', sex='F')
+        self._seed_person('p-bbbbbbbbbb', 'Living Son', surname='Bell', living='true')
+        self._seed_person('p-cccccccccc', 'His Living Wife', surname='Bell', sex='F',
+                          living='true')
+        self._seed_person('p-dddddddddd', 'His Living Son', surname='Bell', living='true')
+        self._parent('p-bbbbbbbbbb', 'p-aaaaaaaaaa')
+        self._spouses('p-bbbbbbbbbb', 'p-cccccccccc')
+        self._parent('p-dddddddddd', 'p-bbbbbbbbbb')
+        self._parent('p-dddddddddd', 'p-cccccccccc')
+        self._born('p-cccccccccc', '1950')
+        self._born('p-dddddddddd', '1975')
+        self._run(linked=False)
+        data = self._data()
+        self.assertEqual(sum(1 for v in data['people'].values() if v.get('pv')), 1)
+
+    def test_the_chart_never_opens_on_a_living_home_person(self):
+        self._family()
+        self._run(linked=False)
+        start = self._data()['start']
+        self.assertTrue(start.startswith('p-'))
+        self.assertNotIn(start, ('p-dddddddddd', 'p-eeeeeeeeee'))
+
+    def test_a_weak_tie_is_marked_and_a_private_tie_is_not(self):
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Story Father', surname='Hartley')
+        self._seed_source('s-1111111111', 'Family story', source_type='interview')
+        self._seed_claim('c-1111111111', 's-1111111111', 'relationship', 'Father',
+                         confidence='low', persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                         roles={'p-aaaaaaaaaa': 'child', 'p-bbbbbbbbbb': 'parent'})
+        self._parent('p-aaaaaaaaaa', 'p-bbbbbbbbbb', claim_id='c-1111111111')
+        self._run(linked=False)
+        self.assertEqual(self._data()['people']['p-aaaaaaaaaa']['p'],
+                         [['p-bbbbbbbbbb', '', 'w']])
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class ChartDrawingTests(_ChartsBase):
+    """vendor/fha-charts.js run in node over a real build's data file."""
+
+    def test_script_parses(self):
+        r = subprocess.run(['node', '--check', str(CHARTS_JS)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_every_chart_draws_private_cards_as_private_only(self):
+        self._family()
+        self._run(linked=False)
+        data = self._data()
+        drawn = _node("""
+            const res = {};
+            for (const t of ['fan', 'pedigree', 'descendants']) {
+              const s = C.initialState(data, '#start=p-aaaaaaaaaa&type=' + t + '&gen=4');
+              res[t] = C.draw(data, s);
+              res[t + '_title'] = C.chartTitle(data, s);
+              res[t + '_legend'] = C.legend(res[t].marks, s);
+            }
+            const s = C.initialState(data, '#start=p-cccccccccc&type=descendants');
+            res.desc_calvin = C.draw(data, s).svg;
+            const priv = Object.keys(data.people).find(k => data.people[k].pv);
+            res.sel_private = C.selectionHtml(data, priv, s);
+            res.sel_thomas = C.selectionHtml(data, 'p-aaaaaaaaaa', s);
+            out(res);""", data)
+        self.assertEqual(drawn['fan_title'], 'Ancestors of Thomas Hartley, 4 generations')
+        self.assertIn('Caleb Hartley', drawn['fan']['svg'])
+        self.assertIn('Chastina Reed', drawn['pedigree']['svg'])
+        self.assertIn('Blue: father’s side. Lilac: mother’s side.', drawn['fan_legend'])
+        desc = drawn['desc_calvin']
+        self.assertIn('m. Private', desc)
+        self.assertIn('chart-private', desc)
+        # Nothing is drawn under the grown son's Private card.
+        self.assertEqual(desc.count('class="chart-line'), 1)
+        self.assertIn('Private', drawn['sel_private'])
+        self.assertNotIn('href', drawn['sel_private'])
+        self.assertNotIn('data-chart-reroot', drawn['sel_private'])
+        self.assertIn('Open his page', drawn['sel_thomas'])
+        self.assertIn('href="persons/p-aaaaaaaaaa.html"', drawn['sel_thomas'])
+        self.assertIn('Start the chart from here', drawn['sel_thomas'])
+
+    def test_a_chart_cannot_start_from_a_private_card(self):
+        self._family()
+        self._run(linked=False)
+        data = self._data()
+        priv = next(k for k, v in data['people'].items() if v.get('pv'))
+        start = _node(f"out(C.initialState(data, '#start={priv}').root)", data)
+        self.assertEqual(start, data['start'])
+
+    def test_hide_living_draws_the_preview_like_the_shared_site(self):
+        self._family()
+        self._run(linked=True)
+        data = self._data()
+        res = _node("""
+            const s = C.initialState(data, '#start=p-cccccccccc&type=descendants');
+            const hidden = C.draw(data, s).svg;
+            s.hide = false;
+            out([hidden, C.draw(data, s).svg]);""", data)
+        self.assertNotIn('Living Wife', res[0])
+        self.assertIn('Living Wife', res[1])
+
+    def test_fan_labels_stay_upright_on_a_full_circle(self):
+        self._family()
+        self._run(linked=False)
+        data = self._data()
+        data['fan_degrees'] = 360
+        rots = _node("""
+            const s = C.initialState(data, '#start=p-aaaaaaaaaa&gen=4');
+            const svg = C.fanSvg(data, s, {});
+            out([...svg.matchAll(/rotate\\((-?[0-9.]+)\\)/g)].map(m => +m[1]));""", data)
+        self.assertTrue(rots)
+        for r in rots:
+            norm = ((r + 180) % 360) - 180
+            self.assertLessEqual(abs(norm), 90.5, rots)
+
+    def test_print_tiles_cover_the_chart(self):
+        tiles = _node('out([C.tiles([0, 0, 800, 400], 1), C.tiles([0, 0, 800, 400], 4)])', {})
+        self.assertEqual(tiles[0], [[0, 0, 800, 400]])
+        self.assertEqual(tiles[1], [[0, 0, 400, 200], [400, 0, 400, 200],
+                                    [0, 200, 400, 200], [400, 200, 400, 200]])
+
+    def test_saved_file_name_is_the_title_never_an_id(self):
+        self.assertEqual(_node("out(C.slug('Ancestors of Józef Wróbel, 4 generations fan'))", {}),
+                         'ancestors-of-jozef-wrobel-4-generations-fan')
+
+
+if __name__ == '__main__':
+    unittest.main()

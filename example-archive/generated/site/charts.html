@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Family tree charts - The Hartley Family Archive</title>
+
+
+
+
+<link rel="stylesheet" href="./assets/styles.css">
+<link rel="stylesheet" href="./assets/custom.css">
+
+</head>
+<body class="charts-page" data-paper="letter" data-orient="landscape">
+
+<header class="site-header">
+  <a class="home-link" href="./index.html">The Hartley Family Archive</a>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="./index.html">Home</a>
+    <a href="./people.html">People</a>
+    <a href="./places.html">Places</a>
+    <a href="./map.html">Map</a>
+    <a href="./sources.html">Sources</a>
+    <a href="./photos.html">Photos</a>
+    <a href="./charts.html" aria-current="page">Charts</a>
+    <a href="./events.html">Events</a>
+    <a href="./discoveries.html">Discoveries</a>
+  </nav>
+  <form class="site-search" action="./search.html" method="get" role="search" data-root=".">
+    <label for="site-q" class="visually-hidden">Search this site</label>
+    <input id="site-q" name="q" type="search" placeholder="Find a name, place or record" autocomplete="off">
+    <button type="submit" class="visually-hidden">Search</button>
+  </form>
+</header>
+
+<main>
+<article class="chart-page" data-archive="The Hartley Family Archive">
+  <h1>Family tree charts</h1>
+  <p class="index-lede">A fan, a pedigree or the descendants of anyone in the family. Click a name in the chart to open their page or start the chart from them.</p>
+
+  <div class="chart-tools" data-chart-tools hidden>
+    <p class="chart-tool-row">
+      <span class="index-label">Chart</span>
+      <span class="chart-types" role="group" aria-label="Chart type">
+        <button type="button" class="chart-word" data-chart-type="fan" aria-pressed="true">Fan</button>
+        <button type="button" class="chart-word" data-chart-type="pedigree" aria-pressed="false">Pedigree</button>
+        <button type="button" class="chart-word" data-chart-type="descendants" aria-pressed="false">Descendants</button>
+      </span>
+    </p>
+    <p class="chart-tool-row">
+      <span class="index-picker" data-chart-picker hidden><label for="chart-start" class="index-label">Start from</label>
+        <input id="chart-start" type="search" placeholder="Type a name" autocomplete="off"></span>
+      <label class="index-label" for="chart-gen">Generations</label>
+      <select id="chart-gen" data-chart-gen><option value="3">3</option><option value="4">4</option><option value="5" selected>5</option><option value="6">6 (for printing)</option>
+      </select>
+    </p>
+    <p class="chart-tool-row chart-options">
+      <label><input type="checkbox" data-chart-opt="dates" checked> Dates</label>
+      <label><input type="checkbox" data-chart-opt="shade" checked> Shade by branch</label>
+      <label><input type="checkbox" data-chart-opt="walls" checked> Show unknown ancestors</label>
+    </p>
+    <p class="chart-tool-row chart-print-tools">
+      <label><input type="checkbox" data-chart-opt="preview"> Print preview</label>
+      <label class="index-label" for="chart-paper">Paper</label>
+      <select id="chart-paper" data-chart-paper>
+        <option value="letter">Letter</option><option value="a4">A4</option>
+        <option value="tabloid">Tabloid</option><option value="a3">A3</option>
+      </select>
+      <span class="chart-types" role="group" aria-label="Orientation">
+        <button type="button" class="chart-word" data-chart-orient="landscape" aria-pressed="true">Landscape</button>
+        <button type="button" class="chart-word" data-chart-orient="portrait" aria-pressed="false">Portrait</button>
+      </span>
+      <label class="index-label" for="chart-tiles">Print on</label>
+      <select id="chart-tiles" data-chart-tiles>
+        <option value="1">one page</option><option value="2">two pages side by side</option><option value="4">four pages, two by two</option>
+      </select>
+    </p>
+  </div>
+
+  <p class="chart-selection" data-chart-selection aria-live="polite" hidden></p>
+
+  <div class="chart-sheet" data-chart-sheet>
+    <div class="chart-body" data-chart-body>
+      <figure class="chart-fallback">
+        <svg class="fan-chart" viewBox="0 0 264 186" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Ancestor fan chart">
+<defs><path id="fan1a" d="M38.5,132.0 A93.5,93.5 0 0 1 132.0,38.5"/><path id="fan1b" d="M53.5,132.0 A78.5,78.5 0 0 1 132.0,53.5"/><path id="fan2a" d="M132.0,38.7 A93.3,93.3 0 0 1 225.3,132.0"/><path id="fan2b" d="M132.0,53.3 A78.7,78.7 0 0 1 210.7,132.0"/></defs>
+<path class="fan-seg fan-line-paternal" style="--seg-color:var(--surface-sunken); --gen-fade:0%" d="M132.0,14.0 A118.0,118.0 0 0 0 14.0,132.0 L78.0,132.0 A54.0,54.0 0 0 1 132.0,78.0 Z"/>
+<g><title>Caleb Comstock Hartley</title><text class="fan-label" font-size="13.0"><textPath href="#fan1a" startOffset="50%">Caleb Comstock</textPath><textPath href="#fan1b" startOffset="50%">Hartley</textPath></text></g>
+<path class="fan-seg fan-line-maternal" style="--seg-color:var(--surface-sunken); --gen-fade:0%" d="M250.0,132.0 A118.0,118.0 0 0 0 132.0,14.0 L132.0,78.0 A54.0,54.0 0 0 1 186.0,132.0 Z"/>
+<g><title>Chastina Augusta Reed</title><text class="fan-label" font-size="12.7"><textPath href="#fan2a" startOffset="50%">Chastina Augusta</textPath><textPath href="#fan2b" startOffset="50%">Reed</textPath></text></g>
+<path class="fan-seg fan-seg-subject" d="M78.0,132.0 A54.0,54.0 0 0 1 186.0,132.0 Z"/>
+<g><title>Thomas Edward Hartley</title><text class="fan-label-subject" x="132.0" y="109.3">Thomas</text></g>
+</svg>
+        <figcaption>Ancestors of Thomas Edward Hartley</figcaption>
+      </figure>
+    </div>
+    <div class="chart-print-head" data-chart-print-head>
+      <p class="chart-print-title" data-chart-title></p>
+      <p class="chart-print-legend" data-chart-legend></p>
+      <p class="chart-print-from" data-chart-from></p>
+    </div>
+  </div>
+  <p class="note chart-paper-note" data-chart-paper-note hidden></p>
+  <div class="chart-tiles-print" data-chart-tiles-print aria-hidden="true"></div>
+
+  <p class="chart-links" data-chart-links hidden>
+    <button type="button" class="chart-link" data-chart-do="print">Print</button>
+    <button type="button" class="chart-link" data-chart-do="pdf" title="Opens the print window: choose Save as PDF there">Save PDF</button>
+    <button type="button" class="chart-link" data-chart-do="png" title="Pictures of people are left out of the saved chart.">Save picture (PNG)</button>
+    <button type="button" class="chart-link" data-chart-do="svg" title="Pictures of people are left out of the saved chart.">Save SVG</button>
+    <span class="chart-save-msg" role="status" data-chart-msg></span>
+  </p>
+  <noscript><p class="note">Turn on JavaScript in your browser to choose another person or chart, or to print a chart.</p></noscript>
+</article>
+<script src="data/search-data.js"></script>
+<script src="data/chart-data.js"></script>
+<script src="vendor/fha-index.js"></script>
+<script src="vendor/fha-charts.js"></script>
+
+</main>
+<footer class="site-footer">
+
+  <p>Generated by fha site. Living people and restricted material are excluded from this snapshot.</p>
+
+  <p class="print-only">Printed from The Hartley Family Archive.</p>
+  <p class="date-notation-note">Dates here are sometimes marked to show how certain they are.
+  A <strong>~</strong> means "about this year" - close, but not exact (<strong>1891~</strong>).
+  A <strong>?</strong> means the year is probably right but has not been confirmed
+  (<strong>1891?</strong>). An <strong>X</strong> in place of the last digit means only the
+  decade is known (<strong>193X</strong> = sometime in the 1930s). A <strong>/</strong> between
+  two dates marks a range - the real date falls somewhere between the two, not two separate
+  dates (<strong>1871-02/1871-03</strong> = February or March 1871). And
+  <strong>[..1920]</strong> means "some time before 1920", and <strong>[1920..]</strong>
+  means "some time after 1920".</p>
+</footer>
+
+<script src="./vendor/fha-site.js" defer></script>
+<script src="./vendor/fha-search.js" defer></script>
+<script src="./vendor/fha-save-chart.js" defer></script>
+</body>
+</html>

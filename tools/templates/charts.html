@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Family tree charts - {{ site_title }}{% endblock %}
+{% block body_attrs %} class="charts-page" data-paper="letter" data-orient="landscape"{% endblock %}
+{% block content %}
+{#- The Charts page (TOOLING 12, "Charts page"). vendor/fha-charts.js draws
+    the fan, pedigree and descendants from data/chart-data.js, starting from
+    anyone in it, and fills the selection line, the options and the print
+    preview. Without script the page is the start person's ancestor fan,
+    drawn by fha site. Every person in the data file has already been
+    through the site's privacy rules: a living relative is a "Private" card
+    with nothing else, and anyone the site leaves out is not in it. -#}
+<article class="chart-page" data-archive="{{ site_title }}">
+  <h1>Family tree charts</h1>
+  <p class="index-lede">A fan, a pedigree or the descendants of anyone in the family. Click a name in the chart to open their page or start the chart from them.</p>
+
+  <div class="chart-tools" data-chart-tools hidden>
+    <p class="chart-tool-row">
+      <span class="index-label">Chart</span>
+      <span class="chart-types" role="group" aria-label="Chart type">
+        <button type="button" class="chart-word" data-chart-type="fan" aria-pressed="true">Fan</button>
+        <button type="button" class="chart-word" data-chart-type="pedigree" aria-pressed="false">Pedigree</button>
+        <button type="button" class="chart-word" data-chart-type="descendants" aria-pressed="false">Descendants</button>
+      </span>
+    </p>
+    <p class="chart-tool-row">
+      <span class="index-picker" data-chart-picker hidden><label for="chart-start" class="index-label">Start from</label>
+        <input id="chart-start" type="search" placeholder="Type a name" autocomplete="off"></span>
+      <label class="index-label" for="chart-gen">Generations</label>
+      <select id="chart-gen" data-chart-gen>
+        {%- for g in range(3, 7) %}<option value="{{ g }}"{% if g == charts.generations %} selected{% endif %}>{{ g }}{% if g == 6 %} (for printing){% endif %}</option>{% endfor %}
+      </select>
+    </p>
+    <p class="chart-tool-row chart-options">
+      <label><input type="checkbox" data-chart-opt="dates" checked> Dates</label>
+      {%- if charts.living_option %}
+      <label><input type="checkbox" data-chart-opt="hide" checked> Hide living people</label>
+      {%- endif %}
+      <label><input type="checkbox" data-chart-opt="shade" checked> Shade by branch</label>
+      <label><input type="checkbox" data-chart-opt="walls" checked> Show unknown ancestors</label>
+    </p>
+    <p class="chart-tool-row chart-print-tools">
+      <label><input type="checkbox" data-chart-opt="preview"> Print preview</label>
+      <label class="index-label" for="chart-paper">Paper</label>
+      <select id="chart-paper" data-chart-paper>
+        <option value="letter">Letter</option><option value="a4">A4</option>
+        <option value="tabloid">Tabloid</option><option value="a3">A3</option>
+      </select>
+      <span class="chart-types" role="group" aria-label="Orientation">
+        <button type="button" class="chart-word" data-chart-orient="landscape" aria-pressed="true">Landscape</button>
+        <button type="button" class="chart-word" data-chart-orient="portrait" aria-pressed="false">Portrait</button>
+      </span>
+      <label class="index-label" for="chart-tiles">Print on</label>
+      <select id="chart-tiles" data-chart-tiles>
+        <option value="1">one page</option><option value="2">two pages side by side</option><option value="4">four pages, two by two</option>
+      </select>
+    </p>
+  </div>
+
+  <p class="chart-selection" data-chart-selection aria-live="polite" hidden></p>
+
+  <div class="chart-sheet" data-chart-sheet>
+    <div class="chart-body" data-chart-body>
+      {%- if charts.fan %}
+      <figure class="chart-fallback">
+        {{ charts.fan }}
+        <figcaption>Ancestors of {{ charts.start_name }}</figcaption>
+      </figure>
+      {%- else %}
+      <p class="note chart-fallback">No ancestors of {{ charts.start_name }} are recorded yet.</p>
+      {%- endif %}
+    </div>
+    <div class="chart-print-head" data-chart-print-head>
+      <p class="chart-print-title" data-chart-title></p>
+      <p class="chart-print-legend" data-chart-legend></p>
+      <p class="chart-print-from" data-chart-from></p>
+    </div>
+  </div>
+  <p class="note chart-paper-note" data-chart-paper-note hidden></p>
+  <div class="chart-tiles-print" data-chart-tiles-print aria-hidden="true"></div>
+
+  <p class="chart-links" data-chart-links hidden>
+    <button type="button" class="chart-link" data-chart-do="print">Print</button>
+    <button type="button" class="chart-link" data-chart-do="pdf" title="Opens the print window: choose Save as PDF there">Save PDF</button>
+    <button type="button" class="chart-link" data-chart-do="png" title="Pictures of people are left out of the saved chart.">Save picture (PNG)</button>
+    <button type="button" class="chart-link" data-chart-do="svg" title="Pictures of people are left out of the saved chart.">Save SVG</button>
+    <span class="chart-save-msg" role="status" data-chart-msg></span>
+  </p>
+  <noscript><p class="note">Turn on JavaScript in your browser to choose another person or chart, or to print a chart.</p></noscript>
+</article>
+{% if show_search %}<script src="data/search-data.js"></script>{% endif %}
+<script src="data/chart-data.js"></script>
+<script src="vendor/fha-index.js"></script>
+<script src="vendor/fha-charts.js"></script>
+{% endblock %}
