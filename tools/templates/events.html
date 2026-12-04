@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% import "_index.html" as idx %}
+{% block title %}Events - {{ site_title }}{% endblock %}
+{% block content %}
+{#- The Events index (TOOLING 12, "Indexes"): every event this site shows,
+    oldest first. Every row is on the page; vendor/fha-index.js filters,
+    sorts and shows them 50 at a time. -#}
+<article class="index-page" data-index="events" data-sort-default="old" data-noun-one="event" data-noun="events">
+  <h1>Events</h1>
+  <p class="index-lede">The weddings, funerals, reunions and other days the family gathered, oldest first.</p>
+  <div class="index-tools" data-index-tools hidden>
+    {{ idx.search_box('Find an event', 'Search the events') }}
+    {% if kinds|length > 1 %}{{ idx.filter_links('kind', 'Kind', kinds) }}{% endif %}
+    {% if decades|length > 1 %}{{ idx.filter_links('decade', 'Decade', decades) }}{% endif %}
+    {{ idx.sort_links([{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Newest first', 'desc': true}]) }}
+  </div>
+  {{ idx.count_line(count_text) }}
+  <ul class="index-rows" data-index-list>
+    {% for r in rows %}<li class="index-row" data-f-kind="{{ r.kind }}" data-f-decade="{{ r.decade }}" data-s-old="{{ r.year }}" data-s-new="{{ r.year }}" data-text="{{ r.text }}"><span class="index-year">{{ r.year }}</span><span class="index-main">{{ r.title_html }}<span class="index-line">{{ r.line }}{% if r.place_html %}{% if r.line %}, {% endif %}{{ r.place_html }}{% endif %}</span></span></li>
+    {% endfor %}
+  </ul>
+  {{ idx.more_link() }}
+</article>
+<script src="vendor/fha-index.js"></script>
+{% endblock %}

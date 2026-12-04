@@ -114,5 +114,77 @@ class Cp1252RestrictedPersonTests(unittest.TestCase):
             self.assertIsNone(own['packet_dir'])
 
 
+class ByteOrderMarkPersonTests(unittest.TestCase):
+    """A person file saved as "UTF-8 with BOM" (a Windows Notepad choice)
+    reads like any other: Thomas keeps his page on the shared site, and his
+    mother's `restricted: by-request`, saved the same way, still keeps her
+    off it. Before the fix every frontmatter reader saw the BOM where the
+    opening `---` belongs, so Thomas had no name and no page."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / 'archive'
+        _write(self.root / 'fha.yaml', 'archive_name: test\n')
+        bom = b'\xef\xbb\xbf'
+        self.thomas_path = self.root / 'people' / f'hartley__thomas_{THOMAS}.md'
+        self.thomas_path.parent.mkdir(parents=True, exist_ok=True)
+        self.thomas_path.write_bytes(bom + (
+            f'---\nid: {THOMAS}\nname: Thomas Hartley\ntier: curated\nliving: false\n---\n\n'
+            '# Thomas Hartley\n\n## Biography\n\n'
+            f'Thomas was raised by his mother [[{CHASTINA}|Chastina Reed]].\n\n'
+            '## Stories\n*(none yet)*\n').encode('utf-8'))
+        (self.root / 'people' / f'reed__chastina_augusta_{CHASTINA}.md').write_bytes(bom + (
+            f'---\nid: {CHASTINA}\nname: Chastina Augusta Reed\ntier: curated\n'
+            'living: false\nrestricted: by-request\n---\n\n'
+            '# Chastina Augusta Reed\n\nBorn in Krakow.\n').encode('utf-8'))
+        _write(self.root / 'sources' / 'rel_S-0000000001.md',
+               '---\nid: S-0000000001\ntitle: Family bible\nsource_type: other\n'
+               'citation: "Family bible."\n---\n\n## Claims\n```yaml\n'
+               '- id: C-0000000001\n  type: relationship\n'
+               f'  persons: [{THOMAS}, {CHASTINA}]\n'
+               f'  roles:\n    child: [{THOMAS}]\n    parent: [{CHASTINA}]\n'
+               '  value: "Thomas is her son"\n  status: accepted\n'
+               '  reviewed: 2026-01-01\n  confidence: high\n```\n')
+        index.build_index(self.root, {})
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_readers_see_the_frontmatter(self) -> None:
+        from _lib import read_record, read_restriction_marker
+        self.assertEqual(read_record(self.thomas_path)['meta'].get('name'), 'Thomas Hartley')
+        self.assertEqual(read_restriction_marker(self.thomas_path), (None, None))
+        marker = read_restriction_marker(
+            self.root / 'people' / f'reed__chastina_augusta_{CHASTINA}.md')
+        self.assertEqual(marker, ('by-request', None))
+
+    def test_site_keeps_his_page_and_still_withholds_her(self) -> None:
+        out = Path(self._tmp.name) / 'site'
+        res = site.run_site(self.root, out)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        self.assertFalse(any('no frontmatter block' in str(m) for m in res['messages']),
+                         res['messages'])
+        page = out / 'persons' / f'{THOMAS.lower()}.html'
+        self.assertTrue(page.exists())
+        self.assertIn('Thomas Hartley', page.read_text(encoding='utf-8'))
+        self.assertFalse((out / 'persons' / f'{CHASTINA.lower()}.html').exists())
+        self.assertNotIn('chastina', _all_text(out).lower())
+
+    def test_frontmatter_edit_keeps_the_mark_and_lands_inside(self) -> None:
+        from _lib import append_relationship_entry, frontmatter_fence_span
+        text = self.thomas_path.read_text(encoding='utf-8')
+        self.assertEqual(frontmatter_fence_span(text.split('\n')), (0, 5))
+        new = append_relationship_entry(text, ['  - spouse: P-0000000003'])
+        self.assertIsNotNone(new)
+        self.assertTrue(new.startswith('\ufeff---\n'))
+        self.assertLess(new.index('relationships:'), new.index('\n---\n'))
+        from _lib import append_file_entry_to_record
+        source = ('\ufeff---\nid: S-0000000002\ntitle: Letter\n---\n\n'
+                  'A letter.\n\n---\n\nSigned.\n')
+        new = append_file_entry_to_record(source, ['  - file: letter.pdf'])
+        self.assertTrue(new.startswith('\ufeff---\n'))
+        self.assertLess(new.index('files:'), new.index('\n---\n'))
+
+
 if __name__ == '__main__':
     unittest.main()
