@@ -91,11 +91,13 @@ PRIVACY RULES (TOOLING §8 - apply at gather time, not as a post-filter):
     themselves `living`/`unknown` gets a README caution (their prose/facts
     are still included - packets are private, not for redistribution).
   - A person the packet leaves out (`by-request` always, another
-    restriction unless the flags open it) vanishes from copied source
-    records too: a link to them in the prose reads `[Restricted Person]`,
-    as in an event's story, and a census `## Household` row linking them is
-    left out with no placeholder (`_anonymize_source_links`). The README
-    counts the rewritten links and names nobody.
+    restriction unless the flags open it) vanishes from the records it
+    copies too: a link to them in the prose of the profile, the research
+    file or a source record reads `[Restricted Person]`, as in an event's
+    story, and a census `## Household` row linking them is left out with no
+    placeholder; a household whose rows cannot be told apart is withheld
+    whole (`_anonymize_source_links`). The README counts the rewritten links
+    and names nobody.
   - Events (events.md) are never decided here: each is the shared reader's
     packet-mode view (`_lib.public_event_view`), fed this build's own
     sources, claims and person markers (`_packet_event_rules`), so an event
@@ -2869,7 +2871,9 @@ def _anonymize_source_links(text: str,
     In the prose, each such link reads `[Restricted Person]`, as in an
     event's story (`anonymize` is `_lib.prose_person_anonymizer`, packet
     audience). A household row that links such a person is left out whole,
-    with no placeholder, as public output leaves it (SPEC §14). The
+    with no placeholder, as public output leaves it (SPEC §14), and a
+    household block whose rows cannot be told apart is withheld whole
+    (`_drop_household_rows`). The
     frontmatter and the `## Claims` block are left alone: the claims are the
     redactor's (`_redact_source_record_text`), and a label inside YAML would
     change what it says. Names typed as plain words stay as written (§18).
@@ -2932,18 +2936,21 @@ def _drop_household_rows(block: str, anonymize: Callable[[str], str]) -> str:
     """A `## Household` YAML block minus every row that links someone the
     packet leaves out. A row is one `- person:` entry under `rows:` with its
     answers. When the rows cannot be told apart (no `rows:` list, or text
-    before its first entry), each such link in the block is anonymized
-    instead, so nothing of the person ships either way."""
+    before its first entry), or a link to such a person sits outside any
+    row, the whole block is withheld (an empty block is returned): a row's
+    answers are as identifying as its name, and they cannot be cut without
+    knowing where the row ends. A block naming nobody left out is returned
+    as it was."""
     rows = _HOUSEHOLD_ROWS_RE.search(block)
-    if rows is None:
-        return anonymize(block)
-    base = rows.end()
-    # The list ends at the next top-level key (a `columns:` written after it).
-    after = _TOP_LEVEL_KEY_RE.search(block, base)
-    limit = after.start() if after else len(block)
-    spans = _yaml_list_item_spans(block[base:limit])
+    spans = None
+    if rows is not None:
+        base = rows.end()
+        # The list ends at the next top-level key (a `columns:` written after it).
+        after = _TOP_LEVEL_KEY_RE.search(block, base)
+        limit = after.start() if after else len(block)
+        spans = _yaml_list_item_spans(block[base:limit])
     if spans is None:
-        return anonymize(block)
+        return '' if anonymize(block) != block else block
     kept = [block[:base]]
     pos = base
     for start, end in spans:
@@ -2952,8 +2959,9 @@ def _drop_household_rows(block: str, anonymize: Callable[[str], str]) -> str:
         if anonymize(row) == row:
             kept.append(row)
         pos = base + end
-    kept.append(anonymize(block[pos:]))
-    return ''.join(kept)
+    kept.append(block[pos:])
+    out = ''.join(kept)
+    return '' if anonymize(out) != out else out
 
 
 def _anonymized_links_note(count: int, filename: str) -> str:
@@ -3608,6 +3616,16 @@ def _packet_payload(
         # (its other claims are fine), minus the withheld entries' YAML. A
         # record whose claims cannot be read safely is not shipped at all,
         # and none of its indexed claims reach the timeline - fail closed.
+        # A relative this packet leaves out (by-request always, another
+        # restriction unless the flags open it) vanishes from every record it
+        # copies: the profile, the research file and the source records. The
+        # anonymizer reads only people and links, so its rules are built here,
+        # before any copy, with no sources or claims.
+        source_anonymizer = prose_person_anonymizer(
+            _packet_event_rules(conn, archive_root, shipped_sources=set(),
+                                withheld_claims=set()),
+            audience=EVENT_AUDIENCE_PACKET,
+            include_restricted=include_restricted, include_dna=include_dna)
         copy_plan, excluded_claim_ids = _source_copy_plan(
             conn, archive_root, list(included_ids),
             include_restricted=include_restricted, include_dna=include_dna,
@@ -3744,6 +3762,10 @@ def _packet_payload(
                     'Repair the marker (usually: add the missing "-->"), or remove '
                     'the draft text, then rebuild the packet.'
                 )
+            # A link to a relative kept out of the packet reads
+            # [Restricted Person], as in a copied source's prose.
+            profile_out_text, profile_link_count = _anonymize_source_links(
+                profile_out_text, source_anonymizer)
             # A section the two passes just emptied ships like one never
             # written: no bare heading over nothing.
             profile_out_text = _strip_emptied_sections(profile_out_text)
@@ -3768,6 +3790,9 @@ def _packet_payload(
                         _private_fence_note(private_count, profile_path.name))
                 if draft_count:
                     redaction_notes.append(_draft_note(draft_count, profile_path.name))
+                if profile_link_count:
+                    redaction_notes.append(
+                        _anonymized_links_note(profile_link_count, profile_path.name))
             elif _copy_into(profile_path, profile_dir, messages=messages) is None:
                 raise OSError(f'could not copy required profile file: {profile_path}')
             research_included = False
@@ -3788,6 +3813,7 @@ def _packet_payload(
                     research_copy = _copy_source_with_scaffolding_stripped(
                         research_path, profile_dir,
                         messages=messages, redaction_notes=redaction_notes,
+                        anonymize=source_anonymizer,
                     )
                     research_included = research_copy is not None
                     if research_included:
@@ -3862,11 +3888,6 @@ def _packet_payload(
                     kept, 'The place and phone it was recorded with could not be taken '
                     'out of the copy, because ffmpeg is not installed.'))
             files_dir = packet_dir / 'files'
-            # A relative kept out of the packet (by-request, or a marker the
-            # flags leave closed) vanishes from the copied source records too.
-            source_anonymizer = prose_person_anonymizer(
-                event_rules, audience=EVENT_AUDIENCE_PACKET,
-                include_restricted=include_restricted, include_dna=include_dna)
             for row in included_rows:
                 src_record = archive_root / row['path']
                 if src_record.exists():

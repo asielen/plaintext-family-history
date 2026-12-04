@@ -3527,6 +3527,44 @@ class ByRequestRelativeInACopiedSourceTests(unittest.TestCase):
             copy)
         self.assertEqual(copy.count('  - person: '), 4)
 
+    def test_a_household_whose_rows_cannot_be_told_apart_is_withheld(self) -> None:
+        # Rows written as one flow list: no row can be cut alone, and his
+        # answers are as telling as his name, so the household stays home.
+        text = self.census.read_bytes().decode('utf-8')
+        start = text.index('rows:\n')
+        end = text.index('```', start)
+        self.census.write_bytes((
+            text[:start]
+            + f'rows: [{{person: "[[{self.WILBUR}|Wilbur Quentin Pellow]]", '
+              'answers: ["Pellow, Wilbur", Boarder, M, 22, Clerk, Ohio, Ohio, Ohio]}]\n'
+            + text[end:]).encode('utf-8'))
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertNotIn('Boarder', everything)
+        self.assertIn('## Household\n```yaml\n```', copy)
+
+    def test_a_link_in_the_research_file_reads_restricted_person(self) -> None:
+        research = next(self.root.rglob(f'hartley__thomas_edward_research_{self.THOMAS}.md'))
+        research.write_bytes(research.read_bytes() + (
+            f'\nAsk [[{self.WILBUR}|Wilbur Quentin Pellow]] about the boarding house.\n'
+        ).encode('utf-8'))
+        everything, _copy, _readme = self._packet_text(include_research=True)
+        self.assert_no_wilbur(everything)
+        self.assertIn('Ask [Restricted Person] about the boarding house.', everything)
+
+    def test_a_link_in_the_profile_reads_restricted_person(self) -> None:
+        profile = next(self.root.rglob(f'hartley__thomas_edward_{self.THOMAS}.md'))
+        text = profile.read_bytes().decode('utf-8')
+        self.assertIn('## Biography\n', text)
+        profile.write_bytes(text.replace(
+            '## Biography\n',
+            f'## Biography\nHe lodged [[{self.WILBUR}|Wilbur Quentin Pellow]] for a year.\n',
+            1).encode('utf-8'))
+        everything, _copy, readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('He lodged [Restricted Person] for a year.', everything)
+        self.assertIn(f'1 link in hartley__thomas_edward_{self.THOMAS}.md', readme)
+
 
 if __name__ == '__main__':
     unittest.main()
