@@ -281,8 +281,11 @@
     return built ? svgText(built.svg) : null;
   }
 
+  // savePng and saveSvg also serve a page with its own quiet links (the
+  // Charts page), which passes the chart's name and a function that shows
+  // a message.
   var api = { attach: attach, pngScale: pngScale, svgFor: svgFor, backgroundUnder: backgroundUnder,
-              setLight: setLight };
+              setLight: setLight, savePng: savePng, saveSvg: saveSvg };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (global.document) {
     global.FhaSaveChart = api;

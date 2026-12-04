@@ -92,6 +92,11 @@
   --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
   --branch-7: var(--warm-grey);
 
+  /* — Family tree boxes: pale blue for the father's side (and for men),
+       lilac for the mother's side (and for women). Trees only. — */
+  --tree-blue:  #e3ecf6;
+  --tree-lilac: #eee5f4;
+
   /* — Type — */
   --font-serif:   'Playfair Display', Georgia, 'Times New Roman', serif;  /* headings, narrative */
   --font-display: 'Playfair Display', Georgia, serif;                     /* site and page titles */
@@ -164,6 +169,8 @@
     --branch-1: var(--clay);  --branch-2: var(--sage);   --branch-3: var(--ochre);
     --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
     --branch-7: var(--warm-grey);
+    --tree-blue:  #22303f;
+    --tree-lilac: #33283d;
   }
 }
 
@@ -181,6 +188,7 @@ html:root[data-fha-light] {
   --status-suggested-fg: #34506e; --status-rejected-fg: #444;
   --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
   --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
+  --tree-blue: #e3ecf6; --tree-lilac: #eee5f4;
   color-scheme: light;
 }
 
@@ -936,6 +944,74 @@ a.ftree-node:hover { border-color: var(--link); }
 .ftree-key { font-size: var(--text-xs); }
 @media print { .ftree-mode, .ftree-label { display: none; } }
 
+/* The Charts page (charts.html, vendor/fha-charts.js): one style for the
+   fan, pedigree and descendants. Boxes are tree boxes on --surface; with
+   "Shade by branch" the father's side is pale blue and the mother's lilac.
+   A dashed box is a parent not recorded yet, "Private" a living relative,
+   a faded box a line resting on weak proof. Controls are plain words. */
+.chart-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
+                  margin: var(--space-2) 0; font-size: var(--text-sm); }
+.chart-types { display: inline-flex; gap: var(--space-3); }
+.chart-word, .chart-link { background: none; border: 0; padding: 0; font: inherit; color: var(--ink);
+  cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong); }
+.chart-word[aria-pressed="true"] { font-weight: 700; text-decoration-color: var(--ink); }
+.chart-link { color: var(--link); font-size: var(--text-sm); }
+.chart-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: baseline; }
+.chart-selection { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2);
+                   display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; }
+.chart-sheet { margin: var(--space-3) 0; }
+.chart-body { overflow-x: auto; }
+/* On screen a chart keeps its own size and scrolls sideways when the
+   screen is narrower, so names stay readable on a phone; the preview and
+   the printer fit it to the paper. */
+.chart-body svg { display: block; max-width: none; height: auto; margin: 0 auto; }
+.chart-body .chart-fallback svg { max-width: 100%; }
+.chart-body svg.chart-fan { width: 100%; min-width: 30rem; max-width: 52rem; }
+.chart-sheet.chart-preview .chart-body svg, .chart-tile svg { width: 100%; height: auto; }
+.family-chart { font-family: var(--font-sans); }
+.family-chart .chart-node { cursor: pointer; }
+.family-chart .chart-node:focus { outline: none; }
+.family-chart .chart-node rect, .family-chart .chart-node path { fill: var(--surface); stroke: var(--rule-strong); stroke-width: 1; }
+.family-chart .chart-node text { fill: var(--ink); }
+.family-chart .chart-years { fill: var(--muted); }
+.family-chart.chart-shaded .chart-side-1 rect, .family-chart.chart-shaded .chart-side-1 path { fill: var(--tree-blue); }
+.family-chart.chart-shaded .chart-side-2 rect, .family-chart.chart-shaded .chart-side-2 path { fill: var(--tree-lilac); }
+.family-chart .chart-root rect { stroke: var(--ink); stroke-width: 2; }
+.family-chart .chart-hub path, .family-chart .chart-hub circle { fill: var(--ink); stroke: var(--ink); }
+.family-chart .chart-hub text { fill: var(--paper); }
+.family-chart .chart-private rect, .family-chart .chart-private path { fill: var(--paper); }
+.family-chart .chart-private text { fill: var(--muted); font-variant: small-caps; letter-spacing: var(--tracking-caps); }
+.family-chart .chart-spouse text { fill: var(--ink-soft); }
+.family-chart .chart-empty rect, .family-chart .chart-empty path { fill: none; stroke: var(--rule-strong); stroke-dasharray: 4 3; }
+.family-chart .chart-empty-text { fill: var(--muted); font-style: italic; }
+.family-chart .chart-weak { opacity: 0.55; }
+.family-chart .chart-weak rect, .family-chart .chart-weak path { stroke-dasharray: 2 2; }
+.family-chart .chart-guess text { font-style: italic; }
+.family-chart .chart-guess rect, .family-chart .chart-guess path { stroke-dasharray: 1 3; stroke: var(--ink-soft); }
+.family-chart .chart-line { fill: none; stroke: var(--rule-strong); stroke-width: 1.2; }
+.family-chart .chart-line-weak { stroke-dasharray: 6 2 1 2; }
+.family-chart .chart-line-guess { stroke-dasharray: 1 3; }
+.family-chart .chart-selected rect, .family-chart .chart-selected path,
+.family-chart .chart-node:focus-visible rect, .family-chart .chart-node:focus-visible path { stroke: var(--link); stroke-width: 2.5; }
+.chart-print-head { display: none; border-top: 1px solid var(--ink); padding-top: var(--space-1);
+                    font-size: var(--text-xs); }
+.chart-print-head p { margin: 0; }
+.chart-print-title { font-weight: 700; }
+.chart-print-legend, .chart-print-from { color: var(--muted); }
+/* The print preview: the chart on an outline of the chosen paper. */
+.chart-sheet.chart-preview { border: 1px solid var(--rule-strong); padding: 3%; margin: var(--space-3) auto;
+  display: flex; flex-direction: column; aspect-ratio: 11 / 8.5; max-width: 62rem; background: var(--paper); }
+.chart-sheet.chart-preview .chart-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.chart-sheet.chart-preview .chart-body svg { max-height: 100%; width: auto; max-width: 100%; }
+.chart-sheet.chart-preview .chart-print-head { display: block; }
+[data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 8.5 / 11; max-width: 40rem; }
+[data-paper="a4"] .chart-sheet.chart-preview, [data-paper="a3"] .chart-sheet.chart-preview { aspect-ratio: 297 / 210; }
+[data-paper="a4"][data-orient="portrait"] .chart-sheet.chart-preview,
+[data-paper="a3"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 210 / 297; }
+[data-paper="tabloid"] .chart-sheet.chart-preview { aspect-ratio: 17 / 11; }
+[data-paper="tabloid"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 11 / 17; }
+.chart-tiles-print { display: none; }
+
 /* Life at a glance: where the person lived (.lived-strip) beside the
    timeline. A span sits on a thick ink rule, a single record on a hairline,
    so the difference never rests on colour. */
@@ -1278,6 +1354,44 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 .wall-face { width: 28px; height: 28px; object-fit: cover; vertical-align: middle;
              border: 1px solid var(--rule-strong); background: var(--surface-sunken); }
 
+/* Printing a chart (charts.html). The page sets data-paper and
+   data-orient on <body> from the print preview, and each pair names its
+   own @page, so the paper the preview shows is the paper asked for. A
+   browser that ignores @page size prints on the paper its print window
+   says, and the preview's note says so. */
+@page chart-letter-landscape  { size: letter landscape; margin: 1cm; }
+@page chart-letter-portrait   { size: letter portrait;  margin: 1cm; }
+@page chart-a4-landscape      { size: A4 landscape;     margin: 1cm; }
+@page chart-a4-portrait       { size: A4 portrait;      margin: 1cm; }
+@page chart-tabloid-landscape { size: 17in 11in;        margin: 1cm; }
+@page chart-tabloid-portrait  { size: 11in 17in;        margin: 1cm; }
+@page chart-a3-landscape      { size: A3 landscape;     margin: 1cm; }
+@page chart-a3-portrait       { size: A3 portrait;      margin: 1cm; }
+@media print {
+  .charts-page[data-paper="letter"][data-orient="landscape"] main { page: chart-letter-landscape; --chart-h: 6.6in; }
+  .charts-page[data-paper="letter"][data-orient="portrait"] main { page: chart-letter-portrait; --chart-h: 9.1in; }
+  .charts-page[data-paper="a4"][data-orient="landscape"] main { page: chart-a4-landscape; --chart-h: 160mm; }
+  .charts-page[data-paper="a4"][data-orient="portrait"] main { page: chart-a4-portrait; --chart-h: 245mm; }
+  .charts-page[data-paper="tabloid"][data-orient="landscape"] main { page: chart-tabloid-landscape; --chart-h: 9.1in; }
+  .charts-page[data-paper="tabloid"][data-orient="portrait"] main { page: chart-tabloid-portrait; --chart-h: 15.1in; }
+  .charts-page[data-paper="a3"][data-orient="landscape"] main { page: chart-a3-landscape; --chart-h: 245mm; }
+  .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; }
+  .charts-page .site-header, .charts-page .site-footer, .charts-page h1, .charts-page .index-lede,
+  .chart-tools, .chart-selection, .chart-links, .chart-paper-note { display: none !important; }
+  .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
+  .chart-body { overflow: visible; }
+  .chart-body svg, .chart-tile svg,
+  .chart-sheet.chart-preview .chart-body svg { max-height: var(--chart-h, 6.6in); width: 100%; max-width: 100%; }
+  .chart-sheet.chart-preview .chart-body { display: block; overflow: visible; }
+  .chart-print-head { display: block; }
+  .family-chart { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .family-chart .chart-selected rect, .family-chart .chart-selected path { stroke: var(--rule-strong); stroke-width: 1; }
+  .chart-tiled .chart-sheet { display: none; }
+  .chart-tiled .chart-tiles-print { display: block; }
+  .chart-tile { break-after: page; }
+  .chart-tile:last-child { break-after: auto; }
+}
+
 @media print {
   @page { margin: 1.5cm; }
   .site-nav, .site-search, .site-hero, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
@@ -1299,6 +1413,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
     --status-suggested-fg: #34506e; --status-rejected-fg: #444;
     --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
     --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
+    --tree-blue: #e3ecf6; --tree-lilac: #eee5f4;
     color-scheme: light;
   }
   html, body { background: #fff; color: #000; }
