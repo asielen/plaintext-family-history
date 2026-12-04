@@ -294,6 +294,10 @@ CODE MAP
           a family name's people are found, and from when)
       .build_charts_page / .build_birth_period_pages: charts.html (the home
           pedigree, moved off the home page) and born/{start}.html
+      ._story_views / ._story_mentions / .build_story_page /
+          .build_stories_index: the owner's written stories (SPEC §17e) as
+          stories/{slug}.html through the shared prose reader, what each
+          mentions, and stories.html with the short newspaper stories
       ._family_calendar        - site.calendar: every month's events for the
                                  home page's "This month in the family"
       ._calendar_event_is_shown - the site's own privacy rules, per event
@@ -415,6 +419,9 @@ from _lib import (
     PLACE_PAGE_PUBLISHED_SECTIONS,
     place_page_path,
     prose_person_anonymizer,
+    public_prose,
+    NARRATIVES_REL, narrative_paths, read_narrative, narrative_is_restricted,
+    WIKILINK_RE,
     home_moved_section_links, home_moved_section_message,
     public_prose_sections,
     prose_section,
@@ -736,6 +743,7 @@ _HOME_FAMILY_LINES = 4
 _HOME_LINE_PLACES = 4
 _HOME_PLACES = 6
 _BIRTH_PERIOD_YEARS = 50
+_HOME_STORIES = 3
 
 # Server-side hop SAFETY NET for each curated person's descendant-explorer
 # BFS (#152 review fix, P2 - performance; raised + re-scoped by a second
@@ -2838,6 +2846,37 @@ def _featured_min_words(site_cfg: dict) -> tuple[int, str | None]:
             f'WARNING: fha.yaml site.featured_article_min_words {raw!r} is not a whole number '
             f'of 1 or more; using the default of {_FEATURED_MIN_WORDS_DEFAULT} words.')
     return value, None
+
+
+# A link, or a picture placed with `![[…]]`, in a one-line text (`_plain_line`).
+_LINE_LINK_RE = re.compile(r'(!?)' + WIKILINK_RE.pattern)
+
+# A story's own `# Title` line: the page prints the title from `title:`.
+_STORY_TITLE_RE = re.compile(r'\A\s*#[ \t]+[^\n]*\n')
+
+
+def _story_slug(stem: str, used: set[str]) -> str:
+    """A story page's file name from its narrative's file name, which the
+    owner chose (`notes/narratives/{slug}.md`, SPEC §17e). A name that is
+    not plain lowercase letters, digits and hyphens, or one already taken,
+    becomes `story-` and a short hash of the name, so no page name carries
+    spaces, accents or a name the owner did not mean as an address."""
+    slug = stem.strip()
+    if re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug) and slug not in used:
+        return slug
+    return 'story-' + hashlib.sha256(stem.encode('utf-8')).hexdigest()[:10]
+
+
+def _story_years(date: str | None) -> str:
+    """The years a story covers, as words ("1850 to 1882"), from its EDTF
+    `date:`; '' when it has none."""
+    if not date:
+        return ''
+    if '/' in date:
+        lo, hi = date.split('/', 1)
+        lo, hi = _humanize_edtf(lo) if lo else '', _humanize_edtf(hi) if hi else ''
+        return f'{lo} to {hi}' if lo and hi else (lo or hi)
+    return _humanize_edtf(date)
 
 
 def _word_count(text: str) -> int:
@@ -5600,6 +5639,9 @@ class _SiteBuilder:
         # page's featured article both ask, and a damaged marker warns once.
         self._source_texts_cache: dict[str, tuple[dict | None, dict | None]] = {}
         self._birth_periods_cache: list[dict] | None = None
+        # The owner's written stories this build gives a page (`_story_views`).
+        self._stories_cache: dict[str, dict] | None = None
+        self._newspapers_cache: list[str] | None = None
         # Which photos that are not sources reach a shared site (SPEC §21):
         # only those marked `PUBLISH: Family Site`, unless `site: photos: all`.
         self.site_photos_mode, _albums, photo_warnings = site_photo_settings(fha_config)
@@ -5706,6 +5748,8 @@ class _SiteBuilder:
         # One page per half century of births (the home page's "By time"),
         # at born/{first year}.html.
         self.born_dir = out_dir / 'born'
+        # One page per written story (SPEC §17e), at stories/{slug}.html.
+        self.stories_dir = out_dir / 'stories'
         self.media_dir = out_dir / 'media'
         self.data_dir = out_dir / 'data'       # neutral tree JSON artifacts
         self.vendor_dir = out_dir / 'vendor'    # vendored tree renderer + adapter
@@ -8815,6 +8859,8 @@ class _SiteBuilder:
             'story_html': self._markup(story_html) if story_html else None,
             'claims': claims, 'sources': sources, 'photos': photos,
             'gallery': self._gallery_link(eid, page_dir),
+            # The owner's written stories that mention this event (SPEC §17e).
+            'stories': self._story_links(self._stories_mentioning('events', eid), page_dir),
         }
         self._write_page(self.events_dir / _page_filename(eid), 'event.html',
                          {'event': ctx, 'root_prefix': '..'})
@@ -8928,6 +8974,10 @@ class _SiteBuilder:
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
             'stories_html': self._markup(stories_html) if stories_html else None,
+            # The owner's written stories that mention this person (SPEC §17e),
+            # only those this build gives a page (`_story_views`).
+            'written_stories': self._story_links(
+                self._stories_mentioning('people', pid), page_dir),
             'research_html': self._markup(research_html) if research_html else None,
             # Workbench-only per-entry views of the same two append-logs:
             # one edit button per entry (empty lists in standalone builds).
@@ -13811,7 +13861,8 @@ class _SiteBuilder:
         self._warn_if_published_photo_went_unchecked()
         return _rel_href(dest, page_dir)
 
-    def _render_embed(self, target: str, caption: str, page_dir: Path) -> str:
+    def _render_embed(self, target: str, caption: str, page_dir: Path, *,
+                      number: int | None = None, link_href: str | None = None) -> str:
         """A `![[S-id|Caption]]` prose embed → a responsive <figure>. The image is
         capped in height by CSS so a large scan never blows up the page. An
         unresolvable or withheld reference renders nothing (never a raw id).
@@ -13823,7 +13874,11 @@ class _SiteBuilder:
         reader-facing prose exactly like a link's label, and an unscrubbed
         claim id would otherwise leak into both the visible <figcaption>
         text and the image's alt attribute (P2, PR #158 follow-up). The
-        embed TARGET is never scrubbed - it is an id/path, not prose."""
+        embed TARGET is never scrubbed - it is an id/path, not prose.
+
+        A story page numbers its figures (`number` gives "Fig. 1." before
+        the caption) and links each to its photo or source page
+        (`link_href`); every other page passes neither."""
         href = self._image_href(
             target, page_dir, 'embeds',
             use=f'a picture in the writing on {self._page_label or "a page in " + page_dir.name + "/"}')
@@ -13836,9 +13891,14 @@ class _SiteBuilder:
         # break out of the `_escape(quote=False)` body form. Quote-aware escaping
         # for the attribute; keep the body form for `<figcaption>`.
         cap_attr = html.escape(caption, quote=True) if caption else ''
+        if number is not None:
+            cap = f'<span class="fig-num">Fig. {number}.</span> {cap}'.rstrip()
         figcap = f'<figcaption>{cap}</figcaption>' if cap else ''
-        return (f'<figure class="embed"><img class="embed-img" src="{html.escape(href, quote=True)}" '
-                f'alt="{cap_attr}" loading="lazy">{figcap}</figure>')
+        img = (f'<img class="embed-img" src="{html.escape(href, quote=True)}" '
+               f'alt="{cap_attr}" loading="lazy">')
+        if link_href:
+            img = f'<a href="{html.escape(link_href, quote=True)}">{img}</a>'
+        return f'<figure class="embed">{img}{figcap}</figure>'
 
     # - place page -
 
@@ -14276,6 +14336,8 @@ class _SiteBuilder:
                 (f"{h['period']} | {h['hierarchy']}" if h['period'] else h['hierarchy'])
                 for h in history),
         }
+        # The owner's written stories that mention this place (SPEC §17e).
+        ctx['stories'] = self._story_links(self._stories_mentioning('places', lid), page_dir)
         self._write_page(self.places_dir / _page_filename(lid), 'place.html',
                          {'place': ctx, 'root_prefix': '..'})
 
@@ -16157,6 +16219,319 @@ class _SiteBuilder:
                 'note': note, 'chart_name': chart_name,
                 'weak_key': _WEAK_LINE_KEY if _any_weak_slot(ahnen, depth) else None}
 
+    # - story pages (SPEC §17e, TOOLING §12, "Stories") -
+
+    def _story_views(self) -> dict[str, dict]:
+        """Every narrative this build gives a page (SPEC §17e), by slug,
+        worked out once before any page is written so every link to a story
+        and every "Stories" list on a place or event page agrees with the
+        set of story pages (the link/page symmetry rule).
+
+        A shared build reads a narrative only when it says `share: true` and
+        carries no `restricted:` marker. Its prose goes through the shared
+        reader an event's story and a place page use (`_lib.public_prose`
+        with `prose_person_anonymizer`): unaccepted drafts and private fences
+        cut, a linked living or unknown person read `[Living Person]`, a
+        linked restricted one `[Restricted Person]`. A damaged AI marker
+        withholds the whole story, with a warning naming the file, so no
+        list anywhere links a page that was not written. The owner's
+        preview and workbench read every narrative with a title (drafts
+        still cut; fenced words kept).
+
+        Each view: {'slug', 'rel', 'title', 'summary', 'date', 'body',
+        'people', 'places', 'events', 'sources'}. The four lists are the
+        mentions: the frontmatter's link lists, then the links in the
+        published prose, each once, kept only when this build shows the
+        record (a person the shared site withholds is never in them, with
+        no placeholder or count). A narrative that cannot be read, or has no
+        `title:`, has no page; the build says so once (`fha lint`'s W191
+        says the same)."""
+        if self._stories_cache is not None:
+            return self._stories_cache
+        dp = not self.linked
+        if dp and self._prose_anonymizer is None:
+            self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
+        views: dict[str, dict] = {}
+        used: set[str] = set()
+        for path in narrative_paths(self.archive_root):
+            story = read_narrative(path)
+            rel = f'{NARRATIVES_REL}/{path.name}'
+            if not story['title']:
+                problem = story['problems'][0] if story['problems'] else 'has no `title:`'
+                self.messages.append(f'WARNING: {rel} {problem}. It has no story page until then.')
+                continue
+            if dp and (story['share'] is not True or narrative_is_restricted(story)):
+                continue
+            body = _STORY_TITLE_RE.sub('', story['body'], count=1)
+            text = public_prose(body, drop_private=dp,
+                                anonymize=self._prose_anonymizer if dp else None)
+            if text is None:
+                self.messages.append(
+                    f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
+                    'draft, then rebuild. Until then the story has no page on the site.')
+                continue
+            slug = _story_slug(path.stem, used)
+            used.add(slug)
+            mentions = self._story_mentions(story, text)
+            views[slug] = {'slug': slug, 'rel': rel,
+                           'title': self._plain_line(story['title']),
+                           'summary': self._plain_line(story['summary']),
+                           'date': story['date'],
+                           'body': text.strip(), **mentions}
+        self._stories_cache = views
+        return views
+
+    def _plain_line(self, text: str | None) -> str | None:
+        """A one-line text the owner wrote (a story's `title:` or `summary:`,
+        a record's title on a card) as plain words, ready to print escaped.
+
+        These lines are printed as text on several pages (a story's own
+        page, the home cards, the Stories page, the Stories lists of the
+        people, places and events it mentions), so a link in one is never
+        printed as written. On a shared build it first goes through the
+        anonymizer the story's body does (`prose_person_anonymizer`): a
+        linked living or unknown person reads `[Living Person]`, a linked
+        restricted one `[Restricted Person]`. Every link left then reads as
+        its words: the display typed after the pipe, else the record's name
+        (a person the build withholds reads as the redaction label, a record
+        the build does not show reads as nothing). A restricted name typed
+        as the display is replaced by the person's shown name (SPEC §18)."""
+        if not text:
+            return text
+        if not self.linked:
+            if self._prose_anonymizer is None:
+                self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
+            text = self._prose_anonymizer(text)
+
+        def words(m: re.Match) -> str:
+            if m.group(1):
+                return ''                          # a picture has no words in a line
+            target = m.group(2).strip()
+            display = (m.group(4) or '').strip()
+            if display and id_type_of(normalize_id(display)):
+                display = ''                       # `[[stem|p-…]]`: a code, not words
+            rid = self._story_ref(target)
+            kind = id_type_of(rid) if rid else None
+            if kind == 'P' and rid in self.person_meta:
+                meta = self.person_meta[rid]
+                if not self.linked and self._person_is_redacted(meta):
+                    return _LIVING_LABEL
+                shown = self._shown_row(meta)
+                restricted = (self.restricted_names.get(rid, set())
+                              | self.restricted_names.get(shown['id'], set()))
+                if display and not self.linked and same_name_key(display) in restricted:
+                    display = ''
+                return display or shown['name'] or ''
+            if kind == 'L':
+                # A place the build keeps private reads as its nearest public
+                # place's name, never the label typed for it, or as nothing
+                # when there is none (SPEC §15): `render_token`'s rule.
+                lid = self._shared_place(None, rid)[1]
+                if lid != rid:
+                    display = ''
+                if lid is None:
+                    return ''
+                return display or self.place_names.get(lid) or ''
+            if kind == 'E':
+                view = self.event_views.get(rid)
+                return (display or view.title) if view else (display or '')
+            if kind == 'S':
+                if rid in self.source_meta and (self.linked or rid in self.source_pages):
+                    return display or self.source_meta[rid]['title'] or ''
+                return ''
+            if kind is None and not self.linked and (
+                    not self._alias_table_ok or self._name_is_sensitive(target.lower())
+                    or (display and self._name_is_sensitive(display.lower()))):
+                return _LIVING_LABEL
+            return display or ('' if kind else target)
+
+        return ' '.join(_LINE_LINK_RE.sub(words, text).split())
+
+    def _story_ref(self, ref: str) -> str | None:
+        """The record an ID, a file-stem link or a name link in a story
+        names, as its ID, or None. A name resolves through the alias map,
+        as the page's own links do."""
+        target = strip_link_wrapper(ref)
+        rid = normalize_id(target)
+        if id_type_of(rid):
+            return rid
+        return self.alias_map.get(target.strip().lower())
+
+    def _story_mentions(self, story: dict, text: str) -> dict[str, list[str]]:
+        """The people, places, events and sources a story mentions, as IDs
+        in the order first met: its frontmatter lists, then the links in its
+        published prose (a picture placed with `![[…]]` is a figure, not a
+        mention). Only records this build shows are kept: a person with no
+        redaction (`_person_is_redacted`), a place with a page (a private
+        place as its public parent, `_shared_place`), an event the shared
+        reader shows, a source with a page. A claim link counts as its
+        source."""
+        out: dict[str, list[str]] = {'people': [], 'places': [], 'events': [], 'sources': []}
+
+        def add(rid: str | None) -> None:
+            if not rid:
+                return
+            kind = id_type_of(rid)
+            if kind == 'C':
+                rid, kind = self._claim_source(rid), 'S'
+                if not rid:
+                    return
+            if kind == 'P':
+                meta = self.person_meta.get(rid)
+                if meta is None or (not self.linked and self._person_is_redacted(meta)):
+                    return
+                key, rid = 'people', self._shown_row(meta)['id']
+            elif kind == 'L':
+                rid = self._shared_place(None, rid)[1]
+                if rid not in self.place_pages:
+                    return
+                key = 'places'
+            elif kind == 'E':
+                if rid not in self.event_views:
+                    return
+                key = 'events'
+            elif kind == 'S':
+                if rid not in self.source_pages:
+                    return
+                key = 'sources'
+            else:
+                return
+            if rid not in out[key]:
+                out[key].append(rid)
+
+        for key in ('people', 'places', 'events', 'sources'):
+            for ref in story[key]:
+                add(self._story_ref(ref))
+        for m in WIKILINK_RE.finditer(text):
+            if m.start() > 0 and text[m.start() - 1] == '!':
+                continue
+            add(self._story_ref(m.group(1)))
+        return out
+
+    def _stories_mentioning(self, kind: str, rid: str) -> list[str]:
+        """The slugs of the stories that mention `rid` in their `kind` list
+        ('people', 'places', 'events'), in the stories' own order."""
+        return [slug for slug, v in self._sorted_stories() if rid in v[kind]]
+
+    def _sorted_stories(self) -> list[tuple[str, dict]]:
+        """The story pages in the order the Stories index lists them: by the
+        years they cover, the latest first (undated last), then by title."""
+        def key(item):
+            v = item[1]
+            lo = edtf_bounds(v['date'])[0] if v['date'] else None
+            year = int(str(lo)[:4]) if lo and str(lo)[:4].isdigit() else None
+            return (year is None, -(year or 0), v['title'].lower(), item[0])
+        return sorted(self._story_views().items(), key=key)
+
+    def _story_links(self, slugs: list[str], page_dir: Path) -> list[dict]:
+        """[{'title', 'href', 'summary'}] for the given story pages."""
+        views = self._story_views()
+        return [{'title': views[s]['title'], 'summary': views[s]['summary'],
+                 'href': _rel_href(self.stories_dir / f'{s}.html', page_dir)} for s in slugs]
+
+    def _story_figure_href(self, target: str, page_dir: Path) -> str | None:
+        """Where a figure in a story links: the photo's own page when the
+        site gives it one, else its source's page, else nowhere. A picture
+        the owner placed by hand shows even when its photo has no page on a
+        shared build (SPEC §21), and then it opens nothing."""
+        ref = target.strip()
+        path = self._resolve_photo_ref(ref)
+        if path:
+            key = self._path_group_key(path)
+            if key in self._photo_page_groups():
+                return _rel_href(self.photos_dir / photo_page_name(key), page_dir)
+        sid = normalize_id(ref)
+        if id_type_of(sid) == 'S' and sid in self.source_pages:
+            return _rel_href(self.sources_dir / _page_filename(sid), page_dir)
+        return None
+
+    def build_story_pages(self) -> None:
+        """Write `stories/{slug}.html` for every story page
+        (`_story_views`), and `stories.html` listing them."""
+        for slug in self._story_views():
+            self.build_story_page(slug)
+        if self._stories_page_built():
+            self.build_stories_index()
+
+    def build_story_page(self, slug: str) -> None:
+        """One story page: the page type and the places it is set in, the
+        title, the one-sentence summary and the years it covers; the prose
+        in the narrative serif, its citations numbered footnotes as on a
+        person page, each `![[…|caption]]` a centred figure numbered "Fig.
+        1" that links its photo or source page; "In this story" (people,
+        places, events, sources); the numbered sources; a citation line."""
+        view = self._story_views()[slug]
+        self._page_label = f'stories/{slug}.html'
+        page_dir = self.stories_dir
+        self._footnotes = {}
+        self._footnote_seq = []
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        figures = [0]
+
+        def embed(target: str, caption: str) -> str:
+            figures[0] += 1
+            out = self._render_embed(target, caption, page_dir, number=figures[0],
+                                     link_href=self._story_figure_href(target, page_dir))
+            if not out:
+                figures[0] -= 1
+            return out
+
+        body = _prose_to_html(view['body'], render, embed, drop_private=not self.linked,
+                              keep_event=self._event_public)
+        for sid in view['sources']:      # every record it lists, cited or not
+            self._footnote_number(sid)
+        sources = self._footnote_list(page_dir)
+        mentions = {
+            'people': [self._markup(self._person_link(p, page_dir)) for p in view['people']],
+            'places': [self._markup(self.render_token(fmt_id_display(lid), page_dir))
+                       for lid in view['places']],
+            'events': [self._markup(self._event_link(e, page_dir)) for e in view['events']],
+        }
+        self._write_page(page_dir / f'{slug}.html', 'story.html', {
+            'root_prefix': '..', 'nav_current': 'stories',
+            'story': {'title': view['title'], 'summary': view['summary'],
+                      'years': _story_years(view['date']),
+                      'body': self._markup(body), 'sources': sources,
+                      'source_count': len(sources), **mentions}})
+        self._footnotes = None
+        self._footnote_seq = []
+
+    def _newspaper_stories(self, page_dir: Path) -> list[dict]:
+        """The Stories index's "Short newspaper stories": every newspaper
+        source the site lists, oldest first, as [{'title', 'href', 'date'}].
+        Held to the featured article's gates (`_public_newspapers`), so a
+        record naming someone living, even unnamed on its page, is not here."""
+        out = []
+        for sid in self._public_newspapers():
+            row = self.source_meta[sid]
+            out.append({'title': self._plain_line(row['title']) or fmt_id_display(sid),
+                        'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
+                        'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
+                        'sort': (str(row['date_min'] or '9999'), sid)})
+        out.sort(key=lambda a: a['sort'])
+        for a in out:
+            del a['sort']
+        return out
+
+    def build_stories_index(self) -> None:
+        """`stories.html`: the written stories as cards (title, summary,
+        years), then "Short newspaper stories", the newspaper records the
+        site lists, each linking its source page."""
+        self._page_label = 'stories.html'
+        page_dir = self.out_dir
+        slugs = [s for s, _v in self._sorted_stories()]
+        stories = [dict(link, years=_story_years(self._story_views()[s]['date']))
+                   for s, link in zip(slugs, self._story_links(slugs, page_dir))]
+        self._write_page(self.out_dir / 'stories.html', 'stories.html', {
+            'root_prefix': '.', 'nav_current': 'stories', 'stories': stories,
+            'newspapers': self._newspaper_stories(page_dir)})
+
+    def _stories_page_built(self) -> bool:
+        """Does this build write stories.html? When it has a story page or a
+        newspaper record to list."""
+        return bool(self._story_views() or self._public_newspapers())
+
+
     # - home page: the ways in (TOOLING §12, "Home") -
 
     def _home_seed(self) -> str:
@@ -16251,7 +16626,9 @@ class _SiteBuilder:
         kept with them unnamed (`_sources_naming_living`: the article's own
         words may print the name), a record naming a restricted person, and
         anything the shared export reader keeps private (`public_source_sql`,
-        `export_privacy`), as the search file does."""
+        `export_privacy`), as the search file does. Worked out once a build."""
+        if self._newspapers_cache is not None:
+            return self._newspapers_cache
         shared = not self.linked
         privacy = export_privacy(self.conn, self.archive_root) if shared else None
         public = ({r[0] for r in self.conn.execute(
@@ -16266,6 +16643,7 @@ class _SiteBuilder:
                            or sid in self.restricted_person_sources):
                 continue
             out.append(sid)
+        self._newspapers_cache = out
         return out
 
     def _featured_articles(self, page_dir: Path) -> list[dict]:
@@ -16291,9 +16669,12 @@ class _SiteBuilder:
                 continue
             out.append({
                 'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
-                'title': row['title'] or fmt_id_display(sid),
+                # A link typed into the title or the holder reads as words, a
+                # linked living or restricted person as the redaction label
+                # (`_plain_line`); the card and its list in the page print text.
+                'title': self._plain_line(row['title']) or fmt_id_display(sid),
                 'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
-                'where': ' '.join(str(row['repository'] or '').split()),
+                'where': self._plain_line(str(row['repository'] or '')) or '',
                 'opening': _opening_lines(transcript['text'], _FEATURED_OPENING_WORDS),
                 'words': words,
                 'sort': (str(row['date_min'] or '9999'), sid),
@@ -16600,6 +16981,11 @@ class _SiteBuilder:
             else:
                 family_of = self._shown_row(self.person_meta[anchor])['name'] or None
         featured_articles = self._featured_articles(page_dir)
+        # "Stories": the first few written stories in the Stories index's
+        # order, with "All stories" when the index is built.
+        story_slugs = [s for s, _v in self._sorted_stories()][:_HOME_STORIES]
+        home_stories = [dict(link, years=_story_years(self._story_views()[s]['date']))
+                        for s, link in zip(story_slugs, self._story_links(story_slugs, page_dir))]
 
         self._write_page(self.out_dir / 'index.html', 'index.html', {
             'surnames': surnames, 'discoveries': discoveries,
@@ -16611,7 +16997,7 @@ class _SiteBuilder:
             'featured_min_words': self.featured_min_words,
             'family_lines': family_lines, 'home_places': home_places,
             'place_count': len(self.place_pages), 'periods': periods,
-            'examples': examples, 'family_of': family_of,
+            'examples': examples, 'family_of': family_of, 'home_stories': home_stories,
             'has_charts': self._charts_page_built(),
             'has_graves': bool(self._graves()),
             'has_whats_new': self.show_whats_new,
@@ -18189,7 +18575,9 @@ class _SiteBuilder:
                 + 3 + (1 if self.event_views else 0)
                 # charts.html when there is a home person, and one page per
                 # half century of births.
-                + (1 if self._charts_page_built() else 0) + len(self._birth_periods()))
+                + (1 if self._charts_page_built() else 0) + len(self._birth_periods())
+                # one page per written story, and stories.html
+                + len(self._story_views()) + (1 if self._stories_page_built() else 0))
 
     def _wall_calendar_on(self) -> bool:
         """Does this build write calendar.html? With `site: calendar` on, yes,
@@ -18232,6 +18620,8 @@ class _SiteBuilder:
                 'has_events': bool(self.event_views),
                 # The "Photos" link: only when photos.html is built.
                 'has_photos': bool(self._galleries()),
+                # The "Stories" link: only when stories.html is built.
+                'has_stories': self._stories_page_built(),
             }
             # Workbench chrome (serve only). base.html gates the serve bar, the
             # CSRF meta tag, the workbench assets, and the modal templates on
@@ -18282,6 +18672,7 @@ class _SiteBuilder:
             self.build_place_page(lid)
         for eid in sorted(self.event_views):
             self.build_event_page(eid)
+        self.build_story_pages()
         # After every strip, so each photo page can say where it appears.
         self.build_photo_pages()
         self.build_gallery_pages()
@@ -18373,7 +18764,10 @@ class _SiteBuilder:
                 # The family chart the home page links, and the pages of
                 # people born in each half century: cleared so a home person
                 # unset, or a period left empty, loses its page.
-                self.out_dir / 'charts.html', self.born_dir]
+                self.out_dir / 'charts.html', self.born_dir,
+                # Story pages and their index: cleared so a story the owner
+                # stops sharing, or marks private, loses its page.
+                self.stories_dir, self.out_dir / 'stories.html']
 
     def reset_preview(self) -> list[str]:
         """Names of the existing files/subtrees a rebuild would first remove,

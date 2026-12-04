@@ -371,6 +371,33 @@ ul.family-lines { list-style: none; padding: 0; margin: var(--space-3) 0 0;
                border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2); }
 .home-way h3:first-child { margin-top: var(--space-3); }
 
+/* A story page (story.html): the narrative serif on its 780px line, with
+   "In this story" beside it on a wide screen and under it on a phone. A
+   figure in a story is numbered ("Fig. 1") and links its photo page. */
+.story-summary { font-size: var(--text-lg); max-width: var(--measure-prose); margin: var(--space-2) 0 var(--space-1); }
+.story-years { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
+.story-layout { display: flex; flex-wrap: wrap; gap: var(--space-5) var(--space-7); align-items: flex-start; }
+.story-body { flex: 999 1 30rem; min-width: 0; }
+.story-body h2 { margin-top: var(--space-6); }
+.story-panel { flex: 1 1 15rem; border-top: var(--rule-heavy); padding-top: var(--space-2); }
+.story-panel h2 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700; margin: 0 0 var(--space-2); }
+.story-panel dl.meta { margin: 0; }
+figure.embed .fig-num { font-style: normal; font-weight: 700; }
+figure.embed a { display: block; }
+/* The Stories index (stories.html): one card per written story, then the
+   newspaper stories as a plain list. */
+ul.story-cards { list-style: none; padding: 0; margin: var(--space-3) 0 0;
+                 display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--space-5); }
+.story-card { display: flex; flex-direction: column; gap: var(--space-1); height: 100%;
+              border-top: var(--rule-heavy); padding-top: var(--space-2); color: var(--ink); text-decoration: none; }
+.story-card-title { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; line-height: 1.25; }
+.story-card:hover .story-card-title { color: var(--link); }
+.story-card-summary { color: var(--ink-soft); }
+.story-card-years { color: var(--muted); font-style: italic; font-size: var(--text-sm); }
+ul.story-list { list-style: none; padding: 0; margin: 0; }
+ul.story-list li { padding: 0.4em 0; border-bottom: 1px solid var(--rule); }
+ul.story-list .index-line { display: block; }
+
 /* A figure: centred, up to 640px, caption beneath in italic. Photo embeds in
    prose (`![[S-id|Caption]]`) use it. A big scan is height-capped. */
 figure.embed { margin: var(--space-6) auto; max-width: var(--figure-max); text-align: center; }

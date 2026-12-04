@@ -32,6 +32,9 @@
     {%- if has_photos %}
     <a href="{{ root_prefix }}/photos.html"{% if nav_current == 'photos' %} aria-current="page"{% endif %}>Photos</a>
     {%- endif %}
+    {%- if has_stories %}
+    <a href="{{ root_prefix }}/stories.html"{% if nav_current == 'stories' %} aria-current="page"{% endif %}>Stories</a>
+    {%- endif %}
     {%- if has_events %}
     <a href="{{ root_prefix }}/events.html"{% if nav_current == 'events' %} aria-current="page"{% endif %}>Events</a>
     {%- endif %}

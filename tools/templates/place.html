@@ -147,6 +147,13 @@
   {%- endif %}
   {% endif %}
 
+  {% if place.stories %}
+  <h2>Stories</h2>
+  <ul class="story-list">
+    {% for s in place.stories %}<li><a href="{{ s.href }}">{{ s.title }}</a>{% if s.summary %} <span class="index-line">{{ s.summary }}</span>{% endif %}</li>{% endfor %}
+  </ul>
+  {% endif %}
+
   {% if place.sources %}
   <h2>Sources</h2>
   <ul class="place-sources">

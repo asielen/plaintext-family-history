@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ story.title }} - {{ site_title }}{% endblock %}
+{% block content %}
+{#- One of the owner's written stories (SPEC §17e, TOOLING §12, "Stories"),
+    read through the shared prose reader: unaccepted drafts and private
+    fences cut, linked living and restricted people anonymized. "In this
+    story" lists only what this site shows, and counts nothing it leaves out. -#}
+<article class="story-page">
+  <p class="page-kind">Story{% for pl in story.places %} &middot; {{ pl }}{% endfor %}</p>
+  <h1>{{ story.title }}</h1>
+  {% if story.summary %}<p class="story-summary">{{ story.summary }}</p>{% endif %}
+  {% if story.years %}<p class="story-years">{{ story.years }}</p>{% endif %}
+  <div class="story-layout">
+    <div class="prose story-body">{{ story.body }}</div>
+    {% if story.people or story.places or story.events or story.sources %}
+    <aside class="story-panel" aria-labelledby="in-this-story">
+      <h2 id="in-this-story">In this story</h2>
+      <dl class="meta">
+        {% if story.people %}<dt>People</dt><dd>{{ story.people | join(', ') }}</dd>{% endif %}
+        {% if story.places %}<dt>Places</dt><dd>{{ story.places | join(', ') }}</dd>{% endif %}
+        {% if story.events %}<dt>Events</dt><dd>{{ story.events | join(', ') }}</dd>{% endif %}
+        {% if story.sources %}<dt>Sources</dt><dd><a href="#story-sources">{{ story.source_count }} {{ 'record' if story.source_count == 1 else 'records' }}</a></dd>{% endif %}
+      </dl>
+    </aside>
+    {% endif %}
+  </div>
+
+  {% if story.sources %}
+  <h2 id="story-sources">Sources</h2>
+  <ol class="footnotes">
+    {% for s in story.sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
+  </ol>
+  {% endif %}
+  <p class="cite-page">Cite this page: "{{ story.title }}." {{ site_title }}.</p>
+</article>
+{% endblock %}
