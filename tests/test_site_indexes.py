@@ -797,7 +797,7 @@ class ScaleTests(unittest.TestCase):
             'const picks = typed.map(q => time(() => I.pickerOptions(names, names.people, "people", q).length));'
             'const pid = I.idOf(names.people[0].href);'
             'const filters = [{}, {type: "Census"}, {decade: "1880"}, {person: pid},'
-            '  {sort: "new"}, {sort: "type"}, {q: "census"}, {type: "Census", decade: "1880", sort: "new"}]'
+            '  {sort: "new"}, {sort: "type"}, {sort: "pub"}, {q: "census"}, {type: "Census", decade: "1880", sort: "new"}]'
             '  .map(s => time(() => I.select(rows, s, cfg).length));'
             'const header = typed.map(q => time(() => S.suggestions(S.collect(box), q).length));'
             'process.stdout.write(JSON.stringify({picks, filters, header, rows: rows.length,'

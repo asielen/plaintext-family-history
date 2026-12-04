@@ -409,6 +409,176 @@ class DataFileTests(unittest.TestCase):
         self.assertIsNone(site._census_fields('188X'))
 
 
+def _marks(page: str) -> dict[str, str]:
+    """{what the claim says: its mark class} from a page's claims table."""
+    return dict((value, mark) for mark, value in re.findall(
+        r'<td class="claim-mark(?: mark-(\w+))?">.*?</td>\s*<td>([^<]*)', page, re.S))
+
+
+class ClaimMarkTests(_SourcePage):
+    """Each claim is marked against the conclusion on the page of the
+    person it is about, by `fha compare`'s rule."""
+
+    def dated(self, cid, sid, ctype, edtf, lo, hi, persons, roles=None, place=None):
+        self.claim(cid, sid, ctype, edtf, persons, roles=roles)
+        self.conn.execute('UPDATE claims SET value = ?, date_min = ?, date_max = ?, place_text = ? '
+                          'WHERE id = ?', (f'{ctype} {edtf}', lo, hi, place, cid))
+
+    def seed_births(self):
+        """Thomas's birth from a register (3 March 1840, Easton), the page's
+        conclusion; a census that says about 1840, New York; and an obituary
+        that says 1838."""
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.source('s-aaaaaaaaaa', 'Birth register', date='1840')
+        self.dated('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'birth', '1840-03-03', '1840-03-03', '1840-03-03',
+                   [THOMAS], place='Easton, New York')
+        self.source(CENSUS, '1850 census', source_type='census', date='1850')
+        self.dated('c-bbbbbbbbbb', CENSUS, 'birth', '1840~', '1839-01-01', '1841-12-31', [THOMAS],
+                   place='New York')
+        self.dated('c-cccccccccc', CENSUS, 'residence', '1850', '1850-01-01', '1850-12-31', [THOMAS])
+        self.source('s-eeeeeeeeee', 'Obituary', source_type='newspaper', date='1920')
+        self.dated('c-eeeeeeeeee', 's-eeeeeeeeee', 'birth', '1838', '1838-01-01', '1838-12-31', [THOMAS])
+
+    def test_agrees_less_precise_and_conflicts(self):
+        self.seed_births()
+        self.build()
+        self.assertEqual(_marks(self.page('s-aaaaaaaaaa')), {'birth 1840-03-03': 'agrees'})
+        census = self.page(CENSUS)
+        self.assertEqual(_marks(census), {'birth 1840~': 'less', 'residence 1850': 'agrees'})
+        self.assertIn('agrees, but says less than the person&#39;s page', census)
+        self.assertEqual(_marks(self.page('s-eeeeeeeeee')), {'birth 1838': 'conflicts'})
+        obituary = self.page('s-eeeeeeeeee')
+        # Never colour alone: the words are there for a screen reader, and a
+        # legend names only the marks the table uses.
+        self.assertIn('<span class="visually-hidden">conflicts with the person&#39;s page</span>', obituary)
+        legend = re.search(r'<p class="note mark-legend">(.*?)</p>', obituary, re.S).group(1)
+        self.assertIn('conflicts', legend)
+        self.assertNotIn('agrees', legend)
+
+    def test_a_claim_is_used_on_the_page_of_whose_fact_it_is(self):
+        self.seed_births()
+        self.person(MARGARET, 'Margaret Cole')
+        self.person(LIVE, 'Walter Livesey', living='true', sex='M')
+        self.claim('c-ffffffffff', 's-aaaaaaaaaa', 'baptism', '1840', [THOMAS, MARGARET, LIVE],
+                   roles={THOMAS: 'child', MARGARET: 'parent', LIVE: 'godparent'})
+        self.build()
+        page = self.page('s-aaaaaaaaaa')
+        row = page[page.index('<td>Baptism</td>'):]
+        used_on = re.findall(r'<td>(.*?)</td>', row, re.S)[1]
+        self.assertIn('Thomas Edward Hartley', used_on)
+        self.assertNotIn('Margaret', used_on)
+        self.assertNotIn('Livesey', page)
+
+    def test_a_record_with_no_marked_claim_has_no_legend(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.source(CENSUS, 'Census', source_type='census', date='1850')
+        self.claim('c-cccccccccc', CENSUS, 'residence', '1850', [THOMAS], status='suggested')
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        page = self.page(out=out)
+        self.assertIn('residence record', page)
+        self.assertNotIn('mark-legend', page)
+        self.assertNotIn('class="claim-mark mark-', page)
+
+
+class PeopleNamedTests(_SourcePage):
+    def test_everyone_the_page_may_name_with_their_part_and_tie(self):
+        self.seed_census()
+        self.person(STUB, 'Stella Stubb', tier='stub')
+        for pid in (STUB, LIVE):
+            self.conn.execute('INSERT INTO source_people(source_id, person_id) VALUES (?,?)',
+                              (CENSUS, pid))
+        self.build()
+        page = self.page()
+        named = page[page.index('<h2 id="people-named">'):]
+        named = named[:named.index('</dl>')]
+        self.assertIn('Head of household', named)
+        self.assertIn("Child, household member. Thomas Edward Hartley&#39;s son", named)
+        self.assertIn('Stella Stubb', named)
+        self.assertIn('Not in the tree yet', named)
+        for hidden in ('Livesey', 'Walter', LIVE):
+            self.assertNotIn(hidden, page)
+        self.assertEqual(named.count('<dt>'), 4)   # Thomas, Margaret, Roland, Stella
+
+
+class RelatedSourcesTests(_SourcePage):
+    def test_same_household_and_same_newspaper_as_record_cards(self):
+        self.seed_census()
+        self.source('s-ffffffffff', '1930 census, Hartley household', source_type='census', date='1930')
+        self.claim('c-ffffffffff', 's-ffffffffff', 'residence', '1930', [THOMAS], roles={THOMAS: 'head'})
+        for sid, title, year in (('s-gggggggggg', 'Wedding notice', '1866'),
+                                 ('s-hhhhhhhhhh', 'Obituary of Thomas', '1941')):
+            self.source(sid, title, source_type='newspaper', date=year)
+            self.conn.execute("UPDATE sources SET repository = 'Fairview Champion' WHERE id = ?", (sid,))
+            self.claim('c-' + sid[2:], sid, 'death' if year == '1941' else 'marriage', year, [THOMAS],
+                       roles={THOMAS: 'deceased' if year == '1941' else 'spouse'})
+        self.build()
+        census = self.page()
+        related = census[census.index('<h2 id="related">'):]
+        related = related[:related.index('</ul>')]
+        self.assertIn('1930 census, Hartley household', related)
+        self.assertIn('Same household. Census', related)
+        notice = self.page('s-gggggggggg')
+        self.assertIn('Obituary of Thomas</a><span class="index-line">Same newspaper. Newspaper, '
+                      'Fairview Champion', notice)
+
+    def test_a_record_whose_title_may_name_a_living_person_is_not_a_card(self):
+        self.seed_census()
+        # The living lodger is on this census, so its page is kept for the
+        # dead and its title may name him: no card points at it.
+        self.source('s-ffffffffff', '1930 census, Hartley household', source_type='census', date='1930')
+        self.claim('c-ffffffffff', 's-ffffffffff', 'residence', '1930', [THOMAS], roles={THOMAS: 'head'})
+        self.build()
+        page = self.page('s-ffffffffff')
+        self.assertNotIn('1940 census, Hartley household', page)
+
+
+class SourcesIndexCardTests(_SourcePage):
+    def test_a_card_names_where_the_record_is_held_and_how_many_facts_it_gives(self):
+        self.seed_couple()
+        self.conn.execute("UPDATE sources SET repository = 'Breton County courthouse' "
+                          "WHERE id = 's-aaaaaaaaaa'")
+        self.build()
+        data = base._js_data((self.out / 'data' / 'sources-data.js').read_text(encoding='utf-8'),
+                             'FHA_SOURCES')['sources']
+        marriages = next(s for s in data if s['title'] == 'Breton County marriages')
+        self.assertEqual((marriages['r'], marriages['n']), ('Breton County courthouse', 1))
+        page = (self.out / 'sources.html').read_text(encoding='utf-8')
+        self.assertIn('Vital record. Breton County courthouse. Margaret Cole, Thomas Edward Hartley. '
+                      '1 fact', page)
+        self.assertIn('data-sort="pub">By where it is held</a>', page)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_the_browser_writes_the_same_card_line_and_sorts_by_where_held(self):
+        self.seed_couple()
+        self.conn.execute("UPDATE sources SET repository = 'Breton County courthouse' "
+                          "WHERE id = 's-aaaaaaaaaa'")
+        self.conn.execute("UPDATE sources SET repository = 'Archive of Ash County' "
+                          "WHERE id = 's-bbbbbbbbbb'")
+        self.build()
+        folder = self.out / 'data'
+        names = base._js_data((folder / 'search-data.js').read_text(encoding='utf-8'))
+        rows = base._js_data((folder / 'sources-data.js').read_text(encoding='utf-8'),
+                             'FHA_SOURCES')['sources']
+        index_js = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
+        script = ('const I = require(process.argv[1]);'
+                  'const input = JSON.parse(require("fs").readFileSync(0, "utf8"));'
+                  'const cfg = I.sourceConfig(input.names);'
+                  'process.stdout.write(JSON.stringify({'
+                  ' lines: input.rows.map(r => I.cardLine(r, input.names)),'
+                  ' pub: I.select(input.rows, {sort: "pub"}, cfg).map(r => r.r || "")}));')
+        r = subprocess.run(['node', '-e', script, str(index_js)],
+                           input=json.dumps({'names': names, 'rows': rows}),
+                           capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        people = names['people']
+        self.assertEqual(out['lines'], [site._source_card_line(e, people) for e in rows])
+        self.assertEqual(out['pub'][:2], ['Archive of Ash County', 'Breton County courthouse'])
+
+
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')
 class ScriptTests(unittest.TestCase):
     def test_the_script_parses(self):

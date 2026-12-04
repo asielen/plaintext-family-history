@@ -131,8 +131,28 @@
     old: function (a, b) { return yearOf(a, 9999) - yearOf(b, 9999) || compare(a.title, b.title); },
     'new': function (a, b) { return yearOf(b, -1) - yearOf(a, -1) || compare(a.title, b.title); },
     type: function (a, b) { return compare(a.type, b.type) || yearOf(a, 9999) - yearOf(b, 9999) || compare(a.title, b.title); },
-    title: function (a, b) { return compare(a.title, b.title); }
+    title: function (a, b) { return compare(a.title, b.title); },
+    // By where it is held or published, a record with none last.
+    pub: function (a, b) {
+      return (a.r ? 0 : 1) - (b.r ? 0 : 1) || compare(a.r || '', b.r || '') ||
+        yearOf(a, 9999) - yearOf(b, 9999) || compare(a.title, b.title);
+    }
   };
+
+  /* The line under a record's title: its type, where it is held or
+   * published, up to three of the people it names, and how many facts its
+   * page gives. The same words as `_source_card_line` in site.py. */
+  function cardLine(row, names) {
+    var parts = [row.type || ''];
+    if (row.r) parts.push(row.r);
+    var who = (row.p || []).map(function (i) { return names && names.people[i] && names.people[i].name; })
+      .filter(Boolean);
+    if (who.length) {
+      parts.push(who.slice(0, 3).join(', ') + (who.length > 3 ? ' and ' + (who.length - 3) + ' more' : ''));
+    }
+    if (row.n) parts.push(row.n + (row.n === 1 ? ' fact' : ' facts'));
+    return parts.filter(Boolean).join('. ');
+  }
 
   function yearOf(row, none) {
     var y = parseInt(row.year, 10);
@@ -173,6 +193,7 @@
       group: function (sort) {
         if (sort === 'old' || sort === 'new') return function (row) { return decadeLabel(row.d); };
         if (sort === 'type') return function (row) { return row.type; };
+        if (sort === 'pub') return function (row) { return row.r || 'Not recorded'; };
         return null;
       },
       noun: ['record', 'records']
@@ -270,7 +291,7 @@
   var api = { parseHash: parseHash, hashOf: hashOf, select: select, plain: plain,
               countText: countText, groupCounts: groupCounts, sourceConfig: sourceConfig,
               peopleConfig: peopleConfig, pickerOptions: pickerOptions, idOf: idOf,
-              placeMatches: placeMatches,
+              placeMatches: placeMatches, cardLine: cardLine,
               PAGE_SIZE: PAGE_SIZE };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -445,13 +466,7 @@
     var a = el('a', null, row.title);
     a.href = row.href;
     main.appendChild(a);
-    var who = (row.p || []).map(function (i) { return names && names.people[i] && names.people[i].name; })
-      .filter(Boolean);
-    var line = row.type || '';
-    if (who.length) {
-      line += (line ? '. ' : '') + who.slice(0, 3).join(', ') +
-        (who.length > 3 ? ' and ' + (who.length - 3) + ' more' : '');
-    }
+    var line = cardLine(row, names);
     if (line) main.appendChild(el('span', 'index-line', line));
     li.appendChild(main);
     return li;
