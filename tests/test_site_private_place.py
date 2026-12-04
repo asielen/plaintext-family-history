@@ -204,6 +204,16 @@ class SharedSitePagesTests(_Built):
         # marriage, two births, residence, death and burial at the house
         self.assertEqual(len(re.findall('<td>' + FAIRVIEW_LINK + '</td>', page)), 6)
 
+    def test_source_page_key_facts_name_the_town_once(self) -> None:
+        # Five claims at the house and one spelled out to it: the record's
+        # Places line names the town once, never the house, and not the
+        # farm, which has no public place above it.
+        page = self.page(f'sources/{BIBLE}.html')
+        places = re.search(r'Places?</dt><dd>(.*?)</dd>', page, re.S).group(1)
+        self.assertEqual(len(re.findall(FAIRVIEW_LINK, places)), 1, places)
+        self.assertNotIn(PRIVATE, places)
+        self.assertNotIn(FARM_NAME, places)
+
     def test_event_page_names_the_town(self) -> None:
         page = self.page(f'events/{FUNERAL}.html')
         self.assertNotIn(PRIVATE, page)

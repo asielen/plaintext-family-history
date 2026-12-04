@@ -1,0 +1,282 @@
+{
+  "census": "1920 United States Federal Census",
+  "fields": [
+    {
+      "heading": "Dwelling",
+      "group": "Home and farm",
+      "also": [
+        "Dwelling number",
+        "Dwelling no",
+        "Dwelling-houses numbered in the order of visitation",
+        "Number of dwelling house in order of visitation"
+      ]
+    },
+    {
+      "heading": "Family",
+      "group": "Home and farm",
+      "also": [
+        "Family number",
+        "Family no",
+        "Families numbered in the order of visitation",
+        "Number of family in order of visitation"
+      ]
+    },
+    {
+      "heading": "Name",
+      "group": "Identity",
+      "also": [
+        "Name of each person",
+        "Names"
+      ],
+      "supports": [
+        "name"
+      ]
+    },
+    {
+      "heading": "Relation",
+      "group": "Identity",
+      "also": [
+        "Relationship",
+        "Relationship to head",
+        "Relationship to head of household",
+        "Relationship of this person to the head of the household",
+        "Relationship to head of family"
+      ],
+      "supports": [
+        "relationship"
+      ]
+    },
+    {
+      "heading": "Owned or rented",
+      "group": "Home and farm",
+      "also": [
+        "Home owned or rented"
+      ],
+      "codes": {
+        "O": "Owned",
+        "R": "Rented"
+      }
+    },
+    {
+      "heading": "Owned free or mortgaged",
+      "group": "Home and farm",
+      "codes": {
+        "F": "Free of mortgage",
+        "M": "Mortgaged"
+      }
+    },
+    {
+      "heading": "Sex",
+      "group": "Identity",
+      "codes": {
+        "M": "Male",
+        "F": "Female"
+      }
+    },
+    {
+      "heading": "Color",
+      "group": "Identity",
+      "also": [
+        "Color or race",
+        "Race",
+        "Colour",
+        "Color, white, black, or mulatto",
+        "Race or color"
+      ],
+      "codes": {
+        "W": "White",
+        "B": "Black",
+        "Mu": "Mulatto",
+        "Ch": "Chinese",
+        "Jp": "Japanese",
+        "In": "Indian",
+        "Ot": "Other",
+        "Fil": "Filipino",
+        "Hin": "Hindu",
+        "Kor": "Korean"
+      }
+    },
+    {
+      "heading": "Age",
+      "group": "Identity",
+      "also": [
+        "Age at last birthday",
+        "Age at last birthday prior to June 1",
+        "Age last birthday"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Marital status",
+      "group": "Identity",
+      "also": [
+        "Single, married, widowed, or divorced"
+      ],
+      "codes": {
+        "S": "Single",
+        "M": "Married",
+        "Wd": "Widowed",
+        "W": "Widowed",
+        "D": "Divorced"
+      },
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Year of immigration",
+      "group": "Birth and residence",
+      "also": [
+        "Year of immigration to the United States"
+      ],
+      "supports": [
+        "immigration"
+      ]
+    },
+    {
+      "heading": "Naturalization",
+      "group": "Birth and residence",
+      "also": [
+        "Naturalized or alien",
+        "Citizenship"
+      ],
+      "codes": {
+        "Na": "Naturalized",
+        "Pa": "Has first papers",
+        "Al": "Alien",
+        "AmCit": "American citizen born abroad"
+      }
+    },
+    {
+      "heading": "Year of naturalization",
+      "group": "Birth and residence",
+      "also": [
+        "If naturalized, year of naturalization"
+      ]
+    },
+    {
+      "heading": "Attended school any time since Sept. 1, 1919",
+      "group": "Education",
+      "also": [
+        "Attended school"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      },
+      "supports": [
+        "education"
+      ]
+    },
+    {
+      "heading": "Can read",
+      "group": "Education",
+      "also": [
+        "Whether able to read"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Can write",
+      "group": "Education",
+      "also": [
+        "Whether able to write"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth",
+        "Place of birth of this person",
+        "Born in"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Mother tongue",
+      "group": "Birth and residence"
+    },
+    {
+      "heading": "Father's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of father",
+        "Place of birth of the father",
+        "Father's place of birth",
+        "Birthplace of father"
+      ]
+    },
+    {
+      "heading": "Mother's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of mother",
+        "Place of birth of the mother",
+        "Mother's place of birth",
+        "Birthplace of mother"
+      ]
+    },
+    {
+      "heading": "Can speak English",
+      "group": "Education",
+      "also": [
+        "Able to speak English"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Occupation",
+      "group": "Work and income",
+      "also": [
+        "Profession, occupation, or trade",
+        "Trade, profession, or particular kind of work done",
+        "Occupation, trade, or profession"
+      ],
+      "supports": [
+        "occupation"
+      ]
+    },
+    {
+      "heading": "Industry",
+      "group": "Work and income",
+      "also": [
+        "Industry, business, or establishment in which at work"
+      ]
+    },
+    {
+      "heading": "Class of worker",
+      "group": "Work and income",
+      "also": [
+        "Employer, salary or wage worker, or working on own account"
+      ],
+      "codes": {
+        "W": "Wage or salary worker",
+        "Emp": "Employer",
+        "OA": "Working on own account"
+      }
+    }
+  ]
+}
