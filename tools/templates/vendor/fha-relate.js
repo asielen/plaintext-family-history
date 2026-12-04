@@ -1064,8 +1064,16 @@
     acc.edges.forEach(function (e) {
       if (e[0] === 'p') (parentsDrawn[e[2]] = parentsDrawn[e[2]] || []).push(e[1]);
     });
+    // Only a recorded marriage draws the line between two boxes. Two
+    // parents of one line with no marriage recorded (or two Private cards,
+    // whose marriage the data never carries) stand side by side, each with
+    // its own line down to their child.
+    var married = {};
     acc.edges.forEach(function (e) {
-      if (e[0] === 'p') return;
+      if (e[0] === 's') married[pairKey(e[1], e[2])] = true;
+    });
+    acc.edges.forEach(function (e) {
+      if (e[0] !== 's') return;
       var p1 = pos[e[1]], p2 = pos[e[2]];
       var left = p1[0] < p2[0] ? p1 : p2, right = p1[0] < p2[0] ? p2 : p1;
       var y = left[1] + BOX_H / 2;
@@ -1079,7 +1087,8 @@
       var sx = par[0] + BOX_W / 2, sy = par[1] + BOX_H;
       // Two parents side by side: one line from between them.
       var other = both.filter(function (p) { return p !== e[1] && pos[p][1] === par[1] && Math.abs(pos[p][0] - par[0]) <= BOX_W + SPOUSE_GAP + 1; })[0];
-      if (other !== undefined) {
+      var coparents = other !== undefined && !married[pairKey(e[1], other)];
+      if (other !== undefined && !coparents) {
         var tag = e[2] + '|' + pairKey(e[1], other);
         if (drawnFrom[tag] && !e[3]) return;
         drawnFrom[tag] = true;
@@ -1087,7 +1096,7 @@
         sy = par[1] + BOX_H / 2;
       }
       var mid = kid[1] - (ROW - BOX_H) / 2;
-      var cls = 'chart-line' + (e[3] ? ' chart-line-other' : '');
+      var cls = 'chart-line' + (e[3] ? ' chart-line-other' : '') + (coparents ? ' relate-coparents' : '');
       if (e[3]) marks.other = true;
       out.push('<path class="' + cls + '" d="M' + sx + ' ' + sy + 'V' + mid + 'H' + (kid[0] + BOX_W / 2) + 'V' + kid[1] + '"/>');
     });

@@ -720,7 +720,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "26fa2d6616e7577a82ebb406ee983d32462240f8912d9aeb59899e75dd2cf20d",
+      "sha256": "b8dca174a7c2ad670e8947602da56790f35a5e8a67e09b5729dc4b483db76354",
       "spec_version": "2.61",
       "src": "docs/DESIGN.md"
     },
@@ -1308,7 +1308,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "39af4856a31c6a9f1b525a4d75bb545e966d960991e9acfdeb0b2c3571f3e3d2",
+      "sha256": "f2f72ec34a0fb4a6e358e69fbf8cc66b5e4623722f75327fe6d0fad54318b33b",
       "spec_version": "2.61",
       "src": "tools/site.py"
     },
@@ -1539,7 +1539,7 @@
     {
       "path": ".fha/tools/templates/related.html",
       "category": "operating",
-      "sha256": "00909fc249fbd48e93765a7f1d162205a713eae4845ff0efa3eadd79768ab237",
+      "sha256": "7b71400c09feac1c8768a137f72e73d1b28ee016249f53620dad4e48d9cdc556",
       "spec_version": "2.61",
       "src": "tools/templates/related.html"
     },
@@ -1665,7 +1665,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-relate.js",
       "category": "operating",
-      "sha256": "c687fcd047df7c8cfecc38554c6d35f3ba2b4047cb7ea07b6f9cc72f0533d13c",
+      "sha256": "14a6559a2155e2c900564c9cea7f15cd4533051fc3e7174cc8f8ca74a45d99fc",
       "spec_version": "2.61",
       "src": "tools/templates/vendor/fha-relate.js"
     },
@@ -1891,7 +1891,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "a62c85d420eb3814d309a5800f3cdcdd165b9c86ac98d8801f87afff366bff3a",
+      "sha256": "dda63f1f72aa9f17c14eccc007e4282e01a1d334780381ca80261c9e6fc071c6",
       "spec_version": "2.61"
     },
     {
@@ -1946,7 +1946,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a23c808c49a4e3dbc5bb2f7135f4650b5b859b57094c8620285e9862e3761def",
+      "sha256": "a8f523ebd5f7e71d9d5f5ba40e50b541bfbfb6cd1e6fcbd0266cc1a0023fcb85",
       "spec_version": "2.61",
       "src": "TOOLING.md"
     },

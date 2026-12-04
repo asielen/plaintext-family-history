@@ -37,7 +37,7 @@
   <p class="note relate-key" data-relate-key></p>
 
   <div class="relate-fallback" data-relate-fallback>
-    <p class="note">Choosing two people needs JavaScript, which is turned off in this browser.{% if relate.lines %} Here is how {{ relate.home_name }}'s nearest relatives are related to {{ relate.home_name }}.{% endif %}{% if relate.home_name %} Each person's own page says how they are related to {{ relate.home_name }}.{% endif %}</p>
+    <p class="note">Choosing two people needs JavaScript, which is turned off in this browser.{% if relate.lines %} These are {{ relate.home_name }}'s nearest relatives.{% endif %}</p>
     {%- if relate.lines %}
     <ul class="index-rows">
       {%- for p in relate.lines %}

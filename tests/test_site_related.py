@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -43,11 +44,30 @@ EXAMPLE = ROOT / 'example-archive'
 HAS_NODE = shutil.which('node') is not None
 
 
+def _node_skip_reason(has_node: bool, env) -> str | None:
+    """Why the tests that run the page's script are skipped, or None to run
+    them. They skip on a machine without node, but never in CI (the `CI`
+    variable set): there a skip would let the browser's answers drift from
+    `fha relate` with every check green, so they run and fail instead."""
+    if has_node or env.get('CI'):
+        return None
+    return 'node is not installed'
+
+
+def needs_node(obj):
+    """Skip a test or class without node, except in CI (`_node_skip_reason`)."""
+    reason = _node_skip_reason(HAS_NODE, os.environ)
+    return unittest.skip(reason)(obj) if reason else obj
+
+
 def _node(script: str, payload) -> object:
     """Run `script` in node with fha-relate.js as `R` and `payload` as
     `data` (sent on stdin, so a large payload fits); the script answers with
     `out(value)`. Keys starting with "_" (the engine's notes for drawing the
     tree) are left out of the answer."""
+    if not HAS_NODE:
+        raise AssertionError('node is not installed, and these tests must run in CI: '
+                             'install node (https://nodejs.org) on the runner.')
     prelude = ("const R = require(process.argv[1]); let raw = '';"
                "process.stdin.on('data', d => { raw += d; });"
                "process.stdin.on('end', () => { const data = JSON.parse(raw);"
@@ -190,7 +210,7 @@ def _step_cases() -> list[dict]:
     return cases
 
 
-@unittest.skipUnless(HAS_NODE, 'node is not installed')
+@needs_node
 class EngineMatchesFhaRelateTests(unittest.TestCase):
     """The page's engine gives `_lib`'s answer, every field, for every pair
     of every graph."""
@@ -238,7 +258,7 @@ class EngineMatchesFhaRelateTests(unittest.TestCase):
         self.assertEqual(got, want)
 
 
-@unittest.skipUnless(HAS_NODE, 'node is not installed')
+@needs_node
 @unittest.skipUnless(EXAMPLE.is_dir(), 'example-archive not present')
 class ExampleArchiveTests(unittest.TestCase):
     """On example-archive the page gives `fha relate`'s words for every pair
@@ -371,6 +391,21 @@ class RelatedPageTests(_RelatedBase):
             with self.subTest(page=other):
                 self.assertIn('href="related.html"', self._read(other))
 
+    def test_with_search_off_no_index_page_offers_the_page(self):
+        # Without the site's list of names nobody can be picked, so the
+        # People, home and Charts pages do not offer the page; "See how" on
+        # a person page still opens it on the two people.
+        self._line_family()
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nroot_person: p-aaaaaaaaaa\nsite:\n  search: false\n', encoding='utf-8')
+        self._run(linked=False)
+        self.assertTrue((self.out_dir / 'related.html').is_file())
+        for other in ('charts.html', 'people.html', 'index.html'):
+            with self.subTest(page=other):
+                self.assertNotIn('related.html', self._read(other))
+        self.assertIn('href="../related.html#a=p-aaaaaaaaaa&amp;b=p-eeeeeeeeee">See how</a>',
+                      self._read('persons/p-eeeeeeeeee.html'))
+
     def test_shared_page_says_living_people_are_not_included(self):
         self._line_family()
         self._run(linked=False)
@@ -410,6 +445,13 @@ class RelatedPageTests(_RelatedBase):
         self.assertIn("Thomas Hartley's granddaughter", fallback)
         for leak in ('Walter', 'Ruth', 'Little Hartley', 'Hidden'):
             self.assertNotIn(leak, page)
+        # The note names the home person once and says it plainly.
+        note = fallback[fallback.index('<p class="note">'):fallback.index('</p>')]
+        self.assertEqual(note.count('Thomas Hartley'), 1)
+        # His wife is near family: listed with his daughter, before his
+        # granddaughter.
+        self.assertIn("Thomas Hartley's wife", fallback)
+        self.assertLess(fallback.index('Margaret Cole'), fallback.index('Baby Hartley'))
 
     def test_person_page_links_see_how(self):
         self._line_family()
@@ -492,7 +534,7 @@ class RelatedDataPrivacyTests(_RelatedBase):
         self.assertEqual(self._relate_data()['half'], [['p-cccccccccc', 'p-hhhhhhhhhh']])
 
 
-@unittest.skipUnless(HAS_NODE, 'node is not installed')
+@needs_node
 class RelatedRenderTests(_RelatedBase):
     """What the page shows, from the built data files."""
 
@@ -519,6 +561,25 @@ class RelatedRenderTests(_RelatedBase):
         self.assertEqual(set(out['nodes']) & {'p-aaaaaaaaaa', 'p-bbbbbbbbbb'},
                          {'p-aaaaaaaaaa', 'p-bbbbbbbbbb'})
         self.assertEqual(len(out['nodes']), 5)
+        # Thomas and Margaret were married: one marriage line joins them.
+        self.assertIn('relate-couple', out['svg'])
+
+    def test_two_private_parents_are_never_drawn_married(self):
+        # Baby and her brother share two living parents. Their marriage is
+        # not in the data (two Private cards are never shown married), so
+        # the tree joins them as parents only, with no marriage line.
+        self._line_family()
+        self._seed_person('p-kkkkkkkkkk', 'Sam Hartley', surname='Hartley')
+        self._parent('p-kkkkkkkkkk', 'p-cccccccccc')
+        self._parent('p-kkkkkkkkkk', 'p-dddddddddd')
+        self._born('p-kkkkkkkkkk', '1974')
+        self._died('p-kkkkkkkkkk', '1980')
+        self._run(linked=False)
+        out = self._render({'a': 'p-eeeeeeeeee', 'b': 'p-kkkkkkkkkk'})
+        self.assertIn("<b>Sam Hartley</b> is Baby Hartley's <b>brother</b>.", out['html'])
+        self.assertEqual(out['svg'].count('>Private<'), 2)
+        self.assertNotIn('relate-couple', out['svg'])
+        self.assertIn('relate-coparents', out['svg'])
 
     def test_the_owners_preview_names_everyone(self):
         self._line_family()
@@ -589,6 +650,11 @@ class RelatedRenderTests(_RelatedBase):
         second = self._render({'a': 'p-jjjjjjjjjj', 'b': 'p-kkkkkkkkkk', 'r': 1})
         self.assertIn('p-cccccccccc', second['nodes'])
         self.assertNotIn('p-aaaaaaaaaa', second['nodes'])
+        # No marriage is recorded for either couple: they are joined as
+        # parents, never with a marriage line.
+        for out in (first, second):
+            self.assertNotIn('relate-couple', out['svg'])
+            self.assertIn('relate-coparents', out['svg'])
 
     def test_the_page_opens_on_the_people_in_its_address(self):
         self._line_family()
@@ -606,8 +672,26 @@ class RelatedRenderTests(_RelatedBase):
         self.assertEqual(got[3], 'a=p-hhhhhhhhhh&b=p-eeeeeeeeee')
 
     def test_script_parses(self):
+        self.assertTrue(HAS_NODE, 'node is not installed, and these tests must run in CI.')
         r = subprocess.run(['node', '--check', str(RELATE_JS)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class NodeGateTests(unittest.TestCase):
+    """The tests that run the page's script skip on a machine without node,
+    but never in CI, where a skip would let a broken engine pass unseen."""
+
+    def test_skips_only_outside_ci(self):
+        self.assertEqual(_node_skip_reason(has_node=False, env={}), 'node is not installed')
+        self.assertIsNone(_node_skip_reason(has_node=True, env={}))
+        self.assertIsNone(_node_skip_reason(has_node=True, env={'CI': 'true'}))
+        self.assertIsNone(_node_skip_reason(has_node=False, env={'CI': 'true'}))
+
+    def test_without_node_in_ci_the_run_fails_and_says_why(self):
+        with mock.patch(f'{__name__}.HAS_NODE', False):
+            with self.assertRaises(AssertionError) as caught:
+                _node('out(1);', {})
+        self.assertIn('node', str(caught.exception))
 
 
 if __name__ == '__main__':

@@ -16844,17 +16844,26 @@ class _SiteBuilder:
     def _relate_home_lines(self) -> tuple[str, list[dict]]:
         """What the relationship page shows with JavaScript off: the home
         person's name and their nearest relatives with a page, each with the
-        line their own page prints (`_kin_words`), nearest first
-        (`kinship_relatives`), at most `_RELATE_FALLBACK_MAX`."""
+        line their own page prints (`_kin_words`), at most
+        `_RELATE_FALLBACK_MAX`.
+
+        Nearest means fewest steps in the line that explains the tie
+        (`kin_relationship`'s path: "wife" is one step, "son's daughter"
+        two), so a husband or wife sits with the parents and children, not
+        after the grandchildren. Ties of one length keep `kinship_relatives`'
+        order: blood first, then the nearer tie by marriage."""
         kc = self._kinship_context()
         anchor, graph = kc['anchor'], kc['graph']
         if not anchor or graph is None or anchor not in self.person_meta:
             return '', []
         home_name = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
         chart = (self._chart_people() or {}).get('people', {})
-        rows = kinship_relatives(
-            graph, anchor, life=lambda p: person_life_dates(self.conn, p, kc['life_cache']))
-        out: list[dict] = []
+
+        def life(p):
+            return person_life_dates(self.conn, p, kc['life_cache'])
+
+        rows = kinship_relatives(graph, anchor, life=life)
+        out: list[tuple[int, dict]] = []
         for row in rows:
             pid = row['pid']
             meta = self.person_meta.get(pid)
@@ -16865,13 +16874,15 @@ class _SiteBuilder:
             found = self._kin_words(pid)
             if not found:
                 continue
-            out.append({'name': self._shown_row(meta)['name'] or fmt_id_display(pid),
-                        'href': _rel_href(self.persons_dir / _page_filename(pid), self.out_dir),
-                        'years': (chart.get(pid) or {}).get('y') or '',
-                        'words': found[0]})
-            if len(out) >= _RELATE_FALLBACK_MAX:
-                break
-        return home_name, out
+            path = kin_relationship(graph, anchor, pid, life=life)['path']
+            steps = path.count("'s ") + 1 if path else 0
+            out.append((steps, {
+                'name': self._shown_row(meta)['name'] or fmt_id_display(pid),
+                'href': _rel_href(self.persons_dir / _page_filename(pid), self.out_dir),
+                'years': (chart.get(pid) or {}).get('y') or '',
+                'words': found[0]}))
+        out.sort(key=lambda r: r[0])     # stable: ties keep the order above
+        return home_name, [line for _steps, line in out[:_RELATE_FALLBACK_MAX]]
 
     def build_related_page(self) -> None:
         """Write `related.html` and `data/related-data.js` (`_relate_data`).
@@ -19567,8 +19578,11 @@ class _SiteBuilder:
                 'has_photos': bool(self._galleries()),
                 # The "Charts" link: only when charts.html is built.
                 'has_charts': self._charts_page_built(),
-                # "How are two people related?" links: only when related.html is built.
-                'has_related': self._related_page_built(),
+                # "How are two people related?" links: only when related.html
+                # is built and its pickers have the search list to choose
+                # from. With search off the page is still built for the
+                # "See how" links on person pages, which name both people.
+                'has_related': self.show_search and self._related_page_built(),
                 # The "Stories" link: only when stories.html is built.
                 'has_stories': self._stories_page_built(),
             }
