@@ -39,9 +39,13 @@
   <p class="index-lede">2 photos (4 files with backs and versions). Each photo shows once, with its back and other versions inside.</p>
   <div class="index-tools" data-index-tools hidden>
     <p class="index-sort"><span class="index-label">Sort</span> <a href="#" data-sort="old">Oldest first</a> <a href="#" data-sort="new">Newest first</a></p>
+    <p class="index-sort gallery-views" data-gallery-views hidden><span class="index-label">View</span>
+      <a href="#" data-view="grid" aria-current="true">Grid</a> <a href="#" data-view="map">Map</a></p>
     <p class="index-sort gallery-size"><span class="index-label">Size</span>
       <a href="#" data-tile-size="s">Small</a> <a href="#" data-tile-size="m" aria-current="true">Medium</a> <a href="#" data-tile-size="l">Large</a></p>
   </div>
+  <div class="gallery-map map-canvas" data-gallery-map role="region" aria-label="Map of where these photos were taken" hidden></div>
+  <p class="gallery-unplaced" data-gallery-unplaced aria-live="polite" hidden></p>
   <p class="index-count" data-index-count aria-live="polite">2 photos</p>
   <ul class="gallery-grid" data-index-list data-tiles="m">
     <li class="index-group"><span class="index-group-name">Undated</span> <span class="index-group-count">2</span></li>
@@ -50,6 +54,10 @@
   </ul>
 </article>
 <script src="../data/gallery-album-8a5203e02210.js"></script>
+<script src="../vendor/d3.min.js"></script>
+<script src="../vendor/topojson-client.min.js"></script>
+<script src="../vendor/fha-world.js"></script>
+<script src="../vendor/fha-map.js"></script>
 <script src="../vendor/fha-index.js"></script>
 <script src="../vendor/fha-gallery.js"></script>
 

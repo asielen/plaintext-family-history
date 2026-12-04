@@ -5593,6 +5593,7 @@ class _SiteBuilder:
         self._gallery_cache: dict[str, dict] | None = None
         self._galleries_of: dict[str, list[str]] = {}    # photo group -> its galleries
         self._photo_titles: dict[str, str] = {}   # photo group -> its page's title, for tiles
+        self._photo_web: dict[str, dict] = {}     # photo group -> its page's web pictures
         self._rows_by_key: dict[str, list] | None = None
         self._group_years: dict[str, str] | None = None
         self._photo_seen_on: dict[str, list[str]] = {}
@@ -11532,11 +11533,14 @@ class _SiteBuilder:
             return None
         return _rel_href(dest, page_dir)
 
-    def _gallery_item(self, key: str, page_dir: Path) -> dict | None:
+    def _gallery_item(self, key: str, page_dir: Path, places: dict | None = None) -> dict | None:
         """One gallery tile as the gallery's data file holds it: `h` the
         photo page, `t` the small picture, `c` the caption, `y` the year and
         `d` its decade, `a` its listed albums, `n` the note on a photo with
-        more than one file. Keys are short: a gallery of thousands of
+        more than one file, `w` and `b` the web pictures of the front and
+        back for the viewer, `l` where it was taken as positions in the
+        gallery's `places` (filled in as tiles are made: only places with a
+        page and a map position). Keys are short: a gallery of thousands of
         photos is one file the page loads."""
         row = self._photo_page_groups().get(key)
         if row is None:
@@ -11562,6 +11566,21 @@ class _SiteBuilder:
         note = _tile_note([f['variant_role'] for f in files])
         if note:
             item['n'] = note
+        web = self._photo_web.get(key)
+        if web:
+            item['w'] = web['w']
+            if web['b']:
+                item['b'] = web['b']
+        if places is not None:
+            spots = []
+            for lid in self._photo_place_ids(key, web['sid'] if web else None):
+                if self._place_coords(lid) is None:
+                    continue
+                if lid not in places:
+                    places[lid] = len(places)
+                spots.append(places[lid])
+            if spots:
+                item['l'] = spots
         return item
 
     def build_gallery_pages(self) -> None:
@@ -11582,12 +11601,20 @@ class _SiteBuilder:
         g = self._galleries()[gid]
         page_dir = self.galleries_dir
         self._page_label = f'galleries/{gid}.html'
-        items = [it for it in (self._gallery_item(k, page_dir) for k in g['keys']) if it]
+        spots: dict[str, int] = {}
+        items = [it for it in (self._gallery_item(k, page_dir, spots) for k in g['keys']) if it]
+        places = []
+        for lid, _i in sorted(spots.items(), key=lambda kv: kv[1]):
+            lat, lon, _via = self._place_coords(lid)
+            places.append({'n': self.place_names.get(lid) or fmt_id_display(lid),
+                           'h': _rel_href(self.places_dir / _page_filename(lid), page_dir),
+                           'la': lat, 'lo': lon})
         by_key = self._catalog_rows_by_key()
         n = len(items)
         files = sum(len(by_key.get(k, [])) for k in g['keys'])
         albums = sorted({a for it in items for a in it.get('a', ())}, key=str.casefold)
-        self._write_data_js(f'gallery-{gid}.js', 'FHA_GALLERY', {'v': 1, 'items': items},
+        self._write_data_js(f'gallery-{gid}.js', 'FHA_GALLERY',
+                            {'v': 1, 'items': items, 'places': places},
                             'the gallery cannot filter or show more than its first photos')
         lede = f'{n:,} photo{"" if n == 1 else "s"}'
         if files > n:
@@ -11617,6 +11644,8 @@ class _SiteBuilder:
                 'lede': lede, 'rows': rows, 'total': n,
                 'count_text': _index_count_text(min(n, _GALLERY_PAGE_SIZE), n, ('photo', 'photos')),
                 'more': n > _GALLERY_PAGE_SIZE, 'page_size': _GALLERY_PAGE_SIZE,
+                # The Map view, when a photo here has a place on the map.
+                'has_map': bool(places),
                 'albums': ([{'value': a, 'label': a} for a in albums]
                            if g['kind'] != 'album' else []),
                 'decades': [{'value': str(d), 'label': f'{d}s'} for d in decades]
@@ -11800,12 +11829,17 @@ class _SiteBuilder:
         return people
 
     def _photo_places(self, key: str, sid: str | None, page_dir: Path) -> list:
+        """Where the photo was taken (`_photo_place_ids`), each linked."""
+        return [self._markup(self.render_token(fmt_id_display(lid), page_dir))
+                for lid in self._photo_place_ids(key, sid)]
+
+    def _photo_place_ids(self, key: str, sid: str | None) -> list[str]:
         """Where the photo was taken, from the archive's own records only:
         the places it is marked `RELATED:` to and, for a photo that is a
         source, the places its record names. A place without a page on
-        this site (a private address) is not named. The catalog's own
+        this site (a private address) is left out. The catalog's own
         location fields and GPS are never read here: nothing ties them to a
-        place the owner chose to show."""
+        place the owner chose to show, and a web copy carries no location."""
         ids: list[str] = []
         mark = self._photo_marks().get(key) or {}
         ids += sorted(t for t in mark.get('related', ()) if t.startswith('l-'))
@@ -11816,12 +11850,10 @@ class _SiteBuilder:
                     (sid,)) if r[0]]
             except sqlite3.DatabaseError:
                 pass
-        out, seen = [], set()
+        out: list[str] = []
         for lid in ids:
-            if lid in seen or lid not in self.place_pages:
-                continue
-            seen.add(lid)
-            out.append(self._markup(self.render_token(fmt_id_display(lid), page_dir)))
+            if lid not in out and lid in self.place_pages:
+                out.append(lid)
         return out
 
     def _photo_appears(self, key: str, sid: str | None, page_dir: Path) -> list[dict]:
@@ -11921,6 +11953,12 @@ class _SiteBuilder:
                  or _photo_title_from_caption(caption) or _photo_title_from_people(people)
                  or ', '.join(['Photo'] + [w for w in (place_words, str(date or '')) if w]))
         self._photo_titles[key] = title
+        # The gallery's viewer shows these same web pictures; the photos/
+        # and galleries/ folders are at one depth, so the hrefs carry over.
+        backs_shown = [v for v in versions if _version_parts(v['role'])[0] == 'back']
+        self._photo_web[key] = {'w': versions[0]['href'],
+                                'b': backs_shown[0]['href'] if backs_shown else None,
+                                'sid': sid}
         backs = [v for v in versions if v['role'] == 'back' or v['role'].startswith('back-')]
         back = None
         if backs:

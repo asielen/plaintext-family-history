@@ -383,17 +383,36 @@
     }};
   }
 
-  function draw(d3, topojson, world, data, box, panel, reset, picker, years) {
-    var places = data.places.slice().sort(function (a, b) { return b.events - a.events; });
-    var journeys = data.journeys || [];
-    var byId = {};
-    data.places.forEach(function (p) { byId[p.id] = p; });
-    var projection = makeProjection(d3, data.places, VIEW_W, VIEW_H);
+  /* The world outline in `box`, fitted to `places` ({lat, lon}): the map
+   * every drawing here starts from, and the one a photo gallery's Map view
+   * pins its photos on (window.FhaMap). Returns {svg, layer, pins,
+   * projection, path}: `layer` holds the land and borders, `pins` is an
+   * empty group above them. Pan and zoom are the caller's. */
+  function worldView(d3, topojson, world, places, box) {
+    var projection = makeProjection(d3, places, VIEW_W, VIEW_H);
     var path = d3.geoPath(projection);
     var svg = d3.select(box).append('svg')
       .attr('class', 'map-svg')
       .attr('viewBox', '0 0 ' + VIEW_W + ' ' + VIEW_H)
       .attr('preserveAspectRatio', 'xMidYMid meet');
+    var layer = svg.append('g');
+    layer.append('path').attr('class', 'map-land')
+      .attr('d', path(topojson.feature(world, world.objects.land)));
+    layer.append('path').attr('class', 'map-borders')
+      .attr('d', path(topojson.mesh(world, world.objects.countries, function (a, b) { return a !== b; })));
+    return {svg: svg, layer: layer, pins: svg.append('g'), projection: projection, path: path};
+  }
+
+  function draw(d3, topojson, world, data, box, panel, reset, picker, years) {
+    var places = data.places.slice().sort(function (a, b) { return b.events - a.events; });
+    var journeys = data.journeys || [];
+    var byId = {};
+    data.places.forEach(function (p) { byId[p.id] = p; });
+    var view = worldView(d3, topojson, world, data.places, box);
+    var projection = view.projection;
+    var path = view.path;
+    var svg = view.svg;
+    view.pins.remove();
     // The arrow halfway along each move of a followed journey. Sized by the
     // line's width, which the zoom keeps constant on screen.
     svg.append('defs').append('marker')
@@ -403,12 +422,8 @@
       .attr('markerWidth', 4).attr('markerHeight', 4)
       .attr('orient', 'auto')
       .append('path').attr('class', 'map-arrow').attr('d', 'M0,0L10,5L0,10z');
-    var layer = svg.append('g');
+    var layer = view.layer;
     var k = 1;   // the zoom's scale, so lines and labels drawn later match it
-    layer.append('path').attr('class', 'map-land')
-      .attr('d', path(topojson.feature(world, world.objects.land)));
-    layer.append('path').attr('class', 'map-borders')
-      .attr('d', path(topojson.mesh(world, world.objects.countries, function (a, b) { return a !== b; })));
 
     // Everyone's journeys, faint, under the pins: one path per move, so
     // the year slider can hide the moves that come later.
@@ -573,6 +588,9 @@
                       motionReduced: motionReduced};
     return;
   }
+
+  // A photo gallery's Map view draws on the same outline (fha-gallery.js).
+  window.FhaMap = {worldView: worldView, pinRadius: pinRadius};
 
   document.addEventListener('DOMContentLoaded', function () {
     var box = document.getElementById('fha-map');
