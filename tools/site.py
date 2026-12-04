@@ -141,7 +141,7 @@ CODE MAP
 
   Image derivatives
     _PIL_AVAILABLE             - is Pillow importable?
-    _picture_bytes             - the one recipe: resized, EXIF-stripped bytes
+    _picture_bytes             - the one recipe: upright, resized, EXIF-stripped bytes
     _make_derivative           - write that copy to media/, in this process (standalone)
     _picture_job               - a worker's job: the same bytes, made in another
                                  process (#239), reached via _lib.site_picture_job
@@ -681,7 +681,7 @@ _DERIVATIVE_CACHE_DIR = Path('.cache') / 'site-derivatives'
 # Bump this whenever `_make_derivative`, or anything else that decides a
 # derivative's bytes, changes: every picture saved under the old number is then
 # made again from its original (and pruned), never reused.
-_DERIVATIVE_RECIPE_VERSION = 1
+_DERIVATIVE_RECIPE_VERSION = 2
 # An original modified this recently is not saved for reuse. Size and
 # modified-time are the whole freshness test, and a second edit inside one
 # timestamp tick (2 s on a FAT-formatted USB drive) can leave both unchanged.
@@ -2700,8 +2700,13 @@ def _face_box(area: tuple[float, float, float, float], size: tuple[int, int]) ->
 
 def _picture_bytes(src: Path, max_px: int, suffix: str,
                    crop: tuple[float, float, float, float] | None = None) -> bytes | None:
-    """The web picture of `src`: resized, EXIF-stripped, encoded for a file
-    ending in `suffix`. None when it cannot be made.
+    """The web picture of `src`: turned upright, resized, EXIF-stripped,
+    encoded for a file ending in `suffix`. None when it cannot be made.
+
+    A phone held sideways stores the pixels as the sensor saw them and an
+    Exif Orientation tag saying how to turn them for viewing. The web copy
+    drops that tag with the rest of the metadata, so the pixels themselves
+    are turned, or a relative would see the photo lying on its side.
 
     With `crop` (a face region, see `_face_box`) the picture is that face cut
     out of the photo on its stored pixels (the MWG rule for regions), then
@@ -2725,13 +2730,13 @@ def _picture_bytes(src: Path, max_px: int, suffix: str,
     """
     try:
         with Image.open(src) as im:
+            turn = _EXIF_UPRIGHT.get(im.getexif().get(0x0112))
             if crop is not None:
                 # MWG Guidelines 2.0 5.9: regions are relative to the stored
-                # pixels, before Exif Orientation - cut first, then turn upright.
-                turn = _EXIF_UPRIGHT.get(im.getexif().get(0x0112))
+                # pixels, before Exif Orientation: cut first, then turn upright.
                 im = im.crop(_face_box(crop, im.size))
-                if turn is not None:
-                    im = im.transpose(turn)
+            if turn is not None:
+                im = im.transpose(turn)
             im = im.convert('RGB') if im.mode not in ('RGB', 'L') else im
             im.thumbnail((max_px, max_px))
             buf = io.BytesIO()
@@ -5679,13 +5684,17 @@ def _photo_mailto(email: str, title: str) -> str:
 
 
 def _picture_size(path: Path) -> tuple[int, int] | None:
-    """The width and height in pixels of a picture file, read from its
-    header, or None when Pillow is missing or cannot read it."""
+    """The width and height in pixels of a picture file as it is seen
+    upright (a photo stored sideways, Exif Orientation 5 to 8, swaps them),
+    read from its header, or None when Pillow is missing or cannot read it."""
     if not _PIL_AVAILABLE:
         return None
     try:
         with Image.open(path) as im:
-            return im.size
+            width, height = im.size
+            if im.getexif().get(0x0112) in (5, 6, 7, 8):
+                return height, width
+            return width, height
     except Exception:  # noqa: BLE001 - a size is a detail; leave it out
         return None
 
@@ -13419,10 +13428,11 @@ class _SiteBuilder:
 
     def _displayed_orientation(self, path: str) -> int | None:
         """How the page's picture of `path` is turned from the stored pixels
-        the face regions are measured on. The web copy keeps the stored
-        pixels, so none; the linked preview shows the original, which a
-        browser turns upright by its Exif Orientation, so that."""
-        if not self.linked or not _PIL_AVAILABLE:
+        the face regions are measured on: by the file's Exif Orientation.
+        The web copy is turned upright by it (`_picture_bytes`), and the
+        linked preview shows the original, which a browser turns the same
+        way."""
+        if not _PIL_AVAILABLE:
             return None
         try:
             with Image.open(resolve_path(path, self.fha_config, self.archive_root)) as im:

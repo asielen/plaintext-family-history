@@ -3421,6 +3421,129 @@ class DerivativeCacheTests(_Base):
         self.assertEqual(decoded, [])
 
 
+def _save_sideways(path: Path) -> None:
+    """A photo as a phone held sideways stores it: 400 by 200 stored pixels
+    with Exif Orientation 6 (turn a quarter clockwise to view). The stored
+    left quarter is red, so the upright picture is 200 by 400 with red at
+    the top; the rest is blue."""
+    from PIL import Image
+    path.parent.mkdir(parents=True, exist_ok=True)
+    im = Image.new('RGB', (400, 200), (0, 0, 255))
+    im.paste((255, 0, 0), (0, 0, 100, 200))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    im.save(path, exif=exif)
+    _age(path)
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
+class UprightWebPictureTests(_Base):
+    """A photo taken with the phone held sideways shows upright on the
+    shared site, as it does in the owner's photo program, wherever the site
+    shows it. The web copy carries no Exif, so the build turns the pixels."""
+
+    _make_photos_db = AssetTests._make_photos_db
+    _make_photos_fresh = AssetTests._make_photos_fresh
+    _media = DerivativeCacheTests._media
+    _cache_notes = DerivativeCacheTests._cache_notes
+    _cache_dir = DerivativeCacheTests._cache_dir
+    _run_spied = DerivativeCacheTests._run_spied
+
+    def assert_media_upright(self):
+        from PIL import Image
+        media = self._media()
+        self.assertTrue(media, 'no web picture was made')
+        for rel, data in media.items():
+            with Image.open(io.BytesIO(data)) as im:
+                im = im.convert('RGB')
+                self.assertGreater(im.height, im.width, f'{rel} is lying on its side')
+                top = im.getpixel((im.width // 2, im.height // 10))
+                bottom = im.getpixel((im.width // 2, im.height * 9 // 10))
+                self.assertGreater(top[0], 200, f'{rel}: the top is not the red end')
+                self.assertGreater(bottom[2], 200, f'{rel}: the bottom is not the blue end')
+
+    def _one_picture(self, kind):
+        """A site whose only picture is a sideways phone photo, shown one way."""
+        _save_sideways(self.archive_root / 'photos' / '1950' / 'reunion.jpg')
+        cfg = 'roots:\n  photos: photos\n'
+        if kind == 'hero':
+            cfg += 'site:\n  hero: reunion.jpg\n'
+        (self.archive_root / 'fha.yaml').write_text(cfg, encoding='utf-8')
+        if kind == 'embed':
+            home = self.archive_root / 'notes' / 'home.md'
+            home.parent.mkdir(parents=True, exist_ok=True)
+            home.write_text('Welcome.\n\n![[reunion.jpg|The reunion]]\n', encoding='utf-8')
+        self._seed_person('p-bbbbbbbbbb', 'Grandpa Gone',
+                          frontmatter_extra='profile_photo: reunion.jpg' if kind == 'profile' else '')
+
+    def test_a_source_page_scan_is_upright(self):
+        _save_sideways(self.archive_root / 'photos' / '1950' / 'reunion.jpg')
+        self._seed_source('s-1111111111', 'Reunion photo', source_type='photo')
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-1111111111', 'photos/1950/reunion.jpg', 'front'))
+        self._run(linked=False)
+        self.assertIn('media/', self._read('sources/s-1111111111.html'))
+        self.assert_media_upright()
+
+    def test_a_photo_strip_picture_is_upright(self):
+        _save_sideways(self.archive_root / 'photos' / '1950' / 'reunion.jpg')
+        self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
+        pconn = self._make_photos_db()
+        pconn.execute('INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
+                      ('photos/1950/reunion.jpg', 'g1', 1, 'The reunion'))
+        pconn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                      ('photos/1950/reunion.jpg', 'PUBLISH: Family Site'))
+        pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                      ('photos/1950/reunion.jpg', 'p-aaaaaaaaaa', 'pid-keyword'))
+        pconn.commit()
+        pconn.close()
+        self._make_photos_fresh()
+        self._run(linked=False)
+        self.assertIn('class="photo-strip"', self._read('persons/p-aaaaaaaaaa.html'))
+        self.assert_media_upright()
+
+    def test_a_portrait_is_upright(self):
+        self._one_picture('profile')
+        self._run(linked=False)
+        self.assertIn('media/', self._read('persons/p-bbbbbbbbbb.html'))
+        self.assert_media_upright()
+
+    def test_the_hero_is_upright(self):
+        self._one_picture('hero')
+        self._run(linked=False)
+        self.assertIn('media/', self._read('index.html'))
+        self.assert_media_upright()
+
+    def test_a_hand_placed_embed_is_upright(self):
+        self._one_picture('embed')
+        self._run(linked=False)
+        self.assertIn('media/', self._read('index.html'))
+        self.assert_media_upright()
+
+    def test_a_picture_saved_before_pictures_were_turned_is_made_again(self):
+        # A build from before pictures were turned upright saved the stored
+        # pixels, sideways. The next build must make the picture again, not
+        # copy that saved one back onto the site.
+        from PIL import Image
+
+        def old_recipe(src, max_px, suffix, crop=None):
+            with Image.open(src) as im:
+                im = im.convert('RGB')
+                im.thumbnail((max_px, max_px))
+                buf = io.BytesIO()
+                im.save(buf, format=Image.registered_extensions()[suffix.lower()])
+            return buf.getvalue()
+
+        self._one_picture('hero')
+        with unittest.mock.patch.object(site, '_picture_bytes', old_recipe), \
+                unittest.mock.patch.object(site, '_DERIVATIVE_RECIPE_VERSION', 1):
+            self._run(linked=False)
+        self.assertEqual(len(self._cache_notes()), 1)
+        _, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, ['reunion.jpg'])
+        self.assert_media_upright()
+
+
 class _InlineExecutor:
     """A stand-in for ProcessPoolExecutor that runs each job the moment it is
     handed over, in this process, and records what it was given. It keeps the
