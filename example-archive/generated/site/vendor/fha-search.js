@@ -301,6 +301,8 @@
         items[active].node.setAttribute('aria-selected', 'true');
         input.setAttribute('aria-activedescendant', items[active].node.id);
         if (items[active].node.scrollIntoView) items[active].node.scrollIntoView({ block: 'nearest' });
+      } else {
+        input.removeAttribute('aria-activedescendant');
       }
     }
 
@@ -339,7 +341,12 @@
     }
 
     input.addEventListener('input', function () {
+      // The words changed, so the suggestions on show are stale: forget
+      // the highlighted one at once, or an Enter before the list redraws
+      // would open the old one.
       clearTimeout(timer);
+      highlight(-1);
+      items = [];
       timer = setTimeout(render, 60);
     });
     input.addEventListener('focus', function () {

@@ -5387,7 +5387,8 @@ class _SiteBuilder:
         # are built and read by the Places and Sources indexes.
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
         self._index_entries: dict | None = None   # `_search_entries`, once per build
-        self._restricted_place_words: set[str] | None = None   # `_names_restricted_place`
+        self._full_path_cache: dict[str, tuple[str, ...]] = {}       # `_place_full_path`
+        self._full_path_index: dict[tuple[str, ...], set[str]] | None = None
         # The completeness engine's read of the index, made once on the first
         # person page that shows a ring (`_completeness_context`).
         self._completeness_ctx: dict | None = None
@@ -14892,11 +14893,21 @@ class _SiteBuilder:
             name = str(row['name'] or '')
             if parts and fold(parts[0]) == fold(name):
                 parts = parts[1:]
-            # A part naming a place this build holds back never becomes a
-            # heading (SPEC 15: no private address on the shared site).
+            # A part whose whole path is a place this build holds back
+            # never becomes a heading (SPEC 15: no private address on the
+            # shared site). Matched by path, never by name alone: a public
+            # town that shares a private farmhouse's name keeps its heading.
+            largest_first = list(reversed(parts))
             if not self.linked:
-                parts = [p for p in parts if not self._names_restricted_place('', p)]
-            text_path[lid] = tuple(reversed(parts))
+                kept = []
+                for i in range(len(largest_first)):
+                    prefix = tuple(fold(x) for x in largest_first[:i + 1])
+                    at = self._places_at_full_path().get(prefix, set())
+                    if at and not (at & self.place_pages) and at & set(self.place_restrictions):
+                        continue
+                    kept.append(largest_first[i])
+                largest_first = kept
+            text_path[lid] = tuple(largest_first)
 
         # Every place's full path, largest first, whether it hangs by
         # `within:` or by its text, so "Fairview, Kansas, USA" finds the
@@ -15531,33 +15542,63 @@ class _SiteBuilder:
 
     def _names_restricted_place(self, lid: str, place_text) -> bool:
         """Does a claim's place point at a place a shared build holds back
-        (SPEC §15): its registered place, or the words written for it?
+        (SPEC §15)?
 
         The surname pages and the line beside each name in the search list
         print a birthplace in words, and that line is in a file every
-        visitor downloads. A restricted place (or one `within:` one, which
-        `restricted_places` already counts as restricted) by id, or written
-        text whose whole or leading part is a restricted place's name or
-        other name, gives no birthplace there."""
-        if lid and lid in self.place_restrictions:
-            return True
+        visitor downloads. The claim's registered place decides
+        (`place_restrictions` already counts a place `within:` a restricted
+        one). With no registered place, the written words decide only when
+        they spell one registered place's whole path ("9 Hidden Lane,
+        Fairview, Kansas, USA") and that place carries a `restricted:`
+        marker of its own or above it. A bare name never decides: a public
+        town may share its name with a private farmhouse, and the address
+        rule holds back a town only for want of linked records, which
+        written words do not change."""
+        if lid:
+            return lid in self.place_restrictions
         text = str(place_text or '').strip()
         if not text or not self.place_restrictions:
             return False
-        if self._restricted_place_words is None:
-            words: set[str] = set()
-            for rid in self.place_restrictions:
-                name = self.place_names.get(rid) or (
-                    self.place_meta[rid]['name'] if rid in self.place_meta else '')
-                if name:
-                    words.add(fold_accents(str(name)).lower().strip())
-            for r in self.conn.execute('SELECT place_id, alt_name FROM place_names'):
-                if r['place_id'] in self.place_restrictions and r['alt_name']:
-                    words.add(fold_accents(str(r['alt_name'])).lower().strip())
-            self._restricted_place_words = words
-        whole = fold_accents(text).lower().strip()
-        lead = fold_accents(_place_leading_component(text)).lower().strip()
-        return whole in self._restricted_place_words or lead in self._restricted_place_words
+        path = tuple(fold_accents(part).lower().strip()
+                     for part in reversed(text.split(',')) if part.strip())
+        found = self._places_at_full_path().get(path, set())
+        if len(found) != 1:
+            return False
+        restriction = self.place_restrictions.get(next(iter(found)))
+        return restriction is not None and restriction.reason != PLACE_DERIVED
+
+    def _place_full_path(self, lid: str, seen: frozenset = frozenset()) -> tuple[str, ...]:
+        """A registered place's whole path, largest first and folded for
+        matching: its `within:` chain of registered places, then the
+        `hierarchy:` text above the top one ("usa", "kansas", "breton
+        county", "fairview", "9 hidden lane"). Restricted places count
+        too, so a path can be checked against them."""
+        if lid in self._full_path_cache:
+            return self._full_path_cache[lid]
+        row = self.place_meta[lid]
+        name = fold_accents(str(row['name'] or '')).lower().strip()
+        within = normalize_id(str(row['within'])) if row['within'] else ''
+        if within and within in self.place_meta and within not in seen:
+            path = self._place_full_path(within, seen | {lid}) + (name,)
+        else:
+            parts = [fold_accents(x).lower().strip()
+                     for x in str(row['hierarchy'] or '').split(',') if x.strip()]
+            if parts and parts[0] == name:
+                parts = parts[1:]
+            path = tuple(reversed(parts)) + (name,)
+        self._full_path_cache[lid] = path
+        return path
+
+    def _places_at_full_path(self) -> dict[tuple[str, ...], set[str]]:
+        """Every registered place by its whole path (`_place_full_path`);
+        two places on one path share an entry."""
+        if self._full_path_index is None:
+            index: dict[tuple[str, ...], set[str]] = {}
+            for lid in self.place_meta:
+                index.setdefault(self._place_full_path(lid), set()).add(lid)
+            self._full_path_index = index
+        return self._full_path_index
 
     def _surname_records(self, pids: list[str], page_dir: Path) -> tuple[list[dict], int]:
         """The records that mention the group's people: published sources

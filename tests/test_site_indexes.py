@@ -43,6 +43,10 @@ site = base.site
 INDEX_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
 SEARCH_JS = base.SEARCH_JS
 HAS_NODE = shutil.which('node') is not None
+CHROME = next((c for c in (shutil.which('chrome'), shutil.which('google-chrome'),
+                           shutil.which('chromium'),
+                           r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+               if c and Path(c).is_file()), None)
 
 THOMAS, MARGARET, EDITH, LIVE, UNK, SECRET = (
     base.THOMAS, base.MARGARET, base.EDITH, base.LIVE, base.UNK, base.SECRET)
@@ -335,7 +339,9 @@ class ReviewFixTests(_Indexes):
         self.birth('c-qqqqqqqqqq', 's-gggggggggg', 'p-nnnnnnnnnn', '1890')
         self.birth('c-rrrrrrrrrr', 's-gggggggggg', 'p-pppppppppp', '1892')
         self.conn.execute("UPDATE claims SET place_id = ? WHERE id = 'c-qqqqqqqqqq'", (PRIVATE_ST,))
-        self.conn.execute("UPDATE claims SET place_text = '9 Hidden Lane, Fairview' "
+        # Written out in full: the words name that one registered place.
+        self.conn.execute("UPDATE claims SET place_text = "
+                          "'9 Hidden Lane, Fairview, Breton County, Kansas, USA' "
                           "WHERE id = 'c-rrrrrrrrrr'")
         self.build()
         for rel in ('data/search-data.js', 'surnames/wren.html', 'people.html', 'places.html'):
@@ -397,6 +403,148 @@ class ReviewFixTests(_Indexes):
         page = self.text('sources.html')
         self.assertIn('No sources are published yet.', page)
         self.assertNotIn('data-index-count', page)
+
+
+class CodexFixTests(_Indexes):
+    """Findings from the automated review of the first version."""
+
+    def test_a_hidden_control_stays_hidden_whatever_its_own_display(self):
+        # "Show 50 more" is a .btn (display: inline-flex); the scripts hide
+        # it with the hidden attribute, which only works if [hidden] wins.
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'(?m)^\[hidden\] \{ display: none !important; \}')
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_a_chosen_sort_still_orders_the_matches_of_a_search(self):
+        script = ('const rows = [{title: "census a", y: 1850}, {title: "census b", y: 1900},'
+                  ' {title: "letter", y: 1950}];'
+                  'const cfg = {filters: {}, sortDefault: "old",'
+                  ' sorts: {old: (a, b) => a.y - b.y, "new": (a, b) => b.y - a.y},'
+                  ' query: (list, q) => list.filter(r => r.title.indexOf(q) === 0)};'
+                  'process.stdout.write(JSON.stringify(['
+                  ' I.select(rows, {q: "census", sort: "new"}, cfg).map(r => r.y),'
+                  ' I.select(rows, {q: "census"}, cfg).map(r => r.y)]));')
+        newest, best = _node(script, {})
+        self.assertEqual(newest, [1900, 1850])
+        self.assertEqual(best, [1850, 1900], 'with no sort chosen, best match order stays')
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_enter_after_new_words_never_opens_the_old_suggestion(self):
+        # She highlights "Ann", types "b" and presses Enter before the list
+        # redraws: the suggestion for the new words opens, not Ann.
+        script = r"""
+        function node(tag) {
+          return {tag, children: [], attrs: {}, handlers: {}, hidden: false, id: '',
+            className: '', textContent: '', parentNode: null,
+            setAttribute(k, v) { this.attrs[k] = String(v); },
+            removeAttribute(k) { delete this.attrs[k]; },
+            appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+            removeChild(c) { this.children.splice(this.children.indexOf(c), 1); },
+            get firstChild() { return this.children[0] || null; },
+            insertBefore(c) { this.children.push(c); c.parentNode = this; },
+            addEventListener(t, fn) { (this.handlers[t] = this.handlers[t] || []).push(fn); },
+            fire(t, ev) { (this.handlers[t] || []).forEach(fn => fn(ev || {preventDefault() {}, key: ''})); }};
+        }
+        global.window = {};
+        global.document = {createElement: node, createTextNode: t => ({t}),
+          addEventListener() {}, querySelectorAll: () => [], head: node('head')};
+        delete require.cache[require.resolve(process.argv[1])];
+        require(process.argv[1]);
+        const form = node('form');
+        const box = node('input');
+        form.appendChild(box);
+        box.value = 'a';
+        let chosen = null;
+        window.FhaSearch.combobox(box, {
+          options: q => q === 'a' ? [{text: 'Ann'}, {text: 'Abe'}] : [{text: 'Bob'}],
+          choose: opt => { chosen = opt.text; }
+        });
+        const key = k => ({key: k, preventDefault() {}});
+        box.fire('keydown', key('ArrowDown'));
+        box.value = 'b';
+        box.fire('input');
+        box.fire('keydown', key('Enter'));
+        process.stdout.write(JSON.stringify(chosen));
+        process.exit(0);
+        """
+        self.assertEqual(_node(script, {}), 'Bob')
+
+    @unittest.skipUnless(CHROME, 'Chrome is not installed')
+    def test_most_people_puts_the_busier_country_first(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.seed_couple()
+        for lid, name, hierarchy in (('l-ffffffffff', 'Ottawa', 'Ottawa, Canada'),
+                                     (FAIRVIEW, 'Fairview', 'Fairview, USA')):
+            self.conn.execute('INSERT INTO places(id, name, hierarchy) VALUES (?,?,?)',
+                              (lid, name, hierarchy))
+        for cid, pid, lid in (('c-ssssssssss', THOMAS, FAIRVIEW), ('c-tttttttttt', MARGARET, FAIRVIEW),
+                              ('c-vvvvvvvvvv', THOMAS, 'l-ffffffffff')):
+            self.claim(cid, 's-aaaaaaaaaa', 'residence', '1880', [pid])
+            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (lid, cid))
+        self.build()
+        names = lambda dom: [n for n in re.findall(r'<li data-name="([^"]+)"', dom)
+                             if n in ('Canada', 'USA')]
+        self.assertEqual(names(self.chrome_dom('places.html')), ['Canada', 'USA'])
+        self.assertEqual(names(self.chrome_dom('places.html#sort=people')), ['USA', 'Canada'])
+
+    def chrome_dom(self, rel: str) -> str:
+        url = (self.out / rel.split('#')[0]).as_uri() + ('#' + rel.split('#')[1] if '#' in rel else '')
+        r = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                            '--virtual-time-budget=3000', '--dump-dom', url],
+                           capture_output=True, text=True, encoding='utf-8', timeout=120)
+        return r.stdout
+
+
+class PathNotNameTests(_Indexes):
+    """A private place is matched by its id or its whole path, never by a
+    name a public place may share (owner rule)."""
+
+    def farmhouse(self):
+        # A private farmhouse that happens to be called Fairview.
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, within, restricted) "
+                          "VALUES ('l-hhhhhhhhhh', 'Fairview', 'Fairview, Ash County, Kansas, USA', "
+                          "NULL, 'true')")
+
+    def test_a_public_town_keeps_its_places_when_a_private_one_shares_its_name(self):
+        self.seed_family()
+        self.farmhouse()
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, within) VALUES "
+                          "('l-jjjjjjjjjj', 'Oak Street', 'Oak Street, Fairview, Breton County, Kansas, USA', NULL)")
+        self.claim('c-wwwwwwwwww', 's-dddddddddd', 'residence', '1880', [MARGARET])
+        self.conn.execute("UPDATE claims SET place_id = 'l-jjjjjjjjjj' WHERE id = 'c-wwwwwwwwww'")
+        self.build()
+        page = self.text('places.html')
+        depth, at = 0, {}
+        for m in re.finditer(r'<ul[ >]|</ul>|<li data-name="([^"]+)"', page):
+            if m.group(0) == '</ul>':
+                depth -= 1
+            elif m.group(0).startswith('<ul'):
+                depth += 1
+            else:
+                at[m.group(1)] = depth
+        self.assertEqual(at['Oak Street'], at['Fairview'] + 1, 'Oak Street sits inside Fairview')
+        self.assertEqual(page.count('data-name="Fairview"'), 1)
+        self.assertNotIn('l-hhhhhhhhhh', page)
+
+    def test_a_birthplace_sharing_a_private_name_or_held_back_only_by_the_address_rule_shows(self):
+        self.seed_family()
+        self.farmhouse()
+        self.person('p-nnnnnnnnnn', 'Ida Wren')
+        self.person('p-pppppppppp', 'Opal Wren')
+        self.source('s-gggggggggg', 'Wren family Bible', date='1890')
+        self.birth('c-qqqqqqqqqq', 's-gggggggggg', 'p-nnnnnnnnnn', '1890')
+        self.birth('c-rrrrrrrrrr', 's-gggggggggg', 'p-pppppppppp', '1892')
+        # Fairview, Kansas: the public town's name, which the farmhouse shares.
+        self.conn.execute("UPDATE claims SET place_text = 'Fairview, Kansas' WHERE id = 'c-qqqqqqqqqq'")
+        # Millbrook, made an address inside Fairview with nothing linked
+        # recorded at it, has no page (the address rule), but its name
+        # written in a claim is no private address.
+        self.conn.execute('UPDATE places SET within = ? WHERE id = ?', (FAIRVIEW, KANSAS_TOWN))
+        self.conn.execute("UPDATE claims SET place_text = 'Millbrook, Kansas' WHERE id = 'c-rrrrrrrrrr'")
+        self.build()
+        lines = {p['name']: p.get('line') for p in self.data()['people']}
+        self.assertEqual(lines['Ida Wren'], 'born in Fairview, Kansas')
+        self.assertEqual(lines['Opal Wren'], 'born in Millbrook, Kansas')
 
 
 class NavAndCountTests(_Indexes):

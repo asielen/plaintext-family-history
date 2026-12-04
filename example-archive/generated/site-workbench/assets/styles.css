@@ -188,6 +188,10 @@ html:root[data-fha-light] {
 /* 3. BASE */
 
 *, *::before, *::after { box-sizing: border-box; }
+/* The pages' scripts show and hide controls with the `hidden` attribute
+   ("Show 50 more", the map's reset, suggestion lists). A component rule
+   that sets `display` (.btn is inline-flex) would otherwise show them. */
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; background: var(--page); }
 
 body {

@@ -77,8 +77,9 @@
   }
 
   /* The rows to show for `state`: every filter that has a value narrows
-   * the list, then the words typed (cfg.query, best match first), else the
-   * chosen sort. Returns a new array; `rows` is left as it was. */
+   * the list, then the words typed (cfg.query, best match first, or in
+   * the sort she chose), else the chosen sort. Returns a new array; `rows`
+   * is left as it was. */
   function select(rows, state, cfg) {
     var out = rows.slice();
     Object.keys(cfg.filters || {}).forEach(function (key) {
@@ -86,7 +87,13 @@
       var test = cfg.filters[key];
       out = out.filter(function (row) { return test(row, state[key]); });
     });
-    if (state.q && cfg.query) return cfg.query(out, state.q);
+    if (state.q && cfg.query) {
+      // Best match first, unless she chose a sort: "Newest first" still
+      // holds after she types a word.
+      out = cfg.query(out, state.q);
+      if (state.sort && cfg.sorts && cfg.sorts[state.sort]) out.sort(cfg.sorts[state.sort]);
+      return out;
+    }
     var sort = cfg.sorts && (cfg.sorts[state.sort] || cfg.sorts[cfg.sortDefault]);
     if (sort) out.sort(sort);
     return out;
@@ -580,7 +587,9 @@
       n.parent = up ? nodes[items.indexOf(up)] : null;
     });
     var original = new Map();
-    tree.querySelectorAll('ul').forEach(function (ul) {
+    // The tree's own list too, so the sort reorders the countries as well
+    // as the places inside them.
+    [tree].concat(Array.prototype.slice.call(tree.querySelectorAll('ul'))).forEach(function (ul) {
       original.set(ul, Array.prototype.slice.call(ul.children));
     });
 
