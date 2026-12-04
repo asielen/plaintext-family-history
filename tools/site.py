@@ -35,14 +35,14 @@ Two build modes, one generator:
 
 This file ships the whole publication suite (TOOLING §12): foundations (query
 layer, Jinja2, source page), the curated person page, place and
-discoveries pages, the home page (surname A-Z + discoveries teaser, and the
-standalone link/page symmetry enforced by the page-set design below),
-interactive trees ( - a vendored, dependency-free renderer fed the neutral tree
-JSON through a single adapter seam), and #115 (home page redesign: the home
-page's centrepiece is now a marriage-aware ancestor pedigree - the same static
-SVG engine the person page already used, scaled to a configurable depth and
-re-seeded per build mode - not the interactive descendant explorer, which
-moved to a per-person opt-in link; see `_SiteBuilder._build_home_pedigree`).
+discoveries pages, the home page (the ways in: a featured ancestor, a
+featured newspaper article, family lines, places, periods of birth; the
+standalone link/page symmetry is enforced by the page-set design below),
+interactive trees (a vendored, dependency-free renderer fed the neutral tree
+JSON through a single adapter seam), and the family chart page (`charts.html`:
+a marriage-aware ancestor pedigree, the same static SVG engine the person
+page uses, scaled to a configurable depth and re-seeded per build mode; see
+`_SiteBuilder._build_home_pedigree`).
 
 One optional panel, off unless fha.yaml `site:` turns it on: "This month in
 the family" on the home page (`calendar`, from `_lib.family_calendar_events`),
@@ -152,6 +152,8 @@ CODE MAP
                                  on unless it says no)
     _site_contact_email        - fha.yaml `site: contact_email`: the address behind
                                  each person page's "Tell me what you know" link
+    _featured_min_words        - fha.yaml `site: featured_article_min_words`
+    _word_count, _opening_lines - a transcription's words; its first few as one line
     _PicturePool               - the worker processes: start lazily, fall back to
                                  in-process if they cannot run, stop on Ctrl+C
     _DerivativeCache           - saved copies of those derivatives in
@@ -279,8 +281,19 @@ CODE MAP
       ._home_pedigree_depth    - #115: site.home_pedigree_generations, clamped
       ._build_home_pedigree    - #115: resolve the redaction-safe hub, build
                                  and render the home page's ancestor pedigree
-      .build_index_page        - home page: surname index, discoveries teaser,
-                                 sources/places nav, and the home pedigree (#115)
+      .build_index_page        - home page: the ways in (featured ancestor and
+                                 article, family lines, by place, by time, by
+                                 chart), notes/home.md and the optional panels
+      ._featured_person / ._featured_articles: the home page's featured
+          ancestor (site.featured_person, else the home person's nearest
+          ancestor who has died) and the newspaper articles long enough to
+          feature (site.featured_article_min_words), from the newspaper
+          records that pass the shared gates (._public_newspapers)
+      ._family_lines / ._home_places / ._birth_periods: "Start with a
+          family line", "By place" and "By time" (._group_place_ties: where
+          a family name's people are found, and from when)
+      .build_charts_page / .build_birth_period_pages: charts.html (the home
+          pedigree, moved off the home page) and born/{start}.html
       ._family_calendar        - site.calendar: every month's events for the
                                  home page's "This month in the family"
       ._calendar_event_is_shown - the site's own privacy rules, per event
@@ -402,6 +415,7 @@ from _lib import (
     PLACE_PAGE_PUBLISHED_SECTIONS,
     place_page_path,
     prose_person_anonymizer,
+    home_moved_section_links, home_moved_section_message,
     public_prose_sections,
     prose_section,
     read_household,
@@ -710,6 +724,18 @@ _FAN_YEARS_SCALE = 0.85
 # astronomically large chart - see `_SiteBuilder._home_pedigree_depth`.
 _HOME_PEDIGREE_GENERATIONS_DEFAULT = 5
 _HOME_PEDIGREE_GENERATIONS_MAX = 8
+
+# The home page's ways in (TOOLING §12, "Home"). A newspaper article is
+# featured only when its transcription runs to `site.featured_article_min_words`
+# (default below); the card quotes its first words. "Start with a family line"
+# shows the family names with the most people, "By place" the places with the
+# most people, and "By time" one page per half century of births.
+_FEATURED_MIN_WORDS_DEFAULT = 150
+_FEATURED_OPENING_WORDS = 45
+_HOME_FAMILY_LINES = 4
+_HOME_LINE_PLACES = 4
+_HOME_PLACES = 6
+_BIRTH_PERIOD_YEARS = 50
 
 # Server-side hop SAFETY NET for each curated person's descendant-explorer
 # BFS (#152 review fix, P2 - performance; raised + re-scoped by a second
@@ -2787,6 +2813,47 @@ def _site_contact_email(site_cfg: dict) -> tuple[str | None, str | None]:
     return None, (f'WARNING: fha.yaml site.contact_email {raw!r} does not look like an email '
                   f'address, so the "Tell me what you know" link is left off. '
                   f'Write it like  contact_email: name@example.com')
+
+
+def _featured_min_words(site_cfg: dict) -> tuple[int, str | None]:
+    """fha.yaml `site: featured_article_min_words`: how long a newspaper
+    article's transcription must be before the home page may feature it
+    (default 150). Short notices (a two-line marriage notice) make a poor
+    front page, so the owner sets the bar. A whole number of 1 or more is
+    used as given ("200" in quotes and 200.0 count); anything else uses the
+    default with a warning naming the setting, as the other `site:` numbers
+    do, because a typo is not worth failing a build over.
+
+    Returns (words, warning or None)."""
+    raw = site_cfg.get('featured_article_min_words')
+    if raw is None:
+        return _FEATURED_MIN_WORDS_DEFAULT, None
+    value = raw
+    if isinstance(raw, str) and raw.strip().isascii() and raw.strip().isdigit():
+        value = int(raw.strip())
+    elif isinstance(raw, float) and math.isfinite(raw) and raw == int(raw):
+        value = int(raw)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return _FEATURED_MIN_WORDS_DEFAULT, (
+            f'WARNING: fha.yaml site.featured_article_min_words {raw!r} is not a whole number '
+            f'of 1 or more; using the default of {_FEATURED_MIN_WORDS_DEFAULT} words.')
+    return value, None
+
+
+def _word_count(text: str) -> int:
+    """How many words a transcription holds: runs of letters or digits, so
+    a line of dashes or a lone punctuation mark is not a word."""
+    return len(re.findall(r"[^\W_]+(?:['’][^\W_]+)*", text or ''))
+
+
+def _opening_lines(text: str, limit: int) -> str:
+    """The first `limit` words of a transcription as one line of text, with
+    "…" when it goes on. Line breaks in the record become spaces: the card
+    quotes the article's opening, the source page keeps its layout."""
+    words = (text or '').split()
+    if len(words) <= limit:
+        return ' '.join(words)
+    return ' '.join(words[:limit]).rstrip(',;:') + '…'
 
 
 def _settled_and_unchanged(src: Path, st: os.stat_result) -> bool:
@@ -5584,9 +5651,17 @@ class _SiteBuilder:
         self.show_surnames, surname_warning = _site_switch(site_cfg, 'surname_pages', default=True)
         # The statistics page: off unless asked for (TOOLING §12).
         self.show_statistics, statistics_warning = _site_switch(site_cfg, 'statistics')
+        # The home page's featured newspaper article: only an article whose
+        # transcription runs to this many words qualifies (TOOLING §12, "Home").
+        self.featured_min_words, featured_warning = _featured_min_words(site_cfg)
         self._switch_warnings = [w for w in (ring_warning, calendar_warning, search_warning,
                                              surname_warning, statistics_warning, whats_new_warning,
-                                             questions_warning, contact_warning) if w]
+                                             questions_warning, contact_warning,
+                                             featured_warning) if w]
+        # `_source_texts` per source, read once: the source page and the home
+        # page's featured article both ask, and a damaged marker warns once.
+        self._source_texts_cache: dict[str, tuple[dict | None, dict | None]] = {}
+        self._birth_periods_cache: list[dict] | None = None
         # Which photos that are not sources reach a shared site (SPEC §21):
         # only those marked `PUBLISH: Family Site`, unless `site: photos: all`.
         self.site_photos_mode, _albums, photo_warnings = site_photo_settings(fha_config)
@@ -5694,6 +5769,9 @@ class _SiteBuilder:
         # One gallery per person, place, event and listed album with photos
         # (TOOLING §12, "Galleries"), at galleries/{id}.html.
         self.galleries_dir = out_dir / 'galleries'
+        # One page per half century of births (the home page's "By time"),
+        # at born/{first year}.html.
+        self.born_dir = out_dir / 'born'
         self.media_dir = out_dir / 'media'
         self.data_dir = out_dir / 'data'       # neutral tree JSON artifacts
         self.vendor_dir = out_dir / 'vendor'    # vendored tree renderer + adapter
@@ -8547,7 +8625,16 @@ class _SiteBuilder:
         the whole file with a warning. The words of a recording are held to
         the recording's rule (SPEC §19): a source whose recording may not play
         on this build shows no transcription either, since the words would say
-        what the withheld recording does."""
+        what the withheld recording does.
+
+        Read once per source per build: the home page's featured article
+        asks again, and a damaged marker must warn once, not twice."""
+        if sid not in self._source_texts_cache:
+            self._source_texts_cache[sid] = self._read_source_texts(sid)
+        return self._source_texts_cache[sid]
+
+    def _read_source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
+        """`_source_texts` without the memo: read the files."""
         files = self.conn.execute(
             'SELECT path, role FROM source_files WHERE source_id = ? ORDER BY rowid',
             (sid,)).fetchall()
@@ -16369,46 +16456,337 @@ class _SiteBuilder:
                 'note': note, 'chart_name': chart_name,
                 'weak_key': _WEAK_LINE_KEY if _any_weak_slot(ahnen, depth) else None}
 
+    # - home page: the ways in (TOOLING §12, "Home") -
+
+    def _home_seed(self) -> str:
+        """Whom the home page is centred on: `site.home_person` when the
+        index holds it, else `root_person`, else ''. Unchecked for privacy:
+        callers decide what a shared build may show of them."""
+        site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
+        home = normalize_id(str(site_cfg.get('home_person') or ''))
+        root = normalize_id(str(self.fha_config.get('root_person', '')))
+        if home and home in self.person_meta:
+            return home
+        return root if root and root in self.person_meta else ''
+
+    def _featured_person(self, page_dir: Path) -> dict | None:
+        """The home page's "Featured ancestor": `site.featured_person` when
+        the site may show them, else the home person when they have died,
+        else the home person's nearest ancestor who has died (`_apex_ancestor`,
+        the rule the relationship line uses for a living home person). Only
+        someone with a page on this build is featured, so the card always
+        opens a page.
+
+        A chosen person the build cannot feature (not in the index, living,
+        of unknown status, private, or without a page yet) is passed over
+        with a warning naming the setting, and the fallback is used. The
+        warning names no one: the owner's terminal is private, but the
+        reason is the same whoever it is.
+
+        Returns {'name', 'href', 'years', 'sentence', 'portrait'} or None."""
+        site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
+        raw = site_cfg.get('featured_person')
+        chosen = None
+        if raw is not None and str(raw).strip():
+            pid = normalize_id(str(raw).strip())
+            meta = self.person_meta.get(pid)
+            problem = None
+            if meta is None:
+                problem = ('is not in the index. Check the code, or run `fha index` if the '
+                           'person was just added')
+            elif not self.linked and self._person_is_redacted(meta):
+                problem = ('is living, of unknown living status or kept private, so the '
+                           'shareable site cannot feature them')
+            elif self._shown_row(meta)['id'] not in self.person_pages:
+                problem = ('has no page on the site yet. Give them a full record with '
+                           '`fha person promote`')
+            if not problem:
+                chosen = self._shown_row(meta)['id']
+        else:
+            problem = None
+        if chosen is None:
+            seed = self._home_seed()
+            found = self._apex_ancestor(seed) if seed else None
+            if found is not None and self._shown_row(self.person_meta[found])['id'] in self.person_pages:
+                chosen = self._shown_row(self.person_meta[found])['id']
+            if problem:
+                # Say what the page shows instead, in the words of the rule.
+                if chosen is None:
+                    instead = 'the homepage has no featured ancestor'
+                elif seed and chosen == self._shown_row(self.person_meta[seed])['id']:
+                    instead = 'featuring the home person instead'
+                else:
+                    instead = "featuring the home person's nearest ancestor who has died instead"
+                self.messages.append(
+                    f'WARNING: fha.yaml site.featured_person {fmt_id_display(pid)} {problem}; '
+                    f'{instead}.')
+        if chosen is None:
+            return None
+        row = self.person_meta[chosen]
+        name = row['name'] or fmt_id_display(chosen)
+        _alts, _tags, summary = self._person_header_meta(chosen, name)
+        sentence = None
+        if summary:
+            # His own line, as on the person page, with its citations left
+            # out: a card has no list of sources for a footnote to point at.
+            def no_citations(tok: str, disp: str | None = None) -> str:
+                if id_type_of(normalize_id(tok)) in ('S', 'C'):
+                    return ''
+                return self.render_token(tok, page_dir, disp)
+            sentence = self._markup(_inline_html(summary, no_citations).strip())
+        return {
+            'name': name,
+            'href': _rel_href(self.persons_dir / _page_filename(chosen), page_dir),
+            'years': _chart_lifespan(self._vitals_cached(chosen), ' to '),
+            'sentence': sentence,
+            'portrait': self._profile_photo_href(chosen, page_dir),
+        }
+
+    def _public_newspapers(self) -> list[str]:
+        """The newspaper records a relative may be pointed to from the home
+        page, sorted by id: every source with `source_type: newspaper` and a
+        page on this build. A shared build also leaves out a record that
+        names a living, unknown or restricted person even where its page is
+        kept with them unnamed (`_sources_naming_living`: the article's own
+        words may print the name), a record naming a restricted person, and
+        anything the shared export reader keeps private (`public_source_sql`,
+        `export_privacy`), as the search file does."""
+        shared = not self.linked
+        privacy = export_privacy(self.conn, self.archive_root) if shared else None
+        public = ({r[0] for r in self.conn.execute(
+            f'SELECT s.id FROM sources s WHERE {public_source_sql("s")}')} if shared else set())
+        out = []
+        for sid in sorted(self.source_pages):
+            row = self.source_meta[sid]
+            if str(row['source_type'] or '').strip().lower() != 'newspaper':
+                continue
+            if shared and (sid not in public or sid in privacy.restricted_sources
+                           or sid in self._sources_naming_living
+                           or sid in self.restricted_person_sources):
+                continue
+            out.append(sid)
+        return out
+
+    def _featured_articles(self, page_dir: Path) -> list[dict]:
+        """The newspaper articles the home page may feature, oldest first.
+
+        A relative opening the site sees one real piece of the family's
+        history in its own words, picked at random each time the page opens.
+        An article qualifies when it is one of `_public_newspapers` and the
+        transcription its page prints (`_source_texts`: unchecked AI readings
+        and, on a shared build, private fences already cut) runs to
+        `site.featured_article_min_words`. A scan with no transcript has no
+        word count and never qualifies. The browser picks from this list;
+        the build renders the first one, so the page is complete without
+        script and two builds of one archive are identical."""
+        out = []
+        for sid in self._public_newspapers():
+            row = self.source_meta[sid]
+            transcript, _translation = self._source_texts(sid)
+            if not transcript:
+                continue
+            words = _word_count(transcript['text'])
+            if words < self.featured_min_words:
+                continue
+            out.append({
+                'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
+                'title': row['title'] or fmt_id_display(sid),
+                'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
+                'where': ' '.join(str(row['repository'] or '').split()),
+                'opening': _opening_lines(transcript['text'], _FEATURED_OPENING_WORDS),
+                'words': words,
+                'sort': (str(row['date_min'] or '9999'), sid),
+            })
+        out.sort(key=lambda a: a['sort'])
+        for a in out:
+            del a['sort']
+        return out
+
+    def _family_lines(self) -> list[dict]:
+        """"Start with a family line": the family names the site shows the
+        most people under (`_HOME_FAMILY_LINES`), each with the places its
+        people are most often found at (`_HOME_LINE_PLACES`) put in the order
+        the records first find them there, and its earliest year (the
+        earliest birth, else the earliest death). Each opens its surname
+        page. Built from `_surname_groups`, so a name only private people
+        carry is never here; the counts are of people the site shows."""
+        groups = sorted(self._surname_groups(),
+                        key=lambda g: (-len(g['pids']), fold_accents(g['display']).lower(),
+                                       g['slug']))
+        lines = []
+        for grp in groups[:_HOME_FAMILY_LINES]:
+            vitals = [self._vitals_cached(pid) for pid in grp['pids']]
+            born = [y for y in (_search_year(v.get('birth')) for v in vitals) if y]
+            died = [y for y in (_search_year(v.get('death')) for v in vitals) if y]
+            first = min(born) if born else (min(died) if died else '')
+            ties = self._group_place_ties(grp['pids'])
+            top = sorted(ties, key=lambda lid: (-len(ties[lid][0]),
+                                                (self.place_names.get(lid) or '').lower(),
+                                                lid))[:_HOME_LINE_PLACES]
+            top.sort(key=lambda lid: (ties[lid][1] is None, ties[lid][1] or 0,
+                                      (self.place_names.get(lid) or '').lower(), lid))
+            lines.append({'name': grp['display'], 'href': f'surnames/{grp["slug"]}.html',
+                          'count': len(grp['pids']), 'first': first,
+                          'places': [self.place_names.get(lid) or fmt_id_display(lid)
+                                     for lid in top]})
+        return lines
+
+    def _home_places(self) -> list[dict]:
+        """"By place": the places with pages where the records put the most
+        people the site shows (`_HOME_PLACES`), each with that count. Only
+        accepted claims the site may show count, and only people with a
+        page on this build, so no number counts anyone left out."""
+        seen: dict[str, set[str]] = {}
+        shown_people = set(self.person_pages)
+        for r in self.conn.execute(
+                'SELECT c.id, c.source_id, c.status, c.place_id, cp.person_id FROM claims c '
+                'JOIN claim_persons cp ON cp.claim_id = c.id '
+                "WHERE c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+                "AND c.place_id IS NOT NULL AND c.place_id != '' ORDER BY c.id"):
+            lid = normalize_id(str(r['place_id']))
+            if lid not in self.place_pages:
+                continue
+            meta = self.person_meta.get(r['person_id'])
+            if meta is None:
+                continue
+            pid = self._shown_row(meta)['id']
+            if pid not in shown_people or (not self.linked and self._person_is_redacted(meta)):
+                continue
+            if not self._claim_row_is_publishable(r['id'], r['source_id'], r['status']):
+                continue
+            if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
+                continue
+            seen.setdefault(lid, set()).add(pid)
+        ranked = sorted(seen, key=lambda lid: (-len(seen[lid]),
+                                               (self.place_names.get(lid) or '').lower(), lid))
+        return [{'name': self.place_names.get(lid) or fmt_id_display(lid),
+                 'href': f'places/{_page_filename(lid)}', 'count': len(seen[lid])}
+                for lid in ranked[:_HOME_PLACES]]
+
+    def _birth_periods(self) -> list[dict]:
+        """"By time": the people the search file lists (the site's gates and
+        the shared export reader, `_search_entries`) grouped by the half
+        century they were born in, oldest first, as
+        [{'start', 'label', 'file', 'people'}]. A person with no known birth
+        year is in no period. Each period gets `born/{start}.html`."""
+        if self._birth_periods_cache is not None:
+            return self._birth_periods_cache
+        by_start: dict[int, list[dict]] = {}
+        for e in self._search_entries()['people']:
+            born = str(e.get('born') or '')
+            if not born.isdigit():
+                continue
+            start = int(born) // _BIRTH_PERIOD_YEARS * _BIRTH_PERIOD_YEARS
+            by_start.setdefault(start, []).append(e)
+        periods = []
+        for start in sorted(by_start):
+            people = sorted(by_start[start], key=lambda e: (int(e['born']), e['name'].lower(),
+                                                             e['href']))
+            periods.append({'start': start,
+                            'label': f'{start} to {start + _BIRTH_PERIOD_YEARS - 1}',
+                            'file': f'born/{start}.html', 'people': people})
+        self._birth_periods_cache = periods
+        return periods
+
+    def build_birth_period_pages(self) -> None:
+        """Write `born/{start}.html` for each half century someone the site
+        lists was born in (the home page's "By time"): everyone born then,
+        oldest first, each linking their page. A complete list on its own,
+        so it works with JavaScript off and prints. `_reset_targets` clears
+        the folder, so a period left empty loses its page."""
+        for period in self._birth_periods():
+            self._page_label = period['file']
+            rows = [{'years': e['years'], 'name': e.get('full') or e['name'],
+                     'href': f'../{e["href"]}', 'line': e.get('line') or ''}
+                    for e in period['people']]
+            self._write_page(self.out_dir / period['file'], 'born.html', {
+                'root_prefix': '..', 'label': period['label'], 'people': rows,
+                'linked': self.linked, 'nav_current': 'people'})
+
+    def build_charts_page(self) -> None:
+        """`charts.html`, the family chart the home page links under "By
+        chart": the marriage-aware ancestor pedigree centred on the home
+        person (`_build_home_pedigree`, its privacy rules unchanged), at
+        `site.home_pedigree_generations`. The home page itself carries no
+        chart. Not written when no home person is set or found."""
+        self._page_label = 'charts.html'
+        page_dir = self.out_dir
+        site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
+        root_person = normalize_id(str(self.fha_config.get('root_person', '')))
+        configured_home = normalize_id(str(site_cfg.get('home_person') or ''))
+        root_valid = bool(root_person) and root_person in self.person_meta
+        home_valid = bool(configured_home) and configured_home in self.person_meta
+        if configured_home and not home_valid:
+            self.messages.append(
+                f"WARNING: fha.yaml site.home_person {fmt_id_display(configured_home)} is not in "
+                "the index; falling back to root_person for the family chart. Check the id, or "
+                "run `fha index` if it was just added."
+            )
+        # root_person's own problem is only worth naming when it is the thing
+        # that cost the reader the chart: a broken root_person behind a
+        # working home_person never reaches the page.
+        if root_person and not root_valid and not home_valid:
+            self.messages.append(
+                f"WARNING: fha.yaml root_person {fmt_id_display(root_person)} is not in the index; "
+                "the family chart was skipped. Check the id, or run `fha index` if it was just added."
+            )
+        hub_seed = configured_home if home_valid else (root_person if root_valid else '')
+        if not hub_seed:
+            return
+        pedigree = self._build_home_pedigree(hub_seed, page_dir, site_cfg)
+        self._write_page(self.out_dir / 'charts.html', 'charts.html', {
+            'pedigree': pedigree, 'root_prefix': '.'})
+
+    def _charts_page_built(self) -> bool:
+        """Does this build write charts.html? Only with a home person."""
+        return bool(self._home_seed())
+
     # - index / home page -
 
     def build_index_page(self) -> None:
-        """The home page (TOOLING §12): a surname A-Z index of people and
-        a recent-discoveries teaser (last five entries), plus source and place
-        navigation so every generated page is reachable. The surname index is
-        built from `person_pages`, which already excludes redacted persons under
-        standalone - so the home page never lists or links a living person."""
+        """The home page (TOOLING §12, "Home"): where a cousin decides
+        whether to keep reading, so it offers a few clear ways in and one
+        real piece of the family's history, and lists nothing in full (the
+        People, Places and Sources indexes do that).
+
+        In order: the banner (`site.hero`), the family line over the site's
+        name and one sentence, a search box with example searches, the
+        featured ancestor (`_featured_person`), one newspaper article picked
+        at random in the browser (`_featured_articles`), the family lines
+        (`_family_lines`), the other ways in (by place, by time, by chart,
+        "Are you family?"), the owner's own words from `notes/home.md`, then
+        the optional panels behind their switches. The workbench keeps its
+        A to Z of everyone, with the "+" that makes a record for a name the
+        claims use. No family chart: that is on charts.html."""
         self._page_label = 'index.html'
         page_dir = self.out_dir
+        self._footnotes = None            # the home page has no list of sources
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
         embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
 
-        # Surname A-Z: group people by surname initial. In the workbench every
-        # recorded person is in person_pages (stubs included - owner decision,
-        # live review 2026-07-16), so a stub lists inline in its surname group
-        # as a linked entry marked stub (its page carries the open-file escape
-        # hatch; the list itself stays clean - owner request, 2026-07-16).
-        # Published/standalone output stays curated-only (person_pages already
-        # excludes stubs there).
-        by_letter: dict[str, list[dict]] = {}
-        # Walk the page sets in sorted order, and break name/title ties on the
-        # link: a set's order changes with every run's hash seed, so two
-        # people (or sources) with the same name swapped places between two
-        # builds of an unchanged archive, and the homepage never came out the
-        # same twice (the build is deterministic by contract, TOOLING §12).
-        for pid in sorted(self.person_pages):
-            meta = self.person_meta[pid]
-            name = meta['name'] or fmt_id_display(pid)
-            surname = (meta['surname'] or name or '?').strip()
-            letter = surname[:1].upper() if surname[:1].isalpha() else '#'
-            by_letter.setdefault(letter, []).append(
-                {'name': name, 'href': f'persons/{_page_filename(pid)}',
-                 'stub': (meta['tier'] or '') == 'stub'})
+        # The workbench's A to Z of everyone. In the workbench every recorded
+        # person is in person_pages (stubs included - owner decision, live
+        # review 2026-07-16), so a stub lists inline in its surname group as
+        # a linked entry marked stub. A shared site lists people on
+        # people.html instead, built for archives of thousands.
+        surnames: list[dict] = []
         if self.workbench:
+            by_letter: dict[str, list[dict]] = {}
+            # Sorted walk, ties broken on the link, so two builds of an
+            # unchanged archive write the same page (TOOLING §12).
+            for pid in sorted(self.person_pages):
+                meta = self.person_meta[pid]
+                name = meta['name'] or fmt_id_display(pid)
+                surname = (meta['surname'] or name or '?').strip()
+                letter = surname[:1].upper() if surname[:1].isalpha() else '#'
+                by_letter.setdefault(letter, []).append(
+                    {'name': name, 'href': f'persons/{_page_filename(pid)}',
+                     'stub': (meta['tier'] or '') == 'stub'})
             # A person named in claims with NO record at all (lint's E005 set)
-            # is otherwise invisible: list them under '#' with the wireframe's
-            # mint '+' so one click creates their stub REUSING the claim's
-            # P-id (person.new accepts person_id), keeping every claim that
-            # names them pointing at the same person.
+            # is otherwise invisible: list them under '#' with the mint '+'
+            # so one click creates their stub REUSING the claim's P-id
+            # (person.new accepts person_id), keeping every claim that names
+            # them pointing at the same person.
             recordless = [
                 r['person_id'] for r in self.conn.execute(
                     'SELECT DISTINCT person_id FROM claim_persons')
@@ -16418,47 +16796,17 @@ class _SiteBuilder:
                 by_letter.setdefault('#', []).append(
                     {'name': fmt_id_display(pid), 'href': None, 'stub': True,
                      'recordless': True, 'person_id': fmt_id_display(pid)})
-        # Each family name that has a page, under the letter it starts with.
-        name_links: dict[str, list[dict]] = {}
-        for grp in self._surname_groups():
-            first = grp['display'][:1].upper()
-            name_links.setdefault(first if first.isalpha() else '#', []).append(
-                {'name': grp['display'], 'count': len(grp['pids']),
-                 'href': f'surnames/{grp["slug"]}.html'})
-        surnames = [
-            {'letter': letter,
-             'people': sorted(by_letter[letter], key=lambda p: (p['name'].lower(), p['href'] or '')),
-             'names': sorted(name_links.get(letter, []),
-                             key=lambda n: (fold_accents(n['name']).lower(), n['href']))}
-            for letter in sorted(by_letter)
-        ]
+            surnames = [
+                {'letter': letter,
+                 'people': sorted(by_letter[letter],
+                                  key=lambda p: (p['name'].lower(), p['href'] or ''))}
+                for letter in sorted(by_letter)
+            ]
 
         _body, entries = self._read_discoveries()
         discoveries = [self._markup(_prose_to_html(chunk, render, embed, drop_private=not self.linked, keep_event=self._event_public))
                        for chunk in entries]
 
-        # Sources, grouped by the decade of the record's own date (a census
-        # year, a letter's postmark - `date_min` is the EDTF lower bound the
-        # index already computed) so a growing list stays scannable: decades
-        # in order, alphabetical within each, undated records last under
-        # their own heading (owner request, review 2026-07-16).
-        by_decade: dict[str, list[dict]] = {}
-        for sid in sorted(self.source_pages):
-            row = self.source_meta[sid]
-            year = (row['date_min'] or '')[:4]
-            label = f'{int(year) // 10 * 10}s' if year.isdigit() else 'Undated'
-            by_decade.setdefault(label, []).append(
-                {'title': row['title'] or fmt_id_display(sid),
-                 'href': f'sources/{_page_filename(sid)}'})
-        source_groups = [
-            {'label': label,
-             'sources': sorted(by_decade[label], key=lambda s: (s['title'].lower(), s['href']))}
-            for label in sorted(by_decade, key=lambda g: (g == 'Undated', g))
-        ]
-        places = sorted(
-            ({'name': self.place_meta[lid]['name'] or fmt_id_display(lid),
-              'href': f'places/{_page_filename(lid)}'} for lid in sorted(self.place_pages)),
-            key=lambda p: (p['name'].lower(), p['href']))
         # Homepage intro: notes/home.md (markdown, human + AI curated) when present,
         # else a default line. Its [[links]] and ![[S-id|caption]] embeds resolve
         # exactly as in any prose (and redact under standalone).
@@ -16482,16 +16830,17 @@ class _SiteBuilder:
                     # editor prefill (`home.edit`'s whole-file REPLACE target).
                     # Reusing the stripped `body` here would silently delete a
                     # pending draft the moment any small homepage edit was
-                    # applied, bypassing `fha confirm draft` entirely (P2
-                    # codex finding, round 7, PR #30 - the same fix already
-                    # applied to the person Biography editor in round 5).
+                    # applied, bypassing `fha confirm draft` entirely.
                     body_as_written = body
+                    # Links written for the old layout (`#tree`, `#people`)
+                    # are his words: say where each should point instead.
+                    moved = home_moved_section_links(body)
+                    if moved:
+                        self.messages.append('WARNING: ' + home_moved_section_message(moved))
                     # Fail-closed on `<!-- AI-DRAFT ... -->`: unaccepted drafts
                     # must not slip into the homepage prose, and a damaged marker
                     # withholds the whole intro rather than leak partial draft.
-                    # The private fence goes in the same pass (drafts-first
-                    # cut a fence opener away with the draft and published the
-                    # fenced text after it - round-1 review of #305).
+                    # The private fence goes in the same pass.
                     body, problem = withhold_private_and_drafts(
                         body, drop_private=not self.linked)
                     if problem is not None:
@@ -16506,12 +16855,13 @@ class _SiteBuilder:
                 self.messages.append(
                     f'WARNING: notes/home.md could not be read ({e}); using the default intro.')
 
-        # Optional hero banner. `fha.yaml site: hero:` is either a scalar photo
-        # ref (an S-id or path - legacy shape) or a mapping documented in
-        # CUSTOMIZING_SITE.md as `{image, title, tagline}`. Missing/unresolved →
-        # the template shows a default patterned band.
+        # The banner and the words over it. `fha.yaml site: hero:` is either a
+        # scalar photo ref (an S-id or path) or a mapping documented in
+        # CUSTOMIZING_SITE.md as `{image, title, tagline}`: the title is the
+        # family line over the site's name ("The Hartley and Bradford
+        # families"), the tagline the one sentence under it. Missing or
+        # unresolved image: the band is plain space.
         site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
-        hero: dict | None = None
         hero_cfg = site_cfg.get('hero')
         if isinstance(hero_cfg, dict):
             hero_ref = str(hero_cfg.get('image') or '').strip()
@@ -16528,51 +16878,41 @@ class _SiteBuilder:
             if not hero_image:
                 self.messages.append(
                     f'WARNING: site.hero {hero_ref!r} matched no publishable photo; using the default banner.')
-        if hero_image or hero_title or hero_tagline:
-            hero = {'image': hero_image, 'title': hero_title, 'tagline': hero_tagline}
+        hero = {'image': hero_image, 'title': hero_title, 'tagline': hero_tagline}
 
-        # Home pedigree (#115): the marriage-aware, static ancestor pedigree
-        # that replaced the interactive descendant explorer as the home
-        # page's centrepiece (that explorer is demoted, not deleted - see
-        # `build_person_page`'s `descendants_tree`, the same
-        # `_build_tree_data`/fha-tree.js/tree-adapter.js pipeline, now a
-        # per-person opt-in link instead of the app's front door). Seeded on
-        # `site.home_person`, falling back to `root_person` - the config key
-        # `home_person` used to exist only to steer the OLD tree's 'Home'
-        # button; it is now the pedigree's own seed, so a misconfigured value
-        # here is worth its own warning rather than silently reverting to
-        # root_person with no explanation.
-        pedigree = None
-        root_person = normalize_id(str(self.fha_config.get('root_person', '')))
-        configured_home = normalize_id(str(site_cfg.get('home_person') or ''))
-        root_valid = bool(root_person) and root_person in self.person_meta
-        home_valid = bool(configured_home) and configured_home in self.person_meta
-
-        if configured_home and not home_valid:
-            self.messages.append(
-                f"WARNING: fha.yaml site.home_person {fmt_id_display(configured_home)} is not in "
-                "the index; falling back to root_person for the home pedigree. Check the id, or "
-                "run `fha index` if it was just added."
-            )
-        # root_person's own problem is only worth naming when it is the thing
-        # that actually cost the reader the pedigree - a broken root_person
-        # behind a WORKING home_person never reaches the page at all, and a
-        # warning claiming "the home pedigree was skipped" on a build that
-        # built it fine (from home_person) would blame the wrong cause.
-        if root_person and not root_valid and not home_valid:
-            self.messages.append(
-                f"WARNING: fha.yaml root_person {fmt_id_display(root_person)} is not in the index; "
-                "the home pedigree was skipped. Check the id, or run `fha index` if it was just added."
-            )
-
-        hub_seed = configured_home if home_valid else (root_person if root_valid else '')
-        if hub_seed:
-            pedigree = self._build_home_pedigree(hub_seed, page_dir, site_cfg)
+        # The ways in. Each is built from lists the site already shows, behind
+        # the same gates, so none names or counts anyone a shared site leaves out.
+        family_lines = self._family_lines()
+        home_places = self._home_places()
+        periods = [{'label': p['label'], 'href': p['file'], 'count': len(p['people'])}
+                   for p in self._birth_periods()]
+        # "Try:" searches: the first family names and places shown above,
+        # which the search box is sure to find.
+        examples = ([line['name'] for line in family_lines[:2]]
+                    + [p['name'] for p in home_places[:2]]) if self.show_search else []
+        kin = self._kinship_context()
+        anchor = kin['anchor']
+        family_of = None
+        if anchor:
+            if self.workbench and anchor == kin['root']:
+                family_of = 'you'
+            else:
+                family_of = self._shown_row(self.person_meta[anchor])['name'] or None
+        featured_articles = self._featured_articles(page_dir)
 
         self._write_page(self.out_dir / 'index.html', 'index.html', {
-            'surnames': surnames, 'discoveries': discoveries, 'source_groups': source_groups,
-            'places': places, 'intro': intro, 'intro_raw': intro_raw, 'pedigree': pedigree,
-            'hero': hero, 'root_prefix': '.', 'has_graves': bool(self._graves()),
+            'surnames': surnames, 'discoveries': discoveries,
+            'intro': intro, 'intro_raw': intro_raw, 'hero': hero, 'root_prefix': '.',
+            'featured_person': self._featured_person(page_dir),
+            'featured_article': featured_articles[0] if featured_articles else None,
+            'featured_articles': (self._markup(_json_for_script(featured_articles))
+                                  if len(featured_articles) > 1 else None),
+            'featured_min_words': self.featured_min_words,
+            'family_lines': family_lines, 'home_places': home_places,
+            'place_count': len(self.place_pages), 'periods': periods,
+            'examples': examples, 'family_of': family_of,
+            'has_charts': self._charts_page_built(),
+            'has_graves': bool(self._graves()),
             'has_whats_new': self.show_whats_new,
             'statistics': self.show_statistics,
             # The workbench shows this week instead of the shared site's month
@@ -18000,10 +18340,20 @@ class _SiteBuilder:
         """The registered places the group's people are most often found in
         (up to five), each person counted once per place, from accepted claims
         the site may show whose place has a page."""
-        seen: dict[str, set[str]] = {}
+        seen = self._group_place_ties(pids)
+        ranked = sorted(seen, key=lambda lid: (-len(seen[lid][0]),
+                                               (self.place_names.get(lid) or '').lower(), lid))
+        return [(lid, len(seen[lid][0])) for lid in ranked[:5]]
+
+    def _group_place_ties(self, pids) -> dict[str, tuple[set[str], int | None]]:
+        """{place id: (the people of `pids` found there, the earliest year
+        a record puts one of them there)} over accepted claims the site may
+        show whose place has a page. The surname page ranks the places by
+        people; the home page's family lines also put them in time order."""
+        seen: dict[str, tuple[set[str], int | None]] = {}
         for pid in pids:
             for r in self.conn.execute(
-                    'SELECT c.id, c.source_id, c.status, c.place_id FROM claims c '
+                    'SELECT c.id, c.source_id, c.status, c.place_id, c.date_min FROM claims c '
                     'JOIN claim_persons cp ON cp.claim_id = c.id '
                     "WHERE cp.person_id = ? AND c.status = 'accepted' "
                     "AND COALESCE(c.negated, 0) = 0 AND c.place_id IS NOT NULL "
@@ -18015,10 +18365,13 @@ class _SiteBuilder:
                     continue
                 if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
                     continue
-                seen.setdefault(lid, set()).add(pid)
-        ranked = sorted(seen, key=lambda lid: (-len(seen[lid]),
-                                               (self.place_names.get(lid) or '').lower(), lid))
-        return [(lid, len(seen[lid])) for lid in ranked[:5]]
+                people, first = seen.get(lid, (set(), None))
+                people.add(pid)
+                year = str(r['date_min'] or '')[:4]
+                if year.isdigit() and (first is None or int(year) < first):
+                    first = int(year)
+                seen[lid] = (people, first)
+        return seen
 
     def _surname_birthplace(self, pid: str) -> str:
         """Where a person was born, as the site shows it, or ''."""
@@ -18161,7 +18514,8 @@ class _SiteBuilder:
         statistics.html when statistics are on, plus questions.html when the
         questions page is on, plus map.html when a place has a pin, plus one
         page per surname and surnames/index.html, plus the indexes (people.html, places.html,
-        sources.html, and events.html when an event is shown). `run()` and
+        sources.html, and events.html when an event is shown), plus charts.html
+        when there is a home person and one born/ page per half century. `run()` and
         `--dry-run` both report this one number."""
         return (len(self.source_pages) + len(self.person_pages) + len(self.place_pages)
                 + len(self.event_views) + len(self._photo_page_groups())
@@ -18179,7 +18533,10 @@ class _SiteBuilder:
                 + (len(self._surname_groups()) + 1 if self._surname_groups() else 0)
                 # people.html, places.html and sources.html, and events.html
                 # when there is an event to list.
-                + 3 + (1 if self.event_views else 0))
+                + 3 + (1 if self.event_views else 0)
+                # charts.html when there is a home person, and one page per
+                # half century of births.
+                + (1 if self._charts_page_built() else 0) + len(self._birth_periods()))
 
     def _wall_calendar_on(self) -> bool:
         """Does this build write calendar.html? With `site: calendar` on, yes,
@@ -18303,6 +18660,8 @@ class _SiteBuilder:
             self.build_questions_page()
         self.build_surname_pages()
         self.build_index_page()
+        self.build_charts_page()
+        self.build_birth_period_pages()
         if self._wall_calendar_on():
             self.build_wall_calendar_page()
         # The indexes come after every place page, whose lists they count.
@@ -18357,7 +18716,11 @@ class _SiteBuilder:
                 # The indexes; events.html is listed when no event is left
                 # to list, so its old page goes.
                 self.out_dir / 'people.html', self.out_dir / 'places.html',
-                self.out_dir / 'sources.html', self.out_dir / 'events.html']
+                self.out_dir / 'sources.html', self.out_dir / 'events.html',
+                # The family chart the home page links, and the pages of
+                # people born in each half century: cleared so a home person
+                # unset, or a period left empty, loses its page.
+                self.out_dir / 'charts.html', self.born_dir]
 
     def reset_preview(self) -> list[str]:
         """Names of the existing files/subtrees a rebuild would first remove,
