@@ -37,7 +37,8 @@ Contents:
 27. The explorer keeps its own renderer on a flextree layout
 28. Records to get: one hand-kept list, and the index entries computed
 29. A newspaper names its paper in a field of its own
-30. The family tree's step-family comes from the parent ties
+30. Who shares records: left out, not greyed out
+31. The family tree's step-family comes from the parent ties
 
 ---
 
@@ -633,7 +634,20 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ---
 
-## 30. The family tree's step-family comes from the parent ties
+## 30. Who shares records: left out, not greyed out
+
+**The rule.** The person page's chart of who shares records with the person draws only people the shared site would draw on its other charts. A living, unknown, restricted or by-request person is not a bubble at all, and nothing counts them. The groups come from `fha relate`'s own reading of the family, and in-laws count as close family only one marriage away.
+
+**Why.** A bubble says that someone is close to the person and shares many of their records, which is the tie the shared site keeps private even when no name is printed. Leaving the person out says nothing. Reading the groups from `fha relate` keeps the chart's words the same as the relationship line under each name.
+
+**Rejected.**
+
+- **A grey "Private" bubble.** Its size and colour would tell a visitor that a close relative shares the person's records.
+- **Grouping by the words alone** ("-in-law" means close). "Grandson-in-law" and "spouse's cousin" read as in-laws too; the chart counts the marriage steps instead.
+
+---
+
+## 31. The family tree's step-family comes from the parent ties
 
 **The rule.** On a person page's family tree, a stepchild is a husband's or wife's child by birth who is not the person's own, or a child the records tie to the person as step. In the hourglass the outermost husband's or wife's other family hangs off their far side, grouped by the child's other parent by birth, and a child with no other parent recorded hangs under a "Not recorded" box. A Private husband or wife brings no step-family.
 

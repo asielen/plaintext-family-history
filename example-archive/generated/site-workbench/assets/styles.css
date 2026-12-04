@@ -92,6 +92,10 @@
   --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
   --branch-7: var(--warm-grey);
 
+  /* Who shares records with a person: the four groups of the chart */
+  --swarm-immediate: var(--accent);  --swarm-close: var(--ochre);
+  --swarm-family:    var(--sage);    --swarm-other: var(--navy);
+
   /* — Family tree boxes: pale blue for the father's side (and for men),
        lilac for the mother's side (and for women). Trees only. — */
   --tree-blue:  #e3ecf6;
@@ -169,6 +173,10 @@
     --branch-1: var(--clay);  --branch-2: var(--sage);   --branch-3: var(--ochre);
     --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
     --branch-7: var(--warm-grey);
+    /* Lighter than the dark named colours, so each bubble stands out from
+       the dark sheet. */
+    --swarm-immediate: #e0695f;  --swarm-close: #d1ad62;
+    --swarm-family:    #93a37c;  --swarm-other: #8b9bb6;
     --tree-blue:  #22303f;
     --tree-lilac: #33283d;
   }
@@ -189,6 +197,8 @@ html:root[data-fha-light] {
   --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
   --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
   --tree-blue: #e3ecf6; --tree-lilac: #eee5f4;
+  --swarm-immediate: #b3261e; --swarm-close: var(--ochre);
+  --swarm-family: var(--sage); --swarm-other: var(--navy);
   color-scheme: light;
 }
 
@@ -996,6 +1006,43 @@ a.ftree-node:hover { border-color: var(--link); }
 @media print { .ftree-mode, .ftree-label, .ftree-stepswitch, .ftree-steplabel { display: none; }
                .ftree-scroll { overflow: visible; } }
 
+/* Who shares records with the person (vendor/fha-swarm.js): a bubble per
+   person under the family tree, the person in an ink circle at the middle,
+   rings by how close the family tie is. Colour says the group, always with
+   a key and the relationship in words on hover; size says how many records
+   they share. A faded bubble has no page. The colours are the site's own
+   tokens, so custom.css can retint them. */
+.swarm { margin-top: var(--space-6); }
+.swarm-lede { max-width: var(--measure); color: var(--ink-soft); }
+.swarm-chart { position: relative; max-width: 56rem; margin: var(--space-4) auto 0; }
+.swarm-chart svg { display: block; width: 100%; height: auto; }
+.swarm-ring { fill: none; stroke: var(--rule-strong); stroke-dasharray: 2 4; }
+.swarm-hub circle { fill: var(--ink); }
+.swarm-hub text { fill: var(--paper); font-family: var(--font-serif); font-weight: 700; font-size: 13px;
+                  text-anchor: middle; }
+.swarm-node circle { stroke: var(--paper); stroke-width: 1.5; }
+.swarm-node[role="link"] { cursor: pointer; }
+.swarm-node.swarm-nopage circle { fill-opacity: .55; }
+.swarm-node:hover circle, .swarm-node:focus circle { stroke: var(--ink); stroke-width: 2; }
+.swarm-node:focus { outline: none; }
+.swarm-node text { font-family: var(--font-sans); font-size: 11px; fill: var(--ink); text-anchor: middle;
+                   pointer-events: none; paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
+.swarm-immediate, .swarm-node.swarm-immediate circle { background: var(--swarm-immediate); fill: var(--swarm-immediate); }
+.swarm-close, .swarm-node.swarm-close circle { background: var(--swarm-close); fill: var(--swarm-close); }
+.swarm-family, .swarm-node.swarm-family circle { background: var(--swarm-family); fill: var(--swarm-family); }
+.swarm-other, .swarm-node.swarm-other circle { background: var(--swarm-other); fill: var(--swarm-other); }
+.swarm-tip { position: absolute; z-index: 2; pointer-events: none; max-width: 16rem; padding: var(--space-2) var(--space-3);
+             background: var(--paper); color: var(--ink); border: var(--border); font-size: var(--text-xs); line-height: 1.35; }
+.swarm-tip b { display: block; font-family: var(--font-serif); font-size: var(--text-sm); }
+.swarm-tip .swarm-rel, .swarm-rel { color: var(--muted); }
+.swarm-key { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); list-style: none;
+             margin: var(--space-3) 0 0; padding: 0; font-size: var(--text-sm); }
+.swarm-key li { display: inline-flex; align-items: center; gap: var(--space-2); }
+.swarm-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
+.swarm-list { columns: 2 18rem; font-size: var(--text-sm); }
+@media print { .swarm-tip { display: none; }
+               .swarm-chart svg, .swarm-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+
 /* A family group page (families/*.html): the couple side by side on a
    wide screen, then the children as a ledger table. It prints as a family
    group sheet, the two still side by side. */
@@ -1493,6 +1540,8 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
     --clay: #b9785a; --sage: #7f8d68; --ochre: #c49a48; --rose: #bf8a86;
     --navy: #5b7393; --crimson: #9d4b52; --warm-grey: #9a968e;
     --tree-blue: #e3ecf6; --tree-lilac: #eee5f4;
+    --swarm-immediate: #b3261e; --swarm-close: var(--ochre);
+    --swarm-family: var(--sage); --swarm-other: var(--navy);
     color-scheme: light;
   }
   html, body { background: #fff; color: #000; }
