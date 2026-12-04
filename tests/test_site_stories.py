@@ -203,6 +203,29 @@ class StoryListsTests(_Stories):
         self.assertIn('../stories/fairview.html', place)
         self.assertNotIn('../stories/elsewhere.html', place)
 
+    def test_a_person_page_lists_the_stories_that_mention_them(self):
+        # #611 "Done when": the people a story mentions link back to it.
+        self.story('mentions', f'[[{THOMAS}|Thomas]] and [[{LIVE}|Larry]] went north.')
+        self.story('listed', 'Words.', extra=f'people:\n  - "[[{THOMAS}]]"\n')
+        self.story('other', 'Nothing about him.')
+        self.story('kept', f'[[{THOMAS}]] at home.', share=None)
+        self.story('broken', f'[[{THOMAS}]] words.\n\n<!-- AI-DRAFT 2026-12-01 claude\n')
+        self._run()
+        page = self.page(f'persons/{THOMAS}.html')
+        self.assertIn('../stories/mentions.html', page)
+        self.assertIn('../stories/listed.html', page)
+        self.assertIn('The mentions story', page)
+        for absent in ('other', 'kept', 'broken'):
+            self.assertNotIn(f'stories/{absent}.html', page)
+        # The living person mentioned has no page, and nothing names him.
+        self.assertFalse(self.exists(f'persons/{LIVE}.html'))
+        self.assertNotIn('Larry', page)
+
+    def test_the_owners_preview_lists_every_story_on_the_person_page(self):
+        self.story('kept', f'[[{THOMAS}]] at home.', share=None)
+        self._run(linked=True)
+        self.assertIn('../stories/kept.html', self.page(f'persons/{THOMAS}.html'))
+
     def test_a_story_kept_home_is_listed_nowhere(self):
         self.story('home-only', f'In [[{FAIRVIEW}]].', share=None)
         self._run()
@@ -270,6 +293,7 @@ class ExampleArchiveStoryTests(unittest.TestCase):
             self.assertIn('Fig. 1.', page)
             self.assertIn('Hartley-Cole wedding', page)
             for rel in ('places/l-7c1a9f4e22.html', 'events/e-5h4rq3mh5j.html', 'stories.html',
+                        'persons/p-de957bcda1.html',
                         'index.html'):
                 self.assertIn(f'stories/{slug}.html', (out / rel).read_text(encoding='utf-8'), rel)
 

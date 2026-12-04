@@ -8971,6 +8971,10 @@ class _SiteBuilder:
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
             'stories_html': self._markup(stories_html) if stories_html else None,
+            # The owner's written stories that mention this person (SPEC §17e),
+            # only those this build gives a page (`_story_views`).
+            'written_stories': self._story_links(
+                self._stories_mentioning('people', pid), page_dir),
             'research_html': self._markup(research_html) if research_html else None,
             # Workbench-only per-entry views of the same two append-logs:
             # one edit button per entry (empty lists in standalone builds).

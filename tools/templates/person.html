@@ -142,7 +142,7 @@
   {%- set menu = [] %}
   {%- if person.timeline or person.lived %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
   {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
-  {%- if person.stories_html %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
+  {%- if person.stories_html or person.written_stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
   {%- if person.family_tree or person.family %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}{% endif %}
   {%- set _ = menu.append(('records', 'Records')) %}
   {%- if person.research_html %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
@@ -290,7 +290,7 @@
   {%- endif %}
   {% endif %}
 
-  {% if person.stories_html or workbench %}
+  {% if person.stories_html or person.written_stories or workbench %}
   <h2 id="stories">Stories{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-note" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">add&hellip;</a>{% endif %}</h2>
   {%- if workbench and person.stories_entries %}
@@ -302,7 +302,13 @@
        data-wb-args='{{ {"person_id": person.display_id, "section": "stories", "old_text": e.raw} | tojson }}'
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
-  {%- elif person.stories_html %}<div class="prose">{{ person.stories_html }}</div>{% elif workbench %}<p class="empty">(none yet)</p>{% endif %}
+  {%- elif person.stories_html %}<div class="prose">{{ person.stories_html }}</div>{% elif workbench and not person.written_stories %}<p class="empty">(none yet)</p>{% endif %}
+  {%- if person.written_stories %}
+  {#- The owner's written stories that mention this person (SPEC §17e). -#}
+  <ul class="story-list">
+    {% for s in person.written_stories %}<li><a href="{{ s.href }}">{{ s.title }}</a>{% if s.summary %} <span class="index-line">{{ s.summary }}</span>{% endif %}</li>{% endfor %}
+  </ul>
+  {%- endif %}
   {% if workbench %}
   <p><button class="btn btn-sm" data-wb-open="tpl-note" data-wb-args='{{ {"person_id": person.display_id} | tojson }}'>Add a story or note&hellip;</button>
     <span class="wb-later">appends to this record, marked human-written - never overwrites.</span></p>
