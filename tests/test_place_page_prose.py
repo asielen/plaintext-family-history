@@ -163,8 +163,13 @@ class SharedSiteTests(unittest.TestCase):
         self.assertIn('<li id="fn-1"><a href="../sources/s-4f5f215e60.html">1880 U.S. Census',
                       self.page)
 
-    def test_the_restricted_house_reads_as_its_name_unlinked(self):
-        self.assertIn('214 N 5th St', _h2(self.page, 'Description'))
+    def test_the_restricted_house_reads_as_its_town(self):
+        # A link to the private house names the public town it sits in
+        # (SPEC 15), never the house.
+        description = _h2(self.page, 'Description')
+        self.assertIn('The family lived at <a href="', description)
+        self.assertIn(f'{FAIRVIEW}.html">Fairview</a>', description)
+        self.assertNotIn('214 N 5th St', self.page)
         self.assertNotIn(f'{HOUSE}.html', self.page)
 
     def test_the_restricted_houses_page_prose_never_publishes(self):

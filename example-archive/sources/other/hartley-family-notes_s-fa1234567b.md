@@ -88,7 +88,8 @@ created: 2026-06-14
   confidence: medium
   notes: >
     The family home. The place is marked restricted in the registry, so the shared site
-    names the address on Thomas's timeline but gives it no page or map pin.
+    shows this claim's place as Fairview and gives the house no page or map pin. The
+    claim's own wording still names the street, since typed words publish as written.
   roles:
     head: p-de957bcda1
     household_member: p-cd795c61e0
