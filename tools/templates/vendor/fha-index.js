@@ -131,8 +131,38 @@
     old: function (a, b) { return yearOf(a, 9999) - yearOf(b, 9999) || compare(a.title, b.title); },
     'new': function (a, b) { return yearOf(b, -1) - yearOf(a, -1) || compare(a.title, b.title); },
     type: function (a, b) { return compare(a.type, b.type) || yearOf(a, 9999) - yearOf(b, 9999) || compare(a.title, b.title); },
-    title: function (a, b) { return compare(a.title, b.title); }
+    title: function (a, b) { return compare(a.title, b.title); },
+    // By where it is held, case and spacing aside; none recorded, or
+    // "unknown", last.
+    pub: function (a, b) {
+      var x = heldKey(a), y = heldKey(b);
+      return (x ? 0 : 1) - (y ? 0 : 1) || (x < y ? -1 : x > y ? 1 : 0) ||
+        yearOf(a, 9999) - yearOf(b, 9999) || compare(a.title, b.title);
+    }
   };
+
+  /* Where a record is held, folded for sorting and grouping: case, accents
+   * and spacing aside, so "FamilySearch" and "familysearch " sort as one;
+   * '' when none is recorded or it says "unknown". */
+  function heldKey(row) {
+    var k = plain(row.r || '').replace(/\s+/g, ' ').trim();
+    return k === 'unknown' ? '' : k;
+  }
+
+  /* The line under a record's title: its type, where it is held or
+   * published, up to three of the people it names, and how many facts its
+   * page gives. The same words as `_source_card_line` in site.py. */
+  function cardLine(row, names) {
+    var parts = [row.type || ''];
+    if (row.r) parts.push(row.r);
+    var who = (row.p || []).map(function (i) { return names && names.people[i] && names.people[i].name; })
+      .filter(Boolean);
+    if (who.length) {
+      parts.push(who.slice(0, 3).join(', ') + (who.length > 3 ? ' and ' + (who.length - 3) + ' more' : ''));
+    }
+    if (row.n) parts.push(row.n + (row.n === 1 ? ' fact' : ' facts'));
+    return parts.filter(Boolean).join('. ');
+  }
 
   function yearOf(row, none) {
     var y = parseInt(row.year, 10);
@@ -173,6 +203,16 @@
       group: function (sort) {
         if (sort === 'old' || sort === 'new') return function (row) { return decadeLabel(row.d); };
         if (sort === 'type') return function (row) { return row.type; };
+        if (sort === 'pub') {
+          // One heading per place however it is spelled: the first spelling met names it.
+          var named = {};
+          return function (row) {
+            var k = heldKey(row);
+            if (!k) return 'Not recorded';
+            if (!named[k]) named[k] = row.r.replace(/\s+/g, ' ').trim();
+            return named[k];
+          };
+        }
         return null;
       },
       noun: ['record', 'records']
@@ -270,7 +310,7 @@
   var api = { parseHash: parseHash, hashOf: hashOf, select: select, plain: plain,
               countText: countText, groupCounts: groupCounts, sourceConfig: sourceConfig,
               peopleConfig: peopleConfig, pickerOptions: pickerOptions, idOf: idOf,
-              placeMatches: placeMatches,
+              placeMatches: placeMatches, cardLine: cardLine, heldKey: heldKey,
               PAGE_SIZE: PAGE_SIZE };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -445,13 +485,7 @@
     var a = el('a', null, row.title);
     a.href = row.href;
     main.appendChild(a);
-    var who = (row.p || []).map(function (i) { return names && names.people[i] && names.people[i].name; })
-      .filter(Boolean);
-    var line = row.type || '';
-    if (who.length) {
-      line += (line ? '. ' : '') + who.slice(0, 3).join(', ') +
-        (who.length > 3 ? ' and ' + (who.length - 3) + ' more' : '');
-    }
+    var line = cardLine(row, names);
     if (line) main.appendChild(el('span', 'index-line', line));
     li.appendChild(main);
     return li;

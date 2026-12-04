@@ -570,16 +570,60 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .gallery-tile .tile-caption { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
 .gallery-grid[data-tiles="s"] .tile-caption { display: none; }
 
-/* Source scan thumbnail at the head of a record - same floated-plate visual
-   language as .person-portrait, but its own class: this one wraps an <img> +
-   <figcaption> so both stack inside a single float instead of two
-   same-direction floats fighting for position. */
-.source-portrait { float: right; width: 9rem; margin: 0 0 var(--space-4) var(--space-5); text-align: center; }
-.source-portrait img { display: block; width: 100%; height: 11rem; object-fit: cover;
-                        border-radius: var(--radius-md); background: var(--surface-sunken); }
-.source-portrait figcaption { font-size: var(--text-xs); color: var(--muted); font-style: italic;
-                               margin-top: var(--space-1); }
-@media (max-width: 32rem) { .source-portrait { width: 7rem; } .source-portrait img { height: 8.5rem; } }
+/* A source page: the scan first, large, with the transcription beside it
+   on a wide screen; zoom buttons and a row of pages under it. The picture
+   never floats over the text; a zoomed picture scrolls inside its frame. */
+.source-top { display: grid; gap: var(--space-5); margin: 0 0 var(--space-5); }
+@media (min-width: 64rem) { .source-top.has-text { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+.source-scan { margin: 0; }
+.scan-view { overflow: auto; max-height: 80vh; background: var(--surface-sunken);
+             border-radius: var(--radius-md); text-align: center; }
+.scan-view img { display: block; max-width: 100%; margin: 0 auto; }
+.scan-view.is-zoomed img { margin: 0; }
+.scan-view:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.source-scan figcaption { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: baseline;
+                          font-size: var(--text-sm); margin-top: var(--space-2); }
+.scan-page { color: var(--muted); font-style: italic; }
+ol.scan-pages { list-style: none; padding: 0; margin: var(--space-2) 0 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+ol.scan-pages img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-radius: var(--radius-md);
+                    background: var(--surface-sunken); display: block; }
+ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offset: 1px; }
+.source-text h2 { margin-top: 0; }
+.transcript { white-space: pre-wrap; font-family: var(--font-serif); font-size: var(--text-base);
+              line-height: 1.6; max-width: var(--measure-prose); }
+.source-top .transcript { max-height: 80vh; overflow: auto; }
+.page-kind { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0; }
+.page-kind + h1 { margin-top: var(--space-1); }
+.cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }
+.cite-copied { color: var(--muted); font-style: italic; }
+/* A wide table scrolls sideways inside its own box rather than the page. */
+.table-scroll { overflow-x: auto; }
+/* A census household: one row per person, one column per question. */
+.household-table td, .household-table th { white-space: nowrap; }
+.household-table td.household-name { white-space: normal; min-width: 11rem; }
+.household-table tr[data-answers] { cursor: pointer; }
+.household-open { font-size: var(--text-xs); margin-left: var(--space-1); }
+.not-typed { color: var(--muted); }
+details.household-answers { margin: var(--space-4) 0; }
+details.household-answers > summary { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-lg); cursor: pointer; }
+.answer-groups { display: grid; gap: 0 var(--space-6); grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+dl.answers { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 1fr); margin: 0;
+             border-top: var(--rule-heavy); font-size: var(--text-sm); }
+dl.answers dt, dl.answers dd { margin: 0; padding: var(--space-2) var(--space-3) var(--space-2) 0;
+                               border-bottom: 1px solid var(--rule); }
+dl.answers dt { color: var(--ink-soft); }
+.answer-code { font-weight: 700; }
+.answer-meaning { color: var(--ink-soft); font-style: italic; }
+.answer-implies { display: block; color: var(--status-accepted-fg); font-size: var(--text-xs); }
+/* "What this record says": a mark against the person's page, a symbol with
+   its words beside it for a screen reader and in the legend under the table,
+   so colour is never the only cue. */
+td.claim-mark { font-weight: 700; width: 1.5em; padding-right: var(--space-2); }
+.mark-agrees { color: var(--status-accepted-fg); }
+.mark-less { color: var(--muted); }
+.mark-conflicts { color: var(--accent); }
+.mark-legend span { font-weight: 700; }
+dl.people-named dt { font-weight: 400; }
 
 /* Inline states */
 .note     { display: block; color: var(--muted); font-size: var(--text-sm); }
@@ -1071,8 +1115,9 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .contribute, .page-menu,
-  .photo-tools, .face-toggle { display: none !important; }
-  .photo-viewport { max-height: none; overflow: visible; background: none; }
+  .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle { display: none !important; }
+  .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
+  .photo-viewport { background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
   html:root {

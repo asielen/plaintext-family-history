@@ -1,0 +1,201 @@
+{
+  "census": "1870 United States Federal Census",
+  "fields": [
+    {
+      "heading": "Dwelling",
+      "group": "Home and farm",
+      "also": [
+        "Dwelling number",
+        "Dwelling no",
+        "Dwelling-houses numbered in the order of visitation",
+        "Number of dwelling house in order of visitation"
+      ]
+    },
+    {
+      "heading": "Family",
+      "group": "Home and farm",
+      "also": [
+        "Family number",
+        "Family no",
+        "Families numbered in the order of visitation",
+        "Number of family in order of visitation"
+      ]
+    },
+    {
+      "heading": "Name",
+      "group": "Identity",
+      "also": [
+        "Name of each person",
+        "Names"
+      ],
+      "supports": [
+        "name"
+      ]
+    },
+    {
+      "heading": "Age",
+      "group": "Identity",
+      "also": [
+        "Age at last birthday",
+        "Age at last birthday prior to June 1",
+        "Age last birthday"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Sex",
+      "group": "Identity",
+      "codes": {
+        "M": "Male",
+        "F": "Female"
+      }
+    },
+    {
+      "heading": "Color",
+      "group": "Identity",
+      "also": [
+        "Color or race",
+        "Race",
+        "Colour",
+        "Color, white, black, or mulatto",
+        "Race or color"
+      ],
+      "codes": {
+        "W": "White",
+        "B": "Black",
+        "M": "Mulatto",
+        "C": "Chinese",
+        "I": "Indian"
+      }
+    },
+    {
+      "heading": "Occupation",
+      "group": "Work and income",
+      "also": [
+        "Profession, occupation, or trade",
+        "Trade, profession, or particular kind of work done",
+        "Occupation, trade, or profession"
+      ],
+      "supports": [
+        "occupation"
+      ]
+    },
+    {
+      "heading": "Value of real estate",
+      "group": "Home and farm",
+      "also": [
+        "Value of real estate owned"
+      ]
+    },
+    {
+      "heading": "Value of personal estate",
+      "group": "Home and farm"
+    },
+    {
+      "heading": "Birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth",
+        "Place of birth of this person",
+        "Born in"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Father of foreign birth",
+      "group": "Birth and residence",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Mother of foreign birth",
+      "group": "Birth and residence",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Month of birth",
+      "group": "Identity",
+      "also": [
+        "If born within the year, state month"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Month of marriage",
+      "group": "Identity",
+      "also": [
+        "If married within the year, state month"
+      ],
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Attended school",
+      "group": "Education",
+      "also": [
+        "Attended school within the year",
+        "Attended school within the census year",
+        "Attended school any time since Sept. 1",
+        "Attended school any time since September 1",
+        "At school"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      },
+      "supports": [
+        "education"
+      ]
+    },
+    {
+      "heading": "Cannot read",
+      "group": "Education",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Cannot write",
+      "group": "Education",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Deaf and dumb, blind, insane, or idiotic",
+      "group": "Health",
+      "also": [
+        "Disability"
+      ]
+    },
+    {
+      "heading": "Male citizen of 21 years and upwards",
+      "group": "Identity",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    }
+  ]
+}
