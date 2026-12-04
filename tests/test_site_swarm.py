@@ -1,11 +1,11 @@
-"""test_site_swarm.py - who shares records with a person (#652, TOOLING §12).
+"""test_site_swarm.py - who shares records with a person (#652, TOOLING Â§12).
 
 Under the family tree on a person page, a bubble chart of everyone named in
 the same records or tagged in the same photographs as the person, drawn by
 vendor/fha-swarm.js from data written into the page. These tests read that
 data and the list a reader without script gets: who is in it, which of the
 four groups each person falls in, the counts, the cap, the links, and that a
-shared build leaves out the people its charts leave out (SPEC §21). The
+shared build leaves out the people its charts leave out (SPEC Â§21). The
 layout itself runs in node with the vendored D3 where node is installed.
 """
 from __future__ import annotations
@@ -385,6 +385,42 @@ class SwarmLayoutJsTests(unittest.TestCase):
         # A small chart lets the biggest bubble grow a little more.
         small = _node('process.stdout.write(JSON.stringify(S.sized(input)));', self._family()[:3])
         self.assertEqual(small[0]['r'], 46)
+
+    def test_one_shared_record_is_never_a_big_bubble(self):
+        # Sixty people on one lodge roll each share one record: every count
+        # is the largest, and still each is a small dot.
+        out = _node('process.stdout.write(JSON.stringify(S.sized(input)));',
+                    [{'n': f'Member {i}', 'g': 'other', 's': 1, 'p': 0} for i in range(60)])
+        self.assertTrue(all(d['r'] < 10 for d in out), [d['r'] for d in out[:3]])
+
+    def test_sixty_one_record_people_lay_out_without_overlapping(self):
+        out = _node('process.stdout.write(JSON.stringify(S.layout(d3, input)));',
+                    [{'n': f'Member {i}', 'g': 'other', 's': 1, 'p': 0} for i in range(60)])
+        for d in out:
+            self.assertGreaterEqual(d['x'] - d['r'], -0.01)
+            self.assertLessEqual(d['x'] + d['r'], 900.01)
+            self.assertGreaterEqual(d['y'] - d['r'], -0.01)
+            self.assertLessEqual(d['y'] + d['r'], 640.01)
+        overlaps = [(a['n'], b['n']) for i, a in enumerate(out) for b in out[i + 1:]
+                    if ((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2) ** 0.5 < a['r'] + b['r'] - 0.5]
+        self.assertEqual(overlaps, [])
+
+    def test_bubbles_too_big_for_the_box_still_never_overlap_at_its_edge(self):
+        # The bounds are part of the settling, not a clamp afterwards: even
+        # sixty top-size bubbles, which crowd the edge, end apart.
+        script = ('const people = S.sized(input).map(d => Object.assign(d, {r: 36}));'
+                  'const sim = S.simulation(d3, people).stop();'
+                  'for (let i = 0; i < 300; i++) sim.tick();'
+                  'process.stdout.write(JSON.stringify(people));')
+        out = _node(script, [{'n': f'Member {i}', 'g': 'other', 's': 1, 'p': 0} for i in range(60)])
+        for d in out:
+            self.assertGreaterEqual(d['x'] - d['r'], -0.01)
+            self.assertLessEqual(d['x'] + d['r'], 900.01)
+            self.assertGreaterEqual(d['y'] - d['r'], -0.01)
+            self.assertLessEqual(d['y'] + d['r'], 640.01)
+        overlaps = sum(1 for i, a in enumerate(out) for b in out[i + 1:]
+                       if ((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2) ** 0.5 < a['r'] + b['r'] - 1)
+        self.assertEqual(overlaps, 0)
 
     def test_layout_keeps_everyone_apart_inside_the_box_and_rings_by_group(self):
         out = _node('process.stdout.write(JSON.stringify(S.layout(d3, input)));', self._family())

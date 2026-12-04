@@ -1707,7 +1707,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-swarm.js",
       "category": "operating",
-      "sha256": "c031fdc85c6ff0f210eda89dd8dfab2dd7a7860cac1f4b03dd7283a682f8a372",
+      "sha256": "0145cf0c76d94af721721d391d9ff606160c2ae14db87720d6b74316d1fd560f",
       "spec_version": "2.63",
       "src": "tools/templates/vendor/fha-swarm.js"
     },
@@ -1960,7 +1960,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ffac35cd326ac9ebd8ddb92b8c59b611156e1a37e6adfcfe76b5c9b6f9653c72",
+      "sha256": "301476733d3f6d9516d4774efc8333c27fa4d37603e5aeae33327eebdcbbd5b5",
       "spec_version": "2.63",
       "src": "TOOLING.md"
     },

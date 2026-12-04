@@ -35,6 +35,10 @@
   // The smallest bubble each group may be: a parent on one record is still
   // easy to see; anyone else can be small but never a pinprick.
   var FLOOR = { immediate: 12, close: 8, family: 4.5, other: 4.5 };
+  // The count a bubble needs before it can reach the top size. Without it
+  // sixty people who each share one lodge roll would all be the largest
+  // bubble, because one is then the most anyone shares.
+  var FULL = 8;
 
   function ringOf(group) {
     for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i].id === group) return GROUPS[i].ring;
@@ -43,8 +47,10 @@
 
   /* Copies of the nodes with their total and radius. The radius grows
      straight with the shared count, so one record beside fifty is a dot;
-     each group starts from its floor. A crowded chart (over 20 people) has
-     a smaller largest bubble so it still fits. */
+     each group starts from its floor. The top size goes to the person who
+     shares the most, but only once that is at least FULL records, so a
+     chart where everyone shares one record is small dots. A crowded chart
+     (over 20 people) has a smaller largest bubble so it still fits. */
   function sized(nodes) {
     var people = nodes.map(function (d) {
       var c = {};
@@ -55,17 +61,19 @@
     var max = 1;
     people.forEach(function (d) { if (d.total > max) max = d.total; });
     var top = people.length > 20 ? 40 : 46;
+    var scale = Math.max(max, FULL);
     people.forEach(function (d) {
       var f = FLOOR[d.g] || FLOOR.other;
-      d.r = f + (top - f) * (d.total / max);
+      d.r = f + (top - f) * (d.total / scale);
       d.share = d.total / max;
     });
     return people;
   }
 
-  /* Run the packed-rings layout to rest and return the sized nodes with
-     x and y inside the 900 by 640 box. `ticks` defaults to 300, enough to
-     settle; the page animates the same simulation instead. */
+  /* The packed-rings simulation over sized nodes. The box's edges are one
+     of its forces, applied last in each tick: a bubble's step is cut short
+     where it would cross an edge, so the bubbles settle apart inside the
+     box instead of being pushed onto its edge afterwards. */
   function simulation(d3, people) {
     people.forEach(function (d, i) {
       var a = d.g === 'other' ? Math.PI * (1.2 + 0.6 * (i % 7) / 7) : (i / people.length) * Math.PI * 2;
@@ -73,7 +81,7 @@
       d.x = CX + Math.cos(a) * rr;
       d.y = CY + Math.sin(a) * rr;
     });
-    return d3.forceSimulation(people)
+    var sim = d3.forceSimulation(people)
       .force('radial', d3.forceRadial(function (d) { return ringOf(d.g); }, CX, CY).strength(0.26))
       .force('x', d3.forceX(CX).strength(function (d) { return 0.03 + d.share * 0.06; }))
       .force('y', d3.forceY(CY).strength(function (d) { return 0.03 + d.share * 0.06; }))
@@ -85,17 +93,28 @@
           if (dist < min) { d.x = CX + dx / dist * min; d.y = CY + dy / dist * min; }
         });
       });
+    // d3 moves each bubble by its velocity times (1 - velocityDecay) after
+    // the forces run, so this last force limits that step to the box.
+    sim.force('bounds', function () {
+      var k = 1 - sim.velocityDecay();
+      people.forEach(function (d) {
+        var nx = d.x + d.vx * k, ny = d.y + d.vy * k;
+        if (nx < d.r) d.vx = (d.r - d.x) / k;
+        else if (nx > W - d.r) d.vx = (W - d.r - d.x) / k;
+        if (ny < d.r) d.vy = (d.r - d.y) / k;
+        else if (ny > H - d.r) d.vy = (H - d.r - d.y) / k;
+      });
+    });
+    return sim;
   }
 
-  function clamp(d) {
-    return [Math.max(d.r, Math.min(W - d.r, d.x)), Math.max(d.r, Math.min(H - d.r, d.y))];
-  }
-
+  /* Run the layout to rest and return the sized nodes with x and y inside
+     the 900 by 640 box. `ticks` defaults to 300, enough to settle; the page
+     animates the same simulation instead. */
   function layout(d3, nodes, ticks) {
     var people = sized(nodes);
     var sim = simulation(d3, people).stop();
     for (var i = 0; i < (ticks || 300); i++) sim.tick();
-    people.forEach(function (d) { var p = clamp(d); d.x = p[0]; d.y = p[1]; });
     return people;
   }
 
@@ -196,7 +215,7 @@
 
     var sim = simulation(d3, people);
     function place() {
-      node.attr('transform', function (d) { var p = clamp(d); return 'translate(' + p[0] + ',' + p[1] + ')'; });
+      node.attr('transform', function (d) { return 'translate(' + d.x + ',' + d.y + ')'; });
     }
     var still = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (still) {
@@ -209,7 +228,7 @@
   }
 
   var api = { GROUPS: GROUPS, FLOOR: FLOOR, RINGS: RINGS, W: W, H: H, HUB: HUB,
-              sized: sized, layout: layout, countsText: countsText,
+              sized: sized, simulation: simulation, layout: layout, countsText: countsText,
               relText: relText, ariaLabel: ariaLabel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 
