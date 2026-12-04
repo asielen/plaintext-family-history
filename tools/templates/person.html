@@ -372,14 +372,14 @@
   {% macro shared_records_block(sr, level) -%}
   <div class="swarm" data-swarm>
   <h{{ level }} id="shared-records">Who shares records with {{ sr.name }}</h{{ level }}>
-  <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Click a bubble to open that person's page.</p>
+  <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
   <div class="swarm-chart" hidden></div>
   <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>
   <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
   <noscript>
   <ol class="swarm-list">
   {%- for n in sr.nodes %}
-    <li>{% if n.u %}<a href="{{ n.u }}">{{ n.n }}</a>{% else %}{{ n.n }}{% endif %}{% if n.r %} <span class="swarm-rel">({{ n.r }})</span>{% endif %}: {{ n.counts }}</li>
+    <li>{% if n.u %}<a href="{{ n.u }}">{{ n.n }}</a>{% else %}{{ n.n }}{% endif %}{% if n.rel %} <span class="swarm-rel">({{ n.rel }})</span>{% endif %}: {{ n.counts }}</li>
   {%- endfor %}
   </ol>
   </noscript>

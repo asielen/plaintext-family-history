@@ -15762,7 +15762,9 @@ class _SiteBuilder:
         cousin", '' for no tie), and which of the four colours that is.
 
         Immediate family is parents, grandparents, a husband or wife,
-        brothers and sisters (half ones too), children and grandchildren.
+        brothers and sisters (half ones too), children and grandchildren,
+        with an adoptive or foster parent or child counted as a parent or
+        child.
         Close family is aunts, uncles, nieces, nephews, first cousins and the
         in-laws one marriage away: a husband's or wife's parents and brothers
         and sisters, and a brother's, sister's, son's or daughter's husband
@@ -15774,6 +15776,13 @@ class _SiteBuilder:
         if rel['kind'] == 'none':
             return 'other', ''
         words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
+        # A parent who raised the child is immediate family, whatever the
+        # paper calls the tie (adoptive, foster). A step tie is not counted
+        # here: it stays other family.
+        raised = ('adoptive', 'foster')
+        if (graph.other_parents.get(pid, {}).get(other) in raised
+                or graph.other_parents.get(other, {}).get(pid) in raised):
+            return 'immediate', words
 
         def gens(a: str, b: str) -> tuple[int, int] | None:
             # The nearest common ancestor's distance from each of them, read
@@ -15838,9 +15847,9 @@ class _SiteBuilder:
             group, words = self._swarm_group(pid, other)
             href = (_rel_href(self.persons_dir / _page_filename(other), page_dir)
                     if other in self.person_pages else None)
-            nodes.append({'id': other, 'n': name, 'r': words, 'g': group,
+            nodes.append({'id': other, 'n': name, 'rel': words, 'g': group,
                           's': n_src, 'p': n_pho, 'u': href})
-        name = self.person_meta[pid]['name'] or fmt_id_display(pid)
+        name = self._shown_row(self.person_meta[pid])['name'] or fmt_id_display(pid)
         present = {n['g'] for n in nodes}
         return {
             'name': name,

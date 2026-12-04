@@ -118,13 +118,41 @@ class SwarmGroupTests(_SwarmBase):
         for name in ('Neighbour Ned', 'Other Mother'):
             self.assertEqual(groups[name], 'other', name)
         self.assertIn('<span class="swarm-rel">(wife)</span>', self._noscript_list())
-        self.assertEqual(nodes['Margaret Cole']['r'], 'wife')
-        self.assertEqual(nodes['Half Sister']['r'], 'half-sister')
-        self.assertEqual(nodes['Neighbour Ned']['r'], '')
+        self.assertEqual(nodes['Margaret Cole']['rel'], 'wife')
+        self.assertEqual(nodes['Half Sister']['rel'], 'half-sister')
+        self.assertEqual(nodes['Neighbour Ned']['rel'], '')
         # The key names the groups the chart draws.
         page = self._read(f'persons/{T}.html')
         for label in ('Immediate family', 'Close family', 'Other family', 'Other connections'):
             self.assertIn(label, page)
+
+
+class SwarmRaisedByTests(_SwarmBase):
+    """A parent who raised the child is immediate family, whatever the
+    paper calls the tie; a step-parent is other family for now."""
+
+    def _tie(self, child, parent, subtype, cid):
+        self._seed_source('s-' + cid[2:], 'Court record', source_type='court')
+        self._seed_claim(cid, 's-' + cid[2:], 'relationship', 'Tie', subtype=subtype,
+                         persons=(child, parent), roles={child: 'child', parent: 'parent'})
+        self._seed_rel(child, 'parent', parent, claim_id=cid)
+        self._seed_rel(parent, 'child', child, claim_id=cid)
+
+    def test_adoptive_and_foster_ties_are_immediate_and_step_is_not(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-cccccccccc', 'Adoptive Father', surname='Webb')
+        self._seed_person('p-dddddddddd', 'Foster Son', surname='Pryor')
+        self._seed_person('p-eeeeeeeeee', 'Step Mother', surname='Ames', sex='F')
+        self._tie(T, 'p-cccccccccc', 'adoptive', 'c-1111111111')
+        self._tie('p-dddddddddd', T, 'foster', 'c-2222222222')
+        self._tie(T, 'p-eeeeeeeeee', 'step', 'c-3333333333')
+        self._seed_source('s-9999999999', 'Family letters', source_type='letter',
+                          people=(T, 'p-cccccccccc', 'p-dddddddddd', 'p-eeeeeeeeee'))
+        self._run(linked=False)
+        groups = {name: n['g'] for name, n in self._by_name().items()}
+        self.assertEqual(groups['Adoptive Father'], 'immediate')
+        self.assertEqual(groups['Foster Son'], 'immediate')
+        self.assertEqual(groups['Step Mother'], 'family')
 
 
 class SwarmCountTests(_SwarmBase):
@@ -270,6 +298,42 @@ class SwarmPageTests(_SwarmBase):
         self._run(linked=False)
         page = self._read(f'persons/{T}.html')
         self.assertIn('<h2 id="shared-records">Who shares records with Thomas Hartley</h2>', page)
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class SwarmLabelJsTests(_SwarmBase):
+    """The words a reader hovers or hears come from the page's own data."""
+
+    def test_tip_and_screen_reader_say_the_relationship_not_the_size(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._spouses(T, W)
+        self._seed_source('s-1111111111', '1880 census', people=(T, W))
+        self._run(linked=False)
+        out = _node('process.stdout.write(JSON.stringify(S.sized(input).map('
+                    'd => [S.relText(d), S.ariaLabel(d)])));', self._swarm()['nodes'])
+        self.assertEqual(out, [['wife', 'Margaret Cole, wife, 1 shared source']])
+
+
+class SwarmWordsTests(_SwarmBase):
+
+    def test_the_lede_says_click_or_tap(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_source('s-1111111111', '1880 census', people=(T, W))
+        self._run(linked=False)
+        self.assertIn('Click or tap a bubble', self._read(f'persons/{T}.html'))
+        self.assertEqual(self._swarm()['name'], 'Thomas Hartley')
+
+    def test_dark_screens_get_the_lighter_group_colours(self):
+        # The site's dark named colours are too dark for a bubble on the dark
+        # sheet (navy is under 3:1), so the chart has its own dark values.
+        css = (Path(__file__).resolve().parent.parent / 'design' / 'styles.css').read_text(encoding='utf-8')
+        dark = css[css.index('@media (prefers-color-scheme: dark)'):]
+        dark = dark[:dark.index('\n}\n')]
+        for token, value in (('--swarm-immediate', '#e0695f'), ('--swarm-close', '#d1ad62'),
+                             ('--swarm-family', '#93a37c'), ('--swarm-other', '#8b9bb6')):
+            self.assertRegex(dark, re.escape(token) + r':\s*' + value)
 
 
 def _node(script: str, payload) -> object:

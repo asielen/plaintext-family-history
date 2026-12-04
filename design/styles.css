@@ -173,8 +173,10 @@
     --branch-1: var(--clay);  --branch-2: var(--sage);   --branch-3: var(--ochre);
     --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
     --branch-7: var(--warm-grey);
-    --swarm-immediate: var(--accent);  --swarm-close: var(--ochre);
-    --swarm-family:    var(--sage);    --swarm-other: var(--navy);
+    /* Lighter than the dark named colours, so each bubble stands out from
+       the dark sheet. */
+    --swarm-immediate: #e0695f;  --swarm-close: #d1ad62;
+    --swarm-family:    #93a37c;  --swarm-other: #8b9bb6;
     --tree-blue:  #22303f;
     --tree-lilac: #33283d;
   }
