@@ -14,6 +14,9 @@
 <article class="chart-page" data-archive="{{ site_title }}">
   <h1>Family tree charts</h1>
   <p class="index-lede">A fan, a pedigree or the descendants of anyone in the family. Click a name in the chart to open their page or start the chart from them.</p>
+  {%- if has_related %}
+  <p class="relate-link"><a href="related.html">How are two people related?</a></p>
+  {%- endif %}
 
   {%- if charts.drawn %}
   <div class="chart-tools" data-chart-tools hidden>

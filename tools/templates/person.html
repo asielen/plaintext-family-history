@@ -35,7 +35,7 @@
   {% endif %}
   {% if person.summary_line %}<p class="person-summary">{{ person.summary_line }}</p>{% endif %}
   {% if person.kinship %}
-  <p class="kin-line">{% if person.kinship.lead_html %}{{ person.kinship.lead_html }}{% endif %}{% if person.kinship.ahnentafel %} <span class="ahnentafel-no" title="In the family numbering each father is twice his child's number and each mother is twice plus one.">ancestor no. {{ person.kinship.ahnentafel }}</span>{% endif %}{% if person.kinship.note %} <span class="note">({{ person.kinship.note }})</span>{% endif %}</p>
+  <p class="kin-line">{% if person.kinship.lead_html %}{{ person.kinship.lead_html }}{% endif %}{% if person.kinship.ahnentafel %} <span class="ahnentafel-no" title="In the family numbering each father is twice his child's number and each mother is twice plus one.">ancestor no. {{ person.kinship.ahnentafel }}</span>{% endif %}{% if person.kinship.note %} <span class="note">({{ person.kinship.note }})</span>{% endif %}{% if person.kinship.see_how %} <a class="kin-see-how" href="{{ person.kinship.see_how }}">See how</a>{% endif %}</p>
   {% endif %}
   {% if person.quote %}
   <blockquote class="voice-quote">"{{ person.quote.text }}" {{ person.quote.source_html }}{% if person.quote.play %} <a class="play-from" href="{{ person.quote.play.href }}"{% if person.quote.play.audio_id %} data-audio="{{ person.quote.play.audio_id }}" data-t="{{ person.quote.play.seconds }}"{% endif %}>hear it</a>{% endif %}</blockquote>

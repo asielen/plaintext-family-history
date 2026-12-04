@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}How are two people related? - {{ site_title }}{% endblock %}
+{% block content %}
+{#- The relationship page (TOOLING 12, "How are two people related? page").
+    vendor/fha-relate.js works out, in the browser, how two or three people
+    are related, in the words fha relate uses, and draws a tree of only the
+    people who connect them in the Charts page's boxes. It reads
+    data/chart-data.js (the Charts page's file, already through the site's
+    privacy rules: a living relative is a "Private" card and nothing else)
+    and data/related-data.js (dates and half-sibling records for named
+    people only). Without script the page says so and lists how the home
+    person's nearest relatives are related to them. -#}
+<article class="relate-page" data-relate-page>
+  <p class="page-kind"><a href="charts.html">Charts</a></p>
+  <h1>How are two people related?</h1>
+  <p class="index-lede">Pick any two people. You get the relationship in words and a tree of only the people who connect them.{% if not relate.linked %} Living people are not included, so start from a parent or grandparent who has died.{% endif %}</p>
+
+  <div class="relate-tools" data-relate-tools hidden>
+    <p class="chart-tool-row">
+      <span class="index-picker"><label for="relate-a" class="index-label">First person</label>
+        <input id="relate-a" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="a"></span>
+      <button type="button" class="chart-link" data-relate-swap>Swap</button>
+      <span class="index-picker"><label for="relate-b" class="index-label">Second person</label>
+        <input id="relate-b" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="b"></span>
+    </p>
+    <p class="chart-tool-row">
+      <span class="index-picker" data-relate-third hidden><label for="relate-c" class="index-label">Third person</label>
+        <input id="relate-c" type="search" placeholder="Type a name" autocomplete="off" data-relate-pick="c"></span>
+      <button type="button" class="chart-link" data-relate-add>Add a third person</button>
+      <button type="button" class="chart-link" data-relate-remove hidden>Leave out the third person</button>
+    </p>
+    <p class="note" data-relate-msg role="status"></p>
+  </div>
+
+  <div class="relate-answer" data-relate-answer aria-live="polite"></div>
+  <div class="chart-body relate-tree" data-relate-tree></div>
+  <p class="note relate-key" data-relate-key></p>
+
+  <div class="relate-fallback" data-relate-fallback>
+    <p class="note">Choosing two people needs JavaScript, which is turned off in this browser.{% if relate.lines %} Here is how {{ relate.home_name }}'s nearest relatives are related to {{ relate.home_name }}.{% endif %}{% if relate.home_name %} Each person's own page says how they are related to {{ relate.home_name }}.{% endif %}</p>
+    {%- if relate.lines %}
+    <ul class="index-rows">
+      {%- for p in relate.lines %}
+      <li class="index-row"><span class="index-year">{{ p.years }}</span><span class="index-main"><a href="{{ p.href }}">{{ p.name }}</a><span class="index-line">{{ relate.home_name }}'s {{ p.words }}</span></span></li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+  </div>
+</article>
+{% if show_search %}<script src="data/search-data.js"></script>{% endif %}
+<script src="data/chart-data.js"></script>
+<script src="data/related-data.js"></script>
+<script src="vendor/fha-index.js"></script>
+<script src="vendor/fha-charts.js"></script>
+<script src="vendor/fha-relate.js"></script>
+{% endblock %}
