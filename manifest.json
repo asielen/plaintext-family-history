@@ -706,7 +706,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "6ef68cf6d7efedbd504b8f1313097f4f90581f0e020c1a18d1f88dba90e0426f",
+      "sha256": "73912f7f620a4b1e5b3da52ba3271a28ca524f17176e24834e9814f6b702bc66",
       "spec_version": "2.63",
       "src": "design/styles.css"
     },
@@ -720,7 +720,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "0d29b8b800be71920fa81785eb1e7f79431a0b2488b809cee3cab236d2d2b0e8",
+      "sha256": "4ba859243a4447c157502602388014c0f66c1e99ec6813cf163f2c31601f2d36",
       "spec_version": "2.63",
       "src": "docs/DESIGN.md"
     },
@@ -1308,7 +1308,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "a43f5235629287e7ecb6c7f69f999ea86fa6bb72b35e3f4e428efebd73b7873e",
+      "sha256": "597e8034696c8caff0bbba962fa11339edf117ee7b2182b35eedd885c7a2a474",
       "spec_version": "2.63",
       "src": "tools/site.py"
     },
@@ -1497,7 +1497,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "f22581f3c054c9f53cf3d62a6dfb5cbf7510a7893c9dfe9579481b6a0aaa49e3",
+      "sha256": "f74f32b912ca30fd36998fc7d7db0698a688556c0ac7e56aca041a376f12b70d",
       "spec_version": "2.63",
       "src": "tools/templates/person.html"
     },
@@ -1898,13 +1898,13 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "1729601d2a398085062f701fff75b8c2f6a2ebbb387db0e2ea68bbde5f4de9f8",
+      "sha256": "c69fd271201fb2e738b066882b49483fe89f3b5417852840d74ab05eff60089b",
       "spec_version": "2.63"
     },
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "393588f3c7173af4ac0bebc6559cf7baf6c8d592c5e1c5b034b3bab36061bf4b",
+      "sha256": "1e8f8d6e99e93341c68880021f8e5d96f3bc63ab7d522376477b6bf0719b9541",
       "spec_version": "2.63"
     },
     {
@@ -1953,7 +1953,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "8ebb985f73a53770428f8a75e3e751d07c3a3e3b8f6407c8321554bf0cc46e75",
+      "sha256": "7dc5f949973d84d836b9e771ea9032d04c55db543579b580c25afe89f49ceba1",
       "spec_version": "2.63",
       "src": "TOOLING.md"
     },

@@ -916,26 +916,35 @@ a.fha-name:hover { color: var(--accent); }
 .family-sentences .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
 .family-sentences p:not(.facts-head) { margin: var(--space-2) 0; }
 
-/* The Family section's family tree: boxes in rows, three views chosen by a
-   no-script switch (the radios sit before .ftree-body). Boxes are tree boxes:
-   6px corners, a grey outline on --surface; the person's own box has a 2px
-   ink outline. A dashed box is a stepchild, a dotted one a parent not yet
-   recorded, and "Private" a living relative. */
-.ftree-mode { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.ftree-label { cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong);
+/* The Family section's family tree: boxes in rows, up to four views chosen
+   by a no-script switch (the radios and the Step-family box sit before
+   .ftree-body). Boxes are tree boxes: 6px corners, a grey outline, pale blue
+   for a man and lilac for a woman; the person's own box has a 2px ink
+   outline. A dashed box is a stepchild or a husband's or wife's other
+   family, a dotted one a parent not yet recorded, and "Private" a living
+   relative. */
+.ftree-mode, .ftree-stepswitch { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.ftree-label, .ftree-steplabel { cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong);
                margin-right: var(--space-4); font-size: var(--text-sm); }
+.ftree-steplabel::before { content: "\2610\00a0"; }
+.ftree-stepswitch:checked + .ftree-steplabel::before { content: "\2611\00a0"; }
 .ftree-mode:checked + .ftree-label { font-weight: 700; text-decoration-color: var(--ink); }
-.ftree-mode:focus-visible + .ftree-label { outline: 2px solid var(--link); outline-offset: 2px; }
+.ftree-mode:focus-visible + .ftree-label,
+.ftree-stepswitch:focus-visible + .ftree-steplabel { outline: 2px solid var(--link); outline-offset: 2px; }
+.ftree-stepswitch:not(:checked) ~ .ftree-body .ftree-stepfam { display: none; }
 .ftree-view { display: none; padding: var(--space-4) 0; }
 .ftree-view.ftree-only,
 #ftree-ancestors:checked ~ .ftree-body .ftree-view-ancestors,
 #ftree-hourglass:checked ~ .ftree-body .ftree-view-hourglass,
-#ftree-descendants:checked ~ .ftree-body .ftree-view-descendants { display: block; }
+#ftree-descendants:checked ~ .ftree-body .ftree-view-descendants,
+#ftree-chart:checked ~ .ftree-body .ftree-view-chart { display: block; }
 .ftree-row { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2) var(--space-3);
              margin-bottom: var(--space-4); }
 .ftree-node { display: inline-block; min-width: 9rem; max-width: 14rem; padding: var(--space-2) var(--space-3);
               border: 1px solid var(--rule-strong); border-radius: var(--radius-md); background: var(--surface);
               color: var(--ink); text-align: center; font-size: var(--text-sm); line-height: 1.35; }
+.ftree-node.ftree-sex-m { background: var(--tree-blue); }
+.ftree-node.ftree-sex-f { background: var(--tree-lilac); }
 a.ftree-node { text-decoration: none; }
 a.ftree-node:hover { border-color: var(--link); }
 .ftree-node small { display: block; color: var(--muted); font-size: var(--text-xs); }
@@ -943,16 +952,49 @@ a.ftree-node:hover { border-color: var(--link); }
 .ftree-step { border-style: dashed; }
 .ftree-empty { border-style: dotted; color: var(--muted); font-style: italic; background: transparent; }
 .ftree-private { color: var(--muted); font-variant: small-caps; }
-.ftree-unions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-5); }
-.ftree-union { border-top: 2px solid var(--ink); padding-top: var(--space-3); min-width: 12rem; }
 .ftree-union-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
 .ftree-union-note { color: var(--muted); font-size: var(--text-xs); font-style: italic; }
-.ftree-children { list-style: none; padding: 0 0 0 var(--space-4); margin: 0; border-left: 1px solid var(--rule-strong); }
-.ftree-children li { margin: 0 0 var(--space-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.ftree-next { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
-              padding-left: var(--space-3); border-left: 1px dotted var(--rule-strong); }
 .ftree-key { font-size: var(--text-xs); }
-@media print { .ftree-mode, .ftree-label { display: none; } }
+/* Hourglass: the parents over the person, then one line left to right.
+   Each marriage is a black rule at box height with its label on it, a stem,
+   and the children stacked under it with a caption. Wider than a phone, it
+   scrolls sideways inside its own box. */
+.ftree-scroll { overflow-x: auto; }
+.ftree-hg { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; align-items: start;
+            width: max-content; margin: 0 auto; }
+.ftree-hg-parents { grid-row: 1; display: flex; flex-direction: column; align-items: center; }
+.ftree-hg-parents .ftree-row { flex-wrap: nowrap; margin-bottom: 0; }
+.ftree-hg > .ftree-cell, .ftree-hg > .ftree-u { grid-row: 2; }
+.ftree-cell { display: flex; justify-content: center; }
+.ftree-cell .ftree-node { min-height: 3.25rem; min-width: 8rem; }
+.ftree-u { display: flex; flex-direction: column; align-items: center; min-width: 9rem; }
+/* The marriage rule sits at the middle of the boxes beside it (they are at
+   least 3.25rem tall), with its label just above it. */
+.ftree-mline { align-self: stretch; display: flex; align-items: flex-end; justify-content: center;
+               height: 1.625rem; border-bottom: 2px solid var(--ink); }
+.ftree-mline span { padding: 0 var(--space-2) 2px; color: var(--muted); font-size: var(--text-xs);
+                    font-style: italic; white-space: nowrap; }
+.ftree-stem { width: 2px; height: var(--space-3); margin: 0 auto; background: var(--ink); }
+.ftree-kids { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2);
+              border-top: 2px solid var(--ink); }
+.ftree-kids .ftree-node { min-width: 8rem; }
+.ftree-caption { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--text-xs); text-align: center; }
+.ftree-u.ftree-stepfam > .ftree-mline { border-bottom-style: dashed; }
+.ftree-u.ftree-stepfam > .ftree-kids { border-top-style: dashed; }
+.ftree-extra { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-5); margin-top: var(--space-4); }
+.ftree-extra .ftree-mline { display: none; }
+/* Descendants: two fixed columns, Children and Grandchildren; each child's
+   own children sit on the child's row. They stay two columns on a phone. */
+.ftree-dgroup { margin: var(--space-4) 0 0 var(--space-3); padding-left: var(--space-4); border-left: 2px solid var(--ink); }
+.ftree-dgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--space-2) var(--space-4);
+               align-items: center; }
+.ftree-dhead { margin: 0; color: var(--muted); font-size: var(--text-xs); }
+.ftree-dchild { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.ftree-dkids { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ftree-dgrid .ftree-node { min-width: 0; max-width: 100%; }
+.ftree-spouses { color: var(--muted); font-size: var(--text-xs); }
+@media print { .ftree-mode, .ftree-label, .ftree-stepswitch, .ftree-steplabel { display: none; }
+               .ftree-scroll { overflow: visible; } }
 
 /* A family group page (families/*.html): the couple side by side on a
    wide screen, then the children as a ledger table. It prints as a family
