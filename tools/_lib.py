@@ -18757,12 +18757,16 @@ def public_prose(text: str | None, *, drop_private: bool = True,
 
 
 def prose_person_anonymizer(rules: EventPrivacyRules, *,
-                            audience: str = EVENT_AUDIENCE_SITE) -> Callable[[str], str]:
+                            audience: str = EVENT_AUDIENCE_SITE,
+                            include_restricted: bool = False,
+                            include_dna: bool = False) -> Callable[[str], str]:
     """The anonymizer an event's story gets, for other prose a shared copy
     prints: a linked living or unknown person reads `[Living Person]`, a
     linked restricted one `[Restricted Person]` (SPEC §21a). Make one per
-    copy; it remembers how it shows each person."""
-    shown_as = _person_shown_as(rules, audience, False, False)
+    copy; it remembers how it shows each person. A packet passes its
+    `--include-restricted` / `--include-dna` flags, which open a plain or a
+    DNA marker as they do for an event; `by-request` never opens."""
+    shown_as = _person_shown_as(rules, audience, include_restricted, include_dna)
     return lambda text: _event_anonymize_links(text, rules, shown_as)
 
 
