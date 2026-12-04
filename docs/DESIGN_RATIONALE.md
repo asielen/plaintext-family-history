@@ -449,7 +449,9 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 18. Site search: a script, not a data file
 
-**The rule.** The search box on the family site looks names up in `data/search-data.js`, a script that sets one global (`window.FHA_SEARCH`), loaded by `search.html` with a plain `<script>` tag. `fha site` writes it from the pages the build already publishes, and it holds names, years and titles only. The spelling rule (`_search_fold`) is written once in `site.py`; the file carries its table, so the browser folds a query the same way the build folded the names.
+**The rule.** The search box on the family site looks names up in two scripts that each set one global: `data/search-data.js` (`window.FHA_SEARCH`: people, places, events) and `data/sources-data.js` (`window.FHA_SOURCES`: the records). The search page, the People index and the Sources index load them with a plain `<script>` tag; the box in every page's header adds the tags the first time it is focused, so a page that is only read downloads neither. `fha site` writes them from the pages the build already publishes, and they hold names, years, titles and the positions that tie a record to the shown people and places. The spelling rule (`_search_fold`) is written once in `site.py`; the file carries its table, so the browser folds a query the same way the build folded the names.
+
+**Why two files.** On an archive of 2,000 people and 10,000 records, the records are four fifths of the bytes. The person and place pickers need only the names, so the names load alone, quickly; the records load where they are listed or searched.
 
 **Why.** A page opened from a USB stick (`file://`) may load a script beside it, but browsers refuse to `fetch()` a local data file. Every visitor downloads the whole file, so it can hold only what a shared page already shows: a name kept out of the file is a name nobody can take back from a cousin's computer.
 
@@ -457,6 +459,8 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 - **A JSON file fetched at search time.** It fails from `file://`, which is how the site is shared.
 - **The data inline in every page.** Every page would carry every name, for a box most visits never use.
+- **One list file loaded by every page.** The suggestions need it, but most visits read one page and never type; loading it when the box is first used costs a fraction of a second once.
+- **A file per first letter.** It cuts each download but splits one person's spellings across files (Kowalski under K, Wiśniewski under W), and the fold rule decides the letter only after the query is typed.
 - **A second copy of the spelling rule in the script.** Two copies drift; the file carries the table instead, and a test checks that both halves fold a list of names alike.
 
 ---

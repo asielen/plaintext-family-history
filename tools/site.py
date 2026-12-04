@@ -199,6 +199,10 @@ CODE MAP
     _search_tokens, _search_year: one entry's `t` words; a date's year
     _search_data_js: `window.FHA_SEARCH = ...;`, sorted, script-safe
 
+  Index pages (the builder's index methods are below)
+    _href_id, _index_plain, _index_count_text, _source_type_label: a link's
+        id, the sort key and count line fha-index.js matches, a type's label
+
   Interactive tree (per-person since #115) + shared chart redaction
     _apex_ancestor             - #115: repurposed from "deepest ancestor of
                                  root_person" (the old home-tree seed) to the
@@ -270,6 +274,14 @@ CODE MAP
       ._search_entries: what the search box can find (published pages
           only, behind the site's gates and the shared export reader)
       .build_search_page: data/search-data.js and search.html
+      ._kin_words: how a person is related to the home person, once each
+      ._maiden_form / ._distinguishing_line: "Edith Louise (Hartley)
+          Bradford" and the line that tells two of one name apart
+      ._link_sources: the people and places each record is listed under
+      .build_people_index / .build_sources_index / .build_events_index /
+          .build_places_index (._place_parent, ._place_tree): people.html,
+          sources.html + data/sources-data.js, events.html, places.html, the
+          indexes for archives of thousands (TOOLING §12, "Indexes")
       ._graves / .build_graves_page: graves.html, every family grave by
           burial place with map and directions links
       ._map_data / .build_map_page: map.html, a pin at each place with a
@@ -5209,8 +5221,9 @@ def _stats_bar_svg(rows: list[tuple[str, int]], max_value: int, title: str,
     return ''.join(parts)
 
 
-def _search_data_js(data: dict) -> str:
-    """`window.FHA_SEARCH = {...};` for `data/search-data.js`.
+def _search_data_js(data: dict, name: str = 'FHA_SEARCH') -> str:
+    """`window.FHA_SEARCH = {...};` for `data/search-data.js`, or the same
+    under another global `name` (`FHA_SOURCES` for `data/sources-data.js`).
 
     A script that sets one global, not a JSON file: a page opened from a USB
     stick (`file://`) may not `fetch()` a file beside it, but it may load a
@@ -5221,7 +5234,44 @@ def _search_data_js(data: dict) -> str:
     text = (json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
             .replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
             .replace('\u2028', '\\u2028').replace('\u2029', '\\u2029'))
-    return f'window.FHA_SEARCH = {text};\n'
+    return f'window.{name} = {text};\n'
+
+
+# - the index pages (TOOLING §12, "Indexes") -
+
+# Rows an index page shows before "Show 50 more"; vendor/fha-index.js pages
+# by the same number.
+_INDEX_PAGE_SIZE = 50
+
+
+def _href_id(href: str) -> str:
+    """The record id a site link names: 'persons/p-abc.html' -> 'p-abc'."""
+    return posixpath.basename(str(href)).rsplit('.', 1)[0]
+
+
+def _index_plain(text) -> str:
+    """Text as the index pages compare it for sorting: accents off, lower
+    case. The same steps as `plain()` in vendor/fha-index.js, so a list
+    sorted here does not jump when the browser sorts it again."""
+    return ''.join(c for c in unicodedata.normalize('NFKD', str(text or ''))
+                   if not unicodedata.combining(c)).lower()
+
+
+def _index_count_text(shown: int, total: int, noun: tuple[str, str]) -> str:
+    """"Showing 50 of 9,812 records", or "12 records" when all are shown:
+    the count line every index page carries, as vendor/fha-index.js
+    writes it."""
+    word = noun[0] if total == 1 else noun[1]
+    if shown >= total:
+        return f'{total:,} {word}'
+    return f'Showing {shown:,} of {total:,} {word}'
+
+
+def _source_type_label(source_type) -> str:
+    """A record's type as the Sources index names it: 'vital-record' ->
+    'Vital record', no type -> 'Other'."""
+    text = str(source_type or 'other').replace('-', ' ').replace('_', ' ').strip() or 'other'
+    return text[:1].upper() + text[1:]
 
 
 # ── Builder ─────────────────────────────────────────────────────────────────
@@ -5331,7 +5381,14 @@ class _SiteBuilder:
         self._switch_warnings += fan_warnings
         # Search's memos (`_vitals_cached`, `_public_other_names`).
         self._vitals_cache: dict[str, dict] = {}
-        self._other_names_cache: dict[str, list[str]] = {}
+        self._other_names_cache: dict[str, list[tuple[str, str]]] = {}
+        self._kin_words_cache: dict[str, tuple[str, str | None] | None] = {}
+        # place id -> (people, records) its page lists, filled as place pages
+        # are built and read by the Places and Sources indexes.
+        self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
+        self._index_entries: dict | None = None   # `_search_entries`, once per build
+        self._full_path_cache: dict[str, tuple[str, ...]] = {}       # `_place_full_path`
+        self._full_path_index: dict[tuple[str, ...], set[str]] | None = None
         # The completeness engine's read of the index, made once on the first
         # person page that shows a ring (`_completeness_context`).
         self._completeness_ctx: dict | None = None
@@ -11506,6 +11563,7 @@ class _SiteBuilder:
             first = first_year([y for spans, _o in entry['ties'].values() for y in spans])
             name = self.person_meta[pid]['name'] or ''
             people.append(((first is None, first or 0, fold_accents(name).lower(), pid), {
+                'pid': pid,
                 'html': self._markup(self._person_link(pid, page_dir)),
                 'ties': ties,
                 'sources_html': self._markup(', '.join(
@@ -11750,6 +11808,13 @@ class _SiteBuilder:
                          for s in v.sources}
         sources = self._place_sources(named_here | page_sources | event_sources, page_dir)
         photos = self._place_photos(named_here | page_sources, page_dir)
+        # What the Places index counts for this place, and which records the
+        # Sources index finds under it: exactly the people and records this
+        # page lists, so the two never disagree.
+        self._place_tally[lid] = (
+            {p['pid'] for p in people},
+            {sid for sid in named_here | page_sources | event_sources
+             if sid in self.source_meta and (self.linked or sid in self.source_pages)})
 
         # A restricted place inside this one is left off the list, so the
         # town's page never points at a private address (SPEC §15).
@@ -12427,6 +12492,29 @@ class _SiteBuilder:
         }
         return self._kinship
 
+    def _kin_words(self, pid: str) -> tuple[str, str | None] | None:
+        """How `pid` is related to the home person, as words ("great-
+        grandmother", or "father's wife" when the dates cannot settle a
+        step tie) and the note the private builds print beside them; None
+        for the home person and for anyone with no path. Worked out once per
+        person per build: the person page's relationship line and the lines
+        that tell two people of one name apart on the index pages and in
+        the pickers both ask."""
+        if pid in self._kin_words_cache:
+            return self._kin_words_cache[pid]
+        kc = self._kinship_context()
+        anchor = kc['anchor']
+        out = None
+        if anchor and pid != anchor:
+            rel = kin_relationship(
+                kc['graph'], anchor, pid,
+                life=lambda p: person_life_dates(self.conn, p, kc['life_cache']))
+            if rel['kind'] != 'none':
+                words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
+                out = (words, rel['note'])
+        self._kin_words_cache[pid] = out
+        return out
+
     def _person_kinship(self, pid: str) -> dict | None:
         """The line under a person's name: how they are related to the home
         person ("Thomas Hartley's great-grandmother", "Your grandmother" in
@@ -12441,23 +12529,20 @@ class _SiteBuilder:
         lead = None
         note = None
         anchor = kc['anchor']
-        if anchor and pid != anchor:
-            rel = kin_relationship(
-                kc['graph'], anchor, pid,
-                life=lambda p: person_life_dates(self.conn, p, kc['life_cache']))
-            if rel['kind'] != 'none':
-                words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
-                if self.workbench and anchor == kc['root']:
-                    lead = f'Your {_escape(words)}'
+        found = self._kin_words(pid)
+        if found is not None:
+            words, rel_note = found
+            if self.workbench and anchor == kc['root']:
+                lead = f'Your {_escape(words)}'
+            else:
+                meta = self.person_meta[anchor]
+                name = self._shown_row(meta)['name'] or fmt_id_display(anchor)
+                if anchor in self.person_pages:
+                    name_html = f'<a href="{_page_filename(anchor)}">{_escape(name)}</a>'
                 else:
-                    meta = self.person_meta[anchor]
-                    name = self._shown_row(meta)['name'] or fmt_id_display(anchor)
-                    if anchor in self.person_pages:
-                        name_html = f'<a href="{_page_filename(anchor)}">{_escape(name)}</a>'
-                    else:
-                        name_html = _escape(name)
-                    lead = f"{name_html}'s {_escape(words)}"
-                note = rel['note'] if self.linked else None
+                    name_html = _escape(name)
+                lead = f"{name_html}'s {_escape(words)}"
+            note = rel_note if self.linked else None
         if lead is None and number is None:
             return None
         return {'lead_html': self._markup(lead) if lead else None,
@@ -14312,6 +14397,13 @@ class _SiteBuilder:
         (`_person_header_meta`) follows. The linked preview keeps every name.
         A record that will not read gives no other names; on a shared build
         that person is withheld anyway (`_load_restriction_markers`)."""
+        return [value for _field, value in self._public_other_name_entries(pid)]
+
+    def _public_other_name_entries(self, pid: str) -> list[tuple[str, str]]:
+        """`_public_other_names` with the field each name came from
+        (`married_name`, `name_variants`, ...), under the same rules: the
+        People index reads a married name from it to write "Edith Louise
+        (Hartley) Haines"."""
         if pid in self._other_names_cache:
             return self._other_names_cache[pid]
         meta: dict = {}
@@ -14326,13 +14418,13 @@ class _SiteBuilder:
                 meta = rec['meta'] or {}
         private = set() if self.linked else (
             self.restricted_names.get(pid, set()) | person_restricted_names(meta))
-        names: list[str] = []
-        for _field, value, marker in person_other_name_entries(meta):
+        names: list[tuple[str, str]] = []
+        for field, value, marker in person_other_name_entries(meta):
             marked = str('' if marker is None else marker).strip().lower() not in (
                 '', 'false', 'none', '0')
             if not self.linked and (marked or same_name_key(value) in private):
                 continue
-            names.append(value)
+            names.append((field, value))
         self._other_names_cache[pid] = names
         return names
 
@@ -14358,6 +14450,8 @@ class _SiteBuilder:
         A married partner's surname finds a person ("Hartley" finds
         Margaret Cole), with no guess about who took whose name. One
         `m` entry per distinct spouse, labelled "married {name}"."""
+        if self._index_entries is not None:
+            return self._index_entries
         shared = not self.linked
         privacy = export_privacy(self.conn, self.archive_root) if shared else None
         carried = living_carried_to_survivors(self.conn) if shared else {}
@@ -14418,6 +14512,17 @@ class _SiteBuilder:
             spouses = married(pid, set(tokens.split()))
             if spouses:
                 entry['m'] = spouses
+            # What the People index and the pickers show beside the name:
+            # the name as the family knew her, the year to sort by, and one
+            # line that tells two people of one name apart.
+            full = self._maiden_form(pid, name)
+            if full != name:
+                entry['full'] = full
+            if born:
+                entry['born'] = born
+            line = self._distinguishing_line(pid)
+            if line:
+                entry['line'] = line
             people.append(entry)
 
         alt_names: dict[str, list[str]] = {}
@@ -14444,11 +14549,15 @@ class _SiteBuilder:
                 continue
             row = self.source_meta[sid]
             title = row['title'] or fmt_id_display(sid)
-            sources.append({'title': title, 'href': f'sources/{_page_filename(sid)}',
-                            't': _search_tokens(title),
-                            # The record's own date, as written ("1940~" is 1940;
-                            # its date_min would say 1939).
-                            'year': _search_year(row['date_edtf'])})
+            # The record's own date, as written ("1940~" is 1940; its
+            # date_min would say 1939).
+            year = _search_year(row['date_edtf'])
+            entry = {'title': title, 'href': f'sources/{_page_filename(sid)}',
+                     't': _search_tokens(title), 'year': year,
+                     'type': _source_type_label(row['source_type'])}
+            if year:
+                entry['d'] = int(year) // 10 * 10
+            sources.append(entry)
 
         # Events by their public title (linked names already anonymized),
         # only those the shared reader shows (SPEC §21a): a withheld event
@@ -14466,28 +14575,443 @@ class _SiteBuilder:
         places.sort(key=lambda e: (e['name'].lower(), e['href']))
         sources.sort(key=lambda e: (e['title'].lower(), e['href']))
         events.sort(key=lambda e: (e['title'].lower(), e['href']))
+        # Which shown people and places each record is listed under, as
+        # positions in the people and places lists, for "narrow by person"
+        # and "narrow by place" on the Sources index.
+        self._link_sources(people, places, sources)
         out = {'people': people, 'places': places, 'sources': sources}
         if events:
             out['events'] = events
+        self._index_entries = out
         return out
 
-    def build_search_page(self) -> None:
-        """Write `data/search-data.js` (what the box can find) and
-        `search.html` (the results page every page's box sends a query to).
-        Called only when `site: search` is on; `_reset_targets` removes an
-        old `search.html` on every rebuild, so turning search off, or a
-        person becoming private, never leaves a stale copy behind."""
-        data = {'v': 1, 'fold': _search_fold_table(), **self._search_entries()}
-        path = self.data_dir / 'search-data.js'
+    def _write_data_js(self, name: str, global_name: str, data: dict, lost: str) -> None:
+        """Write one of the site's list files under `data/` (a script that
+        sets `window.{global_name}`, so it loads from a USB stick). A file
+        that cannot be written is a warning naming what stops working
+        (`lost`) and the fix."""
+        path = self.data_dir / name
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(_search_data_js(data), encoding='utf-8', newline='\n')
+            path.write_text(_search_data_js(data, global_name), encoding='utf-8', newline='\n')
         except OSError as e:
             self.messages.append(
-                f'WARNING: could not write {path.name} ({e}), so the search box finds '
-                f'nothing. Close any program using that file and run `fha site` again.')
+                f'WARNING: could not write {path.name} ({e}), so {lost}. '
+                'Close any program using that file and run `fha site` again.')
+
+    def build_search_page(self) -> None:
+        """Write `data/search-data.js` (the people, places and events the
+        box can find) and `search.html` (the results page every page's box
+        sends a query to). The records are in `data/sources-data.js`, which
+        the Sources index writes. Called only when `site: search` is on;
+        `_reset_targets` removes an old `search.html` on every rebuild, so
+        turning search off, or a person becoming private, never leaves a
+        stale copy behind."""
+        entries = self._search_entries()
+        data = {'v': 1, 'fold': _search_fold_table(),
+                **{k: v for k, v in entries.items() if k != 'sources'}}
+        self._write_data_js('search-data.js', 'FHA_SEARCH', data, 'the search box finds nothing')
         self._write_page(self.out_dir / 'search.html', 'search.html',
                          {'root_prefix': '.', 'linked': self.linked})
+
+    # - the index pages (TOOLING §12, "Indexes") -
+
+    def _maiden_form(self, pid: str, name: str) -> str:
+        """A married woman's name as the family knew her, for the People
+        index and the surname pages: "Edith Louise (Hartley) Bradford" from
+        `name: Edith Louise Hartley` and `married_name: Edith Bradford`.
+
+        The birth surname is the person's `surname`; the later one is the
+        last word of the last public `married_name` (a private one never
+        shows, `_public_other_name_entries`). Anything that does not fit
+        that one shape (no married name, a name that does not end in the
+        surname, a married name with the same surname) gives `name` as it
+        is."""
+        row = self.person_meta.get(pid)
+        surname = str((row['surname'] if row is not None else '') or '').strip()
+        married = [v for field, v in self._public_other_name_entries(pid) if field == 'married_name']
+        words = str(name or '').split()
+        if not surname or surname.startswith('{') or not married or len(words) < 2:
+            return name
+        later = married[-1].split()[-1]
+        if same_name_key(later) == same_name_key(surname) or same_name_key(words[-1]) != same_name_key(surname):
+            return name
+        return f'{" ".join(words[:-1])} ({words[-1]}) {later}'
+
+    def _distinguishing_line(self, pid: str) -> str:
+        """The one line beside a name in the People index, the search box's
+        suggestions and the pickers, so an archive with three Mary Hartleys
+        tells them apart: how she is related to the home person ("Thomas
+        Edward Hartley's granddaughter", "Your grandmother" in the
+        workbench), else where she was born ("born in Fairview"), else
+        nothing. Both come through the readers the person page uses
+        (`_kin_words`, `_surname_birthplace`), so the line says nothing her
+        own page does not."""
+        found = self._kin_words(pid)
+        if found is not None:
+            kc = self._kinship_context()
+            anchor = kc['anchor']
+            if self.workbench and anchor == kc['root']:
+                return f'Your {found[0]}'
+            anchor_name = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
+            return f"{anchor_name}'s {found[0]}"
+        place = self._surname_birthplace(pid)
+        return f'born in {place}' if place else ''
+
+    def _link_sources(self, people: list[dict], places: list[dict], sources: list[dict]) -> None:
+        """Add to each record entry the people (`p`) and places (`l`) the
+        Sources index narrows it by, as positions in the `people` and
+        `places` lists of `data/search-data.js`.
+
+        A person is linked through a claim the site shows on the record
+        (`_claim_row_is_publishable`, its people through
+        `_shown_claim_people`) or the record's own `people:` list, and only
+        when the person has an entry in the list: nobody withheld can be
+        chosen, and choosing someone finds nothing their page would not
+        list. A place is linked when its page lists the record
+        (`_place_tally`, filled as place pages are built), so the place
+        filter and the place page always agree."""
+        person_at = {_href_id(e['href']): i for i, e in enumerate(people)}
+        place_at = {_href_id(e['href']): i for i, e in enumerate(places)}
+        source_at = {_href_id(e['href']): e for e in sources}
+        linked_people: dict[str, set[int]] = {}
+
+        def add(sid: str, pid: str) -> None:
+            meta = self.person_meta.get(pid)
+            if meta is None:
+                return
+            shown = self._shown_row(meta)['id']
+            if shown in person_at:
+                linked_people.setdefault(sid, set()).add(person_at[shown])
+
+        status = '' if self.linked else "AND status = 'accepted'"
+        for r in self.conn.execute(
+                f'SELECT id, source_id, status FROM claims WHERE source_id IS NOT NULL {status} '
+                'ORDER BY id').fetchall():
+            sid = normalize_id(str(r['source_id']))
+            if sid not in source_at:
+                continue
+            if not self.linked and (
+                    not self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])
+                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD):
+                continue
+            for pid in self._shown_claim_people(r['id']):
+                add(sid, pid)
+        for r in self.conn.execute('SELECT source_id, person_id FROM source_people ORDER BY 1, 2'):
+            sid = normalize_id(str(r['source_id'] or ''))
+            if sid in source_at:
+                add(sid, r['person_id'])
+        linked_places: dict[str, set[int]] = {}
+        for lid, (_pids, sids) in self._place_tally.items():
+            if lid not in place_at:
+                continue
+            for sid in sids:
+                if sid in source_at:
+                    linked_places.setdefault(sid, set()).add(place_at[lid])
+        for sid, entry in source_at.items():
+            if linked_people.get(sid):
+                entry['p'] = sorted(linked_people[sid])
+            if linked_places.get(sid):
+                entry['l'] = sorted(linked_places[sid])
+
+    def build_people_index(self) -> None:
+        """`people.html`, the way in to the people on the site (TOOLING §12,
+        "Indexes"). Nobody is listed until the visitor types a name in its
+        box (searched in the browser over `data/search-data.js`, 50 at a
+        time) or opens a family name: an A to Z row, then every family name
+        with a page and how many people the site shows under it, each
+        linking its surname page. With JavaScript off the family names are
+        plain links. A shared build says once that living people are not
+        listed, and no number anywhere counts who was left out."""
+        entries = self._search_entries()['people']
+        groups = sorted(self._surname_groups(),
+                        key=lambda g: (fold_accents(g['display']).lower(), g['slug']))
+        by_letter: dict[str, list[dict]] = {}
+        for g in groups:
+            first = fold_accents(g['display'])[:1].upper()
+            letter = first if 'A' <= first <= 'Z' else '#'
+            by_letter.setdefault(letter, []).append({
+                'display': g['display'], 'count': len(g['pids']),
+                'href': f'surnames/{g["slug"]}.html'})
+        alphabet = [chr(c) for c in range(ord('A'), ord('Z') + 1)] + (['#'] if '#' in by_letter else [])
+        letters = [{'letter': ch, 'key': 'other' if ch == '#' else ch.lower(),
+                    'present': ch in by_letter} for ch in alphabet]
+        def row(e: dict) -> dict:
+            return {'name': e.get('full') or e['name'], 'href': e['href'], 'years': e['years']}
+
+        # With no family-name pages (switched off, or no surnames) the page
+        # lists everyone, so nobody is out of reach with JavaScript off.
+        # Otherwise the people on no surname page (one name only, "Cher",
+        # or a family name kept private) get a short list of their own.
+        everyone, no_surname = [], []
+        if not groups:
+            everyone = [row(e) for e in entries]
+        else:
+            on_a_page = {pid for g in groups for pid in g['pids']}
+            no_surname = [row(e) for e in entries if _href_id(e['href']) not in on_a_page]
+        self._write_page(self.out_dir / 'people.html', 'people.html', {
+            'root_prefix': '.', 'linked': self.linked, 'show_search': self.show_search,
+            'count': len(entries), 'letters': letters,
+            'groups': [{'letter': ch, 'key': next(x['key'] for x in letters if x['letter'] == ch),
+                        'names': by_letter[ch]} for ch in alphabet if ch in by_letter],
+            'everyone': everyone, 'no_surname': no_surname, 'nav_current': 'people'})
+
+    def build_sources_index(self) -> None:
+        """`sources.html` and `data/sources-data.js` (TOOLING §12,
+        "Indexes"): every record the search box may find, filtered by type
+        and decade, narrowed by person and place with a picker, sorted four
+        ways and shown 50 at a time in the browser. The page itself holds
+        the first 50, oldest first under decade headings, so it is useful
+        with JavaScript off and quick to open however many records there
+        are. The list file is the search box's record list too."""
+        entries = self._search_entries()
+        sources = entries['sources']
+        shipped = sources
+        if not self.show_search:
+            # Without the name list, positions into it mean nothing.
+            shipped = [{k: v for k, v in e.items() if k not in ('p', 'l')} for e in sources]
+        self._write_data_js('sources-data.js', 'FHA_SOURCES', {'v': 1, 'sources': shipped},
+                            'the Sources page cannot filter and the search box finds no records')
+        ordered = sorted(sources, key=lambda e: (int(e['year']) if e['year'] else 9999,
+                                                 _index_plain(e['title'])))
+        decade_counts: dict[str, int] = {}
+        for e in ordered:
+            label = f'{e["d"]}s' if 'd' in e else 'Undated'
+            decade_counts[label] = decade_counts.get(label, 0) + 1
+        people = entries['people']
+        rows, last = [], None
+        for e in ordered[:_INDEX_PAGE_SIZE]:
+            label = f'{e["d"]}s' if 'd' in e else 'Undated'
+            if label != last:
+                rows.append({'group': label, 'count': decade_counts[label]})
+                last = label
+            who = [people[i]['name'] for i in e.get('p', ())]
+            line = e['type']
+            if who:
+                line += '. ' + ', '.join(who[:3]) + (f' and {len(who) - 3} more' if len(who) > 3 else '')
+            rows.append({'title': e['title'], 'href': e['href'], 'year': e['year'], 'line': line})
+        types: dict[str, int] = {}
+        for e in sources:
+            types[e['type']] = types.get(e['type'], 0) + 1
+        decades = sorted({e['d'] for e in sources if 'd' in e})
+        self._write_page(self.out_dir / 'sources.html', 'sources.html', {
+            'root_prefix': '.', 'linked': self.linked, 'show_search': self.show_search,
+            'rows': rows, 'total': len(sources),
+            'count_text': _index_count_text(min(len(sources), _INDEX_PAGE_SIZE), len(sources),
+                                            ('record', 'records')),
+            'more': len(sources) > _INDEX_PAGE_SIZE,
+            'types': [{'label': t, 'count': types[t]} for t in sorted(types, key=_index_plain)],
+            'decades': [{'value': str(d), 'label': f'{d}s'} for d in decades]
+                       + ([{'value': 'undated', 'label': 'Undated'}]
+                          if any('d' not in e for e in sources) else []),
+            'nav_current': 'sources'})
+
+    def build_events_index(self) -> None:
+        """`events.html` (TOOLING §12, "Indexes"): every event the shared
+        reader shows (`event_views`), as a dated list with its kind, place
+        and how many people it names, oldest first, filtered by kind and
+        decade in the browser. Built only when there is an event to list;
+        a withheld event is not counted anywhere."""
+        if not self.event_views:
+            return
+        page_dir = self.out_dir
+        rows = []
+        for eid, view in self.event_views.items():
+            date, _lo, _hi = self._event_date(view)
+            year = _search_year(date)
+            place = self._event_place_html(view, page_dir)
+            if not self.linked and self._names_restricted_place(view.place or '', view.place_written):
+                place = ''   # a private address is not named in the list
+            people = len(view.people)
+            kind = (view.kind or '').strip()
+            bits = [kind[:1].upper() + kind[1:]] if kind else []
+            if people:
+                bits.append(f'{people} {"person" if people == 1 else "people"}')
+            rows.append({
+                'sort': (int(year) if year else 9999, _index_plain(view.title), eid),
+                'year': year, 'decade': str(int(year) // 10 * 10) if year else 'undated',
+                'kind': kind.lower(), 'title_html': self._markup(self._event_link(eid, page_dir)),
+                'text': f'{view.title} {kind} {html.unescape(re.sub("<[^>]+>", "", place))}',
+                'place_html': self._markup(place), 'line': ', '.join(bits)})
+        rows.sort(key=lambda r: r['sort'])
+        kinds = sorted({r['kind'] for r in rows if r['kind']})
+        decades = sorted({r['decade'] for r in rows if r['decade'] != 'undated'})
+        self._write_page(self.out_dir / 'events.html', 'events.html', {
+            'root_prefix': '.', 'linked': self.linked, 'rows': rows,
+            'count_text': _index_count_text(len(rows), len(rows), ('event', 'events')),
+            'kinds': [{'value': k, 'label': k[:1].upper() + k[1:]} for k in kinds],
+            'decades': [{'value': d, 'label': f'{d}s'} for d in decades]
+                       + ([{'value': 'undated', 'label': 'Undated'}]
+                          if any(r['decade'] == 'undated' for r in rows) else []),
+            'nav_current': 'events'})
+
+    def _place_parent(self, lid: str) -> str | None:
+        """The place a place sits `within:` that has a page here, walking past
+        any that has none (a private address), or None."""
+        seen: set[str] = set()
+        within = self.place_meta[lid]['within']
+        while within:
+            w = normalize_id(str(within))
+            if w in seen or w not in self.place_meta:
+                return None
+            seen.add(w)
+            if w in self.place_pages:
+                return w
+            within = self.place_meta[w]['within']
+        return None
+
+    def _place_tree(self) -> list[dict]:
+        """The Places index as a tree, largest place first: country, state,
+        county, town, address.
+
+        A place registered `within:` another sits under it. Any other place
+        sits under the larger places its `hierarchy:` names ("Fairview,
+        Breton County, Kansas, USA" goes under USA, then Kansas, then Breton
+        County); one of those that is itself a registered place is that
+        place's node, else it is a heading with no page. Each node counts
+        the people and records the pages under it list (`_place_tally`, the
+        place pages' own lists), each person and record once, and only
+        people and records the indexes show. A place with no page on this
+        build is never a node, and a heading is made only from the
+        `hierarchy:` of a place that has one."""
+        entries = self._search_entries()
+        shown_people = {_href_id(e['href']) for e in entries['people']}
+        shown_sources = {_href_id(e['href']) for e in entries['sources']}
+
+        def fold(text: str) -> str:
+            return fold_accents(str(text)).lower().strip()
+
+        pages = sorted(self.place_pages)
+        text_path: dict[str, tuple[str, ...]] = {}
+        parent_of: dict[str, str | None] = {}
+        for lid in pages:
+            parent_of[lid] = self._place_parent(lid)
+            if parent_of[lid] is not None:
+                continue
+            row = self.place_meta[lid]
+            parts = [p.strip() for p in str(row['hierarchy'] or '').split(',') if p.strip()]
+            name = str(row['name'] or '')
+            if parts and fold(parts[0]) == fold(name):
+                parts = parts[1:]
+            # A part whose whole path is a place this build holds back
+            # never becomes a heading (SPEC 15: no private address on the
+            # shared site). Matched by path, never by name alone: a public
+            # town that shares a private farmhouse's name keeps its heading.
+            largest_first = list(reversed(parts))
+            if not self.linked:
+                kept = []
+                for i in range(len(largest_first)):
+                    prefix = tuple(fold(x) for x in largest_first[:i + 1])
+                    at = self._places_at_full_path().get(prefix, set())
+                    if at and not (at & self.place_pages) and at & set(self.place_restrictions):
+                        continue
+                    kept.append(largest_first[i])
+                largest_first = kept
+            text_path[lid] = tuple(largest_first)
+
+        # Every place's full path, largest first, whether it hangs by
+        # `within:` or by its text, so "Fairview, Kansas, USA" finds the
+        # registered Kansas that sits `within:` the registered USA instead
+        # of making a second Kansas heading beside it.
+        full_path: dict[str, tuple[str, ...]] = {}
+
+        def path_of(lid: str, seen: frozenset = frozenset()) -> tuple[str, ...]:
+            if lid in full_path:
+                return full_path[lid]
+            name = str(self.place_meta[lid]['name'] or '')
+            parent = parent_of.get(lid)
+            if parent is not None and parent not in seen:
+                path = path_of(parent, seen | {lid}) + (name,)
+            else:
+                path = text_path.get(lid, ()) + (name,)
+            full_path[lid] = path
+            return path
+
+        registered_at: dict[tuple[str, ...], str] = {}
+        for lid in pages:
+            registered_at.setdefault(tuple(fold(x) for x in path_of(lid)), lid)
+
+        nodes: dict[tuple, dict] = {}
+        child_keys: dict[tuple, list[tuple]] = {}
+        roots: list[tuple] = []
+
+        def node(key: tuple, name: str, href: str | None) -> dict:
+            if key not in nodes:
+                nodes[key] = {'name': name, 'href': href, 'people': set(), 'sources': set()}
+            return nodes[key]
+
+        def attach(parent: tuple | None, key: tuple) -> None:
+            siblings = child_keys.setdefault(parent, []) if parent is not None else roots
+            if key not in siblings:
+                siblings.append(key)
+
+        for lid in pages:
+            key = ('l', lid)
+            pids, sids = self._place_tally.get(lid, (set(), set()))
+            n = node(key, str(self.place_meta[lid]['name'] or fmt_id_display(lid)),
+                     f'places/{_page_filename(lid)}')
+            n['people'] |= pids & shown_people
+            n['sources'] |= sids & shown_sources
+            if parent_of[lid] is not None:
+                attach(('l', parent_of[lid]), key)
+                continue
+            parent = None
+            path = text_path[lid]
+            for i in range(1, len(path) + 1):
+                folded = tuple(fold(x) for x in path[:i])
+                reg = registered_at.get(folded)
+                if reg is not None and reg != lid:
+                    parent = ('l', reg)    # that place attaches itself, by its own path
+                    continue
+                tkey = ('t', folded)
+                node(tkey, path[i - 1], None)
+                attach(parent, tkey)
+                parent = tkey
+            attach(parent, key)
+
+        def build(key: tuple, seen: set) -> dict:
+            seen.add(key)
+            n = nodes[key]
+            kids = [build(k, seen) for k in child_keys.get(key, []) if k not in seen]
+            kids.sort(key=lambda c: (_index_plain(c['name']), c['href'] or ''))
+            people, sources = set(n['people']), set(n['sources'])
+            for c in kids:
+                people |= c['_people']
+                sources |= c['_sources']
+            return {'name': n['name'], 'href': n['href'], 'children': kids,
+                    'people': len(people), 'sources': len(sources),
+                    '_people': people, '_sources': sources}
+
+        seen: set = set()
+        tree = [build(k, seen) for k in roots]
+        # A `within:` loop leaves its places unreached from any root: list
+        # them at the top rather than lose them.
+        tree += [build(('l', lid), seen) for lid in pages if ('l', lid) not in seen]
+        tree.sort(key=lambda c: (_index_plain(c['name']), c['href'] or ''))
+        return tree
+
+    def build_places_index(self) -> None:
+        """`places.html` (TOOLING §12, "Indexes"): every place with a page,
+        as a tree from country down to address (`_place_tree`), each with
+        how many people and records are tied to it, a box that finds a
+        place by name, and a sort by name or by number of people. The map
+        (`map.html`) is the map view; places with no position are listed
+        under it there."""
+        tree = self._place_tree()
+
+        def strip(nodes: list[dict]) -> int:
+            total = 0
+            for n in nodes:
+                n.pop('_people', None)
+                n.pop('_sources', None)
+                total += (1 if n['href'] else 0) + strip(n['children'])   # headings are not places
+            return total
+
+        total = strip(tree)
+        self._write_page(self.out_dir / 'places.html', 'places.html', {
+            'root_prefix': '.', 'linked': self.linked, 'tree': tree,
+            'count_text': _index_count_text(total, total, ('place', 'places')),
+            'has_map': self._map_data() is not None, 'nav_current': 'places'})
 
     # - the statistics page (`site: statistics: true`) -
 
@@ -15009,10 +15533,72 @@ class _SiteBuilder:
             if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
                 continue
             lid = normalize_id(str(r['place_id'] or ''))
+            if not self.linked and self._names_restricted_place(lid, r['place_text']):
+                continue   # a private address: the line names no birthplace rather than it
             label = self._place_label(r['place_text'], lid if lid in self.place_pages else None)
             if label:
                 return label
         return ''
+
+    def _names_restricted_place(self, lid: str, place_text) -> bool:
+        """Does a claim's place point at a place a shared build holds back
+        (SPEC §15)?
+
+        The surname pages and the line beside each name in the search list
+        print a birthplace in words, and that line is in a file every
+        visitor downloads. The claim's registered place decides
+        (`place_restrictions` already counts a place `within:` a restricted
+        one). With no registered place, the written words decide only when
+        they spell one registered place's whole path ("9 Hidden Lane,
+        Fairview, Kansas, USA") and that place carries a `restricted:`
+        marker of its own or above it. A bare name never decides: a public
+        town may share its name with a private farmhouse, and the address
+        rule holds back a town only for want of linked records, which
+        written words do not change."""
+        if lid:
+            return lid in self.place_restrictions
+        text = str(place_text or '').strip()
+        if not text or not self.place_restrictions:
+            return False
+        path = tuple(fold_accents(part).lower().strip()
+                     for part in reversed(text.split(',')) if part.strip())
+        found = self._places_at_full_path().get(path, set())
+        if len(found) != 1:
+            return False
+        restriction = self.place_restrictions.get(next(iter(found)))
+        return restriction is not None and restriction.reason != PLACE_DERIVED
+
+    def _place_full_path(self, lid: str, seen: frozenset = frozenset()) -> tuple[str, ...]:
+        """A registered place's whole path, largest first and folded for
+        matching: its `within:` chain of registered places, then the
+        `hierarchy:` text above the top one ("usa", "kansas", "breton
+        county", "fairview", "9 hidden lane"). Restricted places count
+        too, so a path can be checked against them."""
+        if lid in self._full_path_cache:
+            return self._full_path_cache[lid]
+        row = self.place_meta[lid]
+        name = fold_accents(str(row['name'] or '')).lower().strip()
+        within = normalize_id(str(row['within'])) if row['within'] else ''
+        if within and within in self.place_meta and within not in seen:
+            path = self._place_full_path(within, seen | {lid}) + (name,)
+        else:
+            parts = [fold_accents(x).lower().strip()
+                     for x in str(row['hierarchy'] or '').split(',') if x.strip()]
+            if parts and parts[0] == name:
+                parts = parts[1:]
+            path = tuple(reversed(parts)) + (name,)
+        self._full_path_cache[lid] = path
+        return path
+
+    def _places_at_full_path(self) -> dict[tuple[str, ...], set[str]]:
+        """Every registered place by its whole path (`_place_full_path`);
+        two places on one path share an entry."""
+        if self._full_path_index is None:
+            index: dict[tuple[str, ...], set[str]] = {}
+            for lid in self.place_meta:
+                index.setdefault(self._place_full_path(lid), set()).add(lid)
+            self._full_path_index = index
+        return self._full_path_index
 
     def _surname_records(self, pids: list[str], page_dir: Path) -> tuple[list[dict], int]:
         """The records that mention the group's people: published sources
@@ -15074,10 +15660,13 @@ class _SiteBuilder:
 
     def build_surname_pages(self) -> None:
         """Write `surnames/{slug}.html` for every family name the build shows
-        a person for, plus `surnames/index.html` (TOOLING §12). Nothing is
-        written when no name qualifies: an empty page would reveal that a name
-        exists only because someone hidden carries it. `_reset_targets`
-        clears the folder on every rebuild."""
+        a person for (TOOLING §12); the People index (`people.html`) is the
+        way to them. Each lists its people in birth order, each with the
+        name as the family knew her ("Edith Louise (Hartley) Bradford") and
+        how she is related to the home person, 50 at a time in the browser.
+        Nothing is written when no name qualifies: an empty page would
+        reveal that a name exists only because someone hidden carries it.
+        `_reset_targets` clears the folder on every rebuild."""
         groups = self._surname_groups()
         if not groups:
             return
@@ -15096,8 +15685,17 @@ class _SiteBuilder:
                 d = _search_year(vitals[pid].get('death'))
                 years = f'{b}-{d}' if b and d else f'b. {b}' if b else f'd. {d}' if d else ''
                 name = self.person_meta[pid]['name'] or fmt_id_display(pid)
+                full = self._maiden_form(pid, name)
+                if full != name and pid in self.person_pages:
+                    href = html.escape(_rel_href(self.persons_dir / _page_filename(pid), page_dir),
+                                       quote=True)
+                    link = f'<a href="{href}">{_escape(full)}</a>'
+                else:
+                    link = self._person_link(pid, page_dir)
+                kin = self._kin_words(pid)
                 rows.append({'sort': (b or '9999', name.lower(), pid), 'years': years,
-                             'html': self._markup(self._person_link(pid, page_dir)),
+                             'html': self._markup(link),
+                             'kin': self._distinguishing_line(pid) if kin else '',
                              'place': self._surname_birthplace(pid)})
             rows.sort(key=lambda r: r['sort'])
             places = [{'html': self._markup(self.render_token(fmt_id_display(lid), page_dir)),
@@ -15108,12 +15706,9 @@ class _SiteBuilder:
                 'also': grp['also'], 'count': len(pids), 'first': first, 'last': last,
                 'places': places, 'prose': self._surname_note(grp['slug'], page_dir),
                 'people': rows, 'records': records, 'more_records': more_records})
-        self._write_page(page_dir / 'index.html', 'surnames.html', {
-            'root_prefix': '..', 'linked': self.linked,
-            'groups': [{'display': g['display'], 'count': len(g['pids']),
-                        'href': f'{g["slug"]}.html'} for g in
-                       sorted(groups, key=lambda g: (fold_accents(g['display']).lower(),
-                                                     g['slug']))]})
+        # The old list of family names lived here; a bookmark to it now
+        # lands on the People page, which lists them.
+        self._write_page(page_dir / 'index.html', 'surnames-moved.html', {'root_prefix': '..'})
 
     def _page_count(self) -> int:
         """How many pages a build writes: one per source, person, place and
@@ -15121,8 +15716,10 @@ class _SiteBuilder:
         search is on, plus graves.html when anyone has a grave to list, plus
         calendar.html when the calendar is on (not in the workbench), plus
         statistics.html when statistics are on, plus questions.html when the
-        questions page is on, plus map.html when a place has a pin. `run()` and `--dry-run` both
-        report this one number."""
+        questions page is on, plus map.html when a place has a pin, plus one
+        page per surname and surnames/index.html, plus the indexes (people.html, places.html,
+        sources.html, and events.html when an event is shown). `run()` and
+        `--dry-run` both report this one number."""
         return (len(self.source_pages) + len(self.person_pages) + len(self.place_pages)
                 + len(self.event_views)
                 + 2 + (1 if self.show_search else 0) + (1 if self._graves() else 0)
@@ -15131,7 +15728,12 @@ class _SiteBuilder:
                 + (1 if self.show_statistics else 0)
                 + (1 if self.show_questions else 0)
                 + (1 if self._map_data() else 0)
-                + (len(self._surname_groups()) + 1 if self._surname_groups() else 0))
+                # one page per surname and surnames/index.html, which sends
+                # an old bookmark on to people.html
+                + (len(self._surname_groups()) + 1 if self._surname_groups() else 0)
+                # people.html, places.html and sources.html, and events.html
+                # when there is an event to list.
+                + 3 + (1 if self.event_views else 0))
 
     def _wall_calendar_on(self) -> bool:
         """Does this build write calendar.html? With `site: calendar` on, yes,
@@ -15162,8 +15764,8 @@ class _SiteBuilder:
                 # Nav link to questions.html (base.html): only when this
                 # build writes that page, so the link never points nowhere.
                 'questions_page_built': self.show_questions,
-                # The "Surnames" link in the header: only when a page exists.
-                'show_surnames': bool(self._surname_groups()),
+                # The "Events" link in the header: only when events.html is built.
+                'has_events': bool(self.event_views),
             }
             # Workbench chrome (serve only). base.html gates the serve bar, the
             # CSRF meta tag, the workbench assets, and the modal templates on
@@ -15225,6 +15827,11 @@ class _SiteBuilder:
         self.build_index_page()
         if self._wall_calendar_on():
             self.build_wall_calendar_page()
+        # The indexes come after every place page, whose lists they count.
+        self.build_people_index()
+        self.build_places_index()
+        self.build_sources_index()
+        self.build_events_index()
         if self.show_search:
             self.build_search_page()
         if self.show_statistics:
@@ -15265,7 +15872,11 @@ class _SiteBuilder:
                 # removes the old page (the search data lives in data/).
                 self.out_dir / 'search.html',
                 # Same for statistics: switching it off removes the old page.
-                self.out_dir / 'statistics.html']
+                self.out_dir / 'statistics.html',
+                # The indexes; events.html is listed when no event is left
+                # to list, so its old page goes.
+                self.out_dir / 'people.html', self.out_dir / 'places.html',
+                self.out_dir / 'sources.html', self.out_dir / 'events.html']
 
     def reset_preview(self) -> list[str]:
         """Names of the existing files/subtrees a rebuild would first remove,
