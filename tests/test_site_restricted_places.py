@@ -3,9 +3,10 @@ test_site_restricted_places.py: restricted places on the family site
 (SPEC §15 "Restricted places", §19, §21; TOOLING §12).
 
 What the owner gets: a relative's current address can sit in the registry
-without the shared site gathering the people around it. The address keeps
-its name wherever a record writes it, but it has no page, no link, no map pin,
-no search entry and none of its coordinates. An address where only living or
+without the shared site gathering the people around it. A claim there shows
+the town it sits in (a record's own wording is still published as written),
+and the address has no page, no link, no map pin, no search entry and none of
+its coordinates. An address where only living or
 private people are recorded is held back with no marker; `restricted: false`
 puts back a town the address rule caught by mistake. His own linked preview
 keeps every place's page and says why the shared site leaves it out.
@@ -123,10 +124,14 @@ class SharedBuildTests(unittest.TestCase):
         self.assertEqual([p['id'] for p in data['places']], [FAIRVIEW])
         self.assertEqual([p['id'] for p in data.get('unmapped', [])], [])
 
-    def test_the_deceased_residents_claim_shows_the_address_as_written_unlinked(self):
+    def test_the_deceased_residents_claim_keeps_its_words_and_names_the_town(self):
+        # The claim's wording is the owner's and prints as written; its
+        # place is the restricted house, which shows as Fairview (SPEC 15).
         page = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
         line = next(ln for ln in page.splitlines() if '214 North 5th Street' in ln)
-        self.assertNotIn('<a ', line.split('<sup')[0])
+        self.assertIn(f'at <a href="../places/{FAIRVIEW}.html">Fairview</a>', line)
+        self.assertNotIn(MARKED, line)
+        self.assertNotIn('Fairview, Kansas', line)   # the house's written place_text
 
     def test_fairview_lists_neither_address_and_labels_the_row_at_fairview(self):
         page = (self.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
