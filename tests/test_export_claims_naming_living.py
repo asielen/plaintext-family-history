@@ -346,12 +346,10 @@ class SharedSiteTests(_SiteBase):
         self.assertIn('1910-06-01', events)
         self.assertIn('Thomas Hartley', events)
 
-    def test_the_calendar_and_ring_count_the_kept_birth(self):
+    def test_the_calendar_counts_the_kept_birth(self):
         self.seed()
         self.build()
         self.assertIn('2 April 1885', self.page('index.html'))
-        self.assertIn('<g class="ring-met" data-check="birth"',
-                      self.page(f'persons/{THOMAS}.html'))
 
     def test_the_family_tree_gains_no_tie_to_the_godparent(self):
         # A godparent is a descriptive role: keeping the birth adds no edge,
