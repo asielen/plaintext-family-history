@@ -11370,7 +11370,6 @@ class _SiteBuilder:
             return False
         return bool(hi) and hi < when
 
-<<<<<<< HEAD
     # - the Family section: one family tree, three views -
 
     def _person_family_tree(self, pid: str, page_dir: Path) -> dict | None:
@@ -11570,8 +11569,6 @@ class _SiteBuilder:
             out[s] = ', '.join(parts)
         return out
 
-=======
->>>>>>> plaintext-family-history/master
     def _person_hypothesis_ties(self, pid: str, page_dir: Path,
                                 skip: dict[str, set] | None = None) -> dict[str, list[str]]:
         """Workbench-only companion to `_person_family_strip`: this person's
