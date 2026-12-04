@@ -1111,6 +1111,64 @@ class PacketTests(unittest.TestCase):
         self.assertTrue((photos_out / 'scan-front.jpg').exists())
         self.assertTrue((photos_out / 'scan-back.jpg').exists())
 
+    def _seed_photo_with_left_out_relative(self, marker: str) -> None:
+        """Thomas (p-aaaaaaaaaa) alone on solo.jpg, and with Wilbur, whose
+        record says `restricted: {marker}`, on the front of a group photo
+        that has a back scan."""
+        self._seed_person()
+        wilbur = self._seed_person(pid='p-bbbbbbbbbb', name='Wilbur Quentin Pellow',
+                                   surname='Pellow')
+        wilbur.write_text('---\nid: p-bbbbbbbbbb\nname: Wilbur Quentin Pellow\n'
+                          f'restricted: {marker}\n---\n# Wilbur Quentin Pellow\n',
+                          encoding='utf-8')
+        self._commit_fresh()
+        photos_dir = self.archive_root / 'photos'
+        photos_dir.mkdir(parents=True, exist_ok=True)
+        for name in ('group.jpg', 'group-back.jpg', 'solo.jpg'):
+            (photos_dir / name).write_bytes(name.encode())
+        pconn = _make_photos_db(self.archive_root)
+        pconn.execute("INSERT INTO photos(path, group_id) VALUES ('photos/group.jpg', 'g1')")
+        pconn.execute("INSERT INTO photos(path, group_id) VALUES ('photos/group-back.jpg', 'g1')")
+        pconn.execute("INSERT INTO photos(path, group_id) VALUES ('photos/solo.jpg', 'g2')")
+        for path, ref, via in (('photos/group-back.jpg', 'p-aaaaaaaaaa', 'pid-keyword'),
+                               ('photos/group.jpg', 'p-bbbbbbbbbb', 'face-tag'),
+                               ('photos/solo.jpg', 'p-aaaaaaaaaa', 'pid-keyword')):
+            pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                          (path, ref, via))
+        self._commit_photos_fresh(pconn)
+        pconn.close()
+        future = time.time() + 5
+        os.utime(self.archive_root / '.cache' / 'photos.sqlite', (future, future))
+
+    def _packet_photos_and_text(self, **flags) -> tuple[set[str], str]:
+        result = packet.run_packet(self.archive_root, 'p-aaaaaaaaaa', self.out_dir,
+                                   overwrite=True, **flags)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        folder = result['packet_dir']
+        photos = {p.name for p in (folder / 'photos').glob('*')} if (folder / 'photos').is_dir() else set()
+        text = '\n'.join(p.read_text(encoding='utf-8', errors='replace')
+                         for p in folder.rglob('*') if p.is_file() and p.suffix in ('.md', '.txt'))
+        return photos, text + '\n'.join(result['messages'])
+
+    def test_a_photo_group_tagged_with_a_by_request_relative_is_left_out(self):
+        # A by-request relative vanishes from packet content (SPEC §21):
+        # the photo carries his face, and its keywords his P-id. The whole
+        # group goes, the back scan too, and nothing says why.
+        self._seed_photo_with_left_out_relative('by-request')
+        for flags in ({}, {'include_restricted': True}):
+            photos, text = self._packet_photos_and_text(**flags)
+            self.assertEqual(photos, {'solo.jpg'}, flags)
+            self.assertNotIn('pellow', text.lower())
+            self.assertNotIn('p-bbbbbbbbbb', text.lower())
+            self.assertNotIn('group', text.lower())
+
+    def test_a_plainly_restricted_relatives_photo_ships_with_the_flag(self):
+        self._seed_photo_with_left_out_relative('true')
+        photos, _text = self._packet_photos_and_text()
+        self.assertEqual(photos, {'solo.jpg'})
+        photos, _text = self._packet_photos_and_text(include_restricted=True)
+        self.assertEqual(photos, {'solo.jpg', 'group.jpg', 'group-back.jpg'})
+
     def test_photo_only_living_person_gets_caution(self):
         self._seed_person()
         self._seed_person(pid='p-bbbbbbbbbb', name='Photo Only Living', living='true', surname='Other')
