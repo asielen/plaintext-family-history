@@ -182,8 +182,8 @@ class SharedEventTests(unittest.TestCase):
         table = _section(self.wedding, 'who-was-there')
         rows = [_text(r) for r in re.findall(r'<tr>(.*?)</tr>', table, re.S)][1:]
         margaret = next(r for r in rows if r.startswith('Margaret A. Cole'))
-        self.assertIn("Thomas Edward Hartley's wife", margaret)
-        self.assertIn('No page yet', margaret)
+        # One phrase with the note in brackets, never "wife No page yet".
+        self.assertIn("Thomas Edward Hartley's wife (no page yet)", margaret)
         self.assertNotIn('Not in the tree', self.wedding)
         self.assertEqual(_text(_facts(self.r1962)['Who']), '2 people, none with a page, see who')
 
@@ -208,7 +208,7 @@ class SharedEventTests(unittest.TestCase):
         thomas = next(r for r in rows if r.startswith('Thomas Edward Hartley'))
         self.assertIn('Spouse', thomas)
         margaret = next(r for r in rows if r.startswith('Margaret A. Cole'))
-        self.assertIn('No page yet', margaret)        # a stub, in the tree
+        self.assertIn('no page yet', margaret)        # a stub, in the tree
 
     def test_a_living_relative_is_not_in_the_table_or_the_count(self):
         # The funeral names Carol and Alex, both living unknown.

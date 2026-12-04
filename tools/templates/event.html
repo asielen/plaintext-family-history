@@ -57,7 +57,7 @@
       <tr>
         <td>{{ p.html }}</td>
         {% if event.has_roles %}<td>{{ p.role }}</td>{% endif %}
-        <td>{{ p.kin }}{% if not p.has_page %}{% if p.kin %} {% endif %}<span class="empty">No page yet</span>{% endif %}</td>
+        <td>{% if p.kin %}{{ p.kin }}{% if not p.has_page %} <span class="empty">(no page yet)</span>{% endif %}{% elif not p.has_page %}<span class="empty">No page yet</span>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
