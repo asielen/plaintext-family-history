@@ -923,7 +923,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "5c7f50de05609744132e78e0b63b939beaba3b0c6320553a18d13b0e7c37a3d7",
+      "sha256": "2c3baeb8fbf461d2797771284ddd2cf37a9650d4f3154256448a520303b33639",
       "spec_version": "2.61",
       "src": "tools/lint.py"
     },
@@ -1238,7 +1238,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "a451a903fa95f15d295e77b81ea366dc7771743c8a934a1fd3a89c937716aba7",
+      "sha256": "a0e35a73bd9a2d1e659a86c8a5013f30474f0ffe92a130be1c3d6bff021ece22",
       "spec_version": "2.61",
       "src": "tools/site.py"
     },
@@ -1799,14 +1799,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "1f11e31a5ebff1c3ceb237580a9961b4bce7d07735c775568312b86af336f12d",
+      "sha256": "b5f158bef1b03b633a4a94f374003414204e55a6dbf4b478a4c236d49106b65d",
       "spec_version": "2.61",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "95a6a8e1e8a429bee84764b0ade8859c9ca0e250851a233702876ba45bda3ec0",
+      "sha256": "a50414e939566fdf0ced142457953bac5b611b0b458c5bc90222977ee07bba30",
       "spec_version": "2.61",
       "src": "TOOLING.md"
     },

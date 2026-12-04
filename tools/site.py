@@ -5327,6 +5327,9 @@ def _tile_note(roles: list) -> str:
         return ''
     has_back = any(_version_parts(r)[0] == 'back' for r in roles)
     return 'Front + back' if n == 2 and has_back else f'{n} versions'
+# Why a hand-placed photo would otherwise be held back, when the hold is a
+# face named for someone who may be living or private (never the person).
+_FACE_NAME_REASON = 'it has a face whose name may be someone living or kept private'
 
 
 def photo_page_name(group_key: str) -> str:
@@ -5588,6 +5591,10 @@ class _SiteBuilder:
         # Photo groups with a face named for someone who must stay private
         # (`_group_face_names_redacted`), read once per group.
         self._face_named_redacted: dict[str, bool] = {}
+        # Photo group -> a path to name it by, for each photo held only
+        # because a face's name is shared with a private person (a closing note).
+        self._face_name_notes: dict[str, str] = {}
+        self._face_name_placed: set[str] = set()   # of those, placed by hand
         # The photo pages (`_photo_page_groups`): group key -> the row its
         # tiles show; and, per group, the pages whose strips showed it.
         self._photo_pages: dict[str, sqlite3.Row] | None = None
@@ -10624,6 +10631,11 @@ class _SiteBuilder:
         tied = [t for t in self._related_people_of(conn, keys) if self._pid_is_redacted(t)]
         if tied:
             return not self._hand_pick_allows(alias_path, self._related_reason(tied))
+        # A face on any version named for someone who may be living or
+        # private holds it too (SPEC §20 rule 8), here as on the strips.
+        gkey = self._path_group_key(alias_path)
+        if self._group_face_names_redacted(gkey):
+            return not self._face_name_hand_placed(alias_path, gkey)
         return False
 
     def _related_people_of(self, conn: sqlite3.Connection, keys) -> set[str]:
@@ -11347,25 +11359,57 @@ class _SiteBuilder:
         yet one of them may be the living cousin. The photo then stays off
         the shared build like any photo showing a living person, and its box
         is never labelled "Unidentified", which would invite a relative to
-        name him (SPEC §20 rule 8)."""
+        name him (SPEC §20 rule 8).
+
+        A face tag settles the name, as it does for `_region_is_person`: when
+        a person's `face_tags:` carries the name, only the tagged people are
+        asked, so tagging the Leo who died releases the photo. Only a name no
+        tag carries falls back to the people of that name. A photo held for a
+        name several people share is noted (`_face_name_notes`), so the owner
+        can settle it with `fha photoindex tag-person`. Read from the fresh
+        catalog, else the out-of-date one, like the other holds."""
         if key in self._face_named_redacted:
             return self._face_named_redacted[key]
         held = False
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
         try:
-            names = [r[0] for r in self.photos_conn.execute(
-                'SELECT fr.name FROM photo_face_regions fr JOIN photos ph ON ph.path = fr.path '
-                'WHERE ph.group_id = ? OR ph.path = ?', (key, key)) if r[0]]
+            rows = conn.execute(
+                'SELECT fr.name, ph.path FROM photo_face_regions fr JOIN photos ph ON ph.path = fr.path '
+                'WHERE ph.group_id = ? OR ph.path = ? ORDER BY ph.path', (key, key)).fetchall()
         except (sqlite3.DatabaseError, AttributeError):
-            names = []
-        if names:
+            rows = []
+        if rows:
             tags, by_name = self._face_names()
-            for name in names:
-                if any(self._pid_is_redacted(pid)
-                       for pid in tags.get(name, set()) | by_name.get(name, set())):
+            # The people a `p-` keyword names on the photo (what `fha
+            # photoindex tag-person` writes): that settles a shared name too.
+            try:
+                keyed = {r[0] for r in conn.execute(
+                    'SELECT pp.person_ref FROM photo_people pp JOIN photos ph ON ph.path = pp.path '
+                    "WHERE (ph.group_id = ? OR ph.path = ?) AND pp.via = 'pid-keyword'", (key, key))}
+            except sqlite3.DatabaseError:
+                keyed = set()
+            for name, path in rows:
+                if not name:
+                    continue
+                people = tags.get(name) or by_name.get(name, set())
+                if len(people) > 1 and people & keyed:
+                    people = people & keyed
+                if any(self._pid_is_redacted(pid) for pid in people):
                     held = True
+                    if len(people) > 1:
+                        self._face_name_notes.setdefault(key, _live_alias(path))
                     break
         self._face_named_redacted[key] = held
         return held
+
+    def _face_name_hand_placed(self, path: str, key: str) -> bool:
+        """`_hand_pick_allows` for the face-name hold. A photo the owner
+        placed by hand shows with the usual warning, and the closing note
+        for held photos leaves it out: the warning already speaks for it."""
+        if not self._hand_pick_allows(path, _FACE_NAME_REASON):
+            return False
+        self._face_name_placed.add(key)
+        return True
 
     def _photo_row_has_withheld_source(self, alias_path: str) -> bool:
         """`_file_has_withheld_source` for a catalog row, by its stored path."""
@@ -12691,6 +12735,10 @@ class _SiteBuilder:
                 if not self._hand_pick_allows(path, self._shows_reason(ref['person_ref'])):
                     return False
                 break
+        # A face named for someone who may be living or private (SPEC §20 rule 8).
+        if self._group_face_names_redacted(row['group_id'] or path):
+            if not self._face_name_hand_placed(path, row['group_id'] or path):
+                return False
         if self._group_related_redacted(row['group_id'] or path):
             mark = self._photo_marks().get(row['group_id'] or path) or {'related': set()}
             tied = [t for t in mark['related'] if t.startswith('p-') and self._pid_is_redacted(t)]
@@ -17194,6 +17242,17 @@ class _SiteBuilder:
         # After every strip, so each photo page can say where it appears.
         self.build_photo_pages()
         self.build_gallery_pages()
+        if not self.linked:
+            # One note per photo held only because a face's name is shared
+            # with someone private: the photo is named, never the person.
+            for path in sorted({p for k, p in self._face_name_notes.items()
+                                if k not in self._face_name_placed}):
+                self.messages.append(
+                    f'NOTE: the photo {path} is left off the shared site because a face on it '
+                    'carries a name that more than one person in the archive has, and one of '
+                    'them is living or kept private. If the face is someone who has died, say who '
+                    "with `fha photoindex tag-person` or in that person's `face_tags:`, "
+                    'then build again.')
         if self._unmarked_left_out and not self.linked:
             n = len(self._unmarked_left_out)
             self.messages.append(

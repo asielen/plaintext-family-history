@@ -6296,6 +6296,11 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
             people_refs = conn.execute(
                 'SELECT DISTINCT path, person_ref FROM photo_people').fetchall()
             people_rows = sorted({(path,) for path, _ref in people_refs})
+            try:
+                face_rows = conn.execute(
+                    'SELECT path, name FROM photo_face_regions').fetchall()
+            except sqlite3.Error:   # a catalog from before face regions
+                face_rows = []
         finally:
             conn.close()
     except sqlite3.Error:
@@ -6381,6 +6386,7 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
     shipping = {key for key, g in groups.items()
                 if g['publish'] or g['source'] or _mode == 'all'}
     _check_hand_picked_related(registry, findings, photo_rows, keyword_rows, people_refs,
+                               face_rows=face_rows,
                                shipping_groups=shipping)
     fha_yaml = registry.archive_root / 'fha.yaml'
     for key, name in sorted(listed.items()):
@@ -6523,7 +6529,7 @@ def _source_kept_off(meta) -> bool:
 
 def _check_hand_picked_related(registry: Registry, findings: list[Finding],
                                photo_rows, keyword_rows, people_refs,
-                               shipping_groups=frozenset()) -> None:
+                               shipping_groups=frozenset(), face_rows=()) -> None:
     """W197: a photo the owner placed by hand (an embed in writing, a
     `profile_photo:`, `site.hero`) shows a living, unknown or private person,
     is marked `RELATED:` to one, or comes from a record the shared site keeps
@@ -6549,6 +6555,37 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
             reasons.setdefault(by_path[path][0], set()).add(
                 'shows a person who asked to be left out' if pid in asked
                 else 'shows someone living, whose status is unknown, or who is kept private')
+    # A face whose name may be someone private holds the photo on the site
+    # (SPEC §20 rule 8): a person's `face_tags:` settles the name, else the
+    # people of that name; a `p-` keyword on the photo narrows a shared one.
+    if face_rows:
+        tags: dict[str, set[str]] = {}
+        names: dict[str, set[str]] = {}
+        for pid, meta in registry.person_meta.items():
+            if not isinstance(meta, dict):
+                continue
+            for tag in meta.get('face_tags') or []:
+                if isinstance(tag, str) and tag.strip():
+                    tags.setdefault(tag.strip(), set()).add(pid)
+            spelled = [meta.get('name')] + list(meta.get('name_variants') or [])
+            for v in spelled:
+                v = v.get('value') if isinstance(v, dict) else v
+                if isinstance(v, str) and v.strip():
+                    names.setdefault(v.strip(), set()).add(pid)
+        keyed: dict[str, set[str]] = {}
+        for path, pid in people_refs:
+            if path in by_path:
+                keyed.setdefault(by_path[path][0], set()).add(normalize_id(str(pid or '')))
+        for path, name in face_rows:
+            if path not in by_path or not name:
+                continue
+            group = by_path[path][0]
+            who = tags.get(name) or names.get(name, set())
+            if len(who) > 1 and who & keyed.get(group, set()):
+                who = who & keyed[group]
+            if who & private:
+                reasons.setdefault(group, set()).add(
+                    'has a face whose name may be someone living or kept private')
     kept_off_reason = 'comes from a record kept off the shared site'
     dna_reason = 'is DNA evidence'
     # The sources the records alone keep off the site (restricted, DNA,
