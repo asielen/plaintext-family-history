@@ -54,7 +54,11 @@
     {%- if person.contribute_href %} <a href="{{ person.contribute_href }}">Tell me what you know</a>.{% endif %}</p>
   {% endif %}
 
+  {#- Key facts and the family sentences sit side by side on a wide
+      screen, one over the other on a phone. -#}
+  {% if person.summary or person.family_sentences %}<div class="person-facts">{% endif %}
   {% if person.summary %}
+  <div class="person-facts-main">
   <p class="facts-head" id="key-facts">Key facts</p>
   <dl class="summary">
     {% for row in person.summary %}
@@ -75,7 +79,15 @@
     {%- endif %}
     {% endfor %}
   </dl>
+  </div>
   {% endif %}
+  {% if person.family_sentences %}
+  <div class="family-sentences">
+  <p class="facts-head">Family</p>
+  {% for s in person.family_sentences %}<p>{{ s }}</p>
+  {% endfor %}</div>
+  {% endif %}
+  {% if person.summary or person.family_sentences %}</div>{% endif %}
   {%- if person.burial_visit %}{% set bv = person.burial_visit %}
   <p class="burial-visit">Buried at {{ bv.html }}{% if bv.hierarchy %}, {{ bv.hierarchy }}{% endif %}.
     <a href="{{ bv.map_url }}">Map</a> &middot; <a href="{{ bv.directions_url }}">Directions</a></p>

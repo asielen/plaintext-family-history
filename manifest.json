@@ -706,7 +706,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "5243ab6571e42b489318cb2ebd9141110918317735ab2f1bebb548c5879d1f77",
+      "sha256": "c92e0fe724debc2ccb9ebadd3abd17f4dab8cdbb94e55f647e3a1bd9b3b98e72",
       "spec_version": "2.58",
       "src": "design/styles.css"
     },
@@ -720,7 +720,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "c0ba8dc349930a6c3cbce2f4ddc05da70ab9569f2f7d5a23b60dc29248b04ce7",
+      "sha256": "74b170722af39ac82c815217d3ad97c3fa0ab488ba0e9d0fe28ee7f0d1005313",
       "spec_version": "2.58",
       "src": "docs/DESIGN.md"
     },
@@ -734,7 +734,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "573afdbe7c74ecbdf2c3a69af9f820fba1232081e1a5b8de1cb084ccf1a3d148",
+      "sha256": "76019b853bdcfa433158a2dc9eded1b03be627d980831d735298a64b548fbcf1",
       "spec_version": "2.58",
       "src": "tools/_lib.py"
     },
@@ -1238,7 +1238,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "36d77df1fdb3784d46b9d2b0cddc84eca83012491cfb1d623c012c924479455a",
+      "sha256": "a9008b73ecc05031b2d30bc1118077b55e05875318f49a14f55c1528754417b6",
       "spec_version": "2.58",
       "src": "tools/site.py"
     },
@@ -1399,7 +1399,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "921ef4d47c65560bcbe42ae6f6689dabaf8aa9c31646849b2a86b3492fc99aab",
+      "sha256": "be04f8b1057642950e68e11a96274f00b6dad104b08fdf5a81eae8223cf92913",
       "spec_version": "2.58",
       "src": "tools/templates/person.html"
     },
@@ -1771,7 +1771,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "44edf9010515f3168589f29a2a3ad4b726bc39f173536855b05e4066d91079c9",
+      "sha256": "737341a33fdf0b91e2f5cb424ee02a237ccdf48275156fa3d5f49a1cca46cd44",
       "spec_version": "2.58",
       "src": "TOOLING.md"
     },

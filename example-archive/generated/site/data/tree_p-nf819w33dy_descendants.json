@@ -1,0 +1,363 @@
+{
+  "version": 2,
+  "seed": "p-nf819w33dy",
+  "mode": "descendants",
+  "nodes": [
+    {
+      "p_id": "p-nf819w33dy",
+      "name": "Louisa May Denton",
+      "sex": "F",
+      "vitals": {
+        "birth": null,
+        "death": "1948-03-02"
+      },
+      "url": "p-nf819w33dy.html",
+      "photo": null,
+      "line_confidence": null
+    },
+    {
+      "p_id": "p-6f7g8h9jka",
+      "name": "Warren Calvin Hartley",
+      "sex": "M",
+      "vitals": {
+        "birth": null,
+        "death": null
+      },
+      "url": null,
+      "photo": null,
+      "line_confidence": "high"
+    },
+    {
+      "p_id": "p-8h9jkambne",
+      "name": "Harriet Frances Webb",
+      "sex": "F",
+      "vitals": {
+        "birth": null,
+        "death": null
+      },
+      "url": null,
+      "photo": null,
+      "line_confidence": "medium"
+    },
+    {
+      "p_id": "p-fa7541e871",
+      "name": "Calvin George Hartley",
+      "sex": "M",
+      "vitals": {
+        "birth": null,
+        "death": null
+      },
+      "url": null,
+      "photo": "../media/profiles/60efc608a66d966e.jpg",
+      "line_confidence": null
+    },
+    {
+      "p_id": "p-htyn3mpg9g",
+      "name": "Ada Jane Hartley",
+      "sex": "F",
+      "vitals": {
+        "birth": null,
+        "death": null
+      },
+      "url": null,
+      "photo": null,
+      "line_confidence": "medium"
+    },
+    {
+      "p_id": "p-wrpdnf9nhn",
+      "name": "Nora Pryor",
+      "sex": "F",
+      "vitals": {
+        "birth": "1896",
+        "death": null
+      },
+      "url": null,
+      "photo": null,
+      "line_confidence": "high"
+    },
+    {
+      "p_id": "p-pk4bz9swq7",
+      "name": "Edwin Pryor",
+      "sex": "M",
+      "vitals": {
+        "birth": null,
+        "death": "1901"
+      },
+      "url": null,
+      "photo": null,
+      "line_confidence": null
+    },
+    {
+      "p_id": "p-5e6f7g8h9j",
+      "name": "Edith Louise Hartley",
+      "sex": "F",
+      "vitals": {
+        "birth": null,
+        "death": null
+      },
+      "url": null,
+      "photo": null,
+      "line_confidence": "medium"
+    },
+    {
+      "p_id": "p-7g8h9jkamb",
+      "name": "Clara Mabel Frost",
+      "sex": "F",
+      "vitals": {
+        "birth": null,
+        "death": null
+      },
+      "url": null,
+      "photo": "../media/profiles/5ff910386b4e755e.jpg",
+      "line_confidence": "medium"
+    },
+    {
+      "p_id": "p-2b3c4d5e6f",
+      "name": "James Robert Bradford",
+      "sex": "M",
+      "vitals": {
+        "birth": "1955-03-15",
+        "death": "2015-11-03"
+      },
+      "url": "p-2b3c4d5e6f.html",
+      "photo": null,
+      "line_confidence": "medium"
+    },
+    {
+      "p_id": "p-4d5e6f7g8h",
+      "name": "George Arthur Bradford",
+      "sex": "M",
+      "vitals": {
+        "birth": null,
+        "death": null
+      },
+      "url": null,
+      "photo": null,
+      "line_confidence": "medium"
+    },
+    {
+      "p_id": "private-1",
+      "name": "Private",
+      "private": true,
+      "sex": null,
+      "vitals": {
+        "birth": null,
+        "death": null
+      },
+      "url": null,
+      "line_confidence": null
+    }
+  ],
+  "edges": [
+    {
+      "type": "child",
+      "from": "p-nf819w33dy",
+      "to": "p-6f7g8h9jka",
+      "claim_id": "c-5ae46e4yv6",
+      "subtype": "step",
+      "genetic": false,
+      "kind": "legal",
+      "confidence": "high",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-fa7541e871+p-nf819w33dy"
+    },
+    {
+      "type": "child",
+      "from": "p-nf819w33dy",
+      "to": "p-htyn3mpg9g",
+      "claim_id": "c-5taq0e7251",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "medium",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-fa7541e871+p-nf819w33dy"
+    },
+    {
+      "type": "child",
+      "from": "p-nf819w33dy",
+      "to": "p-wrpdnf9nhn",
+      "claim_id": "c-zybr22xfbt",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "high",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-nf819w33dy+p-pk4bz9swq7"
+    },
+    {
+      "type": "spouse",
+      "from": "p-nf819w33dy",
+      "to": "p-fa7541e871",
+      "claim_id": "c-ks3xwbqnwk",
+      "subtype": null,
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "high",
+      "dates": {
+        "start": "1903-09-10",
+        "end": "1948-03-02"
+      },
+      "family": "fam:p-fa7541e871+p-nf819w33dy"
+    },
+    {
+      "type": "spouse",
+      "from": "p-nf819w33dy",
+      "to": "p-pk4bz9swq7",
+      "claim_id": "c-v1jb5tfemd",
+      "subtype": null,
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "medium",
+      "dates": {
+        "start": "1895-01-01",
+        "end": "1901-01-01"
+      },
+      "family": "fam:p-nf819w33dy+p-pk4bz9swq7"
+    },
+    {
+      "type": "child",
+      "from": "p-6f7g8h9jka",
+      "to": "p-5e6f7g8h9j",
+      "claim_id": "c-fc0000001a",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "medium",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-6f7g8h9jka+p-7g8h9jkamb"
+    },
+    {
+      "type": "child",
+      "from": "p-5e6f7g8h9j",
+      "to": "p-2b3c4d5e6f",
+      "claim_id": "c-fc0000002b",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "high",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-4d5e6f7g8h+p-5e6f7g8h9j"
+    },
+    {
+      "type": "spouse",
+      "from": "p-2b3c4d5e6f",
+      "to": "private-1",
+      "claim_id": null,
+      "subtype": null,
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": null,
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-2b3c4d5e6f+private-1"
+    },
+    {
+      "type": "child",
+      "from": "p-8h9jkambne",
+      "to": "p-6f7g8h9jka",
+      "claim_id": "c-fa0000002b",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "medium",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-8h9jkambne+p-fa7541e871"
+    },
+    {
+      "type": "child",
+      "from": "p-fa7541e871",
+      "to": "p-6f7g8h9jka",
+      "claim_id": "c-fa0000002b",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "medium",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-8h9jkambne+p-fa7541e871"
+    },
+    {
+      "type": "child",
+      "from": "p-fa7541e871",
+      "to": "p-htyn3mpg9g",
+      "claim_id": "c-5taq0e7251",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "medium",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-fa7541e871+p-nf819w33dy"
+    },
+    {
+      "type": "child",
+      "from": "p-pk4bz9swq7",
+      "to": "p-wrpdnf9nhn",
+      "claim_id": "c-zybr22xfbt",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "high",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-nf819w33dy+p-pk4bz9swq7"
+    },
+    {
+      "type": "child",
+      "from": "p-7g8h9jkamb",
+      "to": "p-5e6f7g8h9j",
+      "claim_id": "c-fc0000001a",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "medium",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-6f7g8h9jka+p-7g8h9jkamb"
+    },
+    {
+      "type": "child",
+      "from": "p-4d5e6f7g8h",
+      "to": "p-2b3c4d5e6f",
+      "claim_id": "c-fc0000002b",
+      "subtype": "biological",
+      "genetic": true,
+      "kind": "genetic",
+      "confidence": "high",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-4d5e6f7g8h+p-5e6f7g8h9j"
+    }
+  ]
+}
