@@ -37,6 +37,7 @@ Contents:
 27. The explorer keeps its own renderer on a flextree layout
 28. Records to get: one hand-kept list, and the index entries computed
 29. A newspaper names its paper in a field of its own
+30. Who shares records: left out, not greyed out
 
 ---
 
@@ -629,3 +630,16 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Reading the paper out of the citation.** A guess from free text where a field can say it directly.
 - **Reading the paper only from `repository:`.** On a clipping kept at home it names the scrapbook, so the card would print "family collection" as if it were a paper. It is only the fallback.
 - **Rewriting older captures to move the paper into `newspaper:`.** A tool would have to guess which `repository:` values are papers.
+
+---
+
+## 30. Who shares records: left out, not greyed out
+
+**The rule.** The person page's chart of who shares records with the person draws only people the shared site would draw on its other charts. A living, unknown, restricted or by-request person is not a bubble at all, and nothing counts them. The groups come from `fha relate`'s own reading of the family, and in-laws count as close family only one marriage away.
+
+**Why.** A bubble says that someone is close to the person and shares many of their records, which is the tie the shared site keeps private even when no name is printed. Leaving the person out says nothing. Reading the groups from `fha relate` keeps the chart's words the same as the relationship line under each name.
+
+**Rejected.**
+
+- **A grey "Private" bubble.** Its size and colour would tell a visitor that a close relative shares the person's records.
+- **Grouping by the words alone** ("-in-law" means close). "Grandson-in-law" and "spouse's cousin" read as in-laws too; the chart counts the marriage steps instead.
