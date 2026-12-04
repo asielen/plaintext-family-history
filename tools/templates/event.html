@@ -15,19 +15,11 @@
   <h1>{{ event.title }}</h1>
   {% if event.summary_html %}<div class="person-summary record-summary">{{ event.summary_html }}</div>{% endif %}
 
-  {% if event.facts or event.map_embed_url or event.series %}
-  <div class="record-top{% if event.map_embed_url or event.series %} record-top-rail{% endif %}">
+  {% if event.facts or event.series %}
+  <div class="record-top{% if event.series %} record-top-rail{% endif %}">
     {% if event.facts %}<div class="record-facts">{{ key_facts(event.facts) }}</div>{% endif %}
-    {% if event.map_embed_url or event.series %}
+    {% if event.series %}
     <div class="record-rail">
-      {% if event.map_embed_url %}
-      {#- Needs the internet; an empty frame without it. The place's own
-          page and its map link always work. -#}
-      <figure class="place-map event-map">
-        <iframe src="{{ event.map_embed_url }}" title="Map of {{ event.place_name }}"
-                loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
-      </figure>
-      {% endif %}
       {% if event.series %}
       {#- The other events the owner grouped with this one (`series:`), in
           date order, this one in bold. Only events this site shows are
@@ -65,7 +57,7 @@
       <tr>
         <td>{{ p.html }}</td>
         {% if event.has_roles %}<td>{{ p.role }}</td>{% endif %}
-        <td>{% if p.in_tree %}{{ p.kin }}{% else %}<span class="empty">Not in the tree</span>{% endif %}</td>
+        <td>{{ p.kin }}{% if not p.has_page %}{% if p.kin %} {% endif %}<span class="empty">No page yet</span>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

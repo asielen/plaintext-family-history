@@ -5081,27 +5081,6 @@ def _place_span_text(lo: int | None, hi: int | None) -> str:
     return ''
 
 
-def _first_sentence(text: str) -> str:
-    """An event's summary (SPEC §9): the first sentence of its story's first
-    paragraph, whitespace folded. A sentence ends at a '.', '!' or '?'
-    outside brackets, so a citation's words never end it, that closes the
-    paragraph or is followed by a space; a period after a lone capital (an
-    initial, "J. J. Doyle") does not end it."""
-    para = ' '.join(re.split(r'\n[ \t]*\n', text.strip(), maxsplit=1)[0].split())
-    depth = 0
-    for i, ch in enumerate(para):
-        if ch in '([':
-            depth += 1
-        elif ch in ')]' and depth:
-            depth -= 1
-        elif ch in '.!?' and depth == 0 and (i + 1 == len(para) or para[i + 1] == ' '):
-            if (ch == '.' and i >= 1 and para[i - 1].isupper()
-                    and (i == 1 or not para[i - 2].isalpha())):
-                continue
-            return para[:i + 1]
-    return para
-
-
 def _search_year(value) -> str:
     """The year at the front of a date ("1845-03-02" -> "1845"), or '' when
     it does not start with four digits ("184X", an empty date)."""
@@ -8920,7 +8899,8 @@ class _SiteBuilder:
         reader lets the page name (`view.people`, subjects first), with the
         roles their member claims give them ("spouse", "deceased") and how
         they are related to the home person (`_kin_line`). A person with no
-        page of their own reads "Not in the tree" and is not linked, as the
+        page of their own (a stub is still in the tree) is not linked and
+        reads "No page yet", with the relationship when there is one; the
         workbench's "add" is not part of a shared page. Nobody the reader
         left out is listed or counted."""
         roles: dict[str, list[str]] = {}
@@ -8936,21 +8916,20 @@ class _SiteBuilder:
                     roles[pid].append(word)
         rows = []
         for pid in view.people:
-            in_tree = pid in self.person_pages
             rows.append({
                 'html': self._markup(self._person_link(pid, page_dir)),
                 'role': ', '.join(roles.get(pid, [])).capitalize(),
-                'kin': self._kin_line(pid) if in_tree else '',
-                'in_tree': in_tree,
+                'kin': self._kin_line(pid) if pid in self.person_meta else '',
+                'has_page': pid in self.person_pages,
             })
         return rows
 
     def build_event_page(self, eid: str) -> None:
         """Write events/{e-id}.html: a relative can read the wedding once,
         laid out like a person's page (TOOLING §12, "Event pages"): the
-        trail, "Event, Wedding" and the title, the summary (the story's first
-        sentence, SPEC §9), Key facts (when, where, who, how many records)
-        beside a small map and the other events of its series, then who was
+        trail, "Event, Wedding" and the title, the owner's `summary:` (SPEC
+        §15a; none when there is none), Key facts (when, where, who, how many
+        records) beside the other events of its series, then who was
         there, the story, its photos, what its records say and the sources,
         and the citation line. An event has no timeline of its own.
 
@@ -8973,13 +8952,10 @@ class _SiteBuilder:
                                  keep_event=self._event_public)
             return self._markup(out) if out else None
 
-        # The summary is the story's first sentence (SPEC §9), shown only
-        # when the story goes on past it, so it never prints twice.
-        summary_html = None
-        if view.story:
-            first = _first_sentence(view.story)
-            if first and first != ' '.join(view.story.split()):
-                summary_html = prose_html(first)
+        # The summary is the owner's own `summary:` line (SPEC §15a), as on a
+        # person page; nothing is cut out of the story to make one.
+        summary_html = (self._markup(_inline_html(view.summary, render))
+                        if view.summary else None)
         people = self._event_people_rows(view, page_dir)
         story_html = prose_html(view.story) if view.story else None
 
@@ -9010,6 +8986,8 @@ class _SiteBuilder:
             if sid in self.source_meta and sid in self.source_pages:
                 self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
+        # The shared "Restricted" line is not a record a reader can open.
+        record_count = sum(1 for sid in self._footnote_seq if sid != _RESTRICTED_FN)
 
         # The member records' pictures and the photos marked `RELATED: e-…`
         # for it, under the strips' rule, one tile per physical photo; with
@@ -9028,22 +9006,21 @@ class _SiteBuilder:
 
         date, _lo, _hi = self._event_date(view)
         place_html = self._event_place_html(view, page_dir)
-        coords = self._place_coords(view.place) if view.place else None
         facts: list[dict] = []
         if date:
             facts.append({'label': 'When', 'html': _humanize_edtf(date)})
         if place_html:
             facts.append({'label': 'Where', 'html': self._markup(place_html)})
         if people:
-            in_tree = sum(1 for p in people if p['in_tree'])
+            with_page = sum(1 for p in people if p['has_page'])
             who = f'{len(people)} {"person" if len(people) == 1 else "people"}'
-            if in_tree < len(people):
-                who += f', {in_tree or "none"} in the tree'
+            if with_page < len(people):
+                who += f', {with_page or "none"} with a page'
             facts.append({'label': 'Who', 'html': self._markup(
                 f'{who}, <a href="#who-was-there">see who</a>')})
-        if sources:
+        if record_count:
             facts.append({'label': 'Sources', 'html': self._markup(
-                f'{len(sources)} record{"" if len(sources) == 1 else "s"}, '
+                f'{record_count} record{"" if record_count == 1 else "s"}, '
                 '<a href="#records">see the list</a>')})
         kind = ' '.join(str(view.kind).split())
         ctx = {
@@ -9052,8 +9029,6 @@ class _SiteBuilder:
             'crumbs': [{'label': 'Events',
                         'href': _rel_href(self.out_dir / 'events.html', page_dir)}],
             'summary_html': summary_html, 'facts': facts,
-            'map_embed_url': self._map_embed_url(coords[0], coords[1]) if coords else None,
-            'place_name': self._place_label(None, view.place) if view.place else '',
             'series': self._event_series(eid, page_dir),
             'people': people, 'has_roles': any(p['role'] for p in people),
             'story_html': story_html,

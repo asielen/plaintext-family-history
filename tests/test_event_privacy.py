@@ -728,7 +728,7 @@ class Fixture15WithheldLeavesNoTraceTests(_BuiltSite):
         names = {f.name for f in dataclasses.fields(PublicEvent)}
         self.assertEqual(names, {'id', 'title', 'kind', 'date', 'place', 'place_written',
                                  'group', 'subjects', 'people', 'story', 'sources',
-                                 'claims', 'photos', 'created', 'series'})
+                                 'claims', 'photos', 'created', 'series', 'summary'})
 
 
 class Fixture16PacketTests(_FixtureArchive):

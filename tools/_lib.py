@@ -2285,6 +2285,7 @@ class EventRecord:
     sources: list[str] = dataclasses.field(default_factory=list)
     claims: list[str] = dataclasses.field(default_factory=list)
     series: str = ''
+    summary: str = ''
     restricted: Any = None
     created: str | None = None
     purpose: str = ''
@@ -2409,6 +2410,7 @@ def read_event(path: str | Path, on_decode_error=None) -> EventRecord:
     ev.sources = link_field_refs(meta.get('sources'))
     ev.claims = link_field_refs(meta.get('claims'))
     ev.series = str(optional_scalar(meta.get('series')) or '')
+    ev.summary = event_summary_text(meta.get('summary'))
     ev.restricted = meta.get('restricted')
     ev.created = optional_scalar(meta.get('created'))
     ev.purpose = _event_purpose(ev.body)
@@ -18800,6 +18802,9 @@ class PublicEvent:
     # `series:` as the owner wrote it (SPEC §15a); events whose `series_key`
     # match are one series, and the site lists the shown ones together.
     series: str = ''
+    # `summary:`, one line in the owner's words (SPEC §15a), linked names the
+    # copy does not show anonymized as in the title; '' when there is none.
+    summary: str = ''
 
 
 def _event_marker_type(value: Any) -> str | None:
@@ -18938,7 +18943,9 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
         subjects=tuple(links.subjects), people=tuple(people), story=story,
         sources=tuple(sources), claims=claims, photos=tuple(photos),
         created=None if event.created is None else str(event.created),
-        series=str(event.series or ''))
+        series=str(event.series or ''),
+        summary=_event_anonymize_links(event.summary, rules, shown_as)
+        if event.summary else '')
 
 
 def _event_public_story(story: str, rules: EventPrivacyRules,
@@ -22334,6 +22341,17 @@ def read_narrative(path: str | Path) -> dict:
 def narrative_is_restricted(narrative: dict) -> bool:
     """The narrative carries a `restricted:` marker (any value but false)."""
     return narrative.get('restricted') not in (None, False, '', 'false')
+
+
+def event_summary_text(value: object) -> str:
+    """An event's `summary:` (SPEC §15a) as the site shows it: one line of
+    the owner's own text, or '' when there is none, or when it is a list or
+    runs over several lines (lint W193 names that), so nothing is guessed
+    from the story."""
+    if isinstance(value, (list, dict)):
+        return ''
+    text = str(optional_scalar(value) or '').strip()
+    return '' if '\n' in text else text
 
 
 def series_key(value: object) -> str:

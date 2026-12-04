@@ -18,6 +18,7 @@ written. Expected answers come from the rules (SPEC, TOOLING).
 """
 
 import contextlib
+import html
 import importlib.util
 import io
 import re
@@ -29,6 +30,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+
+from _lib import event_summary_text   # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('fha_site_event_layout', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -71,8 +74,15 @@ def _set_up(root: Path) -> None:
     _add_source(root, 'bradford-hartley-reunion-1962_e-f5srb3vf0q.md',
                 f'[[s-fa1234567b|Hartley family notes]]')
     path = root / 'events' / 'bradford-hartley-reunion-1962_e-f5srb3vf0q.md'
-    path.write_text(path.read_text(encoding='utf-8').replace(' No record of it is filed yet.', ''),
-                    encoding='utf-8', newline='')
+    text = path.read_text(encoding='utf-8').replace(' No record of it is filed yet.', '')
+    # A story that opens with a photo, and "Mr. and Mrs.", and no summary.
+    text = text.replace('## Story\n', '## Story\n![[s-a4pr5tpsmt|The family about 1895]]\n\n'
+                        'Mr. and Mrs. Bradford came. ', 1)
+    path.write_text(text, encoding='utf-8', newline='')
+    path = root / 'events' / 'bradford-hartley-reunion_e-ghwvgcn0g7.md'
+    text = path.read_text(encoding='utf-8').replace(
+        '\nseries:', f'\nsummary: "A summer day in Fairview with [[{CAROL}|Carol Anne Simmons]]."\nseries:', 1)
+    path.write_text(text, encoding='utf-8', newline='')
     _add_source(root, 'bradford-hartley-reunion_e-ghwvgcn0g7.md',
                 f'[[s-fa1234567b|Hartley family notes]]')
     (root / 'events' / 'carol-picnic_e-p1cn1c0000.md').write_text(
@@ -100,7 +110,7 @@ def _section(page: str, anchor: str) -> str:
 
 
 def _text(fragment: str) -> str:
-    return ' '.join(re.sub(r'<[^>]+>', ' ', fragment).split())
+    return html.unescape(' '.join(re.sub(r'<[^>]+>', ' ', fragment).split()))
 
 
 def _facts(page: str) -> dict[str, str]:
@@ -141,22 +151,53 @@ class SharedEventTests(unittest.TestCase):
         self.assertIn('<p class="page-kind">Event, Wedding</p>', self.wedding)
         self.assertIn('<h1>Hartley-Cole wedding</h1>', self.wedding)
 
-    def test_the_summary_is_the_storys_first_sentence(self):
+    def test_the_summary_is_the_owners_own_line(self):
         summary = _text(re.search(r'<div class="person-summary record-summary">(.*?)</div>',
                                   self.wedding, re.S).group(1))
-        self.assertTrue(summary.startswith('Thomas Edward Hartley married Margaret A. Cole'))
-        self.assertNotIn('typescript', summary)       # the second sentence
+        self.assertEqual(summary, 'Thomas Hartley and Margaret Cole married in Fairview early in 1871.')
 
-    def test_a_one_sentence_story_is_not_printed_twice(self):
+    def test_an_event_with_no_summary_line_shows_none(self):
+        # Nothing is cut out of the story: "Mr. and Mrs." never becomes "Mr."
         self.assertNotIn('record-summary', self.r1962)
-        self.assertIn('earlier summer reunion', _section(self.r1962, 'story'))
-        self.assertEqual(_text(_facts(self.r1962)['Who']), '2 people, none in the tree, see who')
+        self.assertNotIn('record-summary', self.funeral)
+        self.assertIn('Mr. and Mrs. Bradford came.', _section(self.r1962, 'story'))
+
+    def test_a_story_opening_with_a_photo_shows_it_once(self):
+        self.assertLessEqual(self.r1962.count('<figure class="embed"'), 1)
+        self.assertNotIn('record-summary', self.r1962)
+
+    def test_a_living_person_linked_in_a_summary_is_anonymized(self):
+        summary = re.search(r'<div class="person-summary record-summary">(.*?)</div>',
+                            self.r1985, re.S).group(1)
+        self.assertIn('A summer day in Fairview with', summary)
+        self.assertNotIn('Carol', summary)
+        self.assertNotIn(CAROL, self.r1985)
+
+    def test_the_event_page_loads_nothing_from_the_internet(self):
+        for page in (self.wedding, self.funeral, self.r1962, self.r1985):
+            self.assertNotIn('<iframe', page)
+            self.assertNotIn('openstreetmap.org/export/embed', page)
+
+    def test_a_person_with_no_page_still_has_a_relationship(self):
+        table = _section(self.wedding, 'who-was-there')
+        rows = [_text(r) for r in re.findall(r'<tr>(.*?)</tr>', table, re.S)][1:]
+        margaret = next(r for r in rows if r.startswith('Margaret A. Cole'))
+        self.assertIn("Thomas Edward Hartley's wife", margaret)
+        self.assertIn('No page yet', margaret)
+        self.assertNotIn('Not in the tree', self.wedding)
+        self.assertEqual(_text(_facts(self.r1962)['Who']), '2 people, none with a page, see who')
+
+    def test_the_source_count_leaves_out_the_restricted_line(self):
+        # The funeral's only record is withheld: its Sources list holds the
+        # shared "Restricted" line, and Key facts count no record.
+        self.assertIn('Restricted - not included', _section(self.funeral, 'records'))
+        self.assertNotIn('Sources', _facts(self.funeral))
 
     def test_key_facts_say_when_where_who_and_how_many_records(self):
         facts = _facts(self.wedding)
         self.assertEqual(_text(facts['When']), 'February 1871 to March 1871')
         self.assertIn('l-7c1a9f4e22.html">Fairview</a>', facts['Where'])
-        self.assertTrue(_text(facts['Who']).startswith('2 people, 1 in the tree'))
+        self.assertTrue(_text(facts['Who']).startswith('2 people, 1 with a page'))
         count = int(re.match(r'(\d+) record', _text(facts['Sources'])).group(1))
         self.assertEqual(count, _section(self.wedding, 'records').count('<li id="fn-'))
 
@@ -167,7 +208,7 @@ class SharedEventTests(unittest.TestCase):
         thomas = next(r for r in rows if r.startswith('Thomas Edward Hartley'))
         self.assertIn('Spouse', thomas)
         margaret = next(r for r in rows if r.startswith('Margaret A. Cole'))
-        self.assertIn('Not in the tree', margaret)    # no page of her own
+        self.assertIn('No page yet', margaret)        # a stub, in the tree
 
     def test_a_living_relative_is_not_in_the_table_or_the_count(self):
         # The funeral names Carol and Alex, both living unknown.
@@ -230,12 +271,27 @@ class SeriesWithOneShownEventTests(unittest.TestCase):
             self.assertNotIn('Bradford and Hartley reunions', page.read_text(encoding='utf-8'))
 
 
-class FirstSentenceTests(unittest.TestCase):
-    def test_the_first_sentence_stops_outside_brackets_and_after_initials(self):
-        self.assertEqual(site._first_sentence('J. J. Doyle came [[s-x|the notice. Fairview]]. Then.'),
-                         'J. J. Doyle came [[s-x|the notice. Fairview]].')
-        self.assertEqual(site._first_sentence('One line only'), 'One line only')
-        self.assertEqual(site._first_sentence('First.\n\nSecond paragraph.'), 'First.')
+class SummaryLineTests(unittest.TestCase):
+    def test_a_summary_is_one_line_of_text_or_nothing(self):
+        self.assertEqual(event_summary_text('A day in Fairview.'), 'A day in Fairview.')
+        self.assertEqual(event_summary_text(['A list', 'of lines']), '')
+        self.assertEqual(event_summary_text('One line\nand another'), '')
+        self.assertEqual(event_summary_text(None), '')
+
+    def test_lint_names_a_summary_the_site_cannot_show(self):
+        import lint
+        from _lib import load_fha_yaml
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _copy_example(Path(tmp))
+            path = root / 'events' / 'hartley-cole-wedding_e-5h4rq3mh5j.md'
+            text = path.read_text(encoding='utf-8')
+            text = text.replace('\nsummary: ', '\nold_summary: ', 1)
+            text = text.replace('\ncreated:', '\nsummary:\n  - one\n  - two\ncreated:', 1)
+            path.write_text(text, encoding='utf-8', newline='')
+            findings, _reg = lint._run_lint_core(root, load_fha_yaml(root))
+        found = [f for f in findings if f.code == 'W193' and 'hartley-cole-wedding' in str(f.path)]
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('summary', found[0].message)
 
 
 if __name__ == '__main__':
