@@ -768,8 +768,8 @@ table.claims thead th { background: none; border-bottom: 1px solid var(--rule);
 /* On a phone a wide table scrolls sideways inside its own box. */
 @media (max-width: 40rem) { table.claims { display: block; overflow-x: auto; } }
 
-/* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the plain map link
-   above it always works). */
+/* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the Map row in Key facts
+   beside it always works). */
 .place-map { margin: var(--space-4) 0 var(--space-6); max-width: var(--measure); }
 .place-map iframe { display: block; width: 100%; height: 20rem; border: 1px solid var(--rule-strong); }
 
@@ -1033,6 +1033,62 @@ a.ftree-node:hover { border-color: var(--link); }
 .page-menu a:hover { color: var(--link); }
 .cite-page { margin-top: var(--space-7); padding-top: var(--space-3); border-top: 1px solid var(--rule);
              font-style: italic; font-size: var(--text-sm); color: var(--muted); max-width: none; }
+
+/* Place and event pages share the person page's head: a trail above the
+   page type (.crumbs), the summary, then Key facts beside a map
+   (.record-top, the map in .record-rail on a wide screen). */
+.crumbs { font-size: var(--text-sm); color: var(--muted); margin: 0 0 var(--space-3); }
+.crumbs a { color: var(--ink-soft); }
+.crumb-sep { color: var(--muted); padding: 0 var(--space-1); }
+.record-summary p { margin: 0 0 var(--space-2); }
+.record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }
+.record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
+.record-top-rail { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+@media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }
+.record-rail { margin: var(--space-5) 0 0; max-width: none; }
+.record-rail iframe { height: 16rem; }
+
+/* "Who was here, when": one row per person on one year axis. A bar is a
+   span of years on the thick ink rule and a dot a single record, drawn with
+   borders so they print; the years are written at the end of each row, so
+   the drawing is never the only way to read it. A dashed row is someone
+   known to have been here with no dates yet. */
+.who-chart { border-top: var(--rule-heavy); margin-top: var(--space-3); font-size: var(--text-sm); }
+.who-row { display: grid; grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr) minmax(6rem, 12rem);
+           gap: var(--space-3); align-items: center; padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
+.who-axis { border-bottom: none; color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.who-track { position: relative; height: 1rem; }
+.who-axis .who-track { height: 1.2rem; }
+.who-tick { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.who-bar { position: absolute; top: 0.3rem; height: 0; border-top: 0.4rem solid var(--ink); min-width: 0.4rem; }
+.who-mark { position: absolute; top: 0.2rem; width: 0; height: 0; border: 0.3rem solid var(--ink);
+            border-radius: 50%; transform: translateX(-50%); }
+.who-unknown .who-track::before { content: ""; position: absolute; left: 0; right: 0; top: 0.45rem;
+            border-top: 2px dashed var(--rule-strong); }
+.who-years { font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.who-unknown .who-years { color: var(--muted); font-style: italic; }
+.who-ties { display: block; color: var(--muted); font-size: var(--text-xs); }
+.who-more summary { cursor: pointer; padding: var(--space-2) 0; text-decoration: underline; }
+@media (max-width: 40rem) {
+  .who-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .who-axis { display: none; }
+}
+
+/* A place's timeline: "Show town history" mixes the place's own dated
+   names in as lighter lines, with no script (the box sits before
+   .timeline). */
+.tl-toggle { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.tl-toggle-label { cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong);
+                   font-size: var(--text-sm); }
+.tl-toggle:checked + .tl-toggle-label { font-weight: 700; text-decoration-color: var(--ink); }
+.tl-toggle:focus-visible + .tl-toggle-label { outline: 2px solid var(--link); outline-offset: 2px; }
+.tl-toggle:not(:checked) + .tl-toggle-label .tl-hide,
+.tl-toggle:checked + .tl-toggle-label .tl-show { display: none; }
+.tl-toggle:not(:checked) ~ .timeline .tl-context,
+.tl-toggle:not(:checked) ~ .timeline .tl-group-context { display: none; }
+.timeline .tl-people { color: var(--muted); font-size: var(--text-sm); }
+.timeline .tl-then { color: var(--muted); font-size: var(--text-sm); }
+@media print { .tl-toggle, .tl-toggle-label { display: none; } }
 
 /* Index with dotted leaders — surname & place indexes, finding-aid style */
 ul.leaders, .index-list.leaders { list-style: none; padding: 0; max-width: var(--measure); }

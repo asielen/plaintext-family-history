@@ -154,12 +154,15 @@
   function search(data, query) {
     var table = data && data.fold;
     var words = queryWords(query, table);
-    if (!words.length || !longEnough(query, table)) return { people: [], places: [], sources: [], events: [] };
+    if (!words.length || !longEnough(query, table)) {
+      return { people: [], places: [], sources: [], events: [], organizations: [] };
+    }
     return {
       people: rank(words, data.people, true),
       places: rank(words, data.places, false),
       sources: rank(words, data.sources, false),
-      events: rank(words, data.events, false)
+      events: rank(words, data.events, false),
+      organizations: rank(words, data.organizations, false)
     };
   }
 
@@ -173,15 +176,17 @@
     var records = win.FHA_SOURCES;
     return {
       fold: names.fold, people: names.people || [], places: names.places || [],
-      events: names.events || [], sources: (records && records.sources) || []
+      events: names.events || [], organizations: names.organizations || [],
+      sources: (records && records.sources) || []
     };
   }
 
   /* The suggestions under the header box: a few of each kind, grouped as
    * on the search page. */
-  var SUGGEST_LIMITS = { people: 5, places: 3, sources: 3, events: 3 };
-  var GROUP_TITLES = { people: 'People', places: 'Places', sources: 'Records', events: 'Events' };
-  var KINDS = ['people', 'places', 'sources', 'events'];
+  var SUGGEST_LIMITS = { people: 5, places: 3, sources: 3, events: 3, organizations: 3 };
+  var GROUP_TITLES = { people: 'People', places: 'Places', sources: 'Records', events: 'Events',
+                       organizations: 'Organizations' };
+  var KINDS = ['people', 'places', 'sources', 'events', 'organizations'];
 
   function suggestions(data, query) {
     if (!data || !longEnough(query, data.fold)) return [];
@@ -209,6 +214,8 @@
       else if (entry.line) parts.push(entry.line);
     } else if (kind === 'places') {
       if (entry.within) parts.push(entry.within);
+    } else if (kind === 'organizations') {
+      if (entry.line) parts.push(entry.line);
     } else if (entry.year && String(entry.title).indexOf(entry.year) < 0) {
       parts.push(entry.year);
     }
@@ -430,6 +437,8 @@
       else if (entry.line) extra += ', ' + entry.line;
     } else if (kind === 'places') {
       if (entry.within) extra += ', ' + entry.within;
+    } else if (kind === 'organizations') {
+      if (entry.line) extra += ', ' + entry.line;
     } else if (entry.year && entry.title.indexOf(entry.year) < 0) {
       extra += ' (' + entry.year + ')';
     }
