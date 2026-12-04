@@ -88,20 +88,20 @@
       "line_confidence": "medium"
     },
     {
-      "p_id": "p-htyn3mpg9g",
-      "name": "Ada Jane Hartley",
+      "p_id": "p-nf819w33dy",
+      "name": "Louisa May Denton",
       "sex": "F",
       "vitals": {
         "birth": null,
-        "death": null
+        "death": "1948-03-02"
       },
-      "url": null,
+      "url": "p-nf819w33dy.html",
       "photo": null,
       "line_confidence": "medium"
     },
     {
-      "p_id": "p-nf819w33dy",
-      "name": "Louisa May Denton",
+      "p_id": "p-htyn3mpg9g",
+      "name": "Ada Jane Hartley",
       "sex": "F",
       "vitals": {
         "birth": null,
@@ -289,7 +289,7 @@
       "confidence": "high",
       "dates": {
         "start": "1903-09-10",
-        "end": null
+        "end": "1948-03-02"
       },
       "family": "fam:p-fa7541e871+p-nf819w33dy"
     },
@@ -397,6 +397,21 @@
         "end": null
       },
       "family": "fam:p-8h9jkambne+p-fa7541e871"
+    },
+    {
+      "type": "child",
+      "from": "p-nf819w33dy",
+      "to": "p-6f7g8h9jka",
+      "claim_id": "c-5ae46e4yv6",
+      "subtype": "step",
+      "genetic": false,
+      "kind": "legal",
+      "confidence": "high",
+      "dates": {
+        "start": null,
+        "end": null
+      },
+      "family": "fam:p-fa7541e871+p-nf819w33dy"
     },
     {
       "type": "child",

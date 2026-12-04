@@ -423,6 +423,8 @@ from _lib import (
     parse_frontmatter_strict,
     age_phrase,
     family_life_events,
+    close_family,
+    kinship_word,
     own_line_age_text,
     repeats_family_event,
     kin_graph,
@@ -5473,6 +5475,60 @@ def _role_words(roles) -> str:
 # ── Builder ─────────────────────────────────────────────────────────────────
 
 
+_ORDINAL_WORDS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth',
+                  'seventh', 'eighth', 'ninth', 'tenth']
+
+# The person's own word for a tie, by kind and the tie's nature. "child"
+# words name the person as someone's child ("Son of"), "parent" words as
+# someone's parent ("Father of").
+_FAMILY_SENTENCE_WORDS = {
+    ('child', None): ('son', 'daughter', 'child'),
+    ('child', 'adoptive'): ('adopted son', 'adopted daughter', 'adopted child'),
+    ('child', 'step'): ('stepson', 'stepdaughter', 'stepchild'),
+    ('child', 'foster'): ('foster son', 'foster daughter', 'foster child'),
+    ('child', 'guardian'): ('ward', 'ward', 'ward'),
+    ('parent', None): ('father', 'mother', 'parent'),
+    ('parent', 'adoptive'): ('adoptive father', 'adoptive mother', 'adoptive parent'),
+    ('parent', 'step'): ('stepfather', 'stepmother', 'step-parent'),
+    ('parent', 'foster'): ('foster father', 'foster mother', 'foster parent'),
+    ('parent', 'guardian'): ('guardian', 'guardian', 'guardian'),
+    ('spouse', None): ('husband', 'wife', 'spouse'),
+}
+
+
+def _family_word_for(kind: str, sex: str, nature: str | None = None) -> str:
+    """The person's own word for one tie ("son", "stepmother", "wife"). A
+    nature the table does not know (a surrogate, a donor) reads as the plain
+    tie, as the family strip shows it."""
+    words = (_FAMILY_SENTENCE_WORDS.get((kind, nature))
+             or _FAMILY_SENTENCE_WORDS[(kind, None)])
+    return {'M': words[0], 'F': words[1]}.get(sex, words[2])
+
+
+def _sibling_word(sex: str, nature: str | None) -> str:
+    """"brother", "half-sister", "stepbrother", "foster sister", from the
+    person's own sex and the tie's nature (`_lib.close_family`)."""
+    base = kinship_word(1, 1, sex)
+    if nature == 'half':
+        return f'half-{base}'
+    if nature == 'step':
+        return 'step-sibling' if base == 'sibling' else f'step{base}'
+    if nature == 'foster':
+        return f'foster {base}'
+    return base
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _and_list(items: list[str]) -> str:
+    """"A", "A and B", "A, B and C"."""
+    if len(items) < 2:
+        return ''.join(items)
+    return ', '.join(items[:-1]) + ' and ' + items[-1]
+
+
 def _tree_row_subtype(row) -> str | None:
     """A tree row's claim subtype, lower-cased (None when unset: genetic)."""
     return (row['subtype'] or '').strip().lower() or None
@@ -5967,6 +6023,7 @@ class _SiteBuilder:
         self._vital_subjects: dict[str, list[str] | None] = {}
         # The family graph the timeline's family rows read (`_family_events`).
         self._family_kin = None
+        self._family_life_cache: dict = {}   # person_life_dates, for the stepchild rule
         self.restricted_names: dict[str, set[str]] = {}   # pid → restricted names, as same_name_key gives them
         self._living_carried: set[str] | None = None      # survivors a living tombstone holds back
         self._graves_cache: list[dict] | None = None      # graves.html groups, built once per build
@@ -9100,7 +9157,11 @@ class _SiteBuilder:
             'alt_names': alt_names, 'tags': tags,
             'portrait': self._profile_photo_href(pid, page_dir),
             'portrait_note': self._portrait_note(pid, page_dir),
-            'family_strip': self._person_family_strip(pid, page_dir),
+            # The workbench keeps the strip for its "+ add" links; every
+            # page says the family in sentences.
+            'family_strip': (self._person_family_strip(pid, page_dir)
+                             if self.workbench else None),
+            'family_sentences': self._person_family_sentences(pid, page_dir),
             'kinship': self._person_kinship(pid),
             'pedigree': pedigree,
             'pedigree_chart': _chart_name(name, 'family-chart') if pedigree else None,
@@ -10842,6 +10903,20 @@ class _SiteBuilder:
         the rule the relationship line follows): her brother is her brother
         even when their father's record is still marked unknown. The linked
         preview and the workbench show everything, parked claims flagged."""
+        person_ok, claim_ok, edge_ok = self._family_filters()
+        return family_life_events(
+            self.conn, pid, include_parked=self.linked, person_ok=person_ok,
+            claim_ok=claim_ok, edge_ok=edge_ok, cache=self._vital_subjects,
+            kin=self._family_kin)
+
+    def _family_filters(self) -> tuple:
+        """This build's privacy tests for the close family, as
+        (person_ok, claim_ok, edge_ok), each None for "everyone" in the
+        linked preview and the workbench. The timeline's family rows and the
+        family sentences both read the family through them, so the two never
+        disagree about who may be named. Also makes the one family graph per
+        build (`self._family_kin`) the "half-brother" word is read from,
+        under the same edge test."""
         if self.linked:
             person_ok = claim_ok = edge_ok = None
         else:
@@ -10856,23 +10931,21 @@ class _SiteBuilder:
             def edge_ok(person_id, rel, other_id, claim_id) -> bool:
                 if self._pid_is_restricted(person_id) or self._pid_is_restricted(other_id):
                     return False
-                if claim_id is None:
-                    return True
-                row = self.conn.execute(
+                row = (self.conn.execute(
                     'SELECT source_id, status FROM claims WHERE id = ?', (claim_id,)).fetchone()
+                    if claim_id is not None else None)
                 if row is None:
-                    return True     # a bare edge with nothing behind it to hide
+                    # A tie written straight into a record, with no claim
+                    # behind it: drawn unless every record naming the pair
+                    # is withheld (`_tie_row_shown`, the rule every family
+                    # surface follows).
+                    return self._has_public_claim(person_id, other_id)
                 return self._claim_row_is_publishable(claim_id, row['source_id'], row['status'])
         if self._family_kin is None:
-            # One family graph per build for the "half-brother" word, under
-            # the same edge test as the rows themselves.
             self._family_kin = kin_graph(self.conn, edge_ok=None if edge_ok is None else (
                 lambda row: edge_ok(row['person_id'], row['rel'], row['other_id'],
                                     row['claim_id'])))
-        return family_life_events(
-            self.conn, pid, include_parked=self.linked, person_ok=person_ok,
-            claim_ok=claim_ok, edge_ok=edge_ok, cache=self._vital_subjects,
-            kin=self._family_kin)
+        return person_ok, claim_ok, edge_ok
 
     def _repeats_family_event(self, r, events: list[dict]) -> bool:
         """Ethel's birth written in both the register and the family bible
@@ -11422,6 +11495,240 @@ class _SiteBuilder:
         if not any(groups.values()):
             return None
         return groups
+
+    def _person_family_sentences(self, pid: str, page_dir: Path) -> list:
+        """The family at the head of a person page, written as sentences:
+        "Son of Caleb Hartley and Chastina Reed.", "Half-sister of Warren
+        Hartley.", "Wife of Edwin Pryor (first marriage; he died) and Calvin
+        Hartley (second marriage).", "Mother of Nora Pryor (1896 to 1971)
+        with Edwin Pryor, and of Ada Jane Hartley with Calvin Hartley.",
+        "Stepmother of Warren Hartley." (TOOLING §12, Person page).
+
+        The family comes from `_lib.close_family` under this build's family
+        filters (`_family_filters`), the same reading the timeline's family
+        rows use, so a page never calls a man "brother" here and
+        "half-brother" further down. On the shared site a living, unknown,
+        restricted or by-request relative is left out of every sentence: not
+        named, not counted, not "a living child" (SPEC §21: a living person
+        is added to no list of the family). "Half" follows `fha relate`: a
+        source that says so, or a different other parent recorded on each
+        side.
+
+        Marriages are numbered ("first marriage") only when every marriage
+        the records hold is shown here and dated: a number counted past a
+        marriage the page leaves out would tell the reader there is one, and
+        an undated one cannot be put in order. "He died" is said only when
+        the records date that spouse's death before the next marriage.
+
+        Children are grouped by their other parent ("with Edwin Pryor")
+        only when they have more than one; a child whose other parent is
+        unrecorded, or not shown, is listed with no "with". A stepchild is
+        a tie the records call step, or a husband's or wife's child the
+        dates prove was alive during the marriage (`_lib.kin_relationship`,
+        the rule `fha relate` and the relationship line use).
+
+        Returns one Markup per sentence, in a fixed order (parents,
+        brothers and sisters, marriages, children, stepchildren), or an
+        empty list."""
+        person_ok, _claim_ok, edge_ok = self._family_filters()
+        kin = self._family_kin
+        family = close_family(self.conn, pid, person_ok=person_ok, edge_ok=edge_ok, kin=kin)
+        row = self.person_meta.get(pid)
+        sex = ((row['sex'] if row is not None else '') or '').strip().upper()
+
+        def word(kind: str, nature: str | None = None) -> str:
+            return _family_word_for(kind, sex, nature)
+
+        def link(other: str) -> str:
+            return self._person_link(other, page_dir)
+
+        def shown(other: str) -> bool:
+            return person_ok is None or person_ok(other)
+
+        def tie_ok(a: str, rel: str, b: str) -> bool:
+            if edge_ok is None:
+                return True
+            return any(edge_ok(a, rel, b, r['claim_id']) for r in self.conn.execute(
+                'SELECT claim_id FROM relationships WHERE person_id = ? AND rel = ? '
+                'AND other_id = ?', (a, rel, b)))
+
+        out: list[str] = []
+
+        def by_nature(kind: str) -> dict:
+            groups: dict = {}
+            for other in sorted(family):
+                tie = family[other]
+                if tie['kind'] == kind:
+                    groups.setdefault(tie['nature'], []).append(other)
+            return groups
+
+        def nature_order(groups: dict) -> list:
+            return sorted(groups, key=lambda n: (n is not None, n or ''))
+
+        # Parents: "Son of A and B.", then "Stepson of C." and the like. The
+        # relative's nature is the tie's, so the person's own word follows it.
+        parents = by_nature('parent')
+        for nature in nature_order(parents):
+            names = [link(o) for o in self._by_name(parents[nature])]
+            out.append(f'{_cap(word("child", nature))} of {_and_list(names)}.')
+
+        # Brothers and sisters, full ones first.
+        siblings = by_nature('sibling')
+        for nature in nature_order(siblings):
+            names = [link(o) for o in self._by_life(siblings[nature])]
+            out.append(f'{_cap(_sibling_word(sex, nature))} of {_and_list(names)}.')
+
+        # Marriages, in the order the records date them.
+        spouses = self._marriage_order(pid, [o for o, t in sorted(family.items())
+                                              if t['kind'] == 'spouse'])
+        if spouses:
+            all_spouses = {r['other_id'] for r in self.conn.execute(
+                "SELECT DISTINCT other_id FROM relationships WHERE person_id = ? "
+                "AND rel = 'spouse'", (pid,)) if r['other_id'] != pid}
+            dates = [self._marriage_start(pid, s) for s in spouses]
+            numbered = (len(spouses) > 1 and set(spouses) == all_spouses
+                        and all(d is not None for d in dates))
+            parts = []
+            for i, s in enumerate(spouses):
+                text = link(s)
+                if numbered:
+                    notes = [f'{_ORDINAL_WORDS[i] if i < len(_ORDINAL_WORDS) else str(i + 1) + "th"} marriage']
+                    if i + 1 < len(spouses) and self._died_before(s, dates[i + 1]):
+                        smeta = self.person_meta.get(s)
+                        ssex = ((smeta['sex'] if smeta is not None else '') or '').strip().upper()
+                        notes.append({'M': 'he died', 'F': 'she died'}.get(ssex, 'ended by death'))
+                    text += f' ({"; ".join(notes)})'
+                parts.append(text)
+            out.append(f'{_cap(word("spouse"))} of {_and_list(parts)}.')
+
+        # Children, grouped by their other parent when there is more than one.
+        # Stepchildren come after, in a sentence of their own.
+        children = by_nature('child')
+        rank = {s: i for i, s in enumerate(spouses)}
+        for nature in nature_order(children):
+            if nature == 'step':
+                continue
+            kids = self._by_life(children[nature])
+            lead = _cap(word('parent', nature))
+            groups: dict[tuple, list[str]] = {}
+            for kid in kids:
+                # Only a parent tied to the child the same way the person is
+                # ("by birth" with "by birth"): a stepmother is not named as
+                # the mother of her husband's son.
+                co = tuple(sorted(
+                    other for other, kind in self._parent_natures(kid).items()
+                    if other != pid and kind == nature and shown(other)
+                    and tie_ok(kid, 'parent', other)))
+                groups.setdefault(co, []).append(kid)
+            if len(groups) < 2:
+                names = [self._child_text(k, page_dir) for k in kids]
+                out.append(f'{lead} of {_and_list(names)}.')
+                continue
+            order = sorted(groups, key=lambda co: (
+                not co, min((rank.get(c, len(rank)) for c in co), default=len(rank)), co))
+            clauses = []
+            for co in order:
+                names = _and_list([self._child_text(k, page_dir) for k in groups[co]])
+                clauses.append(f'{names} with {_and_list([link(c) for c in co])}' if co else names)
+            out.append(f'{lead} of {", and of ".join(clauses)}.')
+
+        # Stepchildren: a tie the records call step, and a husband's or
+        # wife's child the dates prove was alive during the marriage.
+        step = list(children.get('step', []))
+        for s in spouses:
+            for r in self.conn.execute(
+                    "SELECT DISTINCT other_id FROM relationships WHERE person_id = ? "
+                    "AND rel = 'child' ORDER BY other_id", (s,)):
+                kid = r['other_id']
+                if kid == pid or kid in family or kid in step or not shown(kid):
+                    continue
+                # The spouse's own tie to the child is judged by the family
+                # graph, built under the same edge test: a sealed tie gives
+                # no step relationship to find.
+                rel = kin_relationship(kin, kid, pid, life=lambda p: person_life_dates(
+                    self.conn, p, self._family_life_cache))
+                if rel['kind'] == 'step' and not rel['note']:
+                    step.append(kid)
+        if step:
+            names = [self._child_text(k, page_dir) for k in self._by_life(step)]
+            out.append(f'{_cap(word("parent", "step"))} of {_and_list(names)}.')
+        return [self._markup(s) for s in out]
+
+    def _parent_natures(self, kid: str) -> dict:
+        """{parent: nature} for one child's recorded parents: None for a
+        tie by birth, else the tie's own word ('step', 'adoptive', ...).
+        A parent backed by one record of birth and one of a step tie is a
+        parent by birth, as `_lib.close_family` reads it."""
+        out: dict = {}
+        for r in self.conn.execute(
+                "SELECT r.other_id AS other_id, c.subtype AS subtype FROM relationships r "
+                "LEFT JOIN claims c ON r.claim_id = c.id "
+                "WHERE r.person_id = ? AND r.rel = 'parent' ORDER BY r.other_id", (kid,)):
+            nature = (None if is_genetic_parent_subtype(r['subtype'])
+                      else str(r['subtype']).strip().lower())
+            if r['other_id'] not in out or nature is None:
+                out[r['other_id']] = nature
+        return out
+
+    def _by_name(self, pids: list[str]) -> list[str]:
+        """Parents in a steady order: the father before the mother, then by
+        name and id, so two builds print the same sentence."""
+        def key(p: str):
+            meta = self.person_meta.get(p)
+            sex = ((meta['sex'] if meta is not None else '') or '').strip().upper()
+            return ({'M': 0, 'F': 1}.get(sex, 2), (meta['name'] if meta is not None else '') or '', p)
+        return sorted(pids, key=key)
+
+    def _by_life(self, pids: list[str]) -> list[str]:
+        """Brothers, sisters and children oldest first, by the birth the
+        charts show; the undated after, by name, then id."""
+        def key(p: str):
+            born = self._vitals_cached(p).get('birth')
+            lo = edtf_bounds(born)[0] if born else None
+            meta = self.person_meta.get(p)
+            return (lo is None, lo or '', (meta['name'] if meta is not None else '') or '', p)
+        return sorted(pids, key=key)
+
+    def _child_text(self, kid: str, page_dir: Path) -> str:
+        """A child's link, with the years the charts show ("(1872 to 1949)")
+        when the records give any."""
+        years = _chart_lifespan(self._vitals_cached(kid), ' to ')
+        return self._person_link(kid, page_dir) + (f' ({_escape(years)})' if years else '')
+
+    def _marriage_start(self, pid: str, spouse: str) -> str | None:
+        """The earliest date the records give the marriage of `pid` and
+        `spouse` (the `date_start` the index carries on the spouse tie), or
+        None when it is undated. Only a record this build may show dates
+        it, so a sealed marriage record never puts a year or an order on
+        the page."""
+        _person_ok, _claim_ok, edge_ok = self._family_filters()
+        dates = [r['date_start'] for r in self.conn.execute(
+            "SELECT claim_id, date_start FROM relationships WHERE person_id = ? "
+            "AND rel = 'spouse' AND other_id = ? AND date_start IS NOT NULL",
+            (pid, spouse))
+            if edge_ok is None or edge_ok(pid, 'spouse', spouse, r['claim_id'])]
+        return min(dates) if dates else None
+
+    def _marriage_order(self, pid: str, spouses: list[str]) -> list[str]:
+        """Spouses by the date of the marriage, undated last, then by id:
+        the order the family chart draws them."""
+        def key(s: str):
+            d = self._marriage_start(pid, s)
+            return (d is None, d or '', s)
+        return sorted(spouses, key=key)
+
+    def _died_before(self, pid: str, when: str | None) -> bool:
+        """True when the records date `pid`'s death surely before `when` (an
+        index date bound, "1903-09-10"): the latest the death could be is
+        earlier than the earliest the later marriage could be."""
+        died = self._vitals_cached(pid).get('death')
+        if not died or not when:
+            return False
+        try:
+            hi = edtf_bounds(died)[1]
+        except ValueError:
+            return False
+        return bool(hi) and hi < when
 
     def _person_hypothesis_ties(self, pid: str, page_dir: Path,
                                 skip: dict[str, set] | None = None) -> dict[str, list[str]]:

@@ -818,6 +818,14 @@ a.fha-name:hover { color: var(--accent); }
                   max-width: var(--measure-prose); margin: var(--space-2) 0 var(--space-4); }
 .facts-head { font-weight: 700; margin: var(--space-5) 0 var(--space-2); }
 .facts-head + dl.summary { margin-top: 0; }
+/* Key facts and the family sentences side by side on a wide screen; the
+   family sits on its own thick rule, one sentence a line. */
+.person-facts { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+                gap: 0 var(--space-6); align-items: start; }
+.person-facts > :only-child { grid-column: 1 / -1; }
+@media (max-width: 48rem) { .person-facts { grid-template-columns: minmax(0, 1fr); } }
+.family-sentences .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
+.family-sentences p:not(.facts-head) { margin: var(--space-2) 0; }
 .thin-invite { background: var(--surface); padding: var(--space-4) var(--space-5); max-width: var(--measure-prose); }
 .page-menu { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); margin: var(--space-6) 0 0;
              padding: var(--space-2) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
