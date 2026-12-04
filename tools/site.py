@@ -15858,7 +15858,9 @@ class _SiteBuilder:
           relative still draw, as on the home tree). A living relative's own
           living children, husbands and wives never enter through them;
         - a tie touching a Private card carries no date and no word on how
-          well it is proven.
+          well it is proven, a non-birth tie (adoptive, foster, step)
+          touching one is left out, and two Private cards are never shown
+          married.
 
         Old ids of merged duplicates are read as their survivor. In the
         linked preview and the workbench everyone is shown, a person the
@@ -15994,6 +15996,12 @@ class _SiteBuilder:
                 tie = parents[child][par]
                 private = kind(child) == 'private' or kind(par) == 'private'
                 sub = tie['sub'] or ''
+                # How a living relative came into a family (an adoption, a
+                # fostering, a step tie) stays home: the tie is left out, not
+                # blanked, or the chart would seat an adoptive parent as a
+                # birth parent.
+                if private and not self.linked and not is_genetic_parent_subtype(sub):
+                    continue
                 mark = 'h' if tie['h'] else ('w' if tie['conf'] == 'low' and not private else '')
                 row.append([keys[par], '' if is_genetic_parent_subtype(sub) else sub, mark])
             if row:
@@ -16002,6 +16010,10 @@ class _SiteBuilder:
         for key in sorted(marriages, key=sorted):
             a, b = sorted(key)
             if a not in included or b not in included:
+                continue
+            # Two Private cards are never shown married: that would join two
+            # families through a living couple no chart draws anyway.
+            if not self.linked and kind(a) == 'private' and kind(b) == 'private':
                 continue
             private = kind(a) == 'private' or kind(b) == 'private'
             year = '' if private else (marriages[key] or '')

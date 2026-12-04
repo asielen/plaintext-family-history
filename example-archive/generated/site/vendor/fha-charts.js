@@ -418,6 +418,12 @@
     return out;
   }
 
+  /* The saved file's name: the chart's title, with "fan" added to tell
+   * a fan from a pedigree of the same ancestors. Never an id. */
+  function chartFileName(data, state) {
+    return slug(chartTitle(data, state) + (state.type === 'fan' ? ' fan' : ''));
+  }
+
   /* A file name from the chart's title, never an id. */
   function slug(text) {
     return String(text).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -432,7 +438,7 @@
     birthParents: birthParents, childrenIndex: childrenIndex, sideOf: sideOf, fanSvg: fanSvg,
     pedigreeSvg: pedigreeSvg, descendantRows: descendantRows, descendantsSvg: descendantsSvg,
     draw: draw, chartTitle: chartTitle, legend: legend, selectionHtml: selectionHtml, tiles: tiles,
-    slug: slug, isPrivate: isPrivate, dateWords: dateWords };
+    slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (!global.document) return;
   global.FhaCharts = api;
@@ -455,7 +461,7 @@
       var svg = holder.querySelector('svg');
       var title = chartTitle(data, state);
       if (svg) {
-        svg.setAttribute('data-fha-chart', slug(title + ' ' + state.type));
+        svg.setAttribute('data-fha-chart', chartFileName(data, state));
         // The chart's own size on screen (it scrolls on a phone).
         var vb = (svg.getAttribute('viewBox') || '').split(/\s+/);
         if (vb.length === 4) { svg.setAttribute('width', vb[2]); svg.setAttribute('height', vb[3]); }

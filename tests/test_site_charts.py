@@ -231,6 +231,45 @@ class ChartDataPrivacyTests(_ChartsBase):
         self.assertTrue(start.startswith('p-'))
         self.assertNotIn(start, ('p-dddddddddd', 'p-eeeeeeeeee'))
 
+    def test_a_living_persons_adoption_is_not_in_the_file(self):
+        # A living adult adopted by a dead father: the card is Private, and
+        # how they came into the family stays home too.
+        self._seed_person('p-aaaaaaaaaa', 'Dead Father', surname='Bell')
+        self._seed_person('p-bbbbbbbbbb', 'Living Adoptee', surname='Bell', living='true')
+        self._seed_person('p-cccccccccc', 'Dead Grandson', surname='Bell')
+        self._seed_source('s-1111111111', 'Adoption decree', source_type='court')
+        self._seed_claim('c-1111111111', 's-1111111111', 'relationship', 'Adopted',
+                         subtype='adoptive', persons=('p-bbbbbbbbbb', 'p-aaaaaaaaaa'),
+                         roles={'p-bbbbbbbbbb': 'child', 'p-aaaaaaaaaa': 'parent'})
+        self._parent('p-bbbbbbbbbb', 'p-aaaaaaaaaa', claim_id='c-1111111111')
+        self._parent('p-cccccccccc', 'p-bbbbbbbbbb')
+        self._born('p-bbbbbbbbbb', '1950')
+        self._run(linked=False)
+        text = self._read('data/chart-data.js')
+        self.assertNotIn('adoptive', text)
+        data = self._data()
+        private = next(k for k, v in data['people'].items() if v.get('pv'))
+        # No tie from the Private card to an adoptive parent at all.
+        self.assertNotIn('p', data['people'][private])
+
+    def test_two_private_cards_are_never_shown_married(self):
+        # Two living adults, each the parent of a different dead child, who
+        # married each other: the file must not say the two are a couple.
+        self._seed_person('p-aaaaaaaaaa', 'Dead Son', surname='Bell')
+        self._seed_person('p-bbbbbbbbbb', 'Dead Daughter', surname='Webb', sex='F')
+        self._seed_person('p-cccccccccc', 'Living Father', surname='Bell', living='true')
+        self._seed_person('p-dddddddddd', 'Living Mother', surname='Webb', sex='F',
+                          living='true')
+        self._parent('p-aaaaaaaaaa', 'p-cccccccccc')
+        self._parent('p-bbbbbbbbbb', 'p-dddddddddd')
+        self._spouses('p-cccccccccc', 'p-dddddddddd', '1990-01-01')
+        self._run(linked=False)
+        data = self._data()
+        private = [k for k, v in data['people'].items() if v.get('pv')]
+        self.assertEqual(len(private), 2)
+        for k in private:
+            self.assertNotIn('sp', data['people'][k])
+
     def test_a_weak_tie_is_marked_and_a_private_tie_is_not(self):
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
         self._seed_person('p-bbbbbbbbbb', 'Story Father', surname='Hartley')
@@ -325,6 +364,17 @@ class ChartDrawingTests(_ChartsBase):
         self.assertEqual(tiles[0], [[0, 0, 800, 400]])
         self.assertEqual(tiles[1], [[0, 0, 400, 200], [400, 0, 400, 200],
                                     [0, 200, 400, 200], [400, 200, 400, 200]])
+
+    def test_saved_file_name_names_the_chart_once(self):
+        self._family()
+        self._run(linked=False)
+        data = self._data()
+        names = _node("""
+            out(['fan', 'pedigree', 'descendants'].map(t =>
+              C.chartFileName(data, C.initialState(data, '#start=p-aaaaaaaaaa&gen=4&type=' + t))));""", data)
+        self.assertEqual(names, ['ancestors-of-thomas-hartley-4-generations-fan',
+                                 'pedigree-of-thomas-hartley-4-generations',
+                                 'descendants-of-thomas-hartley-4-generations'])
 
     def test_saved_file_name_is_the_title_never_an_id(self):
         self.assertEqual(_node("out(C.slug('Ancestors of Józef Wróbel, 4 generations fan'))", {}),
