@@ -520,25 +520,33 @@ class SafetyGuardTestCase(_ArchiveCase):
             self.assertEqual(self.count_parses(lambda: self.check('https://a.example/none')), 0)
 
     def test_a_record_the_new_reader_can_read_is_found_after_update_tools(self) -> None:
-        # Saved by Notepad with a byte-order mark: today's reader finds no
-        # frontmatter in it, a clean read with no links - so it is cached.
+        # Its opening fence carries a trailing space (`--- `): today's reader
+        # finds no frontmatter in it, a clean read with no links - so it is
+        # cached.
         url = 'https://www.ancestry.com/discoveryui-content/view/42:7884'
-        self.write('sources/census/bom_S-bbbbbbbbbb.md', '', raw=b'\xef\xbb\xbf' + (
-            f'---\nid: S-bbbbbbbbbb\ntitle: t\nexternal_links:\n  - url: "{url}"\n---\n').encode())
+        self.write('sources/census/sp_S-bbbbbbbbbb.md', '', raw=(
+            f'--- \nid: S-bbbbbbbbbb\ntitle: t\nexternal_links:\n  - url: "{url}"\n---\n').encode())
         self.assertFalse(self.check(url)['known'])
         real = capture.read_record
 
-        def bom_aware(path, *a, **kw):              # what a later release might ship
+        def fence_aware(path, *a, **kw):            # what a later release might ship
             raw = Path(path).read_bytes()
-            if raw.startswith(b'\xef\xbb\xbf'):
+            if raw.startswith(b'--- \n'):
                 tmp = Path(self._tmp.name) / Path(path).name
-                tmp.write_bytes(raw[3:])
+                tmp.write_bytes(b'---\n' + raw[5:])
                 return real(tmp, *a, **kw)
             return real(path, *a, **kw)
 
-        with mock.patch.object(capture, 'read_record', bom_aware), \
-                mock.patch.object(capture, '_reader_fingerprint', lambda: 'bom-aware reader'):
+        with mock.patch.object(capture, 'read_record', fence_aware), \
+                mock.patch.object(capture, '_reader_fingerprint', lambda: 'fence-aware reader'):
             self.assertEqual(self.check(url)['source'], 'S-bbbbbbbbbb')
+
+    def test_a_record_saved_with_a_byte_order_mark_is_found(self) -> None:
+        # Notepad's "UTF-8 with BOM": today's reader reads its frontmatter.
+        url = 'https://www.ancestry.com/discoveryui-content/view/42:7885'
+        self.write('sources/census/bom_S-cccccccccc.md', '', raw=b'\xef\xbb\xbf' + (
+            f'---\nid: S-cccccccccc\ntitle: t\nexternal_links:\n  - url: "{url}"\n---\n').encode())
+        self.assertEqual(self.check(url)['source'], 'S-cccccccccc')
 
     def test_the_fingerprint_covers_the_reader_and_the_extractors(self) -> None:
         fp = capture._reader_fingerprint()
