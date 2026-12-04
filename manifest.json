@@ -97,7 +97,7 @@
     {
       "path": ".agents/skills/reconcile-site-edits/SKILL.md",
       "category": "operating",
-      "sha256": "b804df19b51037819a4e4f10ce60dcc09f458a738b2ab936f95abfb4019c3619",
+      "sha256": "61edfc9c8a4652dacca9f448359cd77c6c59b426221d196d726bb56eed77c2e6",
       "spec_version": "2.61",
       "src": ".claude/skills/reconcile-site-edits/SKILL.md"
     },
@@ -280,7 +280,7 @@
     {
       "path": ".claude/skills/reconcile-site-edits/SKILL.md",
       "category": "operating",
-      "sha256": "b804df19b51037819a4e4f10ce60dcc09f458a738b2ab936f95abfb4019c3619",
+      "sha256": "61edfc9c8a4652dacca9f448359cd77c6c59b426221d196d726bb56eed77c2e6",
       "spec_version": "2.61"
     },
     {
@@ -706,7 +706,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "48e841c6d27911df36e0ecd5aeee0e6650d7c3d043a98bae19355e482f44f8f2",
+      "sha256": "3e0d3690e8990c9868f7d7676222de6d0cdfc8a2fe93f314322482ac5efe1426",
       "spec_version": "2.61",
       "src": "design/styles.css"
     },
@@ -720,21 +720,21 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "d2c9b69f7ae5f464447d1e2b32606634892c4443d6abc1d7fc3f90a2b6b2b933",
+      "sha256": "753ed492ecebdaf0da5ca8c466beb4e655f50cc55c0c39ab1e7259060e18558d",
       "spec_version": "2.61",
       "src": "docs/DESIGN.md"
     },
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "f090f47d2d4fd9cabbacc1c45c112635c1c50619c16753a508fc6ce9169f4ce4",
+      "sha256": "d7e616448934a5d9453704a8c257ebd4b822fad740d78b7ff2181e6e737b4d2f",
       "spec_version": "2.61",
       "src": "tools/README.md"
     },
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "71067e41411a3210366606fa70ab4d89cdb3bd9040c89c43b2f328b1c8badb18",
+      "sha256": "dd85c54f84b63b4691c53401bbeb7db1e3bfe18664605cb45370f01b6f3ebb82",
       "spec_version": "2.61",
       "src": "tools/_lib.py"
     },
@@ -993,7 +993,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "2c3baeb8fbf461d2797771284ddd2cf37a9650d4f3154256448a520303b33639",
+      "sha256": "7d320060942a3235aa42a858eb8ce87675519a5967730576be0669cc9827f778",
       "spec_version": "2.61",
       "src": "tools/lint.py"
     },
@@ -1308,7 +1308,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "2857527b0362f362da5b8b38a040235339f37885429e6e657893146122ebf33a",
+      "sha256": "08bc3f4a1eb3d2f8eeed8eb6b1d88f9946e1e3c132152712b07772eb44966762",
       "spec_version": "2.61",
       "src": "tools/site.py"
     },
@@ -1369,6 +1369,13 @@
       "src": "tools/templates/base.html"
     },
     {
+      "path": ".fha/tools/templates/born.html",
+      "category": "operating",
+      "sha256": "4392020e59b73f6e7718c4dce09a0b667aeb0d15004e050f7018ea5549e40020",
+      "spec_version": "2.61",
+      "src": "tools/templates/born.html"
+    },
+    {
       "path": ".fha/tools/templates/calendar.html",
       "category": "operating",
       "sha256": "3dc472a61967ad425c33023a3e25cfeb916b92c7acbbeabcaa8410ccc39fa0d9",
@@ -1378,7 +1385,7 @@
     {
       "path": ".fha/tools/templates/charts.html",
       "category": "operating",
-      "sha256": "857aeb81b728a2d600ad777ca71c10cce6624852fd9c253f80665179fa8204df",
+      "sha256": "af4de99e4872f06a28799e05cfbeb595acb3643a54c12934d6ec1cf0afa9101c",
       "spec_version": "2.61",
       "src": "tools/templates/charts.html"
     },
@@ -1427,7 +1434,7 @@
     {
       "path": ".fha/tools/templates/index.html",
       "category": "operating",
-      "sha256": "f87bd546063f6726225f68c3b9a86fabbf674b1b618ca6c491bcbbcb0822d5f5",
+      "sha256": "b586a4801bcd198644ea45a35e430f3e98aaeef1a63cd282f1f4c8b51c4defc2",
       "spec_version": "2.61",
       "src": "tools/templates/index.html"
     },
@@ -1588,7 +1595,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-charts.js",
       "category": "operating",
-      "sha256": "d15517e0025d591d5f93cd8c49d57622ecdf4c91d376c46998e1fe1df37e0fc1",
+      "sha256": "f0a1a537279882dced5ccc48bec4ba9ecdff37e0956933459b72205d66e83eb8",
       "spec_version": "2.61",
       "src": "tools/templates/vendor/fha-charts.js"
     },
@@ -1598,6 +1605,13 @@
       "sha256": "8e7f4c941f838a9b7d7ab3027cbca8201b942424451c9bbbfb462fd539b0d1ed",
       "spec_version": "2.61",
       "src": "tools/templates/vendor/fha-gallery.js"
+    },
+    {
+      "path": ".fha/tools/templates/vendor/fha-home.js",
+      "category": "operating",
+      "sha256": "ff7c532d64ceca8b4033e084db90d8b964de0e537c3e528df77e93313ce7e741",
+      "spec_version": "2.61",
+      "src": "tools/templates/vendor/fha-home.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
@@ -1842,7 +1856,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "f4ad19c1c6af34d529deaac376da653d924115dc2b79a9e213367e13592d0453",
+      "sha256": "dc0021b4cf04e2d54e4a55f08bf49da11b24bb509ec44ca537b9eded81a9b928",
       "spec_version": "2.61"
     },
     {
@@ -1890,14 +1904,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "ba3530c8121a8ab0f11b1d68b5c7bb2757b17feec4ae9cc554388a62e4432ca4",
+      "sha256": "aa9cf60839ea8f151b8add4bccba450b560e74fad1a7021ea4be19df3a46faa0",
       "spec_version": "2.61",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "67b4f07e181ce602001e14270046451401de93b0f24bffe27bec6f0a4e9f0915",
+      "sha256": "ea6fe2d5dd5d6b9f986854c4965618979f32ce7816d487a988bf33c92b87863c",
       "spec_version": "2.61",
       "src": "TOOLING.md"
     },
@@ -1969,7 +1983,7 @@
     {
       "path": "notes/home.md",
       "category": "skeleton",
-      "sha256": "b9af518b9b16489454704afdb460985839d856934e28564d891f83d136343ba9",
+      "sha256": "03edfe23f04ac75de7efb27fec5829612a86e94d592480b8584177be15d7ebbc",
       "spec_version": "2.61",
       "src": "archive-template/notes/home.md"
     },

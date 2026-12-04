@@ -6,7 +6,9 @@
     the fan, pedigree and descendants from data/chart-data.js, starting from
     anyone in it, and fills the selection line, the options and the print
     preview. Without script the page is the start person's ancestor fan,
-    drawn by fha site. Every person in the data file has already been
+    drawn by fha site: the family chart of the home person (the
+    _pedigree_home.html partial, at site.home_pedigree_generations), else
+    the start person's ancestor fan. Every person in the data file has already been
     through the site's privacy rules: a living relative is a "Private" card
     with nothing else, and anyone the site leaves out is not in it. -#}
 <article class="chart-page" data-archive="{{ site_title }}">
@@ -17,8 +19,8 @@
     <p class="chart-tool-row">
       <span class="index-label">Chart</span>
       <span class="chart-types" role="group" aria-label="Chart type">
-        <button type="button" class="chart-word" data-chart-type="fan" aria-pressed="true">Fan</button>
-        <button type="button" class="chart-word" data-chart-type="pedigree" aria-pressed="false">Pedigree</button>
+        <button type="button" class="chart-word" data-chart-type="fan" aria-pressed="false">Fan</button>
+        <button type="button" class="chart-word" data-chart-type="pedigree" aria-pressed="true">Pedigree</button>
         <button type="button" class="chart-word" data-chart-type="descendants" aria-pressed="false">Descendants</button>
       </span>
     </p>
@@ -60,7 +62,12 @@
 
   <div class="chart-sheet" data-chart-sheet>
     <div class="chart-body" data-chart-body>
-      {%- if charts.fan %}
+      {%- if pedigree %}
+      <div class="chart-fallback">
+      <h2 id="pedigree">Family</h2>
+      {% include "_pedigree_home.html" %}
+      </div>
+      {%- elif charts.fan %}
       <figure class="chart-fallback">
         {{ charts.fan }}
         <figcaption>Ancestors of {{ charts.start_name }}</figcaption>

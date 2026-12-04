@@ -4713,7 +4713,7 @@ class FileOpeningLinkTargetTests(_Base):
         explicitly scoped itself to file links, so this sweep records its shape
         without ruling on it. Everything else is a path to a real file on disk.
         """
-        target = href.split('#')[0]
+        target = href.split('#')[0].split('?')[0]   # search.html?q=Hartley is a page
         if target.lower().startswith(('http://', 'https://', 'mailto:')):
             return 'external'
         if target == '' or target.endswith('.html'):
@@ -5369,9 +5369,11 @@ class HomePageTests(_Base):
             self.assertNotIn(hidden, html)
 
     def test_surname_az_index(self):
+        # The owner's workbench keeps its A to Z of everyone on the home
+        # page; a shared site lists people on people.html (test_site_home).
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
         self._seed_person('p-bbbbbbbbbb', 'James Bradford', surname='Bradford')
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         home = self._read('index.html')
         self.assertIn('<h3>B</h3>', home)
         self.assertIn('<h3>H</h3>', home)
@@ -5389,9 +5391,9 @@ class HomePageTests(_Base):
         for x in ids:
             self._seed_person(f'p-{x}', 'Mary Smith', surname='Smith')
             self._seed_source(f's-{x}', 'Census of 1900')
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         home = self._read('index.html')
-        for kind in ('persons', 'sources'):
+        for kind in ('persons',):
             with self.subTest(kind=kind):
                 pos = [home.index(f'{kind}/{kind[0]}-{x}.html') for x in sorted(ids)]
                 self.assertEqual(pos, sorted(pos))
@@ -5401,8 +5403,8 @@ class HomePageTests(_Base):
         self._seed_person('p-bbbbbbbbbb', 'Living Larry', living='true', surname='Larry')
         self._run(linked=False)
         home = self._read('index.html')
-        self.assertIn('Dead Dan', home)
-        self.assertNotIn('Living Larry', home)                   # living person omitted from index
+        self.assertIn('surnames/dan.html', home)                  # Dan's family line
+        self.assertNotIn('Larry', home)                           # no line, name or link for the living
         self.assertNotIn('persons/p-bbbbbbbbbb.html', home)
 
     def test_cp1252_home_md_falls_back_to_the_default_intro(self):
@@ -7001,7 +7003,7 @@ class HomePedigreeTests(_Base):
         generation is absent' means 'absent from the CHART', not 'absent
         anywhere on the page' (which the site-wide People index would give a
         false positive/negative on)."""
-        m = re.search(r'<h2 id="pedigree">.*?(?=<h2 )', page, re.S)
+        m = re.search(r'<h2 id="pedigree">.*?(?=<h2 |</article>)', page, re.S)
         self.assertIsNotNone(m, 'no home pedigree section found on the page')
         return m.group(0)
 
@@ -7010,7 +7012,7 @@ class HomePedigreeTests(_Base):
         self._seed_linear_ancestors('p-aaaaaaaaaa', 6)
         self._seed_home()
         self._run(linked=True)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertIn('Ancestor Gen5', ped)       # 5 generations back: drawn
         self.assertNotIn('Ancestor Gen6', ped)     # a 6th generation: never queried, absent
 
@@ -7019,7 +7021,7 @@ class HomePedigreeTests(_Base):
         self._seed_linear_ancestors('p-aaaaaaaaaa', 5)
         self._seed_home(extra_yaml='  home_pedigree_generations: 3\n')
         self._run(linked=True)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertIn('Ancestor Gen3', ped)
         self.assertNotIn('Ancestor Gen4', ped)
 
@@ -7049,7 +7051,7 @@ class HomePedigreeTests(_Base):
         res = self._run(linked=True)
         self.assertTrue(any('home_pedigree_generations' in m and 'whole number' in m
                             for m in res['messages']))
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertIn('Ancestor Gen5', ped)      # the documented default (5) - not int(3.9)=3
         self.assertNotIn('Ancestor Gen6', ped)
 
@@ -7066,7 +7068,7 @@ class HomePedigreeTests(_Base):
         self._seed_home(extra_yaml='  home_pedigree_generations: 3.0\n')
         res = self._run(linked=True)
         self.assertFalse(any('home_pedigree_generations' in m for m in res['messages']))
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertIn('Ancestor Gen3', ped)       # the REQUESTED depth (3) - not the default (5)
         self.assertNotIn('Ancestor Gen4', ped)
 
@@ -7084,7 +7086,7 @@ class HomePedigreeTests(_Base):
         self._seed_person('p-bbbbbbbbbb', 'Home Person')
         self._seed_home(home_person='P-bbbbbbbbbb')
         self._run(linked=True)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertIn('Home Person', ped)
         self.assertNotIn('Root Person', ped)
 
@@ -7092,14 +7094,14 @@ class HomePedigreeTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Root Person')
         self._seed_home()
         self._run(linked=True)
-        self.assertIn('Root Person', self._read('index.html'))
+        self.assertIn('Root Person', self._read('charts.html'))
 
     def test_misconfigured_home_person_falls_back_to_root_person_with_warning(self):
         self._seed_person('p-aaaaaaaaaa', 'Root Person')
         self._seed_home(home_person='P-zzzzzzzzzz')   # not in the index
         res = self._run(linked=True)
         self.assertTrue(any('site.home_person' in m and 'not in' in m for m in res['messages']))
-        self.assertIn('Root Person', self._read('index.html'))
+        self.assertIn('Root Person', self._read('charts.html'))
 
     def test_misconfigured_root_person_does_not_warn_when_home_person_saves_the_page(self):
         # A broken root_person behind a WORKING home_person never actually
@@ -7112,7 +7114,7 @@ class HomePedigreeTests(_Base):
             encoding='utf-8')
         res = self._run(linked=True)
         self.assertFalse(any('root_person' in m and 'not in the index' in m for m in res['messages']))
-        self.assertIn('Home Person', self._read('index.html'))
+        self.assertIn('Home Person', self._read('charts.html'))
 
     def test_siblings_shown_and_a_living_sibling_dropped(self):
         self._seed_person('p-aaaaaaaaaa', 'Hub Person')
@@ -7124,7 +7126,7 @@ class HomePedigreeTests(_Base):
             self._seed_rel(kid, 'parent', 'p-bbbbbbbbbb')
         self._seed_home()
         self._run(linked=False)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         ped = self._pedigree_section(home)
         self.assertIn('Deceased Sibling', ped)
         self.assertNotIn('Living Sibling', home)   # nowhere on the page at all - never gets a page
@@ -7160,7 +7162,7 @@ class HomePedigreeTests(_Base):
         # (no claims to withhold behind).
         self._seed_home()
         self._run(linked=False)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         self.assertIn('Full Sibling', self._pedigree_section(home))
 
     def test_restricted_hub_parent_tie_contributes_no_sibling_candidates(self):
@@ -7200,7 +7202,7 @@ class HomePedigreeTests(_Base):
         # bare relationships-table row, publicly tied per `_has_public_claim`.
         self._seed_home()
         self._run(linked=False)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         # Other Child is an ordinary curated person and legitimately appears
         # in the home page's surname A-Z index regardless - the assertion
         # must be scoped to the pedigree chart itself, not the whole page.
@@ -7240,7 +7242,7 @@ class HomePedigreeTests(_Base):
                          status='accepted', persons=('p-bbbbbbbbbb', 'p-aaaaaaaaaa'))
         self._seed_home()
         self._run(linked=False)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         self.assertNotIn('Other Child', self._pedigree_section(home))
 
     def test_branch_coloring_on_home_page_not_on_person_page(self):
@@ -7253,7 +7255,7 @@ class HomePedigreeTests(_Base):
         self._seed_rel('p-bbbbbbbbbb', 'child', 'p-aaaaaaaaaa')
         self._seed_home()
         self._run(linked=True)
-        self.assertIn('ped-branch-1', self._read('index.html'))
+        self.assertIn('ped-branch-1', self._read('charts.html'))
         self.assertNotIn('ped-branch-1', self._read('persons/p-aaaaaaaaaa.html'))
         self.assertNotIn('ped-branch-2', self._read('persons/p-aaaaaaaaaa.html'))
 
@@ -7279,7 +7281,7 @@ class HomePedigreeTests(_Base):
         self._seed_rel('p-bbbbbbbbbb', 'spouse', 'p-cccccccccc')
         self._seed_home()
         self._run(linked=True)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertIn('ped-link-couple', ped)
         self.assertIn('Father Person', ped)
         self.assertIn('Mother Person', ped)
@@ -7301,7 +7303,7 @@ class HomePedigreeTests(_Base):
         self._seed_rel('p-cccccccccc', 'child', 'p-aaaaaaaaaa')
         self._seed_home()
         self._run(linked=True)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertNotIn('ped-link-couple', ped)
         self.assertIn('Father Person', ped)
         self.assertIn('Mother Person', ped)
@@ -7330,7 +7332,7 @@ class HomePedigreeTests(_Base):
                          roles={'p-bbbbbbbbbb': 'parent', 'p-aaaaaaaaaa': 'child'})
         self._seed_home()
         self._run(linked=True)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertNotIn('Adoptive Parent', ped)
         self.assertIn('Bio Parent', ped)
 
@@ -7367,7 +7369,7 @@ class HomePedigreeTests(_Base):
                          roles={'p-bbbbbbbbbb': 'parent', 'p-aaaaaaaaaa': 'child'})
         self._seed_home()
         self._run(linked=False)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertNotIn('Bio Or Adoptive Parent', ped)
 
     def test_unknown_sex_parents_get_no_branch_color(self):
@@ -7384,7 +7386,7 @@ class HomePedigreeTests(_Base):
             self._seed_rel(parent, 'child', 'p-aaaaaaaaaa')
         self._seed_home()
         self._run(linked=True)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertNotIn('ped-branch-1', ped)
         self.assertNotIn('ped-branch-2', ped)
 
@@ -7402,7 +7404,7 @@ class HomePedigreeTests(_Base):
             self._seed_rel(parent, 'child', 'p-aaaaaaaaaa')
         self._seed_home()
         self._run(linked=True)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertIn('ped-branch-2', ped)     # Known Mother's line - genuinely derived
         self.assertNotIn('ped-branch-1', ped)  # Unknown Parent's line - defaulted, no evidence
 
@@ -7420,14 +7422,14 @@ class HomePedigreeTests(_Base):
         self._seed_rel('p-bbbbbbbbbb', 'child', 'p-aaaaaaaaaa')
         self._seed_home()
         self._run(linked=True)
-        ped = self._pedigree_section(self._read('index.html'))
+        ped = self._pedigree_section(self._read('charts.html'))
         self.assertIn('<span class="ped-name">Stub Ancestor</span>', ped)
 
     def test_axis_label_and_caption_present(self):
         self._seed_person('p-aaaaaaaaaa', 'Hub Person')
         self._seed_home()
         self._run(linked=True)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         self.assertIn('ped-axis-label', home)
         self.assertIn("Hub Person&#39;s family, tracing back through the generations", home)
 
@@ -7435,7 +7437,7 @@ class HomePedigreeTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Hub Person')
         self._seed_home()
         self._run(linked=True)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         self.assertIn('vendor/fha-tree.js', home)
         self.assertIn('FhaTree.wrapStatic', home)
         self.assertIn('id="fha-pedigree"', home)
@@ -7455,7 +7457,7 @@ class HomePedigreeTests(_Base):
         self._seed_rel('p-bbbbbbbbbb', 'child', 'p-aaaaaaaaaa')
         self._seed_home()
         self._run(linked=False)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         self.assertIn('Deceased Parent', self._pedigree_section(home))
         self.assertNotIn('Living Owner', home)   # nowhere on the page - never gets a page
         self.assertIn("Deceased Parent&#39;s family", home)
@@ -7489,7 +7491,7 @@ class HomePedigreeTests(_Base):
                          roles={'p-aaaaaaaaaa': 'child', 'p-bbbbbbbbbb': 'parent'})
         self._seed_home()
         self._run(linked=False)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         # Bob is otherwise an ordinary curated/deceased person, so he still
         # gets his own page and a site-wide People-index entry - that part
         # is correct and unrelated to this bug. What must NOT happen is Bob
@@ -7508,7 +7510,7 @@ class HomePedigreeTests(_Base):
         self._seed_rel('p-bbbbbbbbbb', 'child', 'p-aaaaaaaaaa')
         self._seed_home()
         self._run(linked=True)
-        self.assertIn('Living Owner', self._read('index.html'))
+        self.assertIn('Living Owner', self._read('charts.html'))
 
     def test_no_eligible_ancestor_renders_a_blank_hub_with_a_note(self):
         # The hub is living and has NO recorded parents at all, so the
@@ -7536,7 +7538,7 @@ class HomePedigreeTests(_Base):
         self._seed_rel('p-aaaaaaaaaa', 'spouse', 'p-bbbbbbbbbb')
         self._seed_home()
         self._run(linked=False)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         self.assertNotIn('Living Owner', home)
         # Deceased Spouse is otherwise ordinary/curated, so - like Bob above -
         # they still get their own page and a site-wide People-index entry;
@@ -7560,7 +7562,7 @@ class HomePedigreeTests(_Base):
         self._seed_rel('p-aaaaaaaaaa', 'spouse', 'p-bbbbbbbbbb')
         self._seed_home()
         self._run(linked=False)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         ped = self._pedigree_section(home)
         self.assertNotIn('Living Owner', home)
         self.assertIn('ped-self tree-card-private', ped)
@@ -7578,7 +7580,7 @@ class HomePedigreeTests(_Base):
         self._seed_rel('p-aaaaaaaaaa', 'spouse', 'p-bbbbbbbbbb')
         self._seed_home()
         self._run(linked=True)
-        home = self._read('index.html')
+        home = self._read('charts.html')
         self.assertIn('Living Owner', home)
         self.assertIn('Deceased Spouse', home)
 
@@ -7590,7 +7592,7 @@ class HomePedigreeTests(_Base):
         self._seed_home()
         res = self._run(linked=True, workbench=True)
         self.assertEqual(res['status'], 'ok')
-        home = self._read('index.html')
+        home = self._read('charts.html')
         self.assertIn('Unknown', home)
         self.assertIn('data-wb-open="tpl-add-family"', home)
 
@@ -7803,8 +7805,8 @@ class HomeTreePrivateCardTests(_Base):
             f'roots: {{}}\nroot_person: {root}\nsite: {{}}\n', encoding='utf-8')
 
     def _ped(self, page=None):
-        page = page if page is not None else self._read('index.html')
-        m = re.search(r'<h2 id="pedigree">.*?(?=<h2 )', page, re.S)
+        page = page if page is not None else self._read('charts.html')
+        m = re.search(r'<h2 id="pedigree">.*?(?=<h2 |</article>)', page, re.S)
         self.assertIsNotNone(m, 'no home pedigree section found on the page')
         return m.group(0)
 
@@ -8243,7 +8245,7 @@ class HomeTreePrivateCardTests(_Base):
         self._parent('p-kaaaaaaaaa', 'p-aaaaaaaaaa')
         self._home()
         self._run(linked=True)
-        first = self._read('index.html')
+        first = self._read('charts.html')
         ped = self._ped(first)
         for name in ('Alex Hartley', 'Calvin Hartley', 'Robin Hartley'):
             self.assertIn(name, ped)
@@ -8252,7 +8254,7 @@ class HomeTreePrivateCardTests(_Base):
         with unittest.mock.patch.object(site, '_today', return_value='2040-01-01'):
             self._run(linked=True)
         # The build date only matters to the shared tree's age rule.
-        self.assertEqual(self._ped(self._read('index.html')), ped)
+        self.assertEqual(self._ped(self._read('charts.html')), ped)
 
 
     # - a sealed tie stays home even when a public record names both -
@@ -8339,8 +8341,8 @@ class HomeTreeExampleArchiveTests(unittest.TestCase):
                     out = Path(tmp) / 'site'
                     res = site.run_site(root, out, linked=False)
             self.assertEqual(res['status'], 'ok', res['messages'])
-            page = (out / 'index.html').read_text(encoding='utf-8')
-            ped = re.search(r'<h2 id="pedigree">.*?(?=<h2 )', page, re.S).group(0)
+            page = (out / 'charts.html').read_text(encoding='utf-8')
+            ped = re.search(r'<h2 id="pedigree">.*?(?=<h2 |</article>)', page, re.S).group(0)
             self.assertIn('James Robert Bradford&#39;s family', ped)
             self.assertEqual(ped.count('tree-card-private'), 1)     # Carol, his wife
             text = '\n'.join(p.read_text(encoding='utf-8', errors='replace')
@@ -12869,7 +12871,7 @@ class VendoredLibraryTests(_Base):
     LICENCES = VENDOR / 'licenses'
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
-    OWN_CODE = {'fha-charts.js', 'fha-gallery.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-save-chart.js',
+    OWN_CODE = {'fha-charts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-save-chart.js',
                 'fha-search.js', 'fha-site.js', 'fha-source.js',
                 'fha-tree.js', 'tree-adapter.js'}
 
@@ -13655,9 +13657,9 @@ class WithheldSourcePictureTests(unittest.TestCase):
             encoding='utf-8')
         cfgp = root / 'fha.yaml'
         cfg_text = cfgp.read_text(encoding='utf-8')
-        assert 'hero: coronado-tent-city-postcard.jpg' in cfg_text
-        cfgp.write_text(cfg_text.replace('hero: coronado-tent-city-postcard.jpg',
-                                         f'hero: {cls.STEM}.jpg'), encoding='utf-8')
+        assert 'image: coronado-tent-city-postcard.jpg' in cfg_text
+        cfgp.write_text(cfg_text.replace('image: coronado-tent-city-postcard.jpg',
+                                         f'image: {cls.STEM}.jpg'), encoding='utf-8')
         home = root / 'notes' / 'home.md'
         home.write_text(home.read_text(encoding='utf-8')
                         + f'\n![[{cls.STEM}.jpg|A private snapshot]]\n', encoding='utf-8')

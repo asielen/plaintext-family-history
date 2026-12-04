@@ -180,6 +180,7 @@ from _lib import (
     NARRATIVES_REL,                 # W191: notes/narratives/ (SPEC §17e)
     narrative_paths, read_narrative,
     public_prose, public_prose_sections, narrative_is_restricted, load_site_module,
+    home_moved_section_links, home_moved_section_message,
     site_photo_settings, album_name_key, album_keyword_name, is_publish_keyword,
     is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
@@ -429,6 +430,8 @@ configure_utf8_stdout()
 #    _check_records_to_get       - W182: a notes/records-to-get.md line the tools
 #                                   cannot read (no person, no heading, a stamp
 #                                   with no date)
+#    _check_home_links           - W200: notes/home.md links a homepage section
+#                                  that is now a page of its own
 #    _check_site_photo_marks     - W194-W197: a photo marked for the family site with
 #                                  no home, an unused site album, a bad RELATED: code,
 #                                  a hand-picked photo RELATED: to a living person
@@ -5051,6 +5054,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W194-W197: photos marked for the family site (SPEC §20 rule 9, §21)
     _check_site_photo_marks(registry, findings)
 
+    # W200: notes/home.md links to a homepage section that is now its own page
+    _check_home_links(registry, findings)
+
     # W183, W184: documents loose or left behind where `fha reorganize`
     # would move them (SPEC §12.1)
     _check_source_folders(registry, findings)
@@ -6262,6 +6268,21 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
         if fm:
             _check_frontmatter_text_cut_by_hash(event.path, fm.group(1),
                                                 {'title': TEXT, 'series': TEXT}, findings)
+
+
+# ── W200: the homepage text's links to sections that moved ────────────────
+
+def _check_home_links(registry, findings: list) -> None:
+    """W200 `notes/home.md` links to a part of the homepage that is now a
+    page of its own (`[family tree](#tree)`, `#people`, `#sources`): the link
+    goes nowhere on the built site. Names each link and the page it should
+    open. The words are the owner's, so nothing is rewritten. Report only."""
+    path = registry.archive_root / 'notes' / 'home.md'
+    if not path.is_file():
+        return
+    moved = home_moved_section_links(_read_text_quietly(path))
+    if moved:
+        findings.append(Finding('W', 'W200', path, home_moved_section_message(moved)))
 
 
 # ── W194-W197: photos marked for the family site (SPEC §20 rule 9, §21) ─────

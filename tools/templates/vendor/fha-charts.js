@@ -55,7 +55,7 @@
     var gen = parseInt(h.gen, 10);
     return {
       root: data.people[start] && !data.people[start].pv ? start : data.start,
-      type: TYPES.indexOf(h.type) >= 0 ? h.type : 'fan',
+      type: TYPES.indexOf(h.type) >= 0 ? h.type : 'pedigree',   // the chart the page shows without script
       gen: gen >= 3 && gen <= 6 ? gen : (data.generations || 4),
       // "Hide living people" (owner's preview only) starts off.
       dates: true, hide: false, shade: true, walls: true,
