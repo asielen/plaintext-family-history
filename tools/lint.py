@@ -6518,11 +6518,13 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
             if sid in dna_sids:
                 return {dna_reason}
             return {kept_off_reason} if sid in kept_off_sids else set()
+        # A path a withheld record lists, never a file name alone (owner
+        # decision on #622); a bare name reaches its photo through the
+        # catalog (`groups_for`), as the site resolves it.
         key = _w137_key(ref)
-        base = key.rsplit('/', 1)[-1]
-        if key in dna_files or any(f.rsplit('/', 1)[-1] == base for f in dna_files):
+        if key in dna_files:
             return {dna_reason}
-        if key in kept_off_files or any(f.rsplit('/', 1)[-1] == base for f in kept_off_files):
+        if key in kept_off_files:
             return {kept_off_reason}
         return set()
 

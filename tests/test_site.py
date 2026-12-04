@@ -2073,7 +2073,7 @@ class AssetTests(_Base):
         self._make_photos_fresh()
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('image omitted - tagged to a living person', html)
+        self.assertIn('image kept in the archive', html)
 
     def test_a_photo_folder_that_will_not_open_stops_the_bare_name_guess(self):
         # The bare-filename guess is allowed to publish a photo ONLY when
@@ -2283,7 +2283,7 @@ class AssetTests(_Base):
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
         self.assertNotIn('class="source-portrait"', html)
-        self.assertIn('image omitted - tagged to a living person', html)
+        self.assertIn('image kept in the archive', html)
 
     def test_living_tagged_note_keeps_date_and_role(self):
         # Same bug shape as PR #149 finding 4 (see _with_role_note), but in a
@@ -2316,7 +2316,7 @@ class AssetTests(_Base):
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
         self.assertIn(
-            '26 February 1916 · role: front · copy: b · image omitted - tagged to a living person',
+            '26 February 1916 · role: front · copy: b · image kept in the archive',
             html)
 
 
@@ -2452,7 +2452,7 @@ class DerivativeCacheTests(_Base):
         self.assertEqual([rel.split('/')[-1] for rel in self._media()],
                          [site.media_file_name('photos/1900/public.png')],
                          'a withheld picture was published')
-        self.assertIn('image omitted - tagged to a living person',
+        self.assertIn('image kept in the archive',
                       self._read('sources/s-2222222222.html'))
         # Still saved (the originals did not change) - just not published.
         self.assertEqual(self._cache_notes(), saved)
@@ -3299,7 +3299,7 @@ class ParallelPictureTests(_Base):
         self.assertEqual([rel.split('/')[-1] for rel in self._media()],
                          [site.media_file_name('photos/1900/public.png')])
         self.assertEqual(len(self._cache_notes()), 1, 'only the public picture may be made')
-        self.assertIn('image omitted - tagged to a living person',
+        self.assertIn('image kept in the archive',
                       self._read('sources/s-2222222222.html'))
         self.assertNotIn('private', self._read('index.html'))
 
@@ -3804,7 +3804,7 @@ class LivingPhotoCheckUnavailableTests(_Base):
         self._stale_catalog_tagging('p-aaaaaaaaaa')
         res = self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('image omitted - tagged to a living person', html)
+        self.assertIn('image kept in the archive', html)
         self.assertNotIn('media/', html)
         # Nothing went out unchecked on this page, so there is no warning.
         self.assertEqual(self._warnings(res), [], res['messages'])
@@ -4061,7 +4061,7 @@ class LivingPhotoCheckUnavailableTests(_Base):
             ('s-1111111111', 'photos/1950/reunion.png', 'front'))
         self._stale_catalog_knowing([('photos/1950/reunion.png', 'p-aaaaaaaaaa')])
         res = self._run(linked=False)
-        self.assertIn('image omitted - tagged to a living person',
+        self.assertIn('image kept in the archive',
                       self._read('sources/s-1111111111.html'))
         media = self.out_dir / 'media'
         built = [p.relative_to(media).as_posix() for p in media.rglob('*') if p.is_file()]
@@ -14711,28 +14711,29 @@ class WithheldSourcePathFormTests(_Base):
     def test_a_files_entry_through_a_junction_with_a_fresh_catalog(self):
         self._junction(fresh=True)
 
-    def test_an_entry_that_cannot_be_checked_holds_back_the_same_file_name(self):
-        # The private source's file sits on a drive that is not plugged in,
-        # so nothing can prove the picture on disk is a different file.
+    def test_an_entry_that_cannot_be_checked_does_not_reach_a_file_by_name(self):
+        # The private source's file sits on a drive that is not plugged in.
+        # A file name alone never makes a photo a source's (#622), so the
+        # picture on disk with the same name ships, unwarned.
         self._seed('documents/elsewhere/reunion.png', 'reunion.png',
                    self.archive_root / 'photos' / 'reunion.png')
         (self.archive_root / 'fha.yaml').write_text(
             'roots:\n  photos: photos\n  documents: Z:/unplugged-drive/documents\n',
             encoding='utf-8')
-        self._assert_withheld('reunion')
+        res = self._run(linked=False)
+        self.assertIn('media/embeds/' + site.media_file_name('reunion.png'),
+                      self._read('index.html'))
+        self.assertFalse([m for m in res['messages'] if HAND_PICKED_WARNING in m
+                          or 'left out of the site' in m], res['messages'])
 
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
-class SameNameHoldIsExplainedTests(_Base):
-    """A photo that is fine to share, held back only because a private
-    source lists a missing file of the same name, says so - and names the fix
-    (#236 delta audit; AGENTS.md next-step rule).
-
-    The hold itself is the SPEC §21 fail-safe: nothing proves the two files
-    are different. What it must not be is silent, or the generic "matched no
-    publishable photo", which leaves the owner nowhere to go. And the message
-    is about a source the site keeps private, so it names the two paths and
-    nothing else about that source."""
+class SameNameIsNotASourceTests(_Base):
+    """A private source lists photos/1895/reunion.png, which cannot be found.
+    An unrelated photos/other/reunion.png only shares its name, and a file
+    name alone never makes a photo a source's (owner decision on #622; SPEC
+    §21): it ships wherever it may, with no hold, no warning and nothing
+    about the private source."""
 
     TITLE = 'Zelda Quill private album'
 
@@ -14781,22 +14782,13 @@ class SameNameHoldIsExplainedTests(_Base):
         return [p.name for p in media.rglob('*')
                 if p.is_file() and p.name in names] if media.is_dir() else []
 
-    def _check_explained(self, kind):
+    def _check_ships(self, kind):
         self._seed(kind)
         res = self._run(linked=False)
-        # Held back, as before.
-        self.assertEqual(self._published('reunion'), [], res['messages'])
-        # One message, naming the picture, the missing path, and the fix.
-        said = [m for m in res['messages'] if 'left out of the site' in m]
-        self.assertEqual(len(said), 1, res['messages'])
-        self.assertIn('photos/other/reunion.png', said[0])
-        self.assertIn('photos/1895/reunion.png', said[0])
-        self.assertIn('same name', said[0])
-        self.assertIn('fha index', said[0])
-        self.assertIn('fha site', said[0])
-        # Not the vague line as well.
-        self.assertFalse([m for m in res['messages'] if 'matched no publishable photo' in m],
-                         res['messages'])
+        self.assertTrue(self._published('reunion'), res['messages'])
+        # No hold and no hand-placed warning: the name proves nothing.
+        self.assertFalse([m for m in res['messages'] if 'left out of the site' in m
+                          or 'because you placed it there' in m], res['messages'])
         # Nothing about the private source: not in a message, not in any file.
         for m in res['messages']:
             self.assertNotIn(self.TITLE, m)
@@ -14805,40 +14797,18 @@ class SameNameHoldIsExplainedTests(_Base):
             if f.is_file() and f.suffix in ('.html', '.json', '.js', '.css', '.txt'):
                 text = f.read_text(encoding='utf-8', errors='replace')
                 self.assertNotIn(self.TITLE, text, f)
-                self.assertNotIn('left out of the site', text, f)
+        return res
 
-    def _check_hand_placed_ships(self, kind):
-        # Placed by hand, the same-name doubt does not hold it back (#622):
-        # it ships with the hand-placed warning instead of the hold message,
-        # and still says nothing about the private source.
-        self._seed(kind)
-        res = self._run(linked=False)
-        self.assertTrue(self._published('reunion'), res['messages'])
-        self.assertTrue(hand_picked_warnings(res, 'reunion.png', 'record is kept off'),
-                        res['messages'])
-        self.assertFalse([m for m in res['messages'] if 'left out of the site' in m],
-                         res['messages'])
-        for m in res['messages']:
-            self.assertNotIn(self.TITLE, m)
-            self.assertNotIn('9999999999', m)
+    def test_a_hero_sharing_a_name_with_a_missing_private_file_ships(self):
+        self._check_ships('hero')
 
-    def test_a_hero_with_a_same_name_doubt_ships_with_a_warning(self):
-        self._check_hand_placed_ships('hero')
+    def test_an_embed_sharing_a_name_with_a_missing_private_file_ships(self):
+        self._check_ships('embed')
 
-    def test_an_embed_with_a_same_name_doubt_ships_with_a_warning(self):
-        self._check_hand_placed_ships('embed')
-
-    def test_a_strip_photo_held_back_by_a_same_name_file_says_why(self):
-        self._check_explained('strip')
-        self.assertNotIn('reunion', self._read('persons/p-bbbbbbbbbb.html'))
-
-    def test_a_differently_named_photo_still_publishes(self):
-        # The control: the fail-safe only reaches a picture of the same name.
-        self._seed('embed', name='picnic.png')
-        res = self._run(linked=False)
-        self.assertTrue(self._published('picnic'), res['messages'])
-        self.assertFalse([m for m in res['messages'] if 'left out of the site' in m],
-                         res['messages'])
+    def test_a_marked_strip_photo_sharing_the_name_ships(self):
+        self._check_ships('strip')
+        self.assertIn(site.media_file_name('photos/other/reunion.png'),
+                      self._read('persons/p-bbbbbbbbbb.html'))
 
 
 class ChartCaseTests(_Base):

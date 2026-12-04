@@ -5553,14 +5553,7 @@ class _SiteBuilder:
         self._gate_last_unknown = False
         # The files of the sources this snapshot withholds, read once on first
         # use by `_file_has_withheld_source` (see `_withheld_source_files`).
-        self._withheld_files_cache: tuple[set[str], set[str], dict[str, set[str]]] | None = None
-        # The pictures already named in a "left out: same file name" message,
-        # so each is explained once per build however many pages ask for it;
-        # and whether the picture `_resolve_image_source` just refused was
-        # refused for that reason, so its caller does not add a second, vaguer
-        # "matched no publishable photo" line for the same picture.
-        self._same_name_explained: set[str] = set()
-        self._last_hold_explained = False
+        self._withheld_files_cache: tuple[set[str], set[str]] | None = None
         # discoveries.md is read for both the discoveries page and the home
         # teaser; memoize so the file is parsed once per build.
         self._discoveries: tuple[str, list[str]] | None = None
@@ -7903,7 +7896,11 @@ class _SiteBuilder:
                                     or self._path_group_withheld(f['path'])):
                 entries.append({
                     'label': Path(f['path']).name,
-                    'note': _with_role_note('image omitted - tagged to a living person',
+                    # A neutral note: the reason may be a sealed version of
+                    # the same photo, or a person who is not living (a
+                    # by-request relative), and the page must not say who or
+                    # why - only that the picture stays home.
+                    'note': _with_role_note('image kept in the archive',
                                             _role_note(f['role'], f['copy'], f['date_edtf'])),
                     'link_href': None,
                     'thumb_href': None,
@@ -10863,7 +10860,12 @@ class _SiteBuilder:
             if sid and str(sid).lower() not in published:
                 held = True
                 break
-            if self._photo_row_has_withheld_source(_live_alias(path)):
+            # The SOURCE: keyword or the file itself, never a name alone.
+            try:
+                disk = resolve_path(_live_alias(path), self.fha_config, self.archive_root)
+            except Exception:  # noqa: BLE001 - an unresolvable row is held on its own
+                continue
+            if self._file_has_withheld_source(disk):
                 held = True
                 break
         self._withheld_groups[key] = held
@@ -10914,7 +10916,8 @@ class _SiteBuilder:
         # The whole physical photo: a restored copy or a crop of a sealed
         # source's photo is that photo too, listed or not (`_group_withheld`).
         if not self.linked:
-            rows = [r for r in rows if not self._group_withheld(r['group_id'] or r['path'])]
+            rows = [r for r in rows if not self._group_withheld(r['group_id'] or r['path'])
+                    and not self._photo_row_has_withheld_source(r['path'])]
         # Standalone: exclude groups that are also tagged to a living person,
         # or marked related to one.
         if not self.linked:
@@ -11309,7 +11312,6 @@ class _SiteBuilder:
         photo's source from the `SOURCE:` keyword in the file, which may be
         missing or out of date; the main index's `source_files` is not (#236
         audit)."""
-        self._last_hold_explained = False
         # Every caller places the image by hand: an embed, a portrait, the
         # banner. `use` says which; while it is set, a privacy hold lets the
         # picture through with a warning (`_hand_pick_allows`, owner decision
@@ -11405,23 +11407,18 @@ class _SiteBuilder:
         `photos/./x.jpg` or `photos/sub/../x.jpg`, still names the file a hero
         or embed resolves to (#236 delta audit). The spellings themselves are
         kept as a second key - normalised, lowercased, under every root alias
-        - in case the canonical form cannot be taken. A withheld source's
-        entry that cannot be checked at all (its root is unplugged, the file
-        is not where it says) holds back any picture with the same file name:
-        nothing proves it is a different file. And when the index will not
-        answer, every picture is held back. Restricted material must never
-        reach public output (SPEC §21), and this is enrichment, not something
-        the build needs to finish."""
+        - in case the canonical form cannot be taken. A file name alone never
+        makes a photo a source's (owner decision on #622): a picture that only
+        shares a name with a listed file that cannot be found is not that
+        file. When the index will not answer, every picture is held back.
+        Restricted material must never reach public output (SPEC §21), and
+        this is enrichment, not something the build needs to finish."""
         withheld = self._withheld_source_files()
         if withheld is None:
             return True
-        canon_keys, alias_keys, unchecked_names = withheld
+        canon_keys, alias_keys = withheld
         canon = self._canonical_file(disk)
         if canon is not None and canon in canon_keys:
-            return True
-        unchecked = unchecked_names.get(disk.name.lower())
-        if unchecked:
-            self._explain_same_name_hold(disk, unchecked)
             return True
         keys = set()
         for alias in ASSET_ROOT_ALIASES:
@@ -11436,36 +11433,6 @@ class _SiteBuilder:
         except (OSError, ValueError):
             pass
         return not keys.isdisjoint(alias_keys)
-
-    def _explain_same_name_hold(self, disk: Path, stored: set[str]) -> None:
-        """Tell the researcher, once per picture, why a photo that is itself
-        fine to share was left out: a source the site keeps private lists a
-        file of the same name that cannot be found, so the two cannot be told
-        apart (`_file_has_withheld_source`). Without this the picture just
-        vanished from a strip, or the hero and embeds said only "matched no
-        publishable photo" - a dead end. The next-step rule: name what went
-        wrong and the fix.
-
-        Names the picture and the path the record wrote, and nothing else
-        about that source - not its title, id or contents - since the
-        message is about something the shared site is keeping private. It goes
-        to the build's messages (printed by `fha site`), never into a page.
-
-        Not for a photo placed by hand: that one ships, and its own warning
-        says so (`_hand_pick_allows`)."""
-        if self._hand_pick:
-            return
-        self._last_hold_explained = True
-        shown = self._display_path(disk)
-        if shown in self._same_name_explained:
-            return
-        self._same_name_explained.add(shown)
-        listed = ', '.join(sorted(stored))
-        self.messages.append(
-            f'WARNING: {shown} was left out of the site: a source this site keeps '
-            f'private lists a file of the same name, {listed}, that can\'t be found, '
-            'so the two can\'t be told apart. Reconnect the drive or fix that path, '
-            'then run `fha index` and `fha site` again.')
 
     def _display_path(self, disk: Path) -> str:
         """A file's path the way the archive writes it (`photos/1950/x.jpg`),
@@ -11494,9 +11461,8 @@ class _SiteBuilder:
         return os.path.normcase(str(real))
 
     def _withheld_source_files(self):
-        """The files attached to sources this snapshot withholds, three ways:
-        canonical on-disk paths, normalised lowercased stored spellings, and
-        the lowercased file names of entries that could not be checked.
+        """The files attached to sources this snapshot withholds, two ways:
+        canonical on-disk paths and normalised lowercased stored spellings.
 
         Only withheld sources' rows are resolved - usually a handful - so the
         filesystem is asked a few times per build, not once per attached file.
@@ -11509,7 +11475,6 @@ class _SiteBuilder:
                 return None
             canon_keys: set[str] = set()
             alias_keys: set[str] = set()
-            unchecked_names: dict[str, set[str]] = {}
             for r in rows:
                 stored, sid = r['path'], r['source_id']
                 if not stored or not sid or normalize_id(str(sid)) in self.source_pages:
@@ -11524,10 +11489,7 @@ class _SiteBuilder:
                     canon = None
                 if canon is not None:
                     canon_keys.add(canon)
-                else:
-                    unchecked_names.setdefault(
-                        posixpath.basename(spelled).lower(), set()).add(spelled)
-            self._withheld_files_cache = (canon_keys, alias_keys, unchecked_names)
+            self._withheld_files_cache = (canon_keys, alias_keys)
         return self._withheld_files_cache
 
     def _catalog_path_for_disk(self, disk: Path) -> str | None:
@@ -11603,9 +11565,8 @@ class _SiteBuilder:
             ref, use=f'the portrait of {meta["name"] or fmt_id_display(pid)} '
                      f'(profile_photo: in {fmt_id_display(pid)})')
         if resolved is None:
-            if not self._last_hold_explained:
-                self.messages.append(
-                    f'WARNING: profile_photo for {fmt_id_display(pid)} ("{ref}") matched no photo; skipped.')
+            self.messages.append(
+                f'WARNING: profile_photo for {fmt_id_display(pid)} ("{ref}") matched no photo; skipped.')
             return None
         if self.linked:
             return resolved
@@ -11671,7 +11632,8 @@ class _SiteBuilder:
             return False
         if row is None:
             return False
-        if self._group_withheld(row['group_id'] or path):
+        if self._group_withheld(row['group_id'] or path) or \
+                self._photo_row_has_withheld_source(path):
             if not self._hand_pick_allows(
                     path, self._source_reason(self._group_sources(row['group_id'] or path))):
                 return False
@@ -11829,8 +11791,7 @@ class _SiteBuilder:
             target, page_dir, 'embeds',
             use=f'a picture in the writing on {self._page_label or "a page in " + page_dir.name + "/"}')
         if not href:
-            if not self._last_hold_explained:
-                self.messages.append(f'WARNING: embed {target!r} matched no publishable photo; skipped.')
+            self.messages.append(f'WARNING: embed {target!r} matched no publishable photo; skipped.')
             return ''
         caption = _scrub_internal_encoding(caption) if caption else caption
         cap = _escape(caption) if caption else ''
@@ -14465,7 +14426,7 @@ class _SiteBuilder:
         if hero_ref:
             hero_image = self._image_href(hero_ref, page_dir, 'hero',
                                           use='the homepage banner (site: hero)')
-            if not hero_image and not self._last_hold_explained:
+            if not hero_image:
                 self.messages.append(
                     f'WARNING: site.hero {hero_ref!r} matched no publishable photo; using the default banner.')
         if hero_image or hero_title or hero_tagline:

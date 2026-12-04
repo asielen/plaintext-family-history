@@ -441,7 +441,7 @@ class HandPickedPhotoTests(unittest.TestCase):
 
     def test_the_source_page_itself_still_withholds_it(self):
         page = (self.out / 'sources' / f'{GARDEN}.html').read_text(encoding='utf-8')
-        self.assertIn('image omitted', page)
+        self.assertIn('image kept in the archive', page)
 
 
 class HandPickedLintTests(unittest.TestCase):
@@ -866,6 +866,84 @@ class HandPlacedOverridesEveryHoldTests(unittest.TestCase):
 
     def test_a_strip_still_withholds_them(self):
         self.assertNotIn(MF('photos/beth-strip.jpg'), self.media)
+
+
+def _built(root: Path):
+    cfg = load_fha_yaml(root)
+    conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+    conn.row_factory = sqlite3.Row
+    out = root / '.cache' / 'site'
+    builder = site_mod._SiteBuilder(conn, root, cfg, out, linked=False)
+    try:
+        builder.prepare()
+        with redirect_stdout(io.StringIO()):
+            builder.run()
+        return out, list(builder.messages)
+    finally:
+        builder.close()
+        conn.close()
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class SameNameIsNotASourceSelectionTests(unittest.TestCase):
+    """A private source lists photos/old/IMG_0001.jpg, which cannot be found.
+    An unrelated marked photo whose file is also called IMG_0001.jpg ships
+    whole: a file name alone never makes a photo a source's (owner decision
+    on #622)."""
+
+    def test_an_unrelated_photo_sharing_the_name_ships_when_marked(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            tep._source(root, SEALED_PHOTO, 'Sealed photo', 'photo', [THOMAS],
+                        extra='restricted: true\nfiles:\n  - file: photos/old/IMG_0001.jpg\n'
+                              '    role: front\n')
+            index_mod.build_index(root, load_fha_yaml(root))
+            (root / 'photos' / 'a').mkdir(parents=True)
+            (root / 'photos' / 'b').mkdir(parents=True)
+            pub = ['PUBLISH: Family Site']
+            _group_catalog(root, [
+                ('photos/a/IMG_0001.jpg', 'g-a', [THOMAS], pub, None, None),
+                ('photos/a/front.jpg', 'g-a', [THOMAS], pub, None, None),
+                ('photos/b/IMG_0001.jpg', 'g-b', [THOMAS], pub, None, None),
+            ])
+            out, msgs = _built(root)
+            media = {p.name for p in (out / 'media').rglob('*') if p.is_file()}
+            # Each group shows once, by its primary (first) file.
+            self.assertIn(MF('photos/a/IMG_0001.jpg'), media)
+            self.assertIn(MF('photos/b/IMG_0001.jpg'), media)
+            self.assertFalse([m for m in msgs if 'left out of the site' in m], msgs)
+            w = [f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                 if f.code in ('W194', 'W197')]
+            self.assertEqual(w, [])
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class SourcePageOmissionNoteTests(unittest.TestCase):
+    """A public source's own picture held back because a sealed record holds
+    another version of the same photo says only that the picture stays in the
+    archive; it never claims a living person is in it (#622 round 3)."""
+
+    def test_the_note_is_neutral(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            pub_sid = 's-6767676767'
+            tep._source(root, pub_sid, 'Porch photo', 'photo', [THOMAS],
+                        extra='files:\n  - file: photos/porch.jpg\n    role: front\n')
+            tep._source(root, SEALED_PHOTO, 'Sealed crop', 'photo', [THOMAS],
+                        extra='restricted: true\nfiles:\n  - file: photos/porch-crop.jpg\n'
+                              '    role: front\n')
+            index_mod.build_index(root, load_fha_yaml(root))
+            _group_catalog(root, [
+                ('photos/porch.jpg', 'g-p', [], [f'SOURCE: {pub_sid}'], pub_sid, None),
+                ('photos/porch-crop.jpg', 'g-p', [], [f'SOURCE: {SEALED_PHOTO}'], SEALED_PHOTO,
+                 None)])
+            out, _msgs = _built(root)
+            page = (out / 'sources' / f'{pub_sid}.html').read_text(encoding='utf-8')
+            self.assertIn('image kept in the archive', page)
+            article = page.split('<article', 1)[1].split('</article>', 1)[0]
+            self.assertNotIn('living', article.lower())
 
 
 if __name__ == '__main__':
