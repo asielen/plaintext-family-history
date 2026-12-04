@@ -206,7 +206,7 @@ class SharedFairviewTests(unittest.TestCase):
 
     def test_the_source_count_is_the_list_it_links_to(self):
         count = int(re.match(r'(\d+) record', _text(_facts(self.page)['Sources'])).group(1))
-        listed = _section(self.page, 'records').count('<li id="fn-')
+        listed = len(re.findall(r'<li id="fn-\d+"><a ', _section(self.page, 'records')))
         self.assertEqual(count, listed)
 
     def test_the_wedding_is_one_line_on_the_timeline(self):
@@ -302,6 +302,131 @@ class AxisAndYearsTests(unittest.TestCase):
         self.assertEqual(site._family_years([(1880, 1880), (1871, 1885), (1895, 1903), (1948, 1948)]),
                          '1871 to 85, 1895 to 1903, 1948')
         self.assertEqual(site._family_years([(1880, 1885), (1886, 1890)]), '1880 to 90')
+
+
+LODGE = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
+BRADFORD_NOTES = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
+FAIRVIEW_PAGE = 'places/fairview_l-7c1a9f4e22.md'
+
+
+def _set_up_review_round(root: Path) -> None:
+    """The cemetery and Caleb as above; Fairview's Description opening with
+    a photo, a heading and a list before its first words; the lodge's 1882
+    roll placed in Fairview; and living Carol in a Fairview club."""
+    _set_up(root)
+    page = root / FAIRVIEW_PAGE
+    text = page.read_text(encoding='utf-8')
+    text = text.replace('## Description\n',
+                        '## Description\n![[s-a4pr5tpsmt|The depot about 1895]]\n\n'
+                        '### The town\n\n- river\n- railroad\n\n', 1)
+    page.write_text(text, encoding='utf-8', newline='')
+    lodge = root / LODGE
+    text = lodge.read_text(encoding='utf-8')
+    text = text.replace('  value_org: Fairview Masonic Lodge No. 12\n',
+                        f'  value_org: Fairview Masonic Lodge No. 12\n  place: {FAIRVIEW}\n', 1)
+    lodge.write_text(text, encoding='utf-8', newline='')
+    _add_claims(root, BRADFORD_NOTES, (
+        f'- value: Carol Anne Simmons joined the Fairview Garden Club\n  id: c-cem0000003\n'
+        f'  type: relationship\n  subtype: member-of\n  persons:\n'
+        f'    - "[[{CAROL}|Carol Anne Simmons]]"\n  roles:\n    member: {CAROL}\n'
+        f'  date: 1985\n  place: {FAIRVIEW}\n  value_org: Fairview Garden Club\n'
+        '  status: accepted\n  reviewed: 2026-12-03\n'))
+
+
+class ReviewRoundTests(unittest.TestCase):
+    """The fixes from the review of the place page: the summary is words,
+    the head says "Home, N years", the source count counts real records,
+    the town-history switch says what it will do, and the organizations the
+    records name at the town link a search that finds them."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls._tmp.name)
+        cls.root = _copy_example(tmp)
+        _set_up_review_round(cls.root)
+        cls.out = tmp / 'site'
+        _build(cls.root, cls.out)
+        cls.page = (cls.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
+        cls.search = (cls.out / 'data' / 'search-data.js').read_text(encoding='utf-8')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_summary_is_the_first_paragraph_of_words(self):
+        summary = re.search(r'<div class="person-summary record-summary">(.*?)</div>',
+                            self.page, re.S).group(1)
+        self.assertIn('Fairview is a small river town', summary)
+        self.assertNotIn('<img', summary)
+        self.assertNotIn('<figure', summary)
+        self.assertNotIn('<ul', summary)
+        # The picture, the heading and the list still open the History.
+        history = _section(self.page, 'history')
+        self.assertIn('<figure', history)
+        self.assertIn('railroad', history)
+        self.assertNotIn('Fairview is a small river town', history)
+
+    def test_the_head_says_how_many_years_it_was_home(self):
+        # The chart's spans: 1871 to 85, 1895 to 1903, 1978 to 2012, and
+        # single years that add none: 14 + 8 + 34.
+        self.assertIn('<p class="record-tie">Home, 56 years</p>', self.page)
+
+    def test_no_page_calls_a_place_the_family_home(self):
+        for page in self.out.rglob('*.html'):
+            self.assertNotIn('family home', page.read_text(encoding='utf-8').lower(), page)
+
+    def test_the_source_count_leaves_out_the_restricted_line(self):
+        records = _section(self.page, 'records')
+        self.assertIn('Restricted - not included', records)    # the withheld obituary
+        real = len(re.findall(r'<li id="fn-\d+"><a ', records))
+        count = int(re.match(r'(\d+) record', _text(_facts(self.page)['Sources'])).group(1))
+        self.assertEqual(count, real)
+
+    def test_the_town_history_switch_says_hide_once_ticked(self):
+        timeline = _section(self.page, 'timeline')
+        self.assertIn('<span class="tl-show">Show town history</span>', timeline)
+        self.assertIn('<span class="tl-hide">Hide town history</span>', timeline)
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertIn('.tl-toggle:not(:checked) + .tl-toggle-label .tl-hide', css)
+        self.assertIn('.tl-toggle:checked + .tl-toggle-label .tl-show', css)
+
+    def test_organizations_link_a_search_that_finds_them(self):
+        row = _facts(self.page)['Organizations']
+        self.assertIn('href="../search.html?q=Fairview%20Masonic%20Lodge%20No.%2012"', row)
+        self.assertIn('Fairview Masonic Lodge No. 12', row)
+        m = re.search(r'"organizations":\s*(\[.*?\])', self.search, re.S)
+        self.assertIsNotNone(m, 'the search file has no organizations group')
+        self.assertIn('"name":"Fairview Masonic Lodge No. 12"', m.group(1))
+        self.assertIn('"href":"sources/s-3m7k9n2p4q.html"', m.group(1))
+
+    def test_a_living_members_club_is_never_named(self):
+        for text in ('Fairview Garden Club', 'Garden Club'):
+            self.assertNotIn(text, self.page)
+            self.assertNotIn(text, self.search)
+
+
+class OrganizationsIndexTests(unittest.TestCase):
+    def test_the_index_keeps_each_claims_organization(self):
+        import index as index_mod
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _copy_example(Path(tmp))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                index_mod.build_index(root, {})
+            import sqlite3
+            conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+            try:
+                orgs = {r[0] for r in conn.execute(
+                    "SELECT value_org FROM claims WHERE value_org IS NOT NULL AND value_org != ''")}
+            finally:
+                conn.close()
+        self.assertEqual(orgs, {'Fairview Masonic Lodge No. 12'})
+
+
+class HomeYearsTests(unittest.TestCase):
+    def test_home_years_add_up_the_spans_and_nothing_else(self):
+        self.assertEqual(site._home_years([(1871, 1885), (1880, 1880), (1895, 1903), (1948, 1948)]), 22)
+        self.assertEqual(site._home_years([(1880, 1880)]), 0)
 
 
 if __name__ == '__main__':

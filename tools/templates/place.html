@@ -22,6 +22,9 @@
   <p class="page-kind">Place</p>
   <h1>{{ place.name }}</h1>
   {% if place.summary_html %}<div class="person-summary record-summary">{{ place.summary_html }}</div>{% endif %}
+  {#- How long the records place the family here, by the span rule's years
+      (the joined spans the chart below draws, added up). -#}
+  {% if place.home_years %}<p class="record-tie">Home, {{ place.home_years }} year{{ '' if place.home_years == 1 else 's' }}</p>{% endif %}
   {% if place.restricted_note %}
   {#- Only the owner's own copies (linked preview, workbench) carry this:
       a shared build gives a restricted place no page at all (SPEC §15). -#}
@@ -117,7 +120,7 @@
   {% if place.has_context %}
   {#- The town's own dated names, mixed in on request with no script: the
       box sits before the timeline so `:checked ~ .timeline` reaches it. -#}
-  <input type="checkbox" class="tl-toggle" id="town-history"><label for="town-history" class="tl-toggle-label">Show town history</label>
+  <input type="checkbox" class="tl-toggle" id="town-history"><label for="town-history" class="tl-toggle-label"><span class="tl-show">Show town history</span><span class="tl-hide">Hide town history</span></label>
   {% endif %}
   <div class="timeline">
     {% for group in place.timeline %}

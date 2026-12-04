@@ -894,6 +894,7 @@ a.ftree-node:hover { border-color: var(--link); }
 .crumbs a { color: var(--ink-soft); }
 .crumb-sep { color: var(--muted); padding: 0 var(--space-1); }
 .record-summary p { margin: 0 0 var(--space-2); }
+.record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
 .record-top-rail { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 @media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }
@@ -934,6 +935,8 @@ a.ftree-node:hover { border-color: var(--link); }
                    font-size: var(--text-sm); }
 .tl-toggle:checked + .tl-toggle-label { font-weight: 700; text-decoration-color: var(--ink); }
 .tl-toggle:focus-visible + .tl-toggle-label { outline: 2px solid var(--link); outline-offset: 2px; }
+.tl-toggle:not(:checked) + .tl-toggle-label .tl-hide,
+.tl-toggle:checked + .tl-toggle-label .tl-show { display: none; }
 .tl-toggle:not(:checked) ~ .timeline .tl-context,
 .tl-toggle:not(:checked) ~ .timeline .tl-group-context { display: none; }
 .timeline .tl-people { color: var(--muted); font-size: var(--text-sm); }
