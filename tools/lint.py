@@ -6495,28 +6495,47 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
                 else 'shows someone living, whose status is unknown, or who is kept private')
     kept_off_reason = 'comes from a record kept off the shared site'
     dna_reason = 'is DNA evidence'
+    # The sources the records alone keep off the site (restricted, DNA,
+    # publication refused). The site also withholds a source for naming a
+    # living person, which only its own build decides (`_site_pages`); that
+    # build is asked lazily, only for a hand-placed picture it could change.
     kept_off_sids = {sid for sid, meta in registry.source_meta.items() if _source_kept_off(meta)}
-    kept_off_files: set[str] = set()
-    for sid in kept_off_sids:
-        for entry in registry.source_meta[sid].get('files') or []:
-            alias = entry.get('file') if isinstance(entry, dict) else entry
-            if alias:
-                kept_off_files.add(_w137_key(alias))
+
+    def files_of(sids) -> set[str]:
+        out: set[str] = set()
+        for sid in sids:
+            for entry in registry.source_meta[sid].get('files') or []:
+                alias = entry.get('file') if isinstance(entry, dict) else entry
+                if alias:
+                    out.add(_w137_key(alias))
+        return out
+
+    kept_off_files = files_of(kept_off_sids)
     dna_sids = {sid for sid in kept_off_sids
                 if str(registry.source_meta[sid].get('source_type') or '').lower() == 'dna'}
-    dna_files: set[str] = set()
-    for sid in dna_sids:
-        for entry in registry.source_meta[sid].get('files') or []:
-            alias = entry.get('file') if isinstance(entry, dict) else entry
-            if alias:
-                dna_files.add(_w137_key(alias))
+    dna_files = files_of(dna_sids)
     for path, (group, sid) in by_path.items():
         if (sid and normalize_id(sid) in dna_sids) or _w137_key(path) in dna_files:
             reasons.setdefault(group, set()).add(dna_reason)
         elif ((sid and normalize_id(sid) in kept_off_sids)
                 or _w137_key(path) in kept_off_files):
             reasons.setdefault(group, set()).add(kept_off_reason)
-    if not reasons and not kept_off_sids:
+    # Sources the site may yet withhold for naming someone private: only
+    # these send a picture to the site's own decision.
+    claim_people: dict[str, set[str]] = {}
+    for sid, claims in registry.source_claims.items():
+        for claim in claims or []:
+            if isinstance(claim, dict):
+                claim_people.setdefault(sid, set()).update(
+                    normalize_id(str(r)) for r in _plain_refs(claim.get('persons')))
+    maybe_sids = {sid for sid, meta in registry.source_meta.items()
+                  if sid not in kept_off_sids
+                  and ((claim_people.get(sid, set())
+                        | {normalize_id(str(r)) for r in _plain_refs(
+                            meta.get('people') if isinstance(meta, dict) else None)})
+                       & private)}
+    maybe_files = files_of(maybe_sids)
+    if not reasons and not kept_off_sids and not maybe_sids:
         return
 
     def groups_for(ref: str) -> set[str]:
@@ -6533,20 +6552,26 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         return {g for path, (g, _src) in by_path.items()
                 if path.rsplit('/', 1)[-1].lower() == base}
 
-    # Only writing on a page the shared site builds (the site's own rules,
-    # read from the records): a living, unknown, restricted or merged-away
-    # person, or a stub, has no page; nor a source or event kept off the
-    # site, a narrative without `share: true`, or a restricted place.
-    pages = _site_pages(registry)
+    site_state: dict = {}
 
-    def person_has_page(pid: str) -> bool:
+    def site_pages():
+        """The site's own decisions, asked once and only when needed."""
+        if 'pages' not in site_state:
+            site_state['pages'] = _site_pages(registry)
+        return site_state['pages']
+
+    # Only writing on a page the shared site builds: the site's own rules
+    # when it has been asked, else read from the records (a living,
+    # unknown, restricted or merged-away person, or a stub, has no page; nor
+    # a restricted event or one about a private person, or a restricted place).
+    def person_has_page(pid: str, pages) -> bool:
         if pages is not None:
             return normalize_id(pid) in pages['persons']
         meta = registry.person_meta.get(pid)
         return (isinstance(meta, dict) and str(meta.get('tier') or '') == 'curated'
                 and not meta.get('merged_into') and not _private_person(meta))
 
-    def event_has_page(event) -> bool:
+    def event_has_page(event, pages) -> bool:
         if pages is not None:
             return normalize_id(str(getattr(event, 'id', '') or '')) in pages['events']
         if getattr(event, 'is_restricted', False):
@@ -6554,60 +6579,66 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         subjects = [normalize_id(str(r)) for r in _plain_refs(getattr(event, 'subjects', None))]
         return not any(pid in private for pid in subjects)
 
-    def place_has_page(lid: str) -> bool:
+    def place_has_page(lid: str, pages) -> bool:
         if pages is not None:
             return normalize_id(lid) in pages['places']
         row = registry.place_rows.get(lid) if isinstance(registry.place_rows, dict) else None
         restricted = row.get('restricted') if isinstance(row, dict) else None
         return restricted in (None, False, 'false', '')
 
-    uses: list[tuple[str, Path | str, str]] = []   # (ref, where, what)
+    # Every hand-placed use, with the page it sits on: (ref, where, what,
+    # page check). A page check is asked only for a use that would warn.
+    uses: list[tuple[str, Path | str, str, object]] = []
     site_cfg = registry.fha_config.get('site') if isinstance(registry.fha_config.get('site'), dict) else {}
     hero = site_cfg.get('hero')
     if isinstance(hero, dict):
         hero = hero.get('image')
     if isinstance(hero, str) and hero.strip():
-        uses.append((hero, registry.archive_root / 'fha.yaml', 'the homepage banner (`site: hero`)'))
+        uses.append((hero, registry.archive_root / 'fha.yaml', 'the homepage banner (`site: hero`)',
+                     None))
     for pid, meta in sorted(registry.person_meta.items()):
         ref = meta.get('profile_photo') if isinstance(meta, dict) else None
-        if isinstance(ref, str) and ref.strip() and person_has_page(pid):
+        if isinstance(ref, str) and ref.strip():
             where = (registry.person_profile_paths.get(pid) or [registry.archive_root])[0]
-            uses.append((ref, where, f'the portrait of {pid} (`profile_photo:`)'))
+            uses.append((ref, where, f'the portrait of {pid} (`profile_photo:`)',
+                         lambda pages, pid=pid: person_has_page(pid, pages)))
     # Only the writing the shared site prints: a picture inside a private
     # fence or an unaccepted AI draft never ships, and a person's Research
     # Notes stay home (`_lib.public_prose`, `public_prose_sections`, the
-    # readers the site uses).
-    texts: list[tuple[Path | str, str]] = []
+    # readers the site uses). A shared source page prints none of a source
+    # record's own writing, so source bodies are not read.
+    texts: list[tuple[Path | str, str, object]] = []
     for pid, body in registry.person_bodies.items():
-        if person_has_page(pid):
+        if '![[' in (body or ''):
             texts.append(((registry.person_profile_paths.get(pid) or [pid])[0],
-                          _published_sections(body, ('Biography', 'Stories'))))
-    # A shared source page prints none of the record's own writing (its
-    # `## Notes` show only in the owner's workbench), so source bodies hold
-    # no picture the shared site shows.
+                          _published_sections(body, ('Biography', 'Stories')),
+                          lambda pages, pid=pid: person_has_page(pid, pages)))
     for path, lid in registry.place_pages:
-        if Path(path).is_file() and place_has_page(normalize_id(str(lid))):
-            texts.append((path, _published_sections(
-                _read_text_quietly(Path(path)), ('Description', 'Biography', 'Stories'),
-                place_page=True)))
+        if Path(path).is_file():
+            text = _read_text_quietly(Path(path))
+            if '![[' in text:
+                texts.append((path, _published_sections(
+                    text, ('Description', 'Biography', 'Stories'), place_page=True),
+                    lambda pages, lid=normalize_id(str(lid)): place_has_page(lid, pages)))
     for event in registry.events:
-        if Path(event.path).is_file() and event_has_page(event):
-            texts.append((event.path, _published_sections(
-                _read_text_quietly(Path(event.path)), ('Story',))))
-    shared_stories = []
+        if Path(event.path).is_file():
+            text = _read_text_quietly(Path(event.path))
+            if '![[' in text:
+                texts.append((event.path, _published_sections(text, ('Story',)),
+                               lambda pages, event=event: event_has_page(event, pages)))
     for path in narrative_paths(registry.archive_root):
         story = read_narrative(path)
         if story.get('share') is True and not narrative_is_restricted(story):
-            shared_stories.append(path)
+            texts.append((path, public_prose(_read_text_quietly(Path(path))) or '', None))
     for extra in [registry.archive_root / 'notes' / 'home.md',
                   registry.archive_root / 'notes' / 'discoveries.md',
-                  *sorted((registry.archive_root / 'notes' / 'surnames').glob('*.md')),
-                  *shared_stories]:
+                  *sorted((registry.archive_root / 'notes' / 'surnames').glob('*.md'))]:
         if Path(extra).is_file():
-            texts.append((extra, public_prose(_read_text_quietly(Path(extra))) or ''))
-    for where, text in texts:
+            texts.append((extra, public_prose(_read_text_quietly(Path(extra))) or '', None))
+    for where, text, check in texts:
         for m in _EMBED_RE.finditer(text or ''):
-            uses.append((m.group(1), where, 'a picture placed in the writing'))
+            uses.append((m.group(1), where, 'a picture placed in the writing', check))
+
     def direct_reasons(ref: str) -> set[str]:
         # Read from the source records, with or without the catalog: an
         # `s-` code of a withheld record, or a file one of them lists.
@@ -6627,9 +6658,36 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
             return {kept_off_reason}
         return set()
 
+    def maybe_held_sources(ref: str, groups: set[str]) -> set[str]:
+        """The sources behind this picture that only the site's build can
+        say it withholds (they name someone private)."""
+        ref = ref.strip().replace('\\', '/')
+        out: set[str] = set()
+        if _id_like(ref) and ref.lower().startswith('s-'):
+            if normalize_id(ref) in maybe_sids:
+                out.add(normalize_id(ref))
+        else:
+            key = _w137_key(ref)
+            if key in maybe_files:
+                out |= {sid for sid in maybe_sids if key in files_of([sid])}
+        for path, (g, sid) in by_path.items():
+            if g in groups and sid and normalize_id(sid) in maybe_sids:
+                out.add(normalize_id(sid))
+        return out
+
     seen: set[tuple[str, str]] = set()
-    for ref, where, what in uses:
-        why = set().union(direct_reasons(ref), *(reasons.get(g, set()) for g in groups_for(ref)))
+    for ref, where, what, page_check in uses:
+        groups = groups_for(ref)
+        why = set().union(direct_reasons(ref), *(reasons.get(g, set()) for g in groups))
+        maybe = maybe_held_sources(ref, groups)
+        if not why and not maybe:
+            continue
+        # Now, and only now, the site's own decisions may matter.
+        pages = site_pages() if (maybe or page_check is not None) else None
+        if page_check is not None and not page_check(pages):
+            continue
+        if maybe and pages is not None and any(sid not in pages['sources'] for sid in maybe):
+            why = why | {kept_off_reason}
         if why and (ref, str(where)) not in seen:
             seen.add((ref, str(where)))
             findings.append(Finding('W', 'W197', where,
@@ -6662,7 +6720,7 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         if (group in shipping_groups and not held
                 and _w137_key(path).rsplit('/', 1)[-1] in missing_names):
             candidates.setdefault(path, _photo_finding_path(registry, path))
-    for ref, where, _what in uses:
+    for ref, where, _what, _check in uses:
         if _id_like(ref.strip()):
             continue
         groups = groups_for(ref)

@@ -1163,5 +1163,83 @@ class HandPlacedCopyOfSealedPhotoTests(unittest.TestCase):
         self.assertEqual(len(self._build(stale=True)), 1)
 
 
+BIRTH_CERT = 's-3232323232'
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class W197SourceHeldForALivingPersonTests(unittest.TestCase):
+    """A living relative's birth certificate: not restricted, but the shared
+    site withholds it because it is her own birth. Its scan placed by hand in
+    her late grandfather's biography ships with a warning, and W197 says so
+    too, with or without a photo catalog (Codex P2 on #622, round 6)."""
+
+    def _archive(self, root: Path) -> None:
+        _fixture(root)
+        doc = root / 'documents' / 'vital'
+        doc.mkdir(parents=True)
+        Image.new('RGB', (300, 200), (40, 40, 90)).save(doc / f'birth_{BIRTH_CERT}.jpg')
+        tep._source(root, BIRTH_CERT, 'Birth certificate', 'vital', [LIVIA],
+                    tep._claim('c-3232323232', 'birth', [LIVIA], f'{{child: [{LIVIA}]}}',
+                               '1980-05-02'),
+                    extra=f'files:\n  - file: documents/vital/birth_{BIRTH_CERT}.jpg\n'
+                          '    role: front\n')
+        thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+        thomas.write_text(thomas.read_text(encoding='utf-8')
+                          + f'\n## Biography\nHis granddaughter.\n\n![[{BIRTH_CERT}|Her]]\n',
+                          encoding='utf-8')
+        index_mod.build_index(root, load_fha_yaml(root))
+
+    def test_no_catalog(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._archive(root)
+            _out, msgs = _built(root)
+            self.assertTrue([m for m in msgs if 'because you placed it there' in m
+                             and 'kept off the shared site' in m], msgs)
+            w197 = [f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                    if f.code == 'W197']
+            self.assertTrue([m for m in w197 if BIRTH_CERT in m and 'kept off' in m], w197)
+            for m in w197:
+                self.assertNotIn('Livia', m)
+
+    def test_with_a_catalog(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._archive(root)
+            _build_catalog(root, {'unrelated': ([THOMAS], [], None)})
+            w197 = [f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                    if f.code == 'W197']
+            self.assertTrue([m for m in w197 if BIRTH_CERT in m and 'kept off' in m], w197)
+
+
+class W197AsksTheSiteOnlyWhenNeededTests(unittest.TestCase):
+    """Lint asks the site's own build (`_site_pages`, slow on a large
+    archive) only for a hand-placed picture it could change: here a banner,
+    portraits and a restricted source exist, but no picture touches anything
+    private, so the site is never asked (#622 delta audit, round 6)."""
+
+    def test_the_site_is_not_built_for_nothing(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            (root / 'fha.yaml').write_text(
+                'roots:\n  documents: documents\n  photos: photos\nsite:\n  hero: hero.jpg\n',
+                encoding='utf-8')
+            tep._source(root, 's-2121212121', 'Sealed notes', 'notes', [THOMAS],
+                        extra='restricted: true\n')
+            thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+            thomas.write_text(thomas.read_text(encoding='utf-8').replace(
+                'tier: curated\n', 'tier: curated\nprofile_photo: portrait.jpg\n', 1)
+                + '\n## Biography\nHe farmed.\n\n![[farm.jpg|The farm]]\n', encoding='utf-8')
+            index_mod.build_index(root, load_fha_yaml(root))
+            _build_catalog(root, {'hero': ([], [], None), 'portrait': ([THOMAS], [], None),
+                                  'farm': ([THOMAS], [], None)})
+            with mock.patch.object(lint, '_site_pages',
+                                   side_effect=AssertionError('the site was built')):
+                findings = lint._run_lint_core(root, load_fha_yaml(root))[0]
+            self.assertFalse([f for f in findings if f.code in ('W197', 'W199')])
+
+
 if __name__ == '__main__':
     unittest.main()
