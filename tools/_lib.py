@@ -1734,7 +1734,8 @@ def vital_subjects(
          how two people who died in the same event are named as joint
          subjects explicitly, rather than relying on case 4 below.
       3a. On a birth, baptism, death or burial that names nobody in its
-         subject role, the people under `subject:` (the role non-event claims
+         subject role and leaves nobody unroled (an unroled person is case
+         4's answer), the people under `subject:` (the role non-event claims
          use, and an easy slip on an event). Reading them as the event's own
          people fails closed: a living person's own birth is withheld from
          shared output instead of riding on a relative's page. It is never
@@ -1775,7 +1776,7 @@ def vital_subjects(
 
     if subject_role:
         named = [pid for pid, roles in roles_of.items() if subject_role in roles]
-        if not named and subject_role != 'spouse':
+        if not named and subject_role != 'spouse' and all(roles_of.values()):
             # `subject:` is the role every claim that is not an event uses, so
             # a birth written `roles: {subject: daughter, parent: father}` is
             # easy to draft. Read it as the event's own person (case 3a):

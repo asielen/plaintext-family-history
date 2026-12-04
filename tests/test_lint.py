@@ -3161,6 +3161,29 @@ class EventClaimSaysWhoseEventE021Tests(unittest.TestCase):
             self.assertEqual(len(found), 1, word)
             self.assertIn(f'`{word}:`', found[0].message)
             self.assertIn('`child:`', found[0].message)
+        # A grandfather's burial naming his granddaughter `grandchild:`: he
+        # is left unroled, so he is the deceased (SPEC §8.3), and lint must
+        # not tell the owner to record her as deceased.
+        burial = (f'- value: "Charles buried 1904, his granddaughter Mary attending"\n'
+                  f'  id: c-8888888888\n  type: burial\n'
+                  f'  persons: [{self.FATHER}, {self.MOTHER}]\n'
+                  f'  roles:\n    grandchild: [{self.MOTHER}]\n'
+                  '  date: 1904\n  status: accepted\n  confidence: high\n')
+        found = self._lint_all(burial)
+        self.assertEqual([f for f in found if f.code == 'W198'], [])
+        self.assertFalse(any('deceased' in f.message and self.MOTHER in f.message
+                             and f.code == 'W198' for f in found))
+        from _lib import claim_subjects, vital_subjects
+        pairs = [(self.FATHER, None), (self.MOTHER, 'grandchild')]
+        self.assertEqual(vital_subjects('burial', pairs), [self.FATHER])
+        self.assertEqual(vital_subjects('burial', [(self.FATHER, None),
+                                                   (self.MOTHER, 'subject')]), [self.FATHER])
+        # Privacy still fails closed: both count as the burial's own people.
+        self.assertEqual(set(claim_subjects('burial', pairs)), {self.FATHER, self.MOTHER})
+        # When it does fire, it names nobody's replacement role.
+        found = [f for f in self._lint_all(birth) if f.code == 'W198']
+        self.assertNotIn('Change', found[0].message)
+        self.assertIn('mark the person the birth is about with `child:`', found[0].message)
         # A descriptive role beside the child is the owner's, and quiet.
         godparent = right.replace(f'    parent: [{self.FATHER}]\n',
                                   f'    godparent: [{self.FATHER}]\n')

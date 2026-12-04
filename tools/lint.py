@@ -8049,9 +8049,15 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
                 # role) a word outside SPEC §8.3's list such as `newborn:`,
                 # on a birth, baptism, death or burial. The tools read them as
                 # the event's own person (failing closed for privacy), but the
-                # record should say so in the event's role.
+                # record should say so in the event's role. Only when everyone
+                # on the claim has a role: a person left unroled is the
+                # event's own by the older convention (a grandfather's burial
+                # naming his granddaughter `grandchild:`), and the word on
+                # someone else is then their real part, not a slip. Lint asks
+                # who the event is about rather than naming a replacement.
                 right = VITAL_SUBJECT_ROLES[ctype]
                 by_person = roles_by_person(pairs)
+                all_roled = all(by_person.values())
                 nobody_own = not any(
                     right in r or any(role_near_miss(w) == right for w in r)
                     for r in by_person.values())
@@ -8062,17 +8068,16 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
                          and role_near_miss(w) is None), None)
                     if word and not any(w in CLAIM_ROLE_WORDS for w in r if w != word):
                         slips.append((p, word))
-                if slips:
+                if slips and all_roled:
                     named = ', '.join(f'{fmt_id_display(p)} as `{w}:`' for p, w in slips)
-                    words = sorted({w for _p, w in slips})
                     findings.append(Finding('W', 'W198', src_path,
                         f'Claim {claim.get("id", "?")} (type: {ctype}) names {named}, '
-                        f'which does not say whose {ctype} it is. On a {ctype} the person '
-                        f'it is about is `{right}:`. Change '
-                        + ' and '.join(f'`{w}:`' for w in words)
-                        + f' to `{right}:` in its roles. Until then the tools treat them '
-                        'as the one the record is about, so a living person\'s own date '
-                        'stays off shared copies.'))
+                        f'and nobody as `{right}:`, so it does not say whose {ctype} it '
+                        f'is. Open the claim and mark the person the {ctype} is about '
+                        f'with `{right}:` in its roles, keeping everyone else\'s part. '
+                        'Until then the tools treat everyone named that way as the one '
+                        'the record is about, so a living person\'s own date stays off '
+                        'shared copies.'))
             gaps = event_role_gaps(ctype, pairs)
             if gaps is None:
                 # W149: any other claim naming two or more people gives each a
