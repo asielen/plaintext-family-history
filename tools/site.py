@@ -2848,6 +2848,9 @@ def _featured_min_words(site_cfg: dict) -> tuple[int, str | None]:
     return value, None
 
 
+# A link, or a picture placed with `![[…]]`, in a one-line text (`_plain_line`).
+_LINE_LINK_RE = re.compile(r'(!?)' + WIKILINK_RE.pattern)
+
 # A story's own `# Title` line: the page prints the title from `title:`.
 _STORY_TITLE_RE = re.compile(r'\A\s*#[ \t]+[^\n]*\n')
 
@@ -16270,11 +16273,74 @@ class _SiteBuilder:
             slug = _story_slug(path.stem, used)
             used.add(slug)
             mentions = self._story_mentions(story, text)
-            views[slug] = {'slug': slug, 'rel': rel, 'title': story['title'],
-                           'summary': story['summary'], 'date': story['date'],
+            views[slug] = {'slug': slug, 'rel': rel,
+                           'title': self._plain_line(story['title']),
+                           'summary': self._plain_line(story['summary']),
+                           'date': story['date'],
                            'body': text.strip(), **mentions}
         self._stories_cache = views
         return views
+
+    def _plain_line(self, text: str | None) -> str | None:
+        """A one-line text the owner wrote (a story's `title:` or `summary:`,
+        a record's title on a card) as plain words, ready to print escaped.
+
+        These lines are printed as text on several pages (a story's own
+        page, the home cards, the Stories page, the Stories lists of the
+        people, places and events it mentions), so a link in one is never
+        printed as written. On a shared build it first goes through the
+        anonymizer the story's body does (`prose_person_anonymizer`): a
+        linked living or unknown person reads `[Living Person]`, a linked
+        restricted one `[Restricted Person]`. Every link left then reads as
+        its words: the display typed after the pipe, else the record's name
+        (a person the build withholds reads as the redaction label, a record
+        the build does not show reads as nothing). A restricted name typed
+        as the display is replaced by the person's shown name (SPEC §18)."""
+        if not text:
+            return text
+        if not self.linked:
+            if self._prose_anonymizer is None:
+                self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
+            text = self._prose_anonymizer(text)
+
+        def words(m: re.Match) -> str:
+            if m.group(1):
+                return ''                          # a picture has no words in a line
+            target = m.group(2).strip()
+            display = (m.group(4) or '').strip()
+            if display and id_type_of(normalize_id(display)):
+                display = ''                       # `[[stem|p-…]]`: a code, not words
+            rid = self._story_ref(target)
+            kind = id_type_of(rid) if rid else None
+            if kind == 'P' and rid in self.person_meta:
+                meta = self.person_meta[rid]
+                if not self.linked and self._person_is_redacted(meta):
+                    return _LIVING_LABEL
+                shown = self._shown_row(meta)
+                restricted = (self.restricted_names.get(rid, set())
+                              | self.restricted_names.get(shown['id'], set()))
+                if display and not self.linked and same_name_key(display) in restricted:
+                    display = ''
+                return display or shown['name'] or ''
+            if kind == 'L':
+                lid = self._shared_place(None, rid)[1]
+                # A place the build keeps private reads as the words typed,
+                # else its nearest public place's name (SPEC §15).
+                return display or (self.place_names.get(lid) or '' if lid else '')
+            if kind == 'E':
+                view = self.event_views.get(rid)
+                return (display or view.title) if view else (display or '')
+            if kind == 'S':
+                if rid in self.source_meta and (self.linked or rid in self.source_pages):
+                    return display or self.source_meta[rid]['title'] or ''
+                return ''
+            if kind is None and not self.linked and (
+                    not self._alias_table_ok or self._name_is_sensitive(target.lower())
+                    or (display and self._name_is_sensitive(display.lower()))):
+                return _LIVING_LABEL
+            return display or ('' if kind else target)
+
+        return ' '.join(_LINE_LINK_RE.sub(words, text).split())
 
     def _story_ref(self, ref: str) -> str | None:
         """The record an ID, a file-stem link or a name link in a story
@@ -16433,7 +16499,7 @@ class _SiteBuilder:
         out = []
         for sid in self._public_newspapers():
             row = self.source_meta[sid]
-            out.append({'title': row['title'] or fmt_id_display(sid),
+            out.append({'title': self._plain_line(row['title']) or fmt_id_display(sid),
                         'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
                         'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
                         'sort': (str(row['date_min'] or '9999'), sid)})
@@ -16598,9 +16664,12 @@ class _SiteBuilder:
                 continue
             out.append({
                 'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
-                'title': row['title'] or fmt_id_display(sid),
+                # A link typed into the title or the holder reads as words, a
+                # linked living or restricted person as the redaction label
+                # (`_plain_line`); the card and its list in the page print text.
+                'title': self._plain_line(row['title']) or fmt_id_display(sid),
                 'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
-                'where': ' '.join(str(row['repository'] or '').split()),
+                'where': self._plain_line(str(row['repository'] or '')) or '',
                 'opening': _opening_lines(transcript['text'], _FEATURED_OPENING_WORDS),
                 'words': words,
                 'sort': (str(row['date_min'] or '9999'), sid),

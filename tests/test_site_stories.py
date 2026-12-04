@@ -272,6 +272,77 @@ class StoryListsTests(_Stories):
         self.assertFalse(self.exists('stories/later.html'))
 
 
+class StoryTitleSummaryPrivacyTests(_Stories):
+    """A story's `title:` and `summary:` are printed on its page, its card on
+    the home page and the Stories page, and in the Stories list of each
+    person, place and event it mentions. A linked living or restricted
+    person there reads as in the body, never by name or code."""
+
+    def _write(self, title: str, summary: str) -> None:
+        folder = self.archive_root / 'notes' / 'narratives'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'trip.md').write_bytes(
+            (f'---\ntitle: "{title}"\nsummary: "{summary}"\nshare: true\n---\n\n'
+             f'[[{THOMAS}]] went north from [[{FAIRVIEW}]].\n').encode('utf-8'))
+
+    def _surfaces(self) -> dict[str, str]:
+        return {rel: self.page(rel) for rel in (
+            'stories/trip.html', 'index.html', 'stories.html',
+            f'persons/{THOMAS}.html', f'places/{FAIRVIEW}.html')}
+
+    def test_linked_living_and_restricted_people_in_title_and_summary(self):
+        for field in ('title', 'summary'):
+            for pid, name, label in ((LIVE, 'Larry Larrimore', '[Living Person]'),
+                                     (SECRET, 'Sam Samsonite', '[Restricted Person]')):
+                with self.subTest(field=field, who=name):
+                    linked = f'A trip with [[{pid}|{name}]]'
+                    self._write(linked if field == 'title' else 'The north trip',
+                                linked if field == 'summary' else 'One line.')
+                    self._run()
+                    for rel, page in self._surfaces().items():
+                        self.assertNotIn(pid, page, rel)
+                        for part in name.split():
+                            self.assertNotIn(part, page, rel)
+                        self.assertNotIn('[[', page, rel)
+                    self.assertIn(f'A trip with {label}', self.page('stories/trip.html'))
+                    self.assertIn(f'A trip with {label}', self.page('stories.html'))
+
+    def test_a_shown_person_in_the_title_reads_as_their_name(self):
+        self._write(f'A trip with [[{THOMAS}|Tom]]', f'Led by [[{THOMAS}]].')
+        self._run()
+        page = self.page('stories/trip.html')
+        self.assertIn('A trip with Tom', page)
+        self.assertIn('Led by Thomas Hartley', page)
+        self.assertNotIn('[[', page)
+
+
+class NewspaperCardPrivacyTests(_Stories):
+    """The home page's featured article and the Stories page's short
+    newspaper stories print a record's title and where it is held. A link
+    typed into either reads as words, and a linked living or restricted
+    person never by name or code."""
+
+    def test_links_in_a_newspaper_title_and_holder(self):
+        self._seed_source('s-2222222222', f'Hunters home, with [[{LIVE}|Larry Larrimore]] '
+                          f'and [[{SECRET}|Sam Samsonite]]', source_type='newspaper',
+                          people=(THOMAS,))
+        self.conn.execute('UPDATE sources SET repository = ?, date_edtf = ?, date_min = ? '
+                          'WHERE id = ?', (f'Scrapbook of [[{LIVE}|Larry Larrimore]]',
+                                           '1883', '1883', 's-2222222222'))
+        rel = 'documents/newspaper/s-2222222222.txt'
+        (self.archive_root / 'documents' / 'newspaper').mkdir(parents=True)
+        (self.archive_root / rel).write_bytes((' '.join(['word'] * 200)).encode('utf-8'))
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-2222222222', rel, 'transcript'))
+        self._run()
+        for page_rel in ('index.html', 'stories.html'):
+            page = self.page(page_rel)
+            self.assertIn('Hunters home', page, page_rel)
+            for hidden in (LIVE, SECRET, 'Larry', 'Larrimore', 'Samsonite', '[['):
+                self.assertNotIn(hidden, page, page_rel)
+        self.assertIn('[Living Person] and [Restricted Person]', self.page('stories.html'))
+
+
 class ExampleArchiveStoryTests(unittest.TestCase):
     """The example archive's story: a page with its figure and mentions,
     listed on the page of the place and the wedding it mentions."""
