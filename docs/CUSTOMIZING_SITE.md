@@ -157,7 +157,7 @@ A marked photo shows where it has a place:
 
 - on the page of each person tagged in it;
 - on the page of a person, event or place you tie it to with `--related` (for example `--related p-de957bcda1` for a photo Thomas took, or the house he built). Those go in their own group, "Connected to Thomas", so nobody reads them as photos of him;
-- in a photo album, when the photo carries `ALBUM: Reunions` and `Reunions` is listed under `albums:` above. Any other `ALBUM:` keyword you use means nothing to the site. The albums appear once the site's photo gallery is built; until then, give an album photo a person, event or place too, and `fha lint` reminds you.
+- in a photo album, when the photo carries `ALBUM: Reunions` and `Reunions` is listed under `albums:` above. Any other `ALBUM:` keyword you use means nothing to the site. Each listed album is a gallery of its own, listed on the site's Photos page.
 
 A marked photo with none of these has nowhere to go, so it stays home and `fha lint` tells you. A photo with a living or private person in it stays home whatever it is marked. One tied with `--related` to a living or private person stays out of the photo strips too. A photo you placed yourself (in your writing, as a portrait, as the banner) always goes where you put it; the build and `fha lint` warn you when it shows or is tied to someone living or private, so you can decide. To take a mark off, run the same command with `--remove`.
 

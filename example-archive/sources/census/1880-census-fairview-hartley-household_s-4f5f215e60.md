@@ -17,6 +17,7 @@ places:
   - "[[l-7c1a9f4e22|Fairview]]"
 files:
   - file: documents/census/1880-census-fairview-hartley-household_s-4f5f215e60.txt
+    role: transcript
     is_primary: true
     original_filename: 1880-census-fairview-hartley.txt
 ai_passes:

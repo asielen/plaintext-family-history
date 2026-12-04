@@ -173,3 +173,4 @@ site:
   archive_name: The Hartley Family Archive
   hero: coronado-tent-city-postcard.jpg
   home_person: p-de957bcda1   # the homepage pedigree starts at Thomas Hartley
+  albums: [Old Fairview]      # the ALBUM: names the site shows as galleries
