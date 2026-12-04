@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.61",
-  "generated": "2026-12-03",
+  "generated": "2026-12-04",
   "files": [
     {
       "path": ".agents/skills/README.md",
