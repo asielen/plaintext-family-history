@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,10 +126,11 @@ class HouseholdTableTests(_SourcePage):
         page = self.page()
         table = page[page.index('household-table'):page.index('</table>', page.index('household-table'))]
         heads = re.findall(r'<th>([^<]*)</th>', table)
-        # Line, then the linked name, then the questions in the form's order
-        # (the census's own Name column is in each person's answers instead).
-        self.assertEqual(heads[:3], ['Line', 'Name', 'Relation'])
-        self.assertNotIn('Name', heads[2:])
+        # The linked name, then the questions in the form's order (the
+        # census's own Name column is in each person's answers instead; no
+        # Line column, since the living lodger's row is left out).
+        self.assertEqual(heads[:2], ['Name', 'Relation'])
+        self.assertNotIn('Name', heads[1:])
         self.assertIn('Highest grade completed', heads)
         self.assertIn(f'persons/{THOMAS}.html">Thomas Edward Hartley</a>', table)
         # How Roland is related to the home person sits under his name.
@@ -203,8 +205,10 @@ class HouseholdPrivacyTests(_SourcePage):
                        'Quayle', 'Prudence', QUIET, 'Nobody Known', 'Known, Nobody',
                        'Lodger', 'Boarder', 'Nebraska', 'Ohio', '777', 'H-3', 'H-2'):
             self.assertNotIn(hidden, page, hidden)
-        lines = re.findall(r'<tr data-answers="answers-\d+"><td>(\d*)</td>', page)
-        self.assertEqual(lines, ['12', '13', '15'])
+        # The form's line numbers would read 12, 13, 15 and show the gap,
+        # so with a row left out there is no Line column at all.
+        self.assertNotIn('<th>Line</th>', page)
+        self.assertNotRegex(page, r'<tr data-answers="answers-[0-9]+"><td>[0-9]')
         # Three people shown, numbered as if nobody was left out.
         self.assertEqual(re.findall(r'id="(answers-\d+)"', page),
                          ['answers-1', 'answers-2', 'answers-3'])
@@ -220,6 +224,20 @@ class HouseholdPrivacyTests(_SourcePage):
         for shown in ('Walter Livesey', 'Ursula Unwin', 'Rupert Sequester', 'Nobody Known'):
             self.assertIn(shown, page)
         self.assertIn('Not in the tree yet', page)
+        lines = re.findall(r'<tr data-answers="answers-\d+"><td>(\d*)</td>', page)
+        self.assertEqual(lines, ['12', '13', '14', '15', '21', '22', '23', '24'])
+
+    def test_with_nobody_left_out_the_line_numbers_show(self):
+        household = HOUSEHOLD_1940.replace(
+            f'  - person: "[[{LIVE}|Walter Livesey]]"\n    line: 14\n'
+            '    answers: ["---, Walter", Lodger, M, W, 19, S, H-3, Nebraska, "0"]\n', '')
+        self.assertNotIn('Livesey', household)
+        self.seed_census(household=household)
+        self.build()
+        page = self.page()
+        self.assertIn('<th>Line</th>', page)
+        lines = re.findall(r'<tr data-answers="answers-\d+"><td>(\d*)</td>', page)
+        self.assertEqual(lines, ['12', '13', '15'])
 
     def test_an_unchecked_ai_reading_of_the_household_stays_off_the_shared_site(self):
         household = HOUSEHOLD_1940.rstrip('\n') + (
@@ -322,19 +340,33 @@ class TranscriptionTests(_SourcePage):
 
 
 class NotesTests(_SourcePage):
-    def test_the_owners_notes_show_with_private_fences_cut_and_living_people_unnamed(self):
+    """A source's `## Notes` are the owner's working notes (often tool-written
+    page text and lists of people not yet sorted out): by his decision they
+    never reach a shared copy. Only the workbench shows them, to edit."""
+
+    def seed_notes(self):
         self.seed_couple()
-        self.person(LIVE, 'Walter Livesey', living='true', sex='M')
         self.body('s-bbbbbbbbbb',
-                  '\n## Notes\n\nKept in the family Bible. Copied for us by '
-                  f'[[{LIVE}|Walter Livesey]].\n\n<!-- private -->\nAsk the county about fees.\n'
-                  '<!-- /private -->\n', source_type='vital-record')
+                  '\n## Notes\n\nCaptured from the county index page; ask Aunt Rose about the '
+                  'Quayle cousins.\n', source_type='vital-record')
+
+    def test_the_shared_site_shows_none_of_a_sources_notes(self):
+        self.seed_notes()
         self.build()
         page = self.page('s-bbbbbbbbbb')
-        self.assertIn('<h2>Notes on this record</h2>', page)
-        self.assertIn('Kept in the family Bible.', page)
-        self.assertNotIn('Livesey', page)
-        self.assertNotIn('fees', page)
+        self.assertIn('Margaret Cole birth register', page)
+        for word in ('county index page', 'Aunt Rose', 'Quayle', 'Notes on this record'):
+            self.assertNotIn(word, page)
+
+    def test_the_workbench_shows_them_under_research_notes(self):
+        self.seed_notes()
+        out = self.root / 'workbench'
+        self.conn.commit()
+        with unittest.mock.patch.object(site, '_today', return_value='2026-06-15'):
+            site.run_site(self.root, out, linked=True, workbench=True)
+        page = self.page('s-bbbbbbbbbb', out=out)
+        self.assertIn('Research Notes', page)
+        self.assertIn('ask Aunt Rose about the Quayle cousins', page)
 
 
 class HeadTests(_SourcePage):
@@ -348,14 +380,18 @@ class HeadTests(_SourcePage):
         self.assertIn('data-cite-copy hidden', page)
         self.assertIn('vendor/fha-source.js', page)
 
-    def test_a_newspaper_is_published_somewhere(self):
+    def test_a_newspaper_is_held_somewhere_like_any_record(self):
+        # `repository:` says where the clipping was found (Ancestry.com,
+        # "family collection"), not the paper it was printed in.
         self.seed_couple()
         self.source('s-eeeeeeeeee', 'Wedding notice', source_type='newspaper', date='1866')
         self.conn.execute("UPDATE sources SET repository = 'Fairview Champion' WHERE id = 's-eeeeeeeeee'")
         self.claim('c-eeeeeeeeee', 's-eeeeeeeeee', 'marriage', '1866', [THOMAS, MARGARET],
                    roles={THOMAS: 'spouse', MARGARET: 'spouse'})
         self.build()
-        self.assertIn('Published in</dt><dd>Fairview Champion</dd>', self.page('s-eeeeeeeeee'))
+        page = self.page('s-eeeeeeeeee')
+        self.assertIn('Held at</dt><dd>Fairview Champion</dd>', page)
+        self.assertNotIn('Published in', page)
 
     def test_the_scan_pages_through_every_picture_main_image_first(self):
         self.seed_couple()
@@ -504,14 +540,16 @@ class PeopleNamedTests(_SourcePage):
 
 
 class RelatedSourcesTests(_SourcePage):
-    def test_same_household_and_same_newspaper_as_record_cards(self):
+    def test_same_household_as_record_cards_and_where_held_links_nothing(self):
         self.seed_census()
         self.source('s-ffffffffff', '1930 census, Hartley household', source_type='census', date='1930')
         self.claim('c-ffffffffff', 's-ffffffffff', 'residence', '1930', [THOMAS], roles={THOMAS: 'head'})
         for sid, title, year in (('s-gggggggggg', 'Wedding notice', '1866'),
                                  ('s-hhhhhhhhhh', 'Obituary of Thomas', '1941')):
             self.source(sid, title, source_type='newspaper', date=year)
-            self.conn.execute("UPDATE sources SET repository = 'Fairview Champion' WHERE id = ?", (sid,))
+            # Both clippings were found on one website: that is where they
+            # are held, not the paper they were printed in.
+            self.conn.execute("UPDATE sources SET repository = 'Newspapers.com' WHERE id = ?", (sid,))
             self.claim('c-' + sid[2:], sid, 'death' if year == '1941' else 'marriage', year, [THOMAS],
                        roles={THOMAS: 'deceased' if year == '1941' else 'spouse'})
         self.build()
@@ -521,8 +559,8 @@ class RelatedSourcesTests(_SourcePage):
         self.assertIn('1930 census, Hartley household', related)
         self.assertIn('Same household. Census', related)
         notice = self.page('s-gggggggggg')
-        self.assertIn('Obituary of Thomas</a><span class="index-line">Same newspaper. Newspaper, '
-                      'Fairview Champion', notice)
+        self.assertNotIn('Obituary of Thomas', notice)
+        self.assertNotIn('Same newspaper', notice)
 
     def test_a_record_whose_title_may_name_a_living_person_is_not_a_card(self):
         self.seed_census()
@@ -577,6 +615,32 @@ class SourcesIndexCardTests(_SourcePage):
         people = names['people']
         self.assertEqual(out['lines'], [site._source_card_line(e, people) for e in rows])
         self.assertEqual(out['pub'][:2], ['Archive of Ash County', 'Breton County courthouse'])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_where_held_sorts_case_and_spacing_aside_with_unknown_last(self):
+        rows = [{'title': 'A', 'year': '1900', 'r': 'unknown'},
+                {'title': 'B', 'year': '1900'},
+                {'title': 'C', 'year': '1900', 'r': 'ancestry.com'},
+                {'title': 'D', 'year': '1890', 'r': 'Zion church'},
+                {'title': 'E', 'year': '1880', 'r': ' Ancestry.com'},
+                {'title': 'F', 'year': '1870', 'r': 'Unknown '}]
+        index_js = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
+        script = ('const I = require(process.argv[1]);'
+                  'const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));'
+                  'const cfg = I.sourceConfig({people: [], places: []});'
+                  'const sorted = I.select(rows, {sort: "pub"}, cfg);'
+                  'const group = cfg.group("pub");'
+                  'process.stdout.write(JSON.stringify({'
+                  ' order: sorted.map(r => r.title), groups: sorted.map(group)}));')
+        r = subprocess.run(['node', '-e', script, str(index_js)], input=json.dumps(rows),
+                           capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        # The two spellings of Ancestry.com sort together (oldest first), then
+        # Zion church; none recorded and "unknown" come last, oldest first.
+        self.assertEqual(out['order'], ['E', 'C', 'D', 'F', 'A', 'B'])
+        self.assertEqual(out['groups'], ['Ancestry.com', 'Ancestry.com', 'Zion church',
+                                         'Not recorded', 'Not recorded', 'Not recorded'])
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')

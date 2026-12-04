@@ -266,12 +266,11 @@ CODE MAP
       ._source_household       - a census household's table and every answer,
                                  withheld people's rows left out without a trace
       ._source_texts           - the transcription and translation a page may print
-      ._source_notes_html      - the source's ## Notes through the shared prose reader
       ._kin_line               - "Thomas Hartley's granddaughter", or ''
       ._claim_mark             - a claim against the person's page: agrees, says
                                  less, or conflicts (fha compare's rule)
       ._source_people_named    - "People named": part in the record and tie
-      ._related_sources        - same event, same head of household, same paper
+      ._related_sources        - same event, same head of household
       .build_person_page       - person page; also builds `family_tree`
                                  (#115: the interactive explorer, demoted here
                                  as a per-person opt-in link)
@@ -7942,7 +7941,8 @@ class _SiteBuilder:
         its pages, the type line and title, Key facts (date, where it is held
         or published, reliability in plain words, places, events), the
         citation, a census household, the claims table, the transcription
-        and translation, the owner's notes on the record, and the files.
+        and translation, and the files. The record's `## Notes` show only in
+        the workbench, under Research Notes: they stay off every shared copy.
 
         Wrapped so a single malformed source never aborts the build - its page
         falls back to the title-only citation and a plain warning, and the rest
@@ -8097,19 +8097,16 @@ class _SiteBuilder:
             places.append(self._place_html(c['place_text'], c['place_id'], page_dir))
         source_type = row['source_type'] or ''
         transcript, translation = self._source_texts(sid)
-        notes_public = None
-        if not self.workbench and record_body:
-            notes_public = self._source_notes_html(record_body, row['path'], page_dir)
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
             'source_type': source_type, 'citation': citation,
             'kind_line': f'Source, {_source_type_label(source_type)}' if source_type else 'Source',
             'date': row['date_edtf'] or '', 'repository': row['repository'] or '',
-            # A newspaper, a book or a web page is published somewhere; any
-            # other record is held somewhere.
-            'repository_label': ('Published in' if source_type in ('newspaper', 'book', 'website')
-                                 else 'Held at'),
+            # `repository:` is where the record is kept or was found
+            # (an archive, a website, "family collection"), for a newspaper
+            # as for anything else: never the paper it was printed in.
+            'repository_label': 'Held at',
             'reliability': _reliability_words(row['source_class'],
                                               {str(c['information'] or '').strip().lower()
                                                for c in shown_rows}),
@@ -8127,7 +8124,6 @@ class _SiteBuilder:
             'people_named': self._source_people_named(sid, shown_rows, page_dir),
             'related': self._related_sources(sid, row, shown_rows, page_dir),
             'transcript': transcript, 'translation': translation, 'language': language,
-            'notes_public': notes_public,
             # The weddings and funerals this record tells of, each linking its
             # page: only events the shared reader shows (SPEC §21a).
             'events': [self._markup(self._event_link(eid, page_dir))
@@ -8269,9 +8265,11 @@ class _SiteBuilder:
 
     def _related_sources(self, sid: str, row, shown_rows: list, page_dir: Path) -> list[dict]:
         """Other records a reader of this one will want, as record cards:
-        records of the same event (SPEC §15a), other records that name the
-        same head of household as head, and, for a newspaper, other items
-        from the same paper (`repository:`). Only records with a page that
+        records of the same event (SPEC §15a) and other records that name
+        the same head of household as head. (`repository:` says where a
+        record is kept or was found, not the paper it was printed in, so it
+        links nothing: two clippings found on one website are not one
+        paper's.) Only records with a page that
         the Sources index lists too: on a shared build a record kept for a
         deceased person that also names a living one is left out, since its
         title may name them. Oldest first, at most eight."""
@@ -8304,13 +8302,6 @@ class _SiteBuilder:
                         role == 'head' for _p, rs in roles_by_person(
                             claim_role_pairs([(pid, r['role'])])).items() for role in rs):
                     found.setdefault(other, 'Same household')
-        repository = ' '.join(str(row['repository'] or '').split()).casefold()
-        if row['source_type'] == 'newspaper' and repository:
-            for r in self.conn.execute(
-                    "SELECT id, repository FROM sources WHERE source_type = 'newspaper' ORDER BY id"):
-                if ' '.join(str(r['repository'] or '').split()).casefold() == repository \
-                        and listable(normalize_id(str(r['id']))):
-                    found.setdefault(normalize_id(str(r['id'])), 'Same newspaper')
         cards = []
         for other, why in found.items():
             meta = self.source_meta.get(other)
@@ -8344,8 +8335,9 @@ class _SiteBuilder:
         unchecked AI reading is not shown; a row whose person is living,
         unknown, restricted, by-request, merged into someone withheld, or does
         not resolve to a person shows nothing of them, with no placeholder,
-        count or line number, and the columns are worked out from the rows
-        left, so an answer only a hidden row gave leaves no column behind.
+        count, and the columns are worked out from the rows left, so an
+        answer only a hidden row gave leaves no column behind. When any row
+        was left out the Line column goes too, since its numbers would skip.
         The linked preview shows every row."""
         if not record_body:
             return None
@@ -8375,11 +8367,13 @@ class _SiteBuilder:
                 implied.setdefault(normalize_id(pid), []).append((c['id'], c['type'], words))
 
         shown: list[dict] = []
+        withheld = False
         for r in household['rows']:
             pid = resolve_typed_ref(r['person'], self.alias_map, want='P') if r['person'] else None
             pid = normalize_id(pid) if pid else None
             meta = self.person_meta.get(pid) if pid else None
             if not self.linked and (meta is None or self._person_is_redacted(meta)):
+                withheld = True
                 continue
             if meta is not None:
                 person = self._shown_row(meta)['id']
@@ -8431,7 +8425,9 @@ class _SiteBuilder:
             'census': fields['census'] if fields else '',
             'columns': [columns[i] for i in visible],
             'rows': out_rows,
-            'has_line': any(r['line'] is not None for r in out_rows),
+            # The form's line numbers would show a gap where a row was left
+            # out ("12, 13, 15"), so a page that left one out shows none.
+            'has_line': not withheld and any(r['line'] is not None for r in out_rows),
             'has_missing': any(c is None for r in out_rows for c in r['cells'])
                            or any(f['code'] is None for r in out_rows
                                   for g in r['groups'] for f in g['fields']),
@@ -8484,33 +8480,6 @@ class _SiteBuilder:
             if kept:
                 out[slot] = {'text': kept, 'unchecked': 'AI-DRAFT' in text}
         return out['transcript'], out['translation']
-
-    def _source_notes_html(self, record_body: str, rel: str, page_dir: Path):
-        """The owner's `## Notes` on a source, as a reader may see them: cut
-        by the shared prose reader (`_lib.public_prose_sections`) the way a
-        place page's prose is, so unaccepted drafts go in every build and, on
-        a shared build, private fences go and every linked living or
-        restricted person reads `[Living Person]` / `[Restricted Person]`. A
-        damaged AI marker withholds them, with one warning naming the file.
-        None when there is nothing to show."""
-        dp = not self.linked
-        if dp and self._prose_anonymizer is None:
-            self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
-        sections = public_prose_sections(record_body, ['Notes'], drop_private=dp,
-                                         anonymize=self._prose_anonymizer if dp else None)
-        if sections is None:
-            self.messages.append(
-                f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
-                'draft, then rebuild. Until then the notes on this record are not shown.')
-            return None
-        body = next(iter(sections.values()), None)
-        if not body:
-            return None
-        self._footnotes = None   # a cited record is a named link here, as on a place page
-        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
-        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
-        text = _prose_to_html(body, render, embed, drop_private=dp, keep_event=self._event_public)
-        return self._markup(text) if text else None
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
         """Build the file-list entries for a source page, creating standalone

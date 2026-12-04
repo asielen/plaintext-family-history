@@ -132,12 +132,22 @@
     'new': function (a, b) { return yearOf(b, -1) - yearOf(a, -1) || compare(a.title, b.title); },
     type: function (a, b) { return compare(a.type, b.type) || yearOf(a, 9999) - yearOf(b, 9999) || compare(a.title, b.title); },
     title: function (a, b) { return compare(a.title, b.title); },
-    // By where it is held or published, a record with none last.
+    // By where it is held, case and spacing aside; none recorded, or
+    // "unknown", last.
     pub: function (a, b) {
-      return (a.r ? 0 : 1) - (b.r ? 0 : 1) || compare(a.r || '', b.r || '') ||
+      var x = heldKey(a), y = heldKey(b);
+      return (x ? 0 : 1) - (y ? 0 : 1) || (x < y ? -1 : x > y ? 1 : 0) ||
         yearOf(a, 9999) - yearOf(b, 9999) || compare(a.title, b.title);
     }
   };
+
+  /* Where a record is held, folded for sorting and grouping: case, accents
+   * and spacing aside, so "FamilySearch" and "familysearch " sort as one;
+   * '' when none is recorded or it says "unknown". */
+  function heldKey(row) {
+    var k = plain(row.r || '').replace(/\s+/g, ' ').trim();
+    return k === 'unknown' ? '' : k;
+  }
 
   /* The line under a record's title: its type, where it is held or
    * published, up to three of the people it names, and how many facts its
@@ -193,7 +203,16 @@
       group: function (sort) {
         if (sort === 'old' || sort === 'new') return function (row) { return decadeLabel(row.d); };
         if (sort === 'type') return function (row) { return row.type; };
-        if (sort === 'pub') return function (row) { return row.r || 'Not recorded'; };
+        if (sort === 'pub') {
+          // One heading per place however it is spelled: the first spelling met names it.
+          var named = {};
+          return function (row) {
+            var k = heldKey(row);
+            if (!k) return 'Not recorded';
+            if (!named[k]) named[k] = row.r.replace(/\s+/g, ' ').trim();
+            return named[k];
+          };
+        }
         return null;
       },
       noun: ['record', 'records']
@@ -291,7 +310,7 @@
   var api = { parseHash: parseHash, hashOf: hashOf, select: select, plain: plain,
               countText: countText, groupCounts: groupCounts, sourceConfig: sourceConfig,
               peopleConfig: peopleConfig, pickerOptions: pickerOptions, idOf: idOf,
-              placeMatches: placeMatches, cardLine: cardLine,
+              placeMatches: placeMatches, cardLine: cardLine, heldKey: heldKey,
               PAGE_SIZE: PAGE_SIZE };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
