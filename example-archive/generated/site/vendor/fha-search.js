@@ -1,10 +1,17 @@
-/* fha-search.js: the search page of the family site.
+/* fha-search.js: the search box of the family site.
  *
- * A cousin types a name, a place or a record title and sees every match on
- * this site, grouped as People, Places, Records and Events. It works from a USB
- * stick with no internet: the words to search are in data/search-data.js
- * (window.FHA_SEARCH, written by fha site from the pages this site already
- * shows), and nothing is fetched or stored.
+ * A cousin types a name, a place or a record title in the box at the top of
+ * any page and sees suggestions as she types, grouped as People, Places,
+ * Records and Events; Enter on the words alone opens the search page with
+ * every match. It works from a USB stick with no internet: the words to
+ * search are in data/search-data.js (window.FHA_SEARCH: people, places,
+ * events) and data/sources-data.js (window.FHA_SOURCES: records), written by
+ * fha site from the pages this site already shows. The header box loads
+ * them with a <script> tag the first time it is used, so a page that is only
+ * read never downloads them, and nothing is fetched or stored.
+ *
+ * The suggestion list (combobox()) is shared with the person, place and
+ * record boxes on the index pages (vendor/fha-index.js).
  *
  * Spelling: the query is folded by the same rule the build used for the
  * names (fold(), driven by the table in the data file), so "Kowalsky" finds
@@ -156,7 +163,60 @@
     };
   }
 
-  var api = { fold: fold, search: search };
+  /* The site's lists as one object for search(): the names, places and
+   * events of data/search-data.js (window.FHA_SEARCH) and the records of
+   * data/sources-data.js (window.FHA_SOURCES), whichever have loaded.
+   * Null when the name list is missing. */
+  function collect(win) {
+    var names = win && win.FHA_SEARCH;
+    if (!names) return null;
+    var records = win.FHA_SOURCES;
+    return {
+      fold: names.fold, people: names.people || [], places: names.places || [],
+      events: names.events || [], sources: (records && records.sources) || []
+    };
+  }
+
+  /* The suggestions under the header box: a few of each kind, grouped as
+   * on the search page. */
+  var SUGGEST_LIMITS = { people: 5, places: 3, sources: 3, events: 3 };
+  var GROUP_TITLES = { people: 'People', places: 'Places', sources: 'Records', events: 'Events' };
+  var KINDS = ['people', 'places', 'sources', 'events'];
+
+  function suggestions(data, query) {
+    if (!data || !longEnough(query, data.fold)) return [];
+    var found = search(data, query);
+    var out = [];
+    KINDS.forEach(function (kind) {
+      found[kind].slice(0, SUGGEST_LIMITS[kind]).forEach(function (entry, i) {
+        out.push({ kind: kind, group: i === 0 ? GROUP_TITLES[kind] : null,
+                   text: entry.name || entry.title, detail: detailOf(entry, kind),
+                   href: entry.href });
+      });
+    });
+    return out;
+  }
+
+  /* The short grey words after a match, so two people of one name can be
+   * told apart: a person's years and how they are related (or where they
+   * were born), a place's larger place, a record's or an event's year when
+   * its title does not already say it. */
+  function detailOf(entry, kind) {
+    var parts = [];
+    if (kind === 'people') {
+      if (entry.years) parts.push(entry.years);
+      if (entry.married) parts.push(entry.married);
+      else if (entry.line) parts.push(entry.line);
+    } else if (kind === 'places') {
+      if (entry.within) parts.push(entry.within);
+    } else if (entry.year && String(entry.title).indexOf(entry.year) < 0) {
+      parts.push(entry.year);
+    }
+    return parts.join(', ');
+  }
+
+  var api = { fold: fold, search: search, collect: collect, suggestions: suggestions,
+              detailOf: detailOf, longEnough: longEnough };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   window.FhaSearch = api;
@@ -170,6 +230,184 @@
     return node;
   }
 
+  /* Load the site's list files (data/search-data.js, data/sources-data.js)
+   * by adding <script> tags, which works from a USB stick where fetch()
+   * does not. Each file is asked for once per page; `done` runs when every
+   * file named has loaded or failed. */
+  var requested = {};
+  function load(root, files, done) {
+    var waiting = 0;
+    var finished = false;
+    function one() {
+      waiting -= 1;
+      if (waiting <= 0 && !finished) { finished = true; if (done) done(); }
+    }
+    files.forEach(function (name) {
+      var state = requested[name];
+      if (state === 'done') return;
+      waiting += 1;
+      if (state) { state.push(one); return; }
+      var queue = requested[name] = [one];
+      var tag = document.createElement('script');
+      tag.src = root + '/data/' + name;
+      tag.onload = tag.onerror = function () {
+        requested[name] = 'done';
+        queue.forEach(function (fn) { fn(); });
+      };
+      document.head.appendChild(tag);
+    });
+    if (!waiting && !finished) { finished = true; if (done) done(); }
+  }
+
+  /* A text box that suggests as she types: the header search box, and the
+   * person, place and record boxes on the index pages (vendor/fha-index.js).
+   * opts.options(query) gives [{text, detail, group}]; opts.choose(option)
+   * runs on Enter or a click. Up and Down move through the list; Enter
+   * takes the highlighted one, or with none highlighted runs opts.enter()
+   * (when given) or takes the first; Escape closes the list, and a second
+   * Escape runs opts.clear(). Every suggestion is built with text nodes,
+   * never as HTML. */
+  var comboCount = 0;
+  function combobox(input, opts) {
+    comboCount += 1;
+    var listId = 'fha-combo-' + comboCount;
+    var list = el('ul', 'combo-list');
+    list.id = listId;
+    list.setAttribute('role', 'listbox');
+    list.hidden = true;
+    input.parentNode.insertBefore(list, input.nextSibling);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-controls', listId);
+    var items = [];
+    var active = -1;
+    var timer = null;
+
+    function close() {
+      list.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      active = -1;
+    }
+
+    function highlight(i) {
+      if (active >= 0 && items[active]) items[active].node.setAttribute('aria-selected', 'false');
+      active = i;
+      if (active >= 0 && items[active]) {
+        items[active].node.setAttribute('aria-selected', 'true');
+        input.setAttribute('aria-activedescendant', items[active].node.id);
+        if (items[active].node.scrollIntoView) items[active].node.scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    function render() {
+      while (list.firstChild) list.removeChild(list.firstChild);
+      items = [];
+      active = -1;
+      input.removeAttribute('aria-activedescendant');
+      (opts.options(input.value) || []).forEach(function (opt, i) {
+        if (opt.group) {
+          var head = el('li', 'combo-group', opt.group);
+          head.setAttribute('role', 'presentation');
+          list.appendChild(head);
+        }
+        var li = el('li', 'combo-option' + (opt.extra ? ' combo-extra' : ''));
+        li.id = listId + '-' + i;
+        li.setAttribute('role', 'option');
+        li.setAttribute('aria-selected', 'false');
+        li.appendChild(el('span', 'combo-text', opt.text));
+        if (opt.detail) li.appendChild(el('span', 'combo-detail', opt.detail));
+        li.addEventListener('mousedown', function (ev) {
+          ev.preventDefault();
+          take(opt);
+        });
+        list.appendChild(li);
+        items.push({ node: li, opt: opt });
+      });
+      var open = list.firstChild !== null;
+      list.hidden = !open;
+      input.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
+    function take(opt) {
+      close();
+      opts.choose(opt);
+    }
+
+    input.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(render, 60);
+    });
+    input.addEventListener('focus', function () {
+      if (opts.focus) opts.focus(render);
+    });
+    input.addEventListener('blur', function () { setTimeout(close, 150); });
+    input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        if (list.hidden) render();
+        if (!items.length) return;
+        ev.preventDefault();
+        var step = ev.key === 'ArrowDown' ? 1 : -1;
+        highlight((active + step + items.length) % items.length);
+      } else if (ev.key === 'Enter') {
+        clearTimeout(timer);
+        if (active >= 0 && items[active]) {
+          ev.preventDefault();
+          take(items[active].opt);
+        } else if (opts.enter) {
+          close();
+          opts.enter(ev);
+        } else {
+          render();
+          ev.preventDefault();
+          if (items.length) take(items[0].opt);
+        }
+      } else if (ev.key === 'Escape') {
+        if (!list.hidden) { ev.preventDefault(); close(); }
+        else if (opts.clear) { ev.preventDefault(); opts.clear(); }
+      }
+    });
+    return { refresh: render, close: close };
+  }
+  api.load = load;
+  api.combobox = combobox;
+
+  /* The box in every page's header: the first time it is used it loads
+   * the site's lists, then suggests people, places, records and events as
+   * she types. Enter on a suggestion opens its page; Enter on the words
+   * alone opens the search page with every match, as it does with no
+   * script at all. */
+  function header(form) {
+    var input = form.querySelector('input[type="search"]');
+    if (!input) return;
+    var root = form.getAttribute('data-root') || '.';
+    var ready = false;
+    combobox(input, {
+      focus: function (render) {
+        load(root, ['search-data.js', 'sources-data.js'], function () {
+          ready = true;
+          if (document.activeElement === input && input.value) render();
+        });
+      },
+      options: function (query) {
+        if (!ready) return [];
+        var data = collect(window);
+        if (!data || !longEnough(query, data.fold)) return [];
+        var found = suggestions(data, query);
+        found.push({ extra: true, search: true, text: found.length
+          ? 'Every match for "' + query.trim() + '"'
+          : 'Nothing here matches "' + query.trim() + '". Open the search page' });
+        return found;
+      },
+      choose: function (opt) {
+        if (opt.search) { form.submit(); return; }
+        window.location.href = root + '/' + opt.href;
+      },
+      enter: function () { /* the form sends the words to search.html */ }
+    });
+  }
+
   function resultItem(entry, kind) {
     var li = el('li');
     var a = el('a', null, (kind === 'sources' || kind === 'events') ? entry.title : entry.name);
@@ -179,6 +417,7 @@
     if (kind === 'people') {
       if (entry.years) extra += ' (' + entry.years + ')';
       if (entry.married) extra += ', ' + entry.married;
+      else if (entry.line) extra += ', ' + entry.line;
     } else if (kind === 'places') {
       if (entry.within) extra += ', ' + entry.within;
     } else if (entry.year && entry.title.indexOf(entry.year) < 0) {
@@ -213,38 +452,37 @@
   function show(box, results, data, query) {
     while (results.firstChild) results.removeChild(results.firstChild);
     if (!data) {
-      // search.html carries the message, with the home page link and the fix.
+      // search.html carries the message, with the People page link and the fix.
       var missing = document.getElementById('search-missing');
       if (missing) missing.hidden = false;
       return;
     }
     if (!longEnough(query, data.fold)) return;
     var found = search(data, query);
-    var groups = [['People', found.people, 'people'], ['Places', found.places, 'places'],
-                  ['Records', found.sources, 'sources'], ['Events', found.events, 'events']];
     var any = false;
-    groups.forEach(function (g) {
-      if (!g[1].length) return;
+    KINDS.forEach(function (kind) {
+      if (!found[kind].length) return;
       any = true;
-      results.appendChild(group(g[0], g[1], g[2]));
+      results.appendChild(group(GROUP_TITLES[kind], found[kind], kind));
     });
     if (!any) {
       var p = el('p', 'empty');
       p.appendChild(document.createTextNode('Nothing on this site matches "' + query.trim() +
-        '". Try fewer letters, or just the surname. Everyone on the site is also listed on the '));
-      var home = el('a', null, 'home page');
-      home.href = 'index.html#people';
-      p.appendChild(home);
+        '". Try fewer letters, or just the surname. Everyone on the site is also listed by family name on the '));
+      var people = el('a', null, 'People page');
+      people.href = 'people.html';
+      p.appendChild(people);
       p.appendChild(document.createTextNode('.'));
       results.appendChild(p);
     }
   }
 
   document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('form.site-search').forEach(header);
     var box = document.getElementById('search-q');
     var results = document.getElementById('search-results');
     if (!box || !results) return;
-    var data = window.FHA_SEARCH || null;
+    var data = collect(window);
     var timer = null;
     function run() {
       clearTimeout(timer);

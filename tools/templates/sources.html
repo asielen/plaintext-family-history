@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% import "_index.html" as idx %}
+{% block title %}Sources - {{ site_title }}{% endblock %}
+{% block content %}
+{#- The Sources index (TOOLING 12, "Indexes"). The page holds the first 50
+    records, oldest first; vendor/fha-index.js filters, sorts and pages the
+    whole list from data/sources-data.js. -#}
+<article class="index-page" data-index="sources">
+  <h1>Sources</h1>
+  <p class="index-lede">Every record on this site, oldest first. Each opens its own page.</p>
+  <div class="index-tools" data-index-tools hidden>
+    {% if show_search %}{{ idx.search_box('Find a record by title', 'Search the records by title') }}{% endif %}
+    {% if types|length > 1 %}{{ idx.filter_links('type', 'Type', types) }}{% endif %}
+    {% if decades|length > 1 %}{{ idx.filter_links('decade', 'Decade', decades) }}{% endif %}
+    {% if show_search %}
+    <p class="index-pickers">
+      <span class="index-picker" data-picker-wrap><label for="pick-person" class="index-label">Person</label>
+        <input id="pick-person" type="search" data-picker="person" placeholder="Any person: type a name" autocomplete="off"></span>
+      <span class="index-picker" data-picker-wrap><label for="pick-place" class="index-label">Place</label>
+        <input id="pick-place" type="search" data-picker="place" placeholder="Any place: type a name" autocomplete="off"></span>
+    </p>
+    {% endif %}
+    {{ idx.sort_links([{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Newest first'},
+                       {'value': 'type', 'label': 'By type'}, {'value': 'title', 'label': 'By title'}]) }}
+  </div>
+  {{ idx.count_line(count_text) }}
+  {% if rows %}
+  <ul class="index-rows" data-index-list>
+    {% for r in rows %}{% if r.group %}<li class="index-group"><span class="index-group-name">{{ r.group }}</span><span class="index-group-count">{{ '{:,}'.format(r.count) }}</span></li>
+    {% else %}<li class="index-row"><span class="index-year">{{ r.year }}</span><span class="index-main"><a href="{{ r.href }}">{{ r.title }}</a>{% if r.line %}<span class="index-line">{{ r.line }}</span>{% endif %}</span></li>
+    {% endif %}{% endfor %}
+  </ul>
+  {% else %}
+  <ul class="index-rows" data-index-list></ul>
+  <p class="empty">No sources are published yet.</p>
+  {% endif %}
+  {{ idx.more_link() }}
+</article>
+{% if show_search %}<script src="data/search-data.js"></script>{% endif %}
+<script src="data/sources-data.js"></script>
+<script src="vendor/fha-index.js"></script>
+{% endblock %}

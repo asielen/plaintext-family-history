@@ -416,10 +416,11 @@ class SharedSiteTests(_SiteBase):
         self.conn.execute("UPDATE sources SET title = '1940 census, Calvin and Pip Hartley' "
                           "WHERE id = 's-8888888888'")
         self.build()
-        search = self.page('data/search-data.js')
+        search = self.page('data/search-data.js') + self.page('data/sources-data.js')
         self.assertNotIn('Pip', search)
         self.assertNotIn('s-8888888888', search)
         self.assertIn('Calvin Hartley', search)
+        self.assertNotIn('s-8888888888', self.page('sources.html'))
         self.assertTrue((self.out / 'sources' / 's-8888888888.html').exists())
 
     def test_a_photograph_naming_a_living_grandson_stays_home(self):

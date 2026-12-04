@@ -409,6 +409,76 @@ blockquote.citation cite { display: block; font-family: var(--font-sans); font-s
 ul.search-list { list-style: none; padding: 0; margin: 0 0 var(--space-3); border-top: var(--rule-heavy); }
 ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--rule); }
 @media (max-width: 32rem) { .site-search { align-self: stretch; } .site-search input { flex: 1; width: auto; } }
+/* The header box and the boxes on the index pages are one control: a quiet
+   field on a hairline, and under it a list of suggestions on the white
+   sheet, grouped under small bold headings. The highlighted one is tinted. */
+.site-search { position: relative; }
+.site-search input, .search-form input, .index-search input, .index-picker input {
+  border: none; border-bottom: 1px solid var(--rule-strong); border-radius: 0; background: transparent;
+  font-family: var(--font-sans); color: var(--ink); padding: var(--space-1) 0; }
+.site-search input:focus, .search-form input:focus, .index-search input:focus, .index-picker input:focus {
+  border-bottom-color: var(--ink); }
+.index-search, .index-picker { position: relative; }
+.combo-list { position: absolute; z-index: 20; left: 0; top: 100%; min-width: 100%; width: max-content;
+              max-width: min(28rem, 90vw); max-height: 24rem; overflow-y: auto; margin: 2px 0 0; padding: 0;
+              list-style: none; text-align: left; background: var(--paper);
+              border: 1px solid var(--rule-strong); font-size: var(--text-sm); }
+.site-search .combo-list { left: auto; right: 0; }
+.combo-group { padding: var(--space-2) var(--space-3) var(--space-1); font-weight: 700; color: var(--ink);
+               border-top: 1px solid var(--rule); }
+.combo-group:first-child { border-top: none; }
+.combo-option { padding: var(--space-1) var(--space-3); cursor: pointer; }
+.combo-option[aria-selected="true"], .combo-option:hover { background: var(--surface); }
+.combo-text { color: var(--link); }
+.combo-detail { display: block; color: var(--muted); font-size: var(--text-xs); }
+.combo-extra { border-top: 1px solid var(--rule); font-style: italic; }
+
+/* Index pages (people.html, places.html, sources.html, events.html): title,
+   one line saying what is listed, the box, filters and sort as plain words,
+   the count, the list, "Show 50 more". Rows on light rules under the thick
+   rule, the year in bold before the title, one muted line under it. */
+.index-lede { color: var(--ink-soft); max-width: var(--measure-prose); }
+.index-tools { margin: var(--space-4) 0 var(--space-2); }
+.index-search input { font-size: var(--text-lg); width: 24rem; max-width: 100%; }
+.index-filter, .index-sort, .index-pickers { display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: var(--space-1) var(--space-4); margin: var(--space-2) 0; font-size: var(--text-sm); }
+.index-label { color: var(--muted); font-style: italic; min-width: 4.5rem; }
+.index-filter a, .index-sort a { color: var(--ink-soft); }
+.index-filter a[aria-current="true"], .index-sort a[aria-current="true"] {
+  color: var(--ink); font-weight: 700; text-decoration-color: var(--ink); }
+.index-picker { display: inline-flex; align-items: baseline; gap: var(--space-2); }
+.index-picker input { width: 14rem; max-width: 60vw; }
+.index-count { color: var(--muted); font-size: var(--text-sm); margin: var(--space-4) 0 var(--space-2); }
+ul.index-rows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 60rem; }
+ul.index-rows li { margin: 0; }
+.index-row { display: flex; gap: var(--space-4); align-items: baseline; padding: 0.55em 0;
+             border-bottom: 1px solid var(--rule); }
+.index-year { flex: 0 0 6.5rem; font-weight: 700; font-variant-numeric: tabular-nums lining-nums; }
+.index-main { flex: 1 1 auto; min-width: 0; }
+.index-line { display: block; color: var(--muted); font-size: var(--text-sm); }
+.index-group { display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-4) 0 var(--space-1);
+               border-bottom: 1px solid var(--rule); font-weight: 700; }
+.index-group-count { color: var(--muted); font-weight: 400; font-size: var(--text-sm); }
+.index-more { text-align: center; }
+.index-embedded .index-count { margin-top: var(--space-2); }
+.index-az { font-family: var(--font-serif); font-size: var(--text-lg); display: flex; flex-wrap: wrap;
+            gap: var(--space-1) var(--space-3); }
+.index-az span { color: var(--rule-strong); }
+h2.index-letter { font-size: var(--text-xl); margin: var(--space-5) 0 var(--space-1); }
+.index-surnames { columns: 2 18rem; column-gap: var(--space-6); max-width: none; }
+.index-surnames li { break-inside: avoid; }
+ul.place-tree, ul.place-tree ul { list-style: none; padding-left: 0; margin: 0; }
+ul.place-tree ul { padding-left: var(--space-5); }
+ul.place-tree { border-top: var(--rule-heavy); max-width: 60rem; }
+ul.place-tree li { padding: 0.3em 0; border-bottom: 1px solid var(--rule); }
+ul.place-tree li:last-child { border-bottom: none; }
+ul.place-tree summary { cursor: pointer; }
+ul.place-tree .ct { color: var(--muted); font-size: var(--text-sm); }
+.place-heading { font-weight: 700; }
+@media (max-width: 32rem) {
+  .index-row { flex-direction: column; gap: 0; }
+  .index-year { flex: none; }
+}
 
 /* Files & photos */
 ul.files { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
@@ -931,7 +1001,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 @media print {
   @page { margin: 1.5cm; }
   .site-nav, .site-search, .site-hero, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
-  .map-panel, .map-reset, .map-journey-picker, .map-years, .btn,
+  .map-panel, .map-reset, .map-journey-picker, .map-years, .btn, .index-tools, .combo-list,
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .contribute, .page-menu { display: none !important; }

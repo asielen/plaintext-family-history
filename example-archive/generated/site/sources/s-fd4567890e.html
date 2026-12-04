@@ -17,17 +17,17 @@
   <a class="home-link" href="../index.html">The Hartley Family Archive</a>
   <nav class="site-nav" aria-label="Primary">
     <a href="../index.html">Home</a>
-    <a href="../index.html#people">People</a>
-    <a href="../index.html#places">Places</a>
+    <a href="../people.html">People</a>
+    <a href="../places.html">Places</a>
     <a href="../map.html">Map</a>
-    <a href="../index.html#sources">Sources</a>
-    <a href="../surnames/index.html">Surnames</a>
+    <a href="../sources.html">Sources</a>
+    <a href="../events.html">Events</a>
     <a href="../discoveries.html">Discoveries</a>
   </nav>
-  <form class="site-search" action="../search.html" method="get" role="search">
+  <form class="site-search" action="../search.html" method="get" role="search" data-root="..">
     <label for="site-q" class="visually-hidden">Search this site</label>
     <input id="site-q" name="q" type="search" placeholder="Find a name, place or record" autocomplete="off">
-    <button type="submit">Search</button>
+    <button type="submit" class="visually-hidden">Search</button>
   </form>
 </header>
 
@@ -102,6 +102,7 @@
 </footer>
 
 <script src="../vendor/fha-site.js" defer></script>
+<script src="../vendor/fha-search.js" defer></script>
 <script src="../vendor/fha-save-chart.js" defer></script>
 </body>
 </html>

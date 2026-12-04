@@ -56,7 +56,7 @@ class GroupingTests(_Surnames):
         self.seed_kowalskis()
         self.person(P[2], 'Edith Brown')
         self.build()
-        self.assertEqual(self.files(), ['brown.html', 'index.html', 'kowalski.html'])
+        self.assertEqual(self.files(), ['brown.html', 'kowalski.html'])
         text = self.page()
         self.assertIn('2 people on this site carry this name, from 1790 to 1852', text)
         self.assertIn('Jan Kowalski', text)
@@ -66,17 +66,17 @@ class GroupingTests(_Surnames):
         self.person(P[0], 'Karl Müller', sex='M')
         self.person(P[1], 'Eva Muller')
         self.build()
-        self.assertEqual(self.files(), ['index.html', 'muller.html'])
+        self.assertEqual(self.files(), ['muller.html'])
         self.assertIn('Karl Müller', self.page('muller'))
         self.assertIn('Eva Muller', self.page('muller'))
 
     def test_kowalska_joins_kowalski_only_when_kowalski_is_present(self):
         self.person(P[0], 'Anna Kowalska')
         self.build()
-        self.assertEqual(self.files(), ['index.html', 'kowalska.html'])
+        self.assertEqual(self.files(), ['kowalska.html'])
         self.person(P[1], 'Jan Kowalski', sex='M')
         self.build()
-        self.assertEqual(self.files(), ['index.html', 'kowalski.html'])
+        self.assertEqual(self.files(), ['kowalski.html'])
         text = self.page()
         self.assertIn('Anna Kowalska', text)
         self.assertIn('Also written Kowalska.', text)
@@ -85,7 +85,7 @@ class GroupingTests(_Surnames):
         self.person(P[0], 'Marie Nováková')
         self.person(P[1], 'Josef Novak', sex='M')
         self.build()
-        self.assertEqual(self.files(), ['index.html', 'novak.html'])
+        self.assertEqual(self.files(), ['novak.html'])
         self.assertIn('Also written Nováková.', self.page('novak'))
 
     def test_slug_collision_gets_a_suffix(self):
@@ -97,7 +97,7 @@ class GroupingTests(_Surnames):
         self.conn.execute("UPDATE persons SET surname = 'Smith Jones' WHERE id = ?", (P[1],))
         self.build()
         self.assertEqual(self.files(),
-                         ['index.html', 'jones.html', 'smith-jones-2.html', 'smith-jones.html'])
+                         ['jones.html', 'smith-jones-2.html', 'smith-jones.html'])
 
     def test_a_name_in_another_alphabet_keeps_its_own_page_and_note(self):
         # A Russian and a Chinese family each get a page of their own whose
@@ -108,7 +108,7 @@ class GroupingTests(_Surnames):
         self.build()
         first = self.files()
         self.assertNotIn('place.html', first)
-        self.assertEqual(len(first), 3)
+        self.assertEqual(len(first), 2)
         li = next(f[:-5] for f in first
                   if f != 'index.html' and '李' in self.page(f[:-5]))
         self.note(li, 'The Li family came from Guangdong.\n')
@@ -117,7 +117,7 @@ class GroupingTests(_Surnames):
         self.assertTrue(set(first) <= set(self.files()))
         self.assertIn('Guangdong', self.page(li))
         for f in self.files():
-            if f not in ('index.html', f'{li}.html'):
+            if f != f'{li}.html':
                 self.assertNotIn('Guangdong', self.page(f[:-5]))
 
     def test_an_accent_spelling_keeps_the_page_and_note_of_another_alphabet(self):
@@ -156,7 +156,7 @@ class GroupingTests(_Surnames):
         self.conn.execute("UPDATE persons SET surname = ? WHERE id = ?",
                           ("{'value': 'Layng', 'restricted': 'true'}", P[0]))
         self.build()
-        self.assertEqual(self.files(), ['cole.html', 'index.html'])
+        self.assertEqual(self.files(), ['cole.html'])
         self.assertNotIn('value', self.home())
 
     def test_a_surname_he_marked_private_gets_no_page_on_the_shared_site(self):
@@ -164,7 +164,7 @@ class GroupingTests(_Surnames):
                     extra='married_name: {value: Layng, restricted: true}\n')
         self.person(P[1], 'Ann Cole')
         self.build()
-        self.assertEqual(self.files(), ['cole.html', 'index.html'])
+        self.assertEqual(self.files(), ['cole.html'])
 
 
 class NoteTests(_Surnames):
@@ -173,7 +173,7 @@ class NoteTests(_Surnames):
         self.person(P[2], 'Pawel Kowalsky', sex='M')
         self.note('kowalski', '---\nalso: [Kowalsky]\n---\nThe name means smith, from kowal.\n')
         self.build()
-        self.assertEqual(self.files(), ['index.html', 'kowalski.html'])
+        self.assertEqual(self.files(), ['kowalski.html'])
         text = self.page()
         self.assertIn('The name means smith, from kowal.', text)
         self.assertIn('Pawel Kowalsky', text)
@@ -187,7 +187,7 @@ class NoteTests(_Surnames):
         self.person(P[2], 'Pawel Kowalsky', sex='M')
         self.note('kowalsky', '---\nalso: [Kowalska]\n---\nAnother spelling.\n')
         self.build()
-        self.assertEqual(self.files(), ['index.html', 'kowalski.html', 'kowalsky.html'])
+        self.assertEqual(self.files(), ['kowalski.html', 'kowalsky.html'])
         self.assertIn('Jan Kowalski', self.page('kowalski'))
         self.assertNotIn('Anna Kowalska', self.page('kowalski'))
         self.assertIn('Anna Kowalska', self.page('kowalsky'))
@@ -201,7 +201,7 @@ class NoteTests(_Surnames):
         self.person(P[2], 'Pawel Kowalsky', sex='M')
         self.note('kowalsky', '---\nalso: [Kowalski]\n---\nAnother spelling.\n')
         self.build()
-        self.assertEqual(self.files(), ['index.html', 'kowalsky.html'])
+        self.assertEqual(self.files(), ['kowalsky.html'])
         self.assertIn('Anna Kowalska', self.page('kowalsky'))
 
     def test_also_lists_do_not_chain(self):
@@ -213,7 +213,7 @@ class NoteTests(_Surnames):
         self.note('hartley', '---\nalso: [Hartly]\n---\nThe Hartleys.\n')
         self.note('hartly', '---\nalso: [Hartlee]\n---\nThe Hartlys.\n')
         self.build()
-        self.assertEqual(self.files(), ['hartlee.html', 'hartley.html', 'index.html'])
+        self.assertEqual(self.files(), ['hartlee.html', 'hartley.html'])
         self.assertIn('Bob Hartly', self.page('hartley'))
         self.assertIn('Cy Hartlee', self.page('hartlee'))
         self.assertNotIn('The Hartlys', self.page('hartlee'))
@@ -256,7 +256,7 @@ class PrivacyTests(_Surnames):
     def test_hidden_people_are_neither_listed_nor_counted_nor_named_by_a_page(self):
         self.seed_hidden()
         self.build()
-        self.assertEqual(self.files(), ['index.html', 'kowalski.html', 'sequester.html'])
+        self.assertEqual(self.files(), ['kowalski.html', 'sequester.html'])
         everything = ' '.join((self.out / 'surnames' / f).read_text(encoding='utf-8')
                               for f in self.files())
         for hidden in ('Livesey', 'Unwin', 'Quayle', 'Rupert', 'Lucy'):
@@ -272,13 +272,17 @@ class PrivacyTests(_Surnames):
         self.build()
         self.assertIn('surnames/kowalski.html', self.home())
         self.assertNotIn('surnames/livesey.html', self.home())
-        self.assertIn('surnames/index.html', self.home())
+        people = (self.out / 'people.html').read_text(encoding='utf-8')
+        self.assertIn('<a class="nm" href="surnames/kowalski.html">Kowalski</a>', people)
+        self.assertNotRegex(people, r'(?i)livesey|unwin|quayle|rupert|lucy')
+        self.assertIn('<a href="./people.html">People</a>', self.home())
 
     def test_no_surnames_page_or_nav_link_when_everyone_is_hidden(self):
         self.person(P[3], 'Walter Livesey', living='true', sex='M')
         self.build()
         self.assertEqual(self.files(), [])
         self.assertNotIn('surnames/', self.home())
+        self.assertNotIn('surnames/', (self.out / 'people.html').read_text(encoding='utf-8'))
 
     def test_linked_preview_lists_everyone(self):
         self.seed_hidden()
@@ -314,7 +318,10 @@ class SwitchTests(_Surnames):
         self.seed_kowalskis()
         self.build()
         self.assertIn('<a href="surnames/kowalski.html">Kowalski</a>', self.home())
-        self.assertIn('<a href="./surnames/index.html">Surnames</a>', self.home())
+        self.assertIn('<a href="./people.html">People</a>', self.home())
+        self.assertNotIn('surnames/index.html', self.home())
+        self.assertFalse((self.out / 'surnames' / 'index.html').exists(),
+                         'the People index is the way to the surname pages')
 
     def test_switch_off_writes_no_surname_pages_and_removes_old_ones(self):
         self.seed_kowalskis()
