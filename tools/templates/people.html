@@ -24,6 +24,7 @@
   {% if groups %}
     <p class="index-az" aria-label="Family names by first letter">
       {%- for l in letters %}{% if l.present %}<a href="#letter-{{ l.key }}">{{ l.letter }}</a>{% else %}<span>{{ l.letter }}</span>{% endif %}{% if not loop.last %} {% endif %}{% endfor -%}
+      {%- if no_surname %} <a href="#letter-none">No family name</a>{% endif -%}
     </p>
     {% for g in groups %}
     <h2 id="letter-{{ g.key }}" class="index-letter">{{ g.letter }}</h2>
@@ -32,13 +33,18 @@
       {% endfor %}
     </ul>
     {% endfor %}
+    {% if no_surname %}
+    <h2 id="letter-none" class="index-letter">No family name</h2>
+    <ul class="index-rows">
+      {% for p in no_surname %}<li class="index-row"><span class="index-year">{{ p.years }}</span><span class="index-main"><a href="{{ p.href }}">{{ p.name }}</a></span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
   {% elif everyone %}
     <ul class="index-rows">
       {% for p in everyone %}<li class="index-row"><span class="index-year">{{ p.years }}</span><span class="index-main"><a href="{{ p.href }}">{{ p.name }}</a></span></li>
       {% endfor %}
     </ul>
-  {% elif count %}
-    <p class="note">Type a name in the box above to find someone.</p>
   {% else %}
     <p class="empty">No people are published yet.</p>
   {% endif %}

@@ -23,8 +23,8 @@
     {{ idx.sort_links([{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Newest first'},
                        {'value': 'type', 'label': 'By type'}, {'value': 'title', 'label': 'By title'}]) }}
   </div>
-  {{ idx.count_line(count_text) }}
   {% if rows %}
+  {{ idx.count_line(count_text) }}
   <ul class="index-rows" data-index-list>
     {% for r in rows %}{% if r.group %}<li class="index-group"><span class="index-group-name">{{ r.group }}</span><span class="index-group-count">{{ '{:,}'.format(r.count) }}</span></li>
     {% else %}<li class="index-row"><span class="index-year">{{ r.year }}</span><span class="index-main"><a href="{{ r.href }}">{{ r.title }}</a>{% if r.line %}<span class="index-line">{{ r.line }}</span>{% endif %}</span></li>

@@ -17,7 +17,7 @@
   {% if tree %}
   <ul class="place-tree" data-place-tree>
     {%- for node in tree recursive %}
-    <li data-name="{{ node.name }}" data-people="{{ node.people }}">
+    <li data-name="{{ node.name }}" data-people="{{ node.people }}"{% if node.href %} data-page{% endif %}>
       {%- set label -%}
         {% if node.href %}<a href="{{ node.href }}">{{ node.name }}</a>{% else %}<span class="place-heading">{{ node.name }}</span>{% endif %}
         {%- if node.people or node.sources %} <span class="ct">

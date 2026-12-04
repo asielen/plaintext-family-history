@@ -232,9 +232,11 @@
 
   /* Load the site's list files (data/search-data.js, data/sources-data.js)
    * by adding <script> tags, which works from a USB stick where fetch()
-   * does not. Each file is asked for once per page; `done` runs when every
-   * file named has loaded or failed. */
+   * does not. Each file is asked for once per page, and not at all when the
+   * page already loaded it with its own <script> tag (search.html, the
+   * index pages); `done` runs when every file named has loaded or failed. */
   var requested = {};
+  var GLOBAL_OF = { 'search-data.js': 'FHA_SEARCH', 'sources-data.js': 'FHA_SOURCES' };
   function load(root, files, done) {
     var waiting = 0;
     var finished = false;
@@ -244,6 +246,7 @@
     }
     files.forEach(function (name) {
       var state = requested[name];
+      if (GLOBAL_OF[name] && window[GLOBAL_OF[name]]) state = requested[name] = 'done';
       if (state === 'done') return;
       waiting += 1;
       if (state) { state.push(one); return; }

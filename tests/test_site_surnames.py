@@ -35,8 +35,11 @@ class _Surnames(base._Base):
         return (self.out / 'surnames' / f'{name}.html').read_text(encoding='utf-8')
 
     def files(self):
+        """The surname pages, without surnames/index.html (which only sends
+        an old bookmark on to the People page)."""
         folder = self.out / 'surnames'
-        return sorted(p.name for p in folder.glob('*.html')) if folder.is_dir() else []
+        return sorted(p.name for p in folder.glob('*.html')
+                      if p.name != 'index.html') if folder.is_dir() else []
 
     def home(self):
         return (self.out / 'index.html').read_text(encoding='utf-8')
@@ -320,8 +323,10 @@ class SwitchTests(_Surnames):
         self.assertIn('<a href="surnames/kowalski.html">Kowalski</a>', self.home())
         self.assertIn('<a href="./people.html">People</a>', self.home())
         self.assertNotIn('surnames/index.html', self.home())
-        self.assertFalse((self.out / 'surnames' / 'index.html').exists(),
-                         'the People index is the way to the surname pages')
+        # An old bookmark to the family names list lands on the People page.
+        moved = (self.out / 'surnames' / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('<meta http-equiv="refresh" content="0; url=../people.html">', moved)
+        self.assertIn('<a href="../people.html">People page</a>', moved)
 
     def test_switch_off_writes_no_surname_pages_and_removes_old_ones(self):
         self.seed_kowalskis()

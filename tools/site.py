@@ -5387,6 +5387,7 @@ class _SiteBuilder:
         # are built and read by the Places and Sources indexes.
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
         self._index_entries: dict | None = None   # `_search_entries`, once per build
+        self._restricted_place_words: set[str] | None = None   # `_names_restricted_place`
         # The completeness engine's read of the index, made once on the first
         # person page that shows a ring (`_completeness_context`).
         self._completeness_ctx: dict | None = None
@@ -14734,18 +14735,25 @@ class _SiteBuilder:
         alphabet = [chr(c) for c in range(ord('A'), ord('Z') + 1)] + (['#'] if '#' in by_letter else [])
         letters = [{'letter': ch, 'key': 'other' if ch == '#' else ch.lower(),
                     'present': ch in by_letter} for ch in alphabet]
-        # With no family-name pages (switched off, or no surnames) and no
-        # search box, the page lists everyone so that nobody is unreachable.
-        everyone = []
-        if not groups and not self.show_search:
-            everyone = [{'name': e.get('full') or e['name'], 'href': e['href'],
-                         'years': e['years']} for e in entries]
+        def row(e: dict) -> dict:
+            return {'name': e.get('full') or e['name'], 'href': e['href'], 'years': e['years']}
+
+        # With no family-name pages (switched off, or no surnames) the page
+        # lists everyone, so nobody is out of reach with JavaScript off.
+        # Otherwise the people on no surname page (one name only, "Cher",
+        # or a family name kept private) get a short list of their own.
+        everyone, no_surname = [], []
+        if not groups:
+            everyone = [row(e) for e in entries]
+        else:
+            on_a_page = {pid for g in groups for pid in g['pids']}
+            no_surname = [row(e) for e in entries if _href_id(e['href']) not in on_a_page]
         self._write_page(self.out_dir / 'people.html', 'people.html', {
             'root_prefix': '.', 'linked': self.linked, 'show_search': self.show_search,
             'count': len(entries), 'letters': letters,
             'groups': [{'letter': ch, 'key': next(x['key'] for x in letters if x['letter'] == ch),
                         'names': by_letter[ch]} for ch in alphabet if ch in by_letter],
-            'everyone': everyone, 'nav_current': 'people'})
+            'everyone': everyone, 'no_surname': no_surname, 'nav_current': 'people'})
 
     def build_sources_index(self) -> None:
         """`sources.html` and `data/sources-data.js` (TOOLING §12,
@@ -14811,6 +14819,8 @@ class _SiteBuilder:
             date, _lo, _hi = self._event_date(view)
             year = _search_year(date)
             place = self._event_place_html(view, page_dir)
+            if not self.linked and self._names_restricted_place(view.place or '', view.place_written):
+                place = ''   # a private address is not named in the list
             people = len(view.people)
             kind = (view.kind or '').strip()
             bits = [kind[:1].upper() + kind[1:]] if kind else []
@@ -14872,7 +14882,6 @@ class _SiteBuilder:
 
         pages = sorted(self.place_pages)
         text_path: dict[str, tuple[str, ...]] = {}
-        registered_at: dict[tuple[str, ...], str] = {}
         parent_of: dict[str, str | None] = {}
         for lid in pages:
             parent_of[lid] = self._place_parent(lid)
@@ -14883,8 +14892,33 @@ class _SiteBuilder:
             name = str(row['name'] or '')
             if parts and fold(parts[0]) == fold(name):
                 parts = parts[1:]
+            # A part naming a place this build holds back never becomes a
+            # heading (SPEC 15: no private address on the shared site).
+            if not self.linked:
+                parts = [p for p in parts if not self._names_restricted_place('', p)]
             text_path[lid] = tuple(reversed(parts))
-            registered_at.setdefault(tuple(fold(x) for x in text_path[lid] + (name,)), lid)
+
+        # Every place's full path, largest first, whether it hangs by
+        # `within:` or by its text, so "Fairview, Kansas, USA" finds the
+        # registered Kansas that sits `within:` the registered USA instead
+        # of making a second Kansas heading beside it.
+        full_path: dict[str, tuple[str, ...]] = {}
+
+        def path_of(lid: str, seen: frozenset = frozenset()) -> tuple[str, ...]:
+            if lid in full_path:
+                return full_path[lid]
+            name = str(self.place_meta[lid]['name'] or '')
+            parent = parent_of.get(lid)
+            if parent is not None and parent not in seen:
+                path = path_of(parent, seen | {lid}) + (name,)
+            else:
+                path = text_path.get(lid, ()) + (name,)
+            full_path[lid] = path
+            return path
+
+        registered_at: dict[tuple[str, ...], str] = {}
+        for lid in pages:
+            registered_at.setdefault(tuple(fold(x) for x in path_of(lid)), lid)
 
         nodes: dict[tuple, dict] = {}
         child_keys: dict[tuple, list[tuple]] = {}
@@ -14959,7 +14993,7 @@ class _SiteBuilder:
             for n in nodes:
                 n.pop('_people', None)
                 n.pop('_sources', None)
-                total += 1 + strip(n['children'])
+                total += (1 if n['href'] else 0) + strip(n['children'])   # headings are not places
             return total
 
         total = strip(tree)
@@ -15488,10 +15522,42 @@ class _SiteBuilder:
             if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
                 continue
             lid = normalize_id(str(r['place_id'] or ''))
+            if not self.linked and self._names_restricted_place(lid, r['place_text']):
+                continue   # a private address: the line names no birthplace rather than it
             label = self._place_label(r['place_text'], lid if lid in self.place_pages else None)
             if label:
                 return label
         return ''
+
+    def _names_restricted_place(self, lid: str, place_text) -> bool:
+        """Does a claim's place point at a place a shared build holds back
+        (SPEC §15): its registered place, or the words written for it?
+
+        The surname pages and the line beside each name in the search list
+        print a birthplace in words, and that line is in a file every
+        visitor downloads. A restricted place (or one `within:` one, which
+        `restricted_places` already counts as restricted) by id, or written
+        text whose whole or leading part is a restricted place's name or
+        other name, gives no birthplace there."""
+        if lid and lid in self.place_restrictions:
+            return True
+        text = str(place_text or '').strip()
+        if not text or not self.place_restrictions:
+            return False
+        if self._restricted_place_words is None:
+            words: set[str] = set()
+            for rid in self.place_restrictions:
+                name = self.place_names.get(rid) or (
+                    self.place_meta[rid]['name'] if rid in self.place_meta else '')
+                if name:
+                    words.add(fold_accents(str(name)).lower().strip())
+            for r in self.conn.execute('SELECT place_id, alt_name FROM place_names'):
+                if r['place_id'] in self.place_restrictions and r['alt_name']:
+                    words.add(fold_accents(str(r['alt_name'])).lower().strip())
+            self._restricted_place_words = words
+        whole = fold_accents(text).lower().strip()
+        lead = fold_accents(_place_leading_component(text)).lower().strip()
+        return whole in self._restricted_place_words or lead in self._restricted_place_words
 
     def _surname_records(self, pids: list[str], page_dir: Path) -> tuple[list[dict], int]:
         """The records that mention the group's people: published sources
@@ -15599,6 +15665,9 @@ class _SiteBuilder:
                 'also': grp['also'], 'count': len(pids), 'first': first, 'last': last,
                 'places': places, 'prose': self._surname_note(grp['slug'], page_dir),
                 'people': rows, 'records': records, 'more_records': more_records})
+        # The old list of family names lived here; a bookmark to it now
+        # lands on the People page, which lists them.
+        self._write_page(page_dir / 'index.html', 'surnames-moved.html', {'root_prefix': '..'})
 
     def _page_count(self) -> int:
         """How many pages a build writes: one per source, person, place and
@@ -15607,7 +15676,7 @@ class _SiteBuilder:
         calendar.html when the calendar is on (not in the workbench), plus
         statistics.html when statistics are on, plus questions.html when the
         questions page is on, plus map.html when a place has a pin, plus one
-        page per surname, plus the indexes (people.html, places.html,
+        page per surname and surnames/index.html, plus the indexes (people.html, places.html,
         sources.html, and events.html when an event is shown). `run()` and
         `--dry-run` both report this one number."""
         return (len(self.source_pages) + len(self.person_pages) + len(self.place_pages)
@@ -15618,7 +15687,9 @@ class _SiteBuilder:
                 + (1 if self.show_statistics else 0)
                 + (1 if self.show_questions else 0)
                 + (1 if self._map_data() else 0)
-                + len(self._surname_groups())
+                # one page per surname and surnames/index.html, which sends
+                # an old bookmark on to people.html
+                + (len(self._surname_groups()) + 1 if self._surname_groups() else 0)
                 # people.html, places.html and sources.html, and events.html
                 # when there is an event to list.
                 + 3 + (1 if self.event_views else 0))

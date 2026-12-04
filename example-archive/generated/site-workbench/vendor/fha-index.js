@@ -44,8 +44,16 @@
     text.split('&').forEach(function (pair) {
       var at = pair.indexOf('=');
       if (at <= 0) return;
-      var value = decodeURIComponent(pair.slice(at + 1).replace(/\+/g, ' '));
-      if (value) out[decodeURIComponent(pair.slice(0, at))] = value;
+      // A hand-typed or cut-off address ("#q=50%") is read as far as it
+      // makes sense; a part that will not decode is left out.
+      var key, value;
+      try {
+        key = decodeURIComponent(pair.slice(0, at));
+        value = decodeURIComponent(pair.slice(at + 1).replace(/\+/g, ' '));
+      } catch (e) {
+        return;
+      }
+      if (value) out[key] = value;
     });
     return out;
   }
@@ -200,6 +208,42 @@
     return null;
   }
 
+  /* Which places of the tree to show for the words typed. `nodes` are
+   * {name, page, parent} in page order (parent another node, or null). A
+   * place whose name holds every word is shown with the larger places
+   * around it opened, and so is everything under it: searching "Breton"
+   * shows Breton County and the towns in it. With no words everything
+   * shows. `places` and `total` count only places with a page, never the
+   * headings that are only words of a place's name. */
+  function placeMatches(nodes, query) {
+    var words = plain(query || '').split(/\s+/).filter(Boolean);
+    var visible = nodes.map(function () { return !words.length; });
+    var open = nodes.map(function () { return false; });
+    var index = new Map();
+    nodes.forEach(function (n, i) { index.set(n, i); });
+    var hit = nodes.map(function (n) {
+      var name = plain(n.name);
+      return words.length > 0 && words.every(function (w) { return name.indexOf(w) >= 0; });
+    });
+    nodes.forEach(function (n, i) {
+      if (!words.length) return;
+      for (var up = n.parent; up; up = up.parent) {
+        if (hit[index.get(up)]) { visible[i] = true; break; }
+      }
+      if (!hit[i]) return;
+      visible[i] = true;
+      for (var anc = n.parent; anc; anc = anc.parent) {
+        var j = index.get(anc);
+        visible[j] = true;
+        open[j] = true;
+      }
+      open[i] = true;
+    });
+    var total = nodes.filter(function (n) { return n.page; }).length;
+    var places = nodes.filter(function (n, i) { return n.page && (words.length ? visible[i] : true); }).length;
+    return { visible: visible, open: open, places: places, total: total, words: words };
+  }
+
   /* What a picker suggests for `query` among `list` (people, places or
    * records from data/search-data.js and data/sources-data.js): the best
    * matches first, at most eight, each with its years or larger place and
@@ -219,6 +263,7 @@
   var api = { parseHash: parseHash, hashOf: hashOf, select: select, plain: plain,
               countText: countText, groupCounts: groupCounts, sourceConfig: sourceConfig,
               peopleConfig: peopleConfig, pickerOptions: pickerOptions, idOf: idOf,
+              placeMatches: placeMatches,
               PAGE_SIZE: PAGE_SIZE };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -291,6 +336,9 @@
     function apply() {
       state = currentState();
       stateSort = state.sort || '';
+      // The box shows the words in the address: an A to Z link (no words
+      // after #) empties it, as it empties the list.
+      if (qEl && document.activeElement !== qEl) qEl.value = state.q || '';
       if (cfg.idle && cfg.idle(state)) {
         cfg.idle(state, true);
         return;
@@ -374,6 +422,7 @@
         apply();
       });
     }
+    if (!rows.length) return { apply: function () {} };   // the page says why it is empty
     window.addEventListener('hashchange', apply);
     root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; });
     apply();
@@ -523,7 +572,13 @@
     var countEl = root.querySelector('[data-index-count]');
     if (!tree) return;
     var items = Array.prototype.slice.call(tree.querySelectorAll('li[data-name]'));
-    var total = items.length;
+    var nodes = items.map(function (li) {
+      return { el: li, name: li.getAttribute('data-name'), page: li.hasAttribute('data-page') };
+    });
+    nodes.forEach(function (n) {
+      var up = n.el.parentElement && n.el.parentElement.closest('li[data-name]');
+      n.parent = up ? nodes[items.indexOf(up)] : null;
+    });
     var original = new Map();
     tree.querySelectorAll('ul').forEach(function (ul) {
       original.set(ul, Array.prototype.slice.call(ul.children));
@@ -531,19 +586,17 @@
 
     function apply() {
       var state = currentState();
-      var words = plain(state.q || '').split(/\s+/).filter(Boolean);
-      var shown = 0;
-      items.forEach(function (li) { li.hidden = !!words.length; });
-      items.forEach(function (li) {
-        var name = plain(li.getAttribute('data-name'));
-        var hit = words.length && words.every(function (w) { return name.indexOf(w) >= 0; });
-        if (!hit) return;
-        shown += 1;
-        for (var node = li; node && node !== tree; node = node.parentElement) {
-          if (node.tagName === 'LI') node.hidden = false;
-          if (node.tagName === 'DETAILS') node.open = true;
+      var seen = placeMatches(nodes, state.q);
+      nodes.forEach(function (n, i) {
+        n.el.hidden = !seen.visible[i];
+        if (seen.open[i]) {
+          var details = n.el.querySelector(':scope > details');
+          if (details) details.open = true;
         }
       });
+      var words = seen.words;
+      var shown = seen.places;
+      var total = seen.total;
       original.forEach(function (children, ul) {
         var order = children.slice();
         if (state.sort === 'people') {
