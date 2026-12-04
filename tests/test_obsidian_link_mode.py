@@ -668,7 +668,9 @@ class PacketWithheldPeopleTests(unittest.TestCase):
         ids, obs = self._both(setup)
         self.assertNotIn('Ada Jane', ids)
         self.assertNotIn('Ada Jane', obs)
-        self.assertIn(f'[[{self.ADA}]]', obs)
+        # The profile's link to her reads [Restricted Person] in both modes.
+        for copy in (ids, obs):
+            self.assertIn('Kin [Restricted Person] and', copy)
 
     def test_a_person_living_only_through_a_merge(self):
         def setup(root):

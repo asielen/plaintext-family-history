@@ -3435,5 +3435,136 @@ def _scandir_denying(match: str):
     return scandir
 
 
+class ByRequestRelativeInACopiedSourceTests(unittest.TestCase):
+    """A relative who asked to be left out (`restricted: by-request`) vanishes
+    from a packet made for someone else, even when a source record the packet
+    copies links him in its notes or lists him in its census household
+    (SPEC §21). The fixture is the example archive with an invented boarder,
+    Wilbur Quentin Pellow, added to the 1880 census of Thomas's household."""
+
+    WILBUR = 'p-w7bvrq3n2x'
+    THOMAS = 'p-de957bcda1'
+    CENSUS = 'sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md'
+
+    def setUp(self) -> None:
+        import shutil
+        import index as index_mod
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / 'archive'
+        shutil.copytree(ROOT / 'example-archive', self.root,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        (self.root / 'people' / 'connections' / f'pellow__wilbur_quentin_{self.WILBUR}.md').write_bytes(
+            (f'---\nid: {self.WILBUR}\nname: Wilbur Quentin Pellow\nliving: false\n'
+             'tier: curated\nrestricted: by-request\n---\n\n# Wilbur Quentin Pellow\n').encode('utf-8'))
+        self.census = self.root / self.CENSUS
+        self.index = index_mod
+
+    def _write_census(self, old: str, new: str) -> None:
+        text = self.census.read_bytes().decode('utf-8')
+        self.assertIn(old, text)
+        self.census.write_bytes(text.replace(old, new, 1).encode('utf-8'))
+
+    def _packet_text(self, **flags) -> tuple[str, str, str]:
+        out = Path(tempfile.mkdtemp(dir=self._tmp.name))
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.index.build_index(self.root, {})
+            res = packet.run_packet(self.root, self.THOMAS, out, no_photos=True, **flags)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        folder = Path(res['packet_dir'])
+        everything = []
+        for path in sorted(folder.rglob('*')):
+            everything.append(path.name)
+            if path.is_file() and path.suffix in ('.md', '.txt', '.json', '.html'):
+                everything.append(path.read_text(encoding='utf-8', errors='replace'))
+        copy = next(folder.rglob(Path(self.CENSUS).name)).read_text(encoding='utf-8')
+        readme = (folder / 'README.txt').read_text(encoding='utf-8')
+        return '\n'.join(everything), copy, readme
+
+    def assert_no_wilbur(self, text: str) -> None:
+        low = text.lower()
+        for form in ('pellow', 'wilbur', 'quentin', self.WILBUR, self.WILBUR.upper()[2:].lower()):
+            self.assertNotIn(form.lower(), low)
+
+    def test_a_link_in_the_notes_reads_restricted_person(self) -> None:
+        self._write_census(
+            '## Notes\n',
+            f'## Notes\nA boarder, [[{self.WILBUR}|Wilbur Quentin Pellow]], lodged with them.\n')
+        everything, copy, readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('A boarder, [Restricted Person], lodged with them.', copy)
+        self.assertIn('1 link in', readme)
+        self.assertIn('[Restricted Person]', readme)
+        # Everyone else in the record is untouched.
+        self.assertIn('[[p-c4b26bb4bc|Ethel Hartley]]', copy)
+
+    def test_a_plain_restriction_opens_with_the_flag_and_by_request_never(self) -> None:
+        self._write_census(
+            '## Notes\n',
+            f'## Notes\nA boarder, [[{self.WILBUR}|Wilbur Quentin Pellow]], lodged with them.\n')
+        _all, copy, _readme = self._packet_text(include_restricted=True)
+        self.assertNotIn('pellow', copy.lower())     # by-request: no flag opens it
+        person = next(self.root.rglob(f'*{self.WILBUR}.md'))
+        person.write_bytes(person.read_bytes().replace(b'restricted: by-request',
+                                                       b'restricted: true'))
+        _all, copy, _readme = self._packet_text()
+        self.assertIn('A boarder, [Restricted Person], lodged', copy)
+        _all, copy, _readme = self._packet_text(include_restricted=True)
+        self.assertIn(f'[[{self.WILBUR}|Wilbur Quentin Pellow]]', copy)
+
+    def test_a_household_row_of_his_is_left_out_without_a_trace(self) -> None:
+        row = (f'  - person: "[[{self.WILBUR}|Wilbur Quentin Pellow]]"\n'
+               '    answers: ["Pellow, Wilbur", Boarder, M, 22, Clerk, Ohio, Ohio, Ohio]\n')
+        self._write_census('```\n\n## Notes\n', row + '```\n\n## Notes\n')
+        everything, copy, readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertNotIn('Boarder', copy)
+        self.assertNotIn('Restricted Person', copy)
+        self.assertNotIn('Restricted Person', readme)
+        # The other four rows are all still there, in order.
+        self.assertIn(
+            '    answers: ["---, Frances", Daughter, F, 4, "", Kansas, New York, New York]\n```',
+            copy)
+        self.assertEqual(copy.count('  - person: '), 4)
+
+    def test_a_household_whose_rows_cannot_be_told_apart_is_withheld(self) -> None:
+        # Rows written as one flow list: no row can be cut alone, and his
+        # answers are as telling as his name, so the household stays home.
+        text = self.census.read_bytes().decode('utf-8')
+        start = text.index('rows:\n')
+        end = text.index('```', start)
+        self.census.write_bytes((
+            text[:start]
+            + f'rows: [{{person: "[[{self.WILBUR}|Wilbur Quentin Pellow]]", '
+              'answers: ["Pellow, Wilbur", Boarder, M, 22, Clerk, Ohio, Ohio, Ohio]}]\n'
+            + text[end:]).encode('utf-8'))
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertNotIn('Boarder', everything)
+        self.assertIn('## Household\n```yaml\n```', copy)
+
+    def test_a_link_in_the_research_file_reads_restricted_person(self) -> None:
+        research = next(self.root.rglob(f'hartley__thomas_edward_research_{self.THOMAS}.md'))
+        research.write_bytes(research.read_bytes() + (
+            f'\nAsk [[{self.WILBUR}|Wilbur Quentin Pellow]] about the boarding house.\n'
+        ).encode('utf-8'))
+        everything, _copy, _readme = self._packet_text(include_research=True)
+        self.assert_no_wilbur(everything)
+        self.assertIn('Ask [Restricted Person] about the boarding house.', everything)
+
+    def test_a_link_in_the_profile_reads_restricted_person(self) -> None:
+        profile = next(self.root.rglob(f'hartley__thomas_edward_{self.THOMAS}.md'))
+        text = profile.read_bytes().decode('utf-8')
+        self.assertIn('## Biography\n', text)
+        profile.write_bytes(text.replace(
+            '## Biography\n',
+            f'## Biography\nHe lodged [[{self.WILBUR}|Wilbur Quentin Pellow]] for a year.\n',
+            1).encode('utf-8'))
+        everything, _copy, readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('He lodged [Restricted Person] for a year.', everything)
+        self.assertIn(f'1 link in hartley__thomas_edward_{self.THOMAS}.md', readme)
+
+
 if __name__ == '__main__':
     unittest.main()
