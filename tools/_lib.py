@@ -1739,7 +1739,7 @@ def vital_subjects(
          people fails closed: a living person's own birth is withheld from
          shared output instead of riding on a relative's page. It is never
          read as a stated death (`death_claim_deceased` counts only
-         `deceased:` as `named`), and lint W194 names the right role.
+         `deceased:` as `named`), and lint W198 names the right role.
       4. Otherwise the people the claim left **unroled**. This is the ordinary
          death record written the OLD way, before `deceased:` existed
          (`roles: {spouse: [widow], child: [informant]}` - nobody marked
@@ -1781,7 +1781,7 @@ def vital_subjects(
             # easy to draft. Read it as the event's own person (case 3a):
             # otherwise it is nobody's birth, and a shared page shows a
             # living daughter's birth year on her father's timeline. Lint
-            # W194 names the role it should be.
+            # W198 names the role it should be.
             named = [pid for pid, roles in roles_of.items() if 'subject' in roles]
         if named:
             return named

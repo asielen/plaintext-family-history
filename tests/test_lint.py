@@ -3132,13 +3132,13 @@ class EventClaimSaysWhoseEventE021Tests(unittest.TestCase):
         self.assertEqual([f for f in self._lint_all(party) if f.code in ('W149', 'E021')], [])
 
     def test_subject_on_a_birth_or_death_names_the_role_it_should_be(self) -> None:
-        # W194: `subject:` is the role for facts that are not events. On a
+        # W198: `subject:` is the role for facts that are not events. On a
         # birth the person it is about is `child:`, on a death `deceased:`.
         birth = (f'- value: "Paul was born 1880"\n  id: c-6666666666\n  type: birth\n'
                  f'  persons: [{self.SON}, {self.FATHER}]\n'
                  f'  roles:\n    subject: [{self.SON}]\n    parent: [{self.FATHER}]\n'
                  '  date: 1880\n  status: accepted\n  confidence: high\n')
-        found = [f for f in self._lint_all(birth) if f.code == 'W194']
+        found = [f for f in self._lint_all(birth) if f.code == 'W198']
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0].severity, 'W')
         self.assertIn(self.SON, found[0].message)
@@ -3148,12 +3148,12 @@ class EventClaimSaysWhoseEventE021Tests(unittest.TestCase):
         death = (f'- value: "Paul died 1904"\n  id: c-7777777777\n  type: burial\n'
                  f'  persons: [{self.SON}]\n  roles:\n    subject: [{self.SON}]\n'
                  '  date: 1904\n  status: suggested\n  confidence: high\n')
-        found = [f for f in self._lint_all(death) if f.code == 'W194']
+        found = [f for f in self._lint_all(death) if f.code == 'W198']
         self.assertEqual(len(found), 1)
         self.assertIn('`deceased:`', found[0].message)
         # The right role is quiet.
         right = birth.replace('subject:', 'child:')
-        self.assertEqual([f for f in self._lint_all(right) if f.code == 'W194'], [])
+        self.assertEqual([f for f in self._lint_all(right) if f.code == 'W198'], [])
 
     def _lint_all(self, claims: str) -> list:
         from _lib import load_fha_yaml
