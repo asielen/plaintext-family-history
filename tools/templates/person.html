@@ -144,7 +144,8 @@
   {%- if person.timeline or person.lived %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
   {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
   {%- if person.stories_html or person.written_stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
-  {%- if person.family_tree or person.family %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}{% endif %}
+  {%- if person.family_tree or person.family %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}
+  {%- elif person.shared_records %}{% set _ = menu.append(('shared-records', 'Family')) %}{% endif %}
   {%- set _ = menu.append(('records', 'Records')) %}
   {%- if person.research_html %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
   {%- if menu | length > 2 %}
@@ -364,6 +365,31 @@
   {% if person.research_living %}</details>{% endif %}
   {% endif %}
 
+  {#- Everyone who shares records with the person: a bubble chart drawn by
+      vendor/fha-swarm.js from the inline data under it, with the same
+      people as a plain list when script is off. Under the family tree in
+      the Family section, or a section of its own when there is no tree. -#}
+  {% macro shared_records_block(sr, level) -%}
+  <div class="swarm" data-swarm>
+  <h{{ level }} id="shared-records">Who shares records with {{ sr.name }}</h{{ level }}>
+  <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
+  <div class="swarm-chart" hidden></div>
+  <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>
+  <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
+  <noscript>
+  <ol class="swarm-list">
+  {%- for n in sr.nodes %}
+    <li>{% if n.u %}<a href="{{ n.u }}">{{ n.n }}</a>{% else %}{{ n.n }}{% endif %}{% if n.rel %} <span class="swarm-rel">({{ n.rel }})</span>{% endif %}: {{ n.counts }}</li>
+  {%- endfor %}
+  </ol>
+  </noscript>
+  {%- if sr.more %}
+  <p class="note swarm-more">and {{ sr.more }} more</p>
+  {%- endif %}
+  <script type="application/json" class="swarm-data">{{ sr.json | safe }}</script>
+  </div>
+  {%- endmacro %}
+
   {% if person.family_tree %}
   {#- The Family section (#606): one family tree, three views, chosen with
       a no-script switch (the radios sit before .ftree-body so
@@ -417,6 +443,13 @@
       the link opens it on this person. -#}
   <p class="ftree-links"><a href="../charts.html#start={{ person.chart_id }}">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from {{ person.name }})</span></p>
   {%- endif %}
+  {%- if person.shared_records %}
+  {{ shared_records_block(person.shared_records, 3) }}
+  {%- endif %}
+  </section>
+  {% elif person.shared_records %}
+  <section aria-labelledby="shared-records">
+  {{ shared_records_block(person.shared_records, 2) }}
   </section>
   {% endif %}
 
@@ -447,4 +480,8 @@
   {%- endif %}
 </article>{% if person.has_play %}
 {% include "_recording_script.html" %}{% endif %}
+{%- if person.shared_records %}
+<script src="{{ root_prefix }}/vendor/d3.min.js"></script>
+<script src="{{ root_prefix }}/vendor/fha-swarm.js"></script>
+{%- endif %}
 {% endblock %}

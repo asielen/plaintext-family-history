@@ -1,0 +1,261 @@
+/* fha-swarm.js: who shares records with a person, on their page.
+ *
+ * A relative reading Thomas's page sees, under his family tree, a bubble
+ * for each person named in the same records or tagged in the same
+ * photographs as him: his wife on forty records is a large bubble, a
+ * witness on one is a small dot. Colour says how they are related, in four
+ * groups (immediate family, close family, other family, other
+ * connections); hovering or focusing a bubble gives the name, the
+ * relationship and the counts, and clicking it (or pressing Enter) opens
+ * that person's page. A bubble with no page is faded and does nothing.
+ *
+ * The data sits in the page itself, in a <script type="application/json"
+ * class="swarm-data"> written by fha site: {name, nodes: [{id, n name,
+ * rel relationship words, g group, s shared sources, p shared photographs,
+ * u page link or null}]}. It has already been through the site's privacy
+ * rules, so nothing here decides what is private. Nothing is fetched, so
+ * the page works from file://.
+ *
+ * Layout: rings by group, packed. Each group leans toward its own ring
+ * (immediate family nearest), and the more records someone shares the
+ * harder they are pulled toward the middle, so the chart is dense. The
+ * pure parts (`sized`, `layout`) are exported for node so the tests can
+ * run them with the vendored D3. */
+(function (global) {
+  'use strict';
+
+  var W = 900, H = 640, CX = W / 2, CY = H / 2, HUB = 58;
+  var GROUPS = [
+    { id: 'immediate', label: 'Immediate family', ring: 96 },
+    { id: 'close', label: 'Close family', ring: 144 },
+    { id: 'family', label: 'Other family', ring: 186 },
+    { id: 'other', label: 'Other connections', ring: 186 }
+  ];
+  var RINGS = [96, 144, 186];
+  // The smallest bubble each group may be: a parent on one record is still
+  // easy to see; anyone else can be small but never a pinprick.
+  var FLOOR = { immediate: 12, close: 8, family: 4.5, other: 4.5 };
+  // The count a bubble needs before it can reach the top size. Without it
+  // sixty people who each share one lodge roll would all be the largest
+  // bubble, because one is then the most anyone shares.
+  var FULL = 8;
+
+  function ringOf(group) {
+    for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i].id === group) return GROUPS[i].ring;
+    return GROUPS[GROUPS.length - 1].ring;
+  }
+
+  /* Copies of the nodes with their total and radius. The radius grows
+     straight with the shared count, so one record beside fifty is a dot;
+     each group starts from its floor. The top size goes to the person who
+     shares the most, but only once that is at least FULL records, so a
+     chart where everyone shares one record is small dots. A crowded chart
+     (over 20 people) has a smaller largest bubble so it still fits. */
+  function sized(nodes) {
+    var people = nodes.map(function (d) {
+      var c = {};
+      for (var k in d) if (Object.prototype.hasOwnProperty.call(d, k)) c[k] = d[k];
+      c.total = (d.s || 0) + (d.p || 0);
+      return c;
+    });
+    var max = 1;
+    people.forEach(function (d) { if (d.total > max) max = d.total; });
+    var top = people.length > 20 ? 40 : 46;
+    var scale = Math.max(max, FULL);
+    people.forEach(function (d) {
+      var f = FLOOR[d.g] || FLOOR.other;
+      d.r = f + (top - f) * (d.total / scale);
+      d.share = d.total / max;
+    });
+    return people;
+  }
+
+  /* The packed-rings simulation over sized nodes. The box's edges are one
+     of its forces, applied last in each tick: a bubble's step is cut short
+     where it would cross an edge, so the bubbles settle apart inside the
+     box instead of being pushed onto its edge afterwards. */
+  function simulation(d3, people) {
+    people.forEach(function (d, i) {
+      var a = d.g === 'other' ? Math.PI * (1.2 + 0.6 * (i % 7) / 7) : (i / people.length) * Math.PI * 2;
+      var rr = ringOf(d.g);
+      d.x = CX + Math.cos(a) * rr;
+      d.y = CY + Math.sin(a) * rr;
+    });
+    var sim = d3.forceSimulation(people)
+      .force('radial', d3.forceRadial(function (d) { return ringOf(d.g); }, CX, CY).strength(0.26))
+      .force('x', d3.forceX(CX).strength(function (d) { return 0.03 + d.share * 0.06; }))
+      .force('y', d3.forceY(CY).strength(function (d) { return 0.03 + d.share * 0.06; }))
+      .force('collide', d3.forceCollide(function (d) { return d.r + 0.5; }).iterations(5))
+      .force('keepOut', function () {
+        // Nobody sits on the person in the middle.
+        people.forEach(function (d) {
+          var dx = d.x - CX, dy = d.y - CY, dist = Math.hypot(dx, dy) || 1, min = HUB + 4 + d.r;
+          if (dist < min) { d.x = CX + dx / dist * min; d.y = CY + dy / dist * min; }
+        });
+      });
+    // d3 moves each bubble by its velocity times (1 - velocityDecay) after
+    // the forces run, so this last force limits that step to the box.
+    sim.force('bounds', function () {
+      var k = 1 - sim.velocityDecay();
+      people.forEach(function (d) {
+        var nx = d.x + d.vx * k, ny = d.y + d.vy * k;
+        if (nx < d.r) d.vx = (d.r - d.x) / k;
+        else if (nx > W - d.r) d.vx = (W - d.r - d.x) / k;
+        if (ny < d.r) d.vy = (d.r - d.y) / k;
+        else if (ny > H - d.r) d.vy = (H - d.r - d.y) / k;
+      });
+    });
+    return sim;
+  }
+
+  /* Run the layout to rest and return the sized nodes with x and y inside
+     the 900 by 640 box. `ticks` defaults to 300, enough to settle; the page
+     animates the same simulation instead. */
+  function layout(d3, nodes, ticks) {
+    var people = sized(nodes);
+    var sim = simulation(d3, people).stop();
+    for (var i = 0; i < (ticks || 300); i++) sim.tick();
+    return people;
+  }
+
+  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+  /* "3 shared sources, 1 photograph", as the list without script says it. */
+  function countsText(d) {
+    var parts = [];
+    if (d.s) parts.push(plural(d.s, 'shared source'));
+    if (d.p) parts.push(plural(d.p, 'photograph'));
+    return parts.join(', ');
+  }
+
+  /* How a bubble is related to the page's person, in words, for its tip. */
+  function relText(d) { return d.rel || 'named in the same records'; }
+
+  /* The tip's lines: the name in bold, the relationship, the counts and,
+     for a bubble with no page, "No page yet". */
+  function tipLines(d) {
+    return { name: d.n, rel: relText(d), counts: countsText(d), nopage: d.u ? null : 'No page yet' };
+  }
+
+  /* How a bubble takes part in the page. Every bubble is reachable with
+     the keyboard, so focusing one with no page still shows its tip and a
+     screen reader still says its name, relationship and counts; only a
+     bubble with a page is a link. */
+  function bubbleAttrs(d) {
+    return { tabindex: 0, role: d.u ? 'link' : 'img' };
+  }
+
+  /* Where a click or Enter on a bubble goes: its page, or nowhere. */
+  function target(d) { return d.u || null; }
+
+  /* What a screen reader says for a bubble: "Margaret Cole, wife, 3 shared
+     sources". */
+  function ariaLabel(d) {
+    return d.n + (d.rel ? ', ' + d.rel : '') + ', ' + countsText(d) + (d.u ? '' : ', no page yet');
+  }
+
+  function draw(d3, box) {
+    var holder = box.querySelector('.swarm-data');
+    var chart = box.querySelector('.swarm-chart');
+    if (!holder || !chart) return;
+    var data;
+    try { data = JSON.parse(holder.textContent); } catch (e) { return; }
+    if (!data.nodes || !data.nodes.length) return;
+    var people = sized(data.nodes);
+    chart.hidden = false;
+    box.querySelectorAll('.swarm-key, .swarm-size').forEach(function (el) { el.hidden = false; });
+
+    var svg = d3.select(chart).append('svg')
+      .attr('viewBox', '0 0 ' + W + ' ' + H)
+      .attr('role', 'group')
+      .attr('aria-label', 'Who shares records with ' + data.name);
+    var tip = document.createElement('div');
+    tip.className = 'swarm-tip';
+    tip.hidden = true;
+    chart.appendChild(tip);
+
+    svg.append('g').selectAll('circle').data(RINGS).join('circle')
+      .attr('class', 'swarm-ring').attr('cx', CX).attr('cy', CY).attr('r', function (d) { return d; });
+    var hub = svg.append('g').attr('class', 'swarm-hub').attr('transform', 'translate(' + CX + ',' + CY + ')');
+    hub.append('circle').attr('r', HUB);
+    var words = String(data.name || '').split(' ');
+    var lines = words.length > 1 ? [words.slice(0, -1).join(' '), words[words.length - 1]] : words;
+    lines.forEach(function (line, i) {
+      hub.append('text').attr('y', lines.length > 1 ? (i ? 13 : -4) : 4)
+        .attr('font-size', line.length > 15 ? 11 : 13).text(line);
+    });
+
+    var node = svg.append('g').selectAll('g').data(people).join('g')
+      .attr('class', function (d) { return 'swarm-node swarm-' + d.g + (d.u ? '' : ' swarm-nopage'); })
+      .attr('tabindex', function (d) { return bubbleAttrs(d).tabindex; })
+      .attr('role', function (d) { return bubbleAttrs(d).role; })
+      .attr('aria-label', ariaLabel);
+    node.append('circle').attr('r', function (d) { return d.r; });
+    node.filter(function (d) { return d.r >= 18; }).append('text').attr('dy', '0.35em')
+      .text(function (d) { return d.n.split(' ')[0]; });
+
+    function show(ev, d) {
+      var lines = tipLines(d);
+      tip.textContent = '';
+      var b = document.createElement('b');
+      b.textContent = lines.name;
+      tip.appendChild(b);
+      var rel = document.createElement('span');
+      rel.className = 'swarm-rel';
+      rel.textContent = lines.rel;
+      tip.appendChild(rel);
+      tip.appendChild(document.createElement('br'));
+      tip.appendChild(document.createTextNode(lines.counts));
+      if (lines.nopage) {
+        tip.appendChild(document.createElement('br'));
+        var i = document.createElement('i');
+        i.textContent = lines.nopage;
+        tip.appendChild(i);
+      }
+      tip.hidden = false;
+      var rect = chart.getBoundingClientRect();
+      var x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+      tip.style.left = Math.max(0, Math.min(x + 14, rect.width - 260)) + 'px';
+      tip.style.top = (y + 14) + 'px';
+    }
+    function open(d) { var href = target(d); if (href) global.location.href = href; }
+    node.on('mousemove', show)
+      .on('mouseleave', function () { tip.hidden = true; })
+      .on('focus', function (ev, d) {
+        var r = ev.currentTarget.getBoundingClientRect();
+        show({ clientX: r.left + r.width / 2, clientY: r.bottom }, d);
+      })
+      .on('blur', function () { tip.hidden = true; })
+      .on('click', function (ev, d) { open(d); })
+      .on('keydown', function (ev, d) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(d); }
+      });
+
+    var sim = simulation(d3, people);
+    function place() {
+      node.attr('transform', function (d) { return 'translate(' + d.x + ',' + d.y + ')'; });
+    }
+    var still = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still) {
+      sim.stop();
+      for (var i = 0; i < 300; i++) sim.tick();
+      place();
+    } else {
+      sim.on('tick', place);
+    }
+  }
+
+  var api = { GROUPS: GROUPS, FLOOR: FLOOR, RINGS: RINGS, W: W, H: H, HUB: HUB,
+              sized: sized, simulation: simulation, layout: layout, countsText: countsText,
+              relText: relText, ariaLabel: ariaLabel, tipLines: tipLines,
+              bubbleAttrs: bubbleAttrs, target: target };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+
+  if (typeof document !== 'undefined' && global.d3) {
+    var start = function () {
+      document.querySelectorAll('[data-swarm]').forEach(function (box) { draw(global.d3, box); });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+  }
+})(typeof window !== 'undefined' ? window : this);
