@@ -5595,6 +5595,7 @@ class _SiteBuilder:
         self._photo_titles: dict[str, str] = {}   # photo group -> its page's title, for tiles
         self._rows_by_key: dict[str, list] | None = None
         self._group_years: dict[str, str] | None = None
+        self._group_albums_cache: dict[str, set[str]] | None = None
         self._photo_seen_on: dict[str, list[str]] = {}
         # What a source page showed of its record, for the photo page of a
         # photo that is that source (`build_source_page` fills it).
@@ -11463,8 +11464,11 @@ class _SiteBuilder:
         """For each photo group, the listed albums (`album_name_key`) an
         `ALBUM:` keyword on any of its versions puts it in. An album not
         listed under `site: albums:` means nothing to the site."""
+        if self._group_albums_cache is not None:
+            return self._group_albums_cache
         listed = {album_name_key(a) for a in self._listed_albums()}
         out: dict[str, set[str]] = {}
+        self._group_albums_cache = out    # read once per build: every tile asks
         if not listed or self.photos_conn is None:
             return out
         try:
@@ -11475,7 +11479,7 @@ class _SiteBuilder:
                 if name is not None and album_name_key(name) in listed:
                     out.setdefault(r['group_id'] or r['path'], set()).add(album_name_key(name))
         except sqlite3.DatabaseError:
-            return {}
+            out.clear()
         return out
 
     def _group_year(self, key: str) -> str:
