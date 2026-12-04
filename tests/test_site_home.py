@@ -268,7 +268,7 @@ class FeaturedPersonTests(_Home):
         self._born(THOMAS, 1840)
 
     def card(self) -> str:
-        m = re.search(r'<a class="home-ancestor".*?</a>\s*</div>', self.home(), re.S)
+        m = re.search(r'<div class="home-ancestor".*?</div>\s*</div>', self.home(), re.S)
         return m.group(0) if m else ''
 
     def test_a_dead_home_person_is_featured_with_years_and_their_line(self):
@@ -282,6 +282,26 @@ class FeaturedPersonTests(_Home):
         self.assertIn('1840', card)
         self.assertIn('No photo yet', card)
         self.assertNotIn('s-9999999999', card)   # a citation has nowhere to point here
+
+    def test_a_linked_summary_keeps_its_links_outside_any_other_link(self):
+        # "Father of [[p-…|Nell Quill]]": a link inside a card that is itself
+        # one link is a link in a link, which browsers split apart. The card
+        # is a box; its picture and name link the person, the line its own.
+        self._seed_person(MARGARET, 'Nell Quill', surname='Quill')
+        self._seed_person('p-gggggggggg', 'Amos Quill', surname='Quill',
+                          frontmatter_extra=f'summary: Father of [[{MARGARET}|Nell Quill]].')
+        self._config('  featured_person: p-gggggggggg\n')
+        self._run()
+        home = self.home()
+        start = home.index('class="home-ancestor"')
+        box = home[home.rindex('<', 0, start):home.index('</div>', start)]
+        self.assertIn('persons/p-eeeeeeeeee.html">Nell Quill</a>', box)
+        self.assertIn('persons/p-gggggggggg.html', box)
+        depth = 0
+        for m in re.finditer(r'<(/?)a[\s>]', box):
+            depth += -1 if m.group(1) else 1
+            self.assertLessEqual(depth, 1, 'a link sits inside another link')
+        self.assertEqual(depth, 0)
 
     def test_the_setting_chooses_the_person(self):
         self._config(f'  featured_person: {CALEB}\n')

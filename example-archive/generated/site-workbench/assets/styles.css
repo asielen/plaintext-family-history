@@ -334,7 +334,9 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; mar
 .home-examples { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
 .home-ancestor { flex: 1 1 16rem; max-width: 26rem; display: flex; flex-direction: column;
                  color: var(--ink); text-decoration: none; }
-.home-ancestor:hover .home-ancestor-name { color: var(--link); }
+.home-ancestor-photo-link { display: block; }
+a.home-ancestor-name { color: var(--ink); text-decoration: none; }
+.home-ancestor:hover a.home-ancestor-name, a.home-ancestor-name:focus-visible { color: var(--link); }
 .home-ancestor-photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
                        border-radius: var(--radius-md); background: var(--surface-sunken); }
 .home-ancestor-none { display: flex; align-items: center; justify-content: center;
