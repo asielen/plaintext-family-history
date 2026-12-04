@@ -171,6 +171,9 @@ root_person: p-0a1b2c3d4e     # Alex James Bradford - Ahnentafel #1
 
 site:
   archive_name: The Hartley Family Archive
-  hero: coronado-tent-city-postcard.jpg
+  hero:
+    image: coronado-tent-city-postcard.jpg
+    title: The Hartley and Bradford families
+    tagline: People, places, photographs and records from one family's history, with the evidence behind every fact.
   home_person: p-de957bcda1   # the homepage pedigree starts at Thomas Hartley
   albums: [Old Fairview]      # the ALBUM: names the site shows as galleries

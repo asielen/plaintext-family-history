@@ -1,0 +1,589 @@
+"""
+test_site_home.py: the family site's home page (TOOLING §12, "Home").
+
+What a cousin sees when she opens the site: the family line over the site's
+name, a search box with a few example searches, a featured ancestor, one
+newspaper article from the family's history picked at random, the main
+family lines, and other ways in (by place, by time of birth, the family
+chart). The full lists of people, places and records live on their own
+index pages, so the home page stays short on an archive of thousands.
+
+What must never reach the shared copy: a living, unknown, restricted or
+by-request person on the featured card, in a family line, in a "By time"
+list or count, or an article that rests on a private record or names one
+of them, in the page or in the list the browser picks from.
+
+Built from a synthetic .cache/index.sqlite, as tests/test_site.py does.
+"""
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+import test_site as base   # noqa: E402  (its fixture helpers)
+
+site = base.site
+HOME_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-home.js'
+HAS_NODE = shutil.which('node') is not None
+
+THOMAS = 'p-aaaaaaaaaa'      # dead, the home person
+CALEB = 'p-bbbbbbbbbb'       # Thomas's father, dead
+LIVE = 'p-cccccccccc'        # living
+SECRET = 'p-dddddddddd'      # dead, restricted
+MARGARET = 'p-eeeeeeeeee'    # dead
+FAIRVIEW = 'l-aaaaaaaaaa'
+EASTON = 'l-bbbbbbbbbb'
+
+LONG_TEXT = ' '.join(['The hunting party came home with a wagon load of game.'] * 20)  # 220 words
+SHORT_TEXT = 'Married. Hartley and Cole, at the bride\'s home, last week.'
+
+
+def _words(n: int) -> str:
+    return ' '.join(f'word{i}' for i in range(n))
+
+
+class _Home(base._Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self._n = 0
+
+    def _config(self, site_yaml: str = '', root: str = THOMAS) -> None:
+        (self.archive_root / 'fha.yaml').write_text(
+            f'roots: {{}}\nroot_person: {root}\nsite:\n  home_person: {root}\n{site_yaml}',
+            encoding='utf-8')
+
+    def _article(self, sid, title, text, *, date='1883-12-20', source_type='newspaper',
+                 people=(), restricted=0, role='transcript', repository='Fairview Champion'):
+        """A newspaper source with its transcription on disk."""
+        self._seed_source(sid, title, source_type=source_type, restricted=restricted,
+                          people=people)
+        self.conn.execute('UPDATE sources SET date_edtf = ?, date_min = ?, repository = ? '
+                          'WHERE id = ?', (date, date, repository, sid))
+        if text is not None:
+            rel = f'documents/newspaper/{sid}.txt'
+            path = self.archive_root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode('utf-8'))
+            self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                              (sid, rel, role))
+
+    def _place(self, lid, name):
+        self.conn.execute('INSERT INTO places(id, name) VALUES (?,?)', (lid, name))
+
+    def _at(self, pid, lid, year, ctype='residence'):
+        """An accepted claim putting `pid` at `lid` in `year`."""
+        self._n += 1
+        sid = f's-r{self._n:09d}'
+        self._seed_source(sid, f'Record {self._n}', source_type='census', people=(pid,))
+        cid = f'c-r{self._n:09d}'
+        self._seed_claim(cid, sid, ctype, f'{ctype} record', date_edtf=str(year),
+                         persons=(pid,), roles={pid: 'subject'} if ctype != 'birth' else {pid: 'child'})
+        self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (lid, cid))
+
+    def _born(self, pid, year):
+        self._n += 1
+        sid = f's-b{self._n:09d}'
+        self._seed_source(sid, f'Birth {self._n}', source_type='vital-record', people=(pid,))
+        self._seed_claim(f'c-b{self._n:09d}', sid, 'birth', 'born', date_edtf=str(year),
+                         persons=(pid,), roles={pid: 'child'})
+
+    def _parent(self, child, parent):
+        self._seed_rel(child, 'parent', parent)
+        self._seed_rel(parent, 'child', child)
+
+    def home(self) -> str:
+        return self._read('index.html')
+
+    def featured_data(self) -> list | None:
+        m = re.search(r'<script type="application/json" id="fha-featured-data">(.*?)</script>',
+                      self.home(), re.S)
+        return json.loads(m.group(1)) if m else None
+
+
+class FeaturedArticleTests(_Home):
+    """One real newspaper article, picked at random, never a short notice."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._config()
+
+    def test_a_long_transcribed_newspaper_article_is_featured(self):
+        self._article('s-1111111111', 'Hunters return', LONG_TEXT, people=(THOMAS,))
+        self._run()
+        home = self.home()
+        self.assertIn('From the newspapers', home)
+        self.assertIn('Hunters return', home)
+        self.assertIn('sources/s-1111111111.html', home)
+        self.assertIn('220 words', home)
+        self.assertIn('Read the article', home)
+        self.assertIn('Fairview Champion', home)
+        self.assertIn('20 December 1883', home)
+        # The opening lines, not the whole article.
+        self.assertIn('The hunting party came home', home)
+        self.assertNotIn(LONG_TEXT, home)
+
+    def test_a_short_notice_is_never_featured(self):
+        self._article('s-1111111111', 'Marriage notice', SHORT_TEXT, people=(THOMAS,))
+        self._run()
+        self.assertNotIn('From the newspapers', self.home())
+        self.assertNotIn('Marriage notice', self.home())
+
+    def test_the_bar_is_the_setting_and_defaults_to_150_words(self):
+        self._article('s-1111111111', 'Just under', _words(149))
+        self._article('s-2222222222', 'Just at', _words(150), date='1884')
+        self._run()
+        home = self.home()
+        self.assertIn('Just at', home)
+        self.assertNotIn('Just under', home)
+        self._config('  featured_article_min_words: 100\n')
+        self._run()
+        self.assertIn('Just under', self.home())
+        self.assertEqual(len(self.featured_data()), 2)
+
+    def test_a_bad_setting_warns_and_uses_the_default(self):
+        self._article('s-1111111111', 'Just under', _words(149))
+        for bad in ('lots', '0', 'true', '1.5'):
+            with self.subTest(bad):
+                self._config(f'  featured_article_min_words: {bad}\n')
+                res = self._run()
+                self.assertTrue(any('featured_article_min_words' in m and '150' in m
+                                    for m in res['messages']), res['messages'])
+                self.assertNotIn('Just under', self.home())
+
+    def test_whole_number_spellings_are_accepted(self):
+        self._article('s-1111111111', 'Short piece', _words(120))
+        for good in ('100', '"100"', '100.0'):
+            with self.subTest(good):
+                self._config(f'  featured_article_min_words: {good}\n')
+                res = self._run()
+                self.assertFalse(any('featured_article_min_words' in m for m in res['messages']))
+                self.assertIn('Short piece', self.home())
+
+    def test_only_newspapers_qualify(self):
+        self._article('s-1111111111', 'A long letter', LONG_TEXT, source_type='letter')
+        self._run()
+        self.assertNotIn('A long letter', self.home())
+
+    def test_a_scan_with_no_transcript_has_no_word_count(self):
+        self._article('s-1111111111', 'Scan only', None)
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-1111111111', 'documents/newspaper/scan.jpg', 'front'))
+        self._run()
+        self.assertNotIn('Scan only', self.home())
+
+    def test_an_unchecked_ai_reading_does_not_count(self):
+        text = (_words(40) + '\n<!-- AI-DRAFT 2026-12-01 claude -->\n' + _words(300)
+                + '\n<!-- /AI-DRAFT -->\n')
+        self._article('s-1111111111', 'Mostly unchecked', text)
+        self._run()
+        self.assertNotIn('Mostly unchecked', self.home())
+
+    def test_oldest_article_is_the_one_in_the_page_and_builds_match(self):
+        self._article('s-2222222222', 'Later article', LONG_TEXT, date='1890-01-01')
+        self._article('s-1111111111', 'Earlier article', LONG_TEXT, date='1883-12-20')
+        self._run()
+        first = self.home()
+        card = re.search(r'<section class="featured-article".*?</section>', first, re.S).group(0)
+        self.assertIn('Earlier article', card.split('fha-featured-data')[0])
+        data = self.featured_data()
+        self.assertEqual([a['title'] for a in data], ['Earlier article', 'Later article'])
+        self.assertIn('Show another', first)
+        self._run()
+        self.assertEqual(first, self.home())
+
+    def test_one_article_needs_no_picker(self):
+        self._article('s-1111111111', 'Only article', LONG_TEXT)
+        self._run()
+        self.assertIn('Only article', self.home())
+        self.assertIsNone(self.featured_data())
+        self.assertNotIn('Show another', self.home())
+
+
+class FeaturedArticlePrivacyTests(_Home):
+    """An article resting on a private record or naming a living, unknown or
+    restricted person is never picked, on the page or in its list."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
+        self._seed_person(SECRET, 'Sealed Sam', surname='Sam',
+                          frontmatter_extra='restricted: by-request')
+        self._config()
+        self._article('s-1111111111', 'Open article', LONG_TEXT, people=(THOMAS,))
+
+    def _check_only_open(self):
+        home = self.home()
+        for title in ('Names the living', 'Restricted article', 'Names the sealed',
+                      'Unknown status article'):
+            self.assertNotIn(title, home)
+        self.assertIn('Open article', home)
+
+    def test_living_restricted_and_by_request_articles_stay_out(self):
+        self._seed_person('p-ffffffffff', 'Unknown Una', living='unknown', surname='Una')
+        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(THOMAS, LIVE))
+        self._article('s-3333333333', 'Restricted article', LONG_TEXT, restricted=1)
+        self._article('s-4444444444', 'Names the sealed', LONG_TEXT, people=(SECRET,))
+        self._article('s-5555555555', 'Unknown status article', LONG_TEXT,
+                      people=('p-ffffffffff',))
+        self._run()
+        self._check_only_open()
+        self.assertIsNone(self.featured_data())
+
+    def test_an_article_kept_for_a_dead_mans_census_line_still_stays_out(self):
+        # A record whose page is kept because a claim about the dead is shown
+        # with the living son unnamed still prints the son's name in its words.
+        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(THOMAS, LIVE))
+        self._seed_claim('c-2222222222', 's-2222222222', 'census', 'Household',
+                         persons=(THOMAS, LIVE), roles={THOMAS: 'head', LIVE: 'household_member'})
+        self._run()
+        self._check_only_open()
+
+    def test_the_owners_preview_features_any_long_article(self):
+        self._article('s-2222222222', 'Names the living', LONG_TEXT, people=(THOMAS, LIVE))
+        self._run(linked=True)
+        self.assertEqual(len(self.featured_data()), 2)
+
+
+class FeaturedPersonTests(_Home):
+    """The featured ancestor: the owner's choice, else the home person when
+    they have died, else the home person's nearest ancestor who has died."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley',
+                          frontmatter_extra='summary: Railroad bookkeeper in Fairview [[s-9999999999]].')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley',
+                          frontmatter_extra='summary: A farmer in Easton.')
+        self._parent(THOMAS, CALEB)
+        self._born(THOMAS, 1840)
+
+    def card(self) -> str:
+        m = re.search(r'<div class="home-ancestor".*?</div>\s*</div>', self.home(), re.S)
+        return m.group(0) if m else ''
+
+    def test_a_dead_home_person_is_featured_with_years_and_their_line(self):
+        self._config()
+        self._run()
+        card = self.card()
+        self.assertIn('Featured ancestor', card)
+        self.assertIn('Thomas Hartley', card)
+        self.assertIn('persons/p-aaaaaaaaaa.html', card)
+        self.assertIn('Railroad bookkeeper in Fairview', card)
+        self.assertIn('1840', card)
+        self.assertIn('No photo yet', card)
+        self.assertNotIn('s-9999999999', card)   # a citation has nowhere to point here
+
+    def test_a_linked_summary_keeps_its_links_outside_any_other_link(self):
+        # "Father of [[p-…|Nell Quill]]": a link inside a card that is itself
+        # one link is a link in a link, which browsers split apart. The card
+        # is a box; its picture and name link the person, the line its own.
+        self._seed_person(MARGARET, 'Nell Quill', surname='Quill')
+        self._seed_person('p-gggggggggg', 'Amos Quill', surname='Quill',
+                          frontmatter_extra=f'summary: Father of [[{MARGARET}|Nell Quill]].')
+        self._config('  featured_person: p-gggggggggg\n')
+        self._run()
+        home = self.home()
+        start = home.index('class="home-ancestor"')
+        box = home[home.rindex('<', 0, start):home.index('</div>', start)]
+        self.assertIn('persons/p-eeeeeeeeee.html">Nell Quill</a>', box)
+        self.assertIn('persons/p-gggggggggg.html', box)
+        depth = 0
+        for m in re.finditer(r'<(/?)a[\s>]', box):
+            depth += -1 if m.group(1) else 1
+            self.assertLessEqual(depth, 1, 'a link sits inside another link')
+        self.assertEqual(depth, 0)
+
+    def test_the_setting_chooses_the_person(self):
+        self._config(f'  featured_person: {CALEB}\n')
+        self._run()
+        self.assertIn('Caleb Hartley', self.card())
+        self.assertIn('A farmer in Easton.', self.card())
+
+    def test_a_living_home_person_hands_off_to_the_nearest_dead_ancestor(self):
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Hartley')
+        self._parent(LIVE, THOMAS)
+        self._config(root=LIVE)
+        self._run()
+        card = self.card()
+        self.assertIn('Thomas Hartley', card)
+        self.assertNotIn('Living Larry', self.home())
+
+    def test_a_living_or_private_choice_is_passed_over_with_a_warning(self):
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
+        self._seed_person(SECRET, 'Sealed Sam', surname='Sam',
+                          frontmatter_extra='restricted: by-request')
+        for chosen, name in ((LIVE, 'Living Larry'), (SECRET, 'Sealed Sam'),
+                             ('p-zzzzzzzzzz', 'nobody')):
+            with self.subTest(chosen):
+                self._config(f'  featured_person: {chosen}\n')
+                res = self._run()
+                self.assertNotIn(name, self.home())
+                self.assertIn('Thomas Hartley', self.card())
+                warned = [m for m in res['messages'] if 'site.featured_person' in m]
+                self.assertEqual(len(warned), 1, res['messages'])
+                self.assertNotIn(name, warned[0])
+
+    def test_the_warning_says_who_is_featured_instead(self):
+        # A dead home person is featured himself: the warning must not say
+        # an ancestor was chosen.
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
+        self._config(f'  featured_person: {LIVE}\n')
+        res = self._run()
+        warned = [m for m in res['messages'] if 'site.featured_person' in m]
+        self.assertIn('featuring the home person instead', warned[0])
+        self.assertNotIn('ancestor', warned[0])
+        # A living home person hands off to his nearest dead ancestor.
+        self._seed_person('p-ffffffffff', 'Living Lou', living='true', surname='Hartley')
+        self._parent('p-ffffffffff', THOMAS)
+        self._config(f'  featured_person: {LIVE}\n', root='p-ffffffffff')
+        res = self._run()
+        warned = [m for m in res['messages'] if 'site.featured_person' in m]
+        self.assertIn("home person's nearest ancestor who has died", warned[0])
+
+    def test_a_stub_choice_has_no_page_to_open(self):
+        self._seed_person('p-ffffffffff', 'Stub Stan', tier='stub', surname='Stan')
+        self._config('  featured_person: p-ffffffffff\n')
+        res = self._run()
+        self.assertNotIn('Stub Stan', self.card())
+        self.assertTrue(any('site.featured_person' in m and 'no page' in m
+                            for m in res['messages']))
+
+    def test_no_one_to_feature_leaves_the_card_out(self):
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')
+        self._config(root=LIVE)
+        self._run()
+        self.assertEqual(self.card(), '')
+        self.assertNotIn('Living Larry', self.home())
+
+
+class FamilyLineTests(_Home):
+    """"Start with a family line": the names with the most people, each with
+    its places in the order the family reached them and its first year."""
+
+    def test_lines_rank_by_people_and_list_places_in_time_order(self):
+        self._place(FAIRVIEW, 'Fairview')
+        self._place(EASTON, 'Easton')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._seed_person(MARGARET, 'Margaret Cole', surname='Cole')
+        self._born(CALEB, 1810)
+        self._at(CALEB, EASTON, 1850)
+        self._at(THOMAS, FAIRVIEW, 1880)
+        self._at(THOMAS, EASTON, 1850)
+        self._config()
+        self._run()
+        home = self.home()
+        section = re.search(r'<ul class="family-lines">.*?</ul>', home, re.S).group(0)
+        self.assertLess(section.index('Hartley'), section.index('Cole'))
+        self.assertIn('Easton → Fairview', section)
+        self.assertIn('from 1810', section)
+        self.assertIn('surnames/hartley.html', section)
+        self.assertIn('2 people', section)
+
+    def test_a_name_only_living_people_carry_is_not_a_line(self):
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Larrimore')
+        self._seed_person(SECRET, 'Sealed Sam', surname='Samsonite',
+                          frontmatter_extra='restricted: true')
+        self._config()
+        self._run()
+        home = self.home()
+        self.assertIn('Hartley', home)
+        self.assertNotIn('Larrimore', home)
+        self.assertNotIn('Samsonite', home)
+
+
+class WaysInTests(_Home):
+    """By place, by time, by chart, and the examples under the search box."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._place(FAIRVIEW, 'Fairview')
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._seed_person(LIVE, 'Living Larry', living='true', surname='Hartley')
+        self._born(THOMAS, 1840)
+        self._born(CALEB, 1812)
+        self._born(LIVE, 1960)
+        self._at(THOMAS, FAIRVIEW, 1880)
+        self._at(LIVE, FAIRVIEW, 1990)
+        self._config()
+
+    def test_by_time_pages_list_the_people_born_then(self):
+        self._run()
+        home = self.home()
+        self.assertIn('href="born/1800.html"', home)
+        self.assertIn('1800 to 1849', home)
+        page = self._read('born/1800.html')
+        self.assertIn('People born 1800 to 1849', page)
+        self.assertLess(page.index('Caleb Hartley'), page.index('Thomas Hartley'))
+        self.assertIn('../persons/p-aaaaaaaaaa.html', page)
+
+    def test_by_time_never_lists_or_counts_the_living(self):
+        self._run()
+        self.assertFalse((self.out_dir / 'born' / '1950.html').exists())
+        self.assertNotIn('1950 to 1999', self.home())
+        m = re.search(r'1800 to 1849</a><span class="dots"></span><span class="ct">(\d+)', self.home())
+        self.assertEqual(m.group(1), '2')
+        for page in (self.out_dir / 'born').glob('*.html'):
+            self.assertNotIn('Living Larry', page.read_text(encoding='utf-8'))
+
+    def test_by_place_counts_only_people_the_site_shows(self):
+        self._run()
+        m = re.search(r'Fairview</a><span class="dots"></span><span class="ct">(\d+) (person|people)',
+                      self.home())
+        self.assertEqual(m.group(1), '1')
+        self.assertIn('All 1 place', self.home())
+
+    def test_search_examples_are_names_on_the_page(self):
+        self._run()
+        self.assertIn('Try: <a href="search.html?q=Hartley">Hartley</a>', self.home())
+        self._config('  search: false\n')
+        self._run()
+        self.assertNotIn('Try:', self.home())
+        self.assertNotIn('home-search', self.home())
+
+    def test_the_family_chart_is_on_its_own_page(self):
+        self._run()
+        home = self.home()
+        self.assertNotIn('id="pedigree"', home)
+        self.assertNotIn('pedigree-home-wrap', home)
+        self.assertIn('href="charts.html"', home)
+        charts = self._read('charts.html')
+        self.assertIn('id="pedigree"', charts)
+        self.assertIn('Thomas Hartley', charts)
+
+    def test_no_home_person_means_no_chart_page(self):
+        (self.archive_root / 'fha.yaml').write_text('roots: {}\nsite: {}\n', encoding='utf-8')
+        res = self._run()
+        self.assertFalse((self.out_dir / 'charts.html').exists())
+        self.assertNotIn('charts.html', self.home())
+        dry = self._run(dry_run=True)
+        self.assertEqual(dry['pages'], res['pages'])
+
+    def test_are_you_family_names_the_person_the_pages_count_from(self):
+        self._run()
+        self.assertIn("Every person's page says how they are related to Thomas Hartley.",
+                      self.home())
+
+    def test_page_count_matches_the_pages_written(self):
+        res = self._run()
+        written = len(list(self.out_dir.rglob('*.html')))
+        self.assertEqual(res['pages'], written)
+
+
+class HomeListsTests(_Home):
+    """The home page lists nothing in full; the owner's workbench keeps its
+    A to Z with the "+" for a name the claims use."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Census of 1880')
+        self._config()
+
+    def test_shared_home_lists_no_everyone(self):
+        self._run()
+        home = self.home()
+        self.assertNotIn('Census of 1880', home)
+        self.assertNotIn('<h3>H</h3>', home)
+
+    def test_workbench_keeps_the_a_to_z(self):
+        self._seed_claim('c-1111111111', 's-1111111111', 'census', 'x', persons=('p-zzzzzzzzzz',))
+        self._run(linked=True, workbench=True)
+        home = self.home()
+        self.assertIn('<h3>H</h3>', home)
+        self.assertIn('Thomas Hartley', home)
+        self.assertIn('data-wb-open="tpl-mint"', home)
+        self.assertIn('P-ZZZZZZZZZZ', home.upper())
+
+
+class OldHomeTextTests(_Home):
+    """A notes/home.md written for the old layout links `#tree`, `#people`
+    and `#sources`, parts of the homepage that are now pages of their own.
+    His words are kept as written; the build and lint say where to point
+    each link."""
+
+    OLD = ('Start with the [family tree](#tree) below, browse the [people](#people) by '
+           'surname, or look through the [sources](#sources). See [the chart](#pedigree).\n')
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._config()
+
+    def _home_md(self, text: str) -> Path:
+        path = self.archive_root / 'notes' / 'home.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode('utf-8'))
+        return path
+
+    def test_the_build_names_each_dead_link_and_where_it_should_go(self):
+        path = self._home_md(self.OLD)
+        res = self._run()
+        warned = [m for m in res['messages'] if 'notes/home.md' in m and '#tree' in m]
+        self.assertEqual(len(warned), 1, res['messages'])
+        for anchor, page in (('#tree', 'charts.html'), ('#people', 'people.html'),
+                             ('#sources', 'sources.html'), ('#pedigree', 'charts.html')):
+            self.assertIn(f'"{anchor}" to {page}', warned[0])
+        self.assertEqual(path.read_bytes().decode('utf-8'), self.OLD)   # his words untouched
+
+    def test_new_style_links_draw_no_warning(self):
+        self._home_md('Browse the [people](people.html) or jump to [the top](#top).\n')
+        res = self._run()
+        self.assertFalse([m for m in res['messages'] if 'notes/home.md' in m])
+
+    def test_lint_gives_the_same_warning(self):
+        import lint
+        from types import SimpleNamespace
+        self._home_md(self.OLD)
+        findings = []
+        lint._check_home_links(SimpleNamespace(archive_root=self.archive_root), findings)
+        self.assertEqual([f.code for f in findings], ['W200'])
+        self.assertIn('"#people" to people.html', findings[0].message)
+        self._home_md('Plain words.\n')
+        findings = []
+        lint._check_home_links(SimpleNamespace(archive_root=self.archive_root), findings)
+        self.assertEqual(findings, [])
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class HomeScriptTests(unittest.TestCase):
+    """vendor/fha-home.js: a random pick, and "Show another" never repeats."""
+
+    def _run(self, script: str):
+        r = subprocess.run(['node', '-e', 'const H = require(process.argv[1]);' + script,
+                            str(HOME_JS)], capture_output=True, text=True, encoding='utf-8')
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        return json.loads(r.stdout)
+
+    def test_pick_stays_in_range_and_avoids_the_current_one(self):
+        out = self._run(
+            'const rs = [0, 0.5, 0.999999, 1];'
+            'console.log(JSON.stringify({'
+            ' any: rs.map(x => H.pick(3, -1, () => x)),'
+            ' avoid: rs.map(x => H.pick(3, Math.min(2, Math.floor(x * 3)), () => x)),'
+            ' one: H.pick(1, 0, () => 0.7), none: H.pick(0, -1)}));')
+        self.assertEqual(out['any'], [0, 1, 2, 2])
+        self.assertEqual(out['avoid'], [1, 2, 0, 0])
+        self.assertEqual(out['one'], 0)
+        self.assertEqual(out['none'], -1)
+
+    def test_words_reads_as_the_page_does(self):
+        out = self._run('console.log(JSON.stringify([H.words(1), H.words(1820)]));')
+        self.assertEqual(out, ['1 word', '1,820 words'])
+
+
+if __name__ == '__main__':
+    unittest.main()
