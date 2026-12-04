@@ -5342,6 +5342,9 @@ class _SiteBuilder:
         # Photo groups found among the files source records list, and those
         # files' keys (`_group_is_filed`, `_source_file_keys`).
         self._filed_groups: dict[str, bool] = {}
+        # Photo groups held back because a version belongs to a withheld
+        # source (`_group_withheld`).
+        self._withheld_groups: dict[str, bool] = {}
         self._source_files_rows: list[str] = []
         self._source_files_spelled: set[str] | None = None
         self._source_files_canon: set[str] | None = None
@@ -6273,7 +6276,8 @@ class _SiteBuilder:
         # A video kept under the photos root can carry a person tag in the
         # photo catalog; one naming a living person stays home too.
         if not self._recording_is_public(sid) or (
-                not self.linked and self._is_living_tagged_photo(f['path'])):
+                not self.linked and (self._is_living_tagged_photo(f['path'])
+                                     or self._path_group_withheld(f['path']))):
             return {'label': _RECORDING_KEPT_LABEL, 'note': None,
                     'link_href': None, 'thumb_href': None}
         entry = self._file_entry(f['path'], f['role'], f['copy'], f['date_edtf'], page_dir)
@@ -7895,7 +7899,8 @@ class _SiteBuilder:
             # the indexed date/role/copy facts about it, so the fixed message
             # is composed onto _role_note via _with_role_note rather than
             # replacing it outright.
-            if not self.linked and self._is_living_tagged_photo(f['path']):
+            if not self.linked and (self._is_living_tagged_photo(f['path'])
+                                    or self._path_group_withheld(f['path'])):
                 entries.append({
                     'label': Path(f['path']).name,
                     'note': _with_role_note('image omitted - tagged to a living person',
@@ -8028,6 +8033,8 @@ class _SiteBuilder:
 
         photos = []
         for _sid, path in view.photos:
+            if not self.linked and self._path_group_withheld(path):
+                continue
             entry = self._photo_entry({'path': path, 'caption': ''}, page_dir)
             if entry:
                 photos.append(entry)
@@ -10300,15 +10307,16 @@ class _SiteBuilder:
             if person and self._person_is_redacted(person):
                 # A photo the owner placed by hand ships anyway (owner
                 # decision on #622), with a warning; every other use withholds.
-                return not self._hand_pick_allows(alias_path, 'it shows someone living, whose status is unknown, or who is kept private')
+                return not self._hand_pick_allows(
+                    alias_path, self._shows_reason(row['person_ref'] or ''))
         # A photo marked `RELATED: p-…` for a living person names them as
         # surely as a face tag does (SPEC §21): withheld the same way.
-        if any(self._pid_is_redacted(t) for t in self._related_people_of(conn, keys)):
-            return not self._hand_pick_allows(alias_path, 'it is marked RELATED: to someone living, whose status is unknown, or who is kept private')
+        tied = [t for t in self._related_people_of(conn, keys) if self._pid_is_redacted(t)]
+        if tied:
+            return not self._hand_pick_allows(alias_path, self._related_reason(tied))
         return False
 
-    @staticmethod
-    def _related_people_of(conn: sqlite3.Connection, keys) -> set[str]:
+    def _related_people_of(self, conn: sqlite3.Connection, keys) -> set[str]:
         """The people any version of the photo at `keys` is marked
         `RELATED:` to, read from `conn` (fresh or out-of-date catalog)."""
         out: set[str] = set()
@@ -10324,7 +10332,7 @@ class _SiteBuilder:
             target = related_keyword_target(r[0])
             if target and target.startswith('p-'):
                 out.add(target)
-        return out
+        return out | {self._merge_survivor(t) for t in out}
 
     def _warn_living_photo_check_unavailable(self, *, unknown_to_catalog: bool = False) -> None:
         """Say once that this build published photos nobody checked for living-person tags.
@@ -10732,6 +10740,9 @@ class _SiteBuilder:
                         target = related_keyword_target(r['keyword'])
                         if target:
                             m['related'].add(target)
+                            if target.startswith('p-'):
+                                # A merged-away id is the survivor's (SPEC §9).
+                                m['related'].add(self._merge_survivor(target))
                 except sqlite3.DatabaseError:
                     pass
             self._photo_marks_cache = marks
@@ -10810,6 +10821,54 @@ class _SiteBuilder:
             return self._source_files_canon
         return self._source_files_spelled, canon
 
+    def _path_group_withheld(self, alias_path: str) -> bool:
+        """`_group_withheld` for a file a source page lists, by its path: its
+        group in the catalog when the catalog knows it."""
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        key = alias_path
+        if conn is not None:
+            try:
+                row = conn.execute('SELECT group_id FROM photos WHERE path = ?',
+                                   (alias_path,)).fetchone()
+            except sqlite3.DatabaseError:
+                row = None
+            if row is not None and row[0]:
+                key = row[0]
+        return self._group_withheld(key)
+
+    def _group_withheld(self, key: str) -> bool:
+        """Does any version of this physical photo belong to a source the
+        shared site withholds: a `SOURCE:` keyword naming one, or a file one
+        lists in `files:`? Then every version is held back - a restored copy
+        or a crop of a sealed photo is the sealed photo. `key` is a group id,
+        or the path of a photo with none. Read once per group, from the fresh
+        or the out-of-date catalog; with neither, only the path itself."""
+        if key in self._withheld_groups:
+            return self._withheld_groups[key]
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        rows: list = []
+        if conn is not None:
+            try:
+                rows = conn.execute(
+                    'SELECT path, source_id FROM photos WHERE group_id = ? OR path = ? '
+                    'OR group_id = (SELECT group_id FROM photos WHERE path = ?)',
+                    (key, key, key)).fetchall()
+            except sqlite3.DatabaseError:
+                rows = []
+        if not rows:
+            rows = [(key, None)]
+        published = {s.lower() for s in self.source_pages}
+        held = False
+        for path, sid in rows:
+            if sid and str(sid).lower() not in published:
+                held = True
+                break
+            if self._photo_row_has_withheld_source(_live_alias(path)):
+                held = True
+                break
+        self._withheld_groups[key] = held
+        return held
+
     def _path_may_ship(self, path: str) -> bool:
         """`_group_may_ship` for one catalog path. An automatic face-crop
         portrait is cut only from a photo that may ship, so a face from an
@@ -10852,13 +10911,10 @@ class _SiteBuilder:
         # The catalog's source_id comes from the file's SOURCE: keyword, which
         # a file attached by hand may not carry, so the main index's
         # source_files is asked too (#236 audit).
+        # The whole physical photo: a restored copy or a crop of a sealed
+        # source's photo is that photo too, listed or not (`_group_withheld`).
         if not self.linked:
-            source_pages_lower = {s.lower() for s in self.source_pages}
-            rows = [
-                r for r in rows
-                if (not r['source_id'] or r['source_id'].lower() in source_pages_lower)
-                and not self._photo_row_has_withheld_source(r['path'])
-            ]
+            rows = [r for r in rows if not self._group_withheld(r['group_id'] or r['path'])]
         # Standalone: exclude groups that are also tagged to a living person,
         # or marked related to one.
         if not self.linked:
@@ -11211,7 +11267,7 @@ class _SiteBuilder:
             return None
         sid = normalize_id(ref.strip())
         if (not self.linked and sid not in self.source_pages
-                and not self._hand_pick_allows(ref.strip(), 'its record is kept off the shared site')):
+                and not self._hand_pick_allows(ref.strip(), self._source_reason([sid]))):
             return None
         try:
             rows = self.conn.execute(
@@ -11265,8 +11321,9 @@ class _SiteBuilder:
             if found is None or self.linked:
                 return found
             if (self._file_has_withheld_source(found)
-                    and not self._hand_pick_allows(self._display_path(found),
-                                                   'its record is kept off the shared site')):
+                    and not self._hand_pick_allows(
+                        self._display_path(found),
+                        self._source_reason(self._sources_listing(self._display_path(found))))):
                 return None
             self._warn_hand_picked(found)
             return found
@@ -11614,9 +11671,9 @@ class _SiteBuilder:
             return False
         if row is None:
             return False
-        src = (row['source_id'] or '').lower()
-        if src and src not in {s.lower() for s in self.source_pages}:
-            if not self._hand_pick_allows(path, 'its record is kept off the shared site'):
+        if self._group_withheld(row['group_id'] or path):
+            if not self._hand_pick_allows(
+                    path, self._source_reason(self._group_sources(row['group_id'] or path))):
                 return False
         try:
             if row['group_id']:
@@ -11632,12 +11689,70 @@ class _SiteBuilder:
         for ref in refs:
             m = self.person_meta.get(ref['person_ref'])
             if m is not None and self._person_is_redacted(m):
-                if not self._hand_pick_allows(path, 'it shows someone living, whose status is unknown, or who is kept private'):
+                if not self._hand_pick_allows(path, self._shows_reason(ref['person_ref'])):
                     return False
                 break
         if self._group_related_redacted(row['group_id'] or path):
-            return self._hand_pick_allows(path, 'it is marked RELATED: to someone living, whose status is unknown, or who is kept private')
+            mark = self._photo_marks().get(row['group_id'] or path) or {'related': set()}
+            tied = [t for t in mark['related'] if t.startswith('p-') and self._pid_is_redacted(t)]
+            return self._hand_pick_allows(path, self._related_reason(tied))
         return True
+
+    # The words a hand-placed photo's warning gives for why it would otherwise
+    # be held back (owner decision on #622: "human edits beat everything. But
+    # still warn."). They name the kind of hold, never the person or record.
+
+    def _shows_reason(self, pid: str) -> str:
+        if pid and self._by_request_pid(pid):
+            return 'it shows a person who asked to be left out'
+        return 'it shows someone living, whose status is unknown, or who is kept private'
+
+    def _related_reason(self, pids) -> str:
+        if any(self._by_request_pid(p) for p in pids):
+            return 'it is marked RELATED: to a person who asked to be left out'
+        return ('it is marked RELATED: to someone living, whose status is unknown, '
+                'or who is kept private')
+
+    def _by_request_pid(self, pid: str) -> bool:
+        try:
+            return bool(self._person_is_by_request(pid)) or bool(
+                self._person_is_by_request(self._merge_survivor(pid)))
+        except Exception:  # noqa: BLE001 - only the wording depends on it
+            return False
+
+    def _source_reason(self, sids) -> str:
+        for sid in sids:
+            row = self.source_meta.get(normalize_id(str(sid))) if sid else None
+            if row is not None and (row['source_type'] or '') == 'dna':
+                return 'it is DNA evidence'
+        return 'its record is kept off the shared site'
+
+    def _sources_listing(self, alias_path: str) -> list[str]:
+        """The sources whose `files:` list this path, as the record spells it."""
+        try:
+            return [r[0] for r in self.conn.execute(
+                'SELECT source_id FROM source_files WHERE lower(path) = lower(?)', (alias_path,))]
+        except sqlite3.DatabaseError:
+            return []
+
+    def _group_sources(self, key: str) -> list[str]:
+        """Every source any version of this photo belongs to: its SOURCE:
+        keyword, or a source that lists the file."""
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        out: list[str] = []
+        if conn is None:
+            return self._sources_listing(key)
+        try:
+            rows = conn.execute(
+                'SELECT path, source_id FROM photos WHERE group_id = ? OR path = ?',
+                (key, key)).fetchall()
+        except sqlite3.DatabaseError:
+            rows = []
+        for path, sid in rows:
+            if sid:
+                out.append(sid)
+            out += self._sources_listing(_live_alias(path))
+        return out
 
     def _hand_pick_allows(self, photo: str, why: str) -> bool:
         """While a photo the owner placed by hand (an embed, a

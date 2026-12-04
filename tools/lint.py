@@ -176,6 +176,7 @@ from _lib import (
     records_to_get_path,
     NARRATIVES_REL,                 # W191: notes/narratives/ (SPEC §17e)
     narrative_paths, read_narrative,
+    public_prose, public_prose_sections,
     site_photo_settings, album_name_key, album_keyword_name, is_publish_keyword,
     is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
@@ -6293,6 +6294,13 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
     except sqlite3.Error:
         return
     known = set(registry.all_known_ids())
+    # A person merged away keeps its id in the survivor's `aliases:` (SPEC
+    # §9): a RELATED: code naming it is the survivor's, not unknown.
+    for meta in registry.person_meta.values():
+        aliases = meta.get('aliases') if isinstance(meta, dict) else None
+        for alias in aliases if isinstance(aliases, list) else []:
+            if _id_like(str(alias)):
+                known.add(normalize_id(str(alias)))
     # A photo a source record lists in `files:` is a source photo even when
     # the file never got its SOURCE: keyword, as the site reads it.
     owned = _w137_owned_paths(registry)
@@ -6368,6 +6376,13 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
 _EMBED_RE = re.compile(r'!\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]')
 
 
+def _published_sections(text: str, headings, *, place_page: bool = False) -> str:
+    """The sections the shared site prints from a page, joined, with private
+    fences and unaccepted drafts cut; '' when a damaged marker withholds them."""
+    sections = public_prose_sections(text, headings, place_page=place_page)
+    return '\n\n'.join(sections.values()) if sections else ''
+
+
 def _private_person(meta) -> bool:
     """Living, unknown (or never said) or restricted: the people a shared
     site never names (SPEC §21)."""
@@ -6402,18 +6417,25 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
     how the owner hears about it. It never names the person."""
     by_path = {path: (group_id or path, source_id) for path, group_id, source_id in photo_rows}
     private = {pid for pid, meta in registry.person_meta.items() if _private_person(meta)}
+    asked = {pid for pid, meta in registry.person_meta.items()
+             if isinstance(meta, dict) and str(meta.get('restricted') or '').strip().lower()
+             == 'by-request'}
     reasons: dict[str, set[str]] = {}
     for path, keyword in keyword_rows:
         target = related_keyword_target(keyword)
         if path in by_path and target in private:
             reasons.setdefault(by_path[path][0], set()).add(
-                'is marked RELATED: to someone living, whose status is unknown, or who is '
-                'kept private')
+                'is marked RELATED: to a person who asked to be left out' if target in asked
+                else 'is marked RELATED: to someone living, whose status is unknown, or who '
+                     'is kept private')
     for path, pid in people_refs:
-        if path in by_path and normalize_id(str(pid or '')) in private:
+        pid = normalize_id(str(pid or ''))
+        if path in by_path and pid in private:
             reasons.setdefault(by_path[path][0], set()).add(
-                'shows someone living, whose status is unknown, or who is kept private')
+                'shows a person who asked to be left out' if pid in asked
+                else 'shows someone living, whose status is unknown, or who is kept private')
     kept_off_reason = 'comes from a record kept off the shared site'
+    dna_reason = 'is DNA evidence'
     kept_off_sids = {sid for sid, meta in registry.source_meta.items() if _source_kept_off(meta)}
     kept_off_files: set[str] = set()
     for sid in kept_off_sids:
@@ -6421,8 +6443,18 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
             alias = entry.get('file') if isinstance(entry, dict) else entry
             if alias:
                 kept_off_files.add(_w137_key(alias))
+    dna_sids = {sid for sid in kept_off_sids
+                if str(registry.source_meta[sid].get('source_type') or '').lower() == 'dna'}
+    dna_files: set[str] = set()
+    for sid in dna_sids:
+        for entry in registry.source_meta[sid].get('files') or []:
+            alias = entry.get('file') if isinstance(entry, dict) else entry
+            if alias:
+                dna_files.add(_w137_key(alias))
     for path, (group, sid) in by_path.items():
-        if ((sid and normalize_id(sid) in kept_off_sids)
+        if (sid and normalize_id(sid) in dna_sids) or _w137_key(path) in dna_files:
+            reasons.setdefault(group, set()).add(dna_reason)
+        elif ((sid and normalize_id(sid) in kept_off_sids)
                 or _w137_key(path) in kept_off_files):
             reasons.setdefault(group, set()).add(kept_off_reason)
     if not reasons and not kept_off_sids:
@@ -6449,19 +6481,31 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         if isinstance(ref, str) and ref.strip():
             where = (registry.person_profile_paths.get(pid) or [registry.archive_root])[0]
             uses.append((ref, where, f'the portrait of {pid} (`profile_photo:`)'))
+    # Only the writing the shared site prints: a picture inside a private
+    # fence or an unaccepted AI draft never ships, and a person's Research
+    # Notes stay home (`_lib.public_prose`, `public_prose_sections`, the
+    # readers the site uses).
     texts: list[tuple[Path | str, str]] = []
     for pid, body in registry.person_bodies.items():
-        texts.append(((registry.person_profile_paths.get(pid) or [pid])[0], body))
+        texts.append(((registry.person_profile_paths.get(pid) or [pid])[0],
+                      _published_sections(body, ('Biography', 'Stories'))))
     for sid, body in registry.source_bodies.items():
-        texts.append((registry.source_paths.get(sid, sid), body))
+        texts.append((registry.source_paths.get(sid, sid), public_prose(body) or ''))
+    for path, _lid in registry.place_pages:
+        if Path(path).is_file():
+            texts.append((path, _published_sections(
+                _read_text_quietly(Path(path)), ('Description', 'Biography', 'Stories'),
+                place_page=True)))
+    for event in registry.events:
+        if Path(event.path).is_file():
+            texts.append((event.path, _published_sections(
+                _read_text_quietly(Path(event.path)), ('Story',))))
     for extra in [registry.archive_root / 'notes' / 'home.md',
                   registry.archive_root / 'notes' / 'discoveries.md',
                   *sorted((registry.archive_root / 'notes' / 'surnames').glob('*.md')),
-                  *[path for path, _lid in registry.place_pages],
-                  *[e.path for e in registry.events],
                   *narrative_paths(registry.archive_root)]:
         if Path(extra).is_file():
-            texts.append((extra, _read_text_quietly(Path(extra))))
+            texts.append((extra, public_prose(_read_text_quietly(Path(extra))) or ''))
     for where, text in texts:
         for m in _EMBED_RE.finditer(text or ''):
             uses.append((m.group(1), where, 'a picture placed in the writing'))
@@ -6470,9 +6514,14 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         # `s-` code of a withheld record, or a file one of them lists.
         ref = ref.strip().replace('\\', '/')
         if _id_like(ref) and ref.lower().startswith('s-'):
-            return {kept_off_reason} if normalize_id(ref) in kept_off_sids else set()
+            sid = normalize_id(ref)
+            if sid in dna_sids:
+                return {dna_reason}
+            return {kept_off_reason} if sid in kept_off_sids else set()
         key = _w137_key(ref)
         base = key.rsplit('/', 1)[-1]
+        if key in dna_files or any(f.rsplit('/', 1)[-1] == base for f in dna_files):
+            return {dna_reason}
         if key in kept_off_files or any(f.rsplit('/', 1)[-1] == base for f in kept_off_files):
             return {kept_off_reason}
         return set()

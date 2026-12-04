@@ -653,5 +653,220 @@ class LiteralFileNameTests(unittest.TestCase):
                              else [])
 
 
+SEALED_PHOTO = 's-6565656565'
+
+
+def _group_catalog(root: Path, rows) -> None:
+    """A catalog whose rows share groups: (path, group, people, keywords,
+    source id, face name or None)."""
+    folder = root / 'photos'
+    folder.mkdir(exist_ok=True)
+    (root / '.cache').mkdir(exist_ok=True)
+    conn = sqlite3.connect(str(root / '.cache' / 'photos.sqlite'))
+    conn.executescript(PHOTOS_DDL)
+    for i, (path, group, people, keywords, sid, face) in enumerate(rows):
+        Image.new('RGB', (400, 300), (30 * i % 255, 90, 60)).save(root / path)
+        conn.execute('INSERT INTO photos(path, group_id, is_primary, caption, source_id) '
+                     'VALUES (?,?,?,?,?)', (path, group, 1 if i == 0 else 0, '', sid))
+        for kw in keywords:
+            conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', (path, kw))
+        for pid in people:
+            conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                         (path, pid, 'face-tag' if face else 'pid-keyword'))
+        if face:
+            conn.execute('INSERT INTO photo_face_regions(path, name, region_type, area_json) '
+                         'VALUES (?,?,?,?)', (path, face, 'Face',
+                                              '{"X": 0.5, "Y": 0.5, "W": 0.3, "H": 0.4}'))
+    conn.commit()
+    conn.close()
+    future = time.time() + 10_000
+    os.utime(root / '.cache' / 'photos.sqlite', (future, future))
+    manifest = {path_to_alias(p, 'photos', {}, root): p.stat().st_mtime
+                for p in folder.rglob('*') if p.is_file()}
+    manifest.update(photoindex_record_manifest(root))
+    write_path_manifest(photoindex_manifest_path(root), manifest)
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class SealedVersionTests(unittest.TestCase):
+    """A restricted source lists the front of a photo; a restored copy in the
+    same group is not listed. The copy is the sealed photo too, so no strip or
+    face crop shows it (#622 delta audit R1)."""
+
+    def _build(self, keyword_on_front: bool):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        root = Path(d.name)
+        _fixture(root)
+        tep._source(root, SEALED_PHOTO, 'Sealed photo', 'photo', [THOMAS],
+                    extra='restricted: true\nfiles:\n  - file: photos/sealed.jpg\n'
+                          '    role: front\n')
+        cfg = load_fha_yaml(root)
+        index_mod.build_index(root, cfg)
+        _group_catalog(root, [
+            ('photos/sealed.jpg', 'g-s', [THOMAS],
+             [f'SOURCE: {SEALED_PHOTO}'] if keyword_on_front else [],
+             SEALED_PHOTO if keyword_on_front else None, 'Thomas Hartley'),
+            ('photos/sealed-restored.jpg', 'g-s', [THOMAS], ['PUBLISH: Family Site'], None,
+             'Thomas Hartley'),
+        ])
+        conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+        conn.row_factory = sqlite3.Row
+        out = root / '.cache' / 'site'
+        builder = site_mod._SiteBuilder(conn, root, cfg, out, linked=False)
+        try:
+            builder.prepare()
+            with redirect_stdout(io.StringIO()):
+                builder.run()
+        finally:
+            builder.close()
+            conn.close()
+        return out
+
+    def test_the_restored_copy_stays_off_the_strip_and_faces(self):
+        for keyword_on_front in (False, True):
+            with self.subTest(keyword_on_front=keyword_on_front):
+                out = self._build(keyword_on_front)
+                media = [p.relative_to(out).as_posix() for p in (out / 'media').rglob('*')
+                         if p.is_file()] if (out / 'media').is_dir() else []
+                self.assertEqual(media, [])
+                page = (out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+                self.assertNotIn(MF('photos/sealed-restored.jpg'), page)
+
+
+class W197PublishedWritingOnlyTests(unittest.TestCase):
+    """W197 reads only the writing the site prints: a picture in a private
+    fence or an unaccepted AI draft never ships, so it draws no warning
+    (Codex P2 on #622)."""
+
+    def test_fenced_and_drafted_pictures_are_not_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+            thomas.write_text(thomas.read_text(encoding='utf-8') + (
+                '\n## Biography\nHe kept bees.\n\n<!-- private -->\n![[fenced.jpg|Kept home]]\n'
+                '<!-- /private -->\n\n![[shown.jpg|Shown]]\n\n'
+                # A draft runs back to the heading above it (SPEC §16c).
+                '## Stories\n![[drafted.jpg|A draft]]\n\n'
+                '<!-- AI-DRAFT 2026-12-02 test-model - seeded -->\n\n'
+                '## Research Notes\n![[notes.jpg|Never published]]\n'), encoding='utf-8')
+            _build_catalog(root, {name: ([LIVIA], [], None)
+                                  for name in ('fenced', 'drafted', 'shown', 'notes')})
+            w197 = ' '.join(f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                            if f.code == 'W197')
+            self.assertIn('shown.jpg', w197)
+            for kept in ('fenced.jpg', 'drafted.jpg', 'notes.jpg'):
+                self.assertNotIn(kept, w197)
+
+
+DUP = 'p-hhhhhhhhhh'
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class RelatedToMergedPersonTests(unittest.TestCase):
+    """A RELATED: code naming a person merged away belongs to the survivor
+    (Codex P2 on #622)."""
+
+    def test_the_survivor_shows_it_and_lint_knows_the_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            tep._person(root, DUP, 'Tom Dup', extra=f'status: merged\nmerged_into: {THOMAS}\n')
+            out, _msgs = _build_site(root, {
+                'old-house': ([], ['PUBLISH: Family Site', f'RELATED: {DUP}'], None)})
+            page = (out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+            self.assertIn('Connected to', page)
+            self.assertIn(MF('photos/old-house.jpg'), page)
+            codes = {f.code for f in lint._run_lint_core(root, load_fha_yaml(root))[0]}
+            self.assertNotIn('W196', codes)
+            self.assertNotIn('W194', codes)
+
+    def test_a_code_kept_only_in_the_survivors_aliases_is_known_to_lint(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+            thomas.write_text(thomas.read_text(encoding='utf-8').replace(
+                'tier: curated\n', f'tier: curated\naliases: [{DUP}]\n', 1), encoding='utf-8')
+            index_mod.build_index(root, load_fha_yaml(root))
+            _build_catalog(root, {'old-house': ([], ['PUBLISH: Family Site', f'RELATED: {DUP}'],
+                                                None)})
+            codes = {f.code for f in lint._run_lint_core(root, load_fha_yaml(root))[0]}
+            self.assertNotIn('W196', codes)
+
+
+BETH = tep.BETH          # a person who asked to be left out (restricted: by-request)
+DNA_SRC = 's-5454545454'
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class HandPlacedOverridesEveryHoldTests(unittest.TestCase):
+    """Owner, 2026-12-03: "human edits beat everything. But still warn." A
+    picture placed by hand shows a person who asked to be left out, and DNA
+    evidence too, each with the reason in the warning and in W197, naming
+    no one and opening nothing else."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        root = cls.root = Path(cls._tmp.name)
+        _fixture(root)
+        dna_dir = root / 'documents' / 'dna'
+        dna_dir.mkdir(parents=True)
+        Image.new('RGB', (300, 200), (90, 20, 30)).save(dna_dir / f'chart_{DNA_SRC}.jpg')
+        tep._source(root, DNA_SRC, 'DNA match chart', 'dna', [THOMAS],
+                    extra=f'restricted: true\nfiles:\n  - file: documents/dna/chart_{DNA_SRC}.jpg\n'
+                          '    role: front\n')
+        thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+        thomas.write_text(thomas.read_text(encoding='utf-8') + (
+            '\n## Biography\nHe and his sister.\n\n![[beth.jpg|Siblings]]\n\n'
+            '![[beth-house.jpg|The house]]\n\n'
+            f'![[{DNA_SRC}|A match]]\n'), encoding='utf-8')
+        cls.out, cls.msgs = _build_site(root, {
+            'beth': ([BETH], [], None),
+            'beth-house': ([], [f'RELATED: {BETH}'], None),
+            'beth-strip': ([THOMAS, BETH], ['PUBLISH: Family Site'], None)})
+        cls.media = [p.name for p in (cls.out / 'media').rglob('*') if p.is_file()]
+        cls.page = (cls.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        cls.w197 = [f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                    if f.code == 'W197']
+
+    def warned(self, photo: str, why: str) -> list[str]:
+        return [m for m in self.msgs if 'because you placed it there' in m
+                and photo in m and why in m]
+
+    def test_a_picture_of_a_person_who_asked_to_be_left_out_ships_with_the_reason(self):
+        self.assertIn(MF('beth.jpg'), self.media)
+        self.assertTrue(self.warned('beth.jpg', 'a person who asked to be left out'), self.msgs)
+        self.assertTrue([m for m in self.w197 if 'beth.jpg' in m
+                         and 'a person who asked to be left out' in m], self.w197)
+
+    def test_a_picture_tied_to_them_ships_with_the_reason(self):
+        self.assertIn(MF('beth-house.jpg'), self.media)
+        self.assertTrue(self.warned('beth-house.jpg', 'RELATED: to a person who asked to be left out'),
+                        self.msgs)
+
+    def test_a_picture_of_dna_evidence_ships_with_the_reason(self):
+        self.assertIn(MF(DNA_SRC), self.media)
+        self.assertTrue(self.warned(f'chart_{DNA_SRC}.jpg', 'DNA evidence'), self.msgs)
+        self.assertTrue([m for m in self.w197 if DNA_SRC in m and 'DNA evidence' in m], self.w197)
+
+    def test_nothing_else_opens_and_no_one_is_named(self):
+        self.assertFalse((self.out / 'persons' / f'{BETH}.html').exists())
+        self.assertFalse((self.out / 'sources' / f'{DNA_SRC}.html').exists())
+        self.assertNotIn(BETH, self.page)
+        self.assertNotIn('Beth', self.page)
+        self.assertNotIn(DNA_SRC, self.page)
+        for m in self.msgs + self.w197:
+            if 'placed it' in m:
+                self.assertNotIn(BETH, m)
+                self.assertNotIn('Beth', m)
+
+    def test_a_strip_still_withholds_them(self):
+        self.assertNotIn(MF('photos/beth-strip.jpg'), self.media)
+
+
 if __name__ == '__main__':
     unittest.main()
