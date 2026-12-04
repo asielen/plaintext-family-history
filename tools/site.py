@@ -10410,12 +10410,13 @@ class _SiteBuilder:
             lead = _cap(word('parent', nature))
             groups: dict[tuple, list[str]] = {}
             for kid in kids:
+                # Only a parent tied to the child the same way the person is
+                # ("by birth" with "by birth"): a stepmother is not named as
+                # the mother of her husband's son.
                 co = tuple(sorted(
-                    r['other_id'] for r in self.conn.execute(
-                        "SELECT DISTINCT other_id FROM relationships "
-                        "WHERE person_id = ? AND rel = 'parent'", (kid,))
-                    if r['other_id'] != pid and shown(r['other_id'])
-                    and tie_ok(kid, 'parent', r['other_id'])))
+                    other for other, kind in self._parent_natures(kid).items()
+                    if other != pid and kind == nature and shown(other)
+                    and tie_ok(kid, 'parent', other)))
                 groups.setdefault(co, []).append(kid)
             if len(groups) < 2:
                 names = [self._child_text(k, page_dir) for k in kids]
@@ -10439,8 +10440,9 @@ class _SiteBuilder:
                 kid = r['other_id']
                 if kid == pid or kid in family or kid in step or not shown(kid):
                     continue
-                if not tie_ok(s, 'child', kid):
-                    continue
+                # The spouse's own tie to the child is judged by the family
+                # graph, built under the same edge test: a sealed tie gives
+                # no step relationship to find.
                 rel = kin_relationship(kin, kid, pid, life=lambda p: person_life_dates(
                     self.conn, p, self._family_life_cache))
                 if rel['kind'] == 'step' and not rel['note']:
@@ -10449,6 +10451,22 @@ class _SiteBuilder:
             names = [self._child_text(k, page_dir) for k in self._by_life(step)]
             out.append(f'{_cap(word("parent", "step"))} of {_and_list(names)}.')
         return [self._markup(s) for s in out]
+
+    def _parent_natures(self, kid: str) -> dict:
+        """{parent: nature} for one child's recorded parents: None for a
+        tie by birth, else the tie's own word ('step', 'adoptive', ...).
+        A parent backed by one record of birth and one of a step tie is a
+        parent by birth, as `_lib.close_family` reads it."""
+        out: dict = {}
+        for r in self.conn.execute(
+                "SELECT r.other_id AS other_id, c.subtype AS subtype FROM relationships r "
+                "LEFT JOIN claims c ON r.claim_id = c.id "
+                "WHERE r.person_id = ? AND r.rel = 'parent' ORDER BY r.other_id", (kid,)):
+            nature = (None if is_genetic_parent_subtype(r['subtype'])
+                      else str(r['subtype']).strip().lower())
+            if r['other_id'] not in out or nature is None:
+                out[r['other_id']] = nature
+        return out
 
     def _by_name(self, pids: list[str]) -> list[str]:
         """Parents in a steady order: the father before the mother, then by
@@ -10667,7 +10685,11 @@ class _SiteBuilder:
             e = child_entry(ch, False)
             if e is None:
                 continue
-            home = next((s for s in spouse_ids if s in ch.get('co_parents', [])), None)
+            # The child hangs under the marriage of a parent tied to them by
+            # birth, as the person is: never under a stepmother's marriage.
+            natures = self._parent_natures(ch['id'])
+            home = next((s for s in spouse_ids if s in ch.get('co_parents', [])
+                         and s in natures and natures[s] is None), None)
             (groups[home] if home else other).append(e)
         out = []
         for s in spouses:
@@ -10694,7 +10716,6 @@ class _SiteBuilder:
             "AND rel = 'spouse'", (pid,)) if r['other_id'] != pid}
         dates = {s: self._marriage_start(pid, s) for s in shown_ids}
         numbered = (len(shown_ids) > 1 and set(shown_ids) == all_spouses
-                    and set(spouse_ids) == set(shown_ids)
                     and all(dates.values()))
         out = {}
         for i, s in enumerate(shown_ids):

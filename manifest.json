@@ -1238,7 +1238,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "2abe49f9e8005df0aeee38ad9946b697825b69b71d7f26fc66508eac26c93988",
+      "sha256": "165930d6997f313e5a7ba982958a577e42e27d618857d6487564afa3b9e85757",
       "spec_version": "2.58",
       "src": "tools/site.py"
     },
@@ -1764,14 +1764,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "b9d2779ba36c4ce43f8330e027bfbf3f8dfffdc092623735fd37bdbdf548f510",
+      "sha256": "63d1c2aeda31152e9aa60ca8f3527c7bc8df837a08dcafe7077bfabac80af552",
       "spec_version": "2.58",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "4e052dab460929b20033bf82ecabcfe1684f0bdd0bf74887ea4b84f1c967e72a",
+      "sha256": "cb703bd10a930dfec2172e66640d8972712bea26adc2d6cb3df070b72146a85b",
       "spec_version": "2.58",
       "src": "TOOLING.md"
     },
@@ -1815,7 +1815,7 @@
     {
       "path": "fha.yaml",
       "category": "skeleton",
-      "sha256": "24f6733ff0f105af9861ac12ec4117de66f30eaf253f79c8b0588f8c3e3c9b04",
+      "sha256": "63b7a1acd4ab62adbdce22cf9bf12a868296635466c30fab21adac0997c994da",
       "spec_version": "2.58",
       "src": "archive-template/fha.yaml"
     },
