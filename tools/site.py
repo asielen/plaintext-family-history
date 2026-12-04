@@ -264,7 +264,6 @@ CODE MAP
       ._source_household       - a census household's table and every answer,
                                  withheld people's rows left out without a trace
       ._source_texts           - the transcription and translation a page may print
-      ._source_notes_html      - the source's ## Notes through the shared prose reader
       ._kin_line               - "Thomas Hartley's granddaughter", or ''
       .build_person_page       - person page; also builds `family_tree`
                                  (#115: the interactive explorer, demoted here
@@ -7876,7 +7875,8 @@ class _SiteBuilder:
         its pages, the type line and title, Key facts (date, where it is held
         or published, reliability in plain words, places, events), the
         citation, a census household, the claims table, the transcription
-        and translation, the owner's notes on the record, and the files.
+        and translation, and the files. The record's `## Notes` show only in
+        the workbench, under Research Notes: they stay off every shared copy.
 
         Wrapped so a single malformed source never aborts the build - its page
         falls back to the title-only citation and a plain warning, and the rest
@@ -8019,9 +8019,6 @@ class _SiteBuilder:
             places.append(self._place_html(c['place_text'], c['place_id'], page_dir))
         source_type = row['source_type'] or ''
         transcript, translation = self._source_texts(sid)
-        notes_public = None
-        if not self.workbench and record_body:
-            notes_public = self._source_notes_html(record_body, row['path'], page_dir)
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
@@ -8043,7 +8040,6 @@ class _SiteBuilder:
             'scans': scans,
             'household': self._source_household(sid, row, record_body, shown_rows, page_dir),
             'transcript': transcript, 'translation': translation, 'language': language,
-            'notes_public': notes_public,
             # The weddings and funerals this record tells of, each linking its
             # page: only events the shared reader shows (SPEC §21a).
             'events': [self._markup(self._event_link(eid, page_dir))
@@ -8229,33 +8225,6 @@ class _SiteBuilder:
             if kept:
                 out[slot] = {'text': kept, 'unchecked': 'AI-DRAFT' in text}
         return out['transcript'], out['translation']
-
-    def _source_notes_html(self, record_body: str, rel: str, page_dir: Path):
-        """The owner's `## Notes` on a source, as a reader may see them: cut
-        by the shared prose reader (`_lib.public_prose_sections`) the way a
-        place page's prose is, so unaccepted drafts go in every build and, on
-        a shared build, private fences go and every linked living or
-        restricted person reads `[Living Person]` / `[Restricted Person]`. A
-        damaged AI marker withholds them, with one warning naming the file.
-        None when there is nothing to show."""
-        dp = not self.linked
-        if dp and self._prose_anonymizer is None:
-            self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
-        sections = public_prose_sections(record_body, ['Notes'], drop_private=dp,
-                                         anonymize=self._prose_anonymizer if dp else None)
-        if sections is None:
-            self.messages.append(
-                f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
-                'draft, then rebuild. Until then the notes on this record are not shown.')
-            return None
-        body = next(iter(sections.values()), None)
-        if not body:
-            return None
-        self._footnotes = None   # a cited record is a named link here, as on a place page
-        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
-        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
-        text = _prose_to_html(body, render, embed, drop_private=dp, keep_event=self._event_public)
-        return self._markup(text) if text else None
 
     def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
         """Build the file-list entries for a source page, creating standalone

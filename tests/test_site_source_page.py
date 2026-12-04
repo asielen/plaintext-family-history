@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -339,19 +340,33 @@ class TranscriptionTests(_SourcePage):
 
 
 class NotesTests(_SourcePage):
-    def test_the_owners_notes_show_with_private_fences_cut_and_living_people_unnamed(self):
+    """A source's `## Notes` are the owner's working notes (often tool-written
+    page text and lists of people not yet sorted out): by his decision they
+    never reach a shared copy. Only the workbench shows them, to edit."""
+
+    def seed_notes(self):
         self.seed_couple()
-        self.person(LIVE, 'Walter Livesey', living='true', sex='M')
         self.body('s-bbbbbbbbbb',
-                  '\n## Notes\n\nKept in the family Bible. Copied for us by '
-                  f'[[{LIVE}|Walter Livesey]].\n\n<!-- private -->\nAsk the county about fees.\n'
-                  '<!-- /private -->\n', source_type='vital-record')
+                  '\n## Notes\n\nCaptured from the county index page; ask Aunt Rose about the '
+                  'Quayle cousins.\n', source_type='vital-record')
+
+    def test_the_shared_site_shows_none_of_a_sources_notes(self):
+        self.seed_notes()
         self.build()
         page = self.page('s-bbbbbbbbbb')
-        self.assertIn('<h2>Notes on this record</h2>', page)
-        self.assertIn('Kept in the family Bible.', page)
-        self.assertNotIn('Livesey', page)
-        self.assertNotIn('fees', page)
+        self.assertIn('Margaret Cole birth register', page)
+        for word in ('county index page', 'Aunt Rose', 'Quayle', 'Notes on this record'):
+            self.assertNotIn(word, page)
+
+    def test_the_workbench_shows_them_under_research_notes(self):
+        self.seed_notes()
+        out = self.root / 'workbench'
+        self.conn.commit()
+        with unittest.mock.patch.object(site, '_today', return_value='2026-06-15'):
+            site.run_site(self.root, out, linked=True, workbench=True)
+        page = self.page('s-bbbbbbbbbb', out=out)
+        self.assertIn('Research Notes', page)
+        self.assertIn('ask Aunt Rose about the Quayle cousins', page)
 
 
 class HeadTests(_SourcePage):
