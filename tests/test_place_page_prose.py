@@ -111,6 +111,13 @@ def _h2(page: str, heading: str) -> str:
     return m.group(0) if m else ''
 
 
+def _described(page: str) -> str:
+    """What the page shows of `## Description`: its first paragraph is the
+    summary under the name (SPEC §9), the rest opens the History section."""
+    m = re.search(r'<div class="person-summary record-summary">.*?</div>', page, re.S)
+    return (m.group(0) if m else '') + _h2(page, 'History')
+
+
 def _all_html(out: Path) -> str:
     return '\n'.join(p.read_text(encoding='utf-8', errors='ignore')
                      for p in out.rglob('*') if p.suffix in ('.html', '.json', '.js')
@@ -137,8 +144,8 @@ class SharedSiteTests(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_description_and_biography_are_shown(self):
-        self.assertIn('Fairview is a river town', _h2(self.page, 'Description'))
-        self.assertIn('the town grew with the railroad', _h2(self.page, 'Biography'))
+        self.assertIn('Fairview is a river town', _described(self.page))
+        self.assertIn('the town grew with the railroad', _h2(self.page, 'History'))
         self.assertNotIn('AI-ACCEPTED', self.page)
 
     def test_a_section_holding_only_a_draft_gets_no_heading(self):
@@ -163,10 +170,10 @@ class SharedSiteTests(unittest.TestCase):
     def test_a_linked_living_cousin_is_anonymized(self):
         self.assertNotIn('Carol Anne Simmons', self.page)
         self.assertNotIn(CAROL, self.page)
-        self.assertIn('[Living Person]', _h2(self.page, 'Description'))
+        self.assertIn('[Living Person]', _described(self.page))
 
     def test_citations_are_numbered_footnotes(self):
-        desc = _h2(self.page, 'Description')
+        desc = _described(self.page)
         self.assertIn('<sup class="fn-ref"><a href="#fn-1">1</a></sup>', desc)
         self.assertIn('<li id="fn-1"><a href="../sources/s-4f5f215e60.html">1880 U.S. Census',
                       self.page)
@@ -174,7 +181,7 @@ class SharedSiteTests(unittest.TestCase):
     def test_the_restricted_house_reads_as_its_town(self):
         # A link to the private house names the public town it sits in
         # (SPEC 15), never the house.
-        description = _h2(self.page, 'Description')
+        description = _described(self.page)
         self.assertIn('The family lived at <a href="', description)
         self.assertIn(f'{FAIRVIEW}.html">Fairview</a>', description)
         self.assertNotIn('214 N 5th St', self.page)
@@ -206,14 +213,14 @@ class LinkedPreviewTests(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_his_copy_keeps_the_private_note_and_the_cousin(self):
-        desc = _h2(self.page, 'Description')
+        desc = _described(self.page)
         self.assertIn('Uncle Ned never paid the grocer', desc)
         self.assertIn('Carol Anne Simmons', desc)
         self.assertNotIn('Drafted sentence', self.page)
         self.assertNotIn('county plat book', self.page)
 
     def test_the_restricted_houses_page_shows_his_words(self):
-        self.assertIn('green door', _h2(self.house, 'Description'))
+        self.assertIn('green door', _described(self.house))
 
     def test_a_none_yet_section_reads_as_empty(self):
         self.assertNotIn('<h2>Stories</h2>', self.house)

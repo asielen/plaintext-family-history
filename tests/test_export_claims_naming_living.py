@@ -341,9 +341,9 @@ class SharedSiteTests(_SiteBase):
         self.seed()
         self.build()
         html = self.page(f'places/{RIVERSIDE}.html')
-        events = html.split('<h2>Through the years</h2>', 1)[1]
-        self.assertIn('1885-04-02', events)
-        self.assertIn('1910-06-01', events)
+        events = html.split('<h2>Timeline</h2>', 1)[1]
+        self.assertIn('2 April 1885', events)
+        self.assertIn('1 June 1910', events)
         self.assertIn('Thomas Hartley', events)
 
     def test_the_calendar_counts_the_kept_birth(self):

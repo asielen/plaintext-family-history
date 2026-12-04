@@ -1,9 +1,30 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, label_icon %}
+{% from "_page.html" import crumbs, key_facts, page_menu, photo_strip, sources_list, cite_line %}
 {% block title %}{{ place.name }} - {{ site_title }}{% endblock %}
 {% block content %}
+{%- macro who_row(r) %}
+<div class="who-row{% if r.unknown %} who-unknown{% endif %}">
+  <span class="who-name">{{ r.html }}</span>
+  <span class="who-track">
+    {%- for b in r.bars %}<span class="who-bar" style="left:{{ b.left }}%;width:{{ b.width }}%"></span>{% endfor -%}
+    {%- for m in r.marks %}<span class="who-mark" style="left:{{ m.left }}%"></span>{% endfor -%}
+  </span>
+  <span class="who-years">{% if r.unknown %}here for a period; dates not yet known{% else %}{{ r.years }}{% endif %}{% if r.ties %}<span class="who-ties">{{ r.ties }}</span>{% endif %}</span>
+</div>
+{%- endmacro %}
+{#- A place's page, laid out like a person's (TOOLING §12, "Place"): the
+    trail, the name and summary, Key facts beside the map, then who was
+    here and when, what happened there, its history, photos and sources.
+    A section with nothing in it is left out. -#}
 <article class="place">
+  {{ crumbs(place.crumbs) }}
+  <p class="page-kind">Place</p>
   <h1>{{ place.name }}</h1>
+  {% if place.summary_html %}<div class="person-summary record-summary">{{ place.summary_html }}</div>{% endif %}
+  {#- How long the records place the family here, by the span rule's years
+      (the joined spans the chart below draws, added up). -#}
+  {% if place.home_years %}<p class="record-tie">Home, {{ place.home_years }} year{{ '' if place.home_years == 1 else 's' }}</p>{% endif %}
   {% if place.restricted_note %}
   {#- Only the owner's own copies (linked preview, workbench) carry this:
       a shared build gives a restricted place no page at all (SPEC §15). -#}
@@ -29,63 +50,107 @@
   </div>
   {% endif %}
 
-  <dl class="meta">
-    {% if place.hierarchy %}<dt>{{ icon('place') }}Location</dt><dd>{{ place.hierarchy }}</dd>{% endif %}
-    {% if place.alt_names or workbench %}
-    <dt>{{ icon('name') }}Also known as</dt><dd>{% if place.alt_names %}{{ place.alt_names | join(', ') }}{% else %}<span class="empty">none recorded</span>{% endif %}{% if workbench %}
-      <a class="wb-vital-edit" href="#" data-wb-open="tpl-place-aka"
-         data-wb-args='{{ {"place_id": place.display_id} | tojson }}'
-         data-wb-prefill='{{ {"aka": place.aka_lines} | tojson }}'>edit&hellip;</a>{% endif %}</dd>
+  {% if place.facts or place.map_embed_url or workbench %}
+  <div class="record-top{% if place.map_embed_url %} record-top-rail{% endif %}">
+    {% if place.facts or workbench %}
+    <div class="record-facts">
+    {% call key_facts(place.facts) %}{% if workbench %}
+      <dt>{{ icon('name') }}Edit</dt><dd>
+        <a class="wb-vital-edit" href="#" data-wb-open="tpl-place-aka"
+           data-wb-args='{{ {"place_id": place.display_id} | tojson }}'
+           data-wb-prefill='{{ {"aka": place.aka_lines} | tojson }}'>other names&hellip;</a>
+        <a class="wb-vital-edit" href="#" data-wb-open="tpl-place-coords"
+           data-wb-args='{{ {"place_id": place.display_id} | tojson }}'
+           data-wb-prefill='{{ {"lat": place.lat if place.lat is not none else "", "lon": place.lon if place.lon is not none else ""} | tojson }}'>{{ 'coordinates' if place.map_url else 'set coordinates' }}&hellip;</a>
+        <a class="wb-vital-edit" href="#" data-wb-open="tpl-place-history"
+           data-wb-args='{{ {"place_id": place.display_id} | tojson }}'
+           data-wb-prefill='{{ {"history": place.history_lines} | tojson }}'>names over time&hellip;</a></dd>
+    {% endif %}{% endcall %}
+    </div>
     {% endif %}
-    {% if place.map_url or workbench %}
-    <dt>{{ icon('map') }}Map</dt><dd>{% if place.map_url %}<a href="{{ place.map_url }}">View on OpenStreetMap</a>
-      <span class="note">({{ place.lat }}, {{ place.lon }})</span>
-      {%- else %}<span class="empty">no coordinates yet</span>{% endif %}{% if workbench %}
-      <a class="wb-vital-edit" href="#" data-wb-open="tpl-place-coords"
-         data-wb-args='{{ {"place_id": place.display_id} | tojson }}'
-         data-wb-prefill='{{ {"lat": place.lat if place.lat is not none else "", "lon": place.lon if place.lon is not none else ""} | tojson }}'>{{ 'edit coordinates' if place.map_url else 'set coordinates' }}&hellip;</a>{% endif %}</dd>
+    {% if place.map_embed_url %}
+    {#- The embedded view needs the internet and is an empty frame without
+        it; the Map row in Key facts always works. -#}
+    <figure class="place-map record-rail">
+      <iframe src="{{ place.map_embed_url }}" title="Map of {{ place.name }}"
+              loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+    </figure>
     {% endif %}
-  </dl>
-
-  {% if place.map_embed_url %}
-  {#- The embedded view degrades to an empty frame offline; the "View on
-      OpenStreetMap" link above always works. -#}
-  <div class="place-map">
-    <iframe src="{{ place.map_embed_url }}" title="Map of {{ place.name }}"
-            loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
   </div>
   {% endif %}
 
-  {#- The owner's own words from the place's page (SPEC §15): Description,
-      Biography and Stories, drafts and private notes already cut by the
-      shared reader; Research Notes never reaches the site. -#}
-  {% for s in place.prose %}
-  <h2>{{ s.heading }}</h2>
-  <div class="prose">{{ s.html }}</div>
-  {% endfor %}
-  {% if place.prose_sources %}
-  <h3>Sources for the text above</h3>
-  <ol class="footnotes">
-    {% for s in place.prose_sources %}<li id="fn-{{ s.num }}">{{ s.html }}</li>{% endfor %}
-  </ol>
+  {%- set menu = [] %}
+  {%- if place.who %}{% set _ = menu.append(('who-was-here', 'Who was here')) %}{% endif %}
+  {%- if place.timeline %}{% set _ = menu.append(('timeline', 'Timeline')) %}{% endif %}
+  {%- if place.history_html or place.biography_html or place.notes_html %}{% set _ = menu.append(('history', 'History')) %}{% endif %}
+  {%- if place.stories_html or place.stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
+  {%- if place.photos %}{% set _ = menu.append(('photos', 'Photos')) %}{% endif %}
+  {%- if place.sources %}{% set _ = menu.append(('records', 'Sources')) %}{% endif %}
+  {{ page_menu(menu) }}
+
+  {% if place.who %}
+  {#- One row per person on one year axis: a bar for the years the records
+      place them here, a dot for a single record, the same marks and spans
+      as their own page's "Where they lived" (TOOLING §12, the span rule).
+      The years are also written at the end of each row, so the chart reads
+      the same without the drawing. -#}
+  {% set w = place.who %}
+  <section class="who-here" id="who-was-here">
+  <h2>Who was here, when</h2>
+  <div class="who-chart">
+    {%- if w.axis %}
+    <div class="who-row who-axis" aria-hidden="true"><span></span><span class="who-track">
+      {%- for t in w.axis %}<span class="who-tick" style="left:{{ t.left }}%">{{ t.year }}</span>{% endfor -%}
+    </span><span></span></div>
+    {%- endif %}
+    {%- for r in w.rows[:40] %}{{ who_row(r) }}{% endfor %}
+    {%- if w.rows | length > 40 %}
+    <details class="who-more"><summary>Show {{ w.rows | length - 40 }} more</summary>
+    {%- for r in w.rows[40:] %}{{ who_row(r) }}{% endfor %}
+    </details>
+    {%- endif %}
+  </div>
+  <p class="note">A bar is the years the records place someone here; a dot is a single record.</p>
+  </section>
   {% endif %}
 
-  {% if place.history or workbench %}
-  <h2>Names over time{% if workbench %}
-    <a class="wb-fix" href="#" data-wb-open="tpl-place-history" style="font-weight:400"
-       data-wb-args='{{ {"place_id": place.display_id} | tojson }}'
-       data-wb-prefill='{{ {"history": place.history_lines} | tojson }}'>edit&hellip;</a>{% endif %}</h2>
-  {% if place.history %}
-  <ul>
-    {% for h in place.history %}<li>{% if h.period %}{{ h.period }}: {% endif %}{{ h.hierarchy }}</li>{% endfor %}
-  </ul>
-  {% elif workbench %}<p class="empty">No earlier names or jurisdictions recorded yet.</p>{% endif %}
+  {% if place.timeline %}
+  <section class="place-timeline" id="timeline">
+  <h2>Timeline</h2>
+  {% if place.has_context %}
+  {#- The town's own dated names, mixed in on request with no script: the
+      box sits before the timeline so `:checked ~ .timeline` reaches it. -#}
+  <input type="checkbox" class="tl-toggle" id="town-history"><label for="town-history" class="tl-toggle-label"><span class="tl-show">Show town history</span><span class="tl-hide">Hide town history</span></label>
+  {% endif %}
+  <div class="timeline">
+    {% for group in place.timeline %}
+    <div class="tl-group{% if group.context_only %} tl-group-context{% endif %}">
+      <h3>{{ group.decade or 'Undated' }}</h3>
+      <ul>
+        {% for e in group.entries %}
+        {% if e.kind == 'context' %}
+        <li class="tl-context"><span class="tl-label">Place history</span> {{ e.date }}: {{ e.html }}</li>
+        {% else %}
+        <li{% if e.kind == 'event' %} class="tl-event"{% endif %}>{% if e.date %}{{ e.date }}: {% endif %}{{ e.html }}{% if e.people_html %} <span class="tl-people">{{ e.people_html }}</span>{% endif %} {{ e.source_html }}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} (parked {{ e.parked }}){% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
+        {% endif %}
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  </div>
+  </section>
   {% endif %}
 
-  {% if place.notes_html or workbench %}
-  <h2>Research notes{% if workbench %}
+  {% if place.history_html or place.biography_html or place.notes_html or workbench %}
+  <section id="history">
+  <h2>History{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-place-note" style="font-weight:400"
-       data-wb-args='{{ {"place_id": place.display_id} | tojson }}'>add&hellip;</a>{% endif %}</h2>
+       data-wb-args='{{ {"place_id": place.display_id} | tojson }}'>add a note&hellip;</a>{% endif %}</h2>
+  {#- The owner's own words from the place's page (SPEC §15): the rest of
+      its Description, then its Biography, drafts and private notes already
+      cut by the shared reader; Research Notes never reaches the site. -#}
+  {% if place.history_html %}<div class="prose">{{ place.history_html }}</div>{% endif %}
+  {% if place.biography_html %}<div class="prose">{{ place.biography_html }}</div>{% endif %}
   {%- if workbench and place.notes_entries %}
   {#- One edit button per note; the modal rewrites just that entry
       (place.edit_note names it by its exact current text). -#}
@@ -95,70 +160,38 @@
        data-wb-args='{{ {"place_id": place.display_id, "old_text": e.raw} | tojson }}'
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
-  {%- elif place.notes_html %}<div class="prose">{{ place.notes_html }}</div>{% elif workbench %}<p class="empty">(none yet)</p>{% endif %}
+  {%- elif place.notes_html %}<div class="prose place-notes">{{ place.notes_html }}</div>{% endif %}
+  </section>
   {% endif %}
 
-  {% if place.micro %}
-  <h2>Places within</h2>
-  <ul>
-    {% for m in place.micro %}<li>{{ m }}</li>{% endfor %}
-  </ul>
-  {% endif %}
-
-  {% if place.people %}
-  <h2>Who was here</h2>
-  <ul class="place-people">
-    {% for p in place.people %}<li>{{ p.html }}{% if p.ties %}: {{ p.ties }}{% endif %}{% if p.sources_html %} <span class="note">({{ p.sources_html }})</span>{% endif %}</li>{% endfor %}
-  </ul>
-  {% endif %}
-
-  <h2>Through the years</h2>
-  {% if place.claims %}
-  <table class="claims">
-    <thead><tr><th>Type</th><th>Value</th><th>Date</th><th>People</th><th>Source</th></tr></thead>
-    <tbody>
-    {% for c in place.claims %}
-      <tr{% if c.kind == 'name' %} class="place-name-row"{% endif %}>
-        <td>{{ c.type }}</td>
-        <td>{% if c.kind == 'name' %}<em>{{ c.value }}</em>{% else %}{{ c.value }}{% endif %}{% if c.at_html %} at {{ c.at_html }}{% endif %}{% if c.then_name %} <span class="note">(then called {{ c.then_name }})</span>{% endif %}{% if c.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if c.parked %} - parked {{ c.parked }}{% endif %}</span>{% elif c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</td>
-        <td>{{ c.date }}</td>
-        <td>{{ c.persons_html }}</td>
-        <td>{{ c.source_html }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p class="empty">No events recorded at this place yet.</p>
-  {% endif %}
-
-  {% if place.photos %}
-  <h2>Photographs</h2>
-  <div class="photo-strip">
-    {% for p in place.photos %}
-    <figure>
-      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ p.caption or place.name }}"></a>{% endif %}
-      {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
-    </figure>
-    {% endfor %}
-  </div>
-  {%- if place.gallery %}
-  <p class="photo-strip-more"><a href="{{ place.gallery.href }}">See all {{ '{:,}'.format(place.gallery.count) }} photo{{ '' if place.gallery.count == 1 else 's' }}</a></p>
-  {%- endif %}
-  {% endif %}
-
-  {% if place.stories %}
+  {% if place.stories_html or place.stories %}
+  {#- The page's own Stories, then the owner's written stories that mention
+      the place (SPEC §17e), as on a person page. -#}
+  <section id="stories">
   <h2>Stories</h2>
+  {% if place.stories_html %}<div class="prose">{{ place.stories_html }}</div>{% endif %}
+  {%- if place.stories %}
   <ul class="story-list">
     {% for s in place.stories %}<li><a href="{{ s.href }}">{{ s.title }}</a>{% if s.summary %} <span class="index-line">{{ s.summary }}</span>{% endif %}</li>{% endfor %}
   </ul>
+  {%- endif %}
+  </section>
+  {% endif %}
+
+  {% if place.photos %}
+  <section id="photos">
+  <h2>Photographs</h2>
+  {{ photo_strip(place.photos, place.gallery, place.name) }}
+  </section>
   {% endif %}
 
   {% if place.sources %}
+  <section id="records">
   <h2>Sources</h2>
-  <ul class="place-sources">
-    {% for s in place.sources %}<li>{{ s }}</li>{% endfor %}
-  </ul>
+  {{ sources_list(place.sources) }}
+  </section>
   {% endif %}
+
+  {{ cite_line(place.cite_name, site_title, place.last_updated) }}
 </article>
 {% endblock %}
