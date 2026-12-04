@@ -244,6 +244,12 @@ CODE MAP
                                  (`_chart_guesses` adds the workbench's guesses)
     build_charts_page          - charts.html, drawn by vendor/fha-charts.js; the
                                  start person's fan is the no-script fallback
+    _relate_data / build_related_page - related.html ("How are two people
+                                 related?") and data/related-data.js: the dates
+                                 and half-sibling records fha relate's engine
+                                 needs beside the chart data; vendor/fha-relate.js
+                                 answers in the browser (_relate_kin_graph is
+                                 the same graph in Python, for "See how" and tests)
     _make_tree_ctx             - build a tree, write data/tree_*.json, return template ctx
     _copy_vendor               - copy the vendored renderer/adapter into the site
 
@@ -485,6 +491,8 @@ from _lib import (
     kin_graph,
     kin_relationship,
     person_life_dates,
+    KinshipGraph, _kinship_graph_from_rows, _kin_bounds,
+    kinship_answer, kinship_relatives,
     resolve_root_generation,
     root_generation_seed_position,
     humanize_edtf as _humanize_edtf,
@@ -717,6 +725,71 @@ _FAN_DEGREES_DEFAULT = 180
 # The Charts page offers 3 to 6 generations; `site.fan_generations` picks
 # the one it opens on (below 3 opens on 3).
 _CHART_GENERATIONS_MAX = 6
+
+# The "How are two people related?" page (`related.html`). With JavaScript
+# off it lists how the home person's nearest relatives are related to them,
+# the line each person page prints, at most this many, nearest first.
+_RELATE_FALLBACK_MAX = 50
+# How a sentence on that page names a Private card it has to mention ("may
+# instead have been a living relative's wife"). A Private card is never named.
+_RELATE_PRIVATE_NAME = 'a living relative'
+
+
+def _relate_kin_graph(chart: dict, extra: dict) -> KinshipGraph:
+    """The family graph the relationship page works on, built from the two
+    files it loads: `data/chart-data.js` (everyone, with parents and
+    husbands or wives) and `data/related-data.js` (dates and half-sibling
+    records). `vendor/fha-relate.js` builds the same graph from the same
+    files by the same steps, so its answers are `fha relate`'s answers for
+    that graph; the tests run both over every pair to keep it so.
+
+    The rows go through `_lib`'s one rule (`_kinship_graph_from_rows`) in
+    the order `kin_graph` reads the index (person, kind of tie, other
+    person), because the shortest chain takes the first of two equal ones
+    it meets. An unsourced guess (mark 'h', the workbench) is left out, as
+    `fha relate` leaves it out. A Private card is "a living relative" with
+    no sex, and a marriage's dates are already (earliest, latest) days."""
+    people = chart.get('people') or {}
+    dates = {}
+    for a, b, s_lo, s_hi, e_lo, e_hi in extra.get('marriages') or []:
+        dates[frozenset((a, b))] = ((s_lo, s_hi), (e_lo, e_hi))
+    rows: list[dict] = []
+    for key, person in people.items():
+        for tie in person.get('p') or []:
+            if len(tie) > 2 and tie[2] == 'h':
+                continue
+            sub = tie[1] or None
+            rows.append({'person_id': key, 'rel': 'parent', 'other_id': tie[0], 'subtype': sub})
+            rows.append({'person_id': tie[0], 'rel': 'child', 'other_id': key, 'subtype': sub})
+        for tie in person.get('sp') or []:
+            if len(tie) > 2 and tie[2] == 'h':
+                continue
+            start, end = dates.get(frozenset((key, tie[0])), (None, None))
+            rows.append({'person_id': key, 'rel': 'spouse', 'other_id': tie[0],
+                         'date_start': start, 'date_end': end})
+    rows = [r for r in rows if r['person_id'] in people and r['other_id'] in people]
+    rows.sort(key=lambda r: (r['person_id'], r['rel'], r['other_id']))
+    named = {key: {'name': _RELATE_PRIVATE_NAME if p.get('pv') else (p.get('n') or key),
+                   'sex': '' if p.get('pv') else str(p.get('s') or '').upper()}
+             for key, p in people.items()}
+    graph = _kinship_graph_from_rows(named, rows)
+    graph.half_sibling_pairs = {frozenset(pair) for pair in extra.get('half') or []}
+    return graph
+
+
+def _relate_life(extra: dict):
+    """The `life` callable `marriage_answer`'s step-parent date rule reads,
+    from `data/related-data.js`: each person's birth and death as
+    (earliest, latest) days, or None when nothing is written for them."""
+    life = extra.get('life') or {}
+
+    def read(key: str):
+        got = life.get(key)
+        if not got:
+            return None
+        return {'born': (got[0], got[1]),
+                'died': (got[2], got[3]) if len(got) > 2 else None}
+    return read
 
 # Fan geometry, in SVG user units (`_render_fan_svg`). A ring's labels follow
 # the arc while its mid-radius arc is at least _FAN_ARC_MIN long; arc rings are
@@ -5786,6 +5859,10 @@ class _SiteBuilder:
         self._family_cache: dict[str, tuple[str, str]] | None = None
         # The Charts page's data (`_chart_people`), once per build.
         self._chart_cache: dict | None = None
+        # The relationship page's own data (`_relate_data`) and the graph and
+        # life dates built from it (`_relate_graph`), once per build.
+        self._relate_cache: dict | None = None
+        self._relate_graph_cache: tuple | None = None
         # Search's memos (`_vitals_cached`, `_public_other_names`).
         self._vitals_cache: dict[str, dict] = {}
         self._other_names_cache: dict[str, list[tuple[str, str]]] = {}
@@ -15723,8 +15800,11 @@ class _SiteBuilder:
             note = rel_note if self.linked else None
         if lead is None and number is None:
             return None
+        # "See how" opens the relationship page on the two of them.
+        see_how = self._relate_see_how(pid) if lead else None
         return {'lead_html': self._markup(lead) if lead else None,
-                'note': note, 'ahnentafel': number}
+                'note': note, 'ahnentafel': number,
+                'see_how': f'../{see_how}' if see_how else None}
 
     def _apex_ancestor(self, root_pid: str) -> str | None:
         """Walk `parent` edges up from `root_pid` and return the CLOSEST
@@ -17032,6 +17112,213 @@ class _SiteBuilder:
             'pedigree': pedigree,
             'charts': {'start_name': start_name, 'fan': fan, 'generations': generations,
                        'living_option': bool(self.linked), 'drawn': data is not None},
+        })
+
+    # - the "How are two people related?" page (TOOLING §12) -
+
+    def _related_page_built(self) -> bool:
+        """Does this build write related.html? When the Charts page has a
+        data file to work from (`_chart_people`): the page reads it."""
+        return self._chart_people() is not None
+
+    def _relate_data(self) -> dict | None:
+        """The relationship page's own data file, `data/related-data.js`
+        (`window.FHA_RELATE`): what `fha relate`'s engine needs that the
+        Charts page's data file (`_chart_people`, which it also loads) does
+        not carry. Keyed as that file is keyed, so a Private card is `x3`
+        here too, and nothing here is about a Private card:
+
+          home      the home person's key (`_kinship_anchor`), the first
+                    person the page opens on; '' when they are not in the
+                    chart data as a named person
+          life      {key: [born earliest, born latest(, died earliest, died
+                    latest)]}: the days the person's own birth and death
+                    records allow (`person_life_dates`), for the
+                    step-parent date rule.
+          marriages [[a, b, start earliest, start latest, end earliest, end
+                    latest]] for each marriage the chart data draws between
+                    two named people, from `kin_graph`'s marriage dates. The
+                    end is kept only when a death or divorce record the
+                    site may show gives it.
+          half      [[a, b]]: two named people a record the site may show
+                    calls half-siblings.
+
+        On a shared build every date and record here passes
+        `_relate_claim_ok`, the test the timeline and Key facts apply: a
+        claim the site would not show, or would show without its wording
+        because it names a living person, gives nothing.
+
+        Returns None when there is no chart data (no related.html then)."""
+        if self._relate_cache is not None:
+            return self._relate_cache or None
+        chart = self._chart_people()
+        if chart is None:
+            self._relate_cache = {}
+            return None
+        people = chart['people']
+        named = {k for k, p in people.items() if not p.get('pv')}
+        claim_ok = None if self.linked else self._relate_claim_ok
+        life_cache: dict = {}
+        life: dict[str, list] = {}
+        for key in sorted(named):
+            got = person_life_dates(self.conn, key, life_cache, claim_ok=claim_ok)
+            born = _kin_bounds(got.get('born'))
+            died = _kin_bounds(got['died']) if got.get('died') else (None, None)
+            if died != (None, None):
+                life[key] = [born[0], born[1], died[0], died[1]]
+            elif born != (None, None):
+                life[key] = [born[0], born[1]]
+        graph = kin_graph(self.conn, None if self.linked else (
+            lambda r: self._kinship_edge_ok(r) and self._relate_claim_ok(
+                r.get('claim_id'), r.get('source_id'), r.get('status'))))
+        marriages = []
+        for a in sorted(named):
+            for tie in people[a].get('sp') or []:
+                b = tie[0]
+                if b not in named or b <= a or (len(tie) > 2 and tie[2] == 'h'):
+                    continue
+                start, end = graph.spouses.get(a, {}).get(b, (None, None))
+                s_lo, s_hi = _kin_bounds(start)
+                if end and not self.linked:
+                    end = self._relate_marriage_end(a, b, str(end))
+                e_lo, e_hi = _kin_bounds(end)
+                marriages.append([a, b, s_lo, s_hi, e_lo, e_hi])
+        half = sorted(sorted(pair) for pair in graph.half_sibling_pairs
+                      if len(pair) == 2 and set(pair) <= named)
+        anchor = self._kinship_anchor()
+        meta = self.person_meta.get(anchor) if anchor else None
+        home = self._shown_row(meta)['id'] if meta is not None else ''
+        self._relate_cache = {'version': 1, 'home': home if home in named else '',
+                              'life': life, 'marriages': marriages, 'half': half}
+        return self._relate_cache
+
+    def _relate_claim_ok(self, claim_id, source_id, status) -> bool:
+        """May a shared build put a date or a tie from this claim into
+        `data/related-data.js`? Only when the site would show the claim
+        itself: publishable (`_claim_row_is_publishable`: accepted, not
+        restricted, its source not sealed) and not held back or shown
+        without its wording for the people it names (`_claim_verdicts`,
+        the `_lib.claim_people_verdict` rule the timeline and Key facts
+        follow). So a twin's birth record that is also the living twin's
+        own event, or a wedding record naming a living person with no part
+        given, dates nobody. The linked preview reads every claim."""
+        if self.linked:
+            return True
+        if not self._claim_row_is_publishable(claim_id, source_id, status):
+            return False
+        return self._claim_verdicts.get(claim_id) not in (CLAIM_UNWORDED, CLAIM_WITHHELD)
+
+    def _relate_marriage_end(self, a: str, b: str, end: str) -> str | None:
+        """A marriage's end ("earliest/latest", as `kin_graph` gives it) as
+        the shared build may write it: only when a death or divorce record
+        of one of the two that the site may show begins on that day, and
+        then with the latest day those records allow. A sealed divorce
+        record never dates a marriage on the shared site. None otherwise."""
+        earliest = end.split('/')[0]
+        rows = self.conn.execute(
+            '''SELECT DISTINCT c.id, c.source_id, c.status, c.date_max FROM claims c
+               JOIN claim_persons cp ON cp.claim_id = c.id
+               WHERE c.type IN ('death', 'divorce') AND c.status = 'accepted'
+                 AND COALESCE(c.negated, 0) = 0 AND c.date_min = ?
+                 AND cp.person_id IN (?, ?)''', (earliest, a, b)).fetchall()
+        shown = [r for r in rows
+                 if self._relate_claim_ok(r['id'], r['source_id'], r['status'])]
+        if not shown:
+            return None
+        latest = max(r['date_max'] or '9999-12-31' for r in shown)
+        return f"{earliest}/{'..' if latest == '9999-12-31' else latest}"
+
+    def _relate_graph(self) -> tuple | None:
+        """(graph, life) built from the page's two data files
+        (`_relate_kin_graph`, `_relate_life`): the graph the browser works
+        on, so the build can tell whether the page will find a tie."""
+        if self._relate_graph_cache is None:
+            data = self._relate_data()
+            chart = self._chart_people()
+            self._relate_graph_cache = (() if data is None or chart is None else
+                                        (_relate_kin_graph(chart, data), _relate_life(data)))
+        return self._relate_graph_cache or None
+
+    def _relate_see_how(self, pid: str) -> str | None:
+        """The "See how" link beside a person page's relationship line: the
+        relationship page opened on the home person and this person, or
+        None when the page would not find the tie the line names (the line
+        may run through people the page's data leaves out, SPEC §21)."""
+        data = self._relate_data()
+        built = self._relate_graph()
+        if not data or not built or not data['home'] or pid == data['home']:
+            return None
+        graph, life = built
+        card = (self._chart_people() or {}).get('people', {}).get(pid)
+        if card is None or card.get('pv'):
+            return None
+        answer = kinship_answer(graph, pid, data['home'], life=life)
+        if not (answer['blood'] or answer['by_marriage']):
+            return None
+        return f"related.html#a={_urlquote(data['home'])}&b={_urlquote(pid)}"
+
+    def _relate_home_lines(self) -> tuple[str, list[dict]]:
+        """What the relationship page shows with JavaScript off: the home
+        person's name and their nearest relatives with a page, each with the
+        line their own page prints (`_kin_words`), at most
+        `_RELATE_FALLBACK_MAX`.
+
+        Nearest means fewest steps in the line that explains the tie
+        (`kin_relationship`'s path: "wife" is one step, "son's daughter"
+        two), so a husband or wife sits with the parents and children, not
+        after the grandchildren. Ties of one length keep `kinship_relatives`'
+        order: blood first, then the nearer tie by marriage."""
+        kc = self._kinship_context()
+        anchor, graph = kc['anchor'], kc['graph']
+        if not anchor or graph is None or anchor not in self.person_meta:
+            return '', []
+        home_name = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
+        chart = (self._chart_people() or {}).get('people', {})
+
+        def life(p):
+            return person_life_dates(self.conn, p, kc['life_cache'])
+
+        rows = kinship_relatives(graph, anchor, life=life)
+        out: list[tuple[int, dict]] = []
+        for row in rows:
+            pid = row['pid']
+            meta = self.person_meta.get(pid)
+            if (pid not in self.person_pages or meta is None
+                    or self._shown_row(meta)['id'] != pid
+                    or (not self.linked and self._person_is_redacted(meta))):
+                continue
+            found = self._kin_words(pid)
+            if not found:
+                continue
+            path = kin_relationship(graph, anchor, pid, life=life)['path']
+            steps = path.count("'s ") + 1 if path else 0
+            out.append((steps, {
+                'name': self._shown_row(meta)['name'] or fmt_id_display(pid),
+                'href': _rel_href(self.persons_dir / _page_filename(pid), self.out_dir),
+                'years': (chart.get(pid) or {}).get('y') or '',
+                'words': found[0]}))
+        out.sort(key=lambda r: r[0])     # stable: ties keep the order above
+        return home_name, [line for _steps, line in out[:_RELATE_FALLBACK_MAX]]
+
+    def build_related_page(self) -> None:
+        """Write `related.html` and `data/related-data.js` (`_relate_data`).
+        `vendor/fha-relate.js` works out, in the browser, how any two or
+        three people in `data/chart-data.js` are related, with `fha relate`'s
+        words, and draws a tree of only the people who connect them in the
+        Charts page's boxes. A 2,000-person archive has two million pairs,
+        so no answer is written ahead. Without script the page says so and
+        lists the home person's nearest relatives (`_relate_home_lines`)."""
+        self._page_label = 'related.html'
+        data = self._relate_data()
+        if data is None:
+            return
+        self._write_data_js('related-data.js', 'FHA_RELATE', data,
+                            'the relationship page cannot work out how two people are related')
+        home_name, lines = self._relate_home_lines()
+        self._write_page(self.out_dir / 'related.html', 'related.html', {
+            'root_prefix': '.',
+            'nav_current': 'charts',
+            'relate': {'home_name': home_name, 'lines': lines, 'linked': bool(self.linked)},
         })
 
     def _make_tree_ctx(self, seed: str, mode: str, max_hops: int | None,
@@ -19706,6 +19993,8 @@ class _SiteBuilder:
                 # charts.html when there is a home person, and one page per
                 # half century of births.
                 + (1 if self._charts_page_built() else 0) + len(self._birth_periods())
+                # related.html when the Charts page has its data file.
+                + (1 if self._related_page_built() else 0)
                 # one page per written story, and stories.html
                 + len(self._story_views()) + (1 if self._stories_page_built() else 0))
 
@@ -19752,6 +20041,11 @@ class _SiteBuilder:
                 'has_photos': bool(self._galleries()),
                 # The "Charts" link: only when charts.html is built.
                 'has_charts': self._charts_page_built(),
+                # "How are two people related?" links: only when related.html
+                # is built and its pickers have the search list to choose
+                # from. With search off the page is still built for the
+                # "See how" links on person pages, which name both people.
+                'has_related': self.show_search and self._related_page_built(),
                 # The "Stories" link: only when stories.html is built.
                 'has_stories': self._stories_page_built(),
             }
@@ -19831,6 +20125,7 @@ class _SiteBuilder:
         self.build_graves_page()
         self.build_map_page()
         self.build_charts_page()
+        self.build_related_page()
         self.build_discoveries_page()
         if self.show_whats_new:
             self.build_whats_new_page()
@@ -19901,6 +20196,9 @@ class _SiteBuilder:
                 # people born in each half century: cleared so a home person
                 # unset, or a period left empty, loses its page.
                 self.out_dir / 'charts.html', self.born_dir,
+                # The relationship page: cleared so a site left with nobody
+                # to chart loses it.
+                self.out_dir / 'related.html',
                 # Story pages and their index: cleared so a story the owner
                 # stops sharing, or marks private, loses its page.
                 self.stories_dir, self.out_dir / 'stories.html']

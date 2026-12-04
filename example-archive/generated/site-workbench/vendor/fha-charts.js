@@ -459,7 +459,9 @@
     pedigreeSvg: pedigreeSvg, descendantRows: descendantRows, descendantsSvg: descendantsSvg,
     draw: draw, chartTitle: chartTitle, legend: legend, selectionHtml: selectionHtml, tiles: tiles,
     printLines: printLines, tileLines: tileLines,
-    slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords };
+    slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords,
+    // The box parts the relationship page (fha-relate.js) draws with.
+    esc: esc, fit: fit, nameOf: nameOf, yearsOf: yearsOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (!global.document) return;
   global.FhaCharts = api;

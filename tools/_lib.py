@@ -25695,18 +25695,24 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
 
 
 def person_life_dates(conn: sqlite3.Connection, pid: str,
-                      cache: dict | None = None) -> dict:
+                      cache: dict | None = None,
+                      claim_ok: Callable[[Any, Any, Any], bool] | None = None) -> dict:
     """{'born': (lo, hi) | None, 'died': (lo, hi) | None}: the earliest and
     latest day the person's own accepted, non-negated birth and death claims
     allow, the widest span when two records disagree. A record that names
     the person as a parent or witness does not count (`claim_is_own_vital`),
     and neither does a baptism or burial: each only bounds the event from
     one side. `cache` is claim_is_own_vital's. Feeds `marriage_answer`'s
-    step-parent date rule as its `life` callable."""
+    step-parent date rule as its `life` callable.
+
+    `claim_ok(claim_id, source_id, status)`, when given, is asked once per
+    claim, and a claim it refuses is not read: the family site's shared
+    build passes its own rule, so a sealed birth record never sets a date
+    the site writes into a data file."""
     out: dict = {'born': None, 'died': None}
     for ctype, key in (('birth', 'born'), ('death', 'died')):
         rows = conn.execute(
-            '''SELECT DISTINCT c.id, c.date_min, c.date_max FROM claims c
+            '''SELECT DISTINCT c.id, c.date_min, c.date_max, c.source_id, c.status FROM claims c
                JOIN claim_persons cp ON cp.claim_id = c.id
                WHERE cp.person_id = ? AND c.type = ? AND c.status = 'accepted'
                  AND COALESCE(c.negated, 0) = 0
@@ -25714,7 +25720,10 @@ def person_life_dates(conn: sqlite3.Connection, pid: str,
             (pid, ctype)).fetchall()
         los, his = [], []
         for row in rows:
-            cid, dmin, dmax = (tuple(row.values()) if isinstance(row, dict) else tuple(row))[:3]
+            cid, dmin, dmax, sid, status = (
+                tuple(row.values()) if isinstance(row, dict) else tuple(row))[:5]
+            if claim_ok is not None and not claim_ok(cid, sid, status):
+                continue
             if not claim_is_own_vital(conn, pid, cid, ctype, cache):
                 continue
             lo, hi = _kin_bounds((dmin, dmax))
