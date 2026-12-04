@@ -1238,7 +1238,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "0e2ff98384a3c59b02ad8faaa9828b8e0a2097a48f63ae445bfaf1694c45f743",
+      "sha256": "805d6e8dda1cb1cad3dfdb65ba875433e7037f0cf2fa5b350caeb4bb0efbcc4c",
       "spec_version": "2.59",
       "src": "tools/site.py"
     },
