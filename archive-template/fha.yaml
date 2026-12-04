@@ -166,11 +166,10 @@
 #   `fha site` builds the family website. Its settings go under `site:`:
 #   the site's name and banner, who the homepage chart starts from, and the
 #   optional pages and panels you can switch on or off. docs/CUSTOMIZING_SITE.md
-#   lists every one, what it does and its default. Two that are off
-#   unless you switch them on:
+#   lists every one, what it does and its default. One that is off
+#   unless you switch it on:
 #
 # site:
-#   completeness_rings: true
 #   calendar: true
 
 # ── A "Records" line in each person's summary (optional) ──

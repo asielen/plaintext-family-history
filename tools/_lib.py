@@ -33364,9 +33364,11 @@ def place_spans(marks: list[dict]) -> list[dict]:
     lived where and when. One rule, written in TOOLING §12 ("Where they
     lived"), so two pages never draw the same records two ways.
 
-    `marks` are {'key', 'label', 'lo', 'hi'}: one per record, `key` the place
-    as compared (a registered place's id, else its written text), `lo`/`hi`
-    the years the record covers (the same year for an ordinary date). The
+    `marks` are {'key', 'label', 'lo', 'hi'} and an optional 'when': one per
+    record, `key` the place as compared (a registered place's id, else its
+    written text), `lo`/`hi` the years the record covers (the same year for
+    an ordinary date), `when` the record's earliest day ("1870-03-01"), so
+    two records in one year keep the order of their dates. The
     caller has already left out what does not count: a suggested claim, an
     undated one, one with no place, and anything the page may not show.
 
@@ -33376,10 +33378,11 @@ def place_spans(marks: list[dict]) -> list[dict]:
     starts anew, so one record alone is a mark at its year, places that
     alternate break each other's spans, and a gap the records do not cover
     stays a gap. Returns [{'key', 'label', 'lo', 'hi', 'count'}] in date
-    order; `count` is how many records back it. Ties sort by place key, so
-    two builds give the same answer."""
+    order; `count` is how many records back it. Records on one day sort by
+    place key, so two builds give the same answer."""
     out: list[dict] = []
-    for m in sorted(marks, key=lambda m: (m['lo'], m['hi'], str(m['key']))):
+    for m in sorted(marks, key=lambda m: (m['lo'], str(m.get('when') or ''), m['hi'],
+                                          str(m['key']))):
         last = out[-1] if out else None
         if (last is not None and last['key'] == m['key']
                 and m['lo'] - last['hi'] <= PLACE_SPAN_MAX_GAP):

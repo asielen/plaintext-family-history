@@ -77,6 +77,15 @@ class PlaceSpanTests(unittest.TestCase):
         self.assertEqual(place_span_years(1898, 1903), '1898 to 1903')
         self.assertEqual(place_span_years(1880, 1880), '1880')
 
+    def test_one_year_keeps_the_order_of_the_dates_not_the_place_ids(self):
+        # Moved from Zion (March) to Ashby (September) in 1870: Zion first,
+        # though "Ashby" sorts first, so the Zion records still join.
+        marks = [dict(mark('Zion', 1860), when='1860-01-01'),
+                 dict(mark('Zion', 1870), when='1870-03-01'),
+                 dict(mark('Ashby', 1870), when='1870-09-01')]
+        self.assertEqual(shape(place_spans(marks)),
+                         [('Zion', 1860, 1870), ('Ashby', 1870, 1870)])
+
     def test_nothing_in_nothing_out(self):
         self.assertEqual(place_spans([]), [])
 

@@ -127,35 +127,97 @@ class LifeAtAGlanceTests(_Base):
         self._run(linked=False)
         self.assertNotIn('Hiddenvale', self._read(f'persons/{TOM}.html'))
 
-    def test_no_biography_tells_the_life_chapter_by_chapter(self):
+    def test_no_biography_means_no_generated_chapters(self):
+        # The timeline and the strip already tell an unwritten life; the
+        # page adds no chapters that would only repeat them.
         self._thomas()
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        story = page[page.index('id="life-story"'):]
-        self.assertIn('Generated from records, no biography written for this chapter yet.',
-                      story)
-        # The chapter for Fairview holds the 1874 election; the strip links it.
-        self.assertIn('Fairview, Ohio <span class="chapter-years">1874 to 80</span>', story)
-        self.assertLess(story.index('Fairview, Ohio'), story.index('Elected Clerk'))
-        strip = self._strip(page)
-        anchor = strip[strip.index('href="#chapter-') + 7:]
-        anchor = anchor[:anchor.index('"')]
-        self.assertIn(f'id="{anchor}"', story)
-        # Life at a glance comes before the life story, as the menu says.
-        self.assertLess(page.index('Life at a glance</h2>'), page.index('Life story</h2>'))
+        self.assertNotIn('Generated from records', page)
+        self.assertNotIn('id="life-story"', page)
+        self.assertNotIn('href="#chapter-', page)
 
-    def test_a_written_biography_is_the_life_story(self):
+    def test_a_written_biography_is_the_life_story_with_no_jump_links(self):
         self._seed_person(TOM, 'Thomas Hartley', surname='Hartley',
                           body='# Thomas\n\n## Biography\nThomas kept the books.\n')
         self._seed_source('s-1111111111', 'Census', source_type='census', people=(TOM,))
         self._claim('c-0000000001', 'census', 'Census', '1860', 'Madison')
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        self.assertIn('Thomas kept the books.', page)
-        self.assertNotIn('Generated from records', page)
-        # No chapter to jump to: the strip names the years without a link.
-        self.assertNotIn('href="#chapter-', page)
+        story = page[page.index('id="life-story"'):]
+        self.assertIn('Thomas kept the books.', story)
+        self.assertNotIn('href="#', self._strip(page))
+        self.assertLess(page.index('Life at a glance</h2>'), page.index('Life story</h2>'))
 
+    def test_an_address_counts_as_its_town(self):
+        """214 North 5th Street is within Fairview and has no place inside
+        it: the strip says Fairview, and the 1871 and 1885 records join."""
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-2222222222', 'Notes', source_type='other', people=(TOM,))
+        self.conn.execute("INSERT INTO places(id, name, hierarchy) VALUES "
+                          "('l-1111111111', 'Fairview', 'Fairview, Kansas')")
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, within) VALUES "
+                          "('l-2222222222', '214 N 5th St', '214 N 5th St, Fairview, Kansas', "
+                          "'l-1111111111')")
+        self._claim('c-0000000001', 'residence', 'Married there', '1871', None,
+                    source='s-2222222222')
+        self._claim('c-0000000002', 'residence', 'Lived at 214 North 5th Street', '1885', None,
+                    source='s-2222222222')
+        self.conn.execute("UPDATE claims SET place_id = 'l-1111111111' WHERE id = 'c-0000000001'")
+        self.conn.execute("UPDATE claims SET place_id = 'l-2222222222', "
+                          "place_text = '214 North 5th Street' WHERE id = 'c-0000000002'")
+        self._run(linked=False)
+        strip = self._strip(self._read(f'persons/{TOM}.html'))
+        self.assertIn('1871 to 85', strip)
+        self.assertIn('Fairview', strip)
+        self.assertNotIn('5th', strip)
+
+    def test_a_town_with_places_inside_it_is_not_folded(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-2222222222', 'Notes', source_type='other', people=(TOM,))
+        self.conn.execute("INSERT INTO places(id, name, hierarchy) VALUES "
+                          "('l-0000000001', 'Kansas', 'Kansas')")
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, within) VALUES "
+                          "('l-1111111111', 'Fairview', 'Fairview, Kansas', 'l-0000000001')")
+        self.conn.execute("INSERT INTO places(id, name, hierarchy, within) VALUES "
+                          "('l-2222222222', '214 N 5th St', '214 N 5th St', 'l-1111111111')")
+        self._claim('c-0000000001', 'residence', 'Lived', '1871', None, source='s-2222222222')
+        self.conn.execute("UPDATE claims SET place_id = 'l-1111111111' WHERE id = 'c-0000000001'")
+        self._run(linked=False)
+        strip = self._strip(self._read(f'persons/{TOM}.html'))
+        self.assertIn('Fairview', strip)
+
+    def test_someone_known_only_from_censuses_is_not_almost_nothing(self):
+        self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Census', source_type='census', people=(TOM,))
+        self._claim('c-0000000001', 'census', 'Census', '1860', 'Madison')
+        self._claim('c-0000000002', 'census', 'Census', '1870', 'Madison')
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        self.assertIn('1860 to 70', self._strip(page))
+        self.assertNotIn('Almost nothing is recorded', page)
+        self.assertNotIn('No dated events recorded yet', page)
+        # The one note speaks only of the strip: there is no timeline line.
+        note = page[page.index('class="note glance-note'):]
+        note = note[:note.index('</p>')]
+        self.assertNotIn('beside the timeline', note)
+        self.assertNotIn('lighter lines', note)
+        self.assertNotIn('<div class="timeline">', page)
+
+    def test_one_note_explains_the_family_lines_and_the_strip(self):
+        self._thomas()
+        self._seed_person('p-bbbbbbbbbb', 'Ethel Hartley', surname='Hartley', sex='F')
+        self._seed_rel(TOM, 'child', 'p-bbbbbbbbbb')
+        self._seed_rel('p-bbbbbbbbbb', 'parent', TOM)
+        self._seed_claim('c-0000000009', 's-2222222222', 'birth', 'Ethel born', date_edtf='1872',
+                         persons=('p-bbbbbbbbbb',), roles={'p-bbbbbbbbbb': 'child'})
+        self._seed_claim('c-0000000010', 's-2222222222', 'birth', 'Thomas born',
+                         date_edtf='1840', persons=(TOM,), roles={TOM: 'child'})
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        self.assertEqual(page.count('class="note glance-note'), 1)
+        self.assertEqual(page.count('lighter lines'), 1)
+        self.assertIn('beside the timeline', page)
 
 if __name__ == '__main__':
     unittest.main()

@@ -7973,11 +7973,8 @@ class _SiteBuilder:
         # family came from", "Who overlapped", the family explorer) are gone
         # from the page; a Charts page of its own is the place for charts.
         family_tree = self._person_family_tree(pid, page_dir)
-        # Where the person lived (the place strip) and, with no written
-        # biography, the life story told from the records chapter by chapter.
+        # Where the person lived: the place strip beside the timeline.
         lived = self._person_places_lived(pid, page_dir)
-        chapters = ([] if biography_html or not lived
-                    else self._life_chapters(timeline, lived))
 
         ctx = {
             'display_id': fmt_id_display(pid), 'name': name,
@@ -7992,7 +7989,6 @@ class _SiteBuilder:
             'kinship': self._person_kinship(pid),
             'family_tree': family_tree,
             'lived': lived,
-            'chapters': chapters,
             'summary': summary,
             # The page header (#606): one line of years and age, the
             # owner's summary, and a page with almost nothing on it says so.
@@ -8004,7 +8000,9 @@ class _SiteBuilder:
             'alt_labelled': [a for a in alt_names if a.split(' ', 1)[0] in ('né', 'née', 'later')],
             'alt_plain': [a for a in alt_names if a.split(' ', 1)[0] not in ('né', 'née', 'later')],
             'given': _invite_name(name),
-            'thin': not (biography_html or stories_html
+            # A strip of places is something known: a person known only
+            # from censuses is not "almost nothing".
+            'thin': not (biography_html or stories_html or lived
                          or any(g['entries'] for g in timeline)),
             'last_updated': self._person_last_reviewed(pid),
             'burial_visit': self._burial_visit(pid, page_dir),
@@ -9743,7 +9741,7 @@ class _SiteBuilder:
         registered id, else by its written text, and named the way the
         timeline names it (a link only to a place with a page).
 
-        Returns [{'label' (Markup), 'years', 'lo', 'hi', 'anchor'}]."""
+        Returns [{'label' (Markup), 'years', 'lo', 'hi'}]."""
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
@@ -9753,6 +9751,8 @@ class _SiteBuilder:
             "AND ((c.place_id IS NOT NULL AND c.place_id != '') "
             "     OR (c.place_text IS NOT NULL AND TRIM(c.place_text) != '')) "
             f"{living_filter} ORDER BY c.id", (pid,)).fetchall()
+        parents = {normalize_id(str(m['within'])) for m in self.place_meta.values()
+                   if m['within']}
         marks = []
         for r in rows:
             if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
@@ -9765,64 +9765,25 @@ class _SiteBuilder:
             years = self._claim_years(r['date_edtf'], r['date_min'])
             if years is None:
                 continue
-            key = r['place_id'] or ' '.join(str(r['place_text']).lower().split())
+            lid = r['place_id'] or None
+            if lid and lid in self.place_meta and lid not in parents:
+                # An address (a place within another, with none inside it)
+                # counts as the town it is in: the strip says Fairview, not
+                # the house on North 5th Street.
+                within = normalize_id(str(self.place_meta[lid]['within'] or ''))
+                if within and within in self.place_meta:
+                    lid = within
+            key = lid or ' '.join(str(r['place_text']).lower().split())
             marks.append({'key': key, 'lo': years[0], 'hi': years[1],
-                          'label': (r['place_text'], r['place_id'])})
+                          'when': r['date_min'] or '',
+                          'label': (None if lid != r['place_id'] else r['place_text'], lid)})
         out = []
-        for i, s in enumerate(place_spans(marks), start=1):
+        for s in place_spans(marks):
             text, lid = s['label']
             out.append({'label': self._place_html(text, lid, page_dir),
                         'years': place_span_years(s['lo'], s['hi']),
-                        'lo': s['lo'], 'hi': s['hi'], 'anchor': f'lived-{i}'})
+                        'lo': s['lo'], 'hi': s['hi']})
         return out
-
-    def _life_chapters(self, timeline: list[dict], lived: list[dict]) -> list[dict]:
-        """The life story told from the records, for a person with no
-        written biography: one chapter for each place the person lived (the
-        place strip's marks and spans), headed by the place and its years,
-        holding the timeline's lines from those years. A line from years no
-        place covers goes in a chapter of its own, headed by its years, and
-        undated lines come last. Each chapter says it was generated from the
-        records (TOOLING §12)."""
-        chapters: list[dict] = []
-        for group in timeline:
-            for e in group['entries']:
-                if e.get('kind') == 'context':
-                    continue
-                years = self._claim_years(e.get('date'), None)
-                if years is None:
-                    key, seg = 'undated', None
-                else:
-                    seg = next((s for s in lived if s['lo'] <= years[0] <= s['hi']), None)
-                    key = seg['anchor'] if seg else 'gap'
-                if not chapters or chapters[-1]['key'] != key:
-                    chapters.append({'key': key, 'place': seg, 'entries': [],
-                                     'lo': years[0] if years else None,
-                                     'hi': years[1] if years else None})
-                c = chapters[-1]
-                c['entries'].append(e)
-                if years:
-                    c['lo'], c['hi'] = min(c['lo'], years[0]), max(c['hi'], years[1])
-        for c in chapters:
-            if c['place'] is not None:
-                c['heading'] = c['place']['label']
-                c['years'] = c['place']['years']
-                c['anchor'] = c['place']['anchor']
-            elif c['key'] == 'undated':
-                c['heading'], c['years'], c['anchor'] = 'Undated', '', None
-            else:
-                c['heading'] = 'Where is not recorded'
-                c['years'] = place_span_years(c['lo'], c['hi'])
-                c['anchor'] = None
-        # A place lived in twice makes two chapters; only the first carries
-        # the strip's anchor.
-        seen = set()
-        for c in chapters:
-            if c['anchor'] in seen:
-                c['anchor'] = None
-            elif c['anchor']:
-                seen.add(c['anchor'])
-        return chapters
 
     def _family_events(self, pid: str) -> dict:
         """The family rows for one person's timeline, under this build's
@@ -10547,12 +10508,13 @@ class _SiteBuilder:
             lead = _cap(word('parent', nature))
             groups: dict[tuple, list[str]] = {}
             for kid in kids:
+                # Only a parent tied to the child the same way the person is
+                # ("by birth" with "by birth"): a stepmother is not named as
+                # the mother of her husband's son.
                 co = tuple(sorted(
-                    r['other_id'] for r in self.conn.execute(
-                        "SELECT DISTINCT other_id FROM relationships "
-                        "WHERE person_id = ? AND rel = 'parent'", (kid,))
-                    if r['other_id'] != pid and shown(r['other_id'])
-                    and tie_ok(kid, 'parent', r['other_id'])))
+                    other for other, kind in self._parent_natures(kid).items()
+                    if other != pid and kind == nature and shown(other)
+                    and tie_ok(kid, 'parent', other)))
                 groups.setdefault(co, []).append(kid)
             if len(groups) < 2:
                 names = [self._child_text(k, page_dir) for k in kids]
@@ -10576,8 +10538,9 @@ class _SiteBuilder:
                 kid = r['other_id']
                 if kid == pid or kid in family or kid in step or not shown(kid):
                     continue
-                if not tie_ok(s, 'child', kid):
-                    continue
+                # The spouse's own tie to the child is judged by the family
+                # graph, built under the same edge test: a sealed tie gives
+                # no step relationship to find.
                 rel = kin_relationship(kin, kid, pid, life=lambda p: person_life_dates(
                     self.conn, p, self._family_life_cache))
                 if rel['kind'] == 'step' and not rel['note']:
@@ -10586,6 +10549,22 @@ class _SiteBuilder:
             names = [self._child_text(k, page_dir) for k in self._by_life(step)]
             out.append(f'{_cap(word("parent", "step"))} of {_and_list(names)}.')
         return [self._markup(s) for s in out]
+
+    def _parent_natures(self, kid: str) -> dict:
+        """{parent: nature} for one child's recorded parents: None for a
+        tie by birth, else the tie's own word ('step', 'adoptive', ...).
+        A parent backed by one record of birth and one of a step tie is a
+        parent by birth, as `_lib.close_family` reads it."""
+        out: dict = {}
+        for r in self.conn.execute(
+                "SELECT r.other_id AS other_id, c.subtype AS subtype FROM relationships r "
+                "LEFT JOIN claims c ON r.claim_id = c.id "
+                "WHERE r.person_id = ? AND r.rel = 'parent' ORDER BY r.other_id", (kid,)):
+            nature = (None if is_genetic_parent_subtype(r['subtype'])
+                      else str(r['subtype']).strip().lower())
+            if r['other_id'] not in out or nature is None:
+                out[r['other_id']] = nature
+        return out
 
     def _by_name(self, pids: list[str]) -> list[str]:
         """Parents in a steady order: the father before the mother, then by
@@ -10744,7 +10723,7 @@ class _SiteBuilder:
         if any(x['step'] for x in boxes):
             key.append('A dashed box is a stepchild.')
         if any(x['kind'] == 'private' for x in boxes):
-            key.append('"Private" is a living relative.')
+            key.append('"Private" is a relative who is living, or whose living status is not known.')
         if any(x['kind'] == 'empty' for x in boxes):
             key.append('"Not recorded" is a parent the records do not name yet.')
         return {'views': views, 'default': default, 'key': ' '.join(key)}
@@ -10804,7 +10783,11 @@ class _SiteBuilder:
             e = child_entry(ch, False)
             if e is None:
                 continue
-            home = next((s for s in spouse_ids if s in ch.get('co_parents', [])), None)
+            # The child hangs under the marriage of a parent tied to them by
+            # birth, as the person is: never under a stepmother's marriage.
+            natures = self._parent_natures(ch['id'])
+            home = next((s for s in spouse_ids if s in ch.get('co_parents', [])
+                         and s in natures and natures[s] is None), None)
             (groups[home] if home else other).append(e)
         out = []
         for s in spouses:
@@ -10831,7 +10814,6 @@ class _SiteBuilder:
             "AND rel = 'spouse'", (pid,)) if r['other_id'] != pid}
         dates = {s: self._marriage_start(pid, s) for s in shown_ids}
         numbered = (len(shown_ids) > 1 and set(shown_ids) == all_spouses
-                    and set(spouse_ids) == set(shown_ids)
                     and all(dates.values()))
         out = {}
         for i, s in enumerate(shown_ids):

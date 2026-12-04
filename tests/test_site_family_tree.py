@@ -137,7 +137,7 @@ class FamilyTreeTests(_Base):
         self.assertEqual(hour.count('ftree-private'), 2)
         # A living wife's marriage gives no year.
         self.assertNotIn('married', hour)
-        self.assertIn('Private&#34; is a living relative.', tree)
+        self.assertIn('Private&#34; is a relative who is living, or whose living status is not known.', tree)
         # Nothing is walked below a Private box.
         self.assertNotIn('ftree-view-descendants', tree)
 
@@ -160,6 +160,71 @@ class FamilyTreeTests(_Base):
         self._run(linked=False)
         page = self._read('persons/p-aaaaaaaaaa.html')
         self.assertNotIn('class="family-tree"', page)
+
+    def _calvin_two_wives(self, louisa_first):
+        """Calvin married Louisa and Harriet; Warren is Harriet's son and
+        Louisa's stepson. With Louisa as the first wife, a child hung under
+        the first marriage that lists him would land under hers."""
+        self._seed_person('p-3333333333', 'Calvin Hartley', surname='Hartley')
+        self._seed_person('p-1111111111', 'Louisa Denton', surname='Denton', sex='F')
+        self._seed_person('p-7777777777', 'Harriet Webb', surname='Webb', sex='F')
+        self._seed_person('p-6666666666', 'Warren Hartley', surname='Hartley')
+        first, second = ((('p-1111111111', '1890-01-01'), ('p-7777777777', '1898-01-01'))
+                         if louisa_first else
+                         (('p-7777777777', '1890-01-01'), ('p-1111111111', '1898-01-01')))
+        for wife, date in (first, second):
+            self._spouses('p-3333333333', wife, date)
+        self._parent('p-6666666666', 'p-3333333333')
+        self._parent('p-6666666666', 'p-7777777777')
+        self._seed_source('s-5555555555', 'Obituary', source_type='newspaper')
+        self._seed_claim('c-5555555555', 's-5555555555', 'relationship', 'Her stepson',
+                         subtype='step', persons=('p-6666666666', 'p-1111111111'),
+                         roles={'p-6666666666': 'child', 'p-1111111111': 'parent'})
+        self._parent('p-6666666666', 'p-1111111111', claim_id='c-5555555555')
+
+    def test_a_son_hangs_under_his_own_mothers_marriage_not_his_stepmothers(self):
+        self._calvin_two_wives(louisa_first=True)
+        self._run(linked=False)
+        hour = self._view(self._tree(self._read('persons/p-3333333333.html')), 'hourglass')
+        louisa = hour[hour.index('Louisa Denton'):hour.index('Harriet Webb')]
+        harriet = hour[hour.index('Harriet Webb'):]
+        self.assertNotIn('Warren Hartley', louisa)
+        self.assertIn('Warren Hartley', harriet)
+
+    def _three_wives(self, *, third_living=False, undated=False):
+        self._seed_person('p-aaaaaaaaaa', 'Arthur Bell', surname='Bell')
+        self._seed_person('p-bbbbbbbbbb', 'Ann Bell', surname='Bell', sex='F')
+        self._seed_person('p-cccccccccc', 'Beth Bell', surname='Bell', sex='F')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1950-01-01')
+        self._spouses('p-aaaaaaaaaa', 'p-cccccccccc', None if undated else '1960-01-01')
+        if third_living:
+            # Living and not known to be an adult: left out, no box at all.
+            self._seed_person('p-dddddddddd', 'Living Cora', surname='Bell', sex='F',
+                              living='true')
+            self._spouses('p-aaaaaaaaaa', 'p-dddddddddd', '1970-01-01')
+
+    def test_marriages_are_numbered_when_all_are_shown_and_dated(self):
+        self._three_wives()
+        self._run(linked=False)
+        tree = self._tree(self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertIn('married 1950, first marriage', tree)
+        self.assertIn('married 1960, second marriage', tree)
+
+    def test_a_marriage_left_out_takes_the_numbers_away(self):
+        self._three_wives(third_living=True)
+        self._run(linked=False)
+        tree = self._tree(self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertIn('married 1950', tree)
+        self.assertNotIn('first marriage', tree)
+        self.assertNotIn('Living Cora', tree)
+
+    def test_an_undated_marriage_takes_the_numbers_away(self):
+        self._three_wives(undated=True)
+        self._run(linked=False)
+        tree = self._tree(self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertIn('married 1950', tree)
+        self.assertNotIn('first marriage', tree)
+        self.assertNotIn('second marriage', tree)
 
     def test_one_view_has_no_switch(self):
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
