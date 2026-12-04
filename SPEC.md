@@ -35,7 +35,7 @@ The standard is *good-enough* research practice, kept maintainable and searchabl
 3. **Every important fact is traceable to a source.**
 4. **Folder location is for human browsing; metadata carries meaning.** Folder trees are projections: regenerable, rearrangeable, never the only carrier of a relationship.
 5. **Stay light.** Long-term durability beats short-term interface convenience. The right answer is usually simple and boring at the archive layer, with optional sophistication above it.
-6. **A human's change is intentional.** When a person changes something by hand (a record, a keyword, a photo placed on a page), the tools take it as meant. They check it and flag what looks wrong, and never undo or override it. Privacy rules govern what the tools choose on their own; a choice a person made explicitly stands, with a warning.
+6. **A human's change is intentional.** When a person changes something by hand (a record, a keyword, a photo placed on a page), the tools take it as meant. They check it and flag what looks wrong, and never undo or override it. Privacy rules govern what the tools choose on their own; a choice a person made explicitly stands, with a warning. A link is the tools' reference, not the owner's words: a link to a living or restricted person reads "Living Person" or "Restricted Person" on shared output, while a name typed as plain text is published as written.
 
 ## 3. The four layers
 
