@@ -415,6 +415,7 @@ from _lib import (
     PLACE_PAGE_PUBLISHED_SECTIONS,
     place_page_path,
     prose_person_anonymizer,
+    home_moved_section_links, home_moved_section_message,
     public_prose_sections,
     prose_section,
     read_household,
@@ -16200,17 +16201,26 @@ class _SiteBuilder:
             elif self._shown_row(meta)['id'] not in self.person_pages:
                 problem = ('has no page on the site yet. Give them a full record with '
                            '`fha person promote`')
-            if problem:
-                self.messages.append(
-                    f'WARNING: fha.yaml site.featured_person {fmt_id_display(pid)} {problem}; '
-                    "featuring the home person's nearest ancestor who has died instead.")
-            else:
+            if not problem:
                 chosen = self._shown_row(meta)['id']
+        else:
+            problem = None
         if chosen is None:
             seed = self._home_seed()
             found = self._apex_ancestor(seed) if seed else None
             if found is not None and self._shown_row(self.person_meta[found])['id'] in self.person_pages:
                 chosen = self._shown_row(self.person_meta[found])['id']
+            if problem:
+                # Say what the page shows instead, in the words of the rule.
+                if chosen is None:
+                    instead = 'the homepage has no featured ancestor'
+                elif seed and chosen == self._shown_row(self.person_meta[seed])['id']:
+                    instead = 'featuring the home person instead'
+                else:
+                    instead = "featuring the home person's nearest ancestor who has died instead"
+                self.messages.append(
+                    f'WARNING: fha.yaml site.featured_person {fmt_id_display(pid)} {problem}; '
+                    f'{instead}.')
         if chosen is None:
             return None
         row = self.person_meta[chosen]
@@ -16523,6 +16533,11 @@ class _SiteBuilder:
                     # pending draft the moment any small homepage edit was
                     # applied, bypassing `fha confirm draft` entirely.
                     body_as_written = body
+                    # Links written for the old layout (`#tree`, `#people`)
+                    # are his words: say where each should point instead.
+                    moved = home_moved_section_links(body)
+                    if moved:
+                        self.messages.append('WARNING: ' + home_moved_section_message(moved))
                     # Fail-closed on `<!-- AI-DRAFT ... -->`: unaccepted drafts
                     # must not slip into the homepage prose, and a damaged marker
                     # withholds the whole intro rather than leak partial draft.

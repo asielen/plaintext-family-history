@@ -18,7 +18,7 @@ There are five places. All are plain files you edit in a normal text editor (Not
 
 ### 1. The homepage welcome: `notes/home.md`
 
-Your archive comes with a `notes/home.md` file holding some starter text. Rewrite it in your own words: who the archive is for, where the family comes from, what a visitor is looking at. It's ordinary Markdown, so you can use headings, links and paragraphs, and you can put a **photo** in the text (see below). Whatever you write here appears on the homepage, under the featured article and the ways into the site.
+Your archive comes with a `notes/home.md` file holding some starter text. Rewrite it in your own words: who the archive is for, where the family comes from, what a visitor is looking at. It's ordinary Markdown, so you can use headings, links and paragraphs, and you can put a **photo** in the text (see below). Whatever you write here appears on the homepage, under the featured article and the ways into the site. An older `home.md` may link to parts of the homepage that are now pages of their own, such as `[family tree](#tree)`, `[people](#people)` or `[sources](#sources)`. Those links go nowhere now; `fha site` and `fha lint` say which ones, and you point them at `charts.html`, `people.html` or `sources.html` instead.
 
 The assistant can draft or polish it with you. It's the first thing a visitor reads, so put it in your own voice.
 

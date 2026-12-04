@@ -328,7 +328,8 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; mar
 .home-welcome { flex: 3 1 22rem; display: flex; flex-direction: column; justify-content: center; }
 .home-welcome h1 { margin: var(--space-1) 0 var(--space-3); }
 .home-lede { font-size: var(--text-lg); max-width: 35rem; margin: 0 0 var(--space-4); }
-.site-search.home-search { position: relative; margin: 0; max-width: 35rem; width: 100%; }
+.site-search.home-search { position: relative; margin: 0; max-width: 35rem; width: 100%;
+                           order: 0; align-self: stretch; }   /* not the header box's place */
 .site-search.home-search input { width: 100%; font-size: var(--text-base); padding: 0.6em 0.2em; }
 .home-examples { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
 .home-ancestor { flex: 1 1 16rem; max-width: 26rem; display: flex; flex-direction: column;

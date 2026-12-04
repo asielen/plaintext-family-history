@@ -239,6 +239,18 @@ class BannerTests(unittest.TestCase):
         self.assertRegex(img, r'position:\s*absolute')
 
 
+class HomeSearchTests(unittest.TestCase):
+    """The home page's search box sits under the welcome, full width, in
+    its place in the column. The header box's rule (`order: -1`, pushed to
+    the right) matches it too, so its own rule undoes both."""
+
+    def test_home_search_keeps_its_place_and_width(self):
+        rule = _rule(_css(), '.site-search.home-search')
+        self.assertTrue(rule, '.site-search.home-search rule not found')
+        self.assertRegex(rule, r'(?<![-\w])order:\s*0')
+        self.assertRegex(rule, r'align-self:\s*stretch')
+
+
 class IconTests(unittest.TestCase):
     """Each icon is a drawing beside a word, hidden from screen readers, so
     the page reads the same without it."""
