@@ -120,6 +120,21 @@
     </div>
   </section>
 
+  {% if home_stories %}
+  <section class="home-section" aria-labelledby="home-stories">
+    <h2 id="home-stories">Stories</h2>
+    <ul class="story-cards">
+      {% for s in home_stories %}<li><a class="story-card" href="{{ s.href }}">
+        <span class="story-card-title">{{ s.title }}</span>
+        {% if s.summary %}<span class="story-card-summary">{{ s.summary }}</span>{% endif %}
+        {% if s.years %}<span class="story-card-years">{{ s.years }}</span>{% endif %}
+      </a></li>
+      {% endfor %}
+    </ul>
+    <p><a href="stories.html">All stories</a></p>
+  </section>
+  {% endif %}
+
   <div class="home-intro">{{ intro }}</div>
 
   {% if workbench and week_calendar %}
