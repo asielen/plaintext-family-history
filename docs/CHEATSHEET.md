@@ -155,7 +155,7 @@ A clipping that names nobody in your family is filed as `ephemera`: kept and sea
 
 1. **Nothing becomes a fact until *you* accept it.** The assistant only suggests.
 2. **Photos are never renamed in your library.** Drop them in as they are; their ID is stored inside the file.
-3. **Mark anything private with `restricted`.** A person, a fact, a source, an event or an old name marked restricted stays in your archive and is left out of anything you share. A place marked restricted (a relative's current address) keeps its name wherever a record writes it, but the family website gives it no page or map pin. An address entered inside its town (`within:`) where only living or private people are recorded is kept off the same way with no marker, for as long as that is all it holds; `restricted: true` is the only sure way to keep a place off. Write `restricted: false` on a town's entry if it was caught by mistake.
+3. **Mark anything private with `restricted`.** A person, a fact, a source, an event or an old name marked restricted stays in your archive and is left out of anything you share. A place marked restricted (a relative's current address) is never named on the family website or in a GEDCOM or WikiTree export: a record there shows the town it sits in, and the place gets no page or map pin. Words you typed that do not spell out the whole registered place show as you typed them. An address entered inside its town (`within:`) where only living or private people are recorded is kept off the same way with no marker, for as long as that is all it holds; `restricted: true` is the only sure way to keep a place off. Write `restricted: false` on a town's entry if it was caught by mistake.
 
 ---
 
