@@ -4,7 +4,7 @@ What the owner would notice: a story he wrote in notes/narratives/, a census
 page's household he typed out, a one-line summary on a person or a series
 name on an event, written so the tools cannot read it, would simply never
 show on the family site. `fha lint` now says so, naming the file and the fix
-(W191 a story, W192 a household, W193 a summary or series line), and the
+(W191 a story, W192 a household, W193 a summary, series or newspaper line), and the
 readers the site will use read each one the same way every time.
 
 Run: py -3.14 -m unittest tests.test_story_records -v
@@ -74,6 +74,26 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(n['date'], '1868/1871')
         self.assertIs(n['share'], True)
         self.assertEqual(n['people'], [PID])
+
+    def test_a_story_reads_its_author_and_the_day_it_was_written(self):
+        n = self._narrative('---\ntitle: A\nauthor: "[[p-de957bcda1|Thomas]]"\n'
+                            'created: 2026-12-04\n---\n')
+        self.assertEqual(n['problems'], [])
+        self.assertEqual(n['author'], '[[p-de957bcda1|Thomas]]')
+        self.assertEqual(n['created'], '2026-12-04')
+        quoted = self._narrative("---\ntitle: A\nauthor: Alex Bradford\ncreated: '2026-01-05'\n---\n")
+        self.assertEqual((quoted['author'], quoted['created']), ('Alex Bradford', '2026-01-05'))
+        bare = self._narrative('---\ntitle: A\n---\n')
+        self.assertEqual((bare['author'], bare['created']), (None, None))
+
+    def test_an_author_or_created_the_site_cannot_read_says_so(self):
+        for line in ('author:\n  - Alex\n  - Sam\n', 'created: last spring\n',
+                     'created: 2026-02-30\n', 'created: 2026-12\n'):
+            with self.subTest(line):
+                n = self._narrative(f'---\ntitle: A\n{line}---\n')
+                key = line.split(':')[0]
+                self.assertTrue(any(f'`{key}' in p for p in n['problems']), n['problems'])
+                self.assertIsNone(n[key])
 
     def test_a_story_is_not_shared_unless_it_says_true(self):
         self.assertIs(self._narrative('---\ntitle: A\n---\n')['share'], False)
@@ -271,6 +291,35 @@ class LintTests(unittest.TestCase):
         for field in ('summary', 'series', 'title'):
             with self.subTest(field):
                 self.assertIn(f'{field}:', messages)
+
+    def test_W191_an_author_on_several_lines_or_an_unreadable_created(self):
+        self._write('notes/narratives/west.md',
+                    '---\ntitle: West\nauthor: [Alex, Sam]\ncreated: someday\n---\n\n# West\n')
+        messages = ' '.join(f.message for f in self._codes('W191'))
+        self.assertIn('`author:`', messages)
+        self.assertIn('`created: someday`', messages)
+
+    def test_W157_a_hash_that_cuts_a_story_author(self):
+        self._write('notes/narratives/west.md',
+                    '---\ntitle: West\nauthor: Lodge #12 secretary\n---\n\n# West\n')
+        self.assertIn('author:', ' '.join(f.message for f in self._codes('W157')))
+
+    def test_W193_a_newspaper_name_written_as_a_list(self):
+        self._write(f'sources/census/census_{SID}.md',
+                    _source('').replace('source_type: census\n',
+                                        'source_type: newspaper\nnewspaper: [Champion, Gazette]\n'))
+        messages = [f.message for f in self._codes('W193')]
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn('newspaper:', messages[0])
+
+    def test_a_newspaper_name_on_one_line_is_quiet(self):
+        self._write(f'sources/census/census_{SID}.md',
+                    _source('').replace('source_type: census\n',
+                                        'source_type: newspaper\nnewspaper: Fairview Champion\n'))
+        self.assertEqual(self._codes('W193'), [])
+        self.assertEqual(_lib.newspaper_name('Fairview Champion'), 'Fairview Champion')
+        for value in (None, '', ['a'], {'a': 1}, True):
+            self.assertIsNone(_lib.newspaper_name(value))
 
     def test_W193_a_series_written_as_a_list(self):
         self._write('events/reunion_e-5h4rq3mh5j.md',

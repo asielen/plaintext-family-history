@@ -421,6 +421,7 @@ from _lib import (
     prose_person_anonymizer,
     public_prose,
     NARRATIVES_REL, narrative_paths, read_narrative, narrative_is_restricted,
+    newspaper_name,
     WIKILINK_RE,
     home_moved_section_links, home_moved_section_message,
     public_prose_sections,
@@ -5642,6 +5643,8 @@ class _SiteBuilder:
         # The owner's written stories this build gives a page (`_story_views`).
         self._stories_cache: dict[str, dict] | None = None
         self._newspapers_cache: list[str] | None = None
+        # A source's `newspaper:` (SPEC §14), read from its record once.
+        self._paper_names: dict[str, str] = {}
         # Which photos that are not sources reach a shared site (SPEC §21):
         # only those marked `PUBLISH: Family Site`, unless `site: photos: all`.
         self.site_photos_mode, _albums, photo_warnings = site_photo_settings(fha_config)
@@ -8248,8 +8251,10 @@ class _SiteBuilder:
             'date': row['date_edtf'] or '', 'repository': row['repository'] or '',
             # `repository:` is where the record is kept or was found
             # (an archive, a website, "family collection"), for a newspaper
-            # as for anything else: never the paper it was printed in.
+            # as for anything else: never the paper it was printed in, which
+            # is `newspaper:` (SPEC §14).
             'repository_label': 'Held at',
+            'newspaper': self._paper_name(sid),
             'reliability': _reliability_words(row['source_class'],
                                               {str(c['information'] or '').strip().lower()
                                                for c in shown_rows}),
@@ -16238,12 +16243,14 @@ class _SiteBuilder:
         preview and workbench read every narrative with a title (drafts
         still cut; fenced words kept).
 
-        Each view: {'slug', 'rel', 'title', 'summary', 'date', 'body',
-        'people', 'places', 'events', 'sources'}. The four lists are the
-        mentions: the frontmatter's link lists, then the links in the
-        published prose, each once, kept only when this build shows the
-        record (a person the shared site withholds is never in them, with
-        no placeholder or count). A narrative that cannot be read, or has no
+        Each view: {'slug', 'rel', 'title', 'summary', 'author', 'date',
+        'created', 'body', 'people', 'places', 'events', 'sources'}. The
+        `author:` byline goes through `_plain_line` like the title, so a
+        linked living author reads `[Living Person]` and a typed name prints
+        as written. The four lists are the mentions: the frontmatter's link
+        lists, then the links in the published prose, each once, kept only
+        when this build shows the record (a person the shared site withholds
+        is never in them, with no placeholder or count). A narrative that cannot be read, or has no
         `title:`, has no page; the build says so once (`fha lint`'s W191
         says the same)."""
         if self._stories_cache is not None:
@@ -16276,7 +16283,8 @@ class _SiteBuilder:
             views[slug] = {'slug': slug, 'rel': rel,
                            'title': self._plain_line(story['title']),
                            'summary': self._plain_line(story['summary']),
-                           'date': story['date'],
+                           'author': self._plain_line(story['author']),
+                           'date': story['date'], 'created': story['created'],
                            'body': text.strip(), **mentions}
         self._stories_cache = views
         return views
@@ -16414,14 +16422,21 @@ class _SiteBuilder:
         return [slug for slug, v in self._sorted_stories() if rid in v[kind]]
 
     def _sorted_stories(self) -> list[tuple[str, dict]]:
-        """The story pages in the order the Stories index lists them: by the
-        years they cover, the latest first (undated last), then by title."""
-        def key(item):
+        """The story pages in the order the Stories index lists them: the
+        newest written first, by `created:` (SPEC §17e); then the stories
+        with no `created:`, by the years they cover, the latest first
+        (undated last); ties by title."""
+        def period(item):
             v = item[1]
             lo = edtf_bounds(v['date'])[0] if v['date'] else None
             year = int(str(lo)[:4]) if lo and str(lo)[:4].isdigit() else None
             return (year is None, -(year or 0), v['title'].lower(), item[0])
-        return sorted(self._story_views().items(), key=key)
+        stories = sorted(self._story_views().items(), key=period)
+        # A stable sort keeps the period order among stories written the
+        # same day; `created:` is YYYY-MM-DD, so the text sorts as the day.
+        written = sorted((i for i in stories if i[1]['created']),
+                         key=lambda i: i[1]['created'], reverse=True)
+        return written + [i for i in stories if not i[1]['created']]
 
     def _story_links(self, slugs: list[str], page_dir: Path) -> list[dict]:
         """[{'title', 'href', 'summary'}] for the given story pages."""
@@ -16490,6 +16505,7 @@ class _SiteBuilder:
         self._write_page(page_dir / f'{slug}.html', 'story.html', {
             'root_prefix': '..', 'nav_current': 'stories',
             'story': {'title': view['title'], 'summary': view['summary'],
+                      'author': view['author'],
                       'years': _story_years(view['date']),
                       'body': self._markup(body), 'sources': sources,
                       'source_count': len(sources), **mentions}})
@@ -16498,7 +16514,8 @@ class _SiteBuilder:
 
     def _newspaper_stories(self, page_dir: Path) -> list[dict]:
         """The Stories index's "Short newspaper stories": every newspaper
-        source the site lists, oldest first, as [{'title', 'href', 'date'}].
+        source the site lists, oldest first, as [{'title', 'href', 'date',
+        'paper'}], `paper` the newspaper it was printed in (`_paper_name`).
         Held to the featured article's gates (`_public_newspapers`), so a
         record naming someone living, even unnamed on its page, is not here."""
         out = []
@@ -16507,6 +16524,7 @@ class _SiteBuilder:
             out.append({'title': self._plain_line(row['title']) or fmt_id_display(sid),
                         'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
                         'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
+                        'paper': self._paper_name(sid),
                         'sort': (str(row['date_min'] or '9999'), sid)})
         out.sort(key=lambda a: a['sort'])
         for a in out:
@@ -16669,12 +16687,14 @@ class _SiteBuilder:
                 continue
             out.append({
                 'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
-                # A link typed into the title or the holder reads as words, a
-                # linked living or restricted person as the redaction label
-                # (`_plain_line`); the card and its list in the page print text.
+                # A link typed into the title or the paper's name reads as
+                # words, a linked living or restricted person as the redaction
+                # label (`_plain_line`); the card and its list print text.
                 'title': self._plain_line(row['title']) or fmt_id_display(sid),
                 'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
-                'where': self._plain_line(str(row['repository'] or '')) or '',
+                # The paper it was printed in; `repository:` says where the
+                # clipping is kept, which a reader of the card does not need.
+                'where': self._paper_name(sid),
                 'opening': _opening_lines(transcript['text'], _FEATURED_OPENING_WORDS),
                 'words': words,
                 'sort': (str(row['date_min'] or '9999'), sid),
@@ -16683,6 +16703,24 @@ class _SiteBuilder:
         for a in out:
             del a['sort']
         return out
+
+    def _paper_name(self, sid: str) -> str:
+        """The newspaper a source was printed in, from its `newspaper:`
+        (SPEC §14), as plain words (`_plain_line`), or '' when it names none
+        or its record cannot be read (its own page says so). Read from the
+        record once a build: the index does not carry the field."""
+        if sid not in self._paper_names:
+            name = None
+            row = self.source_meta.get(sid)
+            if row is not None and row['path']:
+                try:
+                    rec = read_record(self.archive_root / row['path'],
+                                      on_decode_error=lambda _p: None)
+                    name = newspaper_name((rec.get('meta') or {}).get('newspaper'))
+                except Exception:
+                    name = None
+            self._paper_names[sid] = self._plain_line(name) or ''
+        return self._paper_names[sid]
 
     def _family_lines(self) -> list[dict]:
         """"Start with a family line": the family names the site shows the

@@ -6,6 +6,7 @@ source_type: newspaper
 source_date: '1948-03-04'
 source_class: original
 repository: family collection (clipping)
+newspaper: Fairview Gazette
 citation: >
   "Mrs. Louisa Hartley," Fairview Gazette, 4 March 1948, p. 2 (fictional example record).
 people:
