@@ -136,6 +136,13 @@
     return pins;
   }
 
+  /* Does every pin show its name? With up to `labelAll` pins (the family
+   * map's own limit) the names fit; past that a name shows on the pin
+   * pointed at or chosen. */
+  function labelsAll(pins, labelAll) {
+    return pins <= (labelAll || 12);
+  }
+
   /* What a key does in the viewer showing photo `at` of `count`:
    * {at, close}, or null for a key it does not use. The arrows stop at the
    * first and last photo; Escape closes. */
@@ -148,18 +155,133 @@
 
   /* Where Tab goes from stop `i` of `n` in the viewer, so focus never
    * leaves it while it is open: from the last to the first (and, with
-   * Shift, the first to the last), else -1 for the browser's own move. */
+   * Shift, the first to the last); from outside the stops (the viewer
+   * itself, or the page after a click on the picture) to the first or, with
+   * Shift, the last; else -1 for the browser's own move. */
   function trapFocus(i, n, shift) {
     if (!n) return -1;
+    if (i < 0) return shift ? n - 1 : 0;
     if (!shift && i === n - 1) return 0;
-    if (shift && i <= 0) return n - 1;
+    if (shift && i === 0) return n - 1;
     return -1;
+  }
+
+  /* The photo viewer, built in `doc` (the page's document, or a stand-in
+   * for the tests). `list()` gives the photos as currently listed.
+   *
+   * The keys are heard on the whole document while it is open, so they
+   * work wherever focus is: on a button, on the viewer itself after a
+   * click on the picture, or on the page. The viewer can take focus
+   * itself (tabindex -1) and takes it on open, so opening the last photo,
+   * or the only one, never focuses a button that is about to be disabled;
+   * and a button about to be disabled hands focus to the viewer first. */
+  function viewer(list, doc) {
+    function el(tag, cls, text) {
+      var node = doc.createElement(tag);
+      if (cls) node.className = cls;
+      if (text) node.textContent = text;
+      return node;
+    }
+    var box = el('div', 'lightbox');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', 'Photo viewer');
+    box.setAttribute('tabindex', '-1');
+    box.hidden = true;
+    var figure = el('figure', 'lightbox-figure');
+    var img = el('img');
+    figure.appendChild(img);
+    var caption = el('figcaption');
+    figure.appendChild(caption);
+    box.appendChild(figure);
+    var tools = el('p', 'lightbox-tools');
+    var where = el('span', 'lightbox-where');
+    var prev = el('button', 'btn', 'Previous');
+    var next = el('button', 'btn', 'Next');
+    var flip = el('button', 'btn', 'View the back');
+    var page = el('a', 'btn', "Open this photo's page");
+    var close = el('button', 'btn', 'Close');
+    [prev, next, flip, close].forEach(function (b) { b.type = 'button'; });
+    [where, prev, next, flip, page, close].forEach(function (n) {
+      tools.appendChild(n);
+      tools.appendChild(doc.createTextNode(' '));
+    });
+    box.appendChild(tools);
+    doc.body.appendChild(box);
+    var at = -1, back = false, opener = null;
+
+    function disable(button, off) {
+      if (off && doc.activeElement === button) box.focus();
+      button.disabled = off;
+    }
+    function show() {
+      var rows = list();
+      var row = rows[at];
+      if (!row) return;
+      img.src = back && row.b ? row.b : (row.w || row.t);
+      img.alt = (back ? 'Back: ' : '') + (row.c || 'Photo');
+      caption.textContent = [row.c, row.y, row.n].filter(Boolean).join(', ');
+      where.textContent = (at + 1) + ' of ' + rows.length;
+      disable(prev, at <= 0);
+      disable(next, at >= rows.length - 1);
+      if (!row.b && doc.activeElement === flip) box.focus();
+      flip.hidden = !row.b;
+      flip.textContent = back ? 'View the front' : 'View the back';
+      page.href = row.h;
+    }
+    function onKey(ev) {
+      if (box.hidden) return;
+      if (ev.key === 'Tab') {
+        // Focus stays inside the viewer while it is open.
+        var stops = Array.prototype.filter.call(
+          box.querySelectorAll('button, a[href]'),
+          function (n) { return !n.hidden && !n.disabled; });
+        var to = trapFocus(stops.indexOf(doc.activeElement), stops.length, ev.shiftKey);
+        if (to >= 0) { ev.preventDefault(); stops[to].focus(); }
+        return;
+      }
+      var move = viewerKey(at, list().length, ev.key);
+      if (!move) return;
+      ev.preventDefault();
+      if (move.close) shut();
+      else if (move.at !== at) step(move.at - at);
+    }
+    function open(i, from) {
+      at = i;
+      back = false;
+      opener = from || null;
+      box.hidden = false;
+      doc.body.classList.add('lightbox-open');
+      show();
+      box.focus();
+      doc.addEventListener('keydown', onKey);
+    }
+    function shut() {
+      box.hidden = true;
+      doc.body.classList.remove('lightbox-open');
+      doc.removeEventListener('keydown', onKey);
+      if (opener && opener.focus) opener.focus();
+    }
+    function step(d) {
+      var n = at + d;
+      if (n < 0 || n >= list().length) return;
+      at = n;
+      back = false;
+      show();
+    }
+    prev.addEventListener('click', function () { step(-1); });
+    next.addEventListener('click', function () { step(1); });
+    flip.addEventListener('click', function () { back = !back; show(); });
+    close.addEventListener('click', shut);
+    box.addEventListener('click', function (ev) { if (ev.target === box) shut(); });
+    return { open: open, box: box, state: function () { return { at: at, back: back, open: !box.hidden }; } };
   }
 
   if (typeof module === 'object' && module.exports) {
     module.exports = { galleryConfig: galleryConfig, numbered: numbered,
                        placeCounts: placeCounts, clusterPins: clusterPins,
-                       viewerKey: viewerKey, trapFocus: trapFocus,
+                       viewerKey: viewerKey, trapFocus: trapFocus, viewer: viewer,
+                       labelsAll: labelsAll,
                        CLUSTER_PX: CLUSTER_PX };
     return;
   }
@@ -206,94 +328,6 @@
     }
   }
 
-  /* The photo viewer. `list()` gives the photos as currently listed. */
-  function viewer(list) {
-    var box = el('div', 'lightbox');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-modal', 'true');
-    box.setAttribute('aria-label', 'Photo viewer');
-    box.hidden = true;
-    var figure = el('figure', 'lightbox-figure');
-    var img = el('img');
-    figure.appendChild(img);
-    var caption = el('figcaption');
-    figure.appendChild(caption);
-    box.appendChild(figure);
-    var tools = el('p', 'lightbox-tools');
-    var where = el('span', 'lightbox-where');
-    var prev = el('button', 'btn', 'Previous');
-    var next = el('button', 'btn', 'Next');
-    var flip = el('button', 'btn', 'View the back');
-    var page = el('a', 'btn', "Open this photo's page");
-    var close = el('button', 'btn', 'Close');
-    [prev, next, flip, close].forEach(function (b) { b.type = 'button'; });
-    [where, prev, next, flip, page, close].forEach(function (n) {
-      tools.appendChild(n);
-      tools.appendChild(document.createTextNode(' '));
-    });
-    box.appendChild(tools);
-    document.body.appendChild(box);
-    var at = -1, back = false, opener = null;
-
-    function show() {
-      var rows = list();
-      var row = rows[at];
-      if (!row) return;
-      img.src = back && row.b ? row.b : (row.w || row.t);
-      img.alt = (back ? 'Back: ' : '') + (row.c || 'Photo');
-      caption.textContent = [row.c, row.y, row.n].filter(Boolean).join(', ');
-      where.textContent = (at + 1) + ' of ' + rows.length;
-      prev.disabled = at <= 0;
-      next.disabled = at >= rows.length - 1;
-      flip.hidden = !row.b;
-      flip.textContent = back ? 'View the front' : 'View the back';
-      page.href = row.h;
-    }
-    function open(i, from) {
-      at = i;
-      back = false;
-      opener = from || null;
-      box.hidden = false;
-      document.body.classList.add('lightbox-open');
-      show();
-      next.focus();
-    }
-    function shut() {
-      box.hidden = true;
-      document.body.classList.remove('lightbox-open');
-      if (opener && opener.focus) opener.focus();
-    }
-    function step(d) {
-      var n = at + d;
-      if (n < 0 || n >= list().length) return;
-      at = n;
-      back = false;
-      show();
-    }
-    prev.addEventListener('click', function () { step(-1); });
-    next.addEventListener('click', function () { step(1); });
-    flip.addEventListener('click', function () { back = !back; show(); });
-    close.addEventListener('click', shut);
-    box.addEventListener('click', function (ev) { if (ev.target === box) shut(); });
-    box.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Tab') {
-        // Focus stays inside the viewer while it is open.
-        var stops = Array.prototype.filter.call(
-          box.querySelectorAll('button, a[href]'),
-          function (n) { return !n.hidden && !n.disabled; });
-        var to = trapFocus(stops.indexOf(document.activeElement), stops.length, ev.shiftKey);
-        if (to >= 0) { ev.preventDefault(); stops[to].focus(); }
-        return;
-      }
-      var move = viewerKey(at, list().length, ev.key);
-      if (!move) return;
-      ev.preventDefault();
-      if (move.close) shut();
-      else if (move.at !== at) step(move.at - at);
-    });
-    return { open: open };
-  }
-
   /* The Map view: the world outline from fha-map.js, a pin per place (or
    * cluster) for the photos as filtered, sized by count. */
   function mapView(root, data, index, listed) {
@@ -315,7 +349,10 @@
         var xy = view.projection([data.places[p].lo, data.places[p].la]);
         return { place: +p, x: xy[0], y: xy[1], count: tally.counts[p] };
       });
-      clusterPins(points, CLUSTER_PX).forEach(function (pin) {
+      var pins = clusterPins(points, CLUSTER_PX);
+      // Few pins: each shows its name, as on the family map (map-few).
+      view.svg.classed('map-few', labelsAll(pins.length, api.LABEL_ALL));
+      pins.forEach(function (pin) {
         var names = pin.places.map(function (p) { return data.places[p].n; });
         var label = names.length > 1 ? names[0] + ' and ' + (names.length - 1) + ' more' : names[0];
         var key = pin.places.slice().sort(function (a, b) { return a - b; }).join(',');
@@ -373,7 +410,7 @@
     }
 
     var grid = root.querySelector('[data-index-list]');
-    var light = viewer(function () { return current; });
+    var light = viewer(function () { return current; }, document);
     grid.addEventListener('click', function (ev) {
       var a = ev.target.closest && ev.target.closest('a[data-row], .gallery-tile a');
       if (!a || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return;

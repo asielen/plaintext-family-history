@@ -211,8 +211,43 @@ class GalleryScriptTests(unittest.TestCase):
 
     def test_focus_stays_inside_the_viewer(self):
         got = self.run_node('return [g.trapFocus(4, 5, false), g.trapFocus(0, 5, true),'
-                            ' g.trapFocus(2, 5, false), g.trapFocus(-1, 5, true)];')
-        self.assertEqual(got, [0, 4, -1, 4])
+                            ' g.trapFocus(2, 5, false), g.trapFocus(-1, 5, true),'
+                            ' g.trapFocus(-1, 5, false)];')
+        self.assertEqual(got, [0, 4, -1, 4, 0])
+
+    def test_a_map_of_few_pins_names_every_pin(self):
+        got = self.run_node('return [g.labelsAll(1, 12), g.labelsAll(12, 12), g.labelsAll(13, 12)];')
+        self.assertEqual(got, [True, True, False])
+        # The gallery's map sets the family map's class, so the names show.
+        self.assertIn("classed('map-few'", GALLERY_JS.read_text(encoding='utf-8'))
+
+    def test_the_viewer_ground_is_opaque_on_a_dark_screen(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'@media \(prefers-color-scheme: dark\) \{ \.lightbox \{ background: #000; \} \}')
+
+    def test_the_keyboard_keeps_working_whatever_has_focus(self):
+        # tests/js/viewer_harness.js drives the real viewer over a stand-in DOM.
+        r = subprocess.run(['node', str(ROOT / 'tests' / 'js' / 'viewer_harness.js')],
+                           capture_output=True, text=True, check=True)
+        got = json.loads(r.stdout)
+        # Opening the last photo, or the only one, focuses the viewer, never
+        # a disabled button, and the arrows and Escape work.
+        self.assertEqual(got['lastFocus'], 'viewer')
+        self.assertEqual(got['lastAfterLeft'], 1)
+        self.assertTrue(got['lastClosed'])
+        self.assertFalse(got['oneFocusDisabled'])
+        self.assertTrue(got['oneClosed'])
+        # Next disables itself at the last photo and hands focus on first.
+        self.assertEqual(got['nextAt'], 2)
+        self.assertEqual(got['nextFocus'], 'viewer')
+        self.assertEqual(got['nextAfterLeft'], 1)
+        # A click on the picture left focus on the page: the keys still
+        # work, Tab goes back into the viewer, and once it is closed the
+        # page has its keys back.
+        self.assertEqual(got['clickAt'], 2)
+        self.assertEqual(got['clickTab'], 'Previous')
+        self.assertTrue(got['clickClosed'])
+        self.assertFalse(got['closedKeyHandled'])
 
 
 if __name__ == '__main__':

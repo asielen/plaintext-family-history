@@ -588,6 +588,9 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .lightbox a, .lightbox .btn { color: #f2f1ee; }
 .lightbox .btn[disabled] { opacity: 0.5; }
 body.lightbox-open { overflow: hidden; }
+/* On a dark screen the page behind is near-black too: an opaque ground keeps
+   the viewer from blending into it. */
+@media (prefers-color-scheme: dark) { .lightbox { background: #000; } }
 
 /* Source scan thumbnail at the head of a record - same floated-plate visual
    language as .person-portrait, but its own class: this one wraps an <img> +

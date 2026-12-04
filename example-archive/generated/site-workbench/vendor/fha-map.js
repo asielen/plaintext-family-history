@@ -590,7 +590,7 @@
   }
 
   // A photo gallery's Map view draws on the same outline (fha-gallery.js).
-  window.FhaMap = {worldView: worldView, pinRadius: pinRadius};
+  window.FhaMap = {worldView: worldView, pinRadius: pinRadius, LABEL_ALL: LABEL_ALL};
 
   document.addEventListener('DOMContentLoaded', function () {
     var box = document.getElementById('fha-map');
