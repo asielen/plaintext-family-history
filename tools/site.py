@@ -233,6 +233,11 @@ CODE MAP
                                  list for the home pedigree hub only
     _hub_siblings              - #115: the home pedigree hub's own siblings -
                                  everyone else sharing one of its recorded parents
+    _family_pages              - the couples with a family group page (both shown,
+                                 married by a tie the build may draw)
+    build_family_pages         - families/{a}_{b}.html, a printable family group
+                                 sheet (_family_member, _family_children,
+                                 _couple_marriage, _family_updated)
     _chart_people              - the Charts page's one data file (data/chart-data.js):
                                  everyone a chart may draw, with parents and
                                  spouses, through the shared tree rule
@@ -1054,6 +1059,14 @@ def _plain_record_read_trouble(rec: dict | None, trouble: str) -> str:
 
 def _today() -> str:
     return datetime.date.today().isoformat()
+
+
+def _long_date(iso: str | None) -> str:
+    """'2026-03-04' as '4 March 2026'; '' for anything not a full date."""
+    m = re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', str(iso or '').strip())
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        return ''
+    return f'{int(m.group(3))} {_MONTH_NAMES[int(m.group(2)) - 1]} {m.group(1)}'
 
 
 # ── The `restricted` marker (SPEC §19, §21) ────────────────────────────────────
@@ -5838,6 +5851,8 @@ class _SiteBuilder:
         # The person page's ancestor fan: its angle and how many generations.
         self.fan_degrees, self.fan_generations, fan_warnings = _fan_settings(site_cfg)
         self._switch_warnings += fan_warnings
+        # The couples with a family group page (`_family_pages`), once per build.
+        self._family_cache: dict[str, tuple[str, str]] | None = None
         # The Charts page's data (`_chart_people`), once per build.
         self._chart_cache: dict | None = None
         # The relationship page's own data (`_relate_data`) and the graph and
@@ -5893,6 +5908,7 @@ class _SiteBuilder:
         # One page per event the shared reader shows (SPEC §21a), at
         # events/{e-id}.html: the id alone, since the file name carries the title.
         self.events_dir = out_dir / 'events'
+        self.families_dir = out_dir / 'families'   # family group pages
         # One page per photo the site shows (TOOLING §12, "Photo pages"), at
         # photos/{hash}.html: never the file name, which often names people.
         self.photos_dir = out_dir / 'photos'
@@ -9108,6 +9124,8 @@ class _SiteBuilder:
             'family_sentences': self._person_family_sentences(pid, page_dir),
             'kinship': self._person_kinship(pid),
             'family_tree': family_tree,
+            # One family group page link per marriage that has one.
+            'family_groups': self._person_family_groups(pid, page_dir),
             # The key this person has on the Charts page (data/chart-data.js).
             'chart_id': pid,
             'lived': lived,
@@ -11800,6 +11818,273 @@ class _SiteBuilder:
         except ValueError:
             return False
         return bool(hi) and hi < when
+
+    # - family group pages (TOOLING §12, "Family group page") -
+
+    def _family_pages(self) -> dict[str, tuple[str, str]]:
+        """{page key: (husband, wife)} for every couple that gets a family
+        group page: two people the site shows in full (dead and
+        publishable, `_tree_card_kind` 'shown'), joined by a marriage the
+        build may draw (`_build_family_wings`, the person page's own tree
+        rule), at least one of whom has a page. A marriage to a living,
+        restricted or by-request person gets no page, so nothing is said
+        about who they married. A person married twice has a page for each
+        marriage. Worked out once, before any page links to one, so a link
+        never points at a page that was not built.
+
+        The key is the two ids in order (`p-a_p-b`). The pair is in the
+        order the page names them (`_family_roles`): a recorded man first,
+        else a recorded woman second, else the order of the ids."""
+        if self._family_cache is not None:
+            return self._family_cache
+        couples: dict[str, tuple[str, str]] = {}
+        for pid in sorted(self.person_pages):
+            if self._tree_card_kind(pid) != 'shown':
+                continue
+            wings = self._build_family_wings(pid, self.persons_dir, private_cards=True)
+            for s in wings['spouses']:
+                other = s.get('id')
+                # A workbench guess (an unsourced `relationships:` entry) is
+                # not a marriage the records show: no sheet for it.
+                if (not other or s.get('private') or s.get('redacted') or s.get('hypothesis')
+                        or self._tree_card_kind(other) != 'shown'):
+                    continue
+                a, b = sorted((pid, other))
+                couples[f'{a}_{b}'] = self._family_roles(a, b)[0]
+        self._family_cache = couples
+        return couples
+
+    def _family_roles(self, a: str, b: str) -> tuple[tuple[str, str], tuple[str, str]]:
+        """The order a family group page names a couple in, and the word
+        over each: ((first, second), (word, word)). A man the records call
+        male is first and labelled "Husband"; a woman they call female is
+        second and labelled "Wife". Anyone whose sex is not recorded, and
+        both of a couple of one sex, are labelled "Spouse", so a wife is
+        never put in the husband's box by a guess. With no man or woman to
+        place, the ids decide the order."""
+        def sex(p: str) -> str:
+            meta = self.person_meta.get(p)
+            return ((meta['sex'] if meta is not None else '') or '').strip().upper()[:1]
+        sa, sb = sex(a), sex(b)
+        if sa == 'M' and sb != 'M':
+            first, second = a, b
+        elif sb == 'M' and sa != 'M':
+            first, second = b, a
+        elif sb == 'F' and sa != 'F':
+            first, second = a, b
+        elif sa == 'F' and sb != 'F':
+            first, second = b, a
+        else:
+            return (a, b), ('Spouse', 'Spouse')
+        words = ('Husband' if sex(first) == 'M' else 'Spouse',
+                 'Wife' if sex(second) == 'F' else 'Spouse')
+        return (first, second), words
+
+    def _family_href(self, a: str, b: str, page_dir: Path) -> str | None:
+        """The link to the family group page of `a` and `b`, from `page_dir`,
+        or None when the couple has none."""
+        x, y = sorted((a, b))
+        key = f'{x}_{y}'
+        if key not in self._family_pages():
+            return None
+        return _rel_href(self.families_dir / f'{key}.html', page_dir)
+
+    def _person_family_groups(self, pid: str, page_dir: Path) -> list[dict]:
+        """The person page's links to their family group pages, one per
+        marriage that has one, in marriage order: [{'href', 'spouse'}]."""
+        spouses = [b if a == pid else a for a, b in self._family_pages().values()
+                   if pid in (a, b)]
+        out = []
+        for s in self._marriage_order(pid, spouses):
+            name = self._shown_row(self.person_meta[s])['name'] or fmt_id_display(s)
+            out.append({'href': self._family_href(pid, s, page_dir), 'spouse': name})
+        return out
+
+    def _couple_marriage(self, a: str, b: str, page_dir: Path) -> dict:
+        """The marriage of `a` and `b` as their family group page states it:
+        {'when', 'place' (HTML), 'event' ({'href', 'title'} or None)}. Read
+        from the accepted marriage claims naming both that the build may
+        show, the most exact first (`vital_pick_key`, the summary box's
+        pick); the event link only for an event the shared reader shows."""
+        rows = self.conn.execute(
+            "SELECT c.id, c.type, c.value, c.date_edtf, c.date_min, c.date_max, c.place_id, "
+            "c.place_text, c.source_id, c.confidence, c.status FROM claims c "
+            "JOIN claim_persons x ON x.claim_id = c.id AND x.person_id = ? "
+            "JOIN claim_persons y ON y.claim_id = c.id AND y.person_id = ? "
+            "WHERE c.type = 'marriage' AND c.status = 'accepted' "
+            "AND COALESCE(c.negated, 0) = 0 ORDER BY c.id", (a, b)).fetchall()
+        rows = [r for r in rows
+                if self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])
+                and self._claim_verdicts.get(r['id']) != CLAIM_WITHHELD
+                and self._claim_marries(r['id'], a, b)]
+        out = {'when': '', 'place': '', 'event': None}
+        if not rows:
+            when = self._marriage_start(a, b)
+            out['when'] = when[:4] if when else ''
+            return out
+        r = sorted(rows, key=vital_pick_key)[0]
+        out['when'] = r['date_edtf'] or ''
+        out['place'] = self._place_html(r['place_text'], r['place_id'], page_dir)
+        ids = {normalize_id(str(x['id'])) for x in rows}
+        for eid in sorted(self.event_views):
+            ev = self.event_views[eid]
+            if ids & {normalize_id(str(c)) for c in ev.claims}:
+                out['event'] = {'href': _rel_href(self.events_dir / _page_filename(eid), page_dir),
+                                'title': ev.title}
+                break
+        return out
+
+    def _claim_marries(self, claim_id: str, a: str, b: str) -> bool:
+        """Does this marriage claim marry `a` and `b` to each other? A
+        child's marriage record often names the parents too, and must not
+        date their own marriage (`spouse_parties`, the index's rule)."""
+        pairs = claim_role_pairs(
+            (r['person_id'], r['role']) for r in self.conn.execute(
+                'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
+                (claim_id,)))
+        couple = set(spouse_parties(pairs))
+        return a in couple and b in couple
+
+    def _shown_parent_natures(self, kid: str) -> dict:
+        """`_parent_natures` read only from the records this build may show:
+        a sealed record never decides whether a child is the couple's, or
+        whether the sheet calls them adopted or foster."""
+        out: dict = {}
+        for r in self.conn.execute(
+                "SELECT r.other_id AS other_id, r.claim_id AS claim_id, c.subtype AS subtype, "
+                "c.source_id AS source_id, c.status AS status FROM relationships r "
+                "LEFT JOIN claims c ON r.claim_id = c.id "
+                "WHERE r.person_id = ? AND r.rel = 'parent' ORDER BY r.other_id", (kid,)):
+            if not self.linked and r['status'] is not None and not self._claim_row_is_publishable(
+                    r['claim_id'], r['source_id'], r['status']):
+                continue
+            nature = (None if is_genetic_parent_subtype(r['subtype'])
+                      else str(r['subtype']).strip().lower())
+            if r['other_id'] not in out or nature is None:
+                out[r['other_id']] = nature
+        return out
+
+    def _family_member(self, pid: str, page_dir: Path) -> dict:
+        """One husband or wife on a family group page: name, link, years,
+        father and mother (each a box from the same Private-card walk the
+        family tree uses), and a link to the parents' own family page."""
+        ahnen, _missing = self._build_ahnentafel(pid, 2, page_dir, private_cards=True)
+        me = self._chart_entry(pid, page_dir)
+
+        def parent(num: int) -> dict | None:
+            e = ahnen.get(num)
+            if e is None or (e.get('redacted') and not e.get('private')):
+                return None
+            # "Father" or "Mother" only when the records give the sex; a
+            # parent placed in the slot by elimination, or a Private card,
+            # is a "Parent".
+            word = ('Father' if num == 2 else 'Mother') if e.get('sex_derived') else 'Parent'
+            if e.get('private'):
+                return {'name': 'Private', 'url': None, 'private': True, 'word': word}
+            return {'name': e.get('name') or '', 'url': e.get('url'), 'private': False,
+                    'word': word}
+
+        father, mother = parent(2), parent(3)
+        up = None
+        fa, mo = ahnen.get(2, {}).get('pid'), ahnen.get(3, {}).get('pid')
+        if fa and mo and father and mother and not father['private'] and not mother['private']:
+            up = self._family_href(fa, mo, page_dir)
+        return {'name': me['name'], 'url': me['url'],
+                'years': _chart_lifespan(me.get('dates'), ' to '),
+                'father': father, 'mother': mother, 'parents_family': up,
+                'father_word': father['word'] if father else 'Father',
+                'mother_word': mother['word'] if mother else 'Mother'}
+
+    def _family_children(self, husband: str, wife: str, page_dir: Path) -> list[dict]:
+        """The couple's children for the family group sheet, oldest first:
+        every child either parent's tree shows with the other parent as
+        their other parent, neither tie a step tie. A living adult is a row
+        reading "Private" and nothing else; a living child not known to be
+        an adult, and a restricted or by-request child, is left out with no
+        row and no count (`_build_family_wings` with Private cards)."""
+        found: dict[str, dict] = {}
+        for me, other in ((husband, wife), (wife, husband)):
+            for ch in self._build_family_wings(me, page_dir, private_cards=True)['children']:
+                if other not in ch.get('co_parents', []) or ch['id'] in found:
+                    continue
+                natures = self._shown_parent_natures(ch['id'])
+                if 'step' in (natures.get(husband), natures.get(wife)):
+                    continue
+                found[ch['id']] = ch
+        rows = []
+        for ch in self._by_life_entries(list(found.values())):
+            if ch.get('private'):
+                rows.append({'private': True})
+                continue
+            natures = self._shown_parent_natures(ch['id'])
+            nature = natures.get(husband) or natures.get(wife) or ''
+            married = []
+            families = []
+            for s in self._build_family_wings(ch['id'], page_dir, private_cards=True)['spouses']:
+                if s.get('private'):
+                    married.append({'name': 'Private', 'url': None})
+                    continue
+                if s.get('redacted'):
+                    continue
+                married.append({'name': s.get('name') or '', 'url': s.get('url')})
+                href = self._family_href(ch['id'], s['id'], page_dir)
+                if href:
+                    families.append({'href': href, 'spouse': s.get('name') or ''})
+            rows.append({'private': False, 'name': ch.get('name') or '', 'url': ch.get('url'),
+                         'years': _chart_lifespan(ch.get('dates'), ' to '),
+                         'nature': {'adoptive': 'adopted'}.get(nature, nature),
+                         'married': married, 'families': families})
+        return rows
+
+    def _family_updated(self, husband: str, wife: str) -> str | None:
+        """The page's "last updated" date: the newest review date of an
+        accepted claim naming the husband or the wife that the build may
+        show. A date from the records, never the build's own date, so two
+        builds of one archive write the same page."""
+        best = None
+        for r in self.conn.execute(
+                "SELECT DISTINCT c.id, c.source_id, c.status, c.reviewed FROM claims c "
+                "JOIN claim_persons cp ON cp.claim_id = c.id "
+                "WHERE cp.person_id IN (?, ?) AND c.status = 'accepted' "
+                "AND c.reviewed IS NOT NULL", (husband, wife)):
+            if not self._claim_row_is_publishable(r['id'], r['source_id'], r['status']):
+                continue
+            if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
+                continue
+            day = str(r['reviewed'])[:10]
+            if best is None or day > best:
+                best = day
+        return best
+
+    def build_family_pages(self) -> None:
+        """Write `families/{key}.html`, one family group page per couple in
+        `_family_pages`: the couple, their marriage, each one's parents, and
+        their children as a table. It prints as a family group sheet."""
+        for key, (husband, wife) in sorted(self._family_pages().items()):
+            path = self.families_dir / f'{key}.html'
+            page_dir = self.families_dir
+            self._page_label = f'families/{key}.html'
+            h = self._family_member(husband, page_dir)
+            w = self._family_member(wife, page_dir)
+            children = self._family_children(husband, wife, page_dir)
+            title = f"{h['name']} & {w['name']}"
+            h['role'], w['role'] = self._family_roles(husband, wife)[1]
+            # "See this family in a chart": the Charts page's Descendants,
+            # starting from the first person named, when the charts can
+            # start from them.
+            chart = self._chart_people()
+            chart_href = None
+            for who in (husband, wife):
+                if chart is not None and who in chart['people'] and not chart['people'][who].get('pv'):
+                    chart_href = f'../charts.html#start={who}&type=descendants'
+                    break
+            self._write_page(path, 'family.html', {
+                'root_prefix': '..',
+                'family': {'title': title, 'husband': h, 'wife': w,
+                           'marriage': self._couple_marriage(husband, wife, page_dir),
+                           'children': children, 'chart_href': chart_href,
+                           'updated': _long_date(self._family_updated(husband, wife))},
+            })
 
     # - the Family section: one family tree, three views -
 
@@ -19500,6 +19785,7 @@ class _SiteBuilder:
 
     def _page_count(self) -> int:
         """How many pages a build writes: one per source, person, place,
+        family group (couple),
         shown event and photo page, plus discoveries.html and index.html, plus search.html when
         search is on, plus graves.html when anyone has a grave to list, plus
         calendar.html when the calendar is on (not in the workbench), plus
@@ -19512,6 +19798,7 @@ class _SiteBuilder:
         `--dry-run` both report this one number."""
         return (len(self.source_pages) + len(self.person_pages) + len(self.place_pages)
                 + len(self.event_views) + len(self._photo_page_groups())
+                + len(self._family_pages())
                 # a gallery per person, place, event and album with photos,
                 # and photos.html listing them
                 + (len(self._galleries()) + 1 if self._galleries() else 0)
@@ -19635,6 +19922,7 @@ class _SiteBuilder:
             self.build_place_page(lid)
         for eid in sorted(self.event_views):
             self.build_event_page(eid)
+        self.build_family_pages()
         self.build_story_pages()
         # After every strip, so each photo page can say where it appears.
         self.build_photo_pages()
@@ -19699,6 +19987,9 @@ class _SiteBuilder:
                 # (a guest turns out to be the subject, a record is sealed)
                 # loses its page (SPEC §21a invariant 2).
                 self.events_dir,
+                # A couple whose marriage becomes private loses its family
+                # group page the same way.
+                self.families_dir,
                 # A photo that becomes withheld loses its page the same way,
                 # and a gallery left with no photo its gallery.
                 self.photos_dir, self.galleries_dir, self.out_dir / 'photos.html',
