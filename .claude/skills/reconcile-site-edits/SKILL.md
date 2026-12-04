@@ -53,6 +53,8 @@ For every change in the diff, decide which source owns it:
 | Homepage welcome/intro copy (prose in the home intro region) | `notes/home.md` |
 | A person's biography or story prose on their page | that person's curated `people/…` record |
 | The masthead archive name, or the homepage hero title / tagline / image | `fha.yaml` `site:` (`site.archive_name`, `site.hero`) |
+| Who the homepage's "Featured ancestor" is, or how long a featured newspaper article must be | `fha.yaml` `site:` (`site.featured_person`, `site.featured_article_min_words`) |
+| The one line under the featured ancestor's name | that person's `summary:` line in their `people/…` record |
 | A generated fact block (timeline row, sources index, claims table) | **None: it's `GENERATED`.** The real fix is upstream: a claim, a vital, a record. Say so; don't fold it. |
 
 An edit can span layers (a restyled *and* reworded homepage). Split it: the colour goes to `custom.css`, the words go to `notes/home.md`.

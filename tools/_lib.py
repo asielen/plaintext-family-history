@@ -22212,6 +22212,37 @@ def source_original_problem(meta: dict) -> str | None:
 # a hand-edited file.
 
 NARRATIVES_REL = 'notes/narratives'
+
+# The homepage's own sections a `notes/home.md` written for an older layout
+# may link (`[family tree](#tree)`), and the page each moved to. The home page
+# lists nothing in full now; these are its separate pages.
+HOME_MOVED_SECTIONS = {
+    'tree': 'charts.html', 'pedigree': 'charts.html', 'people': 'people.html',
+    'places': 'places.html', 'sources': 'sources.html',
+}
+_HOME_SECTION_LINK_RE = re.compile(r'\]\(\s*#([A-Za-z-]+)\s*\)')
+
+
+def home_moved_section_links(text: str | None) -> list[tuple[str, str]]:
+    """The links in `notes/home.md` to a homepage section that is now a page
+    of its own, as [(`#tree`, `charts.html`), …], each once, in the order
+    written. The owner's words are his (SPEC §2 principle 6), so the site and
+    lint only say which link to point where; nothing rewrites the file."""
+    found: list[tuple[str, str]] = []
+    for m in _HOME_SECTION_LINK_RE.finditer(text or ''):
+        page = HOME_MOVED_SECTIONS.get(m.group(1).lower())
+        pair = (f'#{m.group(1)}', page)
+        if page and pair not in found:
+            found.append(pair)
+    return found
+
+
+def home_moved_section_message(found: list[tuple[str, str]]) -> str:
+    """One plain sentence for the build and for lint naming every link
+    `home_moved_section_links` found and the page each should open."""
+    parts = ', '.join(f'"{anchor}" to {page}' for anchor, page in found)
+    return (f'notes/home.md links to parts of the homepage that are now pages of their own, '
+            f'so those links go nowhere. Change {parts} (for example `[people](people.html)`).')
 _NARRATIVE_LINK_KEYS = ('people', 'places', 'events', 'sources')
 
 

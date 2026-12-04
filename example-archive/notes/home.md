@@ -4,4 +4,4 @@ A record of the Hartley family and the lines that married into it — Bradford, 
 
 ![[hartley-family-gathering.jpg|The extended family gathered for a reunion, around 1945]]
 
-Start with the [family tree](#tree) below, browse the [people](#people) by surname, or read through the [sources](#sources) the record is built on — every fact on a person's page links back to the source that supports it.
+Start with a family line above, browse the [people](people.html) by family name, or read through the [sources](sources.html) the record is built on. Every fact on a person's page links back to the source that supports it.

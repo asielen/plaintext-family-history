@@ -80,7 +80,7 @@ The family remembered it as a place where everyone knew the depot clock, and set
 <!-- GENERATED-END timeline -->
 
 ## Sources
-<!-- GENERATED-BEGIN sources by fha views places on 2026-12-03 -->
+<!-- GENERATED-BEGIN sources by fha views places on 2026-12-04 -->
 
 *(Written by `fha views places` from accepted claims. It is rewritten on every refresh, so do not edit it here.)*
 
@@ -90,6 +90,7 @@ The family remembered it as a place where everyone knew the depot clock, and set
 - Birth certificate - James Robert Bradford, 1955 [[s-fd4567890e]] - 1 claim here
 - Bradford family genealogy notes - handwritten, undated [[s-fc3456789d]] - 2 claims here
 - Hartley family notes - typescript, circa 1940 [[s-fa1234567b]] - 1 claim here
+- Hunters return from the Marsh Creek, 1883 [[s-ge9ac9h64p]] - names this place
 - Marriage certificate - Calvin Hartley & Harriet Webb, 1898 [[s-fb2345678c]] - 1 claim here
 - Marriage certificate - Calvin Hartley & Louisa Denton, 1903 [[s-ha06hegpmx]] - 1 claim here
 - Marriage notice - Thomas Hartley & Margaret Cole, 1871 [[s-ea61339378]] - 1 claim here

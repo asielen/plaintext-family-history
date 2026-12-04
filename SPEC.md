@@ -579,8 +579,12 @@ site:                         # `fha site` presentation
   hero: hartley-portrait-1895.jpg   # homepage banner: a photo reference, or a mapping
                               #   {image:, title:, tagline:}; a photo that cannot be published is
                               #   replaced by the default banner
-  home_person: p-xxxxxxxxxx   # whose pedigree the homepage shows (default: root_person)
+  home_person: p-xxxxxxxxxx   # whose pedigree the family chart page shows (default: root_person)
   home_pedigree_generations: 5   # generations of that pedigree (default 5, at most 8)
+  featured_person: p-xxxxxxxxxx   # the homepage's featured ancestor (default: the home person
+                              #   when dead, else their nearest ancestor who has died)
+  featured_article_min_words: 150   # how long a newspaper transcription must be for the homepage
+                              #   to feature it (default 150)
   picture_workers: auto       # web pictures made at once while building (auto, or a whole number)
   completeness_rings: false   # no effect on the shared site; the workbench shows the ring (TOOLING §12)
   calendar: false             # "This month in the family" on the homepage (TOOLING §12; default off)
