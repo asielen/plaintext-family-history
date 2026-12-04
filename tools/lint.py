@@ -6318,7 +6318,14 @@ def _check_hand_edited_regions(registry, findings: list) -> None:
     finding per region, saying where the change belongs instead - the same
     words the refresh prints (`_lib.generated_region_edit_message`). Only
     files the tools have stamped are read (`_lib.GeneratedRegionStamps`); a
-    region never stamped, or a wiped .cache/, gives nothing. Report only."""
+    region never stamped, or a wiped .cache/, gives nothing. Report only.
+
+    A working copy (WORKING_COPY, kept in step by git) is skipped: the stamps
+    are this machine's, so a list another machine refreshed and this copy
+    pulled would read as a hand edit. Telling those apart would mean
+    rebuilding every list from the records here, which lint cannot do."""
+    if registry.is_working_copy:
+        return
     root = registry.archive_root
     stamps = GeneratedRegionStamps(root)
     for path in stamps.paths():
@@ -6327,13 +6334,9 @@ def _check_hand_edited_regions(registry, findings: list) -> None:
         text = _read_text_quietly(path)
         if not text:
             continue
-        try:
-            rel = path.relative_to(root).as_posix()
-        except ValueError:
-            rel = str(path)
         for name in stamps.edited(path, text):
             findings.append(Finding('W', 'W201', path,
-                generated_region_edit_message(rel, name, written=False)))
+                generated_region_edit_message(None, name, written=False)))
 
 
 # ── W194-W197: photos marked for the family site (SPEC §20 rule 9, §21) ─────

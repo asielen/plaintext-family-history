@@ -106,7 +106,10 @@ class ProfileSourcesListTests(unittest.TestCase):
 
         found = _w201(self.root)
         self.assertEqual(len(found), 1)
-        self.assertIn(self.rel, found[0].message)
+        self.assertEqual(Path(found[0].path).resolve(), self.profile.resolve())
+        # Lint prints the finding's path itself, so the message does not repeat it.
+        self.assertNotIn(self.rel, found[0].message)
+        self.assertNotIn('hartley__cur_', found[0].message)
         self.assertIn('"## Sources" list', found[0].message)
         self.assertIn('claim on that source record', found[0].message)
         self.assertIn('next `fha views refresh` will write over it', found[0].message)
@@ -134,6 +137,13 @@ class ProfileSourcesListTests(unittest.TestCase):
         self.profile.write_bytes(text.encode('utf-8'))
         self.assertEqual(_w201(self.root), [])
 
+    def test_a_working_copy_kept_in_step_by_git_gives_no_w201(self) -> None:
+        # Another machine refreshed the list and this copy pulled it; the
+        # stamps in this machine's .cache/ are not the other machine's.
+        _type_into_region(self.profile, 'sources-index', MY_LINE)
+        (self.root / 'WORKING_COPY').write_bytes(b'')
+        self.assertEqual(_w201(self.root), [])
+
     def test_no_cache_means_no_warning_never_an_error(self) -> None:
         (self.root / '.cache' / GENERATED_REGION_STAMPS_NAME).unlink()
         _type_into_region(self.profile, 'sources-index', MY_LINE)
@@ -142,6 +152,20 @@ class ProfileSourcesListTests(unittest.TestCase):
         _res, _out, err = _loud(views.run_sources_index, self.root, PID)
         self.assertNotIn('changed by hand', err)
         self.assertNotIn(MY_LINE, self.profile.read_bytes().decode('utf-8'))
+
+
+class MessageWordingTests(unittest.TestCase):
+    def test_the_summary_lines_were_changed(self) -> None:
+        from _lib import generated_region_edit_message
+        msg = generated_region_edit_message('x.md', 'summary', written=False)
+        self.assertIn('lines under the title were changed by hand', msg)
+        msg = generated_region_edit_message('x.md', 'sources-index', written=False)
+        self.assertIn('list was changed by hand', msg)
+
+    def test_lint_wording_leaves_out_the_path(self) -> None:
+        from _lib import generated_region_edit_message
+        msg = generated_region_edit_message(None, 'sources-index', written=False)
+        self.assertTrue(msg.startswith('The "## Sources" list was changed'), msg)
 
 
 class PlacePageListTests(unittest.TestCase):
@@ -165,7 +189,8 @@ class PlacePageListTests(unittest.TestCase):
     def test_a_hand_edit_in_who_was_here_is_named(self) -> None:
         _type_into_region(self.page, 'people', '- My great-uncle Walt lived here too')
         found = _w201(self.root)
-        self.assertEqual([f.message.split(':')[0] for f in found], [PAGE])
+        self.assertEqual([Path(f.path).resolve() for f in found], [self.page.resolve()])
+        self.assertNotIn('fairview_', found[0].message)
         self.assertIn('"Who was here" list', found[0].message)
 
         _res, _out, err = _loud(views.run_places, self.root, dry_run=True)

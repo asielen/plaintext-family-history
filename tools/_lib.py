@@ -19862,20 +19862,29 @@ def generated_region_fingerprint(body: list[str]) -> str:
     return hashlib.sha256('\n'.join(body).encode('utf-8')).hexdigest()[:16]
 
 
-def generated_region_edit_message(rel: str, region_name: str, *, written: bool,
+# The regions named as lines ("the place lines ... were changed"), not a list.
+_REGION_PLURAL_LABELS = frozenset({'summary', 'facts'})
+
+
+def generated_region_edit_message(rel: str | None, region_name: str, *, written: bool,
                                   lost: list[str] | None = None) -> str:
     """The warning for a hand edit inside a region, shared by the refresh and
-    lint (W201) so the two say the same thing. `written`: the refresh has just
-    written over it (True), or the next one will (False). `lost` is up to a
-    few of his lines that are gone, so he can put them where they belong."""
+    lint (W201) so the two say the same thing. `rel` is the file to name, or
+    None when the caller prints the path itself (a lint finding). `written`:
+    the refresh has just written over it (True), or the next one will
+    (False). `lost` is up to a few of his lines that are gone, so he can put
+    them where they belong."""
     label, where = _REGION_EDIT_ADVICE.get(region_name, (
         f'the "{region_name}" lines',
         'They are rebuilt from the records, so make the change in the record '
         'or claim they come from, or in your own writing outside the markers.'))
     when = ('This refresh wrote over that change.' if written else
             'The next `fha views refresh` will write over it.')
-    msg = (f'{rel}: {label} was changed by hand since the tools last wrote it '
-           f'(between its GENERATED markers). {when} {where}')
+    plural = region_name in _REGION_PLURAL_LABELS
+    lead = f'{rel}: {label}' if rel else label[:1].upper() + label[1:]
+    msg = (f'{lead} {"were" if plural else "was"} changed by hand since the tools '
+           f'last wrote {"them" if plural else "it"} (between the GENERATED markers). '
+           f'{when} {where}')
     if lost:
         shown = lost[:5]
         more = f' (and {len(lost) - 5} more)' if len(lost) > 5 else ''
