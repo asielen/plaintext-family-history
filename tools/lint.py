@@ -8003,6 +8003,9 @@ _EVENT_ROLE_EXAMPLE = {
     'marriage': '`spouse: [p-…, p-…]` and, for the others, `parent:` or `witness:`',
     'divorce': '`spouse: [p-…, p-…]`',
 }
+# The event types whose own person is `child:` or `deceased:`, where W194
+# reports a `subject:` written in that person's place.
+_SUBJECT_SLIP_TYPES = frozenset({'birth', 'baptism', 'death', 'burial'})
 _TITLED_EVENT_WORDS = re.compile(r'obituar|death|funeral|cemetery|grave|burial|burie', re.I)
 
 
@@ -8038,6 +8041,20 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
                 if subjects is None:   # one person, no roles: that person died
                     subjects = list(roles_by_person(pairs))
                 deceased_here.update(subjects)
+            if ctype in _SUBJECT_SLIP_TYPES:
+                # W194: `subject:` on a birth, baptism, death or burial. The
+                # tools read it as the event's own person (failing closed for
+                # privacy), but the record should say so in the event's role.
+                slipped = [p for p, r in roles_by_person(pairs).items() if 'subject' in r]
+                if slipped:
+                    right = VITAL_SUBJECT_ROLES[ctype]
+                    findings.append(Finding('W', 'W194', src_path,
+                        f'Claim {claim.get("id", "?")} (type: {ctype}) names '
+                        f'{", ".join(fmt_id_display(p) for p in slipped)} as `subject:`, '
+                        f'the role for facts that are not events. On a {ctype} the person '
+                        f'it is about is `{right}:`. Change `subject:` to `{right}:` in its '
+                        'roles. Until then the tools treat them as the one the record is '
+                        'about, so a living person\'s own date stays off shared copies.'))
             gaps = event_role_gaps(ctype, pairs)
             if gaps is None:
                 # W149: any other claim naming two or more people gives each a

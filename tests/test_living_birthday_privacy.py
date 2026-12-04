@@ -212,6 +212,50 @@ class PrintedReportTests(_BirthdayBase):
                                             Path(written).read_text(encoding='utf-8'))
 
 
+class SubjectRoleOnABirthTests(_BirthdayBase):
+    """A living daughter's birth record that calls her `subject:` instead of
+    `child:`, and names her late father as `parent:`. `subject:` is the role
+    every non-event claim uses, so a hand-written or drafted birth claim can
+    easily carry it. Her birth year must stay off her father's page, his
+    timeline, the calendar, search and the tree data, exactly as with
+    `child:`."""
+
+    def sources(self):
+        lena = (R.CL, R.T)
+        return [s for s in super().sources() if s[0] != 's-lvlvlvlvl1'] + [
+            ('s-lvlvlvlvl1', 'Hartley family Bible, living cousins',
+             'Hartley family Bible, cousins page.',
+             R._claim('c-lenabirth0', 'birth', list(lena), LENA_BORN,
+                      roles=f'{{subject: {R.CL}, parent: {R.T}}}')
+             + R._claim('c-ottobirth0', 'birth', [R.CU], OTTO_BORN, roles=f'{{child: {R.CU}}}')
+             + R._claim('c-waltbirth0', 'birth', [R.MF], WALTER_BORN,
+                        roles=f'{{child: {R.MF}}}'), '', None),
+        ]
+
+    def test_the_shared_site_leaves_her_birth_out(self):
+        out = self.root / '.cache' / 'site'
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            site.run_site(self.root, out, linked=False)
+        father = list(out.rglob(f'*{R.T}*.html'))
+        self.assertTrue(father, "her father's page was not built")
+        self.assertTrue(list(out.rglob('tree_*.json')), 'no family-tree data was built')
+        self.assertTrue(list(out.rglob('search-data.js')), 'search file was not built')
+        home = (out / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('class="family-calendar"', home, 'the calendar panel was not built')
+        self.assertGreater(self.assert_folder_clean(out), 5)
+
+    def test_gedcom_and_wikitree_leave_her_birth_out(self):
+        # A packet is left out here on purpose: it copies the cited source
+        # record whole, living relatives' facts included, with a README
+        # caution (TOOLING §8), whichever role the claim uses.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            ged = gedcom.run_gedcom(self.root, None, all_persons=True)
+            wt = wikitree.run_wikitree(self.root, R.T)
+        self.assertTrue(ged['text'])
+        self.assert_no_birthday('gedcom', ged['text'])
+        self.assert_no_birthday('wikitree', wt['text'] or '')
+
+
 class OnlyTheCalendarCommandReadsTheList(unittest.TestCase):
     """The list is a private view: no shared-output tool may so much as call
     it, so a later change cannot quietly route it into a page or an export."""

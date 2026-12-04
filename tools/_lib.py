@@ -1733,6 +1733,13 @@ def vital_subjects(
          to P-b. On a death/burial claim, `roles: {deceased: [P-a, P-b]}` is
          how two people who died in the same event are named as joint
          subjects explicitly, rather than relying on case 4 below.
+      3a. On a birth, baptism, death or burial that names nobody in its
+         subject role, the people under `subject:` (the role non-event claims
+         use, and an easy slip on an event). Reading them as the event's own
+         people fails closed: a living person's own birth is withheld from
+         shared output instead of riding on a relative's page. It is never
+         read as a stated death (`death_claim_deceased` counts only
+         `deceased:` as `named`), and lint W194 names the right role.
       4. Otherwise the people the claim left **unroled**. This is the ordinary
          death record written the OLD way, before `deceased:` existed
          (`roles: {spouse: [widow], child: [informant]}` - nobody marked
@@ -1768,6 +1775,14 @@ def vital_subjects(
 
     if subject_role:
         named = [pid for pid, roles in roles_of.items() if subject_role in roles]
+        if not named and subject_role != 'spouse':
+            # `subject:` is the role every claim that is not an event uses, so
+            # a birth written `roles: {subject: daughter, parent: father}` is
+            # easy to draft. Read it as the event's own person (case 3a):
+            # otherwise it is nobody's birth, and a shared page shows a
+            # living daughter's birth year on her father's timeline. Lint
+            # W194 names the role it should be.
+            named = [pid for pid, roles in roles_of.items() if 'subject' in roles]
         if named:
             return named
     return [pid for pid, roles in roles_of.items() if not roles]
@@ -17894,8 +17909,9 @@ def claim_subjects(claim_type: Any, persons_with_roles: Iterable[tuple[str, Any]
 
     An event (birth, baptism, death, burial, marriage, divorce) is about its
     own people (SPEC §8.3: the `child`, the `deceased`, the couple) and,
-    failing closed, about anyone it names with no role or with a misspelling
-    of that role (`chlid:`): a twin listed beside his sister with no role was
+    failing closed, about anyone it names with no role, with a misspelling
+    of that role (`chlid:`), or as `subject:` (the non-event role, an easy
+    slip on a birth): a twin listed beside his sister with no role was
     born that day too, and a guess that lets a living person's birthday out
     cannot be taken back. A `relationship` claim is about every party: it is
     the tie itself. Any other claim is about the people under `subject`,
@@ -17908,8 +17924,8 @@ def claim_subjects(claim_type: Any, persons_with_roles: Iterable[tuple[str, Any]
         own_role = VITAL_SUBJECT_ROLES[ctype]
         own = set(vital_subjects(ctype, pairs) or ())
         own.update(pid for pid, roles in roles_of.items()
-                   if not roles or any(r == own_role or role_near_miss(r) == own_role
-                                       for r in roles))
+                   if not roles or any(r == own_role or r == 'subject'
+                                       or role_near_miss(r) == own_role for r in roles))
         return [pid for pid in everyone if pid in own]
     if ctype == 'relationship':
         return everyone
