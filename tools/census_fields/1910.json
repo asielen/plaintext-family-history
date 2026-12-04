@@ -1,0 +1,326 @@
+{
+  "census": "1910 United States Federal Census",
+  "fields": [
+    {
+      "heading": "Dwelling",
+      "group": "Home and farm",
+      "also": [
+        "Dwelling number",
+        "Dwelling no",
+        "Dwelling-houses numbered in the order of visitation",
+        "Number of dwelling house in order of visitation"
+      ]
+    },
+    {
+      "heading": "Family",
+      "group": "Home and farm",
+      "also": [
+        "Family number",
+        "Family no",
+        "Families numbered in the order of visitation",
+        "Number of family in order of visitation"
+      ]
+    },
+    {
+      "heading": "Name",
+      "group": "Identity",
+      "also": [
+        "Name of each person",
+        "Names"
+      ],
+      "supports": [
+        "name"
+      ]
+    },
+    {
+      "heading": "Relation",
+      "group": "Identity",
+      "also": [
+        "Relationship",
+        "Relationship to head",
+        "Relationship to head of household",
+        "Relationship of this person to the head of the household",
+        "Relationship to head of family"
+      ],
+      "supports": [
+        "relationship"
+      ]
+    },
+    {
+      "heading": "Sex",
+      "group": "Identity",
+      "codes": {
+        "M": "Male",
+        "F": "Female"
+      }
+    },
+    {
+      "heading": "Color",
+      "group": "Identity",
+      "also": [
+        "Color or race",
+        "Race",
+        "Colour",
+        "Color, white, black, or mulatto",
+        "Race or color"
+      ],
+      "codes": {
+        "W": "White",
+        "B": "Black",
+        "Mu": "Mulatto",
+        "Ch": "Chinese",
+        "Jp": "Japanese",
+        "In": "Indian",
+        "Ot": "Other"
+      }
+    },
+    {
+      "heading": "Age",
+      "group": "Identity",
+      "also": [
+        "Age at last birthday",
+        "Age at last birthday prior to June 1",
+        "Age last birthday"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Marital status",
+      "group": "Identity",
+      "also": [
+        "Whether single, married, widowed, or divorced"
+      ],
+      "codes": {
+        "S": "Single",
+        "M1": "Married, first marriage",
+        "M2": "Married, second or later marriage",
+        "M": "Married",
+        "Wd": "Widowed",
+        "W": "Widowed",
+        "D": "Divorced"
+      },
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Number of years of present marriage",
+      "group": "Identity",
+      "also": [
+        "Years married"
+      ],
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Mother of how many children",
+      "group": "Identity",
+      "also": [
+        "Number of children born"
+      ]
+    },
+    {
+      "heading": "Number of these children living",
+      "group": "Identity",
+      "also": [
+        "Children living"
+      ]
+    },
+    {
+      "heading": "Birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth",
+        "Place of birth of this person",
+        "Born in"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Father's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of father",
+        "Place of birth of the father",
+        "Father's place of birth",
+        "Birthplace of father"
+      ]
+    },
+    {
+      "heading": "Mother's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of mother",
+        "Place of birth of the mother",
+        "Mother's place of birth",
+        "Birthplace of mother"
+      ]
+    },
+    {
+      "heading": "Year of immigration",
+      "group": "Birth and residence",
+      "also": [
+        "Year of immigration to the United States"
+      ],
+      "supports": [
+        "immigration"
+      ]
+    },
+    {
+      "heading": "Naturalization",
+      "group": "Birth and residence",
+      "also": [
+        "Whether naturalized or alien",
+        "Citizenship"
+      ],
+      "codes": {
+        "Na": "Naturalized",
+        "Pa": "Has first papers",
+        "Al": "Alien",
+        "AmCit": "American citizen born abroad"
+      }
+    },
+    {
+      "heading": "Language spoken",
+      "group": "Education",
+      "also": [
+        "Whether able to speak English, or if not, give language spoken"
+      ]
+    },
+    {
+      "heading": "Occupation",
+      "group": "Work and income",
+      "also": [
+        "Profession, occupation, or trade",
+        "Trade, profession, or particular kind of work done",
+        "Occupation, trade, or profession"
+      ],
+      "supports": [
+        "occupation"
+      ]
+    },
+    {
+      "heading": "Industry",
+      "group": "Work and income",
+      "also": [
+        "General nature of industry"
+      ]
+    },
+    {
+      "heading": "Class of worker",
+      "group": "Work and income",
+      "also": [
+        "Employer, employee, or working on own account"
+      ],
+      "codes": {
+        "W": "Wage earner",
+        "Emp": "Employer",
+        "OA": "Working on own account"
+      }
+    },
+    {
+      "heading": "Out of work on April 15, 1910",
+      "group": "Work and income",
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Weeks out of work in 1909",
+      "group": "Work and income"
+    },
+    {
+      "heading": "Can read",
+      "group": "Education",
+      "also": [
+        "Whether able to read"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Can write",
+      "group": "Education",
+      "also": [
+        "Whether able to write"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Attended school any time since September 1, 1909",
+      "group": "Education",
+      "also": [
+        "Attended school"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      },
+      "supports": [
+        "education"
+      ]
+    },
+    {
+      "heading": "Owned or rented",
+      "group": "Home and farm",
+      "also": [
+        "Home owned or rented"
+      ],
+      "codes": {
+        "O": "Owned",
+        "R": "Rented"
+      }
+    },
+    {
+      "heading": "Owned free or mortgaged",
+      "group": "Home and farm",
+      "codes": {
+        "F": "Free of mortgage",
+        "M": "Mortgaged"
+      }
+    },
+    {
+      "heading": "Farm or house",
+      "group": "Home and farm",
+      "codes": {
+        "F": "Farm",
+        "H": "House"
+      }
+    },
+    {
+      "heading": "Survivor of the Union or Confederate Army or Navy",
+      "group": "Identity",
+      "also": [
+        "Veteran"
+      ],
+      "codes": {
+        "UA": "Union Army",
+        "UN": "Union Navy",
+        "CA": "Confederate Army",
+        "CN": "Confederate Navy"
+      },
+      "supports": [
+        "military"
+      ]
+    }
+  ]
+}

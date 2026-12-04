@@ -6672,14 +6672,23 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
     # Only the writing the shared site prints: a picture inside a private
     # fence or an unaccepted AI draft never ships, and a person's Research
     # Notes stay home (`_lib.public_prose`, `public_prose_sections`, the
-    # readers the site uses). A shared source page prints none of a source
-    # record's own writing, so source bodies are not read.
+    # readers the site uses). A shared source page prints a source record's
+    # `## Notes` and nothing else of its writing.
     texts: list[tuple[Path | str, str, object]] = []
     for pid, body in registry.person_bodies.items():
         if '![[' in (body or ''):
             texts.append(((registry.person_profile_paths.get(pid) or [pid])[0],
                           _published_sections(body, ('Biography', 'Stories')),
                           lambda pages, pid=pid: person_has_page(pid, pages)))
+    def source_has_page(sid: str, pages) -> bool:
+        if pages is not None:
+            return normalize_id(sid) in pages['sources']
+        return normalize_id(sid) not in kept_off_sids and normalize_id(sid) not in maybe_sids
+
+    for sid, body in registry.source_bodies.items():
+        if '![[' in (body or ''):
+            texts.append((registry.source_paths.get(sid, sid), _published_sections(body, ('Notes',)),
+                          lambda pages, sid=sid: source_has_page(sid, pages)))
     for path, lid in registry.place_pages:
         if Path(path).is_file():
             text = _read_text_quietly(Path(path))

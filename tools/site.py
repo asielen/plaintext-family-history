@@ -203,6 +203,13 @@ CODE MAP
     _href_id, _index_plain, _index_count_text, _source_type_label: a link's
         id, the sort key and count line fha-index.js matches, a type's label
 
+  Source pages (census answers, SPEC §14)
+    _census_fields             - one census year's data file (tools/census_fields/):
+                                 each heading's group, code meanings and the claim
+                                 types it supports
+    _census_heading_key, _census_code_key, _census_name_column: matching helpers
+    _reliability_words         - "Original record, firsthand information"
+
   Interactive tree (per-person since #115) + shared chart redaction
     _apex_ancestor             - #115: repurposed from "deepest ancestor of
                                  root_person" (the old home-tree seed) to the
@@ -252,7 +259,13 @@ CODE MAP
                                  - by a worker when there are workers (#239)
       ._land_picture           - write a worker's picture into media/ and the cache,
                                  in hand-over order; a failure asks for a serial rebuild
-      .build_source_page       - source page
+      .build_source_page       - source page: scan viewer, key facts, citation,
+                                 household, claims, transcription, notes, files
+      ._source_household       - a census household's table and every answer,
+                                 withheld people's rows left out without a trace
+      ._source_texts           - the transcription and translation a page may print
+      ._source_notes_html      - the source's ## Notes through the shared prose reader
+      ._kin_line               - "Thomas Hartley's granddaughter", or ''
       .build_person_page       - person page; also builds `family_tree`
                                  (#115: the interactive explorer, demoted here
                                  as a per-person opt-in link)
@@ -371,6 +384,8 @@ from _lib import (
     place_page_path,
     prose_person_anonymizer,
     public_prose_sections,
+    prose_section,
+    read_household,
     place_page_orphan_region_ends,
     claim_subjects,
     claim_role_pairs,
@@ -5275,6 +5290,111 @@ def _source_type_label(source_type) -> str:
     return text[:1].upper() + text[1:]
 
 
+# ── Census answers (SPEC §14, `## Household`) ───────────────────────────────
+#
+# A census source's page shows every answer the owner typed from the form: a
+# household table, then each person's answers grouped under Identity, Birth
+# and residence, Education and so on. The columns differ by census year, so
+# the page takes its columns from the block itself and never from a fixed
+# list. What the codes mean ("H-1" is "High school, 1st year" in 1940) and
+# which group a question belongs in are kept as data, one JSON file per
+# census year in tools/census_fields/, matched to a column by its heading.
+# A heading no file knows still shows, under "Other answers", with its code.
+
+_CENSUS_FIELDS_DIR = Path(__file__).parent / 'census_fields'
+# The groups an answer is shown under, in reading order.
+_CENSUS_GROUPS = ('Identity', 'Birth and residence', 'Education', 'Work and income',
+                  'Health', 'Home and farm')
+_CENSUS_OTHER_GROUP = 'Other answers'
+_census_fields_cache: dict[str, dict | None] = {}
+
+
+def _census_heading_key(text) -> str:
+    """A census column heading folded for matching: case, accents,
+    punctuation and spacing aside, so "Father's birthplace" and "fathers
+    birth place" do not both need listing (the space is kept, so they
+    still differ; a data file lists each spelling it knows)."""
+    words = re.sub(r"['’]", '', fold_accents(str(text or '')).casefold())
+    return ' '.join(re.sub(r'[^\w]+', ' ', words).split())
+
+
+def _census_fields(year: str | None) -> dict | None:
+    """The data file for one census year, read once per process:
+    `{'census': name, 'by_heading': {heading key: field}}`, or None when
+    there is no file for that year (or the year is not known).
+
+    Each field is `{'heading', 'group', 'codes': {code key: meaning},
+    'supports': [claim types]}`. `supports` names the claim types an answer
+    is evidence for (Age for a birth, Occupation for an occupation): the
+    page shows, beside the answer, the accepted claims of that type this
+    record gives for that person, so what the answer implies is always the
+    owner's own reviewed conclusion and never a guess made by the page."""
+    if not year or not re.fullmatch(r'\d{4}', str(year)):
+        return None
+    year = str(year)
+    if year in _census_fields_cache:
+        return _census_fields_cache[year]
+    path = _CENSUS_FIELDS_DIR / f'{year}.json'
+    out = None
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict) and isinstance(data.get('fields'), list):
+        by_heading: dict[str, dict] = {}
+        for f in data['fields']:
+            if not isinstance(f, dict) or not f.get('heading'):
+                continue
+            group = f.get('group') if f.get('group') in _CENSUS_GROUPS else _CENSUS_OTHER_GROUP
+            field = {'heading': str(f['heading']), 'group': group,
+                     'codes': {_census_code_key(k): str(v)
+                               for k, v in (f.get('codes') or {}).items()},
+                     'supports': [str(t) for t in (f.get('supports') or [])]}
+            for h in [f['heading'], *(f.get('also') or [])]:
+                by_heading.setdefault(_census_heading_key(h), field)
+        out = {'census': str(data.get('census') or ''), 'by_heading': by_heading}
+    _census_fields_cache[year] = out
+    return out
+
+
+def _census_code_key(code) -> str:
+    """A code as written, folded for looking up its meaning: "h-1", "H-1"
+    and " H-1 " are one code."""
+    return ' '.join(str(code or '').split()).casefold()
+
+
+def _census_name_column(columns: list[str]) -> int | None:
+    """Which column holds the name as the enumerator wrote it ("Name",
+    "Name of each person"), or None. The household table links each person
+    in a column of its own, so this one is shown only in their answers."""
+    for i, c in enumerate(columns):
+        if _census_heading_key(c).startswith('name'):
+            return i
+    return None
+
+
+def _reliability_words(source_class: str | None, information: set[str]) -> str:
+    """How far to trust a record, in plain words for the page's Key facts:
+    what kind of record it is (SPEC Appendix A.3's `source_class`) and
+    whether the people who gave its facts saw them for themselves (the
+    `information` of the claims the page shows). "Original record,
+    firsthand information"; empty when neither is known."""
+    kind = {'original': 'Original record', 'derivative': 'Copy or index of a record',
+            'authored': 'Written conclusion'}.get(str(source_class or '').strip().lower(), '')
+    known = {i for i in information if i in ('primary', 'secondary')}
+    if known == {'primary'}:
+        info = 'firsthand information'
+    elif known == {'secondary'}:
+        info = 'secondhand information'
+    elif known:
+        info = 'firsthand and secondhand information'
+    else:
+        info = ''
+    if kind and info:
+        return f'{kind}, {info}'
+    return kind or (info[:1].upper() + info[1:])
+
+
 # ── Builder ─────────────────────────────────────────────────────────────────
 
 
@@ -7752,7 +7872,11 @@ class _SiteBuilder:
     # - source page -
 
     def build_source_page(self, sid: str) -> None:
-        """Render one source page: citation, metadata, claims table, files.
+        """Render one source page (TOOLING §12, "Source"): the scan first with
+        its pages, the type line and title, Key facts (date, where it is held
+        or published, reliability in plain words, places, events), the
+        citation, a census household, the claims table, the transcription
+        and translation, the owner's notes on the record, and the files.
 
         Wrapped so a single malformed source never aborts the build - its page
         falls back to the title-only citation and a plain warning, and the rest
@@ -7764,11 +7888,18 @@ class _SiteBuilder:
 
         citation = ''
         record_body = ''
+        language = ''
         try:
             rec = read_record(self.archive_root / row['path'],
                                on_decode_error=_raise_friendly_decode_error)
             citation = ' '.join(str(rec['meta'].get('citation', '') or '').split())
             record_body = rec.get('body') or ''
+            # The language the record itself is in (SPEC §14), which its
+            # transcription is in too: a reader's browser and screen reader
+            # use it.
+            language = str(rec['meta'].get('original_language') or '').strip()
+            if not re.fullmatch(r'[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*', language):
+                language = ''
             if rec['parse_errors']:
                 self.messages.append(
                     f'WARNING: {row["path"]} has a formatting problem '
@@ -7811,9 +7942,10 @@ class _SiteBuilder:
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         claims = []
         anchors: list[str | None] = []    # each claim's anchor, for its play-from link
+        shown_rows: list[sqlite3.Row] = []   # the index rows of the claims the page shows
         for c in self.conn.execute(
             'SELECT id, type, value, date_edtf, place_id, place_text, status, confidence, '
-            'reviewed, anchor FROM claims c '
+            'reviewed, anchor, information FROM claims c '
             f'WHERE source_id = ? {status_filter} {living_filter} ORDER BY '
             f"{claim_date_order_sql('c')}",
             (sid,),
@@ -7866,25 +7998,52 @@ class _SiteBuilder:
                 'persons_ids': ','.join(fmt_id_display(p['person_id']) for p in person_rows),
             })
             anchors.append(c['anchor'])
+            shown_rows.append(c)
 
-        files, portrait_entry = self._source_file_entries(sid, page_dir)
+        files, scans = self._source_file_entries(sid, page_dir)
         # "play from 14:32" beside a fact taken from a recording that plays
         # on this page (a withheld recording has no player, so no link).
         recordings = self.recording_files.get(sid, [])
         for claim, anchor in zip(claims, anchors):
             claim['play'] = self._play_link(anchor, recordings) if recordings else None
-        # The record-head thumbnail (win 2): the same href the Files entry
-        # already resolved, just framed as a portrait plate with its own
-        # caption - never a second derivative, never a second privacy check.
-        portrait = ({'href': portrait_entry['thumb_href'], 'full_href': portrait_entry['link_href'],
-                    'caption': 'Open the scan full size'} if portrait_entry else None)
+
+        # Key facts: the places the shown claims put people at, each once,
+        # linked as everywhere else (a restricted place reads as its name).
+        places: list = []
+        seen_places: set = set()
+        for c in shown_rows:
+            key = (c['place_id'] or '', '' if c['place_id'] else (c['place_text'] or '').strip())
+            if key == ('', '') or key in seen_places:
+                continue
+            seen_places.add(key)
+            places.append(self._place_html(c['place_text'], c['place_id'], page_dir))
+        source_type = row['source_type'] or ''
+        transcript, translation = self._source_texts(sid)
+        notes_public = None
+        if not self.workbench and record_body:
+            notes_public = self._source_notes_html(record_body, row['path'], page_dir)
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
-            'source_type': row['source_type'] or '', 'citation': citation,
+            'source_type': source_type, 'citation': citation,
+            'kind_line': f'Source, {_source_type_label(source_type)}' if source_type else 'Source',
             'date': row['date_edtf'] or '', 'repository': row['repository'] or '',
+            # A newspaper, a book or a web page is published somewhere; any
+            # other record is held somewhere.
+            'repository_label': ('Published in' if source_type in ('newspaper', 'book', 'website')
+                                 else 'Held at'),
+            'reliability': _reliability_words(row['source_class'],
+                                              {str(c['information'] or '').strip().lower()
+                                               for c in shown_rows}),
+            'places': [self._markup(str(p)) for p in places],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': files,
-            'portrait': portrait,
+            # The scans, largest first on the page: the record's main image,
+            # then its front, then the rest in the record's order. The same
+            # web copies the Files list made, so nothing here is checked twice.
+            'scans': scans,
+            'household': self._source_household(sid, row, record_body, shown_rows, page_dir),
+            'transcript': transcript, 'translation': translation, 'language': language,
+            'notes_public': notes_public,
             # The weddings and funerals this record tells of, each linking its
             # page: only events the shared reader shows (SPEC §21a).
             'events': [self._markup(self._event_link(eid, page_dir))
@@ -7907,26 +8066,212 @@ class _SiteBuilder:
         self._write_page(self.sources_dir / _page_filename(sid), 'source.html',
                          {'source': ctx, 'root_prefix': '..'})
 
-    def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], dict | None]:
-        """Build the file-list entries for a source page, creating standalone
-        image derivatives as needed, and pick the record-head portrait
-        thumbnail (win 2) out of the same pass.
+    def _source_household(self, sid: str, row, record_body: str, shown_rows: list,
+                          page_dir: Path) -> dict | None:
+        """A census source's household (SPEC §14 `## Household`), as the page
+        shows it: a table with one row per person and one column per question
+        answered, and every answer of each person grouped under Identity,
+        Birth and residence, Education and so on. None when the record keeps
+        no household, or none of its rows may be shown.
 
-        Returns `(entries, portrait)`. `portrait` is the `source_files` row
-        the head-of-record thumbnail should use: the image the record names
-        as its main one (`is_primary: true`, SPEC §14 - `fha index` flags it in
-        `source_files.is_primary`), else `role: front`, if
-        such an image resolved to a viewable thumbnail, else the first image in
-        `source_files`' own row order (the order `fha index` wrote the rows,
-        which follows the record's `files:` list - there is no separate
-        sequence column, so the SELECT below asks for `rowid` order by name
-        rather than trusting whatever order an index lookup hands back). It
-        is None whenever no image asset resolved to a thumbnail at all - no
-        image row, every image missing on disk, Pillow absent in standalone,
-        or every image gated out for naming a living person - so the
-        portrait can never show what the Files list itself would have hidden;
-        it reuses that list's own entries rather than re-resolving the file,
-        so a missing/omitted image degrades identically in both places."""
+        The block is a transcription, never a fact, so beside an answer the
+        page puts only the accepted claims this record gives for that person
+        (`shown_rows`, already through every claim filter of this page) whose
+        type the answer is evidence for, by the census year's data file
+        (`_census_fields`). A claim is shown beside one answer only.
+
+        Privacy on a shared build (SPEC §14, §21): a block still marked as an
+        unchecked AI reading is not shown; a row whose person is living,
+        unknown, restricted, by-request, merged into someone withheld, or does
+        not resolve to a person shows nothing of them, with no placeholder,
+        count or line number, and the columns are worked out from the rows
+        left, so an answer only a hidden row gave leaves no column behind.
+        The linked preview shows every row."""
+        if not record_body:
+            return None
+        household, _problems = read_household(record_body)   # lint W192 names the problems
+        if household is None:
+            return None
+        unchecked = 'AI-DRAFT' in (prose_section(record_body, 'Household') or '')
+        if unchecked and not self.linked:
+            return None
+        fields = _census_fields(_search_year(row['date_edtf']))
+        by_heading = fields['by_heading'] if fields else {}
+        columns = household['columns']
+        name_col = _census_name_column(columns)
+
+        # What each shown claim says about each person it is about.
+        implied: dict[str, list[tuple[str, str, str]]] = {}
+        for c in shown_rows:
+            pairs = claim_role_pairs(
+                (r['person_id'], r['role']) for r in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (c['id'],)))
+            if not self.linked and self._claim_unworded(c['id']):
+                words = _escape(' '.join(x for x in (c['type'], c['date_edtf'] or '') if x))
+            else:
+                words = _escape(_scrub_internal_encoding(c['value'] or ''))
+            for pid in claim_subjects(c['type'], pairs):
+                implied.setdefault(normalize_id(pid), []).append((c['id'], c['type'], words))
+
+        shown: list[dict] = []
+        for r in household['rows']:
+            pid = resolve_typed_ref(r['person'], self.alias_map, want='P') if r['person'] else None
+            pid = normalize_id(pid) if pid else None
+            meta = self.person_meta.get(pid) if pid else None
+            if not self.linked and (meta is None or self._person_is_redacted(meta)):
+                continue
+            if meta is not None:
+                person = self._shown_row(meta)['id']
+                name_html = self._person_link(person, page_dir)
+                kin = self._kin_line(person)
+                in_tree = True
+                claims_for = implied.get(pid, []) + (implied.get(person, []) if person != pid else [])
+            else:   # the owner's preview: a name with no record
+                name_html, kin, in_tree, claims_for = _escape(r['person'] or ''), '', False, []
+            shown.append({'row': r, 'name_html': name_html, 'kin': kin,
+                          'in_tree': in_tree, 'claims': claims_for})
+        if not shown:
+            return None
+
+        def answer(r: dict, i: int) -> str | None:
+            """The answer as written, '' for a blank, None when it has not been typed in."""
+            return r['answers'][i] if i < len(r['answers']) else None
+
+        visible = [i for i in range(len(columns)) if i != name_col
+                   and any((answer(s['row'], i) or '').strip() for s in shown)]
+        out_rows = []
+        for n, s in enumerate(shown, 1):
+            r = s['row']
+            used: set[str] = set()
+            groups: dict[str, list[dict]] = {}
+            for i, heading in enumerate(columns):
+                field = by_heading.get(_census_heading_key(heading))
+                code = answer(r, i)
+                meaning = ''
+                if field and code:
+                    meaning = field['codes'].get(_census_code_key(code), '')
+                    if _census_code_key(meaning) == _census_code_key(code):
+                        meaning = ''
+                implies = []
+                if field and code and code.strip():
+                    for cid, ctype, words in s['claims']:
+                        if ctype in field['supports'] and cid not in used:
+                            used.add(cid)
+                            implies.append(self._markup(words))
+                groups.setdefault(field['group'] if field else _CENSUS_OTHER_GROUP, []).append({
+                    'heading': heading, 'code': code, 'meaning': meaning, 'implies': implies})
+            order = [*_CENSUS_GROUPS, _CENSUS_OTHER_GROUP]
+            out_rows.append({
+                'id': f'answers-{n}', 'name_html': self._markup(s['name_html']), 'kin': s['kin'],
+                'not_in_tree': not s['in_tree'], 'line': r['line'],
+                'cells': [answer(r, i) for i in visible],
+                'groups': [{'name': g, 'fields': groups[g]} for g in order if g in groups]})
+        return {
+            'census': fields['census'] if fields else '',
+            'columns': [columns[i] for i in visible],
+            'rows': out_rows,
+            'has_line': any(r['line'] is not None for r in out_rows),
+            'has_missing': any(c is None for r in out_rows for c in r['cells'])
+                           or any(f['code'] is None for r in out_rows
+                                  for g in r['groups'] for f in g['fields']),
+            'unchecked': unchecked,
+        }
+
+    def _source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
+        """(transcription, translation) of a source, as `{'text', 'unchecked'}`
+        or None: the first file the record lists with `role: transcript`
+        (else `extracted-text`, a PDF's own words) and the first with `role:
+        translation` (SPEC §14), read as plain text.
+
+        What the page may print is the record's own words (SPEC §21), cut the
+        way any published prose is: an unchecked AI reading (`<!-- AI-DRAFT
+        … -->`, the transcribe-source skill's marker) and, on a shared build,
+        `<!-- private -->` fences are left out, and a damaged marker withholds
+        the whole file with a warning. The words of a recording are held to
+        the recording's rule (SPEC §19): a source whose recording may not play
+        on this build shows no transcription either, since the words would say
+        what the withheld recording does."""
+        files = self.conn.execute(
+            'SELECT path, role FROM source_files WHERE source_id = ? ORDER BY rowid',
+            (sid,)).fetchall()
+        has_recording = any(Path(f['path'] or '').suffix.lower() in _RECORDING_SUFFIXES
+                            for f in files)
+        if has_recording and not self._recording_is_public(sid):
+            return None, None
+        wanted = {'transcript': 0, 'extracted-text': 1, 'translation': 0}
+        best: dict[str, tuple[int, str]] = {}
+        for f in files:
+            role = (f['role'] or '').strip().lower()
+            if role not in wanted or Path(f['path'] or '').suffix.lower() not in ('.txt', '.md'):
+                continue
+            slot = 'translation' if role == 'translation' else 'transcript'
+            if slot not in best or wanted[role] < best[slot][0]:
+                best[slot] = (wanted[role], f['path'])
+        out: dict[str, dict | None] = {'transcript': None, 'translation': None}
+        for slot, (_rank, rel) in best.items():
+            try:
+                text = resolve_path(rel, self.fha_config, self.archive_root).read_text(encoding='utf-8')
+            except (OSError, UnicodeDecodeError, ValueError):
+                continue   # missing on disk or unreadable: the Files list says so
+            kept, problem = withhold_private_and_drafts(text, drop_private=not self.linked)
+            if problem is not None:
+                self.messages.append(
+                    f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
+                    'draft, then rebuild. Until then its words are not shown on the record\'s page.')
+                continue
+            kept = re.sub(r'<!--.*?-->', '', kept, flags=re.S).strip()
+            if kept:
+                out[slot] = {'text': kept, 'unchecked': 'AI-DRAFT' in text}
+        return out['transcript'], out['translation']
+
+    def _source_notes_html(self, record_body: str, rel: str, page_dir: Path):
+        """The owner's `## Notes` on a source, as a reader may see them: cut
+        by the shared prose reader (`_lib.public_prose_sections`) the way a
+        place page's prose is, so unaccepted drafts go in every build and, on
+        a shared build, private fences go and every linked living or
+        restricted person reads `[Living Person]` / `[Restricted Person]`. A
+        damaged AI marker withholds them, with one warning naming the file.
+        None when there is nothing to show."""
+        dp = not self.linked
+        if dp and self._prose_anonymizer is None:
+            self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
+        sections = public_prose_sections(record_body, ['Notes'], drop_private=dp,
+                                         anonymize=self._prose_anonymizer if dp else None)
+        if sections is None:
+            self.messages.append(
+                f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
+                'draft, then rebuild. Until then the notes on this record are not shown.')
+            return None
+        body = next(iter(sections.values()), None)
+        if not body:
+            return None
+        self._footnotes = None   # a cited record is a named link here, as on a place page
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
+        text = _prose_to_html(body, render, embed, drop_private=dp, keep_event=self._event_public)
+        return self._markup(text) if text else None
+
+    def _source_file_entries(self, sid: str, page_dir: Path) -> tuple[list[dict], list[dict]]:
+        """Build the file-list entries for a source page, creating standalone
+        image derivatives as needed, and pick the pages of the scan viewer at
+        the top of the page out of the same pass.
+
+        Returns `(entries, scans)`. `scans` are the image entries that
+        resolved to a viewable picture, in the order the viewer pages through
+        them: the image the record names as its main one (`is_primary: true`,
+        SPEC §14 - `fha index` flags it in `source_files.is_primary`), then
+        `role: front`, then the rest in `source_files`' own row order (the
+        order `fha index` wrote the rows, which follows the record's `files:`
+        list - there is no separate sequence column, so the SELECT below asks
+        for `rowid` order by name rather than trusting whatever order an
+        index lookup hands back). It is empty whenever no image asset
+        resolved to a picture at all - no image row, every image missing on
+        disk, Pillow absent in standalone, or every image gated out for
+        naming a living person - so the viewer can never show what the Files
+        list itself would have hidden; it reuses that list's own entries
+        rather than re-resolving the file, so a missing/omitted image
+        degrades identically in both places."""
         entries: list[dict] = []
         candidates: list[tuple[int, dict]] = []   # (rank, entry) for resolvable images
         recordings: list[dict] = []
@@ -7987,7 +8332,7 @@ class _SiteBuilder:
                 # An image is going into a shareable snapshot, past the
                 # living-person gate at the top of this loop.
                 self._warn_if_published_photo_went_unchecked()
-        portrait = min(candidates, key=lambda c: c[0])[1] if candidates else None
+        scans = [entry for _rank, entry in sorted(candidates, key=lambda c: c[0])]
         # Players are numbered in file order, so a link from another page
         # (`#play-rec-1-872`) always finds the same recording.
         n = 0
@@ -7997,7 +8342,7 @@ class _SiteBuilder:
                 rec['entry']['audio_id'] = f'rec-{n}'
                 self.recording_hrefs[(sid, rec['path'])] = rec['entry']['audio_href']
         self.recording_files[sid] = recordings
-        return entries, portrait
+        return entries, scans
 
     # - event page (SPEC §15a, §21a) -
 
@@ -15103,16 +15448,27 @@ class _SiteBuilder:
         nothing. Both come through the readers the person page uses
         (`_kin_words`, `_surname_birthplace`), so the line says nothing her
         own page does not."""
-        found = self._kin_words(pid)
-        if found is not None:
-            kc = self._kinship_context()
-            anchor = kc['anchor']
-            if self.workbench and anchor == kc['root']:
-                return f'Your {found[0]}'
-            anchor_name = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
-            return f"{anchor_name}'s {found[0]}"
+        kin = self._kin_line(pid)
+        if kin:
+            return kin
         place = self._surname_birthplace(pid)
         return f'born in {place}' if place else ''
+
+    def _kin_line(self, pid: str) -> str:
+        """How `pid` is related to the home person, as one line ("Thomas
+        Edward Hartley's granddaughter", "Your grandmother" in the
+        workbench), or '' when there is no path (the home person included).
+        Read through `_kin_words`, so it says nothing her own page does
+        not."""
+        found = self._kin_words(pid)
+        if found is None:
+            return ''
+        kc = self._kinship_context()
+        anchor = kc['anchor']
+        if self.workbench and anchor == kc['root']:
+            return f'Your {found[0]}'
+        anchor_name = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
+        return f"{anchor_name}'s {found[0]}"
 
     def _link_sources(self, people: list[dict], places: list[dict], sources: list[dict]) -> None:
         """Add to each record entry the people (`p`) and places (`l`) the
