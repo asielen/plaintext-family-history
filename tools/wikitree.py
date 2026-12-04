@@ -111,11 +111,13 @@ from _lib import (
     EXIT_WARNINGS,
     ExportPrivacy,
     Result,
+    SharedPlaceNames,
     VITAL_TYPES,
     claim_is_own_vital,
     configure_utf8_stdout,
     claim_date_order_sql,
     edtf_bounds,
+    export_place_names,
     export_privacy,
     claim_source_lookup,
     cited_source_ids,
@@ -407,6 +409,7 @@ def _redact_living_name(rendered: str, forms: list[str]) -> str | None:
 
 def _spacetime_index(conn: sqlite3.Connection, pid: str,
                      privacy: ExportPrivacy,
+                     places: SharedPlaceNames | None = None,
                      ) -> dict[str, tuple[str, str]]:
     """Map source_id → (place, ISO date) for sources whose claims about `pid`
     pin down exactly one dated+placed fact.
@@ -434,6 +437,10 @@ def _spacetime_index(conn: sqlite3.Connection, pid: str,
     a living or restricted relative (`_claim_verdict` withholds it) - a
     wedding with a relative kept private by request must not stamp its date
     and town on the public page just because the profile does not link her.
+
+    A claim at a restricted place is stamped with the nearest place above it
+    that is not restricted, and with no place when there is none (SPEC §15,
+    `_lib.export_place_names`).
     """
     rows = conn.execute(
         """
@@ -460,20 +467,21 @@ def _spacetime_index(conn: sqlite3.Connection, pid: str,
                  and _claim_verdict(conn, privacy, claims[0]['id'], claims[0]['type'])
                  != CLAIM_WITHHELD}
 
+    places = places if places is not None else export_place_names(conn)
     place_cache: dict[str, str] = {}
     out: dict[str, tuple[str, str]] = {}
     for sid, claims in by_source.items():
         if len(claims) != 1:
             continue
         c = claims[0]
-        place = c['place_text']
-        if not place and c['place_id']:
-            if c['place_id'] not in place_cache:
+        place, place_id = places.shown(c['place_text'], c['place_id'])
+        if not place and place_id:
+            if place_id not in place_cache:
                 prow = conn.execute(
-                    'SELECT name, hierarchy FROM places WHERE id = ?', (c['place_id'],)
+                    'SELECT name, hierarchy FROM places WHERE id = ?', (place_id,)
                 ).fetchone()
-                place_cache[c['place_id']] = (prow['name'] or prow['hierarchy']) if prow else ''
-            place = place_cache[c['place_id']]
+                place_cache[place_id] = (prow['name'] or prow['hierarchy']) if prow else ''
+            place = place_cache[place_id]
         iso = c['date_min'] or edtf_bounds(c['date_edtf'])[0]
         if place and iso:
             out[sid] = (' '.join(str(place).split()), iso)
@@ -897,13 +905,16 @@ def _convert_heading(line: str) -> str | None:
 
 def _render_tokens(
     conn: sqlite3.Connection, text: str, used_sources: list[str], person_cache: dict,
+    places: SharedPlaceNames | None = None,
 ) -> str:
     """Render all citation tokens in `text` left to right.
 
     `[[S-id]]` → self-closing ref (and registered in `used_sources`); `[[P-id]]` →
     a WikiTree link, folded onto a preceding "Name " when the prose already
     names the person (so "Margaret A. Cole [[P-id]]" doesn't render the name
-    twice); `[[L-id]]` → place name; anything else → the display id.
+    twice); `[[L-id]]` → place name, or for a restricted place the name of
+    the nearest place above it that is not, or nothing (SPEC §15); anything
+    else → the display id.
 
     When the human wrote the display *inside* the token (`[[P-id|Margaret Cole]]`),
     that display is explicit - use it as the link text and suppress the
@@ -946,6 +957,15 @@ def _render_tokens(
                 else:
                     out.append(_person_token_form(pid, name, wikitree_id))
         elif kind == 'L':
+            if places is None:
+                places = export_place_names(conn)
+            shown = places.shown(None, pid)[1]
+            if shown != pid:
+                # A link to a private address is the tools' reference: its
+                # town, never the words typed for it.
+                if shown is None:
+                    continue
+                pid, display = shown, None
             if display:
                 out.append(display)
             else:
@@ -993,6 +1013,7 @@ def _split_sentences(text: str) -> list[str]:
 def _transform_line(
     conn: sqlite3.Connection, line: str, spacetime: dict[str, tuple[str, str]],
     used_sources: list[str], person_cache: dict,
+    places: SharedPlaceNames | None = None,
 ) -> str:
     """Transform one prose line: spacetime-wrap qualifying sentences, then render tokens."""
     # WikiTree never carries events (SPEC §21a invariant 4): a biography's
@@ -1002,7 +1023,7 @@ def _transform_line(
     out_sentences: list[str] = []
     for sentence in _split_sentences(line):
         sids = cited_source_ids(sentence, claim_source_lookup(conn))
-        rendered = _render_tokens(conn, sentence, used_sources, person_cache)
+        rendered = _render_tokens(conn, sentence, used_sources, person_cache, places)
         if len(sids) == 1 and sids[0] in spacetime:
             loc, date = spacetime[sids[0]]
             # Only annotate when the claim's year actually appears in the sentence.
@@ -1021,23 +1042,28 @@ def _transform_line(
     return ' '.join(out_sentences)
 
 
-def _claim_attr(conn: sqlite3.Connection, claim: sqlite3.Row, attr: str) -> str:
+def _claim_attr(conn: sqlite3.Connection, claim: sqlite3.Row, attr: str,
+                places: SharedPlaceNames | None = None) -> str:
+    """One field of a claim for an infobox template. A claim at a restricted
+    place gives the nearest place above it that is not (SPEC §15)."""
     if attr == 'date':
         return claim['date_edtf'] or ''
     if attr == 'value':
         return claim['value'] or ''
     if attr == 'place':
-        if claim['place_text']:
-            return claim['place_text']
-        if claim['place_id']:
-            row = conn.execute('SELECT name FROM places WHERE id = ?', (claim['place_id'],)).fetchone()
+        places = places if places is not None else export_place_names(conn)
+        place_text, place_id = places.shown(claim['place_text'], claim['place_id'])
+        if place_text:
+            return place_text
+        if place_id:
+            row = conn.execute('SELECT name FROM places WHERE id = ?', (place_id,)).fetchone()
             return (row['name'] or '') if row else ''
     return ''
 
 
 def _render_templates(
     conn: sqlite3.Connection, archive_root: Path, pid: str, templates: dict,
-    privacy: ExportPrivacy | None = None,
+    privacy: ExportPrivacy | None = None, places: SharedPlaceNames | None = None,
 ) -> list[str]:
     """Render infobox templates for the subject from the claim-type hooks file.
 
@@ -1108,7 +1134,9 @@ def _render_templates(
             for wt_field, claim_attr in fields.items():
                 if str(claim_attr) == 'value' and verdicts[c['id']] == CLAIM_UNWORDED:
                     continue
-                val = _claim_attr(conn, c, str(claim_attr))
+                if places is None:
+                    places = export_place_names(conn)
+                val = _claim_attr(conn, c, str(claim_attr), places)
                 if val:
                     parts.append(f'{wt_field}={val}')
         rendered = '{{' + '|'.join(parts) + '}}'
@@ -1527,7 +1555,8 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
         # Research Notes) is read once through the reader `fha gedcom` uses,
         # so a WikiTree page and a GEDCOM file agree about it (#438).
         privacy = export_privacy(conn, archive_root)
-        spacetime = _spacetime_index(conn, pid, privacy)
+        places = export_place_names(conn)
+        spacetime = _spacetime_index(conn, pid, privacy, places)
         templates = _load_templates()
 
         used_sources: list[str] = []
@@ -1549,7 +1578,8 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
                 continue
             # rstrip: a dropped trailing cross-ref token ("… · Calvin [P-id]")
             # can leave a stray space at end of line.
-            body_lines.append(_transform_line(conn, raw, spacetime, used_sources, person_cache).rstrip())
+            body_lines.append(_transform_line(conn, raw, spacetime, used_sources, person_cache,
+                                              places).rstrip())
 
         # Reference definitions, in first-use order, for the sources actually cited.
         ref_defs: list[str] = []
@@ -1570,7 +1600,7 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
                 citation = _source_reference(archive_root, row)
                 ref_defs.append(f'<ref name="{fid}">{citation}</ref>')
 
-        template_lines = _render_templates(conn, archive_root, pid, templates, privacy)
+        template_lines = _render_templates(conn, archive_root, pid, templates, privacy, places)
 
         out: list[str] = []
         out.append('<div name="references" style="display: none">')
