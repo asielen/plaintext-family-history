@@ -1,6 +1,7 @@
 ---
 title: How the Hartleys came to Fairview
 summary: A New York-born bookkeeper settles in a Kansas railroad town and raises his family there.
+author: Alex Bradford
 date: 1850/1882
 share: true
 people:
@@ -15,6 +16,7 @@ sources:
   - "[[s-ea61339378|Marriage notice, 1871]]"
   - "[[s-4f5f215e60|1880 census, Fairview]]"
   - "[[s-3m7k9n2p4q|Masonic Lodge roster, 1882]]"
+created: 2026-12-03
 ---
 
 # How the Hartleys came to Fairview

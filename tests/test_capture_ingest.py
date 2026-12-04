@@ -414,6 +414,18 @@ class IngestTestCase(unittest.TestCase):
         self.assertEqual(read_record(self._stubs()[0])['meta']['repository'],
                          'Andrews Family Bible')
 
+    def test_capture_json_newspaper_reaches_the_stub(self) -> None:
+        # The add-on sends the paper a clipping was printed in; the stub
+        # carries it as `newspaper:` for `fha process` to copy (SPEC §14).
+        _make_bundle(self.staging, 'b-paper', page_html=_sample('ancestry'),
+                     capture_json={'url': 'https://www.ancestry.com/rec/6',
+                                   'asset_mode': 'none', 'repository': 'Newspapers.com',
+                                   'newspaper': '  Fairview Champion '})
+        self._ingest()
+        meta = read_record(self._stubs()[0])['meta']
+        self.assertEqual(meta['newspaper'], 'Fairview Champion')
+        self.assertEqual(meta['repository'], 'Newspapers.com')
+
     def test_capture_json_citation_override(self) -> None:
         # A citation the site itself supplied (capture.json citation, e.g. a
         # Newspapers.com "Source Citation") replaces the recipe's assembled one;

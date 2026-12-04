@@ -292,7 +292,8 @@
   // flag. An EMPTY list is the pointer-only case (§13b case (c)): no asset, which
   // ingest turns into `asset_elsewhere: true`.
   //
-  // fields: { url, title, accessed, sourceDate, sourceType, people[], notes,
+  // fields: { url, title, accessed, sourceDate, sourceType, repository, newspaper,
+  //           citation, sourceClass, people[], notes,
   //           recipeHint, assets: [{file, role, mode, provisional?, primary?}] }
   function build(fields) {
     const out = { schema: CAPTURE_JSON_SCHEMA };
@@ -302,6 +303,9 @@
     if (fields.sourceDate) out.source_date = fields.sourceDate;
     if (fields.sourceType) out.source_type = fields.sourceType;
     if (fields.repository && fields.repository.trim()) out.repository = fields.repository.trim();
+    // The paper a newspaper article was printed in (SPEC 14 `newspaper:`),
+    // when the site names it; `repository` stays where it was found.
+    if (fields.newspaper && fields.newspaper.trim()) out.newspaper = fields.newspaper.trim();
     // A citation the page itself supplied (a site's own "cite this"), which
     // ingest prefers over the recipe's assembled guess.
     if (fields.citation && fields.citation.trim()) out.citation = fields.citation.trim();

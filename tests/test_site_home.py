@@ -61,12 +61,17 @@ class _Home(base._Base):
             encoding='utf-8')
 
     def _article(self, sid, title, text, *, date='1883-12-20', source_type='newspaper',
-                 people=(), restricted=0, role='transcript', repository='Fairview Champion'):
-        """A newspaper source with its transcription on disk."""
+                 people=(), restricted=0, role='transcript', paper='Fairview Champion'):
+        """A newspaper source with its transcription on disk, printed in
+        `paper` (its `newspaper:`) and kept in a family scrapbook."""
         self._seed_source(sid, title, source_type=source_type, restricted=restricted,
-                          people=people)
+                          people=people,
+                          frontmatter=(f'---\nid: {sid}\ntitle: "{title}"\n'
+                                       f'source_type: {source_type}\n'
+                                       'repository: family scrapbook\n'
+                                       f'newspaper: "{paper}"\n---\n\n## Claims\n'))
         self.conn.execute('UPDATE sources SET date_edtf = ?, date_min = ?, repository = ? '
-                          'WHERE id = ?', (date, date, repository, sid))
+                          'WHERE id = ?', (date, date, 'family scrapbook', sid))
         if text is not None:
             rel = f'documents/newspaper/{sid}.txt'
             path = self.archive_root / rel

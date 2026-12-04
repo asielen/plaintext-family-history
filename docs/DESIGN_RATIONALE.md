@@ -35,6 +35,8 @@ Contents:
 25. A journey stop sits at the middle of its date
 26. A family in the tree data is its parent pair
 27. The explorer keeps its own renderer on a flextree layout
+28. Records to get: one hand-kept list, and the index entries computed
+29. A newspaper names its paper in a field of its own
 
 ---
 
@@ -613,3 +615,17 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **A structured file (YAML or a table).** Harder to edit by hand, and a missed indent loses a line; a one-line list item is readable in any editor and lint names a line it cannot read.
 - **Deleting a line when the record arrives.** The list is also the record of what was tried and paid for.
 - **An `fha todo records` command.** It would print the report's section under a second name.
+
+---
+
+## 29. A newspaper names its paper in a field of its own
+
+**The rule.** A newspaper source names the paper it was printed in as `newspaper:` (SPEC §14). `repository:` stays where the clipping is kept or was found, and the citation still names the paper in its own words. A capture from a newspaper site writes `newspaper:` when the site names the paper. The home page card and the Stories list show `newspaper:`, and fall back to `repository:` for a newspaper source without one.
+
+**Why.** "From the newspapers" on the home page should say which paper an article came from, and `repository:` cannot: for most clippings it says "family collection" or "Newspapers.com". The citation does name the paper, but it is free text written in many styles, and a tool that took the paper out of it would guess wrong with no sign that it had. Captures made before the field existed wrote the paper's name into `repository:`, and an archive may hold hundreds of them; the fallback keeps their paper on the page with nothing for the owner to edit, and the record keeps saying what it said.
+
+**Rejected.**
+
+- **Reading the paper out of the citation.** A guess from free text where a field can say it directly.
+- **Reading the paper only from `repository:`.** On a clipping kept at home it names the scrapbook, so the card would print "family collection" as if it were a paper. It is only the fallback.
+- **Rewriting older captures to move the paper into `newspaper:`.** A tool would have to guess which `repository:` values are papers.

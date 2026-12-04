@@ -5,7 +5,8 @@ title: Hunters return from the Marsh Creek, 1883
 source_type: newspaper
 source_date: '1883-12-20'
 source_class: original
-repository: Fairview Champion (family scrapbook)
+repository: family collection (scrapbook)
+newspaper: Fairview Champion
 citation: >
   "Home from the Marsh Creek," Fairview Champion, Fairview, Kansas, 20 December 1883, p. 3 (fictional example record).
 people:

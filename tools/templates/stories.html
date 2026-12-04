@@ -20,7 +20,7 @@
   {% if newspapers %}
   <h2>Short newspaper stories</h2>
   <ul class="index-rows">
-    {% for n in newspapers %}<li class="index-row"><span class="index-year">{{ n.date }}</span><span class="index-main"><a href="{{ n.href }}">{{ n.title }}</a></span></li>
+    {% for n in newspapers %}<li class="index-row"><span class="index-year">{{ n.date }}</span><span class="index-main"><a href="{{ n.href }}">{{ n.title }}</a>{% if n.paper %}<span class="index-line">{{ n.paper }}</span>{% endif %}</span></li>
     {% endfor %}
   </ul>
   {% endif %}

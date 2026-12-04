@@ -3,12 +3,14 @@
 {% block content %}
 {#- One of the owner's written stories (SPEC §17e, TOOLING §12, "Stories"),
     read through the shared prose reader: unaccepted drafts and private
-    fences cut, linked living and restricted people anonymized. "In this
-    story" lists only what this site shows, and counts nothing it leaves out. -#}
+    fences cut, linked living and restricted people anonymized (the byline
+    too, when `author:` names one). "In this story" lists only what this
+    site shows, and counts nothing it leaves out. -#}
 <article class="story-page">
   <p class="page-kind">Story{% for pl in story.places %} &middot; {{ pl }}{% endfor %}</p>
   <h1>{{ story.title }}</h1>
   {% if story.summary %}<p class="story-summary">{{ story.summary }}</p>{% endif %}
+  {% if story.author %}<p class="story-byline">By {{ story.author }}</p>{% endif %}
   {% if story.years %}<p class="story-years">{{ story.years }}</p>{% endif %}
   <div class="story-layout">
     <div class="prose story-body">{{ story.body }}</div>

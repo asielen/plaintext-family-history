@@ -13137,11 +13137,26 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str]) -> str
 # key it adds by it.
 SOURCE_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
     'id', 'aliases', 'title', 'source_type', 'source_date', 'source_class',
-    'subtype', 'original_language', 'repository', 'citation', 'people', 'places',
-    'restricted', 'provenance', 'external_links', 'files', 'ai_passes',
+    'subtype', 'original_language', 'repository', 'newspaper', 'citation', 'people',
+    'places', 'restricted', 'provenance', 'external_links', 'files', 'ai_passes',
     'merged_from', 'created',
     'rights', 'physical_location', 'original', 'tested_person', 'provider', 'test_type',
 )
+
+
+def newspaper_name(value: object) -> str | None:
+    """A source's `newspaper:` (SPEC §14), the paper an article was printed
+    in, as one line of text, or None when it is absent, empty or not one
+    line (a list, a mapping, several lines: lint's W193 names those). The
+    paper is its own field because `repository:` says where the clipping is
+    kept, and a citation is free text no tool should take apart."""
+    if isinstance(value, (list, dict, bool)):
+        return None
+    text = optional_scalar(value)
+    if not text or '\n' in text:
+        return None
+    return text
+
 
 # A filename stem ending in a source's id (SPEC §13: `{slug}…_{s-id}.{ext}`).
 FILENAME_SOURCE_ID_RE = re.compile(r'_(S-[0-9a-hjkmnp-tv-z]{10})$', re.I)
@@ -21629,7 +21644,7 @@ PERSON_FREE_TEXT_FIELDS = {
 }
 SOURCE_FREE_TEXT_FIELDS = {
     'aliases': TEXT, 'title': TEXT, 'subtype': TEXT, 'repository': TEXT,
-    'citation': TEXT, 'provenance': TEXT, 'provider': TEXT,
+    'newspaper': TEXT, 'citation': TEXT, 'provenance': TEXT, 'provider': TEXT,
     'files': {'note': TEXT},
     'rights': {'holder': TEXT},
     'physical_location': {'holder': TEXT},
@@ -22286,14 +22301,19 @@ def narrative_paths(archive_root: str | Path) -> list[Path]:
 def read_narrative(path: str | Path) -> dict:
     """One narrative as written (SPEC §17e).
 
-    Returns `{'path', 'meta', 'body', 'title', 'summary', 'date', 'share',
-    'restricted', 'people', 'places', 'events', 'sources', 'problems'}`.
-    `share` is True only for a written `share: true`; the link lists hold the
-    targets as written (`link_field_refs`). `problems` is a list of plain
-    sentences, one per thing the owner should fix; empty when it reads."""
+    Returns `{'path', 'meta', 'body', 'title', 'summary', 'author', 'date',
+    'created', 'share', 'restricted', 'people', 'places', 'events', 'sources',
+    'problems'}`. `share` is True only for a written `share: true`; the link
+    lists hold the targets as written (`link_field_refs`). `author` is the
+    byline as typed (a plain name or a `[[p-…]]` link), for the site to read
+    through its anonymizer. `created` is the day the story was written down,
+    as `YYYY-MM-DD`, which orders the newest stories first. `problems` is a
+    list of plain sentences, one per thing the owner should fix; empty when
+    it reads."""
     path = Path(path)
     out: dict = {'path': path, 'meta': {}, 'body': '', 'title': '', 'summary': None,
-                 'date': None, 'share': False, 'restricted': None, 'problems': []}
+                 'author': None, 'date': None, 'created': None, 'share': False,
+                 'restricted': None, 'problems': []}
     for key in _NARRATIVE_LINK_KEYS:
         out[key] = []
     try:
@@ -22323,6 +22343,28 @@ def read_narrative(path: str | Path) -> dict:
             out['summary'] = str(summary).strip() or None
         else:
             out['problems'].append('`summary:` should be one sentence on one line')
+    author = meta.get('author')
+    if isinstance(author, list) and len(author) == 1 and isinstance(author[0], list):
+        # An unquoted `author: [[p-…|Name]]` reads as a list in a list.
+        author = yaml_list_link_text(author)
+    if author is not None:
+        if isinstance(author, (str, int, float)) and '\n' not in str(author).strip():
+            out['author'] = str(author).strip() or None
+        else:
+            out['problems'].append(
+                '`author:` should be the name of whoever wrote the story, on one line, '
+                'like `author: Alex Bradford`')
+    created = meta.get('created')
+    if created is not None and str(created).strip():
+        # YAML reads an unquoted 2026-12-04 as a date; a quoted one is text.
+        if isinstance(created, datetime.date) and not isinstance(created, datetime.datetime):
+            out['created'] = created.isoformat()
+        elif isinstance(created, str) and _is_calendar_day(created.strip()):
+            out['created'] = created.strip()
+        else:
+            out['problems'].append(
+                f'`created: {created}` is not a day the archive can read; write the day '
+                'the story was written like `created: 2026-12-04`')
     if 'share' in meta:
         if isinstance(meta['share'], bool):
             out['share'] = meta['share']
@@ -22348,6 +22390,14 @@ def read_narrative(path: str | Path) -> dict:
             continue
         out[key] = link_field_refs(value)
     return out
+
+
+def _is_calendar_day(text: str) -> bool:
+    """`text` is one real day written `YYYY-MM-DD`."""
+    try:
+        return datetime.date.fromisoformat(text).isoformat() == text
+    except ValueError:
+        return False
 
 
 def narrative_is_restricted(narrative: dict) -> bool:

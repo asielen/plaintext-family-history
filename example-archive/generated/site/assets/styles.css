@@ -383,6 +383,7 @@ ul.family-lines { list-style: none; padding: 0; margin: var(--space-3) 0 0;
    "In this story" beside it on a wide screen and under it on a phone. A
    figure in a story is numbered ("Fig. 1") and links its photo page. */
 .story-summary { font-size: var(--text-lg); max-width: var(--measure-prose); margin: var(--space-2) 0 var(--space-1); }
+.story-byline { color: var(--muted); font-size: var(--text-sm); margin: 0 0 var(--space-1); }
 .story-years { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
 .story-layout { display: flex; flex-wrap: wrap; gap: var(--space-5) var(--space-7); align-items: flex-start; }
 .story-body { flex: 999 1 30rem; min-width: 0; }

@@ -1459,6 +1459,8 @@
         : (clip.pageDate || np.pageDate || ''),
       sourceType: o.form.type || 'newspaper',
       repository: o.single ? o.form.repo : (npPub(clip, np).name || 'Newspapers.com'),
+      // The paper the clipping was printed in, as the site names it.
+      newspaper: npPub(clip, np).name || '',
       citation: npCitations(clip, np).genealogy,
       people: o.form.people,
       notes: [o.form.notes, npNotes(clip, np, page, o.copyNote)]
