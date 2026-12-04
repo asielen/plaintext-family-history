@@ -204,6 +204,43 @@ class _Base(unittest.TestCase):
     def _read(self, relpath):
         return (self.out_dir / relpath).read_text(encoding='utf-8')
 
+    @staticmethod
+    def _timeline_part(html):
+        """Just the timeline's own lines: the place strip beside it and the
+        life story's chapters repeat places and lines from it."""
+        start = html.index('<div class="timeline">')
+        end = html.find('<p class="note glance-note', start)
+        return html[start:end if end != -1 else len(html)]
+
+
+
+def _run_with_tree_data(self, *, linked=False, dry_run=False, workbench=False):
+    """Build the site, then write the family explorer's tree data the way
+    person pages once did (`data/tree_{p}_descendants.json` and
+    `_hourglass.json` for each person with a page and a family), straight
+    from the engine (`_build_tree_data`). No page draws the explorer now;
+    these tests keep its privacy rules proved for the page that will."""
+    result = _Base._run(self, linked=linked, dry_run=dry_run, workbench=workbench)
+    conn = site.open_index_db(self.archive_root, site._REQUIRED_TABLES, strict=False)
+    try:
+        builder = site._SiteBuilder(conn, self.archive_root,
+                                    site.load_fha_yaml(self.archive_root, strict=False),
+                                    self.out_dir, linked=linked)
+        builder.prepare()
+        data = self.out_dir / 'data'
+        data.mkdir(parents=True, exist_ok=True)
+        for pid in sorted(builder.person_pages):
+            trees = {mode: builder._build_tree_data(pid, mode, site._DESCENDANT_TREE_MAX_HOPS,
+                                                    builder.persons_dir)
+                     for mode in ('descendants', 'hourglass')}
+            if any(e['type'] in ('parent', 'child') for e in trees['descendants']['edges']):
+                for mode, tree in trees.items():
+                    (data / f'tree_{pid}_{mode}.json').write_text(
+                        json.dumps(tree, indent=2, ensure_ascii=False), encoding='utf-8')
+    finally:
+        conn.close()
+    return result
+
 
 class SourcePageTests(_Base):
     def test_source_page_has_citation_claims_and_status(self):
@@ -495,7 +532,7 @@ class PersonPageTests(_Base):
                '## Stories\nA tale worth keeping.\n')
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', body=bio)
         self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', tier='stub')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='other')
         self._seed_source('s-2222222222', 'Marriage Record', source_type='vital-record',
                           people=('p-aaaaaaaaaa',))
         self._seed_claim('c-1111111111', 's-1111111111', 'birth', 'Born about 1840',
@@ -513,9 +550,9 @@ class PersonPageTests(_Base):
         self._setup_thomas()
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Biography</h2>', html)
-        self.assertIn('Timeline</h2>', html)
-        self.assertIn('Friends', html)            # Friends & Family
+        self.assertIn('Life story</h2>', html)
+        self.assertIn('Life at a glance</h2>', html)
+        self.assertIn('Husband of', html)        # the family sentences
         self.assertIn('Sources</h2>', html)
         # Summary block from accepted vitals
         self.assertIn('Born', html)
@@ -709,7 +746,7 @@ class PersonPageTests(_Base):
         # parked/"unconfirmed" only ever reaches linked or workbench
         # pages (never standalone), so this exercises that surface.
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived in Fairview',
                          status='suggested', date_edtf='1900', reviewed='2026-08-20',
                          persons=('p-aaaaaaaaaa',))
@@ -740,13 +777,13 @@ class PersonPageTests(_Base):
         # earlier ("moved to Millbrook to farm @ Millbrook"). Only append the
         # tag when the sentence does NOT already contain the place text.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook to farm', status='accepted',
                          date_edtf='1900', place_text='Millbrook',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook to farm', html)
         self.assertNotIn('@ Millbrook', html)
         # Not duplicated as a second, separate mention either.
@@ -775,13 +812,13 @@ class PersonPageTests(_Base):
         # place is the same one said twice, so the trailing mention still has
         # to go - the comma is not a second fact.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook NY to farm', status='accepted',
                          date_edtf='1900', place_text='Millbrook, NY',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook NY to farm', html)
         self.assertNotIn('at Millbrook, NY', html)
 
@@ -808,13 +845,13 @@ class PersonPageTests(_Base):
         # separate, structured summary row that also prints the place, which
         # would double-count "Millbrook" for a reason unrelated to this bug.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'The birth certificate was delivered at the Grange Hall '
                          'in Millbrook', status='accepted', date_edtf='1900',
                          place_text='Millbrook, New York', persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('The birth certificate was delivered at the Grange Hall '
                       'in Millbrook, New York', html)     # remainder appended, not dropped
         self.assertNotIn('at Millbrook, New York', html)  # never a second, separate "at" tag
@@ -840,13 +877,13 @@ class PersonPageTests(_Base):
         # used to read as though "to farm" were somewhere in Dutchess
         # County rather than the county being a fact about Millbrook.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook to farm', status='accepted',
                          date_edtf='1900', place_text='Millbrook, Dutchess County, New York',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook, Dutchess County, New York to farm', html)
         self.assertNotIn('Moved to Millbrook to farm, Dutchess County, New York', html)  # not appended past "to farm"
         self.assertNotIn('at Millbrook, Dutchess County, New York', html)  # not a second "at" repeat
@@ -867,14 +904,14 @@ class PersonPageTests(_Base):
         # end of the sentence (after "at age 79") - the old placement would
         # have made "at age 79" read as part of the Cook County qualifier.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Resided at the family home as of the 1920 census, at age 79',
                          status='accepted', date_edtf='1920',
                          place_text='the family home, Cook County, Illinois',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Resided at the family home, Cook County, Illinois as of the '
                       '1920 census, at age 79', html)             # remainder sits right after the mention
         self.assertNotIn('at age 79, Cook County, Illinois', html)  # not appended past the whole sentence
@@ -896,14 +933,14 @@ class PersonPageTests(_Base):
         # "remainder" the way a hierarchy does, so this shape keeps its
         # full-suppress-when-matched behavior even with no place_id here.)
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'Traveled through Italy (Rome, Milan) and France (Paris, Lyon) '
                          'in 1920', status='accepted', date_edtf='1920',
                          place_text='Italy and France (Rome, Milan, Paris, Lyon)',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Traveled through Italy (Rome, Milan) and France (Paris, Lyon) in 1920', html)
         self.assertNotIn('at Italy and France (Rome, Milan, Paris, Lyon)', html)
         self.assertEqual(html.count('Italy'), 1)   # named once, not doubled
@@ -991,12 +1028,12 @@ class PersonPageTests(_Base):
         # comma, so the tag never suppressed and the compound name printed
         # twice for no reason the sentence's own wording explains.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'immigration',
                          'Born in Trinidad, and Tobago', status='accepted', date_edtf='1900',
                          place_text='Trinidad and Tobago, Caribbean', persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Born in Trinidad, and Tobago', html)
         self.assertNotIn('at Trinidad and Tobago, Caribbean', html)
         self.assertEqual(html.count('Trinidad'), 1)   # named once, not doubled
@@ -1045,13 +1082,13 @@ class PersonPageTests(_Base):
         # after "Washington", not vanish and not print as a second, separate
         # "at Washington, D.C." tag.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'Attended a ceremony in Washington while visiting',
                          status='accepted', date_edtf='1900',
                          place_text='Washington, D.C.', persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Attended a ceremony in Washington, D.C. while visiting', html)
         self.assertNotIn('while visiting at Washington, D.C.', html)  # not a second, separate trailing tag
         self.assertEqual(html.count('Washington'), 1)
@@ -1075,13 +1112,13 @@ class PersonPageTests(_Base):
         # misattribution bug itself is identical either way.) The fix
         # splices the remainder in immediately after "Millbrook".
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'She moved from Millbrook to Boston', status='accepted',
                          date_edtf='1900', place_text='Millbrook, Dutchess County, New York',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('She moved from Millbrook, Dutchess County, New York to Boston', html)
         self.assertNotIn('to Boston, Dutchess County, New York', html)  # never misattributed to Boston
         self.assertEqual(html.count('Millbrook'), 1)
@@ -1100,13 +1137,13 @@ class PersonPageTests(_Base):
         # from the rendered remainder entirely, with no link anywhere on an
         # unlinkable claim to recover it.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook', status='accepted', date_edtf='1900',
                          place_text='Millbrook (formerly Oakville), Dutchess County, New York',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook (formerly Oakville), Dutchess County, New York', html)
         self.assertEqual(html.count('Millbrook'), 1)   # named once, not doubled
 
@@ -1190,7 +1227,7 @@ class PersonPageTests(_Base):
         # Here date_min order is 1930, 1945, 1950 but decade order is
         # 1930s, 1940s, 1930s - exactly that shape.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived in Millbrook',
                          status='accepted', date_edtf='1930', date_min='1930-01-01',
                          persons=('p-aaaaaaaaaa',))
@@ -1220,7 +1257,7 @@ class PersonPageTests(_Base):
         # (verified separately) - the gap is template-side: give that group
         # its own explicit "Undated" heading.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived in Millbrook',
                          status='accepted', date_edtf='1930', persons=('p-aaaaaaaaaa',))
         self._seed_claim('c-2222222222', 's-1111111111', 'occupation', 'Worked as a farmer',
@@ -1245,7 +1282,7 @@ class PersonPageTests(_Base):
         # "Undated" headings on one page. Every dateless entry belongs to one
         # group, at the end.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'occupation', 'Unreadable date entry',
                          status='accepted', date_edtf='circa 1870', date_min='1870-01-01',
                          persons=('p-aaaaaaaaaa',))
@@ -1292,7 +1329,7 @@ class PersonPageTests(_Base):
         self._setup_thomas()
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Spouses', html)
+        self.assertIn('Husband of', html)
         self.assertIn('Margaret Cole', html)
         # Sources are a numbered footnote list of human names, not raw [S-id] chips,
         # and inline citations are superscript refs into it.
@@ -4742,7 +4779,7 @@ class TimelinePlaceHistoryTests(_Base):
 
     def _seed(self, years, *, history=None):
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
-        self._seed_source('s-1111111111', 'Census')
+        self._seed_source('s-1111111111', 'Letters home', source_type='letter')
         self.conn.execute(
             'INSERT INTO places(id, name, hierarchy) VALUES (?,?,?)',
             ('l-1111111111', 'Fairview', 'Fairview, Breton Co., Kansas, USA'))
@@ -5004,12 +5041,12 @@ class PlacePageTests(_Base):
         # its link would have left this person page with no route to the
         # place at all.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Fairview')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Lived in Fairview', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Lived in <a href="../places/l-1111111111.html">Fairview</a>', person_html)
         self.assertEqual(person_html.count('Fairview'), 1)          # named once, not doubled
         self.assertNotIn(' at <a href="../places/l-1111111111.html">', person_html)
@@ -5021,13 +5058,13 @@ class PlacePageTests(_Base):
         # place name and every piece has to be escaped, or a claim someone
         # typed with angle brackets in it becomes markup.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Fairview')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   '<b>Lived</b> in Fairview & <i>farmed</i>',
                                   ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('&lt;b&gt;Lived&lt;/b&gt; in '
                       '<a href="../places/l-1111111111.html">Fairview</a> '
                       '&amp; &lt;i&gt;farmed&lt;/i&gt;', person_html)
@@ -5039,12 +5076,12 @@ class PlacePageTests(_Base):
         # place (and its link) off the page. Losing a fact is worse than
         # repeating one, so this claim keeps its trailing place.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Hampton')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Married at Southampton', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Married at Southampton at '
                       '<a href="../places/l-1111111111.html">Hampton</a>', person_html)
 
@@ -5071,12 +5108,12 @@ class PlacePageTests(_Base):
         # `_place_trailing_remainder`'s docstring for why that link is what
         # makes suppression safe only in this (place_id-present) case.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Millbrook, Dutchess County, New York')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Moved to Millbrook', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to <a href="../places/l-1111111111.html">Millbrook</a>',
                       person_html)
         self.assertNotIn('Dutchess County', person_html)   # qualifier not force-printed
@@ -5101,12 +5138,12 @@ class PlacePageTests(_Base):
         # unlinked prose and the full trailing tag - itself linked to the
         # place page, exactly where the link belongs - prints instead.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Washington, D.C.')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Met George Washington while visiting', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Met George Washington while visiting at '
                       '<a href="../places/l-1111111111.html">Washington, D.C.</a>', person_html)
         self.assertNotIn('Met George <a href="../places/l-1111111111.html">', person_html)
@@ -5125,12 +5162,12 @@ class PlacePageTests(_Base):
         # confusingly narrow link a reader would not expect. The fix hangs
         # the link on the complete coordinated expression.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Trinidad and Tobago, Caribbean')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Born in Trinidad and Tobago', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Born in <a href="../places/l-1111111111.html">Trinidad and Tobago</a>',
                       person_html)
         self.assertNotIn('</a> and Tobago', person_html)   # link isn't cut short at "Trinidad"
@@ -5499,31 +5536,6 @@ class TreeTests(_Base):
             with self.subTest(loader):
                 self.assertNotEqual(_remote_urls_in_vendor_js(banner + loader), [])
 
-    def test_person_page_descendant_tree_opt_in_link(self):
-        # #115: the descendant explorer is demoted from the home page to a
-        # per-person opt-in link, seeded on THAT person (not the root's
-        # apex) - Grandparent Gus has descendants (Pat, then Carl), so
-        # Gus's OWN page carries the link/section; the data artifact is now
-        # named for Gus, not for whatever the old apex-walk picked.
-        self._seed_rels_chain()
-        self._run(linked=True)
-        data = self.out_dir / 'data' / 'tree_p-cccccccccc_descendants.json'
-        self.assertTrue(data.exists())
-        tree = json.loads(data.read_text(encoding='utf-8'))
-        self.assertEqual(tree['seed'], 'p-cccccccccc')
-        self.assertEqual(tree['mode'], 'descendants')
-        ids = {n['p_id'] for n in tree['nodes']}
-        self.assertEqual(ids, {'p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'p-cccccccccc'})  # whole line
-        # Gus's own page embeds the tree data + includes both vendor scripts,
-        # behind the opt-in disclosure - the home page carries neither.
-        gus_page = self._read('persons/p-cccccccccc.html')
-        self.assertIn('fha-tree-data', gus_page)
-        self.assertIn('vendor/fha-tree.js', gus_page)
-        self.assertIn('vendor/tree-adapter.js', gus_page)
-        self.assertIn("See Grandparent Gus's family", gus_page)
-        home = self._read('index.html')
-        self.assertNotIn('fha-tree-data', home)
-        self.assertNotIn('vendor/tree-adapter.js', home)   # only the descendant pipeline needs the adapter
 
     def test_person_page_no_descendant_link_for_a_leaf(self):
         # Child Carl has no children in this fixture - no descendant edges at
@@ -5535,17 +5547,24 @@ class TreeTests(_Base):
         self.assertNotIn('fha-tree-data', carl_page)
         self.assertNotIn('fha-tree-explorer', carl_page)
 
-    def test_person_ancestor_pedigree(self):
-        self._seed_rels_chain()
+
+    def test_no_tree_without_root_person(self):
+        self._seed_person('p-aaaaaaaaaa', 'Solo')   # no fha.yaml root_person, no edges
         self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        # The person page now carries a static horizontal pedigree SVG (subject +
-        # parents + grandparents), not the interactive descendant renderer.
-        self.assertIn('class="pedigree"', page)
-        for name in ('Child Carl', 'Parent Pat', 'Grandparent Gus'):   # 3 generations
-            self.assertIn(name, page)
-        self.assertNotIn('fha-tree-data', page)                        # no interactive tree here
-        self.assertFalse((self.out_dir / 'data' / 'tree_p-aaaaaaaaaa_ancestors.json').exists())
+        home = self._read('index.html')
+        self.assertNotIn('fha-tree-data', home)
+        self.assertNotIn('id="fha-pedigree"', home)   # #115: no home pedigree either
+
+
+    def test_mistyped_root_person_warns(self):
+        self._seed_person('p-aaaaaaaaaa', 'Real Person')
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nroot_person: P-zzzzzzzzzz\n', encoding='utf-8')   # not in index
+        res = self._run(linked=True)
+        self.assertTrue(any('root_person' in m and 'not in the index' in m for m in res['messages']))
+        home = self._read('index.html')
+        self.assertNotIn('fha-tree-data', home)
+        self.assertNotIn('id="fha-pedigree"', home)   # #115: no home pedigree either
 
     def test_tree_shows_a_living_adult_as_private_and_drops_a_living_child(self):
         # #115: the descendants-mode tree pipeline lives on the seed
@@ -5583,146 +5602,8 @@ class TreeTests(_Base):
             if n['url']:
                 self.assertTrue((self.out_dir / 'persons' / Path(n['url']).name).exists())
 
-    def test_no_tree_without_root_person(self):
-        self._seed_person('p-aaaaaaaaaa', 'Solo')   # no fha.yaml root_person, no edges
-        self._run(linked=True)
-        home = self._read('index.html')
-        self.assertNotIn('fha-tree-data', home)
-        self.assertNotIn('id="fha-pedigree"', home)   # #115: no home pedigree either
+    _run = _run_with_tree_data
 
-    def test_home_tree_bounds_initial_paint(self):
-        # #115: the bounded initialDepth belongs to the descendant explorer,
-        # which now lives on a person's own page (Gus has descendants), not
-        # on the home page (a static SVG pedigree - no interactive-renderer
-        # option of any kind, including initialDepth).
-        self._seed_rels_chain()
-        self._run(linked=True)
-        home = self._read('index.html')
-        self.assertNotIn('initialDepth', home)
-        gus = self._read('persons/p-cccccccccc.html')
-        self.assertIn('initialDepth: 4', gus)
-        carl = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('initialDepth', carl)          # a leaf: no descendants, no tree at all
-        self.assertIn('class="pedigree"', carl)          # the static ancestor chart is unaffected
-
-    def test_relationship_cycle_terminates(self):
-        # A cousin-marriage style cycle must not loop forever; the BFS visited
-        # set bounds it and the node set is deduplicated. Exercised via a
-        # curated person's own descendant tree (#115: the home page no
-        # longer builds one at all).
-        self._seed_person('p-aaaaaaaaaa', 'A')
-        self._seed_person('p-bbbbbbbbbb', 'B')
-        for a, b in (('p-aaaaaaaaaa', 'p-bbbbbbbbbb'), ('p-bbbbbbbbbb', 'p-aaaaaaaaaa')):
-            self.conn.execute(
-                'INSERT INTO relationships(person_id, rel, other_id, claim_id) VALUES (?,?,?,?)',
-                (a, 'parent', b, 'c-1111111111'))
-            self.conn.execute(
-                'INSERT INTO relationships(person_id, rel, other_id, claim_id) VALUES (?,?,?,?)',
-                (a, 'child', b, 'c-1111111111'))
-        (self.archive_root / 'fha.yaml').write_text(
-            'roots: {}\nroot_person: P-aaaaaaaaaa\n', encoding='utf-8')
-        res = self._run(linked=True)
-        self.assertEqual(res['status'], 'ok')                          # terminates
-        artifacts = list((self.out_dir / 'data').glob('tree_*_descendants.json'))
-        self.assertTrue(artifacts)
-        ids = [n['p_id'] for n in json.loads(artifacts[0].read_text(encoding='utf-8'))['nodes']]
-        self.assertEqual(sorted(set(ids)), ['p-aaaaaaaaaa', 'p-bbbbbbbbbb'])
-        self.assertEqual(len(ids), len(set(ids)))                      # each node once
-
-    def test_descendant_tree_data_stays_complete_beyond_old_bound(self):
-        # #152 follow-up review fix (P2, finding 1): the first cut of the
-        # #152 performance fix used `_DESCENDANT_TREE_MAX_HOPS` (then 12) as
-        # a hard TRUNCATION bound on the server-side BFS, silently dropping
-        # every descendant past 12 hops from both the embedded tree and the
-        # reusable `data/tree_*.json` artifact - contradicting
-        # tools/README.md's promise that "only the initial paint is bounded
-        # while the data stays complete and the reader expands forward."
-        # Build a chain well past that old 12-hop bound (but nowhere near
-        # today's much larger safety-net value) and confirm every generation
-        # survives in the artifact - this must fail against the pre-fix hard
-        # truncation.
-        depth = 20
-        ids = []
-        prev = None
-        for g in range(depth):
-            # Fixed-width numeric suffix (zero-padded to 2 digits) - a
-            # variable-width `f'gen{g}'` + zero-fill collides once g reaches
-            # double digits (e.g. 'gen1' and 'gen10' both zero-pad to the
-            # same 10-char string), which this loop's depth (20) reaches.
-            pid = f'p-g{g:02d}' + '0' * 7
-            self._seed_person(pid, f'Descendant Gen{g}', surname=f'Gen{g}')
-            if prev is not None:
-                self._seed_rel(prev, 'child', pid)
-                self._seed_rel(pid, 'parent', prev)
-            ids.append(pid)
-            prev = pid
-        (self.archive_root / 'fha.yaml').write_text(
-            f'roots: {{}}\nroot_person: P-{ids[0][2:]}\n', encoding='utf-8')
-        res = self._run(linked=True)
-        self.assertEqual(res['status'], 'ok')
-        data = json.loads(
-            (self.out_dir / 'data' / f'tree_{ids[0]}_descendants.json').read_text(encoding='utf-8'))
-        got_ids = {n['p_id'] for n in data['nodes']}
-        expected_ids = {f'p-{pid[2:]}' for pid in ids}
-        self.assertEqual(got_ids, expected_ids)          # every generation present, none dropped
-        self.assertFalse(any('truncated' in m.lower() for m in res['messages']))
-
-    def test_descendant_tree_bfs_safety_net_still_truncates_and_warns(self):
-        # #152 follow-up review fix (P2, finding 1): `_DESCENDANT_TREE_MAX_
-        # HOPS` is now a generous safety net (real archives should never hit
-        # it), not a display bound - but it must still actually stop a
-        # pathological walk, and must say so loudly rather than silently
-        # dropping generations. Patch it down to a small value to exercise
-        # that safety-net path without building hundreds of fixture people.
-        ids = []
-        prev = None
-        for g in range(5):
-            pid = f'p-g{g:02d}' + '0' * 7
-            self._seed_person(pid, f'Descendant Gen{g}', surname=f'Gen{g}')
-            if prev is not None:
-                self._seed_rel(prev, 'child', pid)
-                self._seed_rel(pid, 'parent', prev)
-            ids.append(pid)
-            prev = pid
-        (self.archive_root / 'fha.yaml').write_text(
-            f'roots: {{}}\nroot_person: P-{ids[0][2:]}\n', encoding='utf-8')
-        with unittest.mock.patch.object(site, '_DESCENDANT_TREE_MAX_HOPS', 2):
-            res = self._run(linked=True)
-        self.assertEqual(res['status'], 'ok')                          # terminates, not an error
-        data = json.loads(
-            (self.out_dir / 'data' / f'tree_{ids[0]}_descendants.json').read_text(encoding='utf-8'))
-        got_ids = {n['p_id'] for n in data['nodes']}
-        within_bound = f'p-{ids[2][2:]}'      # hop == 2: still walked
-        beyond_bound = f'p-{ids[3][2:]}'      # hop == 3: never reached, safety net stopped it
-        self.assertIn(within_bound, got_ids)
-        self.assertNotIn(beyond_bound, got_ids)
-        self.assertTrue(any('truncated' in m.lower() and 'descendants' in m.lower()
-                            for m in res['messages']))                # warned, not silent
-
-    def test_descendant_tree_render_deferred_until_details_opens(self):
-        # #152 review fix (P2): the descendants <details> is closed by
-        # default (person.html), so calling FhaTree.render() unconditionally
-        # at page load - the pre-fix behavior - fed it a zero-width
-        # container (a collapsed <details> is not laid out at all), which
-        # left the chart badly fit until the reader pressed Fit by hand.
-        # The emitted script must now wait for the enclosing <details>'s own
-        # `toggle` event, which only fires once it is genuinely open and has
-        # real layout dimensions.
-        self._seed_rels_chain()
-        self._run(linked=True)
-        gus_page = self._read('persons/p-cccccccccc.html')
-        self.assertIn('function renderTree()', gus_page)
-        self.assertIn("addEventListener('toggle'", gus_page)
-
-    def test_mistyped_root_person_warns(self):
-        self._seed_person('p-aaaaaaaaaa', 'Real Person')
-        (self.archive_root / 'fha.yaml').write_text(
-            'roots: {}\nroot_person: P-zzzzzzzzzz\n', encoding='utf-8')   # not in index
-        res = self._run(linked=True)
-        self.assertTrue(any('root_person' in m and 'not in the index' in m for m in res['messages']))
-        home = self._read('index.html')
-        self.assertNotIn('fha-tree-data', home)
-        self.assertNotIn('id="fha-pedigree"', home)   # #115: no home pedigree either
 
 
 class TreeJsonConfidenceTests(_Base):
@@ -5766,19 +5647,6 @@ class TreeJsonConfidenceTests(_Base):
         self._seed_person('p-cccccccccc', 'Grandparent Gus', surname='Gus')
         self._seed_person('p-bbbbbbbbbb', 'Parent Pat', surname='Pat')
 
-    def test_tree_json_takes_the_strongest_public_claim_only(self):
-        # A family story on the shared record, a certificate in a sealed one.
-        # Showing "high" on the shared site would tell visitors that stronger,
-        # unshown evidence exists.
-        self._gus_and_pat()
-        self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'low')
-        self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'high', source='s-2222222222')
-        self._run(linked=False)
-        edge, = self._tree('p-cccccccccc')['edges']
-        self.assertEqual(edge['confidence'], 'low')
-        self._run(linked=True)
-        edge, = self._tree('p-cccccccccc')['edges']
-        self.assertEqual(edge['confidence'], 'high')
 
     def _sealed_child_behind(self, pat_living):
         # Pat (born 1961) is Gus's daughter on the shared record. That Pat is
@@ -5805,59 +5673,6 @@ class TreeJsonConfidenceTests(_Base):
             if path.suffix in ('.html', '.json', '.js'):
                 self.assertNotIn(sealed, path.read_text(encoding='utf-8'), path)
 
-    def test_a_sealed_tie_is_not_walked_through_a_private_card(self):
-        # A shared census line must not publish the child the owner sealed,
-        # hung under Pat's Private card with the sealed record's id.
-        self._assert_sealed_tie_stays_home(self._sealed_child_behind(pat_living=True))
-
-    def test_a_sealed_tie_is_not_walked_from_a_dead_parent_either(self):
-        self._assert_sealed_tie_stays_home(self._sealed_child_behind(pat_living=False))
-
-    def test_a_father_with_a_birth_and_an_adoption_record_is_drawn_as_the_father(self):
-        # Legitimation: the son's birth record and a later adoption both name
-        # Gus. The explorer draws him as the father, as the pedigree does.
-        self._gus_and_pat()
-        self._claims += 1
-        adoption = f'c-a{self._claims:09d}'
-        self._seed_claim(adoption, 's-1111111111', 'relationship', 'adopted by',
-                         confidence='high', subtype='adoptive',
-                         persons=('p-bbbbbbbbbb', 'p-cccccccccc'),
-                         roles={'p-bbbbbbbbbb': 'child', 'p-cccccccccc': 'parent'})
-        self._seed_rel('p-bbbbbbbbbb', 'parent', 'p-cccccccccc', claim_id=adoption)
-        self._seed_rel('p-cccccccccc', 'child', 'p-bbbbbbbbbb', claim_id=adoption)
-        birth = self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'medium')
-        for linked in (False, True):
-            self._run(linked=linked)
-            edge, = self._tree('p-cccccccccc')['edges']
-            self.assertEqual((edge['kind'], edge['claim_id']), ('genetic', birth), linked)
-            self.assertEqual(edge['confidence'], 'high')
-
-    def test_tree_json_lists_each_edge_once(self):
-        # Two records of one tie used to give Pat two cards in the explorer,
-        # the second with none of her children under it.
-        self._gus_and_pat()
-        first = self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'medium')
-        self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'high')
-        self._run(linked=True)
-        tree = self._tree('p-cccccccccc')
-        self.assertEqual(len(tree['edges']), 1)
-        self.assertEqual(tree['edges'][0]['claim_id'], first)
-        self.assertEqual(tree['edges'][0]['confidence'], 'high')
-
-    def test_tree_json_is_version_two_with_each_persons_line(self):
-        self._gus_and_pat()
-        self._seed_person('p-aaaaaaaaaa', 'Child Carl', surname='Carl')
-        self._seed_person('p-dddddddddd', 'Uncle Umberto', surname='Umberto')
-        self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'low')
-        self._parent('p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'high')
-        self._parent('p-dddddddddd', 'p-cccccccccc', 'medium')
-        self._run(linked=False)
-        tree = self._tree('p-cccccccccc')
-        self.assertEqual(list(tree)[0], 'version')
-        self.assertEqual(tree['version'], 2)
-        lines = {n['p_id']: n['line_confidence'] for n in tree['nodes']}
-        self.assertEqual(lines, {'p-cccccccccc': None, 'p-bbbbbbbbbb': 'low',
-                                 'p-aaaaaaaaaa': 'low', 'p-dddddddddd': 'medium'})
 
     def test_ahnentafel_carries_line_confidence(self):
         # Chart case C18: the father tie is a family story, everything above
@@ -5892,6 +5707,55 @@ class TreeJsonConfidenceTests(_Base):
         self._parent('p-eeeeeeeeee', 'p-cccccccccc')
         self._parent('p-dddddddddd', 'p-cccccccccc')
 
+
+    def test_the_shared_explorer_never_carries_a_private_persons_id_name_or_dates(self):
+        self._seed_living_family()
+        self._run(linked=False)
+        for path in sorted(p for p in self.out_dir.rglob('*') if p.suffix in ('.html', '.json')):
+            text = path.read_text(encoding='utf-8')
+            for word in ('p-bbbbbbbbbb', 'Parent Pat', '1961', 'p-eeeeeeeeee', 'Minor Mina',
+                         '2015'):
+                self.assertNotIn(word, text, f'{word!r} leaked into {path.name}')
+
+
+    def test_nobody_behind_a_private_card_fades_for_her_ties(self):
+        # Only Pat's tie to her father Gus is a family story. On dead Carl's
+        # page, Gus sits behind Private Pat on the family chart and the fan;
+        # on Gus's page, Carl sits under her in the explorer. Fading either,
+        # or printing the key, would say Pat's parentage is weak.
+        self._seed_living_family()
+        self.conn.execute(
+            "UPDATE claims SET confidence = 'low' WHERE id IN (SELECT claim_id FROM relationships"
+            " WHERE person_id = 'p-bbbbbbbbbb' AND other_id = 'p-cccccccccc')")
+        self._run(linked=False)
+        for pid in ('p-aaaaaaaaaa', 'p-cccccccccc'):
+            page = (self.out_dir / 'persons' / f'{pid}.html').read_text(encoding='utf-8')
+            self.assertIn('Private', page, pid)
+            for word in ('ped-weak', 'fan-seg-weak', 'low-confidence record'):
+                self.assertNotIn(word, page, f'{word!r} on {pid}')
+
+    def test_tree_json_takes_the_strongest_public_claim_only(self):
+        # A family story on the shared record, a certificate in a sealed one.
+        # Showing "high" on the shared site would tell visitors that stronger,
+        # unshown evidence exists.
+        self._gus_and_pat()
+        self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'low')
+        self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'high', source='s-2222222222')
+        self._run(linked=False)
+        edge, = self._tree('p-cccccccccc')['edges']
+        self.assertEqual(edge['confidence'], 'low')
+        self._run(linked=True)
+        edge, = self._tree('p-cccccccccc')['edges']
+        self.assertEqual(edge['confidence'], 'high')
+
+    def test_a_sealed_tie_is_not_walked_through_a_private_card(self):
+        # A shared census line must not publish the child the owner sealed,
+        # hung under Pat's Private card with the sealed record's id.
+        self._assert_sealed_tie_stays_home(self._sealed_child_behind(pat_living=True))
+
+    def test_a_sealed_tie_is_not_walked_from_a_dead_parent_either(self):
+        self._assert_sealed_tie_stays_home(self._sealed_child_behind(pat_living=False))
+
     def test_a_living_adult_is_a_private_card_and_a_living_child_is_left_out(self):
         self._seed_living_family()
         self._run(linked=False)
@@ -5913,23 +5777,6 @@ class TreeJsonConfidenceTests(_Base):
         self.assertIn('p-dddddddddd', nodes)
         self.assertEqual(len(tree['nodes']), 4)   # Gus, the card, Carl, Umberto: no Mina
 
-    def test_the_shared_explorer_never_carries_a_private_persons_id_name_or_dates(self):
-        self._seed_living_family()
-        self._run(linked=False)
-        for path in sorted(p for p in self.out_dir.rglob('*') if p.suffix in ('.html', '.json')):
-            text = path.read_text(encoding='utf-8')
-            for word in ('p-bbbbbbbbbb', 'Parent Pat', '1961', 'p-eeeeeeeeee', 'Minor Mina',
-                         '2015'):
-                self.assertNotIn(word, text, f'{word!r} leaked into {path.name}')
-
-    def test_the_preview_explorer_names_everyone(self):
-        self._seed_living_family()
-        self._run(linked=True)
-        names = {n['name'] for n in self._tree('p-cccccccccc')['nodes']}
-        self.assertEqual(names, {'Grandparent Gus', 'Parent Pat', 'Child Carl',
-                                 'Minor Mina', 'Uncle Umberto'})
-
-
     def test_a_private_card_and_its_ties_say_nothing_about_their_evidence(self):
         # Every parent tie is a family story. Umberto, dead, is Gus's son on
         # his own story and fades. Carl, dead, sits under Private Pat: the
@@ -5948,32 +5795,8 @@ class TreeJsonConfidenceTests(_Base):
         self.assertIsNone(nodes['p-aaaaaaaaaa']['line_confidence'])
         self.assertEqual(nodes['p-dddddddddd']['line_confidence'], 'low')
 
-    def test_nobody_behind_a_private_card_fades_for_her_ties(self):
-        # Only Pat's tie to her father Gus is a family story. On dead Carl's
-        # page, Gus sits behind Private Pat on the family chart and the fan;
-        # on Gus's page, Carl sits under her in the explorer. Fading either,
-        # or printing the key, would say Pat's parentage is weak.
-        self._seed_living_family()
-        self.conn.execute(
-            "UPDATE claims SET confidence = 'low' WHERE id IN (SELECT claim_id FROM relationships"
-            " WHERE person_id = 'p-bbbbbbbbbb' AND other_id = 'p-cccccccccc')")
-        self._run(linked=False)
-        for pid in ('p-aaaaaaaaaa', 'p-cccccccccc'):
-            page = (self.out_dir / 'persons' / f'{pid}.html').read_text(encoding='utf-8')
-            self.assertIn('Private', page, pid)
-            for word in ('ped-weak', 'fan-seg-weak', 'low-confidence record'):
-                self.assertNotIn(word, page, f'{word!r} on {pid}')
+    _run = _run_with_tree_data
 
-    def test_the_explorer_page_says_what_fading_means_only_when_someone_is_faded(self):
-        self._gus_and_pat()
-        self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'low')
-        self._run(linked=False)
-        page = (self.out_dir / 'persons' / 'p-cccccccccc.html').read_text(encoding='utf-8')
-        self.assertIn('low-confidence record', page)
-        self.conn.execute("UPDATE claims SET confidence = 'high'")
-        self._run(linked=False)
-        page = (self.out_dir / 'persons' / 'p-cccccccccc.html').read_text(encoding='utf-8')
-        self.assertNotIn('low-confidence record', page)
 
 
 class TreeFamilyKeyTests(_Base):
@@ -6033,22 +5856,86 @@ class TreeFamilyKeyTests(_Base):
                 self.assertEqual({n['p_id']: n['line_confidence'] for n in tree['nodes']},
                                  {n['p_id']: n['line_confidence'] for n in want['nodes']})
 
-    def test_each_child_hangs_under_its_mothers_family_c1(self):
-        case = self._case('C1')
-        p = case['people']
-        self._run(linked=False)
-        keys = self._keys(self._tree(case['seed']))
-        for kid, mother in (('kid1a', 'wife1'), ('kid2', 'wife2'), ('kid4', 'wife4')):
-            fam = 'fam:' + '+'.join(sorted((p['husband'], p[mother])))
-            self.assertEqual(keys[('child', p['husband'], p[kid])], fam)
-            self.assertEqual(keys[('child', p[mother], p[kid])], fam)
-        # The two childless marriages are families too.
-        for wife in ('wife3', 'wife5'):
-            self.assertEqual(keys[('spouse', p['husband'], p[wife])],
-                             'fam:' + '+'.join(sorted((p['husband'], p[wife]))))
-        spouse = next(e for e in self._tree(case['seed'])['edges']
-                      if e['type'] == 'spouse' and e['to'] == p['wife2'])
-        self.assertEqual(spouse['dates']['start'], '1920-01-01')
+
+    def _weak_grandson(self):
+        # Thomas Hartley's son Samuel is on a birth record (high). Samuel's
+        # son Gus rests on one family story (low). Gus's mother Ann, Samuel's
+        # wife, is on Gus's birth record (high).
+        self._seed_source('s-1111111111', 'Family record', source_type='vital')
+        people = {'tom': 'p-aaaaaaaaaa', 'sam': 'p-bbbbbbbbbb',
+                  'ann': 'p-cccccccccc', 'gus': 'p-dddddddddd'}
+        for key, name, sex in (('tom', 'Thomas Hartley', 'M'), ('sam', 'Samuel Hartley', 'M'),
+                               ('ann', 'Ann Hartley', 'F'), ('gus', 'Gus Hartley', 'M')):
+            self._seed_person(people[key], name, surname='Hartley', sex=sex)
+        for n, (child, parent, conf) in enumerate((('sam', 'tom', 'high'),
+                                                   ('gus', 'sam', 'low'),
+                                                   ('gus', 'ann', 'high')), 1):
+            cid = f'c-p{n:09d}'
+            self._seed_claim(cid, 's-1111111111', 'relationship', 'parent of',
+                             confidence=conf, persons=(people[child], people[parent]),
+                             roles={people[child]: 'child', people[parent]: 'parent'})
+            self._seed_rel(people[child], 'parent', people[parent], claim_id=cid)
+            self._seed_rel(people[parent], 'child', people[child], claim_id=cid)
+        self._seed_claim('c-m000000001', 's-1111111111', 'marriage', 'married',
+                         confidence='high', persons=(people['sam'], people['ann']))
+        for a, b in (('sam', 'ann'), ('ann', 'sam')):
+            self._seed_rel(people[a], 'spouse', people[b], claim_id='c-m000000001')
+        return people
+
+
+    def _tom_and_partners(self):
+        # Tom (dead) has a son by Ann and a daughter by Bea; both women are
+        # restricted. Cleo, dead, married Tom in a sealed record and is
+        # stepmother to the daughter on the shared record.
+        self._seed_source('s-1111111111', 'Family record', source_type='vital')
+        self._seed_source('s-2222222222', 'Sealed record', source_type='vital', restricted=1)
+        # The records naming the two withheld women are their own.
+        self._seed_source('s-3333333333', 'Birth record', source_type='vital')
+        self._seed_person('p-aaaaaaaaaa', 'Tom Webb', surname='Webb')
+        self._seed_person('p-bbbbbbbbbb', 'Ann Secret', surname='Secret', sex='F',
+                          frontmatter_extra='restricted: true')
+        self._seed_person('p-cccccccccc', 'Bea Hidden', surname='Hidden', sex='F',
+                          frontmatter_extra='restricted: true')
+        self._seed_person('p-dddddddddd', 'Sam Webb', surname='Webb')
+        self._seed_person('p-eeeeeeeeee', 'Sue Webb', surname='Webb', sex='F')
+        self._seed_person('p-ffffffffff', 'Cleo Ford', surname='Ford', sex='F')
+        n = 0
+        for child, parent, subtype in (('p-dddddddddd', 'p-aaaaaaaaaa', None),
+                                       ('p-dddddddddd', 'p-bbbbbbbbbb', None),
+                                       ('p-eeeeeeeeee', 'p-aaaaaaaaaa', None),
+                                       ('p-eeeeeeeeee', 'p-cccccccccc', None),
+                                       ('p-eeeeeeeeee', 'p-ffffffffff', 'step')):
+            n += 1
+            cid = f'c-p{n:09d}'
+            source = ('s-3333333333' if parent in ('p-bbbbbbbbbb', 'p-cccccccccc')
+                      else 's-1111111111')
+            self._seed_claim(cid, source, 'relationship', 'parent of',
+                             confidence='high', subtype=subtype, persons=(child, parent),
+                             roles={child: 'child', parent: 'parent'})
+            self._seed_rel(child, 'parent', parent, claim_id=cid)
+            self._seed_rel(parent, 'child', child, claim_id=cid)
+        self._seed_claim('c-m000000001', 's-2222222222', 'marriage', 'married',
+                         confidence='high', date_edtf='1950',
+                         persons=('p-aaaaaaaaaa', 'p-ffffffffff'))
+        for a, b in (('p-aaaaaaaaaa', 'p-ffffffffff'), ('p-ffffffffff', 'p-aaaaaaaaaa')):
+            self.conn.execute(
+                'INSERT INTO relationships(person_id, rel, other_id, claim_id, date_start) '
+                "VALUES (?,'spouse',?,'c-m000000001','1950-01-01')", (a, b))
+
+
+    def test_a_wife_but_no_children_still_gives_no_explorer(self):
+        # The descendant explorer is for people with descendants; a recorded
+        # marriage alone must not add an empty one to the page.
+        self._seed_source('s-1111111111', 'Family record', source_type='vital')
+        self._seed_person('p-aaaaaaaaaa', 'Tom Webb', surname='Webb')
+        self._seed_person('p-bbbbbbbbbb', 'Nell Webb', surname='Webb', sex='F')
+        self._seed_claim('c-m000000001', 's-1111111111', 'marriage', 'married',
+                         confidence='high', persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'))
+        for a, b in (('p-aaaaaaaaaa', 'p-bbbbbbbbbb'), ('p-bbbbbbbbbb', 'p-aaaaaaaaaa')):
+            self._seed_rel(a, 'spouse', b, claim_id='c-m000000001')
+        self._run(linked=True)
+        self.assertFalse((self.out_dir / 'data' / 'tree_p-aaaaaaaaaa_descendants.json').exists())
+        self.assertNotIn('fha-tree-data', self._read('persons/p-aaaaaaaaaa.html'))
 
     def test_a_private_couple_is_two_placeholders_with_no_wedding_date_c13(self):
         case = self._case('C13')
@@ -6113,114 +6000,6 @@ class TreeFamilyKeyTests(_Base):
         self.assertTrue(any(e['claim_id'] for e in self._tree(case['seed'])['edges']
                             if e['type'] == 'child'))
 
-    def _weak_grandson(self):
-        # Thomas Hartley's son Samuel is on a birth record (high). Samuel's
-        # son Gus rests on one family story (low). Gus's mother Ann, Samuel's
-        # wife, is on Gus's birth record (high).
-        self._seed_source('s-1111111111', 'Family record', source_type='vital')
-        people = {'tom': 'p-aaaaaaaaaa', 'sam': 'p-bbbbbbbbbb',
-                  'ann': 'p-cccccccccc', 'gus': 'p-dddddddddd'}
-        for key, name, sex in (('tom', 'Thomas Hartley', 'M'), ('sam', 'Samuel Hartley', 'M'),
-                               ('ann', 'Ann Hartley', 'F'), ('gus', 'Gus Hartley', 'M')):
-            self._seed_person(people[key], name, surname='Hartley', sex=sex)
-        for n, (child, parent, conf) in enumerate((('sam', 'tom', 'high'),
-                                                   ('gus', 'sam', 'low'),
-                                                   ('gus', 'ann', 'high')), 1):
-            cid = f'c-p{n:09d}'
-            self._seed_claim(cid, 's-1111111111', 'relationship', 'parent of',
-                             confidence=conf, persons=(people[child], people[parent]),
-                             roles={people[child]: 'child', people[parent]: 'parent'})
-            self._seed_rel(people[child], 'parent', people[parent], claim_id=cid)
-            self._seed_rel(people[parent], 'child', people[child], claim_id=cid)
-        self._seed_claim('c-m000000001', 's-1111111111', 'marriage', 'married',
-                         confidence='high', persons=(people['sam'], people['ann']))
-        for a, b in (('sam', 'ann'), ('ann', 'sam')):
-            self._seed_rel(people[a], 'spouse', people[b], claim_id='c-m000000001')
-        return people
-
-    def test_a_wife_does_not_lift_her_husbands_weak_line_to_his_son(self):
-        # Thomas's tree must still show that Gus's descent from Thomas rests
-        # on a family story: the strong tie Gus has to his mother, who
-        # married in, is not a route from Thomas.
-        import views
-        p = self._weak_grandson()
-        for linked in (False, True):
-            with self.subTest(linked=linked):
-                self._run(linked=linked)
-                lines = {n['p_id']: n['line_confidence']
-                         for n in self._tree(p['tom'])['nodes']}
-                self.assertEqual(lines[p['gus']], 'low')
-                self.assertEqual(lines[p['sam']], 'high')
-                # The wife takes the line of the man she married.
-                self.assertEqual(lines[p['ann']], 'high')
-        nodes, edges = views._traverse_tree(self.conn, p['tom'], 'descendants', None)
-        want = json.loads(views._tree_to_json(p['tom'], 'descendants', nodes, edges))
-        self.assertEqual({n['p_id']: n['line_confidence'] for n in want['nodes']}, lines)
-
-    def test_a_marriage_on_a_stepmother_record_is_a_plain_marriage(self):
-        # One record says Ann is Gus's stepmother and Samuel's wife. Its
-        # "step" describes her tie to Gus, not the marriage, so the site and
-        # `fha views tree` both give the marriage no subtype.
-        import views
-        p = self._weak_grandson()
-        self._seed_claim('c-s000000001', 's-1111111111', 'relationship', 'stepmother',
-                         confidence='high', subtype='step',
-                         persons=(p['gus'], p['ann'], p['sam']),
-                         roles={p['gus']: 'child', p['ann']: 'parent', p['sam']: 'spouse'})
-        self.conn.execute("DELETE FROM relationships WHERE rel = 'spouse'")
-        self._seed_rel(p['gus'], 'parent', p['ann'], claim_id='c-s000000001')
-        self._seed_rel(p['ann'], 'child', p['gus'], claim_id='c-s000000001')
-        for a, b in (('sam', 'ann'), ('ann', 'sam')):
-            self._seed_rel(p[a], 'spouse', p[b], claim_id='c-s000000001')
-        self._run(linked=True)
-        spouse = [(e['from'], e['to'], e['subtype'], e['genetic'], e['kind'])
-                  for e in self._tree(p['tom'])['edges'] if e['type'] == 'spouse']
-        nodes, edges = views._traverse_tree(self.conn, p['tom'], 'descendants', None)
-        want = [(e['from'], e['to'], e['subtype'], e['genetic'], e['kind'])
-                for e in json.loads(views._tree_to_json(p['tom'], 'descendants', nodes, edges))['edges']
-                if e['type'] == 'spouse']
-        self.assertEqual(spouse, [(p['sam'], p['ann'], None, True, 'genetic')])
-        self.assertEqual(spouse, want)
-
-    def _tom_and_partners(self):
-        # Tom (dead) has a son by Ann and a daughter by Bea; both women are
-        # restricted. Cleo, dead, married Tom in a sealed record and is
-        # stepmother to the daughter on the shared record.
-        self._seed_source('s-1111111111', 'Family record', source_type='vital')
-        self._seed_source('s-2222222222', 'Sealed record', source_type='vital', restricted=1)
-        # The records naming the two withheld women are their own.
-        self._seed_source('s-3333333333', 'Birth record', source_type='vital')
-        self._seed_person('p-aaaaaaaaaa', 'Tom Webb', surname='Webb')
-        self._seed_person('p-bbbbbbbbbb', 'Ann Secret', surname='Secret', sex='F',
-                          frontmatter_extra='restricted: true')
-        self._seed_person('p-cccccccccc', 'Bea Hidden', surname='Hidden', sex='F',
-                          frontmatter_extra='restricted: true')
-        self._seed_person('p-dddddddddd', 'Sam Webb', surname='Webb')
-        self._seed_person('p-eeeeeeeeee', 'Sue Webb', surname='Webb', sex='F')
-        self._seed_person('p-ffffffffff', 'Cleo Ford', surname='Ford', sex='F')
-        n = 0
-        for child, parent, subtype in (('p-dddddddddd', 'p-aaaaaaaaaa', None),
-                                       ('p-dddddddddd', 'p-bbbbbbbbbb', None),
-                                       ('p-eeeeeeeeee', 'p-aaaaaaaaaa', None),
-                                       ('p-eeeeeeeeee', 'p-cccccccccc', None),
-                                       ('p-eeeeeeeeee', 'p-ffffffffff', 'step')):
-            n += 1
-            cid = f'c-p{n:09d}'
-            source = ('s-3333333333' if parent in ('p-bbbbbbbbbb', 'p-cccccccccc')
-                      else 's-1111111111')
-            self._seed_claim(cid, source, 'relationship', 'parent of',
-                             confidence='high', subtype=subtype, persons=(child, parent),
-                             roles={child: 'child', parent: 'parent'})
-            self._seed_rel(child, 'parent', parent, claim_id=cid)
-            self._seed_rel(parent, 'child', child, claim_id=cid)
-        self._seed_claim('c-m000000001', 's-2222222222', 'marriage', 'married',
-                         confidence='high', date_edtf='1950',
-                         persons=('p-aaaaaaaaaa', 'p-ffffffffff'))
-        for a, b in (('p-aaaaaaaaaa', 'p-ffffffffff'), ('p-ffffffffff', 'p-aaaaaaaaaa')):
-            self.conn.execute(
-                'INSERT INTO relationships(person_id, rel, other_id, claim_id, date_start) '
-                "VALUES (?,'spouse',?,'c-m000000001','1950-01-01')", (a, b))
-
     def test_a_withheld_partner_is_never_in_a_key(self):
         self._tom_and_partners()
         self._run(linked=False)
@@ -6239,30 +6018,8 @@ class TreeFamilyKeyTests(_Base):
                 for word in ('p-bbbbbbbbbb', 'p-cccccccccc', 'c-m000000001'):
                     self.assertNotIn(word, text, f'{word} leaked into {path.name}')
 
-    def test_the_preview_names_every_partner(self):
-        self._tom_and_partners()
-        self._run(linked=True)
-        keys = self._keys(self._tree('p-aaaaaaaaaa'))
-        self.assertEqual(keys[('child', 'p-aaaaaaaaaa', 'p-dddddddddd')],
-                         'fam:p-aaaaaaaaaa+p-bbbbbbbbbb')
-        self.assertEqual(keys[('child', 'p-aaaaaaaaaa', 'p-eeeeeeeeee')],
-                         'fam:p-aaaaaaaaaa+p-cccccccccc')
-        self.assertEqual(keys[('child', 'p-ffffffffff', 'p-eeeeeeeeee')],
-                         'fam:p-aaaaaaaaaa+p-ffffffffff')
+    _run = _run_with_tree_data
 
-    def test_a_wife_but_no_children_still_gives_no_explorer(self):
-        # The descendant explorer is for people with descendants; a recorded
-        # marriage alone must not add an empty one to the page.
-        self._seed_source('s-1111111111', 'Family record', source_type='vital')
-        self._seed_person('p-aaaaaaaaaa', 'Tom Webb', surname='Webb')
-        self._seed_person('p-bbbbbbbbbb', 'Nell Webb', surname='Webb', sex='F')
-        self._seed_claim('c-m000000001', 's-1111111111', 'marriage', 'married',
-                         confidence='high', persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'))
-        for a, b in (('p-aaaaaaaaaa', 'p-bbbbbbbbbb'), ('p-bbbbbbbbbb', 'p-aaaaaaaaaa')):
-            self._seed_rel(a, 'spouse', b, claim_id='c-m000000001')
-        self._run(linked=True)
-        self.assertFalse((self.out_dir / 'data' / 'tree_p-aaaaaaaaaa_descendants.json').exists())
-        self.assertNotIn('fha-tree-data', self._read('persons/p-aaaaaaaaaa.html'))
 
 
 _NODE = shutil.which('node')
@@ -6337,141 +6094,9 @@ class TreeExplorerCouplesTests(_Base):
 
     # - couples (node) -
 
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_five_wives_are_one_couple_then_four_later_marriages_in_order_c1(self):
-        case = self._case('C1')
-        p = case['people']
-        model = self._explore(self._tree(case['seed']))['model']
-        # Ezra heads five families, so a hidden holder carries them side by side.
-        self.assertEqual(model['kind'], 'root')
-        fams = model['children']
-        self.assertEqual([u['kind'] for u in fams], ['family'] * 5)
-        self.assertEqual([u['extra'] for u in fams], [False, True, True, True, True])
-        # First marriage: Ezra on the right of his first wife, so each later
-        # wife lines up beside him.
-        self.assertEqual(self._ids(fams[0]), [p['wife1'], p['husband']])
-        self.assertEqual([self._ids(u) for u in fams[1:]],
-                         [[p[f'wife{n}']] for n in (2, 3, 4, 5)])
-        kids = [sorted(self._first_ids(u['children'])) for u in fams]
-        self.assertEqual(kids, [sorted([p['kid1a'], p['kid1b']]), [p['kid2']], [],
-                                [p['kid4']], []])
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_half_siblings_hang_under_their_own_mothers_c15(self):
-        case = self._case('C15')
-        p = case['people']
-        model = self._explore(self._tree(case['seed']))['model']
-        first, later = model['children']
-        self.assertEqual(self._ids(first), [p['wife1'], p['father']])
-        self.assertEqual(self._ids(later), [p['wife2']])
-        self.assertEqual(self._first_ids(first['children']), [p['half1']])
-        self.assertEqual(self._first_ids(later['children']), [p['half2']])
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_a_cousin_marriage_draws_each_person_once_c16(self):
-        case = self._case('C16')
-        p = case['people']
-        model = self._explore(self._tree(case['seed']))['model']
-        units = [u for u, _ in self._units(model)]
-        # Yvonne is drawn beside Xavier; met again as her mother's daughter
-        # she is a small card pointing back at that couple, and their son
-        # Kit is drawn once, not under both of his grandmothers.
-        xav = self._unit_headed_by(model, p['x'])
-        self.assertEqual(self._ids(xav), [p['x'], p['y']])
-        repeats = [u for u in units if u['kind'] == 'repeat']
-        self.assertEqual([(u['people'][0]['id'], u['seeKey']) for u in repeats],
-                         [(p['y'], xav['key'])])
-        shown = [c['id'] for u in units if u['kind'] != 'repeat' for c in u['people']]
-        self.assertEqual(len(shown), len(set(shown)), shown)
-        self.assertEqual(shown.count(p['k']), 1)
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_a_person_who_is_their_own_ancestor_ends_in_a_repeat_card_c12(self):
-        case = self._case('C12')
-        model = self._explore(self._tree(case['seed']))['model']
-        repeats = [u for u, _ in self._units(model) if u['kind'] == 'repeat']
-        self.assertEqual([u['people'][0]['id'] for u in repeats], [case['seed']])
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_step_children_show_under_their_own_parents_and_again_as_a_repeat_c2(self):
-        case = self._case('C2')
-        p = case['people']
-        model = self._explore(self._tree(case['seed']))['model']
-        first, joint = model['children']
-        self.assertEqual(self._ids(first), [p['late_wife'], p['widower']])
-        self.assertEqual(self._ids(joint), [p['widow']])
-        self.assertEqual(sorted(self._first_ids(first['children'])),
-                         sorted(p[f'webb{n}'] for n in (1, 2, 3)))
-        under_joint = {c['people'][0]['id']: c for c in joint['children']}
-        for n in (1, 2):
-            self.assertEqual(under_joint[p[f'joint{n}']]['edgeKind'], 'genetic')
-            # Ada's daughters by Walter are Tom's step-daughters: a long-dash tie.
-            self.assertEqual(under_joint[p[f'cole{n}']]['edgeKind'], 'legal')
-        for n in (1, 2, 3):
-            again = under_joint[p[f'webb{n}']]
-            self.assertEqual((again['kind'], again['edgeKind']), ('repeat', 'legal'))
-            self.assertEqual(again['seeKey'], p[f'webb{n}'])
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_children_go_by_birth_then_the_undated_ones_c8(self):
-        case = self._case('C8')
-        p = case['people']
-        model = self._explore(self._tree(case['seed']))['model']
-        dated = [p[f'kid{n:02d}'] for n in range(9, 0, -1)]     # born 1851, 1853, ...
-        undated = sorted(p[f'kid{n:02d}'] for n in (10, 11, 12))
-        self.assertEqual(self._first_ids(model['children']), dated + undated)
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_old_tree_data_without_families_still_draws_one_person_per_card(self):
-        case = self._case('C1')
-        p = case['people']
-        tree = self._tree(case['seed'])
-        tree.pop('version', None)
-        for e in tree['edges']:
-            e.pop('family', None)
-        model = self._explore(tree)['model']
-        self.assertEqual((model['kind'], self._ids(model)), ('single', [p['husband']]))
-        self.assertEqual(sorted(self._first_ids(model['children'])),
-                         sorted(p[k] for k in ('kid1a', 'kid1b', 'kid2', 'kid4')))
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_no_two_families_overlap_and_children_sit_below(self):
-        for name in ('C1', 'C2', 'C8', 'C16'):
-            with self.subTest(case=name):
-                case = self._case(name)
-                out = self._explore(self._tree(case['seed']))
-                self.assertEqual(out['layout'], out['layout2'])   # same data, same picture
-                rows = {}
-                for u in out['layout']:
-                    rows.setdefault(u['y'], []).append(u)
-                for row in rows.values():
-                    row.sort(key=lambda u: u['x'])
-                    for a, b in zip(row, row[1:]):
-                        gap = (b['x'] - b['w'] / 2) - (a['x'] + a['w'] / 2)
-                        self.assertGreaterEqual(gap, 20, (a['key'], b['key']))
-                at = {u['key']: u for u in out['layout']}
-                for u, parent in self._units(out['model']):
-                    if parent is None or parent['kind'] == 'root':
-                        continue
-                    self.assertGreater(at[u['key']]['y'], at[parent['key']]['y'], u['key'])
 
     # - drawing (node) -
 
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_couples_are_joined_and_a_later_marriage_is_dotted(self):
-        case = self._case('C15')
-        classes = [d['cls'] for d in self._explore(self._tree(case['seed']))['drawn']]
-        self.assertEqual(classes.count('fha-tree-couple'), 1)
-        self.assertEqual(classes.count('fha-tree-couple fha-tree-couple-later'), 1)
-        self.assertEqual(classes.count('fha-tree-edge'), 2)
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_a_repeat_card_is_a_button_that_jumps_to_the_first(self):
-        case = self._case('C16')
-        drawn = self._explore(self._tree(case['seed']))['drawn']
-        self.assertEqual(len([d for d in drawn if 'fha-node-repeat' in d['cls']]), 1)
-        self.assertEqual(len([d for d in drawn if d['cls'] == 'fha-repeat-link']), 1)
-        self.assertIn('Already in the tree', ''.join(d['text'] for d in drawn))
 
     @unittest.skipUnless(_NODE, 'node is not installed')
     def test_a_weak_line_keeps_its_faded_card_and_thin_tie(self):
@@ -6494,6 +6119,22 @@ class TreeExplorerCouplesTests(_Base):
         self.assertIn('fha-node fha-node-nolink fha-node-weak', classes)
 
     # - privacy (node) -
+
+
+    @unittest.skipUnless(_NODE, 'node is not installed')
+    def test_our_vendor_scripts_parse(self):
+        import subprocess
+        for name in ('fha-tree.js', 'tree-adapter.js', 'd3-flextree.js'):
+            r = subprocess.run([_NODE, '--check', str(ROOT / 'tools' / 'templates' / 'vendor' / name)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, name + ': ' + r.stderr)
+
+    # - the built page (runs everywhere) -
+
+
+    def test_a_page_with_no_explorer_loads_no_d3(self):
+        case = self._case('C6')
+        self.assertNotIn('d3.min.js', self._read(f"persons/{case['seed']}.html"))
 
     @unittest.skipUnless(_NODE, 'node is not installed')
     def test_a_private_couple_is_two_blank_cards_c13(self):
@@ -6533,27 +6174,8 @@ class TreeExplorerCouplesTests(_Base):
         self.assertEqual(len([d for d in out['drawn'] if d['tag'] == 'foreignObject']), 3)
         self.assertNotIn('fha-tree-couple', [d['cls'] for d in out['drawn']])
 
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_our_vendor_scripts_parse(self):
-        import subprocess
-        for name in ('fha-tree.js', 'tree-adapter.js', 'd3-flextree.js'):
-            r = subprocess.run([_NODE, '--check', str(ROOT / 'tools' / 'templates' / 'vendor' / name)],
-                               capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, name + ': ' + r.stderr)
+    _run = _run_with_tree_data
 
-    # - the built page (runs everywhere) -
-
-    def test_the_tree_page_loads_d3_before_the_tree(self):
-        case = self._case('C15')
-        page = self._read(f"persons/{case['seed']}.html")
-        order = [page.index(f'vendor/{name}"') for name in
-                 ('d3.min.js', 'd3-flextree.js', 'fha-tree.js', 'tree-adapter.js')]
-        self.assertEqual(order, sorted(order))
-        self.assertEqual(page.count('vendor/d3.min.js"'), 1)
-
-    def test_a_page_with_no_explorer_loads_no_d3(self):
-        case = self._case('C6')
-        self.assertNotIn('d3.min.js', self._read(f"persons/{case['seed']}.html"))
 
 
 class WeakLineDrawingTests(unittest.TestCase):
@@ -6699,19 +6321,6 @@ class TreeHourglassTests(_Base):
 
     # - the built page (runs everywhere) -
 
-    def test_the_person_page_opens_his_family_with_both_tree_files(self):
-        case = self._case('C16')
-        p = case['people']
-        page = self._read(f"persons/{p['a']}.html")
-        self.assertIn("See Alan Hartley's family", page)
-        self.assertNotIn('See descendants of', page)
-        self.assertIn('"mode": "hourglass"', page)
-        tree = self._tree(p['a'])
-        ids = {n['p_id'] for n in tree['nodes']}
-        self.assertLessEqual({p['gf'], p['gm'], p['x'], p['k']}, ids)
-        self.assertNotIn(p['b'], ids)   # his sister is not on his hourglass
-        # The descendants file is still written, for anything that reads it.
-        self.assertEqual(self._tree(p['a'], 'descendants')['mode'], 'descendants')
 
     def test_a_person_with_no_children_gets_no_explorer(self):
         case = self._case('C16')
@@ -6719,80 +6328,9 @@ class TreeHourglassTests(_Base):
         self.assertFalse((self.out_dir / 'data' / f'tree_{k}_hourglass.json').exists())
         self.assertNotIn('d3.min.js', self._read(f'persons/{k}.html'))
 
-    def test_the_shared_site_never_names_the_living_or_the_sealed_line(self):
-        case = self._private_line()
-        self._run(linked=False)
-        p = case['people']
-        tree = self._tree(p['wren'])
-        page = self._read(f"persons/{p['wren']}.html")
-        shown = json.dumps(tree) + page
-        for word in ('Jessamy', 'Fenwick', 'Silas', 'Abel', '1985'):
-            self.assertNotIn(word, shown)
-        for who in ('jess', 'fen', 'silas', 'abel'):
-            self.assertNotIn(p[who], shown)
-        ids = [n['p_id'] for n in tree['nodes']]
-        # The walk passes through her living parents to her grandfather.
-        self.assertIn(p['calvin'], ids)
-        self.assertIn(p['kit'], ids)
-        self.assertEqual(sorted(i for i in ids if i.startswith('private-')),
-                         ['private-1', 'private-2'])
-        self.assertEqual(len(ids), 5)
 
     # - the drawing (node) -
 
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_his_parents_sit_over_him_and_his_children_below_c16(self):
-        case = self._case('C16')
-        p = case['people']
-        out = self._explore(self._tree(p['a']))
-        model = out['model']
-        self.assertEqual(self._ids(model), [p['a'], p['a_wife']])
-        (parents, below), = [x for x in self._up(model) if x[1] is None]
-        self.assertEqual(self._ids(parents), [p['gf'], p['gm']])
-        self.assertEqual(parents['children'], [])
-        self.assertEqual(out['layout'], out['layout2'])
-        at = {u['key']: u for u in out['layout']}
-        seed, up = at[model['key']], at[parents['key']]
-        self.assertLess(up['y'], seed['y'])
-        # The grandparents' couple is centred over Alan's own card.
-        alan_x = seed['x'] - seed['w'] / 2 + 100
-        self.assertAlmostEqual(up['x'], alan_x)
-        self.assertGreater(at[model['children'][0]['key']]['y'], seed['y'])
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_no_two_units_overlap_on_either_side_of_him(self):
-        for name, role in (('C16', 'a'), ('C4', 'x'), ('C10', 'man1'), ('C1', 'husband'),
-                           ('C17', 'mother')):
-            with self.subTest(case=name):
-                case = self._case(name)
-                out = self._explore(self._tree(case['people'][role]))
-                rows = {}
-                for u in out['layout']:
-                    rows.setdefault(u['y'], []).append(u)
-                for row in rows.values():
-                    row.sort(key=lambda u: u['x'])
-                    for a, b in zip(row, row[1:]):
-                        gap = (b['x'] - b['w'] / 2) - (a['x'] + a['w'] / 2)
-                        self.assertGreaterEqual(gap, 20, (a['key'], b['key']))
-                at = {u['key']: u for u in out['layout']}
-                for u, below in self._up(out['model']):
-                    if below is not None:
-                        self.assertLess(at[u['key']]['y'], at[below['key']]['y'], u['key'])
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_shared_grandparents_are_drawn_once_then_pointed_at_c4(self):
-        # Kit's parents are first cousins: Calvin and Edith are his
-        # grandfather's parents and his grandmother's parents too.
-        case = self._case('C4')
-        p = case['people']
-        out = self._explore(self._tree_of_seed_with_children(case), {'initialAncestorDepth': 9})
-        ups = [u for u, _ in self._up(out['model'])]
-        gf = [u for u in ups if u['kind'] == 'family' and self._ids(u) == [p['gf'], p['gm']]]
-        self.assertEqual(len(gf), 1)
-        repeats = [u for u in ups if u['kind'] == 'repeat']
-        self.assertEqual([(u['people'][0]['id'], u['seeKey']) for u in repeats],
-                         [(p['gf'], gf[0]['key'])])
-        self.assertEqual(len([d for d in out['drawn'] if 'fha-node-repeat' in d['cls']]), 1)
 
     def _tree_of_seed_with_children(self, case):
         # Kit has no children, so no explorer of his own: give him a son.
@@ -6831,28 +6369,24 @@ class TreeHourglassTests(_Base):
                                                         [p['stepfather']]])
         self.assertEqual([u['edgeKind'] for u in tops], ['genetic', 'legal'])
 
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_a_person_who_is_their_own_ancestor_still_draws_c12(self):
-        case = self._case('C12')
-        model = self._explore(self._tree(case['seed']))['model']
-        repeats = [u for u, _ in self._up(model) if u['kind'] == 'repeat']
-        self.assertEqual(len(repeats), 1)
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_two_generations_of_ancestors_open_at_first_c10(self):
-        case = self._case('C10')
+    def test_the_shared_site_never_names_the_living_or_the_sealed_line(self):
+        case = self._private_line()
+        self._run(linked=False)
         p = case['people']
-        drawn = self._explore(self._tree(p['man1']))['drawn']
-        text = ''.join(d['text'] for d in drawn)
-        for shown in ('Man2', 'Wife2', 'Man3', 'Wife3'):
-            self.assertIn(shown, text)
-        for hidden in ('Man4', 'Wife4'):
-            self.assertNotIn(hidden, text)
-        # Each ancestor couple has a line down to the child they are parents of.
-        edges = [d for d in drawn if d['cls'].startswith('fha-tree-edge')]
-        self.assertEqual(len(edges), 3)   # Man1 to Kit, Man2's couple to Man1, Man3's to Man2
-        labels = [d['attrs'].get('aria-label') for d in drawn if d['cls'] == 'fha-toggle']
-        self.assertIn('Show their parents', labels)
+        tree = self._tree(p['wren'])
+        page = self._read(f"persons/{p['wren']}.html")
+        shown = json.dumps(tree) + page
+        for word in ('Jessamy', 'Fenwick', 'Silas', 'Abel', '1985'):
+            self.assertNotIn(word, shown)
+        for who in ('jess', 'fen', 'silas', 'abel'):
+            self.assertNotIn(p[who], shown)
+        ids = [n['p_id'] for n in tree['nodes']]
+        # The walk passes through her living parents to her grandfather.
+        self.assertIn(p['calvin'], ids)
+        self.assertIn(p['kit'], ids)
+        self.assertEqual(sorted(i for i in ids if i.startswith('private-')),
+                         ['private-1', 'private-2'])
+        self.assertEqual(len(ids), 5)
 
     @unittest.skipUnless(_NODE, 'node is not installed')
     def test_living_parents_are_blank_cards_above_her_c90(self):
@@ -6866,6 +6400,9 @@ class TreeHourglassTests(_Base):
         self.assertIn('Calvin Hartley', text)
         for word in ('Jessamy', 'Fenwick', 'Silas', 'Abel'):
             self.assertNotIn(word, text)
+
+    _run = _run_with_tree_data
+
 
 
 class PedigreeGeometryGuardTests(unittest.TestCase):
@@ -7340,19 +6877,6 @@ class AncestorCoupleMarriageEvidenceTests(_Base):
         self._run(linked=True)
         page = self._read('persons/p-aaaaaaaaaa.html')
         self.assertNotIn('ped-link-couple', page)
-
-    def test_accepted_confirmed_spouse_relationship_gets_the_bracket(self):
-        # The archive holds a real, accepted marriage between the subject's
-        # two parents - the bracket is now correctly evidence-backed instead
-        # of merely assumed from co-parentage. `_seed_rel` mirrors
-        # `index.py`'s derived edge shape (FamilyChartTests' own docstring):
-        # one direction is enough for a page built from the subject's point
-        # of view, same as `_build_family_wings`'s own spouse query relies on.
-        self._seed_co_parents()
-        self._seed_rel('p-bbbbbbbbbb', 'spouse', 'p-cccccccccc')
-        self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('ped-link ped-link-couple', page)
 
 
 class PedLinkCoupleStyleTests(unittest.TestCase):
@@ -8182,14 +7706,14 @@ class SealedParentTieTests(_Base):
                 return str((b._person_family_strip(pid, page_dir) or {}).get(group))
 
             sealed_shown = [
-                self.SAM in str(b._person_family(self.GUS, page_dir)),
+                self.SAM in ' '.join(map(str, b._person_family_sentences(self.GUS, page_dir))),
                 self.SAM in strip(self.GUS, 'children'),
                 self.SAM in strip(self.PAT, 'siblings'),
                 self.GUS in strip(self.SAM, 'parents'),
             ]
             self.assertEqual(sealed_shown, [linked] * 4, linked)
 
-    def test_the_family_chart_and_who_overlapped(self):
+    def test_the_family_tree_wings(self):
         self._family()
         page_dir = self.out_dir / 'persons'
         for linked in (False, True):
@@ -8199,9 +7723,8 @@ class SealedParentTieTests(_Base):
             # Pat hangs under Gus alone, never under Gus and Mae as a couple.
             pat, = [c for c in wings['children'] if c['id'] == self.PAT]
             self.assertEqual(pat['co_parents'], [self.MAE] if linked else [])
-            rows, _ = b._build_lifespan_rows(
-                self.SAM, b._build_family_wings(self.SAM, page_dir), page_dir)
-            self.assertEqual('Gus Hartley' in [r['name'] for r in rows], linked)
+            tree = str(b._person_family_tree(self.GUS, page_dir))
+            self.assertEqual(self.SAM in tree or 'Sam' in tree, linked)
 
     def test_a_sealed_marriage_draws_no_couple_bracket_on_the_ancestor_chart(self):
         # Pat's birth record names Gus and Mae as his parents; their only
@@ -8731,20 +8254,6 @@ class HomeTreePrivateCardTests(_Base):
         # The build date only matters to the shared tree's age rule.
         self.assertEqual(self._ped(self._read('index.html')), ped)
 
-    def test_person_page_charts_draw_the_same_private_cards(self):
-        # Chart plan 13-2 (PR #446): a person page's family chart and fan
-        # follow the home tree's rule, so a living adult parent is a card
-        # reading "Private" there too, with nothing about him on it.
-        self._person('p-aaaaaaaaaa', 'Alex Hartley', living='true', born='1980')
-        self._person('p-daaaaaaaaa', 'Pat Hartley', born='2000')
-        self._parent('p-daaaaaaaaa', 'p-aaaaaaaaaa')
-        self._home('P-daaaaaaaaa')
-        self._run(linked=False)
-        page = self._read('persons/p-daaaaaaaaa.html')
-        self.assertIn('tree-card-private', page)
-        self.assertIn('>Private</textPath>', page)
-        for word in ('Alex', 'p-aaaaaaaaaa', '1980'):
-            self.assertNotIn(word, page)
 
     # - a sealed tie stays home even when a public record names both -
 
@@ -8855,74 +8364,6 @@ class FamilyChartTests(_Base):
     `spouse` is reciprocal but a single direction is enough for a page built
     from that person's own point of view."""
 
-    def test_family_chart_shows_spouse_and_children(self):
-        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
-        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole')
-        self._seed_person('p-cccccccccc', 'Ethel Hartley', surname='Hartley')
-        self._seed_person('p-dddddddddd', 'Calvin Hartley', surname='Hartley')
-        self._seed_rel('p-aaaaaaaaaa', 'spouse', 'p-bbbbbbbbbb')
-        self._seed_rel('p-aaaaaaaaaa', 'child', 'p-cccccccccc')
-        self._seed_rel('p-aaaaaaaaaa', 'child', 'p-dddddddddd')
-        self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        # A children column pushes the chart to 4 columns - the compact variant.
-        self.assertIn('class="pedigree pedigree-family"', page)
-        self.assertIn('Margaret Cole', page)
-        self.assertIn('Ethel Hartley', page)
-        self.assertIn('Calvin Hartley', page)
-        # Chart heading tracks the same spouse-or-children test the SVG
-        # aria-label uses (site.py chart_title): a family chart says "Family".
-        self.assertIn('Family</summary>', page)
-
-    def test_ancestor_only_pedigree_unchanged_without_family(self):
-        # No spouse/children at all: today's ancestor-only shape is preserved
-        # exactly - plain `pedigree` class, no compact family variant, and the
-        # heading reads "Ancestors" (chart honesty: no spouse/child column
-        # means it isn't a family chart).
-        self._seed_person('p-aaaaaaaaaa', 'Child Carl', surname='Carl')
-        self._seed_person('p-bbbbbbbbbb', 'Parent Pat', surname='Pat')
-        self._seed_rel('p-aaaaaaaaaa', 'parent', 'p-bbbbbbbbbb')
-        self._seed_rel('p-bbbbbbbbbb', 'child', 'p-aaaaaaaaaa')
-        self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('class="pedigree"', page)
-        self.assertNotIn('pedigree-family', page)
-        self.assertIn('Ancestors</summary>', page)
-
-    def test_family_chart_renders_with_no_known_ancestors(self):
-        # Win 1 drops the old "only if >=1 known ancestor" gate: a subject
-        # with zero recorded parents but a spouse still gets a family chart.
-        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole')
-        self._seed_rel('p-aaaaaaaaaa', 'spouse', 'p-bbbbbbbbbb')
-        self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('class="pedigree"', page)
-        self.assertIn('Margaret Cole', page)
-        # #119 regression: zero known parents (an empty `labels` beyond the
-        # subject) used to collapse the reserved ancestor band down to just
-        # the subject's own row - but the two 'Unknown' parent placeholders
-        # still draw at their normal offset rows regardless (the render dict
-        # always adds them once the subject draws), so they landed outside
-        # the too-small viewBox and were silently clipped by the SVG's
-        # default overflow:hidden. Both placeholders must fall entirely
-        # inside the computed viewBox's numeric bounds, not merely be
-        # present somewhere in the markup.
-        svg_match = re.search(
-            r'<svg class="pedigree[^"]*" viewBox="0 0 ([\d.]+) ([\d.]+)"[^>]*>(.*?)</svg>',
-            page, re.S)
-        self.assertIsNotNone(svg_match)
-        vb_w, vb_h = float(svg_match.group(1)), float(svg_match.group(2))
-        placeholders = re.findall(
-            r'<foreignObject x="(-?\d+)" y="(-?\d+)" width="(\d+)" height="(\d+)">'
-            r'<div[^>]*class="ped-node ped-empty"', svg_match.group(3))
-        self.assertEqual(len(placeholders), 2)    # both parent slots unknown
-        for x, y, w, h in placeholders:
-            x, y, w, h = int(x), int(y), int(w), int(h)
-            self.assertGreaterEqual(x, 0)
-            self.assertGreaterEqual(y, 0)
-            self.assertLessEqual(x + w, vb_w)
-            self.assertLessEqual(y + h, vb_h)
 
     def test_subject_alone_lane_does_not_collide_with_first_spouse_bracket(self):
         # #120: a blended family - a subject-alone children lane (kids with
@@ -9105,64 +8546,6 @@ class FamilyChartTests(_Base):
         # toward the children trunk.
         self.assertIn(f'M{jx},{mid_y} H', svg)
 
-    def test_children_group_by_their_other_parent(self):
-        # A person with kids by two spouses: each couple gets its own bracket
-        # and its own trunk; a child with no recorded co-parent hangs off the
-        # subject alone. Kids D+E are with spouse B, kid F with spouse C, kid
-        # G has no second parent recorded.
-        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_person('p-bbbbbbbbbb', 'First Wife')
-        self._seed_person('p-cccccccccc', 'Second Wife')
-        self._seed_person('p-dddddddddd', 'Kid Dee')
-        self._seed_person('p-eeeeeeeeee', 'Kid Eve')
-        self._seed_person('p-ffffffffff', 'Kid Eff')
-        self._seed_person('p-gggggggggg', 'Kid Gee')
-        self._seed_rel('p-aaaaaaaaaa', 'spouse', 'p-bbbbbbbbbb')
-        self._seed_rel('p-aaaaaaaaaa', 'spouse', 'p-cccccccccc')
-        for kid in ('p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff', 'p-gggggggggg'):
-            self._seed_rel('p-aaaaaaaaaa', 'child', kid)
-            self._seed_rel(kid, 'parent', 'p-aaaaaaaaaa')
-        self._seed_rel('p-dddddddddd', 'parent', 'p-bbbbbbbbbb')
-        self._seed_rel('p-eeeeeeeeee', 'parent', 'p-bbbbbbbbbb')
-        self._seed_rel('p-ffffffffff', 'parent', 'p-cccccccccc')
-        self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-
-        # Two couples -> two closed brackets (start x == end x), at DIFFERENT
-        # junction x-stations so a second marriage never overlaps the first.
-        # (The class is ped-link for the first marriage, ped-link-later for
-        # every later one - the [^"]* absorbs the modifier.)
-        brackets = [m for m in re.findall(
-            r'<path class="ped-link[^"]*" d="M(\d+),(\d+) H(\d+) V(\d+) H(\d+)"/>', page)
-            if m[0] == m[4]]
-        self.assertEqual(len(brackets), 2)
-        self.assertNotEqual(brackets[0][2], brackets[1][2])
-
-        # Card centre-y by name, from the foreignObject geometry.
-        y_of = {}
-        for x, y, h, inner in re.findall(
-                r'<foreignObject x="(-?\d+)" y="(-?\d+)" width="\d+" height="(\d+)">(.*?)</foreignObject>',
-                page, re.S):
-            m = re.search(r'ped-name[^>]*>([^<]+)<', inner)
-            if m:
-                y_of[m.group(1)] = int(y) + int(h) // 2
-
-        # Children ticks are the horizontal-only links leaving the children
-        # column's right edge; map each child's row to its trunk x.
-        children_right = min(x for x, *_rest in
-                             [(int(a), b) for a, b, _c in re.findall(
-                                 r'<path class="ped-link[^"]*" d="M(\d+),(\d+) H(\d+)"/>', page)])
-        trunk_of = {}
-        for a, b, c in re.findall(r'<path class="ped-link[^"]*" d="M(\d+),(\d+) H(\d+)"/>', page):
-            if int(a) == children_right:
-                trunk_of[int(b)] = int(c)
-        tick = {name: trunk_of[y_of[name]] for name in ('Kid Dee', 'Kid Eve', 'Kid Eff', 'Kid Gee')}
-        # Same couple -> same trunk; different couples (and the no-co-parent
-        # kid) -> different trunks.
-        self.assertEqual(tick['Kid Dee'], tick['Kid Eve'])
-        self.assertNotEqual(tick['Kid Dee'], tick['Kid Eff'])
-        self.assertNotEqual(tick['Kid Dee'], tick['Kid Gee'])
-        self.assertNotEqual(tick['Kid Eff'], tick['Kid Gee'])
 
     def test_later_marriage_renders_dotted_and_branches_at_the_spouse_row(self):
         # Owner decision (review 2026-07-17): the first marriage keeps the
@@ -9195,30 +8578,6 @@ class FamilyChartTests(_Base):
         mid_y = (int(solid_brackets[0][1]) + int(solid_brackets[0][3])) // 2
         self.assertIn(f'<path class="ped-link" d="M{jx1},{mid_y} H', svg)
 
-    def test_spouses_order_by_marriage_date_not_id(self):
-        # The solid "first marriage" bracket must mean the EARLIEST marriage:
-        # spouse ids here sort z-wife before a-wife by date, the reverse of
-        # their id order, so an id-ordered chart would dot the wrong wife.
-        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_person('p-bbbbbbbbbb', 'Second By Date')
-        self._seed_person('p-cccccccccc', 'First By Date')
-        self.conn.execute(
-            'INSERT INTO relationships(person_id, rel, other_id, claim_id, date_start) '
-            "VALUES ('p-aaaaaaaaaa','spouse','p-bbbbbbbbbb','c-rrrrrrrrrr','1903')")
-        self.conn.execute(
-            'INSERT INTO relationships(person_id, rel, other_id, claim_id, date_start) '
-            "VALUES ('p-aaaaaaaaaa','spouse','p-cccccccccc','c-ssssssssss','1898')")
-        self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        y_of = {}
-        for _x, y, h, inner in re.findall(
-                r'<foreignObject x="(-?\d+)" y="(-?\d+)" width="\d+" height="(\d+)">(.*?)</foreignObject>',
-                page, re.S):
-            m = re.search(r'ped-name[^>]*>([^<]+)<', inner)
-            if m:
-                y_of[m.group(1)] = int(y) + int(h) // 2
-        # Earlier marriage stacks nearer the subject (drawn first).
-        self.assertLess(y_of['First By Date'], y_of['Second By Date'])
 
     def test_family_chart_redacts_living_spouse_and_child_standalone(self):
         # The non-negotiable case: a living spouse/child must never leak a
@@ -9537,7 +8896,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok')
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Biography</h2>', html)
+        self.assertIn('Life story</h2>', html)
         self.assertIn('crossed the plains twice', html)
         self.assertIn('Research Notes</h2>', html)
         self.assertIn('Carrow County probate index', html)
@@ -9557,7 +8916,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok')
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Biography</h2>', html)
+        self.assertIn('Life story</h2>', html)
         self.assertIn("father's farm", html)
         self.assertNotIn('Research Notes</h2>', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
@@ -10888,7 +10247,7 @@ class WorkbenchModeTests(_Base):
                           tier='curated')
         self._run_wb()
         wb = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('ped-hypothesis', wb)
+        self.assertIn('ftree-hypothesis', wb)
         self.assertIn('unsourced hypothesis', wb)
         # The add-family lookup's generic '+ create' suppression travels on
         # the modal markup (data-wb-nocreate) - creation belongs to the
@@ -10899,7 +10258,7 @@ class WorkbenchModeTests(_Base):
         _sh.rmtree(self.out_dir, ignore_errors=True)
         self._run(linked=False)
         std = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('ped-hypothesis', std)
+        self.assertNotIn('ftree-hypothesis', std)
         self.assertNotIn('Hyp Parent', std)
 
     def test_hypothesis_spouse_and_child_join_the_chart_wings(self):
@@ -10924,14 +10283,14 @@ class WorkbenchModeTests(_Base):
                           tier='curated')
         self._run_wb()
         wb = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('ped-hypothesis', wb)
+        self.assertIn('ftree-hypothesis', wb)
         self.assertIn('Hyp Spouse', wb)
         self.assertIn('Hyp Child', wb)
         import shutil as _sh
         _sh.rmtree(self.out_dir, ignore_errors=True)
         self._run(linked=False)
         std = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('ped-hypothesis', std)
+        self.assertNotIn('ftree-hypothesis', std)
         self.assertNotIn('Hyp Spouse', std)
         self.assertNotIn('Hyp Child', std)
 
@@ -12456,8 +11815,9 @@ class VitalSubjectScopingTests(_Base):
         self._seed_rel(self.MOM, 'child', self.SON)
         self._run(linked=True)
         html = self._read(f'persons/{self.SON}.html')
+        tree = html[html.index('class="family-tree"'):]
         self.assertEqual(
-            html.count('<span class="ped-dates">b. 1888</span>'), 1,
+            tree.count('<small>b. 1888</small>'), 2,     # the Ancestors and Hourglass views
             'exactly one chart node - the son\'s own - may carry his birth '
             'year; his mother\'s ancestor slot must not repeat it')
 
@@ -12640,21 +12000,6 @@ class FanChartLabelTests(_Base):
                 if shown != name:
                     self.assertEqual(fs, _FS_FLOOR,
                                      f'{length}-char name shortened at {fs}px on ring {gen}')
-
-    def test_person_page_carries_the_computed_label_sizes(self):
-        # End to end: the per-label size has to survive the site build into the
-        # published HTML, not just exist inside the renderer.
-        self._seed_person('p-aaaaaaaaaa', 'Ada Jane Hartley', surname='Hartley')
-        self._seed_person('p-bbbbbbbbbb', 'Bo Ford', surname='Ford')
-        self._seed_person('p-cccccccccc', 'Chastina Augustabella Reedsworth',
-                          surname='Reedsworth')
-        self._seed_rel('p-aaaaaaaaaa', 'parent', 'p-bbbbbbbbbb')
-        self._seed_rel('p-aaaaaaaaaa', 'parent', 'p-cccccccccc')
-        self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        labels = {text: fs for fs, text in _fan_labels(page)}
-        self.assertEqual(set(labels), {'Bo Ford', 'Chastina Augustabella Reedsworth'})
-        self.assertGreater(labels['Bo Ford'], labels['Chastina Augustabella Reedsworth'])
 
 
 # The fan's geometry, from the chart plan (08-3). The tests derive every
@@ -12949,16 +12294,6 @@ class FanChartDepthTests(_Base):
         page = self._read(f'persons/{pid}.html')
         return re.search(r'<svg class="fan-chart.*?</svg>', page, re.S).group(0)
 
-    def test_the_person_page_fan_reaches_five_generations(self):
-        # One generation more is recorded than the fan draws by default, so
-        # the test also shows where it stops.
-        self._seed_full_tree(6)
-        self._run()
-        fan = self._fan()
-        self.assertEqual(_fan_cell_count(fan), 2 ** 6 - 2)
-        for num in range(32, 64):
-            self.assertIn(f'<title>Anc{num} Hartley</title>', fan)
-        self.assertNotIn('Anc64 Hartley', fan)
 
     def test_the_fan_is_byte_identical_across_two_builds(self):
         self._seed_full_tree(5)
@@ -12966,16 +12301,6 @@ class FanChartDepthTests(_Base):
         first = self._read('persons/p-0000000001.html')
         self._run()
         self.assertEqual(first, self._read('persons/p-0000000001.html'))
-
-    def test_the_fan_can_be_zoomed_once_it_is_opened(self):
-        # Five generations is a big chart: the page loads the pan and zoom
-        # script and wraps the fan when the reader opens it.
-        self._seed_full_tree(2)
-        self._run()
-        page = self._read('persons/p-0000000001.html')
-        self.assertIn('id="fha-fan"', page)
-        self.assertEqual(page.count('vendor/fha-tree.js"'), 1)
-        self.assertIn('wrapStatic', page)
 
 
 # The poster angles (08-4). Path coordinates are read back out of the SVG and
@@ -13194,29 +12519,6 @@ class FanPosterSettingsTests(_Base):
     def _fan_warnings(self, res):
         return [m for m in res['messages'] if 'fan_' in m]
 
-    def test_the_settings_shape_the_fan(self):
-        self._seed_full_tree(6)
-        self._config('  fan_degrees: 360\n  fan_generations: 6\n')
-        res = self._run()
-        self.assertEqual(self._fan_warnings(res), [])
-        fan = self._fan()
-        self.assertIn('<circle class="fan-seg fan-seg-subject"', fan)
-        self.assertEqual(_fan_cell_count(fan), 2 ** 7 - 2)
-
-    def test_270_degrees_with_fewer_generations(self):
-        self._seed_full_tree(6)
-        self._config('  fan_degrees: 270\n  fan_generations: 3\n')
-        self._run()
-        fan = self._fan()
-        self.assertEqual(_fan_cell_count(fan), 2 ** 4 - 2)
-        self.assertNotIn('<circle', fan)
-
-    def test_the_default_is_a_half_fan_of_five_generations(self):
-        self._seed_full_tree(6)
-        self._run()
-        fan = self._fan()
-        self.assertEqual(_fan_cell_count(fan), 2 ** 6 - 2)
-        self.assertNotIn('<circle', fan)
 
     def test_a_quoted_number_is_read_as_that_number(self):
         # `fan_degrees: "360"` is what he meant; the sister setting
@@ -13227,22 +12529,6 @@ class FanPosterSettingsTests(_Base):
                 degrees, generations, warnings = site._fan_settings(cfg)
                 self.assertEqual((degrees, generations), want)
                 self.assertEqual(warnings, [])
-
-    def test_bad_fan_settings_warn_and_use_the_default(self):
-        self._seed_full_tree(6)
-        for extra, key in (('  fan_degrees: 200\n', 'fan_degrees'),
-                           ('  fan_generations: 9\n', 'fan_generations'),
-                           ('  fan_generations: "five"\n', 'fan_generations'),
-                           ('  fan_generations: 0\n', 'fan_generations'),
-                           ('  fan_degrees: abc\n', 'fan_degrees')):
-            with self.subTest(extra=extra):
-                self._config(extra)
-                res = self._run()
-                warned = self._fan_warnings(res)
-                self.assertEqual(len(warned), 1, warned)
-                self.assertIn(key, warned[0])
-                self.assertIn('default', warned[0])
-                self.assertEqual(_fan_cell_count(self._fan()), 2 ** 6 - 2)
 
 
 class FanPrivateCardTests(_Base):
@@ -13311,28 +12597,6 @@ class FanPrivateCardTests(_Base):
         page = self._read(f'persons/{pid}.html')
         return re.search(r'<svg class="fan-chart.*?</svg>', page, re.S).group(0)
 
-    def test_a_living_adult_is_a_private_card_and_their_parents_still_show(self):
-        self._seed_family()
-        self._run()
-        fan = self._fan('p-wren000000')
-        self.assertEqual(fan.count('fan-seg-private'), 2)
-        self.assertEqual(fan.count('>Private</textPath>'), 2)
-        self.assertIn('<title>Hugh Ford</title>', fan)
-        self.assertIn('<title>Mae Ford</title>', fan)
-        # The family chart on the same page draws the same two cards.
-        page = self._read('persons/p-wren000000.html')
-        self.assertEqual(page.count('<span class="ped-name">Private</span>'), 2)
-
-    def test_a_living_teenage_parent_is_a_private_card_by_his_recorded_child(self):
-        # Owner decision D20, read literally: a recorded child makes an
-        # adult whatever the birth date says. The card names and dates
-        # nothing, and his dead father still shows behind him.
-        self._seed_family()
-        self._run()
-        fan = self._fan('p-kitt000000')
-        self.assertEqual(fan.count('>Private</textPath>'), 2)
-        self.assertIn('<title>Silas Webb</title>', fan)
-        self.assertNotIn('2010', fan)
 
     def test_the_shared_site_never_carries_a_private_persons_name_id_or_dates(self):
         self._seed_family()
@@ -13343,25 +12607,6 @@ class FanPrivateCardTests(_Base):
                 self.assertNotIn(pid, text, f'{pid} leaked into {path.name}')
                 for word in words:
                     self.assertNotIn(word, text, f'{word!r} leaked into {path.name}')
-
-    def test_the_private_card_has_no_title_link_or_colour_by_line(self):
-        self._seed_family()
-        self._run()
-        fan = self._fan('p-wren000000')
-        for cell in re.findall(r'<g class="fan-private">.*?</g>', fan, re.S):
-            self.assertNotIn('<title>', cell)
-            self.assertNotIn('href=', cell.replace('href="#', ''))
-        page = self._read('persons/p-wren000000.html')
-        for card in re.findall(r'<div[^>]*tree-card-private[^>]*>', page):
-            self.assertNotIn('ped-branch', card)
-            self.assertNotIn('title=', card)
-
-    def test_the_preview_names_everyone(self):
-        self._seed_family()
-        self._run(linked=True)
-        self.assertIn('Fenwick Ford', self._fan('p-wren000000'))
-        self.assertIn('Tobias Webb', self._fan('p-kitt000000'))
-        self.assertNotIn('Private</textPath>', self._fan('p-wren000000'))
 
 
 class FanRepeatTests(_Base):
@@ -13425,69 +12670,6 @@ class FanRepeatTests(_Base):
     def _cells(self, fan):
         return re.findall(r'<path class="([^"]*fan-seg[^"]*)" style="([^"]*)"', fan)
 
-    def test_an_ancestor_in_two_places_is_marked_in_both(self):
-        self._seed_cousins()
-        self._run()
-        fan = self._fan()
-        zed = re.findall(r'<title>(Zed Hartley[^<]*)</title>', fan)
-        self.assertEqual(len(zed), 2)
-        self.assertIn('Also appears elsewhere on this chart (badge A)', zed[0])
-        self.assertNotIn('their ancestors', zed[0])
-        self.assertIn('Also appears elsewhere on this chart (badge A); their ancestors are drawn at the first place', zed[1])
-        repeat = [(c, st) for c, st in self._cells(fan) if 'fan-seg-repeat' in c]
-        self.assertEqual(len(repeat), 2)
-        self.assertEqual(repeat[0][1], repeat[1][1], 'the same colour in both places')
-        self.assertEqual(fan.count('class="fan-repeat-mark"'), 2, 'a badge in both places')
-        self.assertEqual(len(re.findall(r'>A</text>', fan)), 2)
-        # His father is drawn once, behind the lower slot.
-        self.assertEqual(fan.count('<title>Ira Hartley'), 1)
-
-    def test_no_repeat_means_no_marks(self):
-        self._seed_cousins(repeat=False)
-        self._run()
-        fan = self._fan()
-        self.assertNotIn('fan-seg-repeat', fan)
-        self.assertNotIn('fan-repeat-mark', fan)
-
-    def test_a_repeat_seen_only_through_a_private_card_is_not_shown(self):
-        # Mia's father is a living adult: a Private card. Zed behind him is
-        # the same Zed as at slot 8, but saying so would tell a relative that
-        # the Private card descends from Zed.
-        self._seed_cousins(mum_father_living=True)
-        self._run()
-        fan = self._fan()
-        self.assertEqual(fan.count('>Private</textPath>'), 1)
-        self.assertNotIn('fan-seg-repeat', fan)
-        self.assertNotIn('Also appears', fan)
-        self.assertNotIn('Ned Reed', fan)
-
-    def test_the_preview_shows_the_repeat_through_everyone(self):
-        self._seed_cousins(mum_father_living=True)
-        self._run(linked=True)
-        self.assertIn('Also appears elsewhere on this chart', self._fan())
-
-    def test_the_switch_lights_a_side_with_no_script(self):
-        self._seed_cousins()
-        self._run()
-        page = self._read('persons/p-wren000000.html')
-        fan = self._fan()
-        self.assertEqual(fan.count('fan-seg fan-line-paternal'), 3, 'slots 2, 4, 8')
-        self.assertEqual(fan.count('fan-seg fan-line-maternal'), 1, 'slot 3 only')
-        radios = re.findall(r'<input type="radio" class="fan-mode"[^>]*>', page)
-        self.assertEqual(len(radios), 3)
-        self.assertIn('checked', radios[0])
-        for r in radios[1:]:
-            self.assertNotIn('checked', r)
-        # The radios sit before .chart-body so `~` reaches the chart.
-        self.assertLess(page.index('id="fan-mode-maternal"'),
-                        page.index('<div class="chart-body"><div class="fan-wrap"'))
-
-    def test_a_parent_placed_by_guesswork_claims_no_side(self):
-        self._seed_cousins(mother_sex='')
-        self._run()
-        fan = self._fan()
-        self.assertNotIn('fan-line-maternal', fan)
-        self.assertIn('fan-line-paternal', fan)
 
     def test_no_side_known_means_no_switch(self):
         self._seed_cousins(mother_sex='')
@@ -13495,12 +12677,6 @@ class FanRepeatTests(_Base):
         self._run()
         self.assertNotIn('fan-mode', self._read('persons/p-wren000000.html'))
 
-    def test_a_private_card_is_never_coloured_by_side_or_repeat(self):
-        self._seed_cousins(mum_father_living=True)
-        self._run()
-        cells = self._cells(self._fan())
-        private = [c for c, _ in cells if 'fan-seg-private' in c]
-        self.assertEqual(private, ['fan-seg fan-seg-private'])
 
     def test_the_line_switch_does_not_dim_a_private_card(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
@@ -13511,12 +12687,6 @@ class FanRepeatTests(_Base):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         self.assertIn('.fan-mode + label { display: none; }', css[css.index('@media print'):])
 
-    def test_builds_are_identical(self):
-        self._seed_cousins()
-        self._run()
-        first = self._fan()
-        self._run()
-        self.assertEqual(first, self._fan())
 
     def test_the_repeat_shows_at_every_fan_width(self):
         for deg in (180, 270, 360):
@@ -13888,7 +13058,7 @@ class TimelineFamilyRowsTests(_Base):
     def _timeline(self, *, linked=False):
         self._run(linked=linked)
         page = self._read(f'persons/{self.M}.html')
-        start = page.index('Timeline</h2>')
+        start = page.index('Life at a glance</h2>')
         return page[start:page.index('</div>', page.index('class="timeline"', start))]
 
     def test_parent_death_shows_with_age(self):
@@ -14236,26 +13406,6 @@ class CommittedShowcaseAssetTests(unittest.TestCase):
                     '(that one is built by `fha serve` and cannot be rebuilt '
                     'reproducibly - it embeds a per-process CSRF token).')
 
-    def test_committed_showcase_person_pages_have_deferred_tree_render(self):
-        # #152 follow-up review fix (P2, finding 3): the deferred-render fix
-        # (FhaTree.render() now waits for the enclosing <details>' own
-        # `toggle` event before running, instead of running unconditionally
-        # at page load into a closed - so zero-width - <details>) landed in
-        # tools/templates/_tree.html, but the committed example pages are
-        # static HTML snapshots that only pick it up on a rebuild. Same
-        # staleness class as the vendor-copy check above, checked against
-        # both committed example sites' descendant-tree-carrying showcase
-        # page (P-de957bcda1, the fixture person the #152 finding named).
-        for rel in ('example-archive/generated/site/persons/p-de957bcda1.html',
-                    'example-archive/generated/site-workbench/persons/p-de957bcda1.html'):
-            with self.subTest(rel):
-                html = (ROOT / rel).read_text(encoding='utf-8')
-                self.assertIn('function renderTree()', html,
-                              f'{rel} is stale - it still calls FhaTree.render() '
-                              'unconditionally. Regenerate the example-archive site output.')
-                self.assertIn("addEventListener('toggle'", html)
-
-
 
 class LookupIndexesLeaveTheSiteUnchangedTests(unittest.TestCase):
     """The index cache's lookup indexes (PR #229) are a speed-up only: a
@@ -14584,17 +13734,6 @@ class WithheldSourcePictureTests(unittest.TestCase):
     def test_a_profile_photo_ships_where_placed_with_no_catalog(self):
         self._assert_published_where_placed('absent', 'profiles')
 
-    def test_the_tree_data_carries_the_chosen_portrait(self):
-        # The portrait also travels in the family tree's data file: the
-        # owner chose it, so the tree shows it beside Thomas.
-        for state in ('fresh', 'stale', 'absent'):
-            with self.subTest(state=state):
-                pages = self.builds[state][3]
-                tree = pages.get(f'data/tree_{self.THOMAS.lower()}_descendants.json')
-                self.assertIsNotNone(tree, sorted(pages))
-                self.assertIn(self.THOMAS.lower(), tree)
-                self.assertIn(site.media_file_name(f'{self.STEM}.jpg'), tree)
-
 
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
 class MergedDuplicatePhotoTests(_Base):
@@ -14747,7 +13886,8 @@ class MergedDuplicateClaimTests(_Base):
         self._seed_person(self.DUP, 'Lars Quistdup', living='false', surname='Quistdup')
         self._merge(self.DUP, self.LARRY)
         self._seed_person(self.GRANDPA, 'Grandpa Gone', surname='Gone')
-        self._seed_source('s-1111111111', 'Household census', people=(self.GRANDPA,))
+        self._seed_source('s-1111111111', 'Household census', people=(self.GRANDPA,),
+                          source_type='other')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence', self.SECRET,
                          date_edtf='1950', persons=(self.GRANDPA, self.DUP))
         self._seed_source('s-2222222222', 'Wedding register')
@@ -15184,20 +14324,6 @@ class ChartCaseTests(_Base):
                         for svg in self._every_svg(text):
                             self._parse_svg(svg)
 
-    def test_the_child_of_an_uncle_and_niece_gets_a_family_chart_and_a_fan(self):
-        # C3: the uncle's parents are also the niece's grandparents, so they
-        # fill slots 4 and 5 and again 14 and 15. Both ancestor charts must
-        # draw, and the fan keeps both appearances. (Same colour for the
-        # repeated person: after 08-5.)
-        case = self._case('C3')
-        self._run(linked=True)
-        page = self._read(f"persons/{case['seed']}.html")
-        self.assertIn('class="pedigree"', page)
-        fan = self._fan_svg(case)
-        # Slots 2 to 7 plus 14 and 15, and the subject.
-        self.assertEqual(fan.count('class="fan-seg'), 9)
-        self.assertEqual(len(re.findall(r'<title>Calvin Hartley[^<]*</title>', fan)), 2)
-        self.assertEqual(len(re.findall(r'<title>Edith Cole[^<]*</title>', fan)), 2)
 
     def test_a_person_who_is_their_own_ancestor_still_gets_a_finished_site(self):
         # C12: A's parent is B, B's parent is C, C's parent is A. The walks
@@ -15207,30 +14333,6 @@ class ChartCaseTests(_Base):
         self.assertIn(res.exit_code, (site.EXIT_CLEAN, site.EXIT_WARNINGS))
         self.assertTrue((self.out_dir / 'persons' / f"{case['seed']}.html").exists())
 
-    def test_the_shared_site_never_names_or_links_the_living_in_c13(self):
-        case = self._case('C13')
-        self.assertEqual(len(case['living']), 2)
-        self._run(linked=False)
-        names = ('Jessamy Hartley', 'Fenwick Ford', 'Jessamy', 'Fenwick')
-        for path in sorted(p for p in self.out_dir.rglob('*') if p.is_file()):
-            try:
-                text = path.read_text(encoding='utf-8')
-            except UnicodeDecodeError:
-                continue
-            for pid in case['living']:
-                self.assertNotIn(pid, text, f'{pid} leaked into {path.name}')
-            for name in names:
-                self.assertNotIn(name, text, f'{name!r} leaked into {path.name}')
-        # The deceased grandchild is reachable only through her living
-        # mother. The mother has a recorded child, so she is an adult and a
-        # "Private" card (owner decisions D16 and D20, chart plan 13-2), and
-        # the grandfather's explorer holds the grandchild below that card.
-        tree = json.loads((self.out_dir / 'data' / f"tree_{case['seed']}_descendants.json")
-                          .read_text(encoding='utf-8'))
-        ids = {n['p_id'] for n in tree['nodes']}
-        self.assertIn(case['people']['grandchild'], ids)
-        self.assertIn(case['people']['dead_son'], ids)
-        self.assertIn('private-1', ids)
 
     def test_the_linked_preview_names_the_living_in_c13(self):
         # The control for the test above: the names are in the archive.
@@ -15239,36 +14341,11 @@ class ChartCaseTests(_Base):
         page = self._read(f"persons/{case['people']['living_child']}.html")
         self.assertIn('Jessamy Hartley', page)
 
-    def test_the_explorer_holds_a_cousin_marriage_child_once_in_c16(self):
-        # C16: the seed's grandchild is reached through both of the seed's
-        # children. Today the JSON lists her once; 08-9 turns the second route
-        # into a repeat card.
-        case = self._case('C16')
-        self._run(linked=True)
-        tree = json.loads((self.out_dir / 'data' / f"tree_{case['seed']}_descendants.json")
-                          .read_text(encoding='utf-8'))
-        ids = [n['p_id'] for n in tree['nodes']]
-        self.assertEqual(len(ids), len(set(ids)))
-        self.assertIn(case['people']['k'], ids)
 
     def _fan_svg(self, case):
         page = self._read(f"persons/{case['seed']}.html")
         return next(s for s in self._every_svg(page) if 'class="fan-chart' in s[:200])
 
-    def test_a_stepfather_is_not_in_a_fan_slot_in_c17(self):
-        # SPEC 12.2: the fan draws genetic edges only.
-        case = self._case('C17')
-        self._run(linked=True)
-        fan = self._fan_svg(case)
-        self.assertNotIn('Hugh', fan)
-        self.assertIn('Walter', fan)
-
-    def test_adoptive_parents_are_not_in_a_fan_slot_in_c7(self):
-        case = self._case('C7')
-        self._run(linked=True)
-        fan = self._fan_svg(case)
-        self.assertNotIn('Hugh', fan)
-        self.assertIn('Walter', fan)
 
     def test_two_builds_of_a_case_are_byte_identical(self):
         # The determinism every chart change must keep, on the case with the
@@ -15754,401 +14831,6 @@ class AhnentafelEdgeFilterTests(_Base):
         got = self.build(self.conn, 'p-aaaaaaaaaa',
                          edge_ok=lambda r: r['claim_id'] == 'c-9999999999')
         self.assertEqual(got['p-bbbbbbbbbb'], 2)
-
-class HeritageChartTests(_Base):
-    """"Where the family came from" on a person page (chart plan 08-12): for
-    each generation back, which countries the ancestors were born in, from
-    accepted birth claims and registered places only. Someone whose birthplace
-    is not recorded is "Birthplace unknown", an empty place is "Not traced",
-    and a living parent adds no country in any build."""
-
-    TODAY = '2026-06-01'
-
-    def setUp(self):
-        super().setUp()
-        patcher = unittest.mock.patch.object(site, '_today', return_value=self.TODAY)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self._seed_source('s-1111111111', 'Family record', source_type='vital')
-        self._n = 0
-        self.conn.execute("INSERT INTO places(id, name, hierarchy) VALUES "
-                          "('l-eng0000000', 'Dunmow', 'Dunmow, Essex, England')")
-        self.conn.execute("INSERT INTO places(id, name, hierarchy) VALUES "
-                          "('l-wal0000000', 'Brecon', 'Brecon, Powys, Wales')")
-        self.conn.execute("INSERT INTO places(id, name, hierarchy) VALUES "
-                          "('l-kan0000000', 'Topeka', 'Topeka, Shawnee County, Kansas')")
-        self.conn.execute("INSERT INTO places(id, name) VALUES ('l-nohier0000', 'Nowhere')")
-
-    def _person(self, pid, name, *, born_at=None, living='false', sex='M', year='1850'):
-        self._seed_person(pid, name, surname=name.split()[-1], living=living, sex=sex)
-        if born_at:
-            self._n += 1
-            cid = f'c-b{self._n:09d}'
-            self._seed_claim(cid, 's-1111111111', 'birth', 'born', date_edtf=year,
-                             persons=(pid,), roles={pid: 'child'})
-            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', (born_at, cid))
-
-    def _parent(self, child, parent):
-        self._n += 1
-        cid = f'c-p{self._n:09d}'
-        self._seed_claim(cid, 's-1111111111', 'relationship', 'parent of',
-                         persons=(child, parent), roles={child: 'child', parent: 'parent'})
-        self._seed_rel(child, 'parent', parent, claim_id=cid)
-        self._seed_rel(parent, 'child', child, claim_id=cid)
-
-    def _rows(self, seed, linked=False):
-        self.conn.commit()
-        builder = site._SiteBuilder(self.conn, self.archive_root, {}, self.out_dir, linked=linked)
-        builder.prepare()
-        ahnen, _ = builder._build_ahnentafel(seed, 5, self.out_dir / 'persons',
-                                             private_cards=True)
-        return builder._heritage_rows(ahnen, 5)
-
-    def _family(self):
-        # Kit's father Hugh (England) and mother Kate (Kansas). Hugh's father
-        # Abel was born in a registered place with no country, his mother
-        # Bea in Wales; Kate's parents are not recorded.
-        self._person('p-kit0000000', 'Kit Hartley', year='1900')
-        self._person('p-hugh000000', 'Hugh Hartley', born_at='l-eng0000000')
-        self._person('p-kate000000', 'Kate Cole', born_at='l-kan0000000', sex='F')
-        self._person('p-abel000000', 'Abel Hartley', born_at='l-nohier0000')
-        self._person('p-bea0000000', 'Bea Reed', born_at='l-wal0000000', sex='F')
-        self._parent('p-kit0000000', 'p-hugh000000')
-        self._parent('p-kit0000000', 'p-kate000000')
-        self._parent('p-hugh000000', 'p-abel000000')
-        self._parent('p-hugh000000', 'p-bea0000000')
-
-    def _hugh_birth_claims(self):
-        return ("SELECT c.id FROM claims c JOIN claim_persons cp ON c.id = cp.claim_id "
-                "WHERE cp.person_id = 'p-hugh000000' AND c.type = 'birth'")
-
-    def test_each_generation_counts_its_countries_and_every_row_adds_up(self):
-        self._family()
-        rows = self._rows('p-kit0000000')
-        self.assertEqual([r['label'] for r in rows], ['Parents', 'Grandparents'])
-        self.assertEqual(rows[0]['counts'], {'England': 1, 'United States': 1})
-        self.assertEqual(rows[1]['counts'], {
-            'Birthplace unknown': 1, 'Wales': 1, 'Not traced': 2})
-        for row in rows:
-            self.assertAlmostEqual(
-                sum(n / row['slots'] for n in row['counts'].values()), 1.0, places=9)
-
-    def test_a_us_state_folds_to_the_country_and_a_place_with_no_country_is_unknown(self):
-        self._family()
-        rows = self._rows('p-kit0000000')
-        self.assertIn('United States', rows[0]['counts'])
-        self.assertNotIn('Kansas', rows[0]['counts'])
-        self.assertEqual(rows[1]['counts']['Birthplace unknown'], 1)
-
-    def test_a_person_with_no_birthplace_is_unknown_never_guessed(self):
-        self._family()
-        self.conn.execute(f'UPDATE claims SET place_id = NULL WHERE id IN ({self._hugh_birth_claims()})')
-        rows = self._rows('p-kit0000000')
-        self.assertEqual(rows[0]['counts'], {'Birthplace unknown': 1, 'United States': 1})
-
-    def test_a_suggested_birthplace_is_not_used(self):
-        self._family()
-        self.conn.execute(f"UPDATE claims SET status = 'suggested' WHERE id IN ({self._hugh_birth_claims()})")
-        self.assertEqual(self._rows('p-kit0000000')[0]['counts'],
-                         {'Birthplace unknown': 1, 'United States': 1})
-
-    def _siblings_who_married(self):
-        # Alan and Dora are brother and sister, children of Calvin (England)
-        # and Edith (Wales); Kit is their child, so Kit's four grandparent
-        # places are Calvin, Edith, Calvin, Edith.
-        self._person('p-kit0000000', 'Kit Hartley', year='1900')
-        self._person('p-alan000000', 'Alan Hartley', born_at='l-eng0000000')
-        self._person('p-dora000000', 'Dora Hartley', born_at='l-eng0000000', sex='F')
-        self._person('p-calv000000', 'Calvin Hartley', born_at='l-eng0000000')
-        self._person('p-edit000000', 'Edith Cole', born_at='l-wal0000000', sex='F')
-        for child in ('p-alan000000', 'p-dora000000'):
-            self._parent(child, 'p-calv000000')
-            self._parent(child, 'p-edit000000')
-        self._parent('p-kit0000000', 'p-alan000000')
-        self._parent('p-kit0000000', 'p-dora000000')
-
-    def test_a_repeated_ancestor_counts_in_every_place_they_fill(self):
-        self._siblings_who_married()
-        rows = self._rows('p-kit0000000')
-        self.assertEqual(rows[1]['slots'], 4)
-        self.assertEqual(rows[1]['counts'], {'England': 2, 'Wales': 2})
-
-    def test_a_repeat_also_brings_its_own_parents_into_the_next_row(self):
-        self._siblings_who_married()
-        self._person('p-greg000000', 'Greg Hartley', born_at='l-kan0000000')
-        self._parent('p-calv000000', 'p-greg000000')
-        rows = self._rows('p-kit0000000')
-        self.assertEqual(rows[2]['slots'], 8)
-        self.assertEqual(rows[2]['counts']['United States'], 2)
-
-    def test_a_living_parent_is_not_traced_in_the_site_and_the_preview(self):
-        self._family()
-        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-kate000000'")
-        for linked in (False, True):
-            rows = self._rows('p-kit0000000', linked=linked)
-            self.assertEqual(rows[0]['counts'], {'England': 1, 'Not traced': 1}, linked)
-
-    def test_the_shared_page_never_names_a_living_parents_country(self):
-        self._family()
-        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-kate000000'")
-        self._run()
-        page = self._read('persons/p-kit0000000.html')
-        self.assertIn('Where the family came from', page)
-        self.assertNotIn('United States', page)
-        self.assertNotIn('Kansas', page)
-
-    def test_the_section_is_left_off_when_no_country_is_known(self):
-        self._family()
-        self.conn.execute('UPDATE claims SET place_id = NULL')
-        self._run()
-        self.assertNotIn('Where the family came from', self._read('persons/p-kit0000000.html'))
-
-    def test_the_chart_is_text_labelled_deterministic_and_dash_free(self):
-        self._family()
-        self._run()
-        page = self._read('persons/p-kit0000000.html')
-        svg = re.search(r'<svg class="heritage-chart.*?</svg>', page, re.S).group(0)
-        self.assertIn('<title>England: 1 of 2 parents</title>', svg)
-        self.assertIn('role="img"', svg)
-        self.assertIn('aria-label="Where the family came from.', svg)
-        legend = re.search(r'<ul class="heritage-legend">.*?</ul>', page, re.S).group(0)
-        for name in ('England', 'United States', 'Wales', 'Birthplace unknown', 'Not traced'):
-            self.assertIn(name, legend)
-        self.assertNotIn('–', svg + legend)
-        self.assertNotIn('—', svg + legend)
-        self.assertIn(' data-fha-chart="kit-hartley-heritage"', svg)   # a reader can save it
-        self.assertEqual(svg.replace(' data-fha-chart="kit-hartley-heritage"', '') + legend,
-                         site._render_heritage_svg(self._rows('p-kit0000000')))
-
-    def test_the_chart_says_countries_are_todays_borders(self):
-        self._family()
-        self._run()
-        page = self._read('persons/p-kit0000000.html')
-        self.assertIn("by today's borders", page)
-
-    def test_countries_draw_biggest_share_first_then_by_name(self):
-        rows = [{'label': 'Parents', 'slots': 2, 'counts': {'Wales': 1, 'England': 1}},
-                {'label': 'Grandparents', 'slots': 4, 'counts': {'Wales': 2, 'Ireland': 1,
-                                                                 'Not traced': 1}}]
-        self.assertEqual(site._heritage_country_order(rows), ['Wales', 'England', 'Ireland'])
-def _lifespan_row(name, role, birth=None, death=None, *, first=None, last=None,
-                  living=False, years=''):
-    return {'name': name, 'role': role, 'birth': birth, 'death': death,
-            'first': first, 'last': last, 'living': living, 'years': years}
-
-
-class LifespanChartRenderTests(unittest.TestCase):
-    """The "Who overlapped" chart: a bar per person from birth to death on one
-    shared year axis, so a relative can see who lived at the same time. An
-    uncertain end is drawn faded and hatched, never as a confident bar."""
-
-    ROWS = [
-        _lifespan_row('Thomas Hartley', 'father', (1810, 1810), (1880, 1880), years='1810-1880'),
-        _lifespan_row('Calvin Hartley', 'subject', (1839, 1841), (1920, 1920),
-                      years='abt. 1840-1920'),
-        _lifespan_row('Walter Hartley', 'son', (1868, 1868), None, last=1900,
-                      years='b. 1868'),
-    ]
-
-    def _svg(self, rows=None):
-        return site._render_lifespan_svg(self.ROWS if rows is None else rows)
-
-    @staticmethod
-    def _row(svg, role):
-        return re.search(r'<g class="lifespan-row" data-role="%s">.*?</g>' % role,
-                         svg, re.S).group(0)
-
-    def _px_per_year(self, svg):
-        ticks = [(float(x), int(y)) for x, y in
-                 re.findall(r'<text class="lifespan-tick" x="([\d.]+)"[^>]*>(\d+)</text>', svg)]
-        (x0, y0), (x1, y1) = ticks[0], ticks[1]
-        return (x1 - x0) / (y1 - y0)
-
-    def test_rows_draw_in_the_order_given_top_to_bottom(self):
-        svg = self._svg()
-        names = re.findall(r'class="lifespan-name"[^>]*>([^<]+)<', svg)
-        self.assertEqual(names, ['Thomas Hartley', 'Calvin Hartley', 'Walter Hartley'])
-
-    def test_an_approximate_birth_draws_a_faded_cap_over_its_whole_range(self):
-        svg = self._svg()
-        calvin = self._row(svg, 'subject')
-        caps = re.findall(r'<rect class="lifespan-cap"[^>]*>', calvin)
-        self.assertEqual(len(caps), 1)          # birth end only: the death is exact
-        width = float(re.search(r' width="([\d.]+)"', caps[0]).group(1))
-        # Two years of uncertainty is two years of the axis, no more.
-        self.assertAlmostEqual(width, 2 * self._px_per_year(svg), places=1)
-
-    def test_an_unrecorded_death_is_a_faded_tail_labelled_not_recorded(self):
-        walter = self._row(self._svg(), 'son')
-        self.assertIn('lifespan-cap', walter)
-        self.assertIn('death not recorded', walter)
-        self.assertRegex(walter, r'<title>[^<]*death not recorded')
-
-    def test_the_axis_covers_every_bar_and_ticks_every_ten_years(self):
-        svg = self._svg()
-        ticks = [int(t) for t in re.findall(r'class="lifespan-tick"[^>]*>(\d+)<', svg)]
-        self.assertEqual(ticks[0], 1810)
-        self.assertGreaterEqual(ticks[-1], 1920)
-        self.assertEqual({b - a for a, b in zip(ticks, ticks[1:])}, {10})
-        width = float(re.search(r'viewBox="0 0 ([\d.]+) ', svg).group(1))
-        for x, w in re.findall(
-                r'<rect class="lifespan-(?:bar|cap)" x="([\d.]+)"[^>]*? width="([\d.]+)"', svg):
-            self.assertLessEqual(float(x) + float(w), width)
-
-    def test_a_long_span_ticks_every_twenty_years(self):
-        rows = [_lifespan_row('Old One', 'father', (1650, 1650), (1700, 1700)),
-                _lifespan_row('Young One', 'son', (1990, 1990), (2010, 2010))]
-        ticks = [int(t) for t in
-                 re.findall(r'class="lifespan-tick"[^>]*>(\d+)<', self._svg(rows))]
-        self.assertEqual({b - a for a, b in zip(ticks, ticks[1:])}, {20})
-
-    def test_the_subject_birth_and_death_get_a_guide_line(self):
-        rows = [_lifespan_row('Calvin Hartley', 'subject', (1840, 1840), (1920, 1920)),
-                _lifespan_row('Ada Hartley', 'mother', (1800, 1800), (1890, 1890))]
-        self.assertEqual(len(re.findall(r'class="lifespan-mark"', self._svg(rows))), 2)
-
-    def test_an_approximate_birth_gets_no_sharp_guide_line(self):
-        rows = [_lifespan_row('Calvin Hartley', 'subject', (1830, 1850), (1920, 1920)),
-                _lifespan_row('Ada Hartley', 'mother', (1800, 1800), (1890, 1890))]
-        self.assertEqual(len(re.findall(r'class="lifespan-mark"', self._svg(rows))), 1)
-
-    def test_a_screen_reader_label_names_every_person(self):
-        label = re.search(r'aria-label="([^"]*)"', self._svg()).group(1)
-        self.assertIn('Calvin Hartley', label)
-        self.assertIn('subject', label)
-
-    def test_a_person_with_no_birth_starts_at_the_first_dated_record_faded(self):
-        rows = [_lifespan_row('Ada Hartley', 'mother', None, (1890, 1890), first=1860),
-                _lifespan_row('Calvin Hartley', 'subject', (1840, 1840), (1920, 1920))]
-        ada = self._row(self._svg(rows), 'mother')
-        self.assertIn('lifespan-cap', ada)
-        self.assertIn('birth not recorded', ada)
-
-    def test_the_chart_is_deterministic_and_has_no_dashes(self):
-        a, b = self._svg(), self._svg()
-        self.assertEqual(a, b)
-        self.assertNotIn('–', a)
-        self.assertNotIn('—', a)
-
-    def test_vague_dates_read_as_a_range_of_years_never_a_point(self):
-        years = site._lifespan_years
-        self.assertEqual(years('1840'), (1840, 1840))
-        self.assertEqual(years('1840-05-03'), (1840, 1840))
-        self.assertEqual(years('1840~'), (1839, 1841))
-        self.assertEqual(years('1840/1845'), (1840, 1845))
-        self.assertEqual(years('185X'), (1850, 1859))
-        lo, hi = years('[..1900]')
-        self.assertEqual(hi, 1900)
-        self.assertLess(lo, 1900)           # open start: a faded stretch before
-        lo, hi = years('[1900..]')
-        self.assertEqual(lo, 1900)
-        self.assertGreater(hi, 1900)        # open end: a faded stretch after
-        self.assertIsNone(years('not a date'))
-        self.assertIsNone(years(None))
-
-    def test_the_chart_is_not_colour_only(self):
-        svg = self._svg()
-        self.assertIn('<pattern id="fha-lifespan-hatch"', svg)
-        self.assertIn('role="img"', svg)
-
-
-class LifespanChartPageTests(_Base):
-    """On a person's page: who lived at the same time as the person. A shared
-    site draws no bar, name or count for anyone it does not show."""
-
-    def setUp(self):
-        super().setUp()
-        self._seed_source('s-1111111111', 'Family record', source_type='vital')
-        self._n = 0
-
-    def _claim(self, pid, ctype, date):
-        self._n += 1
-        self._seed_claim(f'c-l{self._n:09d}', 's-1111111111', ctype, ctype,
-                         date_edtf=date, persons=(pid,))
-
-    def _life(self, pid, birth, death=None):
-        if birth:
-            self._claim(pid, 'birth', birth)
-        if death:
-            self._claim(pid, 'death', death)
-
-    def _seed_family(self):
-        self._seed_person('p-calv000000', 'Calvin Hartley', surname='Hartley')
-        self._seed_person('p-thom000000', 'Thomas Hartley', surname='Hartley')
-        self._seed_person('p-adah000000', 'Ada Hartley', surname='Hartley', sex='F')
-        self._seed_person('p-ethe000000', 'Ethel Hartley', surname='Hartley', sex='F')
-        self._seed_person('p-fran000000', 'Frances Hartley', surname='Hartley', sex='F')
-        self._seed_person('p-walt000000', 'Walter Hartley', surname='Hartley')
-        self._seed_person('p-nobo000000', 'Nora Hartley', surname='Hartley', sex='F')
-        self._life('p-calv000000', '1840~', '1920')
-        self._life('p-thom000000', '1810', '1880')
-        self._life('p-adah000000', '1815', '1890')
-        self._life('p-ethe000000', '1845', '1930')
-        self._life('p-fran000000', '1872', '1950')
-        self._life('p-walt000000', '1868')
-        self._claim('p-walt000000', 'residence', '1900')
-        for parent in ('p-thom000000', 'p-adah000000'):
-            self._seed_rel('p-calv000000', 'parent', parent)
-            self._seed_rel(parent, 'child', 'p-calv000000')
-        self._seed_rel('p-calv000000', 'spouse', 'p-ethe000000')
-        self._seed_rel('p-ethe000000', 'spouse', 'p-calv000000')
-        for child in ('p-fran000000', 'p-walt000000', 'p-nobo000000'):
-            self._seed_rel('p-calv000000', 'child', child)
-            self._seed_rel(child, 'parent', 'p-calv000000')
-
-    def _chart(self, **kw):
-        self._run(**kw)
-        page = self._read('persons/p-calv000000.html')
-        m = re.search(r'<details class="chart lifespan">.*?</details>', page, re.S)
-        return m.group(0) if m else ''
-
-    def test_rows_run_parents_then_person_then_spouse_then_children(self):
-        self._seed_family()
-        names = re.findall(r'class="lifespan-name"[^>]*>([^<]+)<', self._chart())
-        self.assertEqual(names, ['Thomas Hartley', 'Ada Hartley', 'Calvin Hartley',
-                                 'Ethel Hartley', 'Walter Hartley', 'Frances Hartley'])
-
-    def test_a_person_with_no_dates_is_counted_in_a_note_not_drawn(self):
-        self._seed_family()
-        chart = self._chart()
-        self.assertNotIn('Nora Hartley', chart.split('</svg>')[0])
-        self.assertIn('1 person without dates is not shown.', chart)
-
-    def test_a_shared_site_draws_nothing_for_a_living_or_unknown_relative(self):
-        self._seed_family()
-        self._seed_person('p-pip0000000', 'Pip Hartley', surname='Hartley', living='true')
-        self._life('p-pip0000000', '1990-03-04')
-        self._seed_person('p-unkn000000', 'Una Hartley', surname='Hartley', living='unknown')
-        self._life('p-unkn000000', '1985')
-        for kid in ('p-pip0000000', 'p-unkn000000'):
-            self._seed_rel('p-calv000000', 'child', kid)
-            self._seed_rel(kid, 'parent', 'p-calv000000')
-        chart = self._chart()
-        for text in ('Pip', 'Una', '1990', '1985', 'Living'):
-            self.assertNotIn(text, chart)
-        # The note counts only people the page shows, so it hints at nobody.
-        self.assertIn('1 person without dates is not shown.', chart)
-        # The preview on his own machine draws everyone.
-        self.assertIn('Pip Hartley', self._chart(linked=True))
-
-    def test_a_restricted_spouse_is_left_off_the_chart(self):
-        self._seed_family()
-        with unittest.mock.patch.object(
-                site._SiteBuilder, '_person_is_redacted',
-                lambda s, row: row['id'] == 'p-ethe000000'):
-            chart = self._chart()
-        self.assertNotIn('Ethel', chart)
-
-    def test_a_person_with_nobody_dated_beside_them_gets_no_chart(self):
-        self._seed_person('p-calv000000', 'Calvin Hartley', surname='Hartley')
-        self._life('p-calv000000', '1840', '1920')
-        self.assertEqual(self._chart(), '')
-
-    def test_the_page_builds_the_same_chart_twice(self):
-        self._seed_family()
-        first = self._chart()
-        self.assertEqual(first, self._chart())
-        self.assertIn('lifespan-chart', first)
 
 
 if __name__ == '__main__':

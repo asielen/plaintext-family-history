@@ -287,15 +287,14 @@ class WorkbenchRingTests(_Base):
         self.build()
         self.assertEqual(self.ring_state('birth'), 'partial')
 
-    def test_no_fill_lines_in_a_shared_or_plain_linked_build(self):
+    def test_no_ring_in_a_shared_or_plain_linked_build(self):
+        # The ring is the workbench's alone, even when fha.yaml still asks
+        # for it on the shared site.
         self.seed_me()
         self.config('site:\n  completeness_rings: true\n')
         for linked in (False, True):
             self.build(workbench=False, linked=linked)
-            ring = self.ring_section()
-            self.assertNotIn('look for', ring)
-            self.assertNotIn('inbox', ring)
-            self.assertNotIn('review', ring)
+            self.assertNotIn('class="chart completeness"', self.page(f'persons/{ME}.html'))
 
     def test_a_living_person_still_gets_no_ring(self):
         # TOOLING §12: no ring and no computation for a living or unknown

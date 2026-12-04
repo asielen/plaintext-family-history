@@ -93,10 +93,9 @@
     <a href="{{ bv.map_url }}">Map</a> &middot; <a href="{{ bv.directions_url }}">Directions</a></p>
   {%- endif %}
   {% if person.completeness %}
-  {#- fha.yaml `site: completeness_rings: true` (TOOLING §12), always on in
-      the workbench. One ring segment per check; the list beside it says the
-      same thing in words, so the ring is never the only way to read it. The
-      workbench adds, under each gap, what would fill it. -#}
+  {#- The workbench's completeness ring (TOOLING §12): one ring segment per
+      check; the list beside it says the same thing in words, so the ring is
+      never the only way to read it, and under each gap, what would fill it. -#}
   {% set cp = person.completeness %}
   <details class="chart completeness" open>
     <summary class="chart-title">How well documented: {{ cp.met }} of {{ cp.applicable }} found</summary>
@@ -141,108 +140,17 @@
   {#- The page's own menu (#606): plain words, one per section that is on
       the page. A section with nothing in it is not listed. -#}
   {%- set menu = [] %}
+  {%- if person.timeline or person.lived %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
   {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
-  {%- if person.timeline %}{% set _ = menu.append(('timeline', 'Timeline')) %}{% endif %}
   {%- if person.stories_html %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
-  {%- if person.family %}{% set _ = menu.append(('family', 'Family')) %}{% endif %}
+  {%- if person.family_tree or person.family %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}{% endif %}
   {%- set _ = menu.append(('records', 'Records')) %}
   {%- if person.research_html %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
   {%- if menu | length > 2 %}
   <nav class="page-menu" aria-label="On this page">{% for anchor, label in menu %}<a href="#{{ anchor }}">{{ label }}</a>{% endfor %}</nav>
   {%- endif %}
 
-  {% if person.pedigree %}
-  <details class="chart" open>
-    <summary class="chart-title">{{ person.chart_title }}</summary>
-    <div class="chart-body">{{ person.pedigree }}{% if person.chart_weak_key %}<p class="fan-key fha-weak-key">{{ person.chart_weak_key }}</p>{% endif %}
-      <div class="chart-save" data-for="{{ person.pedigree_chart }}"></div></div>
-  </details>
-  {% endif %}
-
-  {% if person.fan %}
-  {#- Five generations make a big chart, so it gets the home pedigree's pan
-      and zoom once the reader opens it: a closed <details> has no width to
-      fit to. The plain SVG works with no script at all. fha-tree.js loads
-      once per page: the family explorer below loads it when it is
-      there, and the wrap runs on a click, after the page has loaded. -#}
-  <details class="chart">
-    <summary class="chart-title">Ancestor fan</summary>
-    {%- if person.fan_modes %}
-    {#- Pure CSS, no script: the radios are direct siblings of .chart-body so
-        `:checked ~ .chart-body` reaches the chart. They stay out of the print. -#}
-    <input type="radio" class="fan-mode" name="fan-mode" id="fan-mode-family" checked>
-    <label for="fan-mode-family" class="fan-modes">Whole family</label>
-    <input type="radio" class="fan-mode" name="fan-mode" id="fan-mode-paternal">
-    <label for="fan-mode-paternal" class="fan-modes">Father's father's line</label>
-    <input type="radio" class="fan-mode" name="fan-mode" id="fan-mode-maternal">
-    <label for="fan-mode-maternal" class="fan-modes">Mother's mother's line</label>
-    {%- endif %}
-    <div class="chart-body"><div class="fan-wrap" id="fha-fan">{{ person.fan }}</div>{% if person.fan_weak_key %}<p class="fan-key fha-weak-key">{{ person.fan_weak_key }}</p>{% endif %}
-      <div class="chart-save" data-for="{{ person.fan_chart }}"></div></div>
-  </details>
-  {% if not person.family_tree %}<script src="{{ root_prefix }}/vendor/fha-tree.js"></script>{% endif %}
-  <script>
-  (function () {
-    var el = document.getElementById('fha-fan');
-    var host = el && el.closest ? el.closest('details') : null;
-    if (!el || !host) return;
-    host.addEventListener('toggle', function onToggle() {
-      if (!host.open || !window.FhaTree || !window.FhaTree.wrapStatic) return;
-      host.removeEventListener('toggle', onToggle);
-      try { window.FhaTree.wrapStatic(el, {}); } catch (e) { /* a bad wrap must never blank the page */ }
-    });
-  })();
-  </script>
-  {% endif %}
-
-  {% if person.heritage %}
-  {#- Where the family came from (chart plan 08-12): one bar per generation,
-      computed from the same ancestors the fan shows, so a person the page may
-      not name never adds a country. Static SVG, no script. -#}
-  <details class="chart heritage-chart-wrap">
-    <summary class="chart-title">Where the family came from</summary>
-    <div class="chart-body">
-      <p class="heritage-note">Each bar is one generation. A coloured part is the share of that generation born in one country, from the birth records we have, named by today's borders (a village in Prussia in 1850 reads as the country it is in now). "Birthplace unknown" is someone shown whose birthplace is not recorded, and "Not traced" is a place in the tree nobody is recorded in yet.{% if person.heritage_repeats %} A person who appears twice in the tree is counted in both places.{% endif %}</p>
-      {{ person.heritage }}
-      <div class="chart-save" data-for="{{ person.heritage_chart }}"></div>
-    </div>
-  </details>
-  {% endif %}
-
-  {% if person.lifespan %}
-  <details class="chart lifespan">
-    <summary class="chart-title">Who overlapped</summary>
-    <div class="chart-body">
-      <div class="lifespan-wrap">{{ person.lifespan.svg }}</div>
-      <p class="lifespan-key">A solid bar runs from birth to death. A hatched end is a date that is approximate or not recorded. Vertical lines mark {{ person.name }}'s birth and death.
-      {%- if person.lifespan.omitted %} {{ person.lifespan.omitted }} {{ 'person' if person.lifespan.omitted == 1 else 'people' }} without dates {{ 'is' if person.lifespan.omitted == 1 else 'are' }} not shown.{% endif %}</p>
-      <div class="chart-save" data-for="{{ person.lifespan.chart }}"></div></div>
-  </details>
-  {% endif %}
-
-  {% if person.family_tree %}
-  {#- #115: the interactive family explorer (his ancestors above, his
-      descendants below, chart plan 08-10), demoted from the home page
-      to a per-person opt-in link - native <details> disclosure (works with
-      no script; the interactive chart inside still needs one, same as
-      before). A native <summary> click always toggles it open/closed even
-      with JS disabled - the arrow-styled affordance below just names what
-      opening it shows. -#}
-  <details class="chart fha-tree-explorer">
-    <summary class="chart-title">See {{ person.name }}'s family &rarr;</summary>
-    <div class="chart-body">
-      {% with tree = person.family_tree %}{% include "_tree.html" %}{% endwith %}
-    </div>
-  </details>
-  {% endif %}
-
-  {% if person.biography_html or workbench %}
-  <h2 id="life-story">Biography{% if workbench %}
-    <a class="wb-fix" href="#" data-wb-open="tpl-edit-bio" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">edit&hellip;</a>{% endif %}</h2>
-  {% if person.biography_html %}<div class="prose">{{ person.biography_html }}</div>{% endif %}
-  {% endif %}
-
-  <h2 id="timeline">Timeline</h2>
+  <h2 id="timeline">Life at a glance</h2>
   {% if person.has_qa_badges %}
   {#- #130: a plain-language, one-time gloss for the "low confidence"/
       "unconfirmed" marks a Timeline entry (or, for low confidence, a
@@ -265,11 +173,18 @@
   yet; when the label adds "<strong>parked</strong>" with a date, that date is simply the last time
   anyone checked, not something that happened to the family.</p>
   {% endif %}
-  {% if person.has_family_rows %}
-  <p class="note timeline-legend">The lighter lines are events in the family around {{ person.name }}: the births, marriages and deaths of parents, brothers and sisters, husbands or wives, and children, while {{ person.name }} was alive. Ages are worked out from the recorded dates, so "5 or 6" means the records do not say which.</p>
-  {% endif %}
   {% if person.has_place_history %}
   <p class="note">Lines marked Place history are background about the places, not records of the family.</p>
+  {% endif %}
+  {#- Where the person lived (#606): the span rule's marks and spans, oldest
+      first, beside the timeline. -#}
+  {% if person.lived or person.timeline %}<div class="glance">{% endif %}
+  {% if person.lived %}
+  <ol class="lived-strip" aria-label="Where {{ person.given }} lived">
+    {% for s in person.lived %}
+    <li class="lived-{{ 'span' if s.lo != s.hi else 'mark' }}"><span class="lived-years">{{ s.years }}</span> <span class="lived-place">{{ s.label }}</span></li>
+    {% endfor %}
+  </ol>
   {% endif %}
   {% if person.timeline %}
   <div class="timeline">
@@ -313,8 +228,15 @@
       </ul>
     {% endfor %}
   </div>
-  {% else %}
+  {% elif not person.lived %}
   <p class="empty">No dated events recorded yet.</p>
+  {% endif %}
+  {% if person.lived or person.timeline %}</div>{% endif %}
+  {#- One note under the timeline, saying only what the page shows. -#}
+  {% if person.has_family_rows or person.lived %}
+  <p class="note glance-note{% if person.has_family_rows %} timeline-legend{% endif %}">
+    {%- if person.has_family_rows %}The lighter lines are events in the family around {{ person.name }}: the births, marriages and deaths of parents, brothers and sisters, husbands or wives, and children, while {{ person.name }} was alive. Ages are worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
+    {%- if person.lived %}{% if person.has_family_rows %} {% endif %}The list {% if person.timeline %}beside the timeline {% endif %}is where the records place {{ person.given }}, worked out from censuses and other dated records; a gap is years no record covers.{% endif %}</p>
   {% endif %}
   {% if workbench %}
   {#- No `persons` in data-wb-args: the fill below seeds the visible field, and
@@ -322,6 +244,13 @@
       re-attach this person even after the human deleted them from the field. -#}
   <p><button class="btn btn-sm" data-wb-open="tpl-add-event" data-wb-fill="persons={{ person.display_id }}">Add a timeline event&hellip;</button>
     <span class="wb-later">timeline entries are claims - the form asks which source it comes from.</span></p>
+  {% endif %}
+
+  {#- Life story (#606): the written biography, as written. -#}
+  {% if person.biography_html or workbench %}
+  <h2 id="life-story">Life story{% if workbench %}
+    <a class="wb-fix" href="#" data-wb-open="tpl-edit-bio" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">edit&hellip;</a>{% endif %}</h2>
+  {% if person.biography_html %}<div class="prose">{{ person.biography_html }}</div>{% endif %}
   {% endif %}
 
   {% if person.recordings -%}
@@ -428,8 +357,55 @@
   {% if person.research_living %}</details>{% endif %}
   {% endif %}
 
+  {% if person.family_tree %}
+  {#- The Family section (#606): one family tree, three views, chosen with
+      a no-script switch (the radios sit before .ftree-body so
+      `:checked ~ .ftree-body` reaches the views). Print keeps the chosen
+      view. -#}
+  {% macro ftree_box(b) -%}
+  {%- if b.kind == 'shown' %}<a class="ftree-node{% if b.me %} ftree-me{% endif %}{% if b.step %} ftree-step{% endif %}{% if b.hypothesis %} ftree-hypothesis{% endif %}" href="{{ b.url }}">{{ b.name }}{% if b.years %}<small>{{ b.years }}</small>{% endif %}{% if b.hypothesis %}<small>unsourced hypothesis</small>{% endif %}</a>
+  {%- elif b.kind == 'private' %}<span class="ftree-node ftree-private{% if b.step %} ftree-step{% endif %}">Private</span>
+  {%- elif b.kind == 'empty' %}<span class="ftree-node ftree-empty">Not recorded</span>
+  {%- else %}<span class="ftree-node{% if b.me %} ftree-me{% endif %}{% if b.step %} ftree-step{% endif %}{% if b.hypothesis %} ftree-hypothesis{% endif %}">{{ b.name }}{% if b.years %}<small>{{ b.years }}</small>{% endif %}{% if b.hypothesis %}<small>unsourced hypothesis</small>{% endif %}</span>{% endif %}
+  {%- endmacro %}
+  {% set ft = person.family_tree %}
+  <section class="family-tree" aria-labelledby="family">
+  <h2 id="family">Family</h2>
+  {%- if ft.views | length > 1 %}
+  {% for v in ft.views %}<input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-{{ v.key }}"{% if v.key == ft.default %} checked{% endif %}><label for="ftree-{{ v.key }}" class="ftree-label">{{ v.label }}</label>
+  {% endfor %}
+  {%- endif %}
+  <div class="ftree-body">
+  {%- for v in ft.views %}
+  <div class="ftree-view ftree-view-{{ v.key }}{% if ft.views | length == 1 %} ftree-only{% endif %}" aria-label="{{ v.label }}">
+    {%- for r in v.rows %}
+    <div class="ftree-row">{% for b in r %}{{ ftree_box(b) }}{% endfor %}</div>
+    {%- endfor %}
+    {%- if v.unions %}
+    <div class="ftree-unions">
+    {%- for u in v.unions %}
+      <div class="ftree-union ftree-union-{{ u.kind }}">
+        {%- if u.spouse or u.label %}<p class="ftree-union-head">{% if u.spouse %}{{ ftree_box(u.spouse) }}{% endif %}{% if u.label %}<span class="ftree-union-note">{{ u.label }}</span>{% endif %}</p>{% endif %}
+        {%- if u.children %}
+        <ul class="ftree-children">
+        {%- for c in u.children %}
+          <li>{{ ftree_box(c.box) }}{% if c.kids %}<span class="ftree-next"><span class="ftree-union-note">children</span>{% for k in c.kids %}{{ ftree_box(k) }}{% endfor %}</span>{% endif %}</li>
+        {%- endfor %}
+        </ul>
+        {%- endif %}
+      </div>
+    {%- endfor %}
+    </div>
+    {%- endif %}
+  </div>
+  {%- endfor %}
+  </div>
+  {% if ft.key %}<p class="note ftree-key">{{ ft.key }}</p>{% endif %}
+  </section>
+  {% endif %}
+
   {% if person.family %}
-  <h2 id="family">Friends &amp; Family</h2>
+  <h2 id="friends">Friends &amp; Family</h2>
   {% for group in person.family %}
   <h3>{{ group.label }}</h3>
   <ul>
