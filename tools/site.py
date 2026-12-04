@@ -44,14 +44,14 @@ SVG engine the person page already used, scaled to a configurable depth and
 re-seeded per build mode - not the interactive descendant explorer, which
 moved to a per-person opt-in link; see `_SiteBuilder._build_home_pedigree`).
 
-Two optional panels, both off unless fha.yaml `site:` turns them on: a
-completeness ring on each curated person page (`completeness_rings`, drawn by
-`_lib.completeness_ring_svg` from `_lib.person_completeness`) and "This month
-in the family" on the home page (`calendar`, from
-`_lib.family_calendar_events`). Both pass through this file's own privacy
-rules, not the engines' flags alone. The workbench (`fha serve`, the owner's
-private view) always shows the ring, with a pointer under each gap to what
-would fill it, and puts "This week in the family" on its home page in place
+One optional panel, off unless fha.yaml `site:` turns it on: "This month in
+the family" on the home page (`calendar`, from `_lib.family_calendar_events`),
+through this file's own privacy rules, not the engine's flags alone. The
+person page of a shared build draws no chart; its Family section is a plain
+family tree (`_person_family_tree`). The workbench (`fha serve`, the owner's
+private view) shows a completeness ring on each person page (drawn by
+`_lib.completeness_ring_svg` from `_lib.person_completeness`), with a pointer
+under each gap to what would fill it, and puts "This week in the family" on its home page in place
 of the month panel (`_lib.family_calendar_week`, the week `fha report`
 shows, living relatives included).
 
@@ -811,14 +811,11 @@ _VITAL_LABELS = {
 }
 _VITAL_ORDER = ['birth', 'baptism', 'marriage', 'death', 'burial']
 
-# Friends & Family grouping, in display order (TOOLING §12). These mirror the
-# relationship edge types the index actually derives (TOOLING §2): parent/child/spouse
-# from vital+relationship claims, and friend/associate/neighbor from social
-# subtypes. No 'sibling' edge is derived, so it is intentionally absent.
+# Friends & Family grouping, in display order (TOOLING §12): the people tied to
+# the person outside the family, from the social subtypes the index derives
+# (TOOLING §2). Parents, spouses and children are in the family sentences and
+# the family tree, so they are not listed again here.
 _FAMILY_GROUPS = [
-    ('parent', 'Parents'),
-    ('spouse', 'Spouses'),
-    ('child', 'Children'),
     ('friend', 'Friends'),
     ('associate', 'Associates'),
     ('neighbor', 'Neighbors'),
@@ -3650,107 +3647,6 @@ def _fan_line_class(num: int, info: dict) -> str:
     return ''
 
 
-# Heritage chart (`_render_heritage_svg`): the two buckets that are not a
-# country. "Birthplace unknown" is a person the tree shows whose birthplace is
-# not recorded or not registered; "Not traced" is a place in the tree nobody
-# fills (no parents recorded, or a person the page may not show).
-_HERITAGE_UNKNOWN = 'Birthplace unknown'
-_HERITAGE_UNTRACED = 'Not traced'
-_HERITAGE_BAR_X = 150.0
-_HERITAGE_BAR_W = 470.0
-_HERITAGE_BAR_H = 24.0
-_HERITAGE_ROW_STEP = 36.0
-
-
-def _heritage_generation_label(gen: int) -> str:
-    """"Parents", "Grandparents", "Great-grandparents", "2x great-grandparents"."""
-    if gen <= 1:
-        return 'Parents'
-    if gen == 2:
-        return 'Grandparents'
-    if gen == 3:
-        return 'Great-grandparents'
-    return f'{gen - 2}x great-grandparents'
-
-
-def _heritage_country_order(rows: list[dict]) -> list[str]:
-    """Every country in the rows, the biggest share of all the family first,
-    ties by name, so the same family always draws in the same order."""
-    total: dict[str, float] = {}
-    for row in rows:
-        for name, n in row['counts'].items():
-            if name not in (_HERITAGE_UNKNOWN, _HERITAGE_UNTRACED):
-                total[name] = total.get(name, 0.0) + n / row['slots']
-    return sorted(total, key=lambda name: (-total[name], name))
-
-
-def _render_heritage_svg(rows: list[dict]) -> str:
-    """"Where the family came from": one bar per generation back, each
-    country's share of that generation's places drawn as a segment, so he
-    sees at a glance that most of his mother's side was born in Ireland and a
-    third of the great-grandparents are not traced at all. Returns the chart
-    plus a plain-text legend (the colours are never the only clue: every wide
-    segment carries its own name, every segment a tooltip, and the legend
-    lists each country with its count).
-
-    `rows` is [{'label', 'slots', 'counts': {bucket: n}}], one per generation,
-    `slots` the 2^g places in that generation and `counts` summing to it. A
-    person who is two of the places (cousins who married) is counted in both.
-    Countries take `--branch-1..7`, cycling; "Birthplace unknown" is a plain
-    outline and "Not traced" a dotted one. The idea is WikiTree's heritage
-    page (https://www.wikitree.com); nothing is copied."""
-    countries = _heritage_country_order(rows)
-    order = countries + [_HERITAGE_UNKNOWN, _HERITAGE_UNTRACED]
-    colour = {name: f'var(--branch-{i % 7 + 1})' for i, name in enumerate(countries)}
-    width = _HERITAGE_BAR_X + _HERITAGE_BAR_W + 10
-    height = len(rows) * _HERITAGE_ROW_STEP + 6
-    summary = '; '.join(
-        f"{r['label']}: " + ', '.join(
-            f"{r['counts'][name]} {name}" for name in order if r['counts'].get(name))
-        for r in rows)
-    aria = html.escape('Where the family came from. ' + summary, quote=True)
-    out = [f'<svg class="heritage-chart" viewBox="0 0 {width:.1f} {height:.1f}" role="img" '
-           f'aria-label="{aria}" xmlns="http://www.w3.org/2000/svg">']
-    for i, row in enumerate(rows):
-        y = 3.0 + i * _HERITAGE_ROW_STEP
-        out.append(f'<text class="heritage-row-label" x="{_HERITAGE_BAR_X - 8:.1f}" '
-                   f'y="{y + _HERITAGE_BAR_H / 2:.1f}">{html.escape(row["label"])}</text>')
-        x = _HERITAGE_BAR_X
-        unit = _HERITAGE_BAR_W / row['slots']
-        for name in order:
-            n = row['counts'].get(name, 0)
-            if not n:
-                continue
-            w = n * unit
-            kind = ('heritage-seg-untraced' if name == _HERITAGE_UNTRACED
-                    else 'heritage-seg-unknown' if name == _HERITAGE_UNKNOWN else '')
-            style = f' style="--seg-color:{colour[name]}"' if name in colour else ''
-            tip = f'{name}: {n} of {row["slots"]} {row["label"].lower()}'
-            cls = f'heritage-seg {kind}'.strip()
-            out.append(f'<g class="heritage-seg-group"><rect class="{cls}"{style} '
-                       f'x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{_HERITAGE_BAR_H:.1f}">'
-                       f'<title>{html.escape(tip)}</title></rect>')
-            text = name if w >= len(name) * 6.4 + 10 else (str(n) if w >= 22 else '')
-            if text:
-                out.append(f'<text class="heritage-seg-label" x="{x + w / 2:.1f}" '
-                           f'y="{y + _HERITAGE_BAR_H / 2:.1f}">{html.escape(text)}</text>')
-            out.append('</g>')
-            x += w
-    out.append('</svg>')
-    places = sum(r['slots'] for r in rows)
-    items = []
-    for name in order:
-        n = sum(r['counts'].get(name, 0) for r in rows)
-        if not n:
-            continue
-        cls = ('heritage-seg-untraced' if name == _HERITAGE_UNTRACED
-               else 'heritage-seg-unknown' if name == _HERITAGE_UNKNOWN else '')
-        style = f' style="--seg-color:{colour[name]}"' if name in colour else ''
-        items.append(f'<li><span class="heritage-swatch {cls}"{style} aria-hidden="true"></span>'
-                     f'{html.escape(name)} ({n} of {places})</li>')
-    return ''.join(out) + '<ul class="heritage-legend">' + ''.join(items) + '</ul>'
-
-
 # A person is drawn faded when the only parent ties linking them to the chart's
 # subject are rated "low" (SPEC §8.5, chart plan 08-7). The same plain sentence
 # sits under every chart that fades someone, so a reader is never left guessing.
@@ -4684,185 +4580,6 @@ def _render_pedigree_svg(labels: dict, spouses: list[dict] | None = None,
             f'role="img" aria-label="{label}">' + ''.join(links) + ''.join(cards) + ''.join(extra) + '</svg>')
 
 
-# ── Lifespan chart (static SVG) ─────────────────────────────────────────────
-# A relative opens "Who overlapped" and sees that a grandmother lived to meet
-# her great-grandson, or that a father died before his daughter was born: one
-# bar per person on a shared year axis. (The idea follows WikiTree's timeline
-# tree view; nothing is copied.)
-
-_LIFESPAN_LABEL_W = 210.0       # name column, left of the axis
-_LIFESPAN_PLOT_W = 480.0
-_LIFESPAN_NOTE_W = 130.0        # room to the right for "death not recorded"
-_LIFESPAN_ROW_H = 34.0
-_LIFESPAN_BAR_H = 12.0
-_LIFESPAN_TOP = 6.0
-_LIFESPAN_TAIL = 10             # faded years past the last dated record, or before the first
-_LIFESPAN_OPEN = 30             # faded years for a "before 1900" or "after 1900" date
-_LIFESPAN_NAME_MAX = 26
-_LIFESPAN_ROLE_MAX = 36
-
-
-def _lifespan_years(edtf) -> tuple[int, int] | None:
-    """The earliest and latest year a date could mean, for a bar's faded end.
-
-    A relative reads "about 1840" as a bar that fades in over 1839 to 1841,
-    never as a sharp line at 1840. Works from `_lib.edtf_bounds`; a date with
-    no start ("before 1900") or no end ("after 1900") gets a faded stretch of
-    `_LIFESPAN_OPEN` years on the open side. A date that cannot be read is
-    None, so its person is drawn from other records or left out."""
-    if not edtf:
-        return None
-    try:
-        lo_s, hi_s = edtf_bounds_strict(str(edtf))
-        lo, hi = int(lo_s[:4]), int(hi_s[:4])
-    except (ValueError, TypeError):
-        return None
-    if lo < 100 and hi >= 9999:
-        return None
-    if lo < 100:
-        lo = hi - _LIFESPAN_OPEN
-    elif hi >= 9999:
-        hi = lo + _LIFESPAN_OPEN
-    return (lo, hi)
-
-
-def _lifespan_summary(spans: list) -> str:
-    """The chart in words for a screen reader, who cannot reach the bars: each
-    person's name, role, years and any "not recorded" note, in row order."""
-    parts = []
-    for r, _sl, _sh, s_open, _el, _eh, e_open in spans:
-        bits = [r.get('name') or '', r.get('role') or '', r.get('years') or '']
-        if s_open or e_open:
-            bits.append('dates not recorded' if (s_open and e_open) else
-                        'birth not recorded' if s_open else 'death not recorded')
-        parts.append(', '.join(b for b in bits if b))
-    return f'Lifespans of {len(spans)} people on one time line. ' + '; '.join(parts)
-
-
-def _render_lifespan_svg(rows: list[dict]) -> str:
-    """Render the "Who overlapped" chart as a static, print-friendly SVG.
-
-    He sees every person on the page's family as a bar from birth to death on
-    one year axis. `rows` run top to bottom as given; each is {'name', 'role',
-    'birth': (earliest, latest year) or None, 'death': likewise, 'first': the
-    year of the earliest dated record, 'last': the latest, 'living': bool,
-    'years': the words printed under the name, such as 'abt. 1840-1920'}.
-
-    The solid bar runs from the latest possible birth to the earliest
-    possible death. Wherever a date is uncertain the bar ends in a hatched,
-    dashed cap over the whole range it could be, so an approximate date never
-    looks exact, and the hatching means the same in black and white. No death
-    recorded draws a hatched tail past the last dated record, labelled; no
-    birth recorded starts at the first dated record, hatched and labelled.
-    Names are plain `<text>`, so the chart prints and saves cleanly."""
-    spans = []
-    for r in rows:
-        birth, death = r.get('birth'), r.get('death')
-        first, last = r.get('first'), r.get('last')
-        if birth:
-            s_lo, s_hi, s_open = birth[0], birth[1], False
-        else:
-            anchor = first if first is not None else (death[0] if death else last)
-            if anchor is None:
-                continue
-            s_lo, s_hi, s_open = anchor - _LIFESPAN_TAIL, anchor, True
-        if death:
-            e_lo, e_hi, e_open = death[0], death[1], False
-        elif r.get('living'):
-            yr = last if last is not None else s_hi
-            e_lo = e_hi = yr
-            e_open = False
-        else:
-            yr = last if last is not None else s_hi
-            e_lo, e_hi, e_open = yr, yr + _LIFESPAN_TAIL, True
-        e_lo = max(e_lo, s_hi)
-        e_hi = max(e_hi, e_lo)
-        spans.append((r, s_lo, s_hi, s_open, e_lo, e_hi, e_open))
-    if not spans:
-        return ''
-    ymin = math.floor(min(s[1] for s in spans) / 10) * 10
-    ymax = math.ceil(max(s[5] for s in spans) / 10) * 10
-    if ymax <= ymin:
-        ymax = ymin + 10
-    step = 20 if ymax - ymin > 150 else 10
-    lw, pw = _LIFESPAN_LABEL_W, _LIFESPAN_PLOT_W
-    width = lw + pw + _LIFESPAN_NOTE_W
-    rh, bh, top = _LIFESPAN_ROW_H, _LIFESPAN_BAR_H, _LIFESPAN_TOP
-    y_axis = top + rh * len(spans)
-    height = y_axis + 26
-
-    def x_of(year: float) -> float:
-        return lw + (year - ymin) / (ymax - ymin) * pw
-
-    def short(text: str, limit: int) -> str:
-        return text if len(text) <= limit else text[:limit - 1] + '…'
-
-    esc = html.escape
-    out = [f'<svg class="lifespan-chart" viewBox="0 0 {width:.1f} {height:.1f}" '
-           f'preserveAspectRatio="xMidYMid meet" role="img" '
-           f'aria-label="{esc(_lifespan_summary(spans))}">',
-           '<defs><pattern id="fha-lifespan-hatch" width="4" height="4" '
-           'patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
-           '<line class="lifespan-hatch" x1="0" y1="0" x2="0" y2="4"/></pattern></defs>']
-    for year in range(ymin, ymax + 1, step):
-        x = x_of(year)
-        out.append(f'<line class="lifespan-grid" x1="{x:.1f}" y1="{top:.1f}" '
-                   f'x2="{x:.1f}" y2="{y_axis:.1f}"/>')
-        out.append(f'<text class="lifespan-tick" x="{x:.1f}" y="{y_axis + 16:.1f}" '
-                   f'text-anchor="middle">{year}</text>')
-    out.append(f'<line class="lifespan-axis" x1="{lw:.1f}" y1="{y_axis:.1f}" '
-               f'x2="{lw + pw:.1f}" y2="{y_axis:.1f}"/>')
-    for i, (r, s_lo, s_hi, s_open, e_lo, e_hi, e_open) in enumerate(spans):
-        y0 = top + i * rh
-        by = y0 + (rh - bh) / 2
-        name, role = r.get('name') or '', r.get('role') or ''
-        notes = []
-        if s_open:
-            notes.append('birth not recorded')
-        if e_open:
-            notes.append('death not recorded')
-        note = ('dates not recorded' if len(notes) == 2 else notes[0]) if notes else ''
-        years = r.get('years') or ''
-        title = f'{name}, {role}' + (f': {years}' if years else '')
-        if note:
-            title += f' ({note})'
-        out.append(f'<g class="lifespan-row" data-role="{esc(role)}">')
-        out.append(f'<title>{esc(title)}</title>')
-        out.append(f'<text class="lifespan-name" x="{lw - 10:.1f}" y="{y0 + 15:.1f}" '
-                   f'text-anchor="end">{esc(short(name, _LIFESPAN_NAME_MAX))}</text>')
-        detail = ', '.join(p for p in (role, years) if p)
-        out.append(f'<text class="lifespan-role" x="{lw - 10:.1f}" y="{y0 + 28:.1f}" '
-                   f'text-anchor="end">{esc(short(detail, _LIFESPAN_ROLE_MAX))}</text>')
-        xs, xe = x_of(s_hi), x_of(e_lo)
-        out.append(f'<rect class="lifespan-bar" x="{xs:.1f}" y="{by:.1f}" '
-                   f'width="{max(xe - xs, 2.0):.1f}" height="{bh:.1f}" rx="2"/>')
-        if s_hi > s_lo:
-            out.append(f'<rect class="lifespan-cap" x="{x_of(s_lo):.1f}" y="{by:.1f}" '
-                       f'width="{x_of(s_hi) - x_of(s_lo):.1f}" height="{bh:.1f}" '
-                       f'fill="url(#fha-lifespan-hatch)"/>')
-        if e_hi > e_lo:
-            out.append(f'<rect class="lifespan-cap" x="{x_of(e_lo):.1f}" y="{by:.1f}" '
-                       f'width="{x_of(e_hi) - x_of(e_lo):.1f}" height="{bh:.1f}" '
-                       f'fill="url(#fha-lifespan-hatch)"/>')
-        if note:
-            out.append(f'<text class="lifespan-note" x="{x_of(e_hi) + 5:.1f}" '
-                       f'y="{by + bh - 2:.1f}">{note}</text>')
-        out.append('</g>')
-        if role == 'subject':
-            # A guide line is a sharp year, so it is drawn only for a date
-            # known to the year; a range would read as a confident point.
-            for part, spot in (('born', s_lo if not s_open and s_hi == s_lo else None),
-                               ('died', e_lo if not e_open and r.get('death')
-                                and e_hi == e_lo else None)):
-                if spot is not None:
-                    x = x_of(spot)
-                    out.append(f'<line class="lifespan-mark" x1="{x:.1f}" y1="{top:.1f}" '
-                               f'x2="{x:.1f}" y2="{y_axis:.1f}"><title>{esc(name)} '
-                               f'{part}</title></line>')
-    out.append('</svg>')
-    return ''.join(out)
-
-
 # ── Paths / hrefs ───────────────────────────────────────────────────────────
 
 def _rehome_href(href: str, from_dir: Path, to_dir: Path) -> str:
@@ -5414,9 +5131,15 @@ class _SiteBuilder:
         self._picture_pool: _PicturePool | None = None
         self._picture_setting_warning: str | None = None
         site_cfg = fha_config.get('site') if isinstance(fha_config.get('site'), dict) else {}
-        # The two optional panels (TOOLING §12, "Optional panels"): both off
-        # unless fha.yaml `site:` turns them on.
-        self.show_rings, ring_warning = _site_switch(site_cfg, 'completeness_rings')
+        # The optional calendar panel (TOOLING §12, "Optional panels"): off
+        # unless fha.yaml `site:` turns it on. `completeness_rings` once put
+        # a ring on every shared person page; the ring is the workbench's
+        # now, so an archive that still asks for it is told so, once.
+        show_rings, ring_warning = _site_switch(site_cfg, 'completeness_rings')
+        if show_rings and not ring_warning:
+            ring_warning = ('NOTE: fha.yaml `site: completeness_rings` no longer changes the '
+                            'family site: the "how well documented" ring is shown only in '
+                            'your workbench (`fha serve`). You can delete the line.')
         self.show_calendar, calendar_warning = _site_switch(site_cfg, 'calendar')
         # The search box at the top of every page: on unless fha.yaml says
         # `search: false` (TOOLING §12, "Search").
@@ -8244,80 +7967,11 @@ class _SiteBuilder:
         if any(r['label'] == _VITAL_LABELS['death'] and not r.get('missing')
                and not r.get('provisional') for r in summary):
             summary = [r for r in summary if r['label'] != _VITAL_LABELS['burial']]
-        # One Ahnentafel walk feeds both charts: the horizontal pedigree (subject +
-        # parents + grandparents, slots 1-7) and the deeper radial fan. The pedigree
-        # is then widened into a family chart with the subject's spouse(s) and
-        # children (win 1) - the fan stays ancestors-only (a fan has no natural
-        # place to hang a descendant wing).
-        ahnen, missing_parent_of = self._build_ahnentafel(
-            pid, max(self.fan_generations, 2), page_dir, private_cards=True)
-        ped_labels = {n: e for n, e in ahnen.items() if n < 8}
-        ped_missing = {n: c for n, c in missing_parent_of.items() if n < 8}
-        wings = self._build_family_wings(pid, page_dir)
-        has_pedigree = len(ped_labels) > 1 or wings['spouses'] or wings['children']
-        pedigree = (self._markup(_tag_chart(_render_pedigree_svg(
-                        ped_labels, wings['spouses'], wings['children'],
-                        missing_parent_of=ped_missing, workbench=self.workbench),
-                        _chart_name(name, 'family-chart')))
-                   if has_pedigree else None)
-        # Same condition _render_pedigree_svg uses for its SVG aria-label (a
-        # sighted reader on the page and a screen-reader user on the SVG must
-        # be told the same truth about what the chart contains): a subject
-        # with a recorded spouse or child gets the family-chart heading, an
-        # ancestors-only chart gets the honest 'Ancestors' heading instead of
-        # the old unconditional 'Family'.
-        chart_title = 'Family' if (wings['spouses'] or wings['children']) else 'Ancestors'
-        fan = (self._markup(_tag_chart(_render_fan_svg(ahnen, self.fan_generations, span_deg=self.fan_degrees),
-                                       _chart_name(name, 'ancestor-fan')))
-               if len(ahnen) > 1 else None)
-        # "Where the family came from" (chart plan 08-12): only when at least
-        # one ancestor's birth country is known.
-        heritage_rows = self._heritage_rows(ahnen, max(self.fan_generations, 2)) if len(ahnen) > 1 else []
-        has_heritage = any(name not in (_HERITAGE_UNKNOWN, _HERITAGE_UNTRACED)
-                           for r in heritage_rows for name in r['counts'])
-        heritage = self._markup(_tag_chart(_render_heritage_svg(heritage_rows), _chart_name(name, 'heritage'))) if has_heritage else None
-        shown_pids = [e['pid'] for n, e in ahnen.items() if n > 1 and e.get('pid')]
-        heritage_repeats = len(set(shown_pids)) < len(shown_pids)
-        # "Who overlapped": a bar per relative on one time line, drawn only
-        # when at least two people have dates to compare.
-        lifespan_rows, lifespan_omitted = self._build_lifespan_rows(pid, wings, page_dir)
-        lifespan = None
-        if len(lifespan_rows) >= 2:
-            lifespan = {'svg': self._markup(_tag_chart(_render_lifespan_svg(lifespan_rows),
-                                                         _chart_name(name, 'who-overlapped'))),
-                        'omitted': lifespan_omitted,
-                        'chart': _chart_name(name, 'who-overlapped')}
-        # The plain-words key goes under a chart only when that chart fades someone.
-        chart_weak_key = (_WEAK_LINE_KEY if has_pedigree and _any_weak_slot(ped_labels, 2) else None)
-        fan_weak_key = (_WEAK_LINE_KEY if fan and _any_weak_slot(ahnen, self.fan_generations)
-                        else None)
-        # Descendant explorer (#115): demoted from the home page (which now
-        # carries the marriage-aware ancestor pedigree instead) to a
-        # per-person opt-in link - the same `_build_tree_data`/fha-tree.js/
-        # tree-adapter.js pipeline UNCHANGED, just re-seeded on THIS person
-        # instead of the old apex-of-root_person. `_make_tree_ctx` already
-        # returns None for a person with no descendant edges at all, so the
-        # link/section simply does not render for a leaf of the tree - no
-        # extra check needed here. `max_hops=_DESCENDANT_TREE_MAX_HOPS` is a
-        # generous safety net, not a display bound (#152 review fix, P2): the
-        # data stays complete (memoized `relationships` queries keep the walk
-        # affordable - see that constant's own comment), and `initial_depth`
-        # below is what actually bounds the client's initial paint.
-        #
-        # The family explorer (chart plan 08-10): a person with descendants
-        # sees them below, and their own parents, grandparents and further
-        # back above, in one picture. It is offered only to a person with
-        # descendants, as before; their ancestors alone are already on the
-        # family chart and the fan. `data/tree_{p}_descendants.json` is
-        # still written, so anything that reads that file keeps working.
-        family_tree = None
-        if self._make_tree_ctx(pid, 'descendants', _DESCENDANT_TREE_MAX_HOPS, page_dir,
-                               f'Descendants of {name}', initial_depth=4,
-                               chart_name=_chart_name(name, 'descendants')):
-            family_tree = self._make_tree_ctx(
-                pid, 'hourglass', _DESCENDANT_TREE_MAX_HOPS, page_dir,
-                f"{name}'s family: ancestors above, descendants below", initial_depth=4,
-                chart_name=_chart_name(name, 'family'))
+        # The Family section: one family tree with three views (#606). The
+        # old person-page charts (family chart, ancestor fan, "Where the
+        # family came from", "Who overlapped", the family explorer) are gone
+        # from the page; a Charts page of its own is the place for charts.
+        family_tree = self._person_family_tree(pid, page_dir)
 
         ctx = {
             'display_id': fmt_id_display(pid), 'name': name,
@@ -8330,20 +7984,6 @@ class _SiteBuilder:
                              if self.workbench else None),
             'family_sentences': self._person_family_sentences(pid, page_dir),
             'kinship': self._person_kinship(pid),
-            'pedigree': pedigree,
-            'pedigree_chart': _chart_name(name, 'family-chart') if pedigree else None,
-            'chart_title': chart_title,
-            'chart_weak_key': chart_weak_key,
-            'fan': fan,
-            # The switch only earns its place once a side runs past the
-            # parent, otherwise it would fade nothing but one other parent.
-            'fan_modes': bool(fan and (fan.count('fan-line-paternal') > 1
-                                       or fan.count('fan-line-maternal') > 1)),
-            'heritage': heritage, 'heritage_repeats': heritage_repeats,
-            'heritage_chart': _chart_name(name, 'heritage') if heritage else None,
-            'lifespan': lifespan,
-            'fan_weak_key': fan_weak_key,
-            'fan_chart': _chart_name(name, 'ancestor-fan') if fan else None,
             'family_tree': family_tree,
             'summary': summary,
             # The page header (#606): one line of years and age, the
@@ -8395,10 +8035,9 @@ class _SiteBuilder:
             'has_family_rows': any(e.get('kind') == 'family'
                                    for group in timeline for e in group['entries']),
             'has_place_history': has_place_history,
-            # The workbench is the owner's private view, so its ring needs
-            # no fha.yaml switch; the switch is for the shared site.
-            'completeness': (self._person_completeness(pid)
-                             if self.show_rings or self.workbench else None),
+            # The ring is the owner's working aid: the workbench shows it,
+            # a page for the family does not.
+            'completeness': self._person_completeness(pid) if self.workbench else None,
             # Workbench-only fields (harmless in standalone - the template gates
             # every use on `workbench`): the record's on-disk relpath for the
             # "open file" button and living value for the "change..." affordance.
@@ -10550,7 +10189,8 @@ class _SiteBuilder:
                 unknown_to_catalog=self._gate_last_unknown)
 
     def _person_family(self, pid: str, page_dir: Path) -> list[dict]:
-        """Friends & Family from the relationships edges, grouped by relation."""
+        """Friends & Family: the people tied to the person outside the family
+        (friends, associates, neighbours), grouped by relation."""
         rows = self.conn.execute(
             'SELECT DISTINCT rel, other_id FROM relationships WHERE person_id = ? '
             'ORDER BY rel, other_id', (pid,)
@@ -10869,6 +10509,202 @@ class _SiteBuilder:
         except ValueError:
             return False
         return bool(hi) and hi < when
+
+    # - the Family section: one family tree, three views -
+
+    def _person_family_tree(self, pid: str, page_dir: Path) -> dict | None:
+        """The Family section of a person page (TOOLING §12): one family tree
+        with three views, Ancestors, Hourglass and Descendants, drawn as
+        plain boxes in rows (no script; a no-script switch chooses the view).
+
+        - Ancestors: grandparents, parents, the person.
+        - Hourglass: parents, the person, then each marriage in date order
+          with the children of that marriage under it.
+        - Descendants: the person, each marriage with its children, and
+          each child's own children beside them.
+
+        Every box goes through the shared tree rule (`_tree_card_kind` by
+        way of `_build_ahnentafel` and `_build_family_wings` with
+        `private_cards`): on a shared build a living or unknown adult is a
+        box reading "Private" and nothing else, a living person not known to
+        be an adult is left out with no gap, and a restricted or by-request
+        person is left out (SPEC §21). Children hang under the marriage of
+        their other parent when that tie may be drawn; a stepchild (a tie
+        recorded as step) is a dashed box in a group of its own. A parent
+        slot that is empty while the child in it is shown reads "Not
+        recorded".
+
+        Returns {'views': [{'key','label','rows'|...}], 'default'} or None
+        when the person has no family the page may show."""
+        ahnen, missing = self._build_ahnentafel(pid, 3, page_dir, private_cards=True)
+
+        def node(entry: dict | None, *, me: bool = False, step: bool = False) -> dict | None:
+            if entry is None:
+                return None
+            if entry.get('private'):
+                return {'kind': 'private', 'name': 'Private', 'url': None, 'years': '',
+                        'me': False, 'step': step}
+            if entry.get('redacted'):
+                return None
+            # A workbench-only unsourced tie (a `relationships:` hypothesis)
+            # is marked so it is never read as a sourced one.
+            return {'kind': 'shown' if entry.get('url') else 'stub',
+                    'name': entry.get('name') or '', 'url': entry.get('url'),
+                    'years': _chart_lifespan(entry.get('dates'), ' to '),
+                    'me': me, 'step': step, 'hypothesis': bool(entry.get('hypothesis'))}
+
+        empty = {'kind': 'empty', 'name': 'Not recorded', 'url': None, 'years': '',
+                 'me': False, 'step': False}
+
+        def slot(num: int) -> dict | None:
+            if num in ahnen:
+                return node(ahnen[num])
+            return dict(empty) if num in missing else None
+
+        me = node(ahnen.get(1), me=True)
+        if me is not None:
+            me = dict(me, kind='stub', url=None)     # the page itself: no link
+        me = me or {
+            'kind': 'shown', 'name': (self.person_meta[pid]['name'] or ''), 'url': None,
+            'years': '', 'me': True, 'step': False}
+
+        def row(nums) -> list:
+            return [n for n in (slot(x) for x in nums) if n is not None]
+
+        def real(nodes) -> bool:
+            return any(n['kind'] != 'empty' for n in nodes)
+
+        parents = row((2, 3))
+        grandparents = row((4, 5, 6, 7))
+        unions = self._tree_unions(pid, page_dir, node, grandchildren=False)
+        desc_unions = self._tree_unions(pid, page_dir, node, grandchildren=True)
+
+        views = []
+        if real(parents):
+            anc_rows = [r for r in (grandparents, parents) if real(r)] + [[me]]
+            views.append({'key': 'ancestors', 'label': 'Ancestors', 'rows': anc_rows,
+                          'unions': []})
+        if real(parents) or unions:
+            views.append({'key': 'hourglass', 'label': 'Hourglass',
+                          'rows': ([parents] if real(parents) else []) + [[me]],
+                          'unions': unions})
+        # Descendants earns its place only when it shows more than the
+        # hourglass does: a grandchild, or a child's husband or wife.
+        if any(c['kids'] for u in desc_unions for c in u['children']):
+            views.append({'key': 'descendants', 'label': 'Descendants', 'rows': [[me]],
+                          'unions': desc_unions})
+        if not views:
+            return None
+        default = 'hourglass' if any(v['key'] == 'hourglass' for v in views) else views[0]['key']
+        # The key under the tree names only the kinds of box it draws.
+        boxes = [x for v in views for r in v['rows'] for x in r]
+        for v in views:
+            for u in v['unions']:
+                boxes += [u['spouse']] if u['spouse'] else []
+                for c in u['children']:
+                    boxes += [c['box'], *c['kids']]
+        key = []
+        if any(x['step'] for x in boxes):
+            key.append('A dashed box is a stepchild.')
+        if any(x['kind'] == 'private' for x in boxes):
+            key.append('"Private" is a living relative.')
+        if any(x['kind'] == 'empty' for x in boxes):
+            key.append('"Not recorded" is a parent the records do not name yet.')
+        return {'views': views, 'default': default, 'key': ' '.join(key)}
+
+    def _by_life_entries(self, entries: list[dict]) -> list[dict]:
+        """Tree entries (each with its `id`) oldest first, as `_by_life`
+        orders people; a Private box keeps its place by the same key."""
+        order = {p: i for i, p in enumerate(self._by_life([e['id'] for e in entries]))}
+        return sorted(entries, key=lambda e: order[e['id']])
+
+    def _child_is_step(self, parent: str, kid: str) -> bool:
+        """True when every record tying `parent` to `kid` calls the tie step
+        (a stepmother and her husband's son): the box is dashed and sits
+        with the stepchildren, never under a marriage as her own child."""
+        subtypes = [r['subtype'] for r in self.conn.execute(
+            "SELECT c.subtype AS subtype FROM relationships r LEFT JOIN claims c "
+            "ON r.claim_id = c.id WHERE r.person_id = ? AND r.rel = 'child' "
+            "AND r.other_id = ?", (parent, kid))]
+        return bool(subtypes) and all(
+            (s or '').strip().lower() == 'step' for s in subtypes)
+
+    def _tree_unions(self, pid: str, page_dir: Path, node, *, grandchildren: bool) -> list:
+        """The person's marriages for the family tree, in date order, each
+        {'spouse': box, 'label': "married 1895, first marriage", 'children':
+        [{'box', 'kids'}]}, then a group for children whose
+        other parent is not shown and a group for stepchildren. With
+        `grandchildren`, each child also carries their own children (one
+        generation, the same privacy rule), unless the child is a Private
+        box."""
+        wings = self._build_family_wings(pid, page_dir, private_cards=True)
+        spouses = wings['spouses']
+        spouse_ids = [s['id'] for s in spouses]
+        shown_ids = [s['id'] for s in spouses if not s.get('private')]
+        notes = self._marriage_notes(pid, spouse_ids, shown_ids)
+
+        def child_entry(ch: dict, step: bool) -> dict | None:
+            box = node(ch, step=step)
+            if box is None:
+                return None
+            entry = {'box': box, 'kids': []}
+            if grandchildren and not ch.get('private') and not step:
+                sub = self._build_family_wings(ch['id'], page_dir, private_cards=True)
+                kids = self._by_life_entries([k for k in sub['children']
+                                              if not self._child_is_step(ch['id'], k['id'])])
+                entry['kids'] = [b for b in (node(k) for k in kids) if b]
+            return entry
+
+        groups: dict = {s: [] for s in spouse_ids}
+        other: list = []
+        step: list = []
+        for ch in self._by_life_entries(wings['children']):
+            if self._child_is_step(pid, ch['id']):
+                e = child_entry(ch, True)
+                if e:
+                    step.append(e)
+                continue
+            e = child_entry(ch, False)
+            if e is None:
+                continue
+            home = next((s for s in spouse_ids if s in ch.get('co_parents', [])), None)
+            (groups[home] if home else other).append(e)
+        out = []
+        for s in spouses:
+            box = node(s)
+            if box is None:
+                continue
+            out.append({'spouse': box, 'label': notes.get(s['id'], ''),
+                        'children': groups[s['id']], 'kind': 'marriage'})
+        if other:
+            out.append({'spouse': None, 'label': 'Children' if out else '',
+                        'children': other, 'kind': 'other'})
+        if step:
+            out.append({'spouse': None, 'label': 'Stepchildren', 'children': step,
+                        'kind': 'step'})
+        return out
+
+    def _marriage_notes(self, pid: str, spouse_ids: list[str], shown_ids: list[str]) -> dict:
+        """{spouse: "married 1895, first marriage"} for the family tree,
+        under the family sentences' rule: the year from a record the build
+        may show, and a number only when every marriage the records hold is
+        shown with a date. A Private box gets no date and no number."""
+        all_spouses = {r['other_id'] for r in self.conn.execute(
+            "SELECT DISTINCT other_id FROM relationships WHERE person_id = ? "
+            "AND rel = 'spouse'", (pid,)) if r['other_id'] != pid}
+        dates = {s: self._marriage_start(pid, s) for s in shown_ids}
+        numbered = (len(shown_ids) > 1 and set(shown_ids) == all_spouses
+                    and set(spouse_ids) == set(shown_ids)
+                    and all(dates.values()))
+        out = {}
+        for i, s in enumerate(shown_ids):
+            parts = []
+            if dates.get(s):
+                parts.append(f'married {dates[s][:4]}')
+            if numbered:
+                parts.append(f'{_ORDINAL_WORDS[i] if i < len(_ORDINAL_WORDS) else str(i + 1) + "th"} marriage')
+            out[s] = ', '.join(parts)
+        return out
 
     def _person_hypothesis_ties(self, pid: str, page_dir: Path,
                                 skip: dict[str, set] | None = None) -> dict[str, list[str]]:
@@ -13035,10 +12871,8 @@ class _SiteBuilder:
 
     def _vital_claim_rows(self, pid: str) -> list:
         """The birth and death claims a chart may label `pid` with, best pick
-        first: the one list `_person_vitals` (the dates) and
-        `_person_birth_place_id` (the heritage chart's birthplace) both read,
-        so a node's dates and its birthplace never come from two different
-        claims. Every filter documented on `_person_vitals` is applied here."""
+        first, as `_person_vitals` reads them. Every filter documented on
+        `_person_vitals` is applied here."""
         out = []
         for r in sorted(self.conn.execute(
             "SELECT c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.confidence, c.source_id, "
@@ -13064,14 +12898,6 @@ class _SiteBuilder:
                 continue
             out.append(r)
         return out
-
-    def _person_birth_place_id(self, pid: str) -> str | None:
-        """The registered place of the birth claim `_person_vitals` dates the
-        person by (the first usable birth claim that carries a date, else the
-        first usable one), or None when it names no registered place."""
-        births = [r for r in self._vital_claim_rows(pid) if r['type'] == 'birth']
-        pick = next((r for r in births if r['date_edtf']), births[0] if births else None)
-        return (pick['place_id'] or None) if pick is not None else None
 
     def _tree_card_kind(self, pid: str) -> str:
         """How the shared site's home family tree draws one person: 'shown'
@@ -13676,122 +13502,6 @@ class _SiteBuilder:
             keys = family_keys({shown_id[p]: g for p, g in of.items()}, married)
             families[child] = {p: keys[shown_id[p]] for p in of}
         return families
-    def _dated_record_years(self, pid: str) -> tuple[int | None, int | None]:
-        """The years of this person's earliest and latest dated accepted
-        record, for a lifespan bar whose birth or death is not recorded.
-
-        A relative sees a bar run to the last year the archive can show he or
-        she was alive. Same filters as `_person_vitals`: a birth or death
-        record about somebody else (a child's birth) is not this person's, and
-        a shared site skips a restricted claim, a hard-restricted source or a
-        record shared with a living twin. Another person's record cannot
-        stretch a bar, so only the person's own vitals and the records that
-        name them count."""
-        years: list[tuple[int, int]] = []
-        for r in self.conn.execute(
-                "SELECT c.id, c.type, c.date_edtf, c.source_id FROM claims c "
-                "JOIN claim_persons cp ON c.id = cp.claim_id "
-                "WHERE cp.person_id = ? AND c.status = 'accepted' "
-                "AND COALESCE(c.negated, 0) = 0 AND c.date_edtf IS NOT NULL "
-                "ORDER BY c.id", (pid,)):
-            if r['type'] in ('birth', 'death') and not self._claim_is_own_vital(
-                    pid, r['id'], r['type']):
-                continue
-            if not self.linked and (
-                    normalize_id(str(r['id'])) in self.restricted_claims
-                    or self._source_hard_restricted(r['source_id'])
-                    or self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD):
-                continue
-            span = _lifespan_years(r['date_edtf'])
-            if span:
-                years.append(span)
-        if not years:
-            return None, None
-        return min(y[0] for y in years), max(y[1] for y in years)
-
-    def _build_lifespan_rows(self, pid: str, wings: dict, page_dir: Path) -> tuple[list, int]:
-        """The rows of the person page's "Who overlapped" chart, and how many
-        shown people had no date to draw.
-
-        A relative sees the person's parents (father first), the person,
-        each spouse in marriage order, then the children by birth year. Anyone
-        the page does not name in a shared site is absent, never a "Living
-        Person" bar: a living person's bar would give away a birth year. So
-        the rows reuse the family chart's own gates (`_chart_entry` for the
-        parents, `_build_family_wings` for spouses and children), and the
-        count of people without dates counts only people the page shows."""
-        people: list[tuple[str, dict]] = []
-        subject = self._chart_entry(pid, page_dir)
-        if subject['redacted']:
-            return [], 0
-        subject['id'] = pid
-        parents = []
-        seen = {pid}
-        for r in self.conn.execute(
-                "SELECT r.other_id, p.sex FROM relationships r "
-                "LEFT JOIN persons p ON p.id = r.other_id "
-                "WHERE r.person_id = ? AND r.rel = 'parent' "
-                "GROUP BY r.other_id ORDER BY r.other_id", (pid,)):
-            other = r['other_id']
-            if not self.linked:
-                ometa = self.person_meta.get(other)
-                if (ometa is None or self._person_is_redacted(ometa)
-                        or not self._has_public_tie(pid, 'parent', other)):
-                    continue
-            entry = self._chart_entry(other, page_dir)
-            if entry['redacted'] or other in seen:
-                continue
-            seen.add(other)
-            entry['id'] = other
-            role = {'M': 'father', 'F': 'mother'}.get(r['sex'] or '', 'parent')
-            parents.append(({'father': 0, 'mother': 1}.get(role, 2), other, role, entry))
-        parents.sort(key=lambda t: t[:2])
-        people.extend((role, entry) for _, _, role, entry in parents)
-        people.append(('subject', subject))
-        for entry in wings['spouses']:
-            if entry['id'] not in seen:
-                seen.add(entry['id'])
-                people.append(('spouse', entry))
-        kids = [e for e in wings['children'] if e['id'] not in seen]
-        kids.sort(key=lambda e: (
-            (_lifespan_years(e['dates']['birth']) or (9999, 9999))[0], e['id']))
-        people.extend(('child', e) for e in kids)
-
-        today_year = int(_today()[:4])
-        rows, omitted = [], 0
-        for role, entry in people:
-            other = entry['id']
-            birth = _lifespan_years(entry['dates']['birth'])
-            death = _lifespan_years(entry['dates']['death'])
-            first, last = self._dated_record_years(other)
-            if birth is None and death is None and first is None:
-                omitted += 1
-                continue
-            meta = self.person_meta.get(other)
-            living = bool(meta is not None and (meta['living'] or '') == 'true'
-                          and death is None)
-            if living:
-                last = today_year
-            rows.append({'name': entry['name'], 'role': role, 'birth': birth,
-                         'death': death, 'first': first, 'last': last,
-                         'living': living,
-                         'years': self._lifespan_years_text(entry['dates'], living)})
-        return rows, omitted
-
-    @staticmethod
-    def _lifespan_years_text(dates: dict, living: bool) -> str:
-        """The years printed under a name on the lifespan chart: '1810-1880',
-        'abt. 1840-1920', 'b. 1868', 'd. 1890', or 'b. 1990, living'. A range
-        or a qualified date on either side spells out both ends instead, so a
-        range never reads as a birth and a death."""
-        b = _chart_year(dates['birth']).replace('–', ' to ')
-        d = _chart_year(dates['death']).replace('–', ' to ')
-        if b and d:
-            return f'b. {b}, d. {d}' if (' to ' in b or ' to ' in d) else f'{b}-{d}'
-        if b:
-            return f'b. {b}, living' if living else f'b. {b}'
-        return f'd. {d}' if d else ''
-
     def _chart_entry(self, pid: str, page_dir: Path) -> dict:
         """One redacted display node {'name','url','redacted','dates'} for any
         static chart (pedigree ancestors, and - as of the family-chart win -
@@ -13959,7 +13669,7 @@ class _SiteBuilder:
         entry_for = self._tree_card_entry if private_cards else self._chart_entry
         labels: dict[int, dict] = {1: entry_for(seed, page_dir)}
         if not labels[1].get('redacted'):
-            labels[1]['pid'] = seed       # the heritage chart reads birthplaces by id
+            labels[1]['pid'] = seed       # the subject's own id, for the readers that need it
         missing_parent_of: dict[int, str] = {}
         queue: deque[tuple[int, str]] = deque([(1, seed)])
         seen = {seed}
@@ -14095,77 +13805,6 @@ class _SiteBuilder:
                 if evidence:
                     labels[num]['parents_married'] = evidence
         return labels, missing_parent_of
-
-    def _heritage_bucket(self, pid: str) -> str:
-        """Where one ancestor the page may show was born, for the heritage
-        chart: a country, or "Birthplace unknown". "Not traced" for a living or
-        unknown person (their birthplace is a living person's data, in the
-        preview as in the shared site, the rule the completeness ring follows)
-        and for a restricted one.
-
-        The country is today's: the last part of the registered place's
-        `hierarchy:` (`_lib._place_country`), with a U.S. state or Canadian
-        province folded to its country, anything else as written. Wales stays
-        Wales and a town in 1850 Prussia reads as the country it is in now,
-        so one family's chart does not split by who ruled a village in a given
-        year. A person with no birth place, a place that is not registered
-        and a registered place with no hierarchy are all "Birthplace unknown":
-        never guessed from a child or a spouse."""
-        meta = self.person_meta.get(pid)
-        if meta is None:
-            return _HERITAGE_UNKNOWN          # a bare-id stub: nothing to read
-        if self._person_is_redacted(meta):
-            return _HERITAGE_UNTRACED
-        meta = self._shown_row(meta)
-        place_id = self._person_birth_place_id(meta['id'])
-        if not place_id:
-            return _HERITAGE_UNKNOWN
-        raw = _place_country(
-            {k: {'hierarchy': v['hierarchy'], 'within': v['within']}
-             for k, v in self.place_meta.items()}, place_id)
-        if not raw:
-            return _HERITAGE_UNKNOWN
-        folded = census_country_key(raw)
-        return folded if folded in ('United States', 'Canada') else raw
-
-    def _heritage_rows(self, ahnen: dict, max_gen: int) -> list[dict]:
-        """The heritage chart's rows from the Ahnentafel walk: for generation
-        g, 2^g places, each counted in one bucket (`_heritage_bucket`, or "Not
-        traced" for an empty place or one a person we may not show would
-        fill). Rows stop at the last generation with any person in it.
-
-        PEDIGREE COLLAPSE. The walk shows a repeated ancestor in every place
-        but climbs above them once. Here each repeat is expanded to the same
-        parents as its first place, so cousins who married count their shared
-        grandparents twice: ancestry adds up that way (that is two of the
-        four grandparent places, not one). No share is handed down from a
-        child to an unknown parent."""
-        parents_of: dict[str, tuple] = {}
-        for num in sorted(ahnen):
-            pid = ahnen[num].get('pid')
-            if pid and pid not in parents_of:
-                parents_of[pid] = (ahnen.get(2 * num, {}).get('pid'),
-                                   ahnen.get(2 * num + 1, {}).get('pid'))
-        level: list = [ahnen.get(1, {}).get('pid')]
-        cache: dict[str, str] = {}
-        rows: list[dict] = []
-        for gen in range(1, max_gen + 1):
-            level = [p for pid in level
-                     for p in (parents_of.get(pid, (None, None)) if pid else (None, None))]
-            counts: dict[str, int] = {}
-            for pid in level:
-                if pid is None:
-                    bucket = _HERITAGE_UNTRACED
-                else:
-                    if pid not in cache:
-                        cache[pid] = self._heritage_bucket(pid)
-                    bucket = cache[pid]
-                counts[bucket] = counts.get(bucket, 0) + 1
-            rows.append({'label': _heritage_generation_label(gen), 'slots': len(level),
-                         'counts': counts})
-        while rows and set(rows[-1]['counts']) == {_HERITAGE_UNTRACED}:
-            rows.pop()
-        return rows
 
     def _build_family_wings(self, pid: str, page_dir: Path, *,
                             include_siblings: bool = False,
