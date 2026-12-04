@@ -734,8 +734,13 @@ WIKILINK_RE = re.compile(
     r'\]\]'
 )
 
-# Extracts YAML frontmatter (between first --- pair)
-FRONT_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---\r?\n', re.S)
+# Extracts YAML frontmatter (between first --- pair). A leading byte-order
+# mark is allowed before the opening fence: Windows Notepad's "UTF-8 with BOM"
+# save puts one there, and without this the whole record read as having no
+# frontmatter (no name, no `living:`, no `restricted:`), so the person fell
+# off the shared site. The match keeps the BOM inside it, so a caller that
+# splices around `group(1)` leaves the file's first bytes as they were.
+FRONT_RE = re.compile(r'\A\ufeff?---\r?\n(.*?)\r?\n---\r?\n', re.S)
 
 # Extracts fenced YAML claims block under ## Claims
 # The fence must sit inside the `## Claims` section: the match stops at the
@@ -8130,7 +8135,9 @@ def frontmatter_fence_span(lines: list[str]) -> tuple[int, int] | None:
     `text.split('\\n')` (CRLF lines keep their `\\r` - tolerated, as FRONT_RE
     tolerates it) or `text.splitlines()`.
     """
-    if not lines or not _FENCE_LINE_EXACT_RE.fullmatch(lines[0]):
+    # A leading byte-order mark is tolerated on the opening fence, as FRONT_RE
+    # tolerates it; the editors keep line 0 as it was, so the mark survives.
+    if not lines or not _FENCE_LINE_EXACT_RE.fullmatch(lines[0].removeprefix('\ufeff')):
         return None
     for i in range(1, len(lines)):
         if _FENCE_LINE_EXACT_RE.fullmatch(lines[i]):
@@ -12952,7 +12959,10 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str]) -> str
     # bare-LF island exactly where the edit landed.
     cr = '\r' if '\r\n' in record_text else ''
     entry_lines = [ln.rstrip('\r') + cr for ln in entry_lines]
-    fence_idx = [i for i, ln in enumerate(lines) if ln.rstrip('\r') == '---']
+    # The BOM strip keeps a "UTF-8 with BOM" record's opening fence a fence,
+    # so the entry lands inside the frontmatter and not in the body.
+    fence_idx = [i for i, ln in enumerate(lines)
+                 if ln.rstrip('\r').lstrip('\ufeff') == '---']
     if len(fence_idx) < 2:
         raise ValueError('record has no parseable frontmatter')
     start, end = fence_idx[0], fence_idx[1]
@@ -14364,7 +14374,7 @@ def append_relationship_entry(text: str, item_lines: list[str]) -> str | None:
     is written in a form not edited here (an inline `relationships: [...]`),
     so the caller can report it rather than corrupt the file."""
     lines = text.splitlines()
-    if not lines or lines[0].strip() != '---':
+    if not lines or lines[0].lstrip('\ufeff').strip() != '---':
         return None
     close = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), None)
     if close is None:
@@ -22917,7 +22927,8 @@ def _person_frontmatter(path: Path, wanted_keys) -> dict | None:
     """
     lines: list[str] = []
     try:
-        with open(path, encoding='utf-8', newline='') as fh:
+        # utf-8-sig: a person saved as "UTF-8 with BOM" still has frontmatter.
+        with open(path, encoding='utf-8-sig', newline='') as fh:
             first = fh.readline()
             if first.rstrip('\r\n') != '---':
                 return {}
