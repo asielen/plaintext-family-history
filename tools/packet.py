@@ -91,12 +91,14 @@ PRIVACY RULES (TOOLING §8 - apply at gather time, not as a post-filter):
     themselves `living`/`unknown` gets a README caution (their prose/facts
     are still included - packets are private, not for redistribution).
   - A person the packet leaves out (`by-request` always, another
-    restriction unless the flags open it) vanishes from the records it
-    copies too: a link to them in the prose of the profile, the research
-    file or a source record reads `[Restricted Person]`, as in an event's
-    story, and a census `## Household` row linking them is left out with no
-    placeholder; a household whose rows cannot be told apart is withheld
-    whole (`_anonymize_source_links`). The README counts the rewritten links
+    restriction unless the flags open it) vanishes from every copy
+    (`_LeftOut`): a link to them in the profile, research file or a copied
+    source record's prose reads `[Restricted Person]`, as in an event's
+    story; a census `## Household` row, a `people:` entry and a profile
+    `relationships:` entry naming them are left out with no placeholder; a
+    claim that is their own event is withheld whole and any other claim
+    naming them is copied without them (`_left_out_claim`); the README's
+    living caution never names them. The README counts the rewritten links
     and names nobody.
   - Events (events.md) are never decided here: each is the shared reader's
     packet-mode view (`_lib.public_event_view`), fed this build's own
@@ -212,6 +214,10 @@ CODE MAP
     _plural_note                  - one plain "left out for privacy" README line
     _draft_note                   - one plain "draft awaiting your review left out" README line
     _private_fence_note           - one plain "notes you marked private left out" README line
+    _LeftOut                      - who the packet leaves out, and the test for naming them
+    _left_out_claim               - a claim naming them: kept, withheld whole, or copied without them
+    _claim_entry_text             - an unworded claim written back as its `- ` entry
+    _strip_left_out_people        - a record copy's `people:` list minus left-out people
     _anonymize_source_links       - a source copy's links to left-out people as [Restricted Person]
     _keeping_spacing              - the shared anonymizer, keeping a piece's own blank space
     _drop_household_rows          - a `## Household` block minus the rows of left-out people
@@ -232,6 +238,7 @@ CODE MAP
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime
 import re
 import shutil
@@ -240,14 +247,18 @@ import sys
 import unicodedata
 import zipfile
 from pathlib import Path, PureWindowsPath
-from typing import Callable
+from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 import yaml
 
 from _lib import (
+    CLAIM_WITHHELD,
     claim_date_order_sql,
+    claim_people_verdict,
+    claim_subjects,
+    resolve_claim_persons_with_roles,
     PERSON_OTHER_NAME_FIELDS,
     person_other_name_entries,
     PARKED_CLAIM_SQL,
@@ -445,8 +456,119 @@ def _yaml_list_item_spans(block: str) -> list[tuple[int, int]] | None:
     return [(s, e) for s, e in spans]
 
 
+@dataclasses.dataclass(frozen=True)
+class _LeftOut:
+    """Who this packet leaves out, and how a claim naming them is copied.
+
+    A person the packet leaves out is one whose `restricted:` marker the
+    build's flags keep closed: `by-request` always, `dna` without both flags,
+    any other type without `--include-restricted` (SPEC §19, §21). They vanish
+    from packet content: never named, linked or listed.
+
+    `anonymize` is `_lib.prose_person_anonymizer` in packet mode with this
+    build's flags; a piece of text names a left-out person when it turns any
+    of it into `[Restricted Person]`. That one test covers an ID, an ID link,
+    a name link and a file-stem link, resolved the way an event's story is.
+    `alias_map` resolves a claim's people as `fha index` does, and `names`
+    gives each person's indexed name, for the wording an unworded claim gets
+    and for the last check on a rewritten claim."""
+    anonymize: Callable[[str], str]
+    alias_map: dict
+    names: dict
+
+    def names_one(self, value: Any) -> bool:
+        """Does this value (an entry, a role's value, a line of text) name or
+        link a person the packet leaves out?"""
+        if value is None:
+            return False
+        if isinstance(value, (list, tuple)):
+            return any(self.names_one(v) for v in value)
+        if isinstance(value, dict):
+            return any(self.names_one(v) for v in value.values())
+        return RESTRICTED_PERSON_LABEL in self.anonymize(str(value))
+
+
+def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
+    """How a claim naming someone the packet leaves out is copied (owner
+    decision on SPEC §21's "vanishes from packet content").
+
+    Returns ('keep', None) when the claim names nobody left out;
+    ('withhold', None) when the claim is left out whole; ('unword', claim)
+    with a copy of the claim that no longer names them.
+
+    The rule is the one the shared site applies to a living person on
+    someone else's record (`_lib.claim_people_verdict`, the left-out people
+    standing for the living): a claim that is their own event (`child:` on
+    a birth or baptism, `deceased:` on a death or burial, `spouse:` on a
+    marriage or divorce, or anyone such a claim leaves unroled) is withheld
+    whole, since its date and place are theirs; so is a `relationship`
+    claim naming them, which is the tie itself, and any other claim about
+    nobody but them. Any other claim stays, with them taken out of
+    `persons:` and `roles:`, its wording replaced by the people it is about
+    (its `value:` usually names everyone on the record), and its `notes:`
+    dropped. Every doubt withholds the claim: a left-out person named in a
+    way the resolver cannot pair with a role, or any trace of their name or
+    ID left in the rewritten claim."""
+    persons = claim.get('persons')
+    persons = persons if isinstance(persons, list) else ([] if persons is None else [persons])
+    roles = claim.get('roles')
+    named = (left.names_one(persons) or left.names_one(roles)
+             or left.names_one(claim.get('value')) or left.names_one(claim.get('notes')))
+    if not named:
+        return 'keep', None
+    pairs = resolve_claim_persons_with_roles(claim, left.alias_map)
+    hidden = {pid for pid, _role in pairs if left.names_one(pid)}
+    in_people = left.names_one(persons) or left.names_one(roles)
+    if in_people and not hidden:
+        return 'withhold', None
+    verdict = claim_people_verdict(claim.get('type'), pairs,
+                                   withheld=lambda p: p in hidden,
+                                   restricted=lambda p: False)
+    if verdict == CLAIM_WITHHELD:
+        return 'withhold', None
+    new = dict(claim)
+    new['persons'] = [p for p in persons if not left.names_one(p)]
+    if isinstance(roles, dict):
+        kept_roles: dict = {}
+        for role, who in roles.items():
+            if isinstance(who, list):
+                who = [w for w in who if not left.names_one(w)]
+                if who:
+                    kept_roles[role] = who
+            elif not left.names_one(who):
+                kept_roles[role] = who
+        if kept_roles:
+            new['roles'] = kept_roles
+        else:
+            new.pop('roles', None)
+    about = [pid for pid in claim_subjects(claim.get('type'), pairs) if pid not in hidden]
+    wording = ' and '.join(f'[[{pid}|{left.names.get(pid) or pid}]]' for pid in about)
+    new['value'] = wording or str(claim.get('type') or 'record')
+    new.pop('notes', None)
+    trace = yaml.safe_dump(new, allow_unicode=True, sort_keys=False).casefold()
+    for pid in hidden:
+        name = str(left.names.get(pid) or '').strip().casefold()
+        if pid.casefold() in trace or (name and name in trace) or left.names_one(trace):
+            return 'withhold', None
+    return 'unword', new
+
+
+def _claim_entry_text(claim: dict, original: str) -> str:
+    """One claim written back as a `- ` entry in the original's indentation
+    and line ending, for an unworded claim's copy."""
+    indent = original[:len(original) - len(original.lstrip(' '))]
+    nl = '\r\n' if '\r\n' in original else '\n'
+    dumped = yaml.safe_dump([claim], allow_unicode=True, sort_keys=False,
+                            default_flow_style=False, width=4096)
+    lines = [indent + line for line in dumped.splitlines()]
+    trailing = original[len(original.rstrip('\r\n ')):]
+    blank_after = trailing.count('\n') - 1
+    return nl.join(lines) + nl + nl * max(blank_after, 0)
+
+
 def _redact_source_record_text(
     text: str, *, include_restricted: bool, include_dna: bool,
+    left: _LeftOut | None = None,
 ) -> tuple[str, int] | None:
     """Cut every claim entry the flags withhold out of a source record's fenced
     `## Claims` block, leaving every other character untouched.
@@ -489,7 +611,9 @@ def _redact_source_record_text(
     spans = _yaml_list_item_spans(block)
     if spans is None or len(spans) != len(parsed):
         return None
-    remove: list[tuple[int, int]] = []
+    # (start, end, replacement): '' cuts the entry, text rewrites it.
+    edits: list[tuple[int, int, str]] = []
+    removed = 0
     for item, span in zip(parsed, spans):
         if item is None:
             continue
@@ -499,12 +623,22 @@ def _redact_source_record_text(
             item.get('restricted'),
             include_restricted=include_restricted, include_dna=include_dna,
         ):
-            remove.append(span)
-    if not remove:
+            edits.append((span[0], span[1], ''))
+            removed += 1
+            continue
+        if left is None:
+            continue
+        how, new = _left_out_claim(item, left)
+        if how == 'withhold':
+            edits.append((span[0], span[1], ''))
+            removed += 1
+        elif how == 'unword':
+            edits.append((span[0], span[1], _claim_entry_text(new, block[span[0]:span[1]])))
+    if not edits:
         return text, 0
-    for s, e in reversed(remove):
-        block = block[:s] + block[e:]
-    return text[:start] + block + text[end:], len(remove)
+    for s, e, new_text in reversed(edits):
+        block = block[:s] + new_text + block[e:]
+    return text[:start] + block + text[end:], removed
 
 
 # A source record's `files:` entry always opens with `file:` as its very
@@ -1003,6 +1137,7 @@ def _strip_frontmatter_scalar_key(fm_text: str, key: str, should_strip) -> tuple
 
 def _redact_profile_text(
     text: str, *, include_restricted: bool, include_dna: bool,
+    left_out: Callable[[Any], bool] | None = None,
 ) -> tuple[str, int] | None:
     """Strip withheld names (a restricted entry in `name_variants`,
     `name_at_birth`, `married_name` or `also_known_as`, its `aliases:`
@@ -1059,6 +1194,16 @@ def _redact_profile_text(
     if guesses is None:
         return None
     fm_text, guess_count = guesses[0], guesses[1]
+
+    # A tie to a relative the packet leaves out goes too, uncounted: they
+    # vanish from packet content (SPEC §21), and a count would hint at them.
+    if left_out is not None:
+        ties = _strip_frontmatter_list_entries(
+            fm_text, 'relationships',
+            lambda item: isinstance(item, dict) and left_out(item.get('to')))
+        if ties is None:
+            return None
+        fm_text = ties[0]
 
     # Every field that holds a person's other names (the shared
     # `_lib.PERSON_OTHER_NAME_FIELDS`): a restricted birth or married name
@@ -2415,9 +2560,16 @@ def _source_copy_plan(
     *,
     include_restricted: bool,
     include_dna: bool,
+    left: _LeftOut | None = None,
+    reworded: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], set[str]]:
     """Decide how each included source's record file may be copied, and which
     claim ids the flags withhold from the generated timeline.
+
+    With `left`, a claim naming a person the packet leaves out is judged by
+    `_left_out_claim`: withheld whole (timeline excluded, record redacted),
+    or kept with them taken out, its new wording put in `reworded` by claim
+    id so the timeline shows the same words the copied record does.
 
     A single sensitive `restricted:` claim can sit inside an unrestricted
     source (SPEC §8.4) - "cause of death: suicide", say - and the index
@@ -2484,6 +2636,20 @@ def _source_copy_plan(
                 cid = normalize_id(str(claim.get('id', '')))
                 if cid:
                     timeline_excluded.add(cid)
+                continue
+            if left is None:
+                continue
+            how, new = _left_out_claim(claim, left)
+            if how == 'keep':
+                continue
+            plan[row['id']] = 'redact'
+            cid = normalize_id(str(claim.get('id', '')))
+            if not cid:
+                continue
+            if how == 'withhold':
+                timeline_excluded.add(cid)
+            elif reworded is not None:
+                reworded[cid] = new['value']
     return plan, timeline_excluded
 
 
@@ -2492,6 +2658,7 @@ def _source_copy_plan(
 def _build_timeline_text(
     conn: sqlite3.Connection, pids: list[str], person_name: str,
     included_source_ids: set[str], excluded_claim_ids: set[str] | None = None,
+    reworded: dict[str, str] | None = None,
 ) -> str:
     """
     Build a fresh timeline.md body for the packet.
@@ -2546,7 +2713,9 @@ def _build_timeline_text(
 
     for row in rows:
         date_str = row['date_edtf'] or '(undated)'
-        line = f'- {date_str} - {row["type"]}: {row["value"]}'
+        # A claim kept without a left-out relative shows its new wording.
+        value = (reworded or {}).get(normalize_id(str(row['id'])), row['value'])
+        line = f'- {date_str} - {row["type"]}: {value}'
         if row['place_text']:
             line += f' @ {row["place_text"]}'
         line += f' [{fmt_id_display(row["source_id"])}]'
@@ -2914,6 +3083,37 @@ def _anonymize_source_links(text: str,
     return ''.join(out), links
 
 
+def _strip_left_out_people(text: str, anonymize: Callable[[str], str]) -> str | None:
+    """A record copy minus the entries of its frontmatter `people:` list that
+    name a person the packet leaves out, with no placeholder (SPEC §21: such
+    a person vanishes from packet content). None when the list cannot be
+    matched to its lines safely, so the caller leaves the record out rather
+    than ship it with the name in it."""
+    fm = FRONT_RE.match(text)
+    if not fm:
+        return text
+    stripped = _strip_frontmatter_list_entries(
+        fm.group(1), 'people',
+        lambda item: RESTRICTED_PERSON_LABEL in anonymize(str(item)))
+    if stripped is None:
+        return None
+    if not stripped[1]:
+        return text
+    return text[:fm.start(1)] + stripped[0] + text[fm.end(1):]
+
+
+def _people_list_warning(name: str) -> str:
+    return (f'WARNING: {name} lists a relative who is kept out of this packet in its '
+            'people: list, written in a way that could not be safely taken out, so the '
+            'record was left out of sources/. It stays in your archive; run `fha lint` '
+            'on it, then rebuild the packet.')
+
+
+def _people_list_note(name: str) -> str:
+    return (f'{name} was left out of sources/: its people list could not be '
+            'separated safely. The record stays in your archive.')
+
+
 def _keeping_spacing(anonymize: Callable[[str], str]) -> Callable[[str], str]:
     """`anonymize` for a piece of a record: the shared anonymizer trims the
     text it returns (it was made for a story shown on its own), so the
@@ -3001,6 +3201,7 @@ def _copy_redacted_source(
     messages: list[str],
     redaction_notes: list[str],
     anonymize: Callable[[str], str] | None = None,
+    left: _LeftOut | None = None,
 ) -> Path | None:
     """Copy a source record into the packet minus the claims the flags withhold.
 
@@ -3041,6 +3242,7 @@ def _copy_redacted_source(
     text, asset_paths_redacted = files_redacted
     redacted = _redact_source_record_text(
         text, include_restricted=include_restricted, include_dna=include_dna,
+        left=left,
     )
     if redacted is None:
         messages.append(
@@ -3068,6 +3270,11 @@ def _copy_redacted_source(
     link_count = 0
     if anonymize is not None:
         new_text, link_count = _anonymize_source_links(new_text, anonymize)
+        new_text = _strip_left_out_people(new_text, anonymize)
+        if new_text is None:
+            messages.append(_people_list_warning(src.name))
+            redaction_notes.append(_people_list_note(src.name))
+            return None
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = _unique_dest_path(dest_dir, src.name)
     try:
@@ -3188,6 +3395,13 @@ def _copy_source_with_scaffolding_stripped(
     link_count = 0
     if anonymize is not None:
         new_text, link_count = _anonymize_source_links(new_text, anonymize)
+        new_text = _strip_left_out_people(new_text, anonymize)
+        if new_text is None:
+            if messages is not None:
+                messages.append(_people_list_warning(src.name))
+            if redaction_notes is not None:
+                redaction_notes.append(_people_list_note(src.name))
+            return None
     if new_text == text and not asset_paths_redacted:
         return _copy_into(src, dest_dir, messages=messages)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -3616,19 +3830,26 @@ def _packet_payload(
         # (its other claims are fine), minus the withheld entries' YAML. A
         # record whose claims cannot be read safely is not shipped at all,
         # and none of its indexed claims reach the timeline - fail closed.
+        #
         # A relative this packet leaves out (by-request always, another
-        # restriction unless the flags open it) vanishes from every record it
-        # copies: the profile, the research file and the source records. The
-        # anonymizer reads only people and links, so its rules are built here,
-        # before any copy, with no sources or claims.
+        # restriction unless the flags open it) vanishes from every copy:
+        # the profile, the source records and their claims, the timeline
+        # and the README. The anonymizer only needs the people and the
+        # links, so its rules are built here with no sources or claims.
+        left_rules = _packet_event_rules(conn, archive_root,
+                                         shipped_sources=set(), withheld_claims=set())
         source_anonymizer = prose_person_anonymizer(
-            _packet_event_rules(conn, archive_root, shipped_sources=set(),
-                                withheld_claims=set()),
-            audience=EVENT_AUDIENCE_PACKET,
+            left_rules, audience=EVENT_AUDIENCE_PACKET,
             include_restricted=include_restricted, include_dna=include_dna)
+        left = _LeftOut(
+            anonymize=source_anonymizer, alias_map=left_rules.alias_map or {},
+            names={normalize_id(str(r[0])): r[1] or ''
+                   for r in conn.execute('SELECT id, name FROM persons')})
+        reworded: dict[str, str] = {}
         copy_plan, excluded_claim_ids = _source_copy_plan(
             conn, archive_root, list(included_ids),
             include_restricted=include_restricted, include_dna=include_dna,
+            left=left, reworded=reworded,
         )
         unsafe_source_ids = {sid for sid, mode in copy_plan.items() if mode == 'unsafe'}
 
@@ -3733,6 +3954,7 @@ def _packet_payload(
             profile_redaction = _redact_profile_text(
                 profile_text,
                 include_restricted=include_restricted, include_dna=include_dna,
+                left_out=left.names_one,
             )
             if profile_redaction is None:
                 raise OSError(
@@ -3846,6 +4068,7 @@ def _packet_payload(
                 _build_timeline_text(
                     conn, alias_pids, person_name,
                     included_ids - unsafe_source_ids, excluded_claim_ids,
+                    reworded,
                 ),
                 encoding='utf-8',
             )
@@ -3913,7 +4136,7 @@ def _packet_payload(
                             include_restricted=include_restricted,
                             include_dna=include_dna,
                             messages=messages, redaction_notes=redaction_notes,
-                            anonymize=source_anonymizer,
+                            anonymize=source_anonymizer, left=left,
                         )
                     else:
                         # No claim here needs withholding, but #75's purpose
@@ -4121,7 +4344,11 @@ def _packet_payload(
                 other_named_by_id.setdefault(r['id'], r)
 
             # README.txt
-            other_named = sorted(other_named_by_id.values(), key=lambda r: r['name'])
+            # A living relative the packet leaves out is not named even in
+            # the caution: they vanish from packet content (SPEC §21).
+            other_named = sorted((r for r in other_named_by_id.values()
+                                  if not left.names_one(r['id'])),
+                                 key=lambda r: r['name'])
             _write_readme(
                 packet_dir / 'README.txt',
                 person_name=person_name, pid=pid,
