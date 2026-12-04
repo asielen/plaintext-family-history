@@ -304,6 +304,8 @@ from _lib import (
     is_working_copy,
     load_fha_yaml,
     index_merge_survivors,
+    parse_frontmatter_strict,
+    SurvivorAliasMap,
     merge_survivor,
     merged_into_survivor,
     normalize_id,
@@ -3105,20 +3107,75 @@ def _anonymize_source_links(text: str,
 def _strip_left_out_people(text: str, anonymize: Callable[[str], str]) -> str | None:
     """A record copy minus the entries of its frontmatter `people:` list that
     name a person the packet leaves out, with no placeholder (SPEC §21: such
-    a person vanishes from packet content). None when the list cannot be
-    matched to its lines safely, so the caller leaves the record out rather
-    than ship it with the name in it."""
+    a person vanishes from packet content).
+
+    The list is read first, and a record that names nobody left out comes
+    back exactly as it was, whatever way its list is written. When an entry
+    must go, the entry's own lines are cut (`_strip_frontmatter_list_entries`);
+    a list written another way (a flow list over several lines) has its
+    `people:` key rewritten as a plain list of the entries kept, checked by
+    reading the frontmatter back. None when even that cannot be done safely,
+    so the caller leaves the record out rather than ship it with the name."""
     fm = FRONT_RE.match(text)
     if not fm:
         return text
-    stripped = _strip_frontmatter_list_entries(
-        fm.group(1), 'people',
-        lambda item: RESTRICTED_PERSON_LABEL in anonymize(str(item)))
-    if stripped is None:
-        return None
-    if not stripped[1]:
+
+    def left(item) -> bool:
+        return RESTRICTED_PERSON_LABEL in anonymize(str(item))
+
+    meta = parse_frontmatter_strict(text)
+    people = meta.get('people') if isinstance(meta, dict) else None
+    if people is None:
         return text
-    return text[:fm.start(1)] + stripped[0] + text[fm.end(1):]
+    entries = people if isinstance(people, list) else [people]
+    if not any(left(e) for e in entries):
+        return text
+    stripped = _strip_frontmatter_list_entries(fm.group(1), 'people', left)
+    if stripped is not None and stripped[1]:
+        new_text = text[:fm.start(1)] + stripped[0] + text[fm.end(1):]
+    else:
+        new_text = _rewrite_people_key(text, fm, [e for e in entries if not left(e)])
+        if new_text is None:
+            return None
+    after = parse_frontmatter_strict(new_text)
+    kept = after.get('people') if isinstance(after, dict) else None
+    kept = kept if isinstance(kept, list) else ([] if kept is None else [kept])
+    if any(left(e) for e in kept):
+        return None
+    return new_text
+
+
+def _rewrite_people_key(text: str, fm, kept: list) -> str | None:
+    """`text` with its frontmatter `people:` key, however it was written,
+    replaced by a plain list of `kept`. The key's lines are its own line and
+    every indented or `- ` line under it, up to the next top-level key.
+    None when the result does not read back as the same fields with `kept`
+    as the list, so nothing else in the frontmatter can have moved."""
+    fm_text = fm.group(1)
+    nl = '\r\n' if '\r\n' in fm_text else '\n'
+    lines = fm_text.split('\n')
+    start = next((k for k, line in enumerate(lines)
+                  if re.match(r'people\s*:', line)), None)
+    if start is None:
+        return None
+    end = start + 1
+    while end < len(lines) and (lines[end][:1] in (' ', '\t', '-', '\r')
+                                or not lines[end].strip()):
+        end += 1
+    block = yaml.safe_dump({'people': kept}, allow_unicode=True, sort_keys=False,
+                           default_flow_style=False, width=4096).rstrip('\n')
+    block = block.replace('\n', nl)
+    if nl == '\r\n':
+        block += '\r'
+    new_fm = '\n'.join(lines[:start] + [block] + lines[end:])
+    new_text = text[:fm.start(1)] + new_fm + text[fm.end(1):]
+    before = parse_frontmatter_strict(text) or {}
+    after = parse_frontmatter_strict(new_text)
+    if not isinstance(after, dict):
+        return None
+    expected = dict(before)
+    expected['people'] = kept
+    return new_text if after == expected else None
 
 
 def _people_list_warning(name: str) -> str:
@@ -3860,8 +3917,12 @@ def _packet_payload(
         source_anonymizer = prose_person_anonymizer(
             left_rules, audience=EVENT_AUDIENCE_PACKET,
             include_restricted=include_restricted, include_dna=include_dna)
+        # A SurvivorAliasMap, as the index reads claims: a merged-away id in
+        # `persons:` and its survivor in `roles:` are one person.
         left = _LeftOut(
-            anonymize=source_anonymizer, alias_map=left_rules.alias_map or {},
+            anonymize=source_anonymizer,
+            alias_map=SurvivorAliasMap(left_rules.alias_map or {},
+                                       index_merge_survivors(conn)),
             names={normalize_id(str(r[0])): r[1] or ''
                    for r in conn.execute('SELECT id, name FROM persons')})
         reworded: dict[str, str] = {}

@@ -3629,6 +3629,56 @@ class ByRequestRelativeInACopiedSourceTests(unittest.TestCase):
         line = next(l for l in timeline.splitlines() if 'residence: [[' in l)
         self.assertNotIn('@', line)
 
+    def _flow_people(self, extra: str) -> None:
+        """Write the census `people:` list as one flow list over several
+        lines (valid YAML that the entry-by-entry cut cannot follow)."""
+        text = self.census.read_bytes().decode('utf-8')
+        start = text.index('people:\n')
+        end = text.index('places:\n', start)
+        self.census.write_bytes((
+            text[:start]
+            + 'people: ["[[p-de957bcda1|Thomas Edward Hartley]]",\n'
+              '  "[[p-cd795c61e0|Margaret A. Cole]]",' + extra + '\n'
+              '  "[[p-c4b26bb4bc|Ethel Hartley]]"]\n'
+            + text[end:]).encode('utf-8'))
+
+    def test_a_flow_people_list_naming_nobody_left_out_ships_as_written(self) -> None:
+        self._flow_people('')
+        everything, copy, readme = self._packet_text()
+        self.assertIn('people: ["[[p-de957bcda1|Thomas Edward Hartley]]",\n'
+                      '  "[[p-cd795c61e0|Margaret A. Cole]]",\n', copy)
+        self.assertNotIn('could not be', readme)
+
+    def test_a_flow_people_list_naming_him_is_rewritten_without_him(self) -> None:
+        self._flow_people(f'\n  "[[{self.WILBUR}|Wilbur Quentin Pellow]]",')
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertIn('[[p-c4b26bb4bc|Ethel Hartley]]', copy[:copy.index('\n---\n', 4)])
+        self.assertIn('places:', copy)
+
+    def test_a_claim_naming_his_merged_away_id_is_read_through_the_merge(self) -> None:
+        # Wilbur stood godfather to Ethel. The claim lists him by an old id
+        # merged into his record and gives the godparent role to the
+        # survivor id; read as the index reads it, he is the godparent, so
+        # the baptism is Ethel's and stays, without him.
+        old = 'p-w7bvrq3n2w'
+        (self.root / 'people' / 'stubs' / f'MERGED-INTO-{self.WILBUR}__pellow__w_{old}.md'
+         ).write_bytes((f'---\nid: {old}\nname: W. Q. Pellow\nstatus: merged\n'
+                        f'merged_into: {self.WILBUR}\nliving: false\ntier: stub\n---\n'
+                        ).encode('utf-8'))
+        self._add_claim(
+            '- value: Ethel baptized, W. Q. Pellow godfather\n'
+            '  id: c-w7bvrq3n2v\n  type: baptism\n'
+            f'  persons: ["[[p-c4b26bb4bc|Ethel Hartley]]", {old}, {self.THOMAS}]\n'
+            f'  roles:\n    child: p-c4b26bb4bc\n    godparent: [{self.WILBUR}]\n'
+            f'    parent: [{self.THOMAS}]\n'
+            '  date: 1873-05\n  status: accepted\n  reviewed: 2026-06-12\n'
+            '  confidence: medium\n')
+        everything, copy, _readme = self._packet_text()
+        self.assert_no_wilbur(everything)
+        self.assertNotIn(old, everything)
+        self.assertIn('id: c-w7bvrq3n2v', copy)
+
     def test_his_own_birth_is_left_out_whole(self) -> None:
         self._add_claim(
             '- value: Wilbur, son of Thomas Hartley, born 4 March 1858\n'
