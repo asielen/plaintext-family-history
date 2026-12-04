@@ -4626,7 +4626,8 @@ def _force_dna_restriction_text(
         return record_text, False
     lines = record_text.split('\n')
     cr = '\r' if '\r\n' in record_text else ''
-    fence_idx = [i for i, ln in enumerate(lines) if ln.rstrip('\r') == '---']
+    fence_idx = [i for i, ln in enumerate(lines)
+                 if ln.rstrip('\r').lstrip('\ufeff') == '---']
     if len(fence_idx) < 2:
         return record_text, False
     start, end = fence_idx[0], fence_idx[1]
