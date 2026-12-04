@@ -16174,29 +16174,20 @@ class _SiteBuilder:
     def build_charts_page(self) -> None:
         """Write `charts.html` and `data/chart-data.js` (`_chart_people`).
         `vendor/fha-charts.js` draws the fan, pedigree and descendants in
-        the browser from the data file, starting from anyone in it. Without
-        script the page shows the ancestor fan of the person it opens on,
-        drawn here by `_render_fan_svg` from the same privacy walk the home
-        tree uses (`_build_ahnentafel` with Private cards).
+        the browser from the data file, starting from anyone in it.
 
         Without script the page shows the family chart of the home person
         (`site.home_person`, else `root_person`; `_build_home_pedigree`, the
         marriage-aware ancestor pedigree with its own privacy rules, at
         `site.home_pedigree_generations`), or, with no home person, the
-        start person's ancestor fan (`_render_fan_svg`)."""
+        start person's ancestor fan (`_render_fan_svg` from `_build_ahnentafel`
+        with Private cards). With a home person but nobody the charts may
+        start from (everyone living), the page is that family chart alone."""
         self._page_label = 'charts.html'
-        data = self._chart_people()
-        if data is None:
+        if not self._charts_page_built():
             return
+        data = self._chart_people()
         generations = min(max(self.fan_generations, 3), _CHART_GENERATIONS_MAX)
-        data.update({'generations': generations, 'fan_degrees': self.fan_degrees,
-                     'living_option': bool(self.linked)})
-        self._write_data_js('chart-data.js', 'FHA_CHART', data,
-                            'the Charts page cannot draw its charts')
-        start = data['start']
-        start_name = data['people'][start]['n']
-        ahnen, _missing = self._build_ahnentafel(start, generations, self.out_dir,
-                                                 private_cards=True)
         pedigree = None
         hub_seed = self._charts_home_seed()
         if hub_seed:
@@ -16204,16 +16195,28 @@ class _SiteBuilder:
                         if isinstance(self.fha_config.get('site'), dict) else {})
             pedigree = self._build_home_pedigree(hub_seed, self.out_dir, site_cfg)
         fan = None
-        if pedigree is None and len(ahnen) > 1:
-            # Not marked for saving: saving needs the script, which draws
-            # its own chart in this one's place.
-            fan = self._markup(_render_fan_svg(ahnen, generations, span_deg=self.fan_degrees))
+        start_name = ''
+        if data is not None:
+            data.update({'generations': generations, 'fan_degrees': self.fan_degrees,
+                         'living_option': bool(self.linked)})
+            self._write_data_js('chart-data.js', 'FHA_CHART', data,
+                                'the Charts page cannot draw its charts')
+            start = data['start']
+            start_name = data['people'][start]['n']
+            if pedigree is None:
+                ahnen, _missing = self._build_ahnentafel(start, generations, self.out_dir,
+                                                         private_cards=True)
+                if len(ahnen) > 1:
+                    # Not marked for saving: saving needs the script, which
+                    # draws its own chart in this one's place.
+                    fan = self._markup(_render_fan_svg(ahnen, generations,
+                                                       span_deg=self.fan_degrees))
         self._write_page(self.out_dir / 'charts.html', 'charts.html', {
             'root_prefix': '.',
             'nav_current': 'charts',
             'pedigree': pedigree,
             'charts': {'start_name': start_name, 'fan': fan, 'generations': generations,
-                       'living_option': bool(self.linked)},
+                       'living_option': bool(self.linked), 'drawn': data is not None},
         })
 
     def _make_tree_ctx(self, seed: str, mode: str, max_hops: int | None,
@@ -16715,9 +16718,10 @@ class _SiteBuilder:
                 'linked': self.linked, 'nav_current': 'people'})
 
     def _charts_page_built(self) -> bool:
-        """Does this build write charts.html? When anyone has a page
-        (`_chart_people`)."""
-        return self._chart_people() is not None
+        """Does this build write charts.html? When the charts have anyone
+        to start from (`_chart_people`), or a home person whose family
+        chart it can show (`_home_seed`)."""
+        return self._chart_people() is not None or bool(self._home_seed())
 
     # - index / home page -
 

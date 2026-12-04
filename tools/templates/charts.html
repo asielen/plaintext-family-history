@@ -15,6 +15,7 @@
   <h1>Family tree charts</h1>
   <p class="index-lede">A fan, a pedigree or the descendants of anyone in the family. Click a name in the chart to open their page or start the chart from them.</p>
 
+  {%- if charts.drawn %}
   <div class="chart-tools" data-chart-tools hidden>
     <p class="chart-tool-row">
       <span class="index-label">Chart</span>
@@ -59,6 +60,7 @@
   </div>
 
   <p class="chart-selection" data-chart-selection aria-live="polite" hidden></p>
+  {%- endif %}
 
   <div class="chart-sheet" data-chart-sheet>
     <div class="chart-body" data-chart-body>
@@ -72,7 +74,7 @@
         {{ charts.fan }}
         <figcaption>Ancestors of {{ charts.start_name }}</figcaption>
       </figure>
-      {%- else %}
+      {%- elif charts.start_name %}
       <p class="note chart-fallback">No ancestors of {{ charts.start_name }} are recorded yet.</p>
       {%- endif %}
     </div>
@@ -92,10 +94,14 @@
     <button type="button" class="chart-link" data-chart-do="svg" title="Pictures of people are left out of the saved chart.">Save SVG</button>
     <span class="chart-save-msg" role="status" data-chart-msg></span>
   </p>
+  {%- if charts.drawn %}
   <noscript><p class="note">Turn on JavaScript in your browser to choose another person or chart, or to print a chart.</p></noscript>
+  {%- endif %}
 </article>
 {% if show_search %}<script src="data/search-data.js"></script>{% endif %}
+{%- if charts.drawn %}
 <script src="data/chart-data.js"></script>
 <script src="vendor/fha-index.js"></script>
 <script src="vendor/fha-charts.js"></script>
+{%- endif %}
 {% endblock %}
