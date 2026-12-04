@@ -706,7 +706,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "f859d858bf5ae92de874c0724d63b06fe53fca7c204749e99bfa7086facdc706",
+      "sha256": "2a05021a58e3bdb95c0183a9f1879cbfa5e135c1cf5ee89dcb022963082592ff",
       "spec_version": "2.60",
       "src": "design/styles.css"
     },
@@ -720,7 +720,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "d8af7891fff0473278ef0eb2b8063e2afef225d8044f2d040aa1b6634786a4b8",
+      "sha256": "d485bfde8046bbc9c676748e3c9d057d65b1c4323b858308331f43db278b5791",
       "spec_version": "2.60",
       "src": "docs/DESIGN.md"
     },
@@ -821,6 +821,76 @@
       "sha256": "50199aaec52efaa1bca3feff42836546097c23e6190fb8dbde581d976baa076c",
       "spec_version": "2.60",
       "src": "tools/capture_recipes/wvculture.py"
+    },
+    {
+      "path": ".fha/tools/census_fields/1850.json",
+      "category": "operating",
+      "sha256": "fda6f64d3dea4888719fb9e8bb8484749616f091a8ed99465b518021d1b3d4e6",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1850.json"
+    },
+    {
+      "path": ".fha/tools/census_fields/1860.json",
+      "category": "operating",
+      "sha256": "1dff5b51430d0322d409b99c9da5fdedd6b6077f9a061b54d283ebc9366b678b",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1860.json"
+    },
+    {
+      "path": ".fha/tools/census_fields/1870.json",
+      "category": "operating",
+      "sha256": "88d24cc5a77f4830c0b2ecb43764008521938b1d81b96354e32d3154ac261c69",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1870.json"
+    },
+    {
+      "path": ".fha/tools/census_fields/1880.json",
+      "category": "operating",
+      "sha256": "914bff85aa40a751756af2226191176b38b55da9a2100f3116020b44730a9e06",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1880.json"
+    },
+    {
+      "path": ".fha/tools/census_fields/1900.json",
+      "category": "operating",
+      "sha256": "8db64f6c9f36f994ac0f0f531e749a5192b6e91b56e4722ac6e09856ee4884b0",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1900.json"
+    },
+    {
+      "path": ".fha/tools/census_fields/1910.json",
+      "category": "operating",
+      "sha256": "e2ceee6eaba6c5dfd818d9ff8dc1f1e5f84b871955ea7142848005fe72c6b3e6",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1910.json"
+    },
+    {
+      "path": ".fha/tools/census_fields/1920.json",
+      "category": "operating",
+      "sha256": "f78449a856a1e8dc2e162df0715bf6718fa521d57aae5fe3895f3232a53129d7",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1920.json"
+    },
+    {
+      "path": ".fha/tools/census_fields/1930.json",
+      "category": "operating",
+      "sha256": "11b5f23c4c1443108c0047e35aacebb3570e2d7290f725eeda61d4efdf9dea5c",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1930.json"
+    },
+    {
+      "path": ".fha/tools/census_fields/1940.json",
+      "category": "operating",
+      "sha256": "b56e5d0c01b7bed826385089c78e05fe4900e3405255c88071aff161f6662fcc",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1940.json"
+    },
+    {
+      "path": ".fha/tools/census_fields/1950.json",
+      "category": "operating",
+      "sha256": "dc07147da366aa390770080745653833b9500f6cc021c1e77470afd6b7cd0717",
+      "spec_version": "2.60",
+      "src": "tools/census_fields/1950.json"
     },
     {
       "path": ".fha/tools/claim.py",
@@ -1238,7 +1308,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "f85961a6221eb432aec1fb7c609f00f81ee2f0eb092b0f4f944711d63442f110",
+      "sha256": "545f7d91a88fec13290d4615cc685fe2936ac2d6d489a2d50a1f2a7c47e19bd9",
       "spec_version": "2.60",
       "src": "tools/site.py"
     },
@@ -1448,14 +1518,14 @@
     {
       "path": ".fha/tools/templates/source.html",
       "category": "operating",
-      "sha256": "e2ccb2446e80b3166a6c9a5beda9a8d54d7c9f5011eae22d3d2dd9546d783883",
+      "sha256": "1e95605ea218d2e528df48541dfd4c7d2cfd8cfe993f362add6d21e5779e41df",
       "spec_version": "2.60",
       "src": "tools/templates/source.html"
     },
     {
       "path": ".fha/tools/templates/sources.html",
       "category": "operating",
-      "sha256": "7248a5ab25f5ac34950da45a99fc35f969152f87fbf896e629fe036f48de655f",
+      "sha256": "19690a19115f2814b00a4ae97a168bb9d534d79a0ef29df5b61ba549c76c597b",
       "spec_version": "2.60",
       "src": "tools/templates/sources.html"
     },
@@ -1497,7 +1567,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "c0159f7a7f47836df8c282ba0ecdab25b8388b290e88642673b2dcddad1d0db7",
+      "sha256": "c4a213fde99f6a97e432ed511649082b903a64b0ab5d25e9b6d1c588913bf966",
       "spec_version": "2.60",
       "src": "tools/templates/vendor/fha-index.js"
     },
@@ -1535,6 +1605,13 @@
       "sha256": "6b0e0afe4b747f7f70ef0671845e9c46b93e88bec6e9e79c60c31e005e6d3219",
       "spec_version": "2.60",
       "src": "tools/templates/vendor/fha-site.js"
+    },
+    {
+      "path": ".fha/tools/templates/vendor/fha-source.js",
+      "category": "operating",
+      "sha256": "c9101ea6f04a10beffe5094aca7db2a743aa2350203e8135165820c46563a258",
+      "spec_version": "2.60",
+      "src": "tools/templates/vendor/fha-source.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-tree.js",
@@ -1785,7 +1862,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "4ddce075df75bbc0622bbacd9f741b14f41495a162376e03db27a1dd6698ba30",
+      "sha256": "f30aa500b5e6603c67d0770b488071ec4dc9b1c737bf6e1047215356d652a96f",
       "spec_version": "2.60",
       "src": "TOOLING.md"
     },

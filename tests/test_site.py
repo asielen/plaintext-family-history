@@ -2285,7 +2285,7 @@ class AssetTests(_Base):
         # unredacted developer preview, like every other asset rule here).
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-portrait"', html)
+        self.assertNotIn('class="source-scan"', html)
         self.assertIn('image kept in the archive', html)
 
     def test_living_tagged_note_keeps_date_and_role(self):
@@ -4079,12 +4079,10 @@ class LivingPhotoCheckUnavailableTests(_Base):
 
 
 class SourcePortraitTests(_Base):
-    """Win 2 (plan 17): a right-floated scan thumbnail at the head of a source
-    record, linking to the full-size image (private/wireframes/source.html's
-    `.person-portrait` pattern, reused as `.source-portrait` so the image can
-    sit inside one floated <figure> with its caption instead of two competing
-    right floats). The Files section gets a matching 'full size' text link on
-    every image it already lists."""
+    """The scan at the head of a source record (`.source-scan`), large,
+    linking to the full-size image, with the record's own main image first.
+    The Files section gets a matching 'full size' text link on every image
+    it already lists."""
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
     def test_standalone_portrait_uses_media_derivative(self):
@@ -4098,8 +4096,8 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('class="source-portrait"', html)
-        self.assertIn('Open the scan full size', html)
+        self.assertIn('class="source-scan"', html)
+        self.assertIn('>Full size<', html)
         self.assertIn('media/', html)                    # a derivative, not the archive original
         self.assertIn('full-size-link', html)             # the Files entry also links "full size"
 
@@ -4113,7 +4111,7 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('class="source-portrait"', html)
+        self.assertIn('class="source-scan"', html)
         self.assertIn('pic.jpg', html)                    # the real archive path, no derivative
 
     def test_portrait_prefers_front_role_over_first(self):
@@ -4130,7 +4128,7 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/second.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        start = html.index('class="source-portrait"')
+        start = html.index('class="source-scan"')
         block = html[start:start + 400]
         self.assertIn('second.jpg', block)
         self.assertNotIn('first.jpg', block)
@@ -4153,7 +4151,7 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1950/farm.jpg', 'farm-01400'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        start = html.index('class="source-portrait"')
+        start = html.index('class="source-scan"')
         block = html[start:start + 400]
         self.assertIn('farm.jpg', block)
         self.assertNotIn('farm-back.jpg', block)
@@ -4172,7 +4170,7 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'photos/1880/second.jpg', 'page-2'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        start = html.index('class="source-portrait"')
+        start = html.index('class="source-scan"')
         block = html[start:start + 400]
         self.assertIn('first.jpg', block)
         self.assertNotIn('second.jpg', block)
@@ -4187,13 +4185,13 @@ class SourcePortraitTests(_Base):
             ('s-1111111111', 'documents/letters/note_s-1111111111.txt', 'transcript'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-portrait"', html)
+        self.assertNotIn('class="source-scan"', html)
 
     def test_portrait_absent_when_no_files_at_all(self):
         self._seed_source('s-1111111111', 'No Files Source')
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-portrait"', html)
+        self.assertNotIn('class="source-scan"', html)
 
     def test_no_pillow_degrades_gracefully_no_portrait(self):
         # Standalone with Pillow unavailable: the page still builds, the
@@ -4215,7 +4213,7 @@ class SourcePortraitTests(_Base):
         self.assertEqual(res['status'], 'ok')
         self.assertTrue((self.out_dir / 'sources' / 's-1111111111.html').exists())
         html = self._read('sources/s-1111111111.html')
-        self.assertNotIn('class="source-portrait"', html)
+        self.assertNotIn('class="source-scan"', html)
         self.assertIn('Pillow not installed', html)
 
 
@@ -4238,9 +4236,9 @@ class FileOpeningLinkTargetTests(_Base):
             ('s-1111111111', 'photos/1880/pic.jpg', 'front'))
         self._run(linked=True)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn('class="source-portrait"', html)
+        self.assertIn('class="source-scan"', html)
         # Both the image wrapper and the caption link the same full_href.
-        portrait_block = html[html.index('class="source-portrait"'):]
+        portrait_block = html[html.index('class="source-scan"'):]
         figure_end = portrait_block.index('</figure>')
         figure_html = portrait_block[:figure_end]
         self.assertEqual(figure_html.count('target="_blank"'), 2)
@@ -13374,6 +13372,7 @@ class VendoredLibraryTests(_Base):
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
     OWN_CODE = {'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-save-chart.js', 'fha-search.js', 'fha-site.js',
+                'fha-source.js',
                 'fha-tree.js', 'tree-adapter.js'}
 
     def _readme_entries(self):

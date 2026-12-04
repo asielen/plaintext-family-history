@@ -1,0 +1,358 @@
+{
+  "census": "1940 United States Federal Census",
+  "fields": [
+    {
+      "heading": "Home owned or rented",
+      "group": "Home and farm",
+      "also": [
+        "Owned or rented"
+      ],
+      "codes": {
+        "O": "Owned",
+        "R": "Rented"
+      }
+    },
+    {
+      "heading": "Value of home",
+      "group": "Home and farm",
+      "also": [
+        "Value of home or monthly rental"
+      ]
+    },
+    {
+      "heading": "Does this household live on a farm",
+      "group": "Home and farm",
+      "also": [
+        "Farm"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Name",
+      "group": "Identity",
+      "also": [
+        "Name of each person",
+        "Names"
+      ],
+      "supports": [
+        "name"
+      ]
+    },
+    {
+      "heading": "Relation",
+      "group": "Identity",
+      "also": [
+        "Relationship",
+        "Relationship to head",
+        "Relationship to head of household",
+        "Relationship of this person to the head of the household",
+        "Relationship to head of family"
+      ],
+      "supports": [
+        "relationship"
+      ]
+    },
+    {
+      "heading": "Sex",
+      "group": "Identity",
+      "codes": {
+        "M": "Male",
+        "F": "Female"
+      }
+    },
+    {
+      "heading": "Color",
+      "group": "Identity",
+      "also": [
+        "Color or race",
+        "Race",
+        "Colour",
+        "Color, white, black, or mulatto",
+        "Race or color"
+      ],
+      "codes": {
+        "W": "White",
+        "Neg": "Negro",
+        "In": "Indian",
+        "Chi": "Chinese",
+        "Jp": "Japanese",
+        "Fil": "Filipino",
+        "Hin": "Hindu",
+        "Kor": "Korean"
+      }
+    },
+    {
+      "heading": "Age",
+      "group": "Identity",
+      "also": [
+        "Age at last birthday",
+        "Age at last birthday prior to June 1",
+        "Age last birthday"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Marital status",
+      "group": "Identity",
+      "also": [
+        "Single, married, widowed, or divorced"
+      ],
+      "codes": {
+        "S": "Single",
+        "M": "Married",
+        "Wd": "Widowed",
+        "W": "Widowed",
+        "D": "Divorced"
+      },
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Attended school or college any time since March 1, 1940",
+      "group": "Education",
+      "also": [
+        "Attended school",
+        "School since Mar 1",
+        "Attended school since March 1"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      },
+      "supports": [
+        "education"
+      ]
+    },
+    {
+      "heading": "Highest grade of school completed",
+      "group": "Education",
+      "also": [
+        "Grade",
+        "Highest grade completed"
+      ],
+      "codes": {
+        "0": "No school completed",
+        "1": "Elementary school, 1st grade",
+        "2": "Elementary school, 2nd grade",
+        "3": "Elementary school, 3rd grade",
+        "4": "Elementary school, 4th grade",
+        "5": "Elementary school, 5th grade",
+        "6": "Elementary school, 6th grade",
+        "7": "Elementary school, 7th grade",
+        "8": "Elementary school, 8th grade",
+        "H-1": "High school, 1st year",
+        "H1": "High school, 1st year",
+        "C-1": "College, 1st year",
+        "C1": "College, 1st year",
+        "H-2": "High school, 2nd year",
+        "H2": "High school, 2nd year",
+        "C-2": "College, 2nd year",
+        "C2": "College, 2nd year",
+        "H-3": "High school, 3rd year",
+        "H3": "High school, 3rd year",
+        "C-3": "College, 3rd year",
+        "C3": "College, 3rd year",
+        "H-4": "High school, 4th year",
+        "H4": "High school, 4th year",
+        "C-4": "College, 4th year",
+        "C4": "College, 4th year",
+        "C-5": "College, 5th year or more",
+        "C5": "College, 5th year or more"
+      },
+      "supports": [
+        "education"
+      ]
+    },
+    {
+      "heading": "Birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth",
+        "Place of birth of this person",
+        "Born in"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Citizenship of the foreign born",
+      "group": "Birth and residence",
+      "also": [
+        "Citizenship"
+      ],
+      "codes": {
+        "Na": "Naturalized",
+        "Pa": "Has first papers",
+        "Al": "Alien",
+        "AmCit": "American citizen born abroad"
+      }
+    },
+    {
+      "heading": "Residence, April 1, 1935",
+      "group": "Birth and residence",
+      "also": [
+        "In what place did this person live on April 1, 1935",
+        "Residence 1935",
+        "City, town, or village (April 1, 1935)",
+        "Residence in 1935"
+      ],
+      "codes": {
+        "Same house": "Same house as in 1940",
+        "Same place": "Same town or city as in 1940"
+      },
+      "supports": [
+        "residence"
+      ]
+    },
+    {
+      "heading": "At work for pay or profit, March 24 to 30",
+      "group": "Work and income",
+      "also": [
+        "At work March 24-30",
+        "At work during week of March 24-30",
+        "Worked Mar 24-30"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "At work on public emergency work",
+      "group": "Work and income",
+      "also": [
+        "Public emergency work"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Seeking work",
+      "group": "Work and income",
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Had a job",
+      "group": "Work and income",
+      "also": [
+        "Has a job",
+        "Have a job"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Activity",
+      "group": "Work and income",
+      "also": [
+        "For persons answering No to all above, indicate activity"
+      ],
+      "codes": {
+        "H": "Housework at home",
+        "S": "In school",
+        "U": "Unable to work",
+        "Ot": "Other"
+      }
+    },
+    {
+      "heading": "Hours worked during week of March 24 to 30",
+      "group": "Work and income",
+      "also": [
+        "Hours worked"
+      ]
+    },
+    {
+      "heading": "Duration of unemployment up to March 30, 1940, in weeks",
+      "group": "Work and income",
+      "also": [
+        "Weeks unemployed"
+      ]
+    },
+    {
+      "heading": "Occupation",
+      "group": "Work and income",
+      "also": [
+        "Profession, occupation, or trade",
+        "Trade, profession, or particular kind of work done",
+        "Occupation, trade, or profession"
+      ],
+      "supports": [
+        "occupation"
+      ]
+    },
+    {
+      "heading": "Industry",
+      "group": "Work and income",
+      "also": [
+        "Industry or business"
+      ]
+    },
+    {
+      "heading": "Class of worker",
+      "group": "Work and income",
+      "codes": {
+        "PW": "Wage or salary worker in private work",
+        "GW": "Wage or salary worker in government work",
+        "E": "Employer",
+        "OA": "Working on own account",
+        "NP": "Unpaid family worker"
+      }
+    },
+    {
+      "heading": "Weeks worked in 1939",
+      "group": "Work and income",
+      "also": [
+        "Number of weeks worked in 1939"
+      ]
+    },
+    {
+      "heading": "Wages or salary in 1939",
+      "group": "Work and income",
+      "also": [
+        "Amount of money wages or salary received",
+        "Wages 1939",
+        "Wages and salary, 1939"
+      ]
+    },
+    {
+      "heading": "Income of $50 or more from other sources",
+      "group": "Work and income",
+      "also": [
+        "Other income",
+        "Other income over $50"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    }
+  ]
+}

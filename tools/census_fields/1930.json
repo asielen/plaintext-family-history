@@ -1,0 +1,331 @@
+{
+  "census": "1930 United States Federal Census",
+  "fields": [
+    {
+      "heading": "Dwelling",
+      "group": "Home and farm",
+      "also": [
+        "Dwelling number",
+        "Dwelling no",
+        "Dwelling-houses numbered in the order of visitation",
+        "Number of dwelling house in order of visitation"
+      ]
+    },
+    {
+      "heading": "Family",
+      "group": "Home and farm",
+      "also": [
+        "Family number",
+        "Family no",
+        "Families numbered in the order of visitation",
+        "Number of family in order of visitation"
+      ]
+    },
+    {
+      "heading": "Name",
+      "group": "Identity",
+      "also": [
+        "Name of each person",
+        "Names"
+      ],
+      "supports": [
+        "name"
+      ]
+    },
+    {
+      "heading": "Relation",
+      "group": "Identity",
+      "also": [
+        "Relationship",
+        "Relationship to head",
+        "Relationship to head of household",
+        "Relationship of this person to the head of the household",
+        "Relationship to head of family"
+      ],
+      "supports": [
+        "relationship"
+      ]
+    },
+    {
+      "heading": "Home owned or rented",
+      "group": "Home and farm",
+      "also": [
+        "Owned or rented"
+      ],
+      "codes": {
+        "O": "Owned",
+        "R": "Rented"
+      }
+    },
+    {
+      "heading": "Value of home",
+      "group": "Home and farm",
+      "also": [
+        "Value of home, if owned, or monthly rental, if rented"
+      ]
+    },
+    {
+      "heading": "Radio set",
+      "group": "Home and farm",
+      "codes": {
+        "R": "Has a radio"
+      }
+    },
+    {
+      "heading": "Does this family live on a farm",
+      "group": "Home and farm",
+      "also": [
+        "Lives on a farm"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Sex",
+      "group": "Identity",
+      "codes": {
+        "M": "Male",
+        "F": "Female"
+      }
+    },
+    {
+      "heading": "Color",
+      "group": "Identity",
+      "also": [
+        "Color or race",
+        "Race",
+        "Colour",
+        "Color, white, black, or mulatto",
+        "Race or color"
+      ],
+      "codes": {
+        "W": "White",
+        "Neg": "Negro",
+        "Mex": "Mexican",
+        "In": "Indian",
+        "Ch": "Chinese",
+        "Jp": "Japanese",
+        "Fil": "Filipino",
+        "Hin": "Hindu",
+        "Kor": "Korean"
+      }
+    },
+    {
+      "heading": "Age",
+      "group": "Identity",
+      "also": [
+        "Age at last birthday",
+        "Age at last birthday prior to June 1",
+        "Age last birthday"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Marital condition",
+      "group": "Identity",
+      "also": [
+        "Marital status"
+      ],
+      "codes": {
+        "S": "Single",
+        "M": "Married",
+        "Wd": "Widowed",
+        "W": "Widowed",
+        "D": "Divorced"
+      },
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Age at first marriage",
+      "group": "Identity",
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Attended school or college any time since Sept. 1, 1929",
+      "group": "Education",
+      "also": [
+        "Attended school"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      },
+      "supports": [
+        "education"
+      ]
+    },
+    {
+      "heading": "Whether able to read and write",
+      "group": "Education",
+      "also": [
+        "Can read and write"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth",
+        "Place of birth of this person",
+        "Born in"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Father's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of father",
+        "Place of birth of the father",
+        "Father's place of birth",
+        "Birthplace of father"
+      ]
+    },
+    {
+      "heading": "Mother's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of mother",
+        "Place of birth of the mother",
+        "Mother's place of birth",
+        "Birthplace of mother"
+      ]
+    },
+    {
+      "heading": "Language spoken in home before coming to the United States",
+      "group": "Birth and residence",
+      "also": [
+        "Mother tongue"
+      ]
+    },
+    {
+      "heading": "Year of immigration",
+      "group": "Birth and residence",
+      "also": [
+        "Year of immigration into the United States"
+      ],
+      "supports": [
+        "immigration"
+      ]
+    },
+    {
+      "heading": "Naturalization",
+      "group": "Birth and residence",
+      "also": [
+        "Citizenship"
+      ],
+      "codes": {
+        "Na": "Naturalized",
+        "Pa": "Has first papers",
+        "Al": "Alien",
+        "AmCit": "American citizen born abroad"
+      }
+    },
+    {
+      "heading": "Whether able to speak English",
+      "group": "Education",
+      "also": [
+        "Can speak English"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Occupation",
+      "group": "Work and income",
+      "also": [
+        "Profession, occupation, or trade",
+        "Trade, profession, or particular kind of work done",
+        "Occupation, trade, or profession"
+      ],
+      "supports": [
+        "occupation"
+      ]
+    },
+    {
+      "heading": "Industry",
+      "group": "Work and income"
+    },
+    {
+      "heading": "Class of worker",
+      "group": "Work and income",
+      "codes": {
+        "W": "Wage or salary worker",
+        "E": "Employer",
+        "O": "Working on own account",
+        "NP": "Unpaid family worker"
+      }
+    },
+    {
+      "heading": "Whether actually at work yesterday",
+      "group": "Work and income",
+      "also": [
+        "At work yesterday"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Veteran",
+      "group": "Identity",
+      "also": [
+        "Whether a veteran of U.S. military or naval forces"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      },
+      "supports": [
+        "military"
+      ]
+    },
+    {
+      "heading": "What war or expedition",
+      "group": "Identity",
+      "also": [
+        "War"
+      ],
+      "codes": {
+        "Civ": "Civil War",
+        "Sp": "Spanish-American War",
+        "Phil": "Philippine insurrection",
+        "Box": "Boxer Rebellion",
+        "Mex": "Mexican expedition",
+        "WW": "World War"
+      },
+      "supports": [
+        "military"
+      ]
+    }
+  ]
+}
