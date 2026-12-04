@@ -307,6 +307,8 @@ class AxisAndYearsTests(unittest.TestCase):
 LODGE = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
 BRADFORD_NOTES = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
 FAIRVIEW_PAGE = 'places/fairview_l-7c1a9f4e22.md'
+OBITUARY_2015 = 'sources/newspaper/fairview-gazette-bradford-obituary-2015_s-fe5678901f.md'
+JAMES = 'p-2b3c4d5e6f'
 
 
 def _set_up_review_round(root: Path) -> None:
@@ -330,6 +332,14 @@ def _set_up_review_round(root: Path) -> None:
         f'  type: relationship\n  subtype: member-of\n  persons:\n'
         f'    - "[[{CAROL}|Carol Anne Simmons]]"\n  roles:\n    member: {CAROL}\n'
         f'  date: 1985\n  place: {FAIRVIEW}\n  value_org: Fairview Garden Club\n'
+        '  status: accepted\n  reviewed: 2026-12-03\n'))
+    # James's club, named only on his obituary, which the shared site
+    # withholds (it names his living family).
+    _add_claims(root, OBITUARY_2015, (
+        f'- value: James Robert Bradford, member of the Fairview Rotary Club\n  id: c-cem0000004\n'
+        f'  type: relationship\n  subtype: member-of\n  persons:\n'
+        f'    - "[[{JAMES}|James Robert Bradford]]"\n  roles:\n    member: {JAMES}\n'
+        f'  date: 2000\n  place: {FAIRVIEW}\n  value_org: Fairview Rotary Club\n'
         '  status: accepted\n  reviewed: 2026-12-03\n'))
 
 
@@ -399,6 +409,14 @@ class ReviewRoundTests(unittest.TestCase):
         self.assertIsNotNone(m, 'the search file has no organizations group')
         self.assertIn('"name":"Fairview Masonic Lodge No. 12"', m.group(1))
         self.assertIn('"href":"sources/s-3m7k9n2p4q.html"', m.group(1))
+
+    def test_an_organization_the_search_cannot_find_is_not_linked(self):
+        # Its only record has no page here, so the search file has no entry
+        # for it: the name is plain words, never a link to an empty search.
+        row = _facts(self.page)['Organizations']
+        self.assertIn('Fairview Rotary Club', row)
+        self.assertNotIn('Rotary%20Club', row)
+        self.assertNotIn('Rotary Club', self.search)
 
     def test_a_living_members_club_is_never_named(self):
         for text in ('Fairview Garden Club', 'Garden Club'):

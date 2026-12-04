@@ -5648,6 +5648,8 @@ class _SiteBuilder:
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
         # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
         self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
+        # `_search_organizations`'s memo, read by the place pages and the search file.
+        self._organizations_cache: list[dict] | None = None
         self._index_entries: dict | None = None   # `_search_entries`, once per build
         # How many claims each source page shows, for the Sources index's
         # record cards (filled as source pages are built, before the index).
@@ -14450,11 +14452,14 @@ class _SiteBuilder:
             rows.append({'label': 'Places within', 'html': self._markup(' · '.join(micro))})
         if organizations:
             # Organizations have no page of their own (docs/DESIGN_RATIONALE.md
-            # §6): each name opens the site's search for it, which lists the
-            # records that name it.
+            # §6): a name opens the site's search for it, but only when the
+            # search file has an entry for it. One named only on a record
+            # with no page here would find nothing, so it stays plain words.
+            findable = ({fold_accents(e['name']).casefold() for e in self._search_organizations()}
+                        if self.show_search else set())
             names = []
             for org in organizations:
-                if self.show_search:
+                if fold_accents(org).casefold() in findable:
                     href = _rel_href(self.out_dir / 'search.html', page_dir)
                     q = _urlquote(org, safe='')
                     names.append(f'<a href="{html.escape(href, quote=True)}?q={q}">{_escape(org)}</a>')
@@ -17033,7 +17038,10 @@ class _SiteBuilder:
         source, not withheld for a living person's sake (so a living
         member's club is never named) and not shown without its wording, on
         a source with a page. Grouped by name, case and spacing aside, the
-        first spelling kept. Sorted by name."""
+        first spelling kept. Sorted by name. Worked out once per build: the
+        place pages ask which names it holds, so they link only those."""
+        if self._organizations_cache is not None:
+            return self._organizations_cache
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT c.id, c.value_org, c.source_id FROM claims c "
@@ -17060,6 +17068,7 @@ class _SiteBuilder:
             entry['line'] = f'named in {n} record{"" if n == 1 else "s"}'
             out.append(entry)
         out.sort(key=lambda e: (e['name'].lower(), e['href']))
+        self._organizations_cache = out
         return out
 
     def _write_data_js(self, name: str, global_name: str, data: dict, lost: str) -> None:
