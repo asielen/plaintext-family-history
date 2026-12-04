@@ -411,6 +411,11 @@
   {#- One family group sheet per marriage that has a page. -#}
   <p class="ftree-links">Family group sheet: {% for g in person.family_groups %}<a href="{{ g.href }}">with {{ g.spouse }}</a>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
   {%- endif %}
+  {%- if has_charts %}
+  {#- The Charts page draws a fan, pedigree or descendants from anyone;
+      the link opens it on this person. -#}
+  <p class="ftree-links"><a href="../charts.html#start={{ person.chart_id }}">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from {{ person.name }})</span></p>
+  {%- endif %}
   </section>
   {% endif %}
 

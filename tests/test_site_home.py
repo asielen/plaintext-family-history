@@ -463,11 +463,15 @@ class WaysInTests(_Home):
         self.assertIn('id="pedigree"', charts)
         self.assertIn('Thomas Hartley', charts)
 
-    def test_no_home_person_means_no_chart_page(self):
+    def test_no_home_person_means_no_family_chart_on_the_charts_page(self):
+        # The Charts page (#612) is built whenever anyone has a page; with
+        # no home person it has no family chart to show without script, and
+        # opens on the first person instead.
         (self.archive_root / 'fha.yaml').write_text('roots: {}\nsite: {}\n', encoding='utf-8')
         res = self._run()
-        self.assertFalse((self.out_dir / 'charts.html').exists())
-        self.assertNotIn('charts.html', self.home())
+        charts = self._read('charts.html')
+        self.assertNotIn('id="pedigree"', charts)
+        self.assertIn('href="charts.html"', self.home())
         dry = self._run(dry_run=True)
         self.assertEqual(dry['pages'], res['pages'])
 

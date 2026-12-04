@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="{{ root_prefix }}/assets/custom.css">
 {% if workbench %}<link rel="stylesheet" href="{{ root_prefix }}/assets/workbench.css">{% endif %}
 </head>
-<body>
+<body{% block body_attrs %}{% endblock %}>
 {% if workbench %}{% include "workbench/_servebar.html" %}{% endif %}
 <header class="site-header">
   <a class="home-link" href="{{ root_prefix }}/index.html">{{ site_title }}</a>
@@ -31,6 +31,9 @@
     <a href="{{ root_prefix }}/sources.html"{% if nav_current == 'sources' %} aria-current="page"{% endif %}>Sources</a>
     {%- if has_photos %}
     <a href="{{ root_prefix }}/photos.html"{% if nav_current == 'photos' %} aria-current="page"{% endif %}>Photos</a>
+    {%- endif %}
+    {%- if has_charts %}
+    <a href="{{ root_prefix }}/charts.html"{% if nav_current == 'charts' %} aria-current="page"{% endif %}>Charts</a>
     {%- endif %}
     {%- if has_stories %}
     <a href="{{ root_prefix }}/stories.html"{% if nav_current == 'stories' %} aria-current="page"{% endif %}>Stories</a>
