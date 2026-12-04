@@ -2637,6 +2637,17 @@ RELATIONSHIP_NATURES: frozenset[str] = frozenset({
 
 _NATURE_SPELLINGS: dict[str, str] = {'half-sibling': 'half'}
 
+# The `subtype:` words SPEC §8.2 spells out: a relationship's nature, the
+# social ties, and the common `event` subtypes. A word outside them is
+# valid free text; a packet copying a claim without a left-out relative
+# drops it, since free text can name him.
+CLAIM_SUBTYPE_WORDS: frozenset[str] = RELATIONSHIP_NATURES | frozenset({
+    'anniversary', 'birthday', 'graduation', 'confirmation', 'bar-mitzvah',
+    'bat-mitzvah', 'funeral', 'memorial', 'reunion', 'party', 'visit', 'trip',
+    'voyage', 'illness', 'accident', 'award', 'ordination', 'retirement',
+    'social-security-application',
+})
+
 
 def relationship_nature_word(value: Any) -> str:
     """A `subtype:` as every nature comparison reads it: trimmed, lower-cased,

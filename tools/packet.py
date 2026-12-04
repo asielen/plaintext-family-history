@@ -254,6 +254,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import yaml
 
 from _lib import (
+    CLAIM_SUBTYPE_WORDS,
     CLAIM_WITHHELD,
     claim_date_order_sql,
     claim_people_verdict,
@@ -488,6 +489,15 @@ class _LeftOut:
         return RESTRICTED_PERSON_LABEL in self.anonymize(str(value))
 
 
+# What a claim kept without a left-out relative keeps (`_left_out_claim`):
+# its structured fields only. Every free-text field can name him.
+_UNWORDED_CLAIM_KEYS = frozenset({
+    'id', 'type', 'persons', 'roles', 'date', 'place', 'status', 'reviewed',
+    'reviewed_by', 'confidence', 'information', 'evidence', 'corroborates',
+    'contradicts', 'negated', 'subtype',
+})
+
+
 def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
     """How a claim naming someone the packet leaves out is copied (owner
     decision on SPEC §21's "vanishes from packet content").
@@ -506,7 +516,9 @@ def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
     nobody but them. Any other claim stays, with them taken out of
     `persons:` and `roles:`, its wording replaced by the people it is about
     (its `value:` usually names everyone on the record), and its `notes:`
-    dropped. Every doubt withholds the claim: a left-out person named in a
+    dropped, as is every other field that is not structured (`anchor:`,
+    `place_text:`, `value_org:`, a `subtype:` off SPEC §8.2's lists; see
+    `_UNWORDED_CLAIM_KEYS`). Every doubt withholds the claim: a left-out person named in a
     way the resolver cannot pair with a role, or any trace of their name or
     ID left in the rewritten claim."""
     persons = claim.get('persons')
@@ -526,7 +538,12 @@ def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
                                    restricted=lambda p: False)
     if verdict == CLAIM_WITHHELD:
         return 'withhold', None
-    new = dict(claim)
+    # Only the structured fields go with it: free text (`anchor:` quoting
+    # the record's line, `place_text:`, `value_org:`, a free `subtype:`)
+    # can name him as easily as `value:` does.
+    new = {k: v for k, v in claim.items() if k in _UNWORDED_CLAIM_KEYS}
+    if str(new.get('subtype') or '').strip().lower() not in CLAIM_SUBTYPE_WORDS:
+        new.pop('subtype', None)
     new['persons'] = [p for p in persons if not left.names_one(p)]
     if isinstance(roles, dict):
         kept_roles: dict = {}
@@ -543,11 +560,12 @@ def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
             new.pop('roles', None)
     about = [pid for pid in claim_subjects(claim.get('type'), pairs) if pid not in hidden]
     wording = ' and '.join(f'[[{pid}|{left.names.get(pid) or pid}]]' for pid in about)
-    new['value'] = wording or str(claim.get('type') or 'record')
-    new.pop('notes', None)
+    new = {'value': wording or str(claim.get('type') or 'record'), **new}
     trace = yaml.safe_dump(new, allow_unicode=True, sort_keys=False).casefold()
     for pid in hidden:
         name = str(left.names.get(pid) or '').strip().casefold()
+        # His surname alone is not tested: the people the claim is about
+        # often share it, and only structured fields are left to carry it.
         if pid.casefold() in trace or (name and name in trace) or left.names_one(trace):
             return 'withhold', None
     return 'unword', new
@@ -2716,7 +2734,8 @@ def _build_timeline_text(
         # A claim kept without a left-out relative shows its new wording.
         value = (reworded or {}).get(normalize_id(str(row['id'])), row['value'])
         line = f'- {date_str} - {row["type"]}: {value}'
-        if row['place_text']:
+        # A reworded claim's place is written in words that may name him.
+        if row['place_text'] and normalize_id(str(row['id'])) not in (reworded or {}):
             line += f' @ {row["place_text"]}'
         line += f' [{fmt_id_display(row["source_id"])}]'
         if row['status'] == 'suggested':

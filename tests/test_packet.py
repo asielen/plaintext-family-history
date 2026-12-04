@@ -3600,6 +3600,35 @@ class ByRequestRelativeInACopiedSourceTests(unittest.TestCase):
         timeline = next(Path(self._tmp.name).rglob('timeline.md')).read_text(encoding='utf-8')
         self.assertIn(f'residence: [[{self.THOMAS}|Thomas Edward Hartley]]', timeline)
 
+    def test_a_kept_claim_keeps_only_its_structured_fields(self) -> None:
+        # The free-text fields name him as surely as the wording: an anchor
+        # quoting the census line, a written place, an organisation, a free
+        # subtype. Only his surname is typed in some of them.
+        self._add_claim(
+            '- value: Boarder in the Hartley house\n'
+            '  id: c-w7bvrq3n2y\n  type: residence\n'
+            f'  persons: ["[[{self.THOMAS}|Thomas Edward Hartley]]", {self.WILBUR}]\n'
+            f'  roles:\n    head: {self.THOMAS}\n    household_member: [{self.WILBUR}]\n'
+            '  date: 1880-06\n  place: l-7c1a9f4e22\n'
+            '  place_text: "the Pellow room, Fairview City"\n'
+            '  anchor: "line 14, Pellow, Wilbur, boarder"\n'
+            '  value_org: Pellow and Sons\n  subtype: pellow lodging\n'
+            '  status: accepted\n  reviewed: 2026-06-12\n  confidence: medium\n'
+            '  information: primary\n  evidence: direct\n')
+        everything, copy, _readme = self._packet_text()
+        self.assertNotIn('pellow', everything.lower())
+        self.assert_no_wilbur(everything)
+        start = copy.index('id: c-w7bvrq3n2y')
+        entry = copy[start - 80:copy.index('\n- ', start)]
+        for kept in ('type: residence', 'date: 1880-06', 'place: l-7c1a9f4e22',
+                     'information: primary', 'evidence: direct'):
+            self.assertIn(kept, entry)
+        for gone in ('anchor:', 'place_text:', 'value_org:', 'subtype:'):
+            self.assertNotIn(gone, entry)
+        timeline = next(Path(self._tmp.name).rglob('timeline.md')).read_text(encoding='utf-8')
+        line = next(l for l in timeline.splitlines() if 'residence: [[' in l)
+        self.assertNotIn('@', line)
+
     def test_his_own_birth_is_left_out_whole(self) -> None:
         self._add_claim(
             '- value: Wilbur, son of Thomas Hartley, born 4 March 1858\n'
