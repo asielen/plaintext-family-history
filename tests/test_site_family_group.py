@@ -1,0 +1,292 @@
+"""test_site_family_group.py - family group pages (#612, TOOLING §12).
+
+One page per couple (`families/{a}_{b}.html`), printable as a family group
+sheet: the couple, their marriage, each one's parents and their children.
+A couple gets a page only when the site shows both in full; on a shared
+build a living adult child is a row reading "Private", and a living child
+not known to be an adult, or a restricted one, leaves no row and no count
+(SPEC §21).
+"""
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_site import _Base  # noqa: E402
+
+PAGE = 'families/p-aaaaaaaaaa_p-bbbbbbbbbb.html'
+
+
+class FamilyGroupTests(_Base):
+
+    def _spouses(self, a, b, date=None, claim_id='c-rrrrrrrrrr'):
+        for x, y in ((a, b), (b, a)):
+            self.conn.execute(
+                'INSERT INTO relationships(person_id, rel, other_id, claim_id, date_start) '
+                'VALUES (?,?,?,?,?)', (x, 'spouse', y, claim_id, date))
+
+    def _parent(self, child, parent, claim_id='c-rrrrrrrrrr'):
+        self._seed_rel(child, 'parent', parent, claim_id=claim_id)
+        self._seed_rel(parent, 'child', child, claim_id=claim_id)
+
+    def _born(self, pid, date):
+        sid, cid = 's-' + pid[2:], 'c-' + pid[2:]
+        self._seed_source(sid, 'Birth', source_type='vital-record')
+        self._seed_claim(cid, sid, 'birth', 'Born', date_edtf=date, persons=(pid,),
+                         roles={pid: 'child'})
+
+    def _couple(self):
+        """Thomas and Margaret, married 1871, with a son, a living grown
+        daughter, a living little boy and a by-request son; Thomas's
+        parents; the son's own marriage."""
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Calvin Hartley', surname='Hartley')
+        self._seed_person('p-dddddddddd', 'Living Daughter', surname='Hartley', sex='F',
+                          living='true')
+        self._seed_person('p-eeeeeeeeee', 'Living Little Boy', surname='Hartley', living='true')
+        self._seed_person('p-ffffffffff', 'Hidden Son', surname='Hartley',
+                          frontmatter_extra='restricted: by-request')
+        self._seed_person('p-gggggggggg', 'Caleb Hartley', surname='Hartley')
+        self._seed_person('p-hhhhhhhhhh', 'Chastina Reed', surname='Reed', sex='F')
+        self._seed_person('p-jjjjjjjjjj', 'Harriet Webb', surname='Webb', sex='F')
+        self._seed_source('s-1111111111', 'Marriage register', source_type='vital-record')
+        self._seed_claim('c-1111111111', 's-1111111111', 'marriage', 'Married',
+                         date_edtf='1871-02-15', place_text='Fairview, Ohio',
+                         persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                         roles={'p-aaaaaaaaaa': 'spouse', 'p-bbbbbbbbbb': 'spouse'},
+                         reviewed='2026-03-04')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1871-02-15', claim_id='c-1111111111')
+        self._spouses('p-cccccccccc', 'p-jjjjjjjjjj', '1898-01-01')
+        for kid in ('p-cccccccccc', 'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff'):
+            self._parent(kid, 'p-aaaaaaaaaa')
+            self._parent(kid, 'p-bbbbbbbbbb')
+        self._parent('p-aaaaaaaaaa', 'p-gggggggggg')
+        self._parent('p-aaaaaaaaaa', 'p-hhhhhhhhhh')
+        self._born('p-dddddddddd', '1950')
+        self._born('p-eeeeeeeeee', '2018')
+
+    def test_the_family_group_page(self):
+        self._couple()
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertIn('Thomas Hartley &amp; Margaret Cole', page)
+        self.assertIn('1871-02-15', page)
+        self.assertIn('Fairview', page)
+        # Husband first, with his parents.
+        self.assertLess(page.index('Husband'), page.index('Wife'))
+        self.assertIn('Caleb Hartley', page)
+        self.assertIn('Chastina Reed', page)
+        # Calvin's row names his wife and links their own family page.
+        self.assertIn('Calvin Hartley', page)
+        self.assertIn('href="p-cccccccccc_p-jjjjjjjjjj.html">With Harriet Webb', page)
+        self.assertIn('Last updated 4 March 2026.', page)
+
+    def test_the_sheet_links_the_family_in_a_chart(self):
+        self._couple()
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertIn('href="../charts.html#start=p-aaaaaaaaaa&amp;type=descendants"', page)
+        self.assertIn('See this family in a chart', page)
+
+    def test_living_and_restricted_children(self):
+        self._couple()
+        self._run(linked=False)
+        page = self._read(PAGE)
+        for leak in ('Living Daughter', 'Living Little Boy', 'Hidden Son', '1950', '2018',
+                     'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff'):
+            self.assertNotIn(leak, page)
+        # Calvin and the grown daughter's Private row: two children, the
+        # little boy and the by-request son not counted.
+        self.assertRegex(page, r'<dt>Children</dt>\s*<dd>2</dd>')
+        self.assertEqual(page.count('<span class="ftree-private">Private</span></td>'), 1)
+        self._run(linked=True)
+        page = self._read(PAGE)
+        for name in ('Living Daughter', 'Living Little Boy', 'Hidden Son'):
+            self.assertIn(name, page)
+
+    def test_a_marriage_to_a_living_person_has_no_page_and_no_link(self):
+        self._seed_person('p-aaaaaaaaaa', 'Arthur Bell', surname='Bell')
+        self._seed_person('p-bbbbbbbbbb', 'Living Wife', surname='Bell', sex='F', living='true')
+        self._seed_person('p-cccccccccc', 'Grown Son', surname='Bell')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1970-01-01')
+        self._parent('p-cccccccccc', 'p-aaaaaaaaaa')
+        self._parent('p-cccccccccc', 'p-bbbbbbbbbb')
+        self._born('p-bbbbbbbbbb', '1945')
+        self._run(linked=False)
+        self.assertFalse((self.out_dir / 'families').exists()
+                         and any((self.out_dir / 'families').iterdir()))
+        self.assertNotIn('Family group sheet', self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertNotIn('families/', self._read('persons/p-aaaaaaaaaa.html'))
+
+    def test_a_sealed_marriage_has_no_page(self):
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_source('s-1111111111', 'Sealed register', source_type='vital-record',
+                          restricted=1)
+        self._seed_claim('c-1111111111', 's-1111111111', 'marriage', 'Married',
+                         persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                         roles={'p-aaaaaaaaaa': 'spouse', 'p-bbbbbbbbbb': 'spouse'})
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1871-02-15', claim_id='c-1111111111')
+        self._run(linked=False)
+        self.assertFalse((self.out_dir / PAGE).exists())
+        self.assertNotIn('families/', self._read('persons/p-aaaaaaaaaa.html'))
+
+    def test_two_marriages_give_two_pages_and_two_links(self):
+        self._seed_person('p-aaaaaaaaaa', 'Louisa Denton', surname='Denton', sex='F')
+        self._seed_person('p-bbbbbbbbbb', 'Edwin Pryor', surname='Pryor')
+        self._seed_person('p-cccccccccc', 'Calvin Hartley', surname='Hartley')
+        self._seed_person('p-dddddddddd', 'Nora Pryor', surname='Pryor', sex='F')
+        self._seed_person('p-eeeeeeeeee', 'Ada Hartley', surname='Hartley', sex='F')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1895-01-01')
+        self._spouses('p-aaaaaaaaaa', 'p-cccccccccc', '1903-09-10')
+        for kid, dad in (('p-dddddddddd', 'p-bbbbbbbbbb'), ('p-eeeeeeeeee', 'p-cccccccccc')):
+            self._parent(kid, 'p-aaaaaaaaaa')
+            self._parent(kid, dad)
+        self._run(linked=False)
+        first = self._read('families/p-aaaaaaaaaa_p-bbbbbbbbbb.html')
+        second = self._read('families/p-aaaaaaaaaa_p-cccccccccc.html')
+        # The husband is named first; each page lists only that marriage's child.
+        self.assertIn('Edwin Pryor &amp; Louisa Denton', first)
+        self.assertIn('Nora Pryor', first)
+        self.assertNotIn('Ada Hartley', first)
+        self.assertIn('Ada Hartley', second)
+        self.assertNotIn('Nora Pryor', second)
+        page = self._read('persons/p-aaaaaaaaaa.html')
+        links = page[page.index('Family group sheet'):]
+        self.assertLess(links.index('with Edwin Pryor'), links.index('with Calvin Hartley'))
+        self.assertIn('href="../families/p-aaaaaaaaaa_p-bbbbbbbbbb.html"', links)
+        # The children's own family pages link back up.
+        self.assertIn('href="../families/p-aaaaaaaaaa_p-cccccccccc.html"',
+                      self._read('persons/p-cccccccccc.html'))
+
+    def _labelled_couple(self, sex_a, sex_b):
+        self._seed_person('p-aaaaaaaaaa', 'Ann Bell', surname='Bell', sex=sex_a)
+        self._seed_person('p-bbbbbbbbbb', 'Bob Bell', surname='Bell', sex=sex_b)
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1900-01-01')
+        self._run(linked=False)
+        page = self._read(PAGE)
+        return page, re.findall(r'<p class="page-kind">(Husband|Wife|Spouse)</p>', page)
+
+    def test_a_known_husband_is_first_when_the_wife_has_no_sex(self):
+        # p-aaaa has no sex recorded, p-bbbb is a man: the man is the
+        # husband, and the other is a spouse, never labelled "Husband".
+        page, labels = self._labelled_couple('', 'M')
+        self.assertEqual(labels, ['Husband', 'Spouse'])
+        self.assertIn('Bob Bell &amp; Ann Bell', page)
+
+    def test_a_known_wife_is_second_when_the_husband_has_no_sex(self):
+        page, labels = self._labelled_couple('F', '')
+        self.assertEqual(labels, ['Spouse', 'Wife'])
+        self.assertIn('Bob Bell &amp; Ann Bell', page)
+
+    def _spouse_twice(self, a, b):
+        page, labels = self._labelled_couple(a, b)
+        self.assertEqual(labels, ['Spouse', 'Spouse'])
+        self.assertIn('Ann Bell &amp; Bob Bell', page)
+
+    def test_neither_sex_known_reads_spouse_twice(self):
+        self._spouse_twice('', '')
+
+    def test_two_women_read_spouse_twice(self):
+        self._spouse_twice('F', 'F')
+
+    def test_two_men_read_spouse_twice(self):
+        self._spouse_twice('M', 'M')
+
+    def test_a_childs_wedding_is_not_the_parents_marriage(self):
+        # Calvin's 1898 marriage record names his parents too: it must not
+        # date Thomas and Margaret's own marriage.
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Calvin Hartley', surname='Hartley')
+        self._seed_person('p-dddddddddd', 'Harriet Webb', surname='Webb', sex='F')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self._seed_source('s-1111111111', 'Marriage register', source_type='vital-record')
+        self._seed_claim('c-1111111111', 's-1111111111', 'marriage', 'Married',
+                         date_edtf='1898-06-01', place_text='Topeka',
+                         persons=('p-cccccccccc', 'p-dddddddddd', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                         roles={'p-cccccccccc': 'spouse', 'p-dddddddddd': 'spouse',
+                                'p-aaaaaaaaaa': 'parent', 'p-bbbbbbbbbb': 'parent'})
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertNotIn('1898', page)
+        self.assertNotIn('Topeka', page)
+
+    def test_a_sealed_record_does_not_name_how_a_child_joined_the_family(self):
+        # A public record says adopted; a sealed one says foster. The sheet
+        # may only say what the public record says.
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Calvin Hartley', surname='Hartley')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self._seed_source('s-1111111111', 'Sealed file', source_type='court', restricted=1)
+        self._seed_source('s-2222222222', 'Decree', source_type='court')
+        for cid, sid, sub in (('c-1111111111', 's-1111111111', 'foster'),
+                              ('c-2222222222', 's-2222222222', 'adoptive')):
+            self._seed_claim(cid, sid, 'relationship', 'Son', subtype=sub,
+                             persons=('p-cccccccccc', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                             roles={'p-cccccccccc': 'child', 'p-aaaaaaaaaa': 'parent',
+                                    'p-bbbbbbbbbb': 'parent'})
+            for par in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
+                self._parent('p-cccccccccc', par, claim_id=cid)
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertIn('Calvin Hartley', page)
+        self.assertIn('(adopted)', page)
+        self.assertNotIn('foster', page)
+
+    def test_a_parent_of_unrecorded_sex_reads_parent(self):
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Lee Hartley', surname='Hartley', sex='')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self._parent('p-aaaaaaaaaa', 'p-cccccccccc')
+        self._run(linked=False)
+        page = self._read(PAGE)
+        husband = page[page.index('>Husband<'):page.index('>Wife<')]
+        self.assertRegex(husband, r'<dt>Parent</dt><dd><a [^>]*>Lee Hartley')
+        self.assertNotIn('<dt>Father</dt><dd><a', husband)
+
+    def test_a_guessed_marriage_gets_no_sheet(self):
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley',
+                          frontmatter_extra='relationships:\n  - type: spouse\n'
+                                            '    to: "[[p-bbbbbbbbbb]]"\n    status: hypothesis')
+        self._seed_person('p-bbbbbbbbbb', 'Maybe Wife', surname='Cole', sex='F')
+        self._run(linked=True, workbench=True)
+        self.assertFalse((self.out_dir / PAGE).exists())
+
+    def test_a_stepchild_is_not_the_couples_child(self):
+        self._seed_person('p-aaaaaaaaaa', 'Calvin Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Louisa Denton', surname='Denton', sex='F')
+        self._seed_person('p-cccccccccc', 'Warren Hartley', surname='Hartley')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1903-09-10')
+        self._parent('p-cccccccccc', 'p-aaaaaaaaaa')
+        self._seed_source('s-5555555555', 'Obituary', source_type='newspaper')
+        self._seed_claim('c-5555555555', 's-5555555555', 'relationship', 'Her stepson',
+                         subtype='step', persons=('p-cccccccccc', 'p-bbbbbbbbbb'),
+                         roles={'p-cccccccccc': 'child', 'p-bbbbbbbbbb': 'parent'})
+        self._parent('p-cccccccccc', 'p-bbbbbbbbbb', claim_id='c-5555555555')
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertNotIn('Warren Hartley', page)
+        self.assertRegex(page, r'<dt>Children</dt>\s*<dd>0</dd>')
+
+    def test_parents_family_link_goes_up_a_generation(self):
+        self._couple()
+        self._run(linked=False)
+        # Caleb and Chastina are his parents but no marriage is recorded:
+        # no family page for them, and no link up.
+        self.assertNotIn("Parents' family", self._read(PAGE))
+        self._spouses('p-gggggggggg', 'p-hhhhhhhhhh', '1838-01-01')
+        self._run(linked=False)
+        self.assertIn('href="p-gggggggggg_p-hhhhhhhhhh.html">Parents&#39; family',
+                      self._read(PAGE).replace("Parents' family", 'Parents&#39; family'))
+
+
+if __name__ == '__main__':
+    unittest.main()
