@@ -129,6 +129,8 @@ test('Capture waits while the next page is read, and never saves the last page\'
   const cap = p.capJson(p.written[0]);
   assert.match(cap.title, /^Hartley - Webb wedding/);
   assert.match(cap.url, /\/202\/$/);
+  // The paper the clipping was printed in rides along as `newspaper`.
+  assert.strictEqual(cap.newspaper, 'The Fairview Gazette');
 });
 
 test('a late answer for the page the tab left is dropped', async () => {

@@ -245,6 +245,12 @@ CODE MAP
                                  (`_chart_guesses` adds the workbench's guesses)
     build_charts_page          - charts.html, drawn by vendor/fha-charts.js; the
                                  start person's fan is the no-script fallback
+    _relate_data / build_related_page - related.html ("How are two people
+                                 related?") and data/related-data.js: the dates
+                                 and half-sibling records fha relate's engine
+                                 needs beside the chart data; vendor/fha-relate.js
+                                 answers in the browser (_relate_kin_graph is
+                                 the same graph in Python, for "See how" and tests)
     _make_tree_ctx             - build a tree, write data/tree_*.json, return template ctx
     _copy_vendor               - copy the vendored renderer/adapter into the site
 
@@ -402,6 +408,7 @@ from _lib import (
     place_hierarchy_at,
     place_tie_years,   # a claim's years at a place, as the place page shows them
     place_spans, place_span_years,
+    series_key,
     _place_country,
     census_country_key,
     COMPLETENESS_CHECK_LABELS,
@@ -437,6 +444,7 @@ from _lib import (
     prose_person_anonymizer,
     public_prose,
     NARRATIVES_REL, narrative_paths, read_narrative, narrative_is_restricted,
+    newspaper_name,
     WIKILINK_RE,
     home_moved_section_links, home_moved_section_message,
     public_prose_sections,
@@ -488,6 +496,8 @@ from _lib import (
     kin_graph,
     kin_relationship,
     person_life_dates,
+    KinshipGraph, _kinship_graph_from_rows, _kin_bounds,
+    kinship_answer, kinship_relatives,
     resolve_root_generation,
     root_generation_seed_position,
     humanize_edtf as _humanize_edtf,
@@ -720,6 +730,71 @@ _FAN_DEGREES_DEFAULT = 180
 # The Charts page offers 3 to 6 generations; `site.fan_generations` picks
 # the one it opens on (below 3 opens on 3).
 _CHART_GENERATIONS_MAX = 6
+
+# The "How are two people related?" page (`related.html`). With JavaScript
+# off it lists how the home person's nearest relatives are related to them,
+# the line each person page prints, at most this many, nearest first.
+_RELATE_FALLBACK_MAX = 50
+# How a sentence on that page names a Private card it has to mention ("may
+# instead have been a living relative's wife"). A Private card is never named.
+_RELATE_PRIVATE_NAME = 'a living relative'
+
+
+def _relate_kin_graph(chart: dict, extra: dict) -> KinshipGraph:
+    """The family graph the relationship page works on, built from the two
+    files it loads: `data/chart-data.js` (everyone, with parents and
+    husbands or wives) and `data/related-data.js` (dates and half-sibling
+    records). `vendor/fha-relate.js` builds the same graph from the same
+    files by the same steps, so its answers are `fha relate`'s answers for
+    that graph; the tests run both over every pair to keep it so.
+
+    The rows go through `_lib`'s one rule (`_kinship_graph_from_rows`) in
+    the order `kin_graph` reads the index (person, kind of tie, other
+    person), because the shortest chain takes the first of two equal ones
+    it meets. An unsourced guess (mark 'h', the workbench) is left out, as
+    `fha relate` leaves it out. A Private card is "a living relative" with
+    no sex, and a marriage's dates are already (earliest, latest) days."""
+    people = chart.get('people') or {}
+    dates = {}
+    for a, b, s_lo, s_hi, e_lo, e_hi in extra.get('marriages') or []:
+        dates[frozenset((a, b))] = ((s_lo, s_hi), (e_lo, e_hi))
+    rows: list[dict] = []
+    for key, person in people.items():
+        for tie in person.get('p') or []:
+            if len(tie) > 2 and tie[2] == 'h':
+                continue
+            sub = tie[1] or None
+            rows.append({'person_id': key, 'rel': 'parent', 'other_id': tie[0], 'subtype': sub})
+            rows.append({'person_id': tie[0], 'rel': 'child', 'other_id': key, 'subtype': sub})
+        for tie in person.get('sp') or []:
+            if len(tie) > 2 and tie[2] == 'h':
+                continue
+            start, end = dates.get(frozenset((key, tie[0])), (None, None))
+            rows.append({'person_id': key, 'rel': 'spouse', 'other_id': tie[0],
+                         'date_start': start, 'date_end': end})
+    rows = [r for r in rows if r['person_id'] in people and r['other_id'] in people]
+    rows.sort(key=lambda r: (r['person_id'], r['rel'], r['other_id']))
+    named = {key: {'name': _RELATE_PRIVATE_NAME if p.get('pv') else (p.get('n') or key),
+                   'sex': '' if p.get('pv') else str(p.get('s') or '').upper()}
+             for key, p in people.items()}
+    graph = _kinship_graph_from_rows(named, rows)
+    graph.half_sibling_pairs = {frozenset(pair) for pair in extra.get('half') or []}
+    return graph
+
+
+def _relate_life(extra: dict):
+    """The `life` callable `marriage_answer`'s step-parent date rule reads,
+    from `data/related-data.js`: each person's birth and death as
+    (earliest, latest) days, or None when nothing is written for them."""
+    life = extra.get('life') or {}
+
+    def read(key: str):
+        got = life.get(key)
+        if not got:
+            return None
+        return {'born': (got[0], got[1]),
+                'died': (got[2], got[3]) if len(got) > 2 else None}
+    return read
 
 # Fan geometry, in SVG user units (`_render_fan_svg`). A ring's labels follow
 # the arc while its mid-radius arc is at least _FAN_ARC_MIN long; arc rings are
@@ -5755,6 +5830,8 @@ class _SiteBuilder:
         # The owner's written stories this build gives a page (`_story_views`).
         self._stories_cache: dict[str, dict] | None = None
         self._newspapers_cache: list[str] | None = None
+        # A source's `newspaper:` (SPEC §14), read from its record once.
+        self._paper_names: dict[str, str] = {}
         # Which photos that are not sources reach a shared site (SPEC §21):
         # only those marked `PUBLISH: Family Site`, unless `site: photos: all`.
         self.site_photos_mode, _albums, photo_warnings = site_photo_settings(fha_config)
@@ -5811,6 +5888,10 @@ class _SiteBuilder:
         self._family_cache: dict[str, tuple[str, str]] | None = None
         # The Charts page's data (`_chart_people`), once per build.
         self._chart_cache: dict | None = None
+        # The relationship page's own data (`_relate_data`) and the graph and
+        # life dates built from it (`_relate_graph`), once per build.
+        self._relate_cache: dict | None = None
+        self._relate_graph_cache: tuple | None = None
         # Search's memos (`_vitals_cached`, `_public_other_names`).
         self._vitals_cache: dict[str, dict] = {}
         self._other_names_cache: dict[str, list[tuple[str, str]]] = {}
@@ -8227,6 +8308,11 @@ class _SiteBuilder:
                                on_decode_error=_raise_friendly_decode_error)
             citation = ' '.join(str(rec['meta'].get('citation', '') or '').split())
             record_body = rec.get('body') or ''
+            # The paper's name, from the record already read here, so the
+            # home card and the Stories list do not read the file again.
+            if sid not in self._paper_names:
+                self._paper_names[sid] = self._plain_line(
+                    newspaper_name((rec.get('meta') or {}).get('newspaper'))) or ''
             # The language the record itself is in (SPEC §14), which its
             # transcription is in too: a reader's browser and screen reader
             # use it.
@@ -8375,8 +8461,10 @@ class _SiteBuilder:
             'date': row['date_edtf'] or '', 'repository': row['repository'] or '',
             # `repository:` is where the record is kept or was found
             # (an archive, a website, "family collection"), for a newspaper
-            # as for anything else: never the paper it was printed in.
+            # as for anything else: never the paper it was printed in, which
+            # is `newspaper:` (SPEC §14).
             'repository_label': 'Held at',
+            'newspaper': self._paper_name(sid),
             'reliability': _reliability_words(row['source_class'],
                                               {str(c['information'] or '').strip().lower()
                                                for c in shown_rows}),
@@ -8913,51 +9001,130 @@ class _SiteBuilder:
             return None, None, None
         return best['date_edtf'], best['date_min'], best['date_max']
 
+    def _event_series(self, eid: str, page_dir: Path) -> dict | None:
+        """"Part of a series" on an event's page (SPEC §15a `series:`): the
+        events whose `series:` matches this one's, case, spacing and
+        punctuation aside (`_lib.series_key`), in date order, this one
+        unlinked and marked `current`.
+
+        Only events the shared reader shows are read (`event_views`, in
+        every build), so a withheld event is neither listed nor counted and
+        leaves no gap. A series with no other shown event is not drawn: a
+        list of one would only hint that the rest are held back.
+
+        Returns None, or {'name', 'events': [{'date', 'html', 'current'}]}."""
+        view = self.event_views[eid]
+        key = series_key(view.series)
+        if not key:
+            return None
+        members = [e for e, v in self.event_views.items() if series_key(v.series) == key]
+        if len(members) < 2:
+            return None
+        items = []
+        for e in self._sorted_event_ids(members):
+            date, _lo, _hi = self._event_date(self.event_views[e])
+            items.append({
+                'date': _humanize_edtf(date) if date else '',
+                'html': self._markup(_escape(self.event_views[e].title) if e == eid
+                                     else self._event_link(e, page_dir)),
+                'current': e == eid,
+            })
+        return {'name': ' '.join(str(view.series).split()), 'events': items}
+
+    def _event_people_rows(self, view: PublicEvent, page_dir: Path) -> list[dict]:
+        """"Who was there" on an event's page: one row per person the shared
+        reader lets the page name (`view.people`, subjects first), with the
+        roles their member claims give them ("spouse", "deceased") and how
+        they are related to the home person (`_kin_line`). A person with no
+        page of their own (a stub is still in the tree) is not linked and
+        reads "No page yet", with the relationship when there is one; the
+        workbench's "add" is not part of a shared page. Nobody the reader
+        left out is listed or counted."""
+        roles: dict[str, list[str]] = {}
+        for cid in view.claims:
+            pairs = claim_role_pairs(
+                (r['person_id'], r['role']) for r in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (cid,)))
+            for pid, role in pairs:
+                pid = self._merge_survivor(normalize_id(str(pid)))
+                word = str(role or '').replace('_', ' ').strip()
+                if word and word != 'subject' and word not in roles.setdefault(pid, []):
+                    roles[pid].append(word)
+        rows = []
+        for pid in view.people:
+            rows.append({
+                'html': self._markup(self._person_link(pid, page_dir)),
+                'role': ', '.join(roles.get(pid, [])).capitalize(),
+                'kin': self._kin_line(pid) if pid in self.person_meta else '',
+                'has_page': pid in self.person_pages,
+            })
+        return rows
+
     def build_event_page(self, eid: str) -> None:
-        """Write events/{e-id}.html: a relative can read the wedding once, with
-        who was there, its story, its photos and the records of it.
+        """Write events/{e-id}.html: a relative can read the wedding once,
+        laid out like a person's page (TOOLING §12, "Event pages"): the
+        trail, "Event, Wedding" and the title, the owner's `summary:` (SPEC
+        §15a; none when there is none), Key facts (when, where, who, how many
+        records) beside the other events of its series, then who was
+        there, the story, its photos, what its records say and the sources,
+        and the citation line. An event has no timeline of its own.
 
         Everything on it comes from the shared reader's public view
-        (`self.event_views`, SPEC §21a): the people it may name, the story with
-        living and restricted names already anonymized, and only the
+        (`self.event_views`, SPEC §21a): the people it may name, the story
+        with living and restricted names already anonymized, and only the
         sources, claims and photos this site shows on their own. A living
         guest is not listed and no count says anyone was left off."""
         self._page_label = f'events/{eid}.html'
         view = self.event_views[eid]
         page_dir = self.events_dir
-        self._footnotes = {}          # the story's citations become numbered footnotes
+        self._footnotes = {}          # the page's citations become numbered footnotes
         self._footnote_seq = []
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
 
-        story_html = None
-        if view.story:
-            render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
-            embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
+        def prose_html(text: str):
             # Drafts and private fences are already cut by the reader.
-            story_html = _prose_to_html(view.story, render, embed, drop_private=True,
-                                        keep_event=self._event_public) or None
+            out = _prose_to_html(text, render, embed, drop_private=True,
+                                 keep_event=self._event_public)
+            return self._markup(out) if out else None
+
+        # The summary is the owner's own `summary:` line (SPEC §15a), as on a
+        # person page; nothing is cut out of the story to make one.
+        summary_html = (self._markup(_inline_html(view.summary, render))
+                        if view.summary else None)
+        people = self._event_people_rows(view, page_dir)
+        story_html = prose_html(view.story) if view.story else None
 
         claims = []
+        last_reviewed: list[str] = []
         for cid in view.claims:
             c = self.conn.execute(
-                'SELECT id, type, value, date_edtf, place_id, place_text, source_id, confidence '
-                'FROM claims WHERE id = ?', (cid,)).fetchone()
+                'SELECT id, type, value, date_edtf, place_id, place_text, source_id, confidence, '
+                'status, reviewed FROM claims WHERE id = ?', (cid,)).fetchone()
             if c is None:
                 continue
             value = _scrub_internal_encoding(c['value'] or '')
             if not self.linked and self._claim_unworded(c['id']):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
             claims.append({
-                'type': c['type'], 'value': value, 'date': c['date_edtf'] or '',
+                'type': c['type'], 'value': value,
+                'date': _humanize_edtf(c['date_edtf']) if c['date_edtf'] else '',
                 'place': self._place_html(c['place_text'], c['place_id'], page_dir),
                 'source_html': (self._markup(self._source_link(c['source_id'], page_dir))
                                 if c['source_id'] else ''),
                 'confidence': c['confidence'] or '',
             })
+            reviewed = str(c['reviewed'] or '').strip()
+            if c['status'] == 'accepted' and re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', reviewed):
+                last_reviewed.append(reviewed[:10])
 
         for sid in view.sources:      # every member record, cited or not, is listed
             if sid in self.source_meta and sid in self.source_pages:
                 self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
+        # The shared "Restricted" line is not a record a reader can open.
+        record_count = sum(1 for sid in self._footnote_seq if sid != _RESTRICTED_FN)
 
         # The member records' pictures and the photos marked `RELATED: e-…`
         # for it, under the strips' rule, one tile per physical photo; with
@@ -8975,19 +9142,38 @@ class _SiteBuilder:
                     photos.append(entry)
 
         date, _lo, _hi = self._event_date(view)
-        subjects = set(view.subjects)
+        place_html = self._event_place_html(view, page_dir)
+        facts: list[dict] = []
+        if date:
+            facts.append({'label': 'When', 'html': _humanize_edtf(date)})
+        if place_html:
+            facts.append({'label': 'Where', 'html': self._markup(place_html)})
+        if people:
+            with_page = sum(1 for p in people if p['has_page'])
+            who = f'{len(people)} {"person" if len(people) == 1 else "people"}'
+            if with_page < len(people):
+                who += f', {with_page or "none"} with a page'
+            facts.append({'label': 'Who', 'html': self._markup(
+                f'{who}, <a href="#who-was-there">see who</a>')})
+        if record_count:
+            facts.append({'label': 'Sources', 'html': self._markup(
+                f'{record_count} record{"" if record_count == 1 else "s"}, '
+                '<a href="#records">see the list</a>')})
+        kind = ' '.join(str(view.kind).split())
         ctx = {
             'display_id': fmt_id_display(eid), 'title': view.title, 'kind': view.kind,
-            'date': date or '', 'group': view.group,
-            'place_html': self._markup(self._event_place_html(view, page_dir)),
-            'subjects': [self._markup(self._person_link(p, page_dir)) for p in view.subjects],
-            'others': [self._markup(self._person_link(p, page_dir))
-                       for p in view.people if p not in subjects],
-            'story_html': self._markup(story_html) if story_html else None,
+            'kind_line': f'Event, {kind[:1].upper()}{kind[1:]}' if kind else 'Event',
+            'crumbs': [{'label': 'Events',
+                        'href': _rel_href(self.out_dir / 'events.html', page_dir)}],
+            'summary_html': summary_html, 'facts': facts,
+            'series': self._event_series(eid, page_dir),
+            'people': people, 'has_roles': any(p['role'] for p in people),
+            'story_html': story_html,
             'claims': claims, 'sources': sources, 'photos': photos,
             'gallery': self._gallery_link(eid, page_dir),
             # The owner's written stories that mention this event (SPEC §17e).
             'stories': self._story_links(self._stories_mentioning('events', eid), page_dir),
+            'last_updated': max(last_reviewed) if last_reviewed else None,
         }
         self._write_page(self.events_dir / _page_filename(eid), 'event.html',
                          {'event': ctx, 'root_prefix': '..'})
@@ -15650,8 +15836,11 @@ class _SiteBuilder:
             note = rel_note if self.linked else None
         if lead is None and number is None:
             return None
+        # "See how" opens the relationship page on the two of them.
+        see_how = self._relate_see_how(pid) if lead else None
         return {'lead_html': self._markup(lead) if lead else None,
-                'note': note, 'ahnentafel': number}
+                'note': note, 'ahnentafel': number,
+                'see_how': f'../{see_how}' if see_how else None}
 
     # - who shares records with the person (the shared-records chart) -
 
@@ -15763,8 +15952,8 @@ class _SiteBuilder:
 
         Immediate family is parents, grandparents, a husband or wife,
         brothers and sisters (half ones too), children and grandchildren,
-        with an adoptive or foster parent or child counted as a parent or
-        child.
+        with an adoptive, foster or step parent or child counted as a
+        parent or child.
         Close family is aunts, uncles, nieces, nephews, first cousins and the
         in-laws one marriage away: a husband's or wife's parents and brothers
         and sisters, and a brother's, sister's, son's or daughter's husband
@@ -15777,11 +15966,19 @@ class _SiteBuilder:
             return 'other', ''
         words = rel['path'] if (rel['kind'] == 'step' and rel['note']) else rel['words']
         # A parent who raised the child is immediate family, whatever the
-        # paper calls the tie (adoptive, foster). A step tie is not counted
-        # here: it stays other family.
-        raised = ('adoptive', 'foster')
+        # paper calls the tie: adoptive, foster or step, recorded as such,
+        # or a step-parent the records show as a parent's husband or wife.
+        raised = ('adoptive', 'foster', 'step')
         if (graph.other_parents.get(pid, {}).get(other) in raised
                 or graph.other_parents.get(other, {}).get(pid) in raised):
+            return 'immediate', words
+
+        def parents(p: str) -> set[str]:
+            return set(graph.genetic_parents.get(p, ())) | set(graph.other_parents.get(p, {}))
+
+        if rel['kind'] == 'step' and (
+                any(other in graph.spouses.get(par, {}) for par in parents(pid))
+                or any(pid in graph.spouses.get(par, {}) for par in parents(other))):
             return 'immediate', words
 
         def gens(a: str, b: str) -> tuple[int, int] | None:
@@ -17167,6 +17364,213 @@ class _SiteBuilder:
                        'living_option': bool(self.linked), 'drawn': data is not None},
         })
 
+    # - the "How are two people related?" page (TOOLING §12) -
+
+    def _related_page_built(self) -> bool:
+        """Does this build write related.html? When the Charts page has a
+        data file to work from (`_chart_people`): the page reads it."""
+        return self._chart_people() is not None
+
+    def _relate_data(self) -> dict | None:
+        """The relationship page's own data file, `data/related-data.js`
+        (`window.FHA_RELATE`): what `fha relate`'s engine needs that the
+        Charts page's data file (`_chart_people`, which it also loads) does
+        not carry. Keyed as that file is keyed, so a Private card is `x3`
+        here too, and nothing here is about a Private card:
+
+          home      the home person's key (`_kinship_anchor`), the first
+                    person the page opens on; '' when they are not in the
+                    chart data as a named person
+          life      {key: [born earliest, born latest(, died earliest, died
+                    latest)]}: the days the person's own birth and death
+                    records allow (`person_life_dates`), for the
+                    step-parent date rule.
+          marriages [[a, b, start earliest, start latest, end earliest, end
+                    latest]] for each marriage the chart data draws between
+                    two named people, from `kin_graph`'s marriage dates. The
+                    end is kept only when a death or divorce record the
+                    site may show gives it.
+          half      [[a, b]]: two named people a record the site may show
+                    calls half-siblings.
+
+        On a shared build every date and record here passes
+        `_relate_claim_ok`, the test the timeline and Key facts apply: a
+        claim the site would not show, or would show without its wording
+        because it names a living person, gives nothing.
+
+        Returns None when there is no chart data (no related.html then)."""
+        if self._relate_cache is not None:
+            return self._relate_cache or None
+        chart = self._chart_people()
+        if chart is None:
+            self._relate_cache = {}
+            return None
+        people = chart['people']
+        named = {k for k, p in people.items() if not p.get('pv')}
+        claim_ok = None if self.linked else self._relate_claim_ok
+        life_cache: dict = {}
+        life: dict[str, list] = {}
+        for key in sorted(named):
+            got = person_life_dates(self.conn, key, life_cache, claim_ok=claim_ok)
+            born = _kin_bounds(got.get('born'))
+            died = _kin_bounds(got['died']) if got.get('died') else (None, None)
+            if died != (None, None):
+                life[key] = [born[0], born[1], died[0], died[1]]
+            elif born != (None, None):
+                life[key] = [born[0], born[1]]
+        graph = kin_graph(self.conn, None if self.linked else (
+            lambda r: self._kinship_edge_ok(r) and self._relate_claim_ok(
+                r.get('claim_id'), r.get('source_id'), r.get('status'))))
+        marriages = []
+        for a in sorted(named):
+            for tie in people[a].get('sp') or []:
+                b = tie[0]
+                if b not in named or b <= a or (len(tie) > 2 and tie[2] == 'h'):
+                    continue
+                start, end = graph.spouses.get(a, {}).get(b, (None, None))
+                s_lo, s_hi = _kin_bounds(start)
+                if end and not self.linked:
+                    end = self._relate_marriage_end(a, b, str(end))
+                e_lo, e_hi = _kin_bounds(end)
+                marriages.append([a, b, s_lo, s_hi, e_lo, e_hi])
+        half = sorted(sorted(pair) for pair in graph.half_sibling_pairs
+                      if len(pair) == 2 and set(pair) <= named)
+        anchor = self._kinship_anchor()
+        meta = self.person_meta.get(anchor) if anchor else None
+        home = self._shown_row(meta)['id'] if meta is not None else ''
+        self._relate_cache = {'version': 1, 'home': home if home in named else '',
+                              'life': life, 'marriages': marriages, 'half': half}
+        return self._relate_cache
+
+    def _relate_claim_ok(self, claim_id, source_id, status) -> bool:
+        """May a shared build put a date or a tie from this claim into
+        `data/related-data.js`? Only when the site would show the claim
+        itself: publishable (`_claim_row_is_publishable`: accepted, not
+        restricted, its source not sealed) and not held back or shown
+        without its wording for the people it names (`_claim_verdicts`,
+        the `_lib.claim_people_verdict` rule the timeline and Key facts
+        follow). So a twin's birth record that is also the living twin's
+        own event, or a wedding record naming a living person with no part
+        given, dates nobody. The linked preview reads every claim."""
+        if self.linked:
+            return True
+        if not self._claim_row_is_publishable(claim_id, source_id, status):
+            return False
+        return self._claim_verdicts.get(claim_id) not in (CLAIM_UNWORDED, CLAIM_WITHHELD)
+
+    def _relate_marriage_end(self, a: str, b: str, end: str) -> str | None:
+        """A marriage's end ("earliest/latest", as `kin_graph` gives it) as
+        the shared build may write it: only when a death or divorce record
+        of one of the two that the site may show begins on that day, and
+        then with the latest day those records allow. A sealed divorce
+        record never dates a marriage on the shared site. None otherwise."""
+        earliest = end.split('/')[0]
+        rows = self.conn.execute(
+            '''SELECT DISTINCT c.id, c.source_id, c.status, c.date_max FROM claims c
+               JOIN claim_persons cp ON cp.claim_id = c.id
+               WHERE c.type IN ('death', 'divorce') AND c.status = 'accepted'
+                 AND COALESCE(c.negated, 0) = 0 AND c.date_min = ?
+                 AND cp.person_id IN (?, ?)''', (earliest, a, b)).fetchall()
+        shown = [r for r in rows
+                 if self._relate_claim_ok(r['id'], r['source_id'], r['status'])]
+        if not shown:
+            return None
+        latest = max(r['date_max'] or '9999-12-31' for r in shown)
+        return f"{earliest}/{'..' if latest == '9999-12-31' else latest}"
+
+    def _relate_graph(self) -> tuple | None:
+        """(graph, life) built from the page's two data files
+        (`_relate_kin_graph`, `_relate_life`): the graph the browser works
+        on, so the build can tell whether the page will find a tie."""
+        if self._relate_graph_cache is None:
+            data = self._relate_data()
+            chart = self._chart_people()
+            self._relate_graph_cache = (() if data is None or chart is None else
+                                        (_relate_kin_graph(chart, data), _relate_life(data)))
+        return self._relate_graph_cache or None
+
+    def _relate_see_how(self, pid: str) -> str | None:
+        """The "See how" link beside a person page's relationship line: the
+        relationship page opened on the home person and this person, or
+        None when the page would not find the tie the line names (the line
+        may run through people the page's data leaves out, SPEC §21)."""
+        data = self._relate_data()
+        built = self._relate_graph()
+        if not data or not built or not data['home'] or pid == data['home']:
+            return None
+        graph, life = built
+        card = (self._chart_people() or {}).get('people', {}).get(pid)
+        if card is None or card.get('pv'):
+            return None
+        answer = kinship_answer(graph, pid, data['home'], life=life)
+        if not (answer['blood'] or answer['by_marriage']):
+            return None
+        return f"related.html#a={_urlquote(data['home'])}&b={_urlquote(pid)}"
+
+    def _relate_home_lines(self) -> tuple[str, list[dict]]:
+        """What the relationship page shows with JavaScript off: the home
+        person's name and their nearest relatives with a page, each with the
+        line their own page prints (`_kin_words`), at most
+        `_RELATE_FALLBACK_MAX`.
+
+        Nearest means fewest steps in the line that explains the tie
+        (`kin_relationship`'s path: "wife" is one step, "son's daughter"
+        two), so a husband or wife sits with the parents and children, not
+        after the grandchildren. Ties of one length keep `kinship_relatives`'
+        order: blood first, then the nearer tie by marriage."""
+        kc = self._kinship_context()
+        anchor, graph = kc['anchor'], kc['graph']
+        if not anchor or graph is None or anchor not in self.person_meta:
+            return '', []
+        home_name = self._shown_row(self.person_meta[anchor])['name'] or fmt_id_display(anchor)
+        chart = (self._chart_people() or {}).get('people', {})
+
+        def life(p):
+            return person_life_dates(self.conn, p, kc['life_cache'])
+
+        rows = kinship_relatives(graph, anchor, life=life)
+        out: list[tuple[int, dict]] = []
+        for row in rows:
+            pid = row['pid']
+            meta = self.person_meta.get(pid)
+            if (pid not in self.person_pages or meta is None
+                    or self._shown_row(meta)['id'] != pid
+                    or (not self.linked and self._person_is_redacted(meta))):
+                continue
+            found = self._kin_words(pid)
+            if not found:
+                continue
+            path = kin_relationship(graph, anchor, pid, life=life)['path']
+            steps = path.count("'s ") + 1 if path else 0
+            out.append((steps, {
+                'name': self._shown_row(meta)['name'] or fmt_id_display(pid),
+                'href': _rel_href(self.persons_dir / _page_filename(pid), self.out_dir),
+                'years': (chart.get(pid) or {}).get('y') or '',
+                'words': found[0]}))
+        out.sort(key=lambda r: r[0])     # stable: ties keep the order above
+        return home_name, [line for _steps, line in out[:_RELATE_FALLBACK_MAX]]
+
+    def build_related_page(self) -> None:
+        """Write `related.html` and `data/related-data.js` (`_relate_data`).
+        `vendor/fha-relate.js` works out, in the browser, how any two or
+        three people in `data/chart-data.js` are related, with `fha relate`'s
+        words, and draws a tree of only the people who connect them in the
+        Charts page's boxes. A 2,000-person archive has two million pairs,
+        so no answer is written ahead. Without script the page says so and
+        lists the home person's nearest relatives (`_relate_home_lines`)."""
+        self._page_label = 'related.html'
+        data = self._relate_data()
+        if data is None:
+            return
+        self._write_data_js('related-data.js', 'FHA_RELATE', data,
+                            'the relationship page cannot work out how two people are related')
+        home_name, lines = self._relate_home_lines()
+        self._write_page(self.out_dir / 'related.html', 'related.html', {
+            'root_prefix': '.',
+            'nav_current': 'charts',
+            'relate': {'home_name': home_name, 'lines': lines, 'linked': bool(self.linked)},
+        })
+
     def _make_tree_ctx(self, seed: str, mode: str, max_hops: int | None,
                        page_dir: Path, caption: str, *, initial_depth: int | None = None,
                        home_id: str | None = None, chart_name: str = '') -> dict | None:
@@ -17437,12 +17841,14 @@ class _SiteBuilder:
         preview and workbench read every narrative with a title (drafts
         still cut; fenced words kept).
 
-        Each view: {'slug', 'rel', 'title', 'summary', 'date', 'body',
-        'people', 'places', 'events', 'sources'}. The four lists are the
-        mentions: the frontmatter's link lists, then the links in the
-        published prose, each once, kept only when this build shows the
-        record (a person the shared site withholds is never in them, with
-        no placeholder or count). A narrative that cannot be read, or has no
+        Each view: {'slug', 'rel', 'title', 'summary', 'author', 'date',
+        'created', 'body', 'people', 'places', 'events', 'sources'}. The
+        `author:` byline goes through `_plain_line` like the title, so a
+        linked living author reads `[Living Person]` and a typed name prints
+        as written. The four lists are the mentions: the frontmatter's link
+        lists, then the links in the published prose, each once, kept only
+        when this build shows the record (a person the shared site withholds
+        is never in them, with no placeholder or count). A narrative that cannot be read, or has no
         `title:`, has no page; the build says so once (`fha lint`'s W191
         says the same)."""
         if self._stories_cache is not None:
@@ -17475,7 +17881,8 @@ class _SiteBuilder:
             views[slug] = {'slug': slug, 'rel': rel,
                            'title': self._plain_line(story['title']),
                            'summary': self._plain_line(story['summary']),
-                           'date': story['date'],
+                           'author': self._plain_line(story['author']),
+                           'date': story['date'], 'created': story['created'],
                            'body': text.strip(), **mentions}
         self._stories_cache = views
         return views
@@ -17613,14 +18020,21 @@ class _SiteBuilder:
         return [slug for slug, v in self._sorted_stories() if rid in v[kind]]
 
     def _sorted_stories(self) -> list[tuple[str, dict]]:
-        """The story pages in the order the Stories index lists them: by the
-        years they cover, the latest first (undated last), then by title."""
-        def key(item):
+        """The story pages in the order the Stories index lists them: the
+        newest written first, by `created:` (SPEC §17e); then the stories
+        with no `created:`, by the years they cover, the latest first
+        (undated last); ties by title."""
+        def period(item):
             v = item[1]
             lo = edtf_bounds(v['date'])[0] if v['date'] else None
             year = int(str(lo)[:4]) if lo and str(lo)[:4].isdigit() else None
             return (year is None, -(year or 0), v['title'].lower(), item[0])
-        return sorted(self._story_views().items(), key=key)
+        stories = sorted(self._story_views().items(), key=period)
+        # A stable sort keeps the period order among stories written the
+        # same day; `created:` is YYYY-MM-DD, so the text sorts as the day.
+        written = sorted((i for i in stories if i[1]['created']),
+                         key=lambda i: i[1]['created'], reverse=True)
+        return written + [i for i in stories if not i[1]['created']]
 
     def _story_links(self, slugs: list[str], page_dir: Path) -> list[dict]:
         """[{'title', 'href', 'summary'}] for the given story pages."""
@@ -17689,6 +18103,7 @@ class _SiteBuilder:
         self._write_page(page_dir / f'{slug}.html', 'story.html', {
             'root_prefix': '..', 'nav_current': 'stories',
             'story': {'title': view['title'], 'summary': view['summary'],
+                      'author': view['author'],
                       'years': _story_years(view['date']),
                       'body': self._markup(body), 'sources': sources,
                       'source_count': len(sources), **mentions}})
@@ -17697,7 +18112,8 @@ class _SiteBuilder:
 
     def _newspaper_stories(self, page_dir: Path) -> list[dict]:
         """The Stories index's "Short newspaper stories": every newspaper
-        source the site lists, oldest first, as [{'title', 'href', 'date'}].
+        source the site lists, oldest first, as [{'title', 'href', 'date',
+        'paper'}], `paper` the newspaper it was printed in (`_paper_or_holder`).
         Held to the featured article's gates (`_public_newspapers`), so a
         record naming someone living, even unnamed on its page, is not here."""
         out = []
@@ -17706,6 +18122,7 @@ class _SiteBuilder:
             out.append({'title': self._plain_line(row['title']) or fmt_id_display(sid),
                         'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
                         'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
+                        'paper': self._paper_or_holder(sid),
                         'sort': (str(row['date_min'] or '9999'), sid)})
         out.sort(key=lambda a: a['sort'])
         for a in out:
@@ -17868,12 +18285,14 @@ class _SiteBuilder:
                 continue
             out.append({
                 'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
-                # A link typed into the title or the holder reads as words, a
-                # linked living or restricted person as the redaction label
-                # (`_plain_line`); the card and its list in the page print text.
+                # A link typed into the title or the paper's name reads as
+                # words, a linked living or restricted person as the redaction
+                # label (`_plain_line`); the card and its list print text.
                 'title': self._plain_line(row['title']) or fmt_id_display(sid),
                 'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
-                'where': self._plain_line(str(row['repository'] or '')) or '',
+                # The paper it was printed in (`newspaper:`), else, on a
+                # record from before that field, its `repository:`.
+                'where': self._paper_or_holder(sid),
                 'opening': _opening_lines(transcript['text'], _FEATURED_OPENING_WORDS),
                 'words': words,
                 'sort': (str(row['date_min'] or '9999'), sid),
@@ -17882,6 +18301,36 @@ class _SiteBuilder:
         for a in out:
             del a['sort']
         return out
+
+    def _paper_name(self, sid: str) -> str:
+        """The newspaper a source was printed in, from its `newspaper:`
+        (SPEC §14), as plain words (`_plain_line`), or '' when it names none
+        or its record cannot be read (its own page says so). Read from the
+        record once a build: the index does not carry the field."""
+        if sid not in self._paper_names:
+            name = None
+            row = self.source_meta.get(sid)
+            if row is not None and row['path']:
+                try:
+                    rec = read_record(self.archive_root / row['path'],
+                                      on_decode_error=lambda _p: None)
+                    name = newspaper_name((rec.get('meta') or {}).get('newspaper'))
+                except Exception:
+                    name = None
+            self._paper_names[sid] = self._plain_line(name) or ''
+        return self._paper_names[sid]
+
+    def _paper_or_holder(self, sid: str) -> str:
+        """What the home card and the Stories list print beside a newspaper
+        article: its `newspaper:` (`_paper_name`), else its `repository:`
+        as plain words. Captures made before `newspaper:` existed carry the
+        paper's name in `repository:`, so an archive full of them keeps
+        showing it (SPEC §14). The source page shows the two apart."""
+        paper = self._paper_name(sid)
+        if paper:
+            return paper
+        row = self.source_meta.get(sid)
+        return (self._plain_line(str(row['repository'] or '')) or '') if row is not None else ''
 
     def _family_lines(self) -> list[dict]:
         """"Start with a family line": the family names the site shows the
@@ -19794,6 +20243,8 @@ class _SiteBuilder:
                 # charts.html when there is a home person, and one page per
                 # half century of births.
                 + (1 if self._charts_page_built() else 0) + len(self._birth_periods())
+                # related.html when the Charts page has its data file.
+                + (1 if self._related_page_built() else 0)
                 # one page per written story, and stories.html
                 + len(self._story_views()) + (1 if self._stories_page_built() else 0))
 
@@ -19840,6 +20291,11 @@ class _SiteBuilder:
                 'has_photos': bool(self._galleries()),
                 # The "Charts" link: only when charts.html is built.
                 'has_charts': self._charts_page_built(),
+                # "How are two people related?" links: only when related.html
+                # is built and its pickers have the search list to choose
+                # from. With search off the page is still built for the
+                # "See how" links on person pages, which name both people.
+                'has_related': self.show_search and self._related_page_built(),
                 # The "Stories" link: only when stories.html is built.
                 'has_stories': self._stories_page_built(),
             }
@@ -19919,6 +20375,7 @@ class _SiteBuilder:
         self.build_graves_page()
         self.build_map_page()
         self.build_charts_page()
+        self.build_related_page()
         self.build_discoveries_page()
         if self.show_whats_new:
             self.build_whats_new_page()
@@ -19989,6 +20446,9 @@ class _SiteBuilder:
                 # people born in each half century: cleared so a home person
                 # unset, or a period left empty, loses its page.
                 self.out_dir / 'charts.html', self.born_dir,
+                # The relationship page: cleared so a site left with nobody
+                # to chart loses it.
+                self.out_dir / 'related.html',
                 # Story pages and their index: cleared so a story the owner
                 # stops sharing, or marks private, loses its page.
                 self.stories_dir, self.out_dir / 'stories.html']

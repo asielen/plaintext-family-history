@@ -1293,6 +1293,7 @@ def _scaffold_text(
     restricted: bool = False,
     citation: str | None = None,
     repository: str | None = None,
+    newspaper: str | None = None,
     source_date: str | None = None,
     provenance: str | None = None,
     external_links: list[dict] | None = None,
@@ -1316,7 +1317,7 @@ def _scaffold_text(
     "pointer-only" source (no asset, `external_links` only), in which case the
     `files:` block is omitted rather than written empty.
 
-    `restricted`/`citation`/`repository`/`source_date`/`provenance`/
+    `restricted`/`citation`/`repository`/`newspaper`/`source_date`/`provenance`/
     `external_links`/`source_class` are §14 fields a source-stub sidecar may
     hint (or, for `restricted`, that a `dna` source_type always forces) -
     without passing them through, capture-written metadata in the stub would
@@ -1370,6 +1371,8 @@ def _scaffold_text(
         record_class = 'original'
     lines.append(f'source_class: {record_class}')
     lines.append(f'repository: {_yaml_inline(repository) if repository else "unknown"}')
+    if newspaper:
+        lines.append(f'newspaper: {_yaml_inline(newspaper)}')
     lines.append('citation: >')
     citation_text = citation if citation else title
     lines += [f'  {line}' for line in (citation_text.splitlines() or [''])]
@@ -2718,6 +2721,7 @@ def process_document(
         restricted=source_type == 'dna' or _sidecar_flag(sidecar_meta, 'restricted'),
         citation=_sidecar_str(sidecar_meta, 'citation'),
         repository=_sidecar_str(sidecar_meta, 'repository'),
+        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
         source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name if sidecar else file_path.name),
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         source_class=_sidecar_str(sidecar_meta, 'source_class'),
@@ -2922,6 +2926,7 @@ def process_pointer_only(
         restricted=restricted,
         citation=_sidecar_str(sidecar_meta, 'citation'),
         repository=_sidecar_str(sidecar_meta, 'repository'),
+        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
         source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name),
         provenance=_pointer_provenance(sidecar_meta),
         external_links=external_links,
@@ -3063,6 +3068,7 @@ def process_photo(
         restricted=_sidecar_flag(sidecar_meta, 'restricted'),
         citation=_sidecar_str(sidecar_meta, 'citation'),
         repository=_sidecar_str(sidecar_meta, 'repository'),
+        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
         source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name if sidecar else file_path.name),
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
@@ -3288,6 +3294,7 @@ def process_photo_group(
         restricted=_sidecar_flag(sidecar_meta, 'restricted'),
         citation=_sidecar_str(sidecar_meta, 'citation'),
         repository=_sidecar_str(sidecar_meta, 'repository'),
+        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
         source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name if sidecar else primary.name),
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
@@ -4123,6 +4130,7 @@ def process_bundle(
         restricted=source_type == 'dna' or _sidecar_flag(sidecar_meta, 'restricted'),
         citation=_sidecar_str(sidecar_meta, 'citation'),
         repository=_sidecar_str(sidecar_meta, 'repository'),
+        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
         source_date=source_date or _sidecar_source_date(sidecar_meta, notes_path.name),
         provenance=_sidecar_str(sidecar_meta, 'provenance'),
         # The page a capture came from, with the day it was read. Dropped

@@ -2285,6 +2285,7 @@ class EventRecord:
     sources: list[str] = dataclasses.field(default_factory=list)
     claims: list[str] = dataclasses.field(default_factory=list)
     series: str = ''
+    summary: str = ''
     restricted: Any = None
     created: str | None = None
     purpose: str = ''
@@ -2409,6 +2410,7 @@ def read_event(path: str | Path, on_decode_error=None) -> EventRecord:
     ev.sources = link_field_refs(meta.get('sources'))
     ev.claims = link_field_refs(meta.get('claims'))
     ev.series = str(optional_scalar(meta.get('series')) or '')
+    ev.summary = event_summary_text(meta.get('summary'))
     ev.restricted = meta.get('restricted')
     ev.created = optional_scalar(meta.get('created'))
     ev.purpose = _event_purpose(ev.body)
@@ -13135,11 +13137,26 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str]) -> str
 # key it adds by it.
 SOURCE_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
     'id', 'aliases', 'title', 'source_type', 'source_date', 'source_class',
-    'subtype', 'original_language', 'repository', 'citation', 'people', 'places',
-    'restricted', 'provenance', 'external_links', 'files', 'ai_passes',
+    'subtype', 'original_language', 'repository', 'newspaper', 'citation', 'people',
+    'places', 'restricted', 'provenance', 'external_links', 'files', 'ai_passes',
     'merged_from', 'created',
     'rights', 'physical_location', 'original', 'tested_person', 'provider', 'test_type',
 )
+
+
+def newspaper_name(value: object) -> str | None:
+    """A source's `newspaper:` (SPEC §14), the paper an article was printed
+    in, as one line of text, or None when it is absent, empty or not one
+    line (a list, a mapping, several lines: lint's W193 names those). The
+    paper is its own field because `repository:` says where the clipping is
+    kept, and a citation is free text no tool should take apart."""
+    if isinstance(value, (list, dict, bool)):
+        return None
+    text = optional_scalar(value)
+    if not text or '\n' in text:
+        return None
+    return text
+
 
 # A filename stem ending in a source's id (SPEC §13: `{slug}…_{s-id}.{ext}`).
 FILENAME_SOURCE_ID_RE = re.compile(r'_(S-[0-9a-hjkmnp-tv-z]{10})$', re.I)
@@ -18779,7 +18796,8 @@ class PublicEvent:
     when a damaged marker withholds it; its other links (citations, the
     people shown) are left for the surface's prose renderer. `sources`,
     `claims` and `photos` ((source id, picture path)) are each public on
-    their own by the surface's rules."""
+    their own by the surface's rules. `series` is the owner's `series:`
+    text; a surface lists only the shown events that share it."""
     id: str
     title: str
     kind: str
@@ -18796,6 +18814,12 @@ class PublicEvent:
     # The day the owner made the record (`created:`), as written: the site's
     # "What's new" page lists a new event page in that month.
     created: str | None = None
+    # `series:` as the owner wrote it (SPEC §15a); events whose `series_key`
+    # match are one series, and the site lists the shown ones together.
+    series: str = ''
+    # `summary:`, one line in the owner's words (SPEC §15a), linked names the
+    # copy does not show anonymized as in the title; '' when there is none.
+    summary: str = ''
 
 
 def _event_marker_type(value: Any) -> str | None:
@@ -18933,7 +18957,22 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
         group=event.subjects_form == SUBJECTS_NONE,
         subjects=tuple(links.subjects), people=tuple(people), story=story,
         sources=tuple(sources), claims=claims, photos=tuple(photos),
-        created=None if event.created is None else str(event.created))
+        created=None if event.created is None else str(event.created),
+        series=str(event.series or ''),
+        summary=public_event_summary(
+            event.summary, lambda text: _event_anonymize_links(text, rules, shown_as)))
+
+
+def public_event_summary(summary: str, anonymize: Callable[[str], str]) -> str:
+    """The `summary:` line a shared copy may print (SPEC §9, §15a): read the
+    way its story is (`public_prose`), so words fenced private and an
+    unaccepted AI draft stay home, and a linked person the copy does not
+    show is anonymized. '' when nothing is left, or when a damaged marker
+    withholds it."""
+    if not summary:
+        return ''
+    text = public_prose(summary, drop_private=True, anonymize=anonymize)
+    return ' '.join((text or '').split())
 
 
 def _event_public_story(story: str, rules: EventPrivacyRules,
@@ -21605,7 +21644,7 @@ PERSON_FREE_TEXT_FIELDS = {
 }
 SOURCE_FREE_TEXT_FIELDS = {
     'aliases': TEXT, 'title': TEXT, 'subtype': TEXT, 'repository': TEXT,
-    'citation': TEXT, 'provenance': TEXT, 'provider': TEXT,
+    'newspaper': TEXT, 'citation': TEXT, 'provenance': TEXT, 'provider': TEXT,
     'files': {'note': TEXT},
     'rights': {'holder': TEXT},
     'physical_location': {'holder': TEXT},
@@ -22262,14 +22301,19 @@ def narrative_paths(archive_root: str | Path) -> list[Path]:
 def read_narrative(path: str | Path) -> dict:
     """One narrative as written (SPEC §17e).
 
-    Returns `{'path', 'meta', 'body', 'title', 'summary', 'date', 'share',
-    'restricted', 'people', 'places', 'events', 'sources', 'problems'}`.
-    `share` is True only for a written `share: true`; the link lists hold the
-    targets as written (`link_field_refs`). `problems` is a list of plain
-    sentences, one per thing the owner should fix; empty when it reads."""
+    Returns `{'path', 'meta', 'body', 'title', 'summary', 'author', 'date',
+    'created', 'share', 'restricted', 'people', 'places', 'events', 'sources',
+    'problems'}`. `share` is True only for a written `share: true`; the link
+    lists hold the targets as written (`link_field_refs`). `author` is the
+    byline as typed (a plain name or a `[[p-…]]` link), for the site to read
+    through its anonymizer. `created` is the day the story was written down,
+    as `YYYY-MM-DD`, which orders the newest stories first. `problems` is a
+    list of plain sentences, one per thing the owner should fix; empty when
+    it reads."""
     path = Path(path)
     out: dict = {'path': path, 'meta': {}, 'body': '', 'title': '', 'summary': None,
-                 'date': None, 'share': False, 'restricted': None, 'problems': []}
+                 'author': None, 'date': None, 'created': None, 'share': False,
+                 'restricted': None, 'problems': []}
     for key in _NARRATIVE_LINK_KEYS:
         out[key] = []
     try:
@@ -22299,6 +22343,28 @@ def read_narrative(path: str | Path) -> dict:
             out['summary'] = str(summary).strip() or None
         else:
             out['problems'].append('`summary:` should be one sentence on one line')
+    author = meta.get('author')
+    if isinstance(author, list) and len(author) == 1 and isinstance(author[0], list):
+        # An unquoted `author: [[p-…|Name]]` reads as a list in a list.
+        author = yaml_list_link_text(author)
+    if author is not None:
+        if isinstance(author, (str, int, float)) and '\n' not in str(author).strip():
+            out['author'] = str(author).strip() or None
+        else:
+            out['problems'].append(
+                '`author:` should be the name of whoever wrote the story, on one line, '
+                'like `author: Alex Bradford`')
+    created = meta.get('created')
+    if created is not None and str(created).strip():
+        # YAML reads an unquoted 2026-12-04 as a date; a quoted one is text.
+        if isinstance(created, datetime.date) and not isinstance(created, datetime.datetime):
+            out['created'] = created.isoformat()
+        elif isinstance(created, str) and _is_calendar_day(created.strip()):
+            out['created'] = created.strip()
+        else:
+            out['problems'].append(
+                f'`created: {created}` is not a day the archive can read; write the day '
+                'the story was written like `created: 2026-12-04`')
     if 'share' in meta:
         if isinstance(meta['share'], bool):
             out['share'] = meta['share']
@@ -22326,9 +22392,28 @@ def read_narrative(path: str | Path) -> dict:
     return out
 
 
+def _is_calendar_day(text: str) -> bool:
+    """`text` is one real day written `YYYY-MM-DD`."""
+    try:
+        return datetime.date.fromisoformat(text).isoformat() == text
+    except ValueError:
+        return False
+
+
 def narrative_is_restricted(narrative: dict) -> bool:
     """The narrative carries a `restricted:` marker (any value but false)."""
     return narrative.get('restricted') not in (None, False, '', 'false')
+
+
+def event_summary_text(value: object) -> str:
+    """An event's `summary:` (SPEC §15a) as the site shows it: one line of
+    the owner's own text, or '' when there is none, or when it is a list or
+    runs over several lines (lint W193 names that), so nothing is guessed
+    from the story."""
+    if isinstance(value, (list, dict)):
+        return ''
+    text = str(optional_scalar(value) or '').strip()
+    return '' if '\n' in text else text
 
 
 def series_key(value: object) -> str:
@@ -25610,18 +25695,24 @@ def kinship_relatives(graph: KinshipGraph, pid: str, *,
 
 
 def person_life_dates(conn: sqlite3.Connection, pid: str,
-                      cache: dict | None = None) -> dict:
+                      cache: dict | None = None,
+                      claim_ok: Callable[[Any, Any, Any], bool] | None = None) -> dict:
     """{'born': (lo, hi) | None, 'died': (lo, hi) | None}: the earliest and
     latest day the person's own accepted, non-negated birth and death claims
     allow, the widest span when two records disagree. A record that names
     the person as a parent or witness does not count (`claim_is_own_vital`),
     and neither does a baptism or burial: each only bounds the event from
     one side. `cache` is claim_is_own_vital's. Feeds `marriage_answer`'s
-    step-parent date rule as its `life` callable."""
+    step-parent date rule as its `life` callable.
+
+    `claim_ok(claim_id, source_id, status)`, when given, is asked once per
+    claim, and a claim it refuses is not read: the family site's shared
+    build passes its own rule, so a sealed birth record never sets a date
+    the site writes into a data file."""
     out: dict = {'born': None, 'died': None}
     for ctype, key in (('birth', 'born'), ('death', 'died')):
         rows = conn.execute(
-            '''SELECT DISTINCT c.id, c.date_min, c.date_max FROM claims c
+            '''SELECT DISTINCT c.id, c.date_min, c.date_max, c.source_id, c.status FROM claims c
                JOIN claim_persons cp ON cp.claim_id = c.id
                WHERE cp.person_id = ? AND c.type = ? AND c.status = 'accepted'
                  AND COALESCE(c.negated, 0) = 0
@@ -25629,7 +25720,10 @@ def person_life_dates(conn: sqlite3.Connection, pid: str,
             (pid, ctype)).fetchall()
         los, his = [], []
         for row in rows:
-            cid, dmin, dmax = (tuple(row.values()) if isinstance(row, dict) else tuple(row))[:3]
+            cid, dmin, dmax, sid, status = (
+                tuple(row.values()) if isinstance(row, dict) else tuple(row))[:5]
+            if claim_ok is not None and not claim_ok(cid, sid, status):
+                continue
             if not claim_is_own_vital(conn, pid, cid, ctype, cache):
                 continue
             lo, hi = _kin_bounds((dmin, dmax))

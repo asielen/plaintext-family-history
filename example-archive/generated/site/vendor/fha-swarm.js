@@ -11,7 +11,7 @@
  *
  * The data sits in the page itself, in a <script type="application/json"
  * class="swarm-data"> written by fha site: {name, nodes: [{id, n name,
- * r relationship words, g group, s shared sources, p shared photographs,
+ * rel relationship words, g group, s shared sources, p shared photographs,
  * u page link or null}]}. It has already been through the site's privacy
  * rules, so nothing here decides what is private. Nothing is fetched, so
  * the page works from file://.
@@ -109,6 +109,15 @@
     return parts.join(', ');
   }
 
+  /* How a bubble is related to the page's person, in words, for its tip. */
+  function relText(d) { return d.rel || 'named in the same records'; }
+
+  /* What a screen reader says for a bubble: "Margaret Cole, wife, 3 shared
+     sources". */
+  function ariaLabel(d) {
+    return d.n + (d.rel ? ', ' + d.rel : '') + ', ' + countsText(d) + (d.u ? '' : ', no page yet');
+  }
+
   function draw(d3, box) {
     var holder = box.querySelector('.swarm-data');
     var chart = box.querySelector('.swarm-chart');
@@ -144,9 +153,7 @@
       .attr('class', function (d) { return 'swarm-node swarm-' + d.g + (d.u ? '' : ' swarm-nopage'); })
       .attr('tabindex', function (d) { return d.u ? 0 : null; })
       .attr('role', function (d) { return d.u ? 'link' : null; })
-      .attr('aria-label', function (d) {
-        return d.n + (d.r ? ', ' + d.r : '') + ', ' + countsText(d) + (d.u ? '' : ', no page yet');
-      });
+      .attr('aria-label', ariaLabel);
     node.append('circle').attr('r', function (d) { return d.r; });
     node.filter(function (d) { return d.r >= 18; }).append('text').attr('dy', '0.35em')
       .text(function (d) { return d.n.split(' ')[0]; });
@@ -158,7 +165,7 @@
       tip.appendChild(b);
       var rel = document.createElement('span');
       rel.className = 'swarm-rel';
-      rel.textContent = d.r || 'named in the same records';
+      rel.textContent = relText(d);
       tip.appendChild(rel);
       tip.appendChild(document.createElement('br'));
       tip.appendChild(document.createTextNode(countsText(d)));
@@ -202,7 +209,8 @@
   }
 
   var api = { GROUPS: GROUPS, FLOOR: FLOOR, RINGS: RINGS, W: W, H: H, HUB: HUB,
-              sized: sized, layout: layout, countsText: countsText };
+              sized: sized, layout: layout, countsText: countsText,
+              relText: relText, ariaLabel: ariaLabel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 
   if (typeof document !== 'undefined' && global.d3) {

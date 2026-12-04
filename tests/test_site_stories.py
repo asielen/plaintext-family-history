@@ -23,6 +23,7 @@ import re
 import shutil
 import sys
 import tempfile
+import traceback
 import unittest
 from pathlib import Path
 
@@ -339,17 +340,20 @@ class StoryTitleSummaryPrivacyTests(_Stories):
 
 class NewspaperCardPrivacyTests(_Stories):
     """The home page's featured article and the Stories page's short
-    newspaper stories print a record's title and where it is held. A link
-    typed into either reads as words, and a linked living or restricted
-    person never by name or code."""
+    newspaper stories print a record's title and the paper it was printed
+    in. A link typed into either reads as words, and a linked living or
+    restricted person never by name or code."""
 
-    def test_links_in_a_newspaper_title_and_holder(self):
-        self._seed_source('s-2222222222', f'Hunters home, with [[{LIVE}|Larry Larrimore]] '
-                          f'and [[{SECRET}|Sam Samsonite]]', source_type='newspaper',
-                          people=(THOMAS,))
-        self.conn.execute('UPDATE sources SET repository = ?, date_edtf = ?, date_min = ? '
-                          'WHERE id = ?', (f'Scrapbook of [[{LIVE}|Larry Larrimore]]',
-                                           '1883', '1883', 's-2222222222'))
+    def test_links_in_a_newspaper_title_and_paper(self):
+        sid = 's-2222222222'
+        title = (f'Hunters home, with [[{LIVE}|Larry Larrimore]] and '
+                 f'[[{SECRET}|Sam Samsonite]]')
+        self._seed_source(sid, title, source_type='newspaper', people=(THOMAS,),
+                          frontmatter=(f'---\nid: {sid}\ntitle: "{title}"\nsource_type: newspaper\n'
+                                       f'newspaper: "Scrapbook of [[{LIVE}|Larry Larrimore]]"\n'
+                                       '---\n\n## Claims\n'))
+        self.conn.execute('UPDATE sources SET date_edtf = ?, date_min = ? WHERE id = ?',
+                          ('1883', '1883', sid))
         rel = 'documents/newspaper/s-2222222222.txt'
         (self.archive_root / 'documents' / 'newspaper').mkdir(parents=True)
         (self.archive_root / rel).write_bytes((' '.join(['word'] * 200)).encode('utf-8'))
@@ -363,14 +367,18 @@ class NewspaperCardPrivacyTests(_Stories):
                 self.assertNotIn(hidden, page, page_rel)
         self.assertIn('[Living Person] and [Restricted Person]', self.page('stories.html'))
 
-    def test_a_labelled_private_place_in_a_newspaper_title_and_holder(self):
+    def test_a_labelled_private_place_in_a_newspaper_title_and_paper(self):
+        sid = 's-2222222222'
         self.conn.execute('INSERT INTO places(id, name, within, restricted) VALUES (?,?,?,?)',
                           ('l-hhhhhhhhhh', '9 Hidden Lane', FAIRVIEW, 'true'))
-        self._seed_source('s-2222222222', 'Fire at [[l-hhhhhhhhhh|9 Hidden Lane]]',
-                          source_type='newspaper', people=(THOMAS,))
-        self.conn.execute('UPDATE sources SET repository = ?, date_edtf = ?, date_min = ? '
-                          'WHERE id = ?', ('Kept at [[l-hhhhhhhhhh|9 Hidden Lane]]',
-                                           '1883', '1883', 's-2222222222'))
+        self._seed_source(sid, 'Fire at [[l-hhhhhhhhhh|9 Hidden Lane]]',
+                          source_type='newspaper', people=(THOMAS,),
+                          frontmatter=(f'---\nid: {sid}\ntitle: "Fire at [[l-hhhhhhhhhh|9 Hidden Lane]]"\n'
+                                       'source_type: newspaper\n'
+                                       'newspaper: "Kept at [[l-hhhhhhhhhh|9 Hidden Lane]]"\n'
+                                       '---\n\n## Claims\n'))
+        self.conn.execute('UPDATE sources SET date_edtf = ?, date_min = ? WHERE id = ?',
+                          ('1883', '1883', sid))
         rel = 'documents/newspaper/s-2222222222.txt'
         (self.archive_root / 'documents' / 'newspaper').mkdir(parents=True)
         (self.archive_root / rel).write_bytes((' '.join(['word'] * 200)).encode('utf-8'))
@@ -382,6 +390,143 @@ class NewspaperCardPrivacyTests(_Stories):
             self.assertIn('Fire at Fairview', page, page_rel)
             self.assertNotIn('Hidden Lane', page, page_rel)
         self.assertIn('Kept at Fairview', self.page('index.html'))
+
+
+class NewspaperNameTests(_Stories):
+    """A newspaper record's `newspaper:` (SPEC §14) names the paper it was
+    printed in. The home page's card, the Stories page and the record's own
+    page show it; `repository:` is where the clipping is kept, which the
+    card no longer shows."""
+
+    def _article(self, sid: str, paper_line: str) -> None:
+        self._seed_source(sid, 'Hunters return', source_type='newspaper', people=(THOMAS,),
+                          frontmatter=(f'---\nid: {sid}\ntitle: Hunters return\n'
+                                       'source_type: newspaper\n'
+                                       'repository: family collection (clipping)\n'
+                                       f'{paper_line}---\n\n## Claims\n'))
+        self.conn.execute('UPDATE sources SET repository = ?, date_edtf = ?, date_min = ? '
+                          'WHERE id = ?', ('family collection (clipping)', '1883', '1883', sid))
+        rel = f'documents/newspaper/{sid}.txt'
+        (self.archive_root / 'documents' / 'newspaper').mkdir(parents=True, exist_ok=True)
+        (self.archive_root / rel).write_bytes((' '.join(['word'] * 200)).encode('utf-8'))
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          (sid, rel, 'transcript'))
+
+    def test_the_paper_shows_on_the_card_the_stories_page_and_the_source_page(self):
+        self._article('s-2222222222', 'newspaper: Fairview Champion\n')
+        self._run()
+        home = self.page('index.html')
+        card = re.search(r'<section class="featured-article".*?</section>', home, re.S).group(0)
+        self.assertIn('Fairview Champion', card)
+        self.assertNotIn('family collection', card)
+        stories = self.page('stories.html')
+        self.assertIn('<span class="index-line">Fairview Champion</span>', stories)
+        source = self.page('sources/s-2222222222.html')
+        self.assertIn('Newspaper</dt><dd>Fairview Champion</dd>', source)
+        self.assertIn('family collection (clipping)', source)   # still "Held at"
+
+    def test_an_older_record_with_no_paper_line_shows_its_repository(self):
+        # Captures made before `newspaper:` existed carry the paper in
+        # `repository:`; the card and the Stories list keep showing it. The
+        # record's own page has no "Newspaper" line, only "Held at".
+        self._article('s-2222222222', '')
+        self._run()
+        card = re.search(r'<section class="featured-article".*?</section>',
+                         self.page('index.html'), re.S).group(0)
+        self.assertIn('family collection (clipping)', card)
+        self.assertIn('<span class="index-line">family collection (clipping)</span>',
+                      self.page('stories.html'))
+        source = self.page('sources/s-2222222222.html')
+        self.assertNotIn('Newspaper</dt>', source)
+        self.assertIn('family collection (clipping)', source)
+
+    def test_each_record_is_read_once_for_its_paper(self):
+        # The source page already reads every record; the paper's name comes
+        # from that reading, so no record is opened a second time for it
+        # (a 7,000-source archive would pay for it on every build).
+        self._article('s-2222222222', 'newspaper: Fairview Champion\n')
+        callers = []
+        real = site.read_record
+
+        def counting(path, *a, **kw):
+            callers.append(traceback.extract_stack()[-2].name)
+            return real(path, *a, **kw)
+        with unittest.mock.patch.object(site, 'read_record', counting):
+            self._run()
+        self.assertNotIn('_paper_name', callers)
+        self.assertIn('Fairview Champion', self.page('index.html'))
+
+
+class StoryBylineTests(_Stories):
+    """A story's `author:` (SPEC §17e) is its byline, shown only when given.
+    A typed name prints as written; a linked person goes through the same
+    reader as the title, so a living author reads `[Living Person]`
+    (SPEC §2 principle 6)."""
+
+    def test_a_typed_author_prints_as_written(self):
+        self.story('trip', 'Words.', extra='author: Alex Bradford\n')
+        self._run()
+        self.assertIn('<p class="story-byline">By Alex Bradford</p>',
+                      self.page('stories/trip.html'))
+
+    def test_no_author_means_no_byline(self):
+        self.story('trip', 'Words.')
+        self._run()
+        self.assertNotIn('story-byline', self.page('stories/trip.html'))
+
+    def test_a_linked_dead_author_reads_as_their_name(self):
+        self.story('trip', 'Words.', extra=f'author: "[[{THOMAS}]]"\n')
+        self._run()
+        self.assertIn('By Thomas Hartley</p>', self.page('stories/trip.html'))
+
+    def test_an_unquoted_linked_author_still_shows(self):
+        self.story('trip', 'Words.', extra=f'author: [[{THOMAS}|Tom Hartley]]\n')
+        self._run()
+        self.assertIn('By Tom Hartley</p>', self.page('stories/trip.html'))
+        self.story('trip', 'Words.', extra=f'author: [[{LIVE}|Larry Larrimore]]\n')
+        self._run()
+        page = self.page('stories/trip.html')
+        self.assertIn('By [Living Person]</p>', page)
+        self.assertNotIn('Larrimore', page)
+
+    def test_a_linked_living_or_restricted_author_is_never_named(self):
+        for pid, name, label in ((LIVE, 'Larry Larrimore', '[Living Person]'),
+                                 (SECRET, 'Sam Samsonite', '[Restricted Person]')):
+            with self.subTest(who=name):
+                self.story('trip', 'Words.', extra=f'author: "[[{pid}|{name}]]"\n')
+                self._run()
+                page = self.page('stories/trip.html')
+                self.assertIn(f'By {label}</p>', page)
+                for hidden in (pid, '[[', *name.split()):
+                    self.assertNotIn(hidden, page)
+                # The owner's own preview keeps the name.
+                self._run(linked=True)
+                self.assertIn(f'By {name}</p>', self.page('stories/trip.html'))
+
+
+class StoryOrderTests(_Stories):
+    """"Latest stories" on the home page and the Stories page list the
+    newest written first, by `created:`; stories with none follow, by the
+    years they cover, as before."""
+
+    def test_newest_written_first_then_the_rest_by_period(self):
+        folder = self.archive_root / 'notes' / 'narratives'
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, date, created in (('older', '1900', '2026-01-05'),
+                                    ('newer', '1800', '2026-06-01'),
+                                    ('late', '1950', None),
+                                    ('early', '1850', None)):
+            line = f'created: {created}\n' if created else ''
+            (folder / f'{name}.md').write_bytes(
+                (f'---\ntitle: The {name} story\ndate: {date}\nshare: true\n{line}---\n\n'
+                 'Words.\n').encode('utf-8'))
+        self._run()
+
+        def order(page: str) -> list[str]:
+            return re.findall(r'href="(?:\./)?stories/(\w+)\.html"', page)
+        self.assertEqual(order(self.page('stories.html')), ['newer', 'older', 'late', 'early'])
+        home = [s for s in order(self.page('index.html')) if s != 'index']
+        self.assertEqual(home[:3], ['newer', 'older', 'late'])
 
 
 class ExampleArchiveStoryTests(unittest.TestCase):
@@ -404,6 +549,8 @@ class ExampleArchiveStoryTests(unittest.TestCase):
             self.assertIn('How the Hartleys came to Fairview', page)
             self.assertIn('Fig. 1.', page)
             self.assertIn('Hartley-Cole wedding', page)
+            self.assertIn('By Alex Bradford', page)       # a typed byline prints as written
+            self.assertIn('Fairview Champion', (out / 'stories.html').read_text(encoding='utf-8'))
             for rel in ('places/l-7c1a9f4e22.html', 'events/e-5h4rq3mh5j.html', 'stories.html',
                         'persons/p-de957bcda1.html',
                         'index.html'):

@@ -173,8 +173,10 @@
     --branch-1: var(--clay);  --branch-2: var(--sage);   --branch-3: var(--ochre);
     --branch-4: var(--navy);  --branch-5: var(--rose);   --branch-6: var(--crimson);
     --branch-7: var(--warm-grey);
-    --swarm-immediate: var(--accent);  --swarm-close: var(--ochre);
-    --swarm-family:    var(--sage);    --swarm-other: var(--navy);
+    /* Lighter than the dark named colours, so each bubble stands out from
+       the dark sheet. */
+    --swarm-immediate: #e0695f;  --swarm-close: #d1ad62;
+    --swarm-family:    #93a37c;  --swarm-other: #8b9bb6;
     --tree-blue:  #22303f;
     --tree-lilac: #33283d;
   }
@@ -391,6 +393,7 @@ ul.family-lines { list-style: none; padding: 0; margin: var(--space-3) 0 0;
    "In this story" beside it on a wide screen and under it on a phone. A
    figure in a story is numbered ("Fig. 1") and links its photo page. */
 .story-summary { font-size: var(--text-lg); max-width: var(--measure-prose); margin: var(--space-2) 0 var(--space-1); }
+.story-byline { color: var(--muted); font-size: var(--text-sm); margin: 0 0 var(--space-1); }
 .story-years { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
 .story-layout { display: flex; flex-wrap: wrap; gap: var(--space-5) var(--space-7); align-items: flex-start; }
 .story-body { flex: 999 1 30rem; min-width: 0; }
@@ -780,6 +783,15 @@ table.claims thead th { background: none; border-bottom: 1px solid var(--rule);
    beside it always works). */
 .place-map { margin: var(--space-4) 0 var(--space-6); max-width: var(--measure); }
 .place-map iframe { display: block; width: 100%; height: 20rem; border: 1px solid var(--rule-strong); }
+/* An event page's rail: "Part of a series", the other events in date
+   order on light rules, this one in bold with no fill. */
+.event-series .facts-head { margin-top: 0; border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
+.series-list { list-style: none; margin: 0; padding: 0; font-size: var(--text-sm); }
+.series-list li { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+.series-list li.series-this { font-weight: 700; }
+.series-date { display: block; color: var(--muted); font-size: var(--text-xs); font-weight: 400;
+               font-variant-numeric: tabular-nums; }
+.event-claims { padding-left: 1.2em; }
 
 /* Statuses read as words in the status ink, not tinted pills */
 .status { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
@@ -1046,6 +1058,23 @@ a.ftree-node:hover { border-color: var(--link); }
 .family-chart .chart-line { fill: none; stroke: var(--rule-strong); stroke-width: 1.2; }
 .family-chart .chart-line-weak { stroke-dasharray: 6 2 1 2; }
 .family-chart .chart-line-guess { stroke-dasharray: 1 3; }
+.family-chart .chart-line-other { stroke-dasharray: 8 4; }
+/* The relationship page (related.html, vendor/fha-relate.js): the answer in
+   serif, then a tree of only the people who connect them in the Charts
+   page's boxes, each box a link to that person's page. */
+.relate-link { margin: var(--space-1) 0 var(--space-3); font-size: var(--text-sm); }
+.relate-answer { margin-top: var(--space-4); }
+.relate-words { font-family: var(--font-serif); font-size: var(--text-xl); line-height: 1.35; margin: var(--space-2) 0; }
+.relate-routes { margin: var(--space-2) 0; padding-left: var(--space-5); }
+.relate-routes li { margin: var(--space-1) 0; }
+.relate-tree { margin-top: var(--space-4); }
+.relate-tree:empty { display: none; }
+.relate-key { margin-top: var(--space-2); }
+.family-chart.chart-relate a { cursor: pointer; }
+.family-chart.chart-relate a:focus-visible rect { stroke: var(--link); stroke-width: 2.5; }
+.family-chart.chart-relate a:hover rect { stroke: var(--link); }
+.kin-see-how { font-size: var(--text-sm); white-space: nowrap; }
+@media print { .relate-tools, .relate-link, .kin-see-how { display: none !important; } }
 .family-chart .chart-selected rect, .family-chart .chart-selected path,
 .family-chart .chart-node:focus-visible rect, .family-chart .chart-node:focus-visible path { stroke: var(--link); stroke-width: 2.5; }
 .chart-print-head { display: none; border-top: 1px solid var(--ink); padding-top: var(--space-1);

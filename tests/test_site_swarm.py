@@ -129,7 +129,7 @@ class SwarmGroupTests(_SwarmBase):
 
 class SwarmRaisedByTests(_SwarmBase):
     """A parent who raised the child is immediate family, whatever the
-    paper calls the tie; a step-parent is other family for now."""
+    paper calls the tie: adoptive, foster or step."""
 
     def _tie(self, child, parent, subtype, cid):
         self._seed_source('s-' + cid[2:], 'Court record', source_type='court')
@@ -138,21 +138,30 @@ class SwarmRaisedByTests(_SwarmBase):
         self._seed_rel(child, 'parent', parent, claim_id=cid)
         self._seed_rel(parent, 'child', child, claim_id=cid)
 
-    def test_adoptive_and_foster_ties_are_immediate_and_step_is_not(self):
+    def test_adoptive_foster_and_step_ties_are_immediate(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')
         self._seed_person('p-cccccccccc', 'Adoptive Father', surname='Webb')
         self._seed_person('p-dddddddddd', 'Foster Son', surname='Pryor')
         self._seed_person('p-eeeeeeeeee', 'Step Mother', surname='Ames', sex='F')
+        self._seed_person('p-ffffffffff', 'Step Son', surname='Ames')
+        # A stepmother the records show only as his father's later wife.
+        self._seed_person('p-gggggggggg', 'Birth Father', surname='Hartley')
+        self._seed_person('p-hhhhhhhhhh', 'Fathers Wife', surname='Denton', sex='F')
+        self._seed_person('p-jjjjjjjjjj', 'Neighbour Ned', surname='Holt')
         self._tie(T, 'p-cccccccccc', 'adoptive', 'c-1111111111')
         self._tie('p-dddddddddd', T, 'foster', 'c-2222222222')
         self._tie(T, 'p-eeeeeeeeee', 'step', 'c-3333333333')
-        self._seed_source('s-9999999999', 'Family letters', source_type='letter',
-                          people=(T, 'p-cccccccccc', 'p-dddddddddd', 'p-eeeeeeeeee'))
+        self._tie('p-ffffffffff', T, 'step', 'c-4444444444')
+        self._parent(T, 'p-gggggggggg')
+        self._spouses('p-gggggggggg', 'p-hhhhhhhhhh')
+        everyone = (T, 'p-cccccccccc', 'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff',
+                    'p-hhhhhhhhhh', 'p-jjjjjjjjjj')
+        self._seed_source('s-9999999999', 'Family letters', source_type='letter', people=everyone)
         self._run(linked=False)
         groups = {name: n['g'] for name, n in self._by_name().items()}
-        self.assertEqual(groups['Adoptive Father'], 'immediate')
-        self.assertEqual(groups['Foster Son'], 'immediate')
-        self.assertEqual(groups['Step Mother'], 'family')
+        for name in ('Adoptive Father', 'Foster Son', 'Step Mother', 'Step Son', 'Fathers Wife'):
+            self.assertEqual(groups[name], 'immediate', name)
+        self.assertEqual(groups['Neighbour Ned'], 'other')
 
 
 class SwarmCountTests(_SwarmBase):

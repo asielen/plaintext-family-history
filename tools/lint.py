@@ -184,6 +184,7 @@ from _lib import (
     site_photo_settings, album_name_key, album_keyword_name, is_publish_keyword,
     is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
+    newspaper_name,                 # W193: a source's `newspaper:` (SPEC §14)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
     source_original_problem,        # W182: a source `original:` the tools cannot read
     source_documents_layout,        # W183, W184: SPEC §12.1's rule, the one reorganize moves by
@@ -6209,8 +6210,9 @@ def _id_like(ref: str) -> bool:
 def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
     """W191 a narrative the site cannot read, or one linking a record that is
     not in the archive; W192 a `## Household` block the tools cannot read, or
-    a row linking a person who is not in the archive; W193 a person's
-    `summary:` or an event's `series:` that is not one line of text."""
+    a row linking a person who is not in the archive; W193 a person's or an
+    event's `summary:`, an event's `series:` or a source's `newspaper:` that
+    is not one line of text."""
     known = set(registry.all_known_ids())
     # An ID kept in a record's aliases: (a source merged into another, SPEC
     # §9) still resolves, so a story naming it is pointed at the survivor
@@ -6228,7 +6230,8 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
         fm = FRONT_RE.match(_read_text_quietly(path))
         if fm:
             _check_frontmatter_text_cut_by_hash(path, fm.group(1),
-                                                {'title': TEXT, 'summary': TEXT}, findings)
+                                                {'title': TEXT, 'summary': TEXT,
+                                                 'author': TEXT}, findings)
         for key in ('people', 'places', 'events', 'sources'):
             for ref in narrative[key]:
                 if _id_like(ref) and normalize_id(ref) not in known:
@@ -6257,7 +6260,22 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
                 f'Person {pid}: `summary:` should be one sentence on one line, like '
                 '`summary: Railroad bookkeeper who raised three children in Fairview.`, '
                 'so the site can show it under the name.'))
+    for sid, meta in sorted(registry.source_meta.items()):
+        if not isinstance(meta, dict) or meta.get('newspaper') is None:
+            continue
+        value = meta.get('newspaper')
+        if optional_scalar(value) is not None and newspaper_name(value) is None:
+            findings.append(Finding('W', 'W193', registry.source_paths.get(sid),
+                f'Source {sid}: `newspaper:` should be the name of the paper on one line, '
+                'like `newspaper: Fairview Champion`, so the site can show it.'))
     for event in registry.events:
+        summary = (getattr(event, 'meta', None) or {}).get('summary')
+        if summary is not None and (isinstance(summary, (list, dict))
+                                    or '\n' in str(summary).strip()):
+            findings.append(Finding('W', 'W193', event.path,
+                f'Event {event.id or event.path.name}: `summary:` should be one sentence on one '
+                'line, like `summary: Thomas and Margaret marry in Fairview early in 1871.`, so '
+                'the site can show it under the title.'))
         value = (getattr(event, 'meta', None) or {}).get('series')
         if isinstance(value, (list, dict)):
             findings.append(Finding('W', 'W193', event.path,
@@ -6267,7 +6285,8 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
         fm = FRONT_RE.match(_read_text_quietly(event.path))
         if fm:
             _check_frontmatter_text_cut_by_hash(event.path, fm.group(1),
-                                                {'title': TEXT, 'series': TEXT}, findings)
+                                                {'title': TEXT, 'series': TEXT, 'summary': TEXT},
+                                                findings)
 
 
 # ── W200: the homepage text's links to sections that moved ────────────────

@@ -6,6 +6,7 @@ source_type: newspaper
 source_date: 1871-03
 source_class: original
 repository: family collection (clipping)
+newspaper: Fairview Champion
 citation: >
   "Married. Hartley - Cole," Fairview Champion, Fairview, Kansas, March 1871; issue date cut off the clipping (fictional example record).
 people:

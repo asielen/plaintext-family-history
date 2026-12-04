@@ -6,6 +6,7 @@ source_type: newspaper
 source_date: '2015-11-07'
 source_class: original
 repository: family collection (clipping)
+newspaper: Fairview Gazette
 citation: >
   "James Robert Bradford, 1955-2015," Fairview Gazette, 7 November 2015, p. 4 (fictional example record).
 people:

@@ -9,6 +9,7 @@
 <article class="index-page" data-index="people">
   <h1>People</h1>
   <p class="index-lede">{% if show_search %}Find someone by name, or open a family name to see everyone who carried it.{% else %}Open a family name to see everyone who carried it.{% endif %}{% if not linked %} Living people are not listed.{% endif %}</p>
+  {% if has_related %}<p class="relate-link"><a href="related.html">How are two people related?</a></p>{% endif %}
   {% if show_search %}
   <div class="index-tools" data-index-tools hidden>
     {{ idx.search_box('Find a person by name', 'Search ' ~ ('{:,}'.format(count)) ~ (' person' if count == 1 else ' people') ~ ' by name') }}
