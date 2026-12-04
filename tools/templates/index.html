@@ -1,25 +1,47 @@
 {% extends "base.html" %}
 {% block title %}{{ site_title }}{% endblock %}
 {% block banner %}
-  {% if hero %}
-  <div class="site-hero{% if not hero.image %} site-hero-default{% endif %}"{% if not hero.image %} aria-hidden="true"{% endif %}>
+  {#- The banner photograph (site.hero). Its words sit on the sheet below. -#}
+  <div class="site-hero{% if not hero.image %} site-hero-default{% endif %}" aria-hidden="true">
     {% if hero.image %}<img src="{{ hero.image }}" alt="">{% endif %}
-    {% if hero.title or hero.tagline %}
-    <div class="site-hero-text">
-      {% if hero.title %}<div class="site-hero-title">{{ hero.title }}</div>{% endif %}
-      {% if hero.tagline %}<div class="site-hero-tagline">{{ hero.tagline }}</div>{% endif %}
-    </div>
-    {% endif %}
   </div>
-  {% else %}
-  <div class="site-hero site-hero-default" aria-hidden="true"></div>
-  {% endif %}
 {% endblock %}
 {% block content %}
+{#- The home page (TOOLING §12, "Home"): a few clear ways in and one real
+    piece of the family's history. Nothing here is listed in full; the
+    People, Places and Sources pages do that. Every name and count is one
+    the site already shows. -#}
 <article class="home">
 
-  <h1>{{ site_title }}{% if workbench %}
-    <a class="wb-fix" href="#" data-wb-open="tpl-edit-home" style="font-size:1rem;font-weight:400">edit intro&hellip;</a>{% endif %}</h1>
+  <div class="home-top">
+    <div class="home-welcome">
+      {% if hero.title %}<p class="page-kind home-family">{{ hero.title }}</p>{% endif %}
+      <h1>{{ site_title }}{% if workbench %}
+        <a class="wb-fix" href="#" data-wb-open="tpl-edit-home" style="font-size:1rem;font-weight:400">edit intro&hellip;</a>{% endif %}</h1>
+      {% if hero.tagline %}<p class="home-lede">{{ hero.tagline }}</p>{% endif %}
+      {% if show_search %}
+      {#- The same search file as the box in the header; without script,
+          Enter opens search.html with the words. -#}
+      <form class="site-search home-search" action="search.html" method="get" role="search" data-root=".">
+        <label for="home-q" class="visually-hidden">Search this site</label>
+        <input id="home-q" name="q" type="search" placeholder="Search a name, a town, a record" autocomplete="off">
+        <button type="submit" class="visually-hidden">Search</button>
+      </form>
+      {% if examples %}<p class="home-examples">Try: {% for x in examples %}<a href="search.html?q={{ x | urlencode }}">{{ x }}</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+      {% endif %}
+    </div>
+    {% if featured_person %}
+    {% set fp = featured_person %}
+    <a class="home-ancestor" href="{{ fp.href }}">
+      {% if fp.portrait %}<img class="home-ancestor-photo" src="{{ fp.portrait }}" alt="">{% else %}<span class="home-ancestor-photo home-ancestor-none">No photo yet</span>{% endif %}
+      <span class="home-ancestor-text">
+        <span class="page-kind">Featured ancestor</span>
+        <span class="home-ancestor-name">{{ fp.name }}{% if fp.years %}, {{ fp.years }}{% endif %}</span>
+        {% if fp.sentence %}<span class="home-ancestor-line">{{ fp.sentence }}</span>{% endif %}
+      </span>
+    </a>
+    {% endif %}
+  </div>
   {% if workbench %}
   {#- The same jump-to-the-plain-file strip the person/source pages open with
       (owner request, review 2026-07-17): the homepage intro is notes/home.md. -#}
@@ -29,12 +51,76 @@
     <a href="#" data-wb-open-file="notes/home.md">open file</a>
   </div>
   {% endif %}
-  <div class="home-intro">{{ intro }}</div>
 
-  {% if pedigree %}
-  <h2 id="pedigree">Family</h2>
-  {% include "_pedigree_home.html" %}
+  {% if featured_article %}
+  {#- One article of `featured_min_words` words or more, picked at random by
+      vendor/fha-home.js from the list below; the build shows the oldest, so
+      the page is whole without script and in print. -#}
+  {% set fa = featured_article %}
+  <section class="featured-article" aria-labelledby="featured-title" data-featured>
+    <p class="page-kind">From the newspapers<span data-f="where">{% if fa.where %} &middot; {{ fa.where }}{% endif %}</span><span data-f="date">{% if fa.date %} &middot; {{ fa.date }}{% endif %}</span></p>
+    <h2 id="featured-title"><a href="{{ fa.href }}" data-f="title">{{ fa.title }}</a></h2>
+    <p class="featured-opening" data-f="opening">{{ fa.opening }}</p>
+    <p class="featured-more"><span data-f="words">{{ '{:,}'.format(fa.words) }} words</span> &middot; <a href="{{ fa.href }}" data-f="read">Read the article</a>{% if featured_articles %}<span data-featured-another hidden> &middot; <a href="#" class="btn">Show another</a></span>{% endif %}</p>
+    <p class="note">Articles of {{ featured_min_words }} words or more{% if featured_articles %}, one picked at random each time the page opens{% endif %}.</p>
+    {% if featured_articles %}<script type="application/json" id="fha-featured-data">{{ featured_articles }}</script>
+    <script src="vendor/fha-home.js"></script>{% endif %}
+  </section>
   {% endif %}
+
+  {% if family_lines %}
+  <section class="home-section" aria-labelledby="family-lines">
+    <h2 id="family-lines">Start with a family line</h2>
+    <ul class="family-lines">
+      {% for line in family_lines %}<li><a class="family-line" href="{{ line.href }}">
+        <span class="family-line-name">{{ line.name }}</span>
+        <span class="family-line-detail">{% if line.places %}{{ line.places | join(' → ') }}{% endif %}{% if line.places and line.first %} &middot; {% endif %}{% if line.first %}from {{ line.first }}{% endif %}</span>
+        <span class="family-line-count">{{ line.count }} {{ 'person' if line.count == 1 else 'people' }}</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <section class="home-section" aria-labelledby="other-ways">
+    <h2 id="other-ways">Or explore another way</h2>
+    <div class="home-ways">
+      <div class="home-way">
+        <h3>By place</h3>
+        {% if home_places %}
+        <ul class="leaders">
+          {% for pl in home_places %}<li><a class="nm" href="{{ pl.href }}">{{ pl.name }}</a><span class="dots"></span><span class="ct">{{ pl.count }} {{ 'person' if pl.count == 1 else 'people' }}</span></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        <p><a href="places.html">All {{ '{:,}'.format(place_count) }} {{ 'place' if place_count == 1 else 'places' }}</a>{% if has_map %} &middot; <a href="map.html">The family's places on a map</a>{% endif %}</p>
+      </div>
+      {% if periods %}
+      <div class="home-way">
+        <h3>By time</h3>
+        <p class="note">People born in each half century.</p>
+        <ul class="leaders">
+          {% for p in periods %}<li><a class="nm" href="{{ p.href }}">{{ p.label }}</a><span class="dots"></span><span class="ct">{{ p.count }} {{ 'person' if p.count == 1 else 'people' }}</span></li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+      <div class="home-way">
+        {% if has_charts %}
+        <h3>By chart</h3>
+        <p><a href="charts.html">The family tree</a></p>
+        {% endif %}
+        {% if family_of %}
+        <h3>Are you family?</h3>
+        <p>Every person's page says how they are related to {{ family_of }}.</p>
+        {% endif %}
+        <h3>Everyone and everything</h3>
+        <p><a href="people.html">People</a> &middot; <a href="sources.html">Sources</a>{% if has_photos %} &middot; <a href="photos.html">Photos</a>{% endif %}{% if has_events %} &middot; <a href="events.html">Events</a>{% endif %}</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="home-intro">{{ intro }}</div>
 
   {% if workbench and week_calendar %}
   {#- Workbench only (TOOLING_INTERFACE §1b): the week `fha report` shows,
@@ -106,16 +192,21 @@
   {%- if has_whats_new %}
   <p><a href="whats-new.html">What's new on this site</a></p>
   {%- endif %}
+  {%- if statistics %}
+  <p><a href="statistics.html">Family statistics</a></p>
+  {%- endif %}
+  {%- if has_graves %}
+  <p><a href="graves.html">Graves to visit</a></p>
+  {%- endif %}
 
-  <h2 id="people">People{% if workbench %}
-    <a class="wb-add" href="#" data-wb-open="tpl-mint">Add a person&hellip;</a>{% endif %}</h2>{% if statistics %}
-  <p><a href="statistics.html">Family statistics</a></p>{% endif %}
+  {% if workbench %}
+  {#- The owner's A to Z of everyone, with the "+" that makes a record for a
+      name the claims use. A shared site lists people on people.html. -#}
+  <h2 id="people">People
+    <a class="wb-add" href="#" data-wb-open="tpl-mint">Add a person&hellip;</a></h2>
   {% if surnames %}
   {% for group in surnames %}
   <h3>{{ group.letter }}</h3>
-  {% if group.names %}
-  <p class="surname-links">Family names: {% for n in group.names %}<a href="{{ n.href }}">{{ n.name }}</a> ({{ n.count }}){{ ', ' if not loop.last }}{% endfor %}</p>
-  {% endif %}
   <ul class="index-list">
     {% for p in group.people %}<li>
       {%- if p.recordless -%}
@@ -123,8 +214,6 @@
             REUSING the claim's P-id, so every claim keeps pointing at them. -#}
         <span class="stub-ref">{{ p.name }}</span> <a class="wb-mint" href="#" data-wb-open="tpl-mint" data-wb-args='{{ {"person_id": p.person_id} | tojson }}' title="Create a record for {{ p.name }}">+</a>
       {%- elif p.stub -%}
-        {#- No "open file" here: stubs are editable on their own page now, and
-            the person page keeps its open-file link for the file-browser path. -#}
         <a class="stub-ref" href="{{ p.href }}">{{ p.name }}</a> <span class="wb-later">stub</span>
       {%- else -%}
         <a href="{{ p.href }}">{{ p.name }}</a>
@@ -133,33 +222,8 @@
   </ul>
   {% endfor %}
   {% else %}
-  <p class="empty">No people are published yet.</p>
+  <p class="empty">No people are recorded yet.</p>
   {% endif %}
-
-  {% if places %}
-  <h2 id="places">Places</h2>
-  <ul class="index-list">
-    {% for pl in places %}<li><a href="{{ pl.href }}">{{ pl.name }}</a></li>{% endfor %}
-  </ul>
-  {% endif %}
-  {#- Outside the Places block: burials written only as words still list. -#}
-  {%- if has_graves %}
-  <p><a href="graves.html">Graves to visit</a></p>
-  {%- endif %}
-  {%- if has_map %}
-  <p><a href="map.html">The family's places on a map</a></p>
-  {%- endif %}
-
-  <h2 id="sources">Sources</h2>
-  {% if source_groups %}
-  {% for group in source_groups %}
-  <h3>{{ group.label }}</h3>
-  <ul class="index-list">
-    {% for s in group.sources %}<li><a href="{{ s.href }}">{{ s.title }}</a></li>{% endfor %}
-  </ul>
-  {% endfor %}
-  {% else %}
-  <p class="empty">No sources are published yet.</p>
   {% endif %}
 </article>
 {% endblock %}

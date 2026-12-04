@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Family tree - {{ site_title }}{% endblock %}
+{% block content %}
+{#- The family chart the home page links under "By chart" (TOOLING §12,
+    "Home"): the home person's ancestors, generation by generation, with
+    their family beside them. On a shared site a living adult is a blank
+    "Private" card and a living child is left out. -#}
+<article class="charts-page">
+  <h1>Family tree</h1>
+  <h2 id="pedigree">Family</h2>
+  {% include "_pedigree_home.html" %}
+</article>
+{% endblock %}

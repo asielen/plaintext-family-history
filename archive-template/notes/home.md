@@ -2,4 +2,4 @@
 
 This archive holds the family's people, the places they lived and the records that document their lives.
 
-Start with the [family tree](#tree) below, browse the [people](#people) by surname, or look through the [sources](#sources). Every fact on a person's page links back to the source it comes from.
+Start with a family line above, browse the [people](people.html) by family name, or look through the [sources](sources.html). Every fact on a person's page links back to the source it comes from.

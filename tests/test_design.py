@@ -216,10 +216,16 @@ class BannerTests(unittest.TestCase):
     """The white page rides up over the banner. A title or tagline the owner
     set (site.hero, with or without a photo) stays readable above it."""
 
-    def test_banner_text_is_in_the_flow_so_the_banner_grows_to_fit_it(self):
-        text = _rule(_css(), '.site-hero-text')
-        self.assertTrue(text, '.site-hero-text rule not found')
-        self.assertNotRegex(text, r'position:\s*absolute')
+    def test_the_owners_words_sit_on_the_sheet_not_on_the_picture(self):
+        # The family line, title and tagline are read on white, under the
+        # banner, however long the tagline or narrow the phone.
+        template = (ROOT / 'tools' / 'templates' / 'index.html').read_text(encoding='utf-8')
+        banner = re.search(r'{% block banner %}(.*?){% endblock %}', template, re.S).group(1)
+        self.assertNotIn('hero.title', banner)
+        self.assertNotIn('hero.tagline', banner)
+        content = template.split('{% block content %}', 1)[1]
+        self.assertIn('hero.title', content)
+        self.assertIn('hero.tagline', content)
 
     def test_banner_keeps_the_overlap_clear_below_its_text(self):
         hero = _rule(_css(), '.site-hero')

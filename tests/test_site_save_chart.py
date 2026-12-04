@@ -207,7 +207,8 @@ class SaveChartSiteTests(unittest.TestCase):
         self.assertRegex(html, r'data-for="[a-z0-9-]+-family"')
 
     def test_home_tree_is_named_for_the_family(self):
-        html = (self.out1 / 'index.html').read_text(encoding='utf-8')
+        # The home person's family chart sits on charts.html, off the home page.
+        html = (self.out1 / 'charts.html').read_text(encoding='utf-8')
         self.assertRegex(html, r'<svg [^>]*data-fha-chart="[a-z0-9-]*family-tree"')
 
     def test_names_carry_nothing_but_a_slug(self):

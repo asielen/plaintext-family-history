@@ -275,22 +275,15 @@ img { max-width: 100%; height: auto; }
 .site-nav a[aria-current="page"] { font-weight: 700; box-shadow: 0 2px 0 var(--ink); }
 
 /* The banner (site.hero on the home page). The sheet rides up over its foot,
-   so the band keeps that strip clear in its bottom padding. The picture sits
-   behind; the owner's title and tagline sit in the flow at the top right, so
-   a long tagline or a narrow phone makes the band taller instead of sliding
-   the words under the sheet. With no picture set, the band is plain space. */
+   so the band keeps that strip clear in its bottom padding. The owner's
+   family line, title and tagline sit on the sheet, under the picture. With
+   no picture set, the band is plain space. */
 .site-hero { position: relative; margin: 0; min-height: clamp(7.5rem, 22vw, 15.625rem);
              display: flex; justify-content: flex-end; align-items: flex-start;
              padding: var(--space-3) var(--space-4) calc(var(--sheet-overlap) + var(--space-3));
              background: var(--surface-sunken); overflow: hidden; }
 .site-hero img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .site-hero-default { min-height: 6rem; background: none; }
-.site-hero-text { position: relative; max-width: 60%;
-                  text-align: right; background: color-mix(in srgb, var(--paper) 88%, transparent);
-                  padding: var(--space-2) var(--space-3); }
-@media (max-width: 32rem) { .site-hero-text { max-width: 100%; } }
-.site-hero-title { font-family: var(--font-serif); font-style: italic; font-size: var(--text-lg); }
-.site-hero-tagline { font-style: italic; font-size: var(--text-sm); color: var(--muted); }
 
 /* The sheet. */
 main { position: relative; max-width: var(--content-max); margin: var(--space-5) auto 0;
@@ -324,8 +317,56 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; mar
 .tag-pill + .tag-pill::before { content: "\00b7"; font-style: normal; padding: 0 0.45em; }
 
 /* Homepage intro (notes/home.md). First paragraph reads as a lead. */
-.home-intro { max-width: var(--measure-prose); }
+.home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); }
 .home-intro > p:first-child { color: var(--ink-soft); }
+
+/* The home page: the family line over the site's name, one sentence, the
+   search box and the featured ancestor beside them; then the featured
+   article, the family lines and the other ways in. Plain words and hairlines,
+   as everywhere; the only boxes are the image cards. */
+.home-top { display: flex; flex-wrap: wrap; gap: var(--space-5) var(--space-7); align-items: stretch; }
+.home-welcome { flex: 3 1 22rem; display: flex; flex-direction: column; justify-content: center; }
+.home-welcome h1 { margin: var(--space-1) 0 var(--space-3); }
+.home-lede { font-size: var(--text-lg); max-width: 35rem; margin: 0 0 var(--space-4); }
+.site-search.home-search { position: relative; margin: 0; max-width: 35rem; width: 100%; }
+.site-search.home-search input { width: 100%; font-size: var(--text-base); padding: 0.6em 0.2em; }
+.home-examples { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
+.home-ancestor { flex: 1 1 16rem; max-width: 26rem; display: flex; flex-direction: column;
+                 color: var(--ink); text-decoration: none; }
+.home-ancestor:hover .home-ancestor-name { color: var(--link); }
+.home-ancestor-photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
+                       border-radius: var(--radius-md); background: var(--surface-sunken); }
+.home-ancestor-none { display: flex; align-items: center; justify-content: center;
+                      color: var(--muted); font-style: italic; font-size: var(--text-sm); }
+.home-ancestor-text { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); }
+.home-ancestor-name { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; line-height: 1.25; }
+.home-ancestor-line { font-size: var(--text-base); color: var(--ink-soft); }
+.home-section { margin-top: var(--space-7); }
+/* "From the newspapers": the headline and the article's opening lines in
+   the narrative serif, under the thick rule. */
+.featured-article { margin-top: var(--space-7); border-top: var(--rule-heavy); padding-top: var(--space-3); }
+.featured-article h2 { margin: var(--space-1) 0 var(--space-2); }
+.featured-article h2 a { color: var(--ink); text-decoration: none; }
+.featured-article h2 a:hover { color: var(--link); }
+.featured-opening { font-family: var(--font-serif); font-size: var(--text-lg); line-height: 1.75;
+                    max-width: var(--measure-prose); margin: 0 0 var(--space-2); }
+.featured-more { margin: 0; }
+/* "Start with a family line": one card per family name, its places in
+   the order the family reached them. */
+ul.family-lines { list-style: none; padding: 0; margin: var(--space-3) 0 0;
+                  display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--space-4); }
+.family-line { display: flex; flex-direction: column; gap: var(--space-1); height: 100%;
+               border-top: var(--rule-heavy); padding-top: var(--space-2); color: var(--ink); text-decoration: none; }
+.family-line-name { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; }
+.family-line:hover .family-line-name { color: var(--link); }
+.family-line-detail { font-size: var(--text-sm); color: var(--ink-soft); }
+.family-line-count { font-size: var(--text-xs); color: var(--muted); font-style: italic; }
+/* "Or explore another way": three columns that stack on a phone. */
+.home-ways { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-7); }
+.home-way { flex: 1 1 16rem; }
+.home-way h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
+               border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2); }
+.home-way h3:first-child { margin-top: var(--space-3); }
 
 /* A figure: centred, up to 640px, caption beneath in italic. Photo embeds in
    prose (`![[S-id|Caption]]`) use it. A big scan is height-capped. */
@@ -1138,7 +1179,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .contribute, .page-menu,
   .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle, .lightbox,
-  .gallery-map { display: none !important; }
+  .gallery-map, .home-examples, [data-featured-another] { display: none !important; }
   .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
   .photo-viewport { background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
