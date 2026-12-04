@@ -3,14 +3,40 @@
 {% block title %}{{ source.title }} - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="source">
-  {% if source.portrait %}
-  <figure class="source-portrait">
-    <a href="{{ source.portrait.full_href }}" target="_blank" rel="noopener"><img src="{{ source.portrait.href }}" alt="Scan of {{ source.title }}"></a>
-    <figcaption><a href="{{ source.portrait.full_href }}" target="_blank" rel="noopener">{{ source.portrait.caption }}</a></figcaption>
+  {#- The scan first, large, with zoom and paging (TOOLING 12, "Source").
+      vendor/fha-source.js adds the zoom buttons and turns the page list into
+      a viewer; without it the picture and its pages are plain links to the
+      full-size copies. On a wide screen the transcription sits beside it. -#}
+  {% if source.scans %}{% set first = source.scans[0] %}
+  <div class="source-top{% if source.transcript %} has-text{% endif %}">
+  <figure class="source-scan" data-scan>
+    <div class="scan-view" data-scan-view tabindex="0" aria-label="Scan of {{ source.title }}. Use the plus and minus keys to zoom.">
+      <a href="{{ first.link_href }}" target="_blank" rel="noopener" data-scan-full><img src="{{ first.thumb_href }}" alt="Scan of {{ source.title }}{% if first.note %}, {{ first.note }}{% endif %}" data-scan-img></a>
+    </div>
+    <figcaption>
+      <span class="scan-tools" data-scan-tools hidden><button type="button" class="btn" data-zoom="out">Zoom out</button>
+        <button type="button" class="btn" data-zoom="in">Zoom in</button></span>
+      <a href="{{ first.link_href }}" target="_blank" rel="noopener" data-scan-full>Full size</a>
+      {%- if source.scans | length > 1 %} <span class="scan-page" data-scan-count>Page 1 of {{ source.scans | length }}</span>{% endif %}
+    </figcaption>
+    {% if source.scans | length > 1 %}
+    <ol class="scan-pages" aria-label="Pages">
+      {% for s in source.scans %}<li><a href="{{ s.link_href }}" target="_blank" rel="noopener" data-scan-page="{{ loop.index0 }}" data-src="{{ s.thumb_href }}"{% if loop.first %} aria-current="true"{% endif %}><img src="{{ s.thumb_href }}" alt="Page {{ loop.index }}{% if s.note %}, {{ s.note }}{% endif %}" loading="lazy"></a></li>
+      {% endfor %}
+    </ol>
+    {% endif %}
   </figure>
+  {% if source.transcript %}
+  <section class="source-text" aria-labelledby="transcription">
+    <h2 id="transcription">Transcription</h2>
+    <div class="transcript"{% if source.language %} lang="{{ source.language }}"{% endif %}>{{ source.transcript.text }}</div>
+  </section>
   {% endif %}
+  </div>
+  {% endif %}
+
+  <p class="page-kind">{{ source.kind_line }}</p>
   <h1>{{ source.title }}</h1>
-  {% if source.source_type %}<p class="ids">{{ source.source_type }}</p>{% endif %}
   {% if workbench %}
   <div class="wb-record">
     <span>record:</span>
@@ -21,18 +47,71 @@
   </div>
   {% endif %}
 
-  {% if source.citation %}<blockquote class="citation">{{ source.citation }}</blockquote>{% endif %}
-
   <dl class="meta">
     {% if source.date %}<dt>{{ icon('date') }}Date</dt><dd>{{ source.date }}</dd>{% endif %}
-    {% if source.repository %}<dt>{{ icon('archive') }}Repository</dt><dd>{{ source.repository }}</dd>{% endif %}
-    {% if source.source_class %}<dt>{{ icon('source') }}Source class</dt><dd>{{ source.source_class }}</dd>{% endif %}
+    {% if source.repository %}<dt>{{ icon('archive') }}{{ source.repository_label }}</dt><dd>{{ source.repository }}</dd>{% endif %}
+    {% if source.reliability %}<dt>{{ icon('research') }}Reliability</dt><dd>{{ source.reliability }}</dd>{% endif %}
+    {% if source.places %}<dt>{{ icon('place') }}{{ 'Place' if source.places | length == 1 else 'Places' }}</dt><dd>{{ source.places | join(', ') }}</dd>{% endif %}
     {%- if source.events %}
     <dt>{{ icon('event') }}{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}
   </dl>
 
-  <h2>Claims</h2>
+  {#- How to cite the record, with a button that copies it (shown once
+      vendor/fha-source.js runs). -#}
+  {% if source.citation %}
+  <div class="cite-record">
+    <blockquote class="citation" data-cite-text>{{ source.citation }}</blockquote>
+    <p class="cite-copy" data-cite-copy hidden><button type="button" class="btn">Copy the citation</button> <span class="cite-copied" aria-live="polite"></span></p>
+  </div>
+  {% endif %}
+
+  {% if source.household %}{% set hh = source.household %}
+  {#- A census household, every answer on the form (SPEC 14, `## Household`).
+      Columns come from the record, so each census year shows its own. -#}
+  <section class="household" aria-labelledby="household">
+    <h2 id="household">Household</h2>
+    <p class="note">One row per person and one column per question the census asked.{% if hh.census %} {{ hh.census }}.{% endif %} Each name opens that person's answers below.</p>
+    {% if hh.unchecked %}<p class="note">These answers are an AI reading that has not been checked against the page yet, so the shared site leaves them out.</p>{% endif %}
+    <div class="table-scroll">
+    <table class="claims household-table">
+      <thead><tr>{% if hh.has_line %}<th>Line</th>{% endif %}<th>Name</th>{% for c in hh.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for r in hh.rows %}
+        <tr data-answers="{{ r.id }}">{% if hh.has_line %}<td>{{ r.line if r.line is not none else '' }}</td>{% endif %}
+          <td class="household-name">{{ r.name_html }} <a class="household-open" href="#{{ r.id }}">answers</a>
+            {%- if r.kin %}<span class="note">{{ r.kin }}</span>{% elif r.not_in_tree %}<span class="note">Not in the tree yet</span>{% endif %}</td>
+          {%- for v in r.cells %}<td>{% if v is none %}<span class="not-typed" title="Not transcribed yet">&middot;</span>{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% if hh.has_missing %}<p class="note">A dot (&middot;) is an answer that has not been typed in from the page yet.</p>{% endif %}
+
+    {% for r in hh.rows %}
+    <details class="household-answers" id="{{ r.id }}"{% if loop.first %} open{% endif %}>
+      <summary>{{ r.name_html }}: every answer</summary>
+      <div class="answer-groups">
+      {% for g in r.groups %}
+        <div class="answer-group">
+          <p class="facts-head">{{ g.name }}</p>
+          <dl class="answers">
+          {% for f in g.fields %}
+            <dt>{{ f.heading }}</dt>
+            <dd>{% if f.code is none %}<span class="not-typed" title="Not transcribed yet">&middot;</span>{% elif not f.code.strip() %}<span class="empty">blank on the form</span>{% else %}<span class="answer-code">{{ f.code }}</span>{% if f.meaning %} <span class="answer-meaning">{{ f.meaning }}</span>{% endif %}{% endif %}
+              {%- for i in f.implies %}<span class="answer-implies">&rarr; {{ i }}</span>{% endfor %}</dd>
+          {% endfor %}
+          </dl>
+        </div>
+      {% endfor %}
+      </div>
+    </details>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <h2>What this record says</h2>
   {% if source.claims %}
+  <div class="table-scroll">
   <table class="claims">
     <thead><tr><th>Type</th><th>Value</th><th>Date</th><th>Place</th><th>People</th><th>Status</th>{% if source.has_play %}<th>Listen</th>{% endif %}{% if workbench %}<th></th>{% endif %}</tr></thead>
     <tbody>
@@ -64,12 +143,28 @@
     {% endfor %}
     </tbody>
   </table>
+  </div>
   {% else %}
   <p class="empty">No claims recorded for this source.</p>
   {% endif %}
   {% if workbench %}
   <p><button class="btn btn-sm" data-wb-open="tpl-add-claim" data-wb-args='{{ {"source_id": source.source_id} | tojson }}'>Add a claim&hellip;</button>
     <span class="wb-later">something this record says that isn't captured above.</span></p>
+  {% endif %}
+
+  {#- Transcription: beside the scan above when there is one; here when the
+      record has no picture. A record with a picture and no transcription
+      says so. -#}
+  {% if source.transcript and not source.scans %}
+  <h2 id="transcription">Transcription</h2>
+  <div class="transcript"{% if source.language %} lang="{{ source.language }}"{% endif %}>{{ source.transcript.text }}</div>
+  {% elif source.scans and not source.transcript and source.source_type not in ('photo', 'artifact') %}
+  <h2 id="transcription">Transcription</h2>
+  <p class="empty">Not transcribed yet.</p>
+  {% endif %}
+  {% if source.translation %}
+  <h2 id="translation">Translation</h2>
+  <div class="transcript" lang="en">{{ source.translation.text }}</div>
   {% endif %}
 
   {% if source.files %}
@@ -111,4 +206,5 @@
   {%- elif source.notes_html %}<div class="prose">{{ source.notes_html }}</div>{% else %}<p class="empty">(none yet)</p>{% endif %}
   {% endif %}
 </article>
+<script src="{{ root_prefix }}/vendor/fha-source.js" defer></script>
 {% endblock %}

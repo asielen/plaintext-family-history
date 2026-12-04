@@ -1,0 +1,170 @@
+{
+  "census": "1950 United States Federal Census",
+  "fields": [
+    {
+      "heading": "Name",
+      "group": "Identity",
+      "also": [
+        "Name of each person",
+        "Names"
+      ],
+      "supports": [
+        "name"
+      ]
+    },
+    {
+      "heading": "Relation",
+      "group": "Identity",
+      "also": [
+        "Relationship",
+        "Relationship to head",
+        "Relationship to head of household",
+        "Relationship of this person to the head of the household",
+        "Relationship to head of family"
+      ],
+      "supports": [
+        "relationship"
+      ]
+    },
+    {
+      "heading": "Color",
+      "group": "Identity",
+      "also": [
+        "Color or race",
+        "Race",
+        "Colour",
+        "Color, white, black, or mulatto",
+        "Race or color"
+      ],
+      "codes": {
+        "W": "White",
+        "Neg": "Negro",
+        "Ind": "American Indian",
+        "Jap": "Japanese",
+        "Chi": "Chinese",
+        "Fil": "Filipino"
+      }
+    },
+    {
+      "heading": "Sex",
+      "group": "Identity",
+      "codes": {
+        "M": "Male",
+        "F": "Female"
+      }
+    },
+    {
+      "heading": "Age",
+      "group": "Identity",
+      "also": [
+        "Age at last birthday",
+        "Age at last birthday prior to June 1",
+        "Age last birthday"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Marital status",
+      "group": "Identity",
+      "codes": {
+        "Nev": "Never married",
+        "Mar": "Married",
+        "Wd": "Widowed",
+        "D": "Divorced",
+        "Sep": "Separated"
+      },
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth",
+        "Place of birth of this person",
+        "Born in"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Naturalized",
+      "group": "Birth and residence",
+      "also": [
+        "If foreign born, is he naturalized"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "AP": "Born abroad of American parents"
+      }
+    },
+    {
+      "heading": "What was this person doing most of last week",
+      "group": "Work and income",
+      "also": [
+        "Activity"
+      ],
+      "codes": {
+        "Wk": "Working",
+        "U": "Looking for work",
+        "H": "Keeping house",
+        "Ot": "Other"
+      }
+    },
+    {
+      "heading": "Did this person do any work at all last week",
+      "group": "Work and income",
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Was this person looking for work",
+      "group": "Work and income",
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Hours worked last week",
+      "group": "Work and income"
+    },
+    {
+      "heading": "Occupation",
+      "group": "Work and income",
+      "also": [
+        "Profession, occupation, or trade",
+        "Trade, profession, or particular kind of work done",
+        "Occupation, trade, or profession"
+      ],
+      "supports": [
+        "occupation"
+      ]
+    },
+    {
+      "heading": "Industry",
+      "group": "Work and income"
+    },
+    {
+      "heading": "Class of worker",
+      "group": "Work and income",
+      "codes": {
+        "P": "Private employer",
+        "G": "Government",
+        "O": "Own business",
+        "NP": "Unpaid in family business"
+      }
+    }
+  ]
+}

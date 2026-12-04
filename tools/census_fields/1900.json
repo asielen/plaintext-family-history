@@ -1,0 +1,303 @@
+{
+  "census": "1900 United States Federal Census",
+  "fields": [
+    {
+      "heading": "Dwelling",
+      "group": "Home and farm",
+      "also": [
+        "Dwelling number",
+        "Dwelling no",
+        "Dwelling-houses numbered in the order of visitation",
+        "Number of dwelling house in order of visitation"
+      ]
+    },
+    {
+      "heading": "Family",
+      "group": "Home and farm",
+      "also": [
+        "Family number",
+        "Family no",
+        "Families numbered in the order of visitation",
+        "Number of family in order of visitation"
+      ]
+    },
+    {
+      "heading": "Name",
+      "group": "Identity",
+      "also": [
+        "Name of each person",
+        "Names"
+      ],
+      "supports": [
+        "name"
+      ]
+    },
+    {
+      "heading": "Relation",
+      "group": "Identity",
+      "also": [
+        "Relationship",
+        "Relationship to head",
+        "Relationship to head of household",
+        "Relationship of this person to the head of the household",
+        "Relationship to head of family"
+      ],
+      "supports": [
+        "relationship"
+      ]
+    },
+    {
+      "heading": "Color",
+      "group": "Identity",
+      "also": [
+        "Color or race",
+        "Race",
+        "Colour",
+        "Color, white, black, or mulatto",
+        "Race or color"
+      ],
+      "codes": {
+        "W": "White",
+        "B": "Black",
+        "Ch": "Chinese",
+        "Jp": "Japanese",
+        "In": "Indian"
+      }
+    },
+    {
+      "heading": "Sex",
+      "group": "Identity",
+      "codes": {
+        "M": "Male",
+        "F": "Female"
+      }
+    },
+    {
+      "heading": "Month of birth",
+      "group": "Identity",
+      "also": [
+        "Birth month"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Year of birth",
+      "group": "Identity",
+      "also": [
+        "Birth year"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Age",
+      "group": "Identity",
+      "also": [
+        "Age at last birthday",
+        "Age at last birthday prior to June 1",
+        "Age last birthday"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Marital status",
+      "group": "Identity",
+      "also": [
+        "Whether single, married, widowed, or divorced"
+      ],
+      "codes": {
+        "S": "Single",
+        "M": "Married",
+        "Wd": "Widowed",
+        "W": "Widowed",
+        "D": "Divorced"
+      },
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Number of years married",
+      "group": "Identity",
+      "also": [
+        "Years married"
+      ],
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Mother of how many children",
+      "group": "Identity",
+      "also": [
+        "Number of children born"
+      ]
+    },
+    {
+      "heading": "Number of these children living",
+      "group": "Identity",
+      "also": [
+        "Children living"
+      ]
+    },
+    {
+      "heading": "Birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth",
+        "Place of birth of this person",
+        "Born in"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Father's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of father",
+        "Place of birth of the father",
+        "Father's place of birth",
+        "Birthplace of father"
+      ]
+    },
+    {
+      "heading": "Mother's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of mother",
+        "Place of birth of the mother",
+        "Mother's place of birth",
+        "Birthplace of mother"
+      ]
+    },
+    {
+      "heading": "Year of immigration",
+      "group": "Birth and residence",
+      "also": [
+        "Year of immigration to the United States",
+        "Immigration year"
+      ],
+      "supports": [
+        "immigration"
+      ]
+    },
+    {
+      "heading": "Number of years in the United States",
+      "group": "Birth and residence",
+      "also": [
+        "Years in US"
+      ]
+    },
+    {
+      "heading": "Naturalization",
+      "group": "Birth and residence",
+      "also": [
+        "Naturalized",
+        "Citizenship"
+      ],
+      "codes": {
+        "Na": "Naturalized",
+        "Pa": "Has first papers",
+        "Al": "Alien",
+        "AmCit": "American citizen born abroad"
+      }
+    },
+    {
+      "heading": "Occupation",
+      "group": "Work and income",
+      "also": [
+        "Profession, occupation, or trade",
+        "Trade, profession, or particular kind of work done",
+        "Occupation, trade, or profession"
+      ],
+      "supports": [
+        "occupation"
+      ]
+    },
+    {
+      "heading": "Months not employed",
+      "group": "Work and income",
+      "also": [
+        "Months unemployed"
+      ]
+    },
+    {
+      "heading": "Attended school (in months)",
+      "group": "Education",
+      "also": [
+        "Months in school",
+        "Attended school"
+      ],
+      "supports": [
+        "education"
+      ]
+    },
+    {
+      "heading": "Can read",
+      "group": "Education",
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Can write",
+      "group": "Education",
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Can speak English",
+      "group": "Education",
+      "also": [
+        "Speaks English"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Owned or rented",
+      "group": "Home and farm",
+      "also": [
+        "Home owned or rented"
+      ],
+      "codes": {
+        "O": "Owned",
+        "R": "Rented"
+      }
+    },
+    {
+      "heading": "Owned free or mortgaged",
+      "group": "Home and farm",
+      "codes": {
+        "F": "Free of mortgage",
+        "M": "Mortgaged"
+      }
+    },
+    {
+      "heading": "Farm or house",
+      "group": "Home and farm",
+      "codes": {
+        "F": "Farm",
+        "H": "House"
+      }
+    }
+  ]
+}
