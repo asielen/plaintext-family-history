@@ -1241,5 +1241,50 @@ class W197AsksTheSiteOnlyWhenNeededTests(unittest.TestCase):
             self.assertFalse([f for f in findings if f.code in ('W197', 'W199')])
 
 
+class W197CodeResolvesThroughTheRecordTests(unittest.TestCase):
+    """`![[s-…]]` reaches the source's attached photo even when the file has
+    no SOURCE: keyword, as the site resolves it (Codex P2 on #622, round 7)."""
+
+    def test_an_unkeyworded_attached_photo_of_a_living_relative_warns(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            sid = 's-1818181818'
+            tep._source(root, sid, 'Garden photo', 'photo', [THOMAS],
+                        extra='files:\n  - file: photos/garden.jpg\n    role: front\n')
+            thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+            thomas.write_text(thomas.read_text(encoding='utf-8')
+                              + f'\n## Biography\nThe garden.\n\n![[{sid}|Garden]]\n',
+                              encoding='utf-8')
+            index_mod.build_index(root, load_fha_yaml(root))
+            _build_catalog(root, {'garden': ([LIVIA], [], None)})
+            w197 = [f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                    if f.code == 'W197']
+            self.assertTrue([m for m in w197 if sid in m and 'shows someone living' in m], w197)
+
+
+class W194RelatedNeedsAPageTests(unittest.TestCase):
+    """A marked photo tied only to a stub has nowhere to show: the shared
+    site builds no stub page, so W194 says so (Codex P2 on #622, round 7)."""
+
+    def test_a_photo_tied_only_to_a_stub_has_no_home(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            stub = 'p-1717171717'
+            tep._person(root, stub, 'Stub Person')
+            path = next((root / 'people').glob(f'*_{stub}.md'))
+            path.write_text(path.read_text(encoding='utf-8').replace('tier: curated', 'tier: stub'),
+                            encoding='utf-8')
+            index_mod.build_index(root, load_fha_yaml(root))
+            _build_catalog(root, {
+                'stub-house': ([], ['PUBLISH: Family Site', f'RELATED: {stub}'], None),
+                'thomas-house': ([], ['PUBLISH: Family Site', f'RELATED: {THOMAS}'], None)})
+            w194 = ' '.join(f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                            if f.code == 'W194')
+            self.assertIn('stub-house.jpg', w194)
+            self.assertNotIn('thomas-house.jpg', w194)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -6314,7 +6314,8 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
         key = group_id or path
         group_of[path] = key
         g = groups.setdefault(key, {'paths': [], 'source': False, 'publish': False,
-                                    'people': False, 'home_related': False, 'albums': set()})
+                                    'people': False, 'home_related': False, 'albums': set(),
+                                    'related': set()})
         g['paths'].append(path)
         if source_id or _w137_key(path) in owned:
             g['source'] = True
@@ -6334,7 +6335,7 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
         if is_related_keyword(keyword):
             target = related_keyword_target(keyword)
             if target and target in known:
-                g['home_related'] = True
+                g['related'].add(target)
             elif (path, keyword) not in reported_bad:
                 reported_bad.add((path, keyword))
                 old_code = keyword.split(':', 1)[1].strip()
@@ -6343,6 +6344,18 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
                     f'place in the archive. Check the code with `fha find`, then fix it with '
                     f'`fha photoindex publish {path} --remove --related "{old_code}"` '
                     f'and `fha photoindex publish {path} --related <right code>`.'))
+    # A RELATED: record is a home only when the shared site builds its page
+    # (a stub or a connection has none). Asked only for a marked photo that
+    # has no other place, and the site's own build only then (`_site_pages`).
+    needs = [g for g in groups.values()
+             if g['publish'] and not g['source'] and not g['people'] and g['related']]
+    if needs:
+        pages = _site_pages(registry)
+        private = {pid for pid, meta in registry.person_meta.items() if _private_person(meta)}
+        events = {normalize_id(str(e.id)): e for e in registry.events if getattr(e, 'id', None)}
+        for g in needs:
+            g['home_related'] = any(_related_has_page(registry, t, pages, private, events)
+                                    for t in g['related'])
     used_albums: set[str] = set()
     for key, g in sorted(groups.items()):
         if g['publish'] or g['source']:
@@ -6361,7 +6374,8 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
             continue
         findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
             f'The photo {path} is marked for the family site but has no place on it: nobody '
-            'is tagged in it, and it is not tied to a person, event, place or listed album. '
+            'is tagged in it, and it is not tied to a listed album or to a person, event or place '
+            'whose page the shared site builds (a stub or a private record has none). '
             'Give it one with `fha photoindex tag-person`, `fha photoindex publish '
             '--related <code>` or `--album <name>` (an album the site shows is listed in '
             'fha.yaml under `site: albums:`), or take the mark off with '
@@ -6390,6 +6404,51 @@ def _published_sections(text: str, headings, *, place_page: bool = False) -> str
     fences and unaccepted drafts cut; '' when a damaged marker withholds them."""
     sections = public_prose_sections(text, headings, place_page=place_page)
     return '\n\n'.join(sections.values()) if sections else ''
+
+
+def _related_has_page(registry: Registry, target: str, pages, private: set[str],
+                      events: dict) -> bool:
+    """Does the shared site build the page a `RELATED:` code would put a
+    photo on? The site's own decisions when it has been asked (`pages`),
+    else read from the records the same way."""
+    target = normalize_id(target)
+    if target.startswith('p-'):
+        # A merged-away id is its survivor's (`merged_into`, or the
+        # survivor's `aliases:`).
+        pid, seen = target, set()
+        while pid not in seen:
+            seen.add(pid)
+            meta = registry.person_meta.get(pid)
+            if isinstance(meta, dict) and meta.get('merged_into'):
+                pid = normalize_id(str(meta['merged_into']))
+                continue
+            if meta is None:
+                owner = next((p for p, m in registry.person_meta.items() if isinstance(m, dict)
+                              and target in {normalize_id(str(a)) for a in (m.get('aliases') or [])
+                                             if _id_like(str(a))}), None)
+                if owner and owner not in seen:
+                    pid = owner
+                    continue
+            break
+        if pages is not None:
+            return pid in pages['persons']
+        meta = registry.person_meta.get(pid)
+        return (isinstance(meta, dict) and str(meta.get('tier') or '') == 'curated'
+                and not meta.get('merged_into') and not _private_person(meta))
+    if target.startswith('e-'):
+        if pages is not None:
+            return target in pages['events']
+        event = events.get(target)
+        if event is None or getattr(event, 'is_restricted', False):
+            return False
+        return not any(normalize_id(str(r)) in private
+                       for r in _plain_refs(getattr(event, 'subjects', None)))
+    if target.startswith('l-'):
+        if pages is not None:
+            return target in pages['places']
+        row = registry.place_rows.get(target) if isinstance(registry.place_rows, dict) else None
+        return isinstance(row, dict) and row.get('restricted') in (None, False, 'false', '')
+    return False
 
 
 def _site_pages(registry: Registry) -> dict | None:
@@ -6541,8 +6600,13 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
     def groups_for(ref: str) -> set[str]:
         ref = ref.strip().replace('\\', '/')
         if _id_like(ref) and ref.lower().startswith('s-'):
+            # As the site resolves a code (`_resolve_photo_ref`, then
+            # `_resolve_sid_image`): the photos carrying its SOURCE: keyword,
+            # and the files its record lists, keyword or not.
             sid = normalize_id(ref)
-            return {g for _p, (g, src) in by_path.items() if src and normalize_id(src) == sid}
+            listed = files_of([sid]) if sid in registry.source_meta else set()
+            return {g for p_, (g, src) in by_path.items()
+                    if (src and normalize_id(src) == sid) or _w137_key(p_) in listed}
         # As the site resolves it (`_resolve_photo_ref`): the exact path
         # first; only when no photo has it, the photos with that file name.
         exact = {g for path, (g, _src) in by_path.items() if path == ref}
