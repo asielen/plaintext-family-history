@@ -620,11 +620,12 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 29. A newspaper names its paper in a field of its own
 
-**The rule.** A newspaper source names the paper it was printed in as `newspaper:` (SPEC §14). `repository:` stays where the clipping is kept or was found, and the citation still names the paper in its own words. The family site reads the paper only from `newspaper:`.
+**The rule.** A newspaper source names the paper it was printed in as `newspaper:` (SPEC §14). `repository:` stays where the clipping is kept or was found, and the citation still names the paper in its own words. A capture from a newspaper site writes `newspaper:` when the site names the paper. The home page card and the Stories list show `newspaper:`, and fall back to `repository:` for a newspaper source without one.
 
-**Why.** "From the newspapers" on the home page should say which paper an article came from, and `repository:` cannot: for most clippings it says "family collection" or "Newspapers.com". The citation does name the paper, but it is free text written in many styles, and a tool that took the paper out of it would guess wrong with no sign that it had.
+**Why.** "From the newspapers" on the home page should say which paper an article came from, and `repository:` cannot: for most clippings it says "family collection" or "Newspapers.com". The citation does name the paper, but it is free text written in many styles, and a tool that took the paper out of it would guess wrong with no sign that it had. Captures made before the field existed wrote the paper's name into `repository:`, and an archive may hold hundreds of them; the fallback keeps their paper on the page with nothing for the owner to edit, and the record keeps saying what it said.
 
 **Rejected.**
 
 - **Reading the paper out of the citation.** A guess from free text where a field can say it directly.
-- **Reading the paper from `repository:`.** On most clippings it names the scrapbook or website, so the card would print "family collection" as if it were a paper.
+- **Reading the paper only from `repository:`.** On a clipping kept at home it names the scrapbook, so the card would print "family collection" as if it were a paper. It is only the fallback.
+- **Rewriting older captures to move the paper into `newspaper:`.** A tool would have to guess which `repository:` values are papers.

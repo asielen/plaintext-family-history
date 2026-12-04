@@ -1191,6 +1191,7 @@ class ProcessTestCase(unittest.TestCase):
             'title: Hinted Source\n'
             'citation: A custom citation string.\n'
             'repository: county archive\n'
+            'newspaper: Fairview Champion\n'
             'source_date: around 1900\n'
             'provenance: found in a shoebox\n'
             '---\n'
@@ -1202,6 +1203,7 @@ class ProcessTestCase(unittest.TestCase):
         record = next((self.archive / 'sources' / 'other').glob('*_s-*.md'))
         rec = read_record(record)
         self.assertEqual(rec['meta']['repository'], 'county archive')
+        self.assertEqual(rec['meta']['newspaper'], 'Fairview Champion')
         self.assertEqual(rec['meta']['source_date'], '1900~')
         self.assertEqual(rec['meta']['provenance'], 'found in a shoebox')
         self.assertIn('A custom citation string.', record.read_text(encoding='utf-8'))

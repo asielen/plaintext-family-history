@@ -83,6 +83,11 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(n['created'], '2026-12-04')
         quoted = self._narrative("---\ntitle: A\nauthor: Alex Bradford\ncreated: '2026-01-05'\n---\n")
         self.assertEqual((quoted['author'], quoted['created']), ('Alex Bradford', '2026-01-05'))
+        # Written without quotes, YAML reads the link as a list in a list;
+        # it is read back as the link, never dropped.
+        unquoted = self._narrative('---\ntitle: A\nauthor: [[p-de957bcda1|Thomas]]\n---\n')
+        self.assertEqual(unquoted['problems'], [])
+        self.assertEqual(unquoted['author'], '[[p-de957bcda1|Thomas]]')
         bare = self._narrative('---\ntitle: A\n---\n')
         self.assertEqual((bare['author'], bare['created']), (None, None))
 

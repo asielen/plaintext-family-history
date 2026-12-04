@@ -23,6 +23,7 @@ import re
 import shutil
 import sys
 import tempfile
+import traceback
 import unittest
 from pathlib import Path
 
@@ -424,14 +425,36 @@ class NewspaperNameTests(_Stories):
         self.assertIn('Newspaper</dt><dd>Fairview Champion</dd>', source)
         self.assertIn('family collection (clipping)', source)   # still "Held at"
 
-    def test_no_paper_named_means_no_paper_line(self):
+    def test_an_older_record_with_no_paper_line_shows_its_repository(self):
+        # Captures made before `newspaper:` existed carry the paper in
+        # `repository:`; the card and the Stories list keep showing it. The
+        # record's own page has no "Newspaper" line, only "Held at".
         self._article('s-2222222222', '')
         self._run()
         card = re.search(r'<section class="featured-article".*?</section>',
                          self.page('index.html'), re.S).group(0)
-        self.assertNotIn('family collection', card)
-        self.assertNotIn('index-line', self.page('stories.html'))
-        self.assertNotIn('Newspaper</dt>', self.page('sources/s-2222222222.html'))
+        self.assertIn('family collection (clipping)', card)
+        self.assertIn('<span class="index-line">family collection (clipping)</span>',
+                      self.page('stories.html'))
+        source = self.page('sources/s-2222222222.html')
+        self.assertNotIn('Newspaper</dt>', source)
+        self.assertIn('family collection (clipping)', source)
+
+    def test_each_record_is_read_once_for_its_paper(self):
+        # The source page already reads every record; the paper's name comes
+        # from that reading, so no record is opened a second time for it
+        # (a 7,000-source archive would pay for it on every build).
+        self._article('s-2222222222', 'newspaper: Fairview Champion\n')
+        callers = []
+        real = site.read_record
+
+        def counting(path, *a, **kw):
+            callers.append(traceback.extract_stack()[-2].name)
+            return real(path, *a, **kw)
+        with unittest.mock.patch.object(site, 'read_record', counting):
+            self._run()
+        self.assertNotIn('_paper_name', callers)
+        self.assertIn('Fairview Champion', self.page('index.html'))
 
 
 class StoryBylineTests(_Stories):
@@ -455,6 +478,16 @@ class StoryBylineTests(_Stories):
         self.story('trip', 'Words.', extra=f'author: "[[{THOMAS}]]"\n')
         self._run()
         self.assertIn('By Thomas Hartley</p>', self.page('stories/trip.html'))
+
+    def test_an_unquoted_linked_author_still_shows(self):
+        self.story('trip', 'Words.', extra=f'author: [[{THOMAS}|Tom Hartley]]\n')
+        self._run()
+        self.assertIn('By Tom Hartley</p>', self.page('stories/trip.html'))
+        self.story('trip', 'Words.', extra=f'author: [[{LIVE}|Larry Larrimore]]\n')
+        self._run()
+        page = self.page('stories/trip.html')
+        self.assertIn('By [Living Person]</p>', page)
+        self.assertNotIn('Larrimore', page)
 
     def test_a_linked_living_or_restricted_author_is_never_named(self):
         for pid, name, label in ((LIVE, 'Larry Larrimore', '[Living Person]'),

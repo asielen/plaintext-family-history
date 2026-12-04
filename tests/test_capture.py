@@ -888,6 +888,9 @@ class CaptureTestCase(unittest.TestCase):
         meta = read_record(self._only_stub())['meta']
         self.assertEqual(meta['source_type'], 'newspaper')
         self.assertEqual(meta['repository'], 'The Fairview Gazette')
+        # The paper's name also goes in `newspaper:` (SPEC §14), the line the
+        # family site's newspaper card reads.
+        self.assertEqual(meta['newspaper'], 'The Fairview Gazette')
         # No "Mon DD, YYYY" phrase in og:description here → year-only fallback
         # (proves the harvest_date path still fires).
         self.assertEqual(meta['source_date'], '1898')

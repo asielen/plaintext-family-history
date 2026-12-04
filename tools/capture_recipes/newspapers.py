@@ -141,6 +141,8 @@ def extract(html: str, url: str | None) -> dict:
         'source_type': 'newspaper',
         'citation': citation,
         'repository': first_nonempty(publication, 'Newspapers.com'),
+        # SPEC §14: the paper it was printed in, the name the site shows.
+        'newspaper': publication or None,
         'source_date': source_date,
         'external_links': external_links,
         'people': [],

@@ -22317,6 +22317,9 @@ def read_narrative(path: str | Path) -> dict:
         else:
             out['problems'].append('`summary:` should be one sentence on one line')
     author = meta.get('author')
+    if isinstance(author, list) and len(author) == 1 and isinstance(author[0], list):
+        # An unquoted `author: [[p-…|Name]]` reads as a list in a list.
+        author = yaml_list_link_text(author)
     if author is not None:
         if isinstance(author, (str, int, float)) and '\n' not in str(author).strip():
             out['author'] = str(author).strip() or None

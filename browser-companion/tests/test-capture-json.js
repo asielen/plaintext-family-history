@@ -89,6 +89,16 @@ test('build emits an EMPTY assets list for the pointer-only capture', () => {
     'assets must be PRESENT and empty - "no assets" and "field missing" differ');
 });
 
+test('build carries the paper a newspaper clipping was printed in, and only when known', () => {
+  const base = { url: 'https://www.newspapers.com/article/123/', repository: 'Newspapers.com', assets: [] };
+  const cap = build(Object.assign({ newspaper: '  The Fairview Gazette ' }, base));
+  assert.strictEqual(cap.newspaper, 'The Fairview Gazette');
+  assert.strictEqual(cap.repository, 'Newspapers.com');
+  for (const newspaper of [undefined, '', '   ']) {
+    assert.ok(!('newspaper' in build(Object.assign({ newspaper }, base))), String(newspaper));
+  }
+});
+
 test('build carries the source he said the files join, and only a source id', () => {
   // A neighbouring film image he said belongs with a source he holds:
   // `fha process` adds the files to that source (TOOLING_INGESTION §3).

@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the *intake* side of the `fha` tool suite: anything that puts material into an archive's inbox for `fha process` to turn into a source. To use the archive, start with [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
 
-**Version 2.62, companion to SPEC.md v2.62 and TOOLING.md v2.62 (versions track the SPEC).**
+**Version 2.63, companion to SPEC.md v2.63 and TOOLING.md v2.63 (versions track the SPEC).**
 
 This document defines one thing first and everything else after it: **what a source waiting in the inbox looks like**, and how `fha process` reads it (§1). That shape is the contract. A person dropping a scan and typing a note, the `fha capture` engine (§2), the browser companion (§5), a script someone writes for their own scanner: each is only a front end, and **any front end that produces the §1 shape is conforming**. SPEC.md §12.1 states what a source stub is; TOOLING.md §13b names the `fha capture` engine; this document specifies the contract and the engine in enough detail to build a new front end in any language.
 
@@ -54,6 +54,7 @@ A folder that holds no `notes.md` is not a bundle: `fha process` treats it as a 
 | `source_class` | `original` \| `derivative` \| `authored` | the record's `source_class:` (a proof argument is always `authored`) |
 | `citation` | a citation, as text | the record's `citation:` |
 | `repository` | where the evidence came from or is held | the record's `repository:` |
+| `newspaper` | the paper a newspaper article was printed in | the record's `newspaper:` (SPEC §14) |
 | `provenance` | where the original came from | the record's `provenance:` |
 | `external_links` | `[{url, accessed}]`, or bare URL strings | the record's `external_links:` |
 | `people` | a list of **names** as the page or the person wrote them | never resolved here: the names are added to `## Notes` as one line ("Captured people mentioned on source page (unreconciled): …") for the drafting pass to resolve against the index |
@@ -115,7 +116,7 @@ fha capture [--url URL] [--title "…"] [--type TYPE] [--date DATE] [--asset FIL
 HTML arrives on **stdin** (`… | fha capture`) or from an `--asset` that is itself a saved page. The engine:
 
 1. **Chooses a recipe.** Site recipes (§2.2) are tried in priority order; the first whose `detect()` matches wins; an unknown site falls to the **generic recipe** (page title, canonical URL, accessed date, and about 2000 characters of visible text as the citation basis). Any page is capturable.
-2. **Extracts citation fields:** title, `source_type`, `citation`, `repository`, `source_date`, `source_class`, `external_links`, and the **person names the page lists**. `source_date` is the date of the source itself (SPEC §14), so a derivative record (an index entry, a Find a Grave memorial) gets none: it was made after the event it reports, on a day the page does not give, and the event date stays in the stub's text for a claim. When the page is one person's own page (a Find a Grave memorial, a FamilySearch, Ancestry or WikiTree tree profile), the site's id for that person rides on the stub as `external_ids:` (SPEC A.7); `fha process` carries it into the source's notes, to be added to that person's record when the person is linked. Explicit `--title`/`--type`/`--date` always override the scrape (the human's word wins); `--type` is checked against the `source_type` vocabulary so a typo surfaces now, not as an unprocessable stub later.
+2. **Extracts citation fields:** title, `source_type`, `citation`, `repository`, `newspaper` (the paper a newspaper article was printed in, when the page names it), `source_date`, `source_class`, `external_links`, and the **person names the page lists**. `source_date` is the date of the source itself (SPEC §14), so a derivative record (an index entry, a Find a Grave memorial) gets none: it was made after the event it reports, on a day the page does not give, and the event date stays in the stub's text for a claim. When the page is one person's own page (a Find a Grave memorial, a FamilySearch, Ancestry or WikiTree tree profile), the site's id for that person rides on the stub as `external_ids:` (SPEC A.7); `fha process` carries it into the source's notes, to be added to that person's record when the person is linked. Explicit `--title`/`--type`/`--date` always override the scrape (the human's word wins); `--type` is checked against the `source_type` vocabulary so a typo surfaces now, not as an unprocessable stub later.
 3. **Writes the stub:** a lone sidecar (§1.1): `{slug}.notes.md` whose frontmatter carries the recovered fields (§1.2) and whose body is the human's notes or the page's visible text, beside the asset as `{slug}.{ext}`. A capture with no asset and a URL is a pointer-only stub (`asset_elsewhere: true`). Collisions are detected before any overwrite.
 4. **Logs the search.** Capture is itself a search, so each capture appends one entry to `notes/research-log.md`, the archive's one search log, in SPEC §17c's shape: `date` (the capture date), `question` (the page title), `repository` (the site), `collection` (the record's collection when the recipe knows it), `terms` when there are any, and `result: staged <inbox path>` (captured, not yet processed, so no s-id exists yet). `fha index` reads the log, so `fha report`'s "already searched" annotation sees the capture. The log is a durable record under `notes/`, never `.cache/`.
 
@@ -219,6 +220,7 @@ A browser cannot write into `inbox/` (§5.1), so the companion writes a **staged
 | `url` | the record page. The only field a bundle should always carry |
 | `title`, `source_type`, `source_date`, `repository` | the human's edits, or the browser's pre-fill; they override what the recipe reads from `page.html` |
 | `citation` | a citation the page itself supplied (a site's own "cite this"); replaces the one the recipe assembles |
+| `newspaper` | the paper a newspaper article was printed in, when the site names it; written as the stub's and then the record's `newspaper:` (SPEC §14) |
 | `source_class` | `original` \| `derivative` \| `authored`, when the page says which; any other word is dropped |
 | `accessed` | the capture date |
 | `assets` | the ordered list of evidence files, `{file, role, mode, provisional?, is_primary?}`. A listed file missing from the folder makes the bundle malformed: it is reported and left in staging, never filed incomplete. `role` becomes the file's role hint (§1.3); `is_primary: true` marks the main file. `mode` (how the file was obtained) and `provisional` are informational: the provisional warning reaches review as a line the companion adds to `notes` |

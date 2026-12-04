@@ -352,6 +352,9 @@ class RecipeResult:
     source_type: str = _GENERIC_SOURCE_TYPE
     citation: str | None = None
     repository: str | None = None
+    # SPEC §14 `newspaper:`: the paper an article was printed in, when the
+    # page names it. `repository:` stays where the clipping was found.
+    newspaper: str | None = None
     source_date: str | None = None
     external_links: list[dict] = field(default_factory=list)
     people: list[str] = field(default_factory=list)
@@ -480,6 +483,7 @@ def _coerce_result(raw) -> RecipeResult:
         source_type=raw.get('source_type') or _GENERIC_SOURCE_TYPE,
         citation=raw.get('citation'),
         repository=raw.get('repository'),
+        newspaper=raw.get('newspaper') or None,
         source_date=raw.get('source_date'),
         external_links=list(raw.get('external_links') or []),
         people=list(raw.get('people') or []),
@@ -580,6 +584,8 @@ def _render_stub(result: RecipeResult, *, accessed: str, has_asset: bool) -> str
         lines += [f'  {ln}' for ln in (result.citation.splitlines() or [''])]
     if result.repository:
         lines.append(f'repository: {_yaml_inline(result.repository)}')
+    if result.newspaper:
+        lines.append(f'newspaper: {_yaml_inline(result.newspaper)}')
     if result.source_date:
         lines.append(f'source_date: {_yaml_inline(result.source_date)}')
     if result.source_class:
@@ -719,6 +725,7 @@ def _resolve_recipe_result(
     repository: str | None = None,
     citation: str | None = None,
     source_class: str | None = None,
+    newspaper: str | None = None,
 ) -> tuple[str, RecipeResult]:
     """Choose a recipe and apply the explicit/override fields (the human's nudge).
 
@@ -736,6 +743,9 @@ def _resolve_recipe_result(
         # A human correction to "Where it's from" wins over the recipe/host
         # guess, like --title/--type/--date.
         result.repository = repository
+    if newspaper and newspaper.strip():
+        # The paper the page named (the add-on reads it from the clipping).
+        result.newspaper = newspaper.strip()
     if citation and citation.strip():
         # A citation the page itself supplied (a site's own "cite this", sent
         # in capture.json) is better than the one the recipe assembles.
@@ -811,6 +821,7 @@ def run_capture(
     repository: str | None = None,
     citation: str | None = None,
     source_class: str | None = None,
+    newspaper: str | None = None,
     dry_run: bool = False,
 ) -> Result:
     """Capture a page into an inbox source stub and log the search (TOOLING §13b).
@@ -835,7 +846,7 @@ def run_capture(
     recipe_name, result = _resolve_recipe_result(
         url=url, title=title, source_type=source_type, source_date=source_date,
         html=html, notes=notes, people=people, repository=repository,
-        citation=citation, source_class=source_class,
+        citation=citation, source_class=source_class, newspaper=newspaper,
     )
 
     accessed = accessed or _today()
@@ -1119,6 +1130,8 @@ def _render_bundle_notes(
         lines += [f'  {ln}' for ln in (result.citation.splitlines() or [''])]
     if result.repository:
         lines.append(f'repository: {_yaml_inline(result.repository)}')
+    if result.newspaper:
+        lines.append(f'newspaper: {_yaml_inline(result.newspaper)}')
     if result.source_date:
         lines.append(f'source_date: {_yaml_inline(result.source_date)}')
     if result.source_class:
@@ -1172,6 +1185,7 @@ def _ingest_bundle_folder(
     assets: list[tuple[Path, str]],
     citation: str | None = None,
     source_class: str | None = None,
+    newspaper: str | None = None,
     dry_run: bool = False,
     primary: str | None = None,
     attach_to: str | None = None,
@@ -1192,7 +1206,7 @@ def _ingest_bundle_folder(
     recipe_name, result = _resolve_recipe_result(
         url=url, title=title, source_type=source_type, source_date=source_date,
         html=html, notes=notes, people=people, repository=repository,
-        citation=citation, source_class=source_class,
+        citation=citation, source_class=source_class, newspaper=newspaper,
     )
     accessed = accessed or _today()
     if not result.title:
@@ -1502,7 +1516,7 @@ def _read_bundle(bundle: Path) -> tuple[dict, str, list[tuple[Path, str]]]:
     # contract. Scalars are str()-coerced (forgiving: `1880` → "1880"); a
     # list/dict where text belongs is structurally wrong → reported BundleError.
     for key in ('url', 'title', 'source_type', 'source_date', 'accessed', 'notes',
-                'repository', 'citation', 'source_class'):
+                'repository', 'newspaper', 'citation', 'source_class'):
         val = cap.get(key)
         if val is None or isinstance(val, str):
             continue
@@ -1779,6 +1793,7 @@ def run_ingest(
                     notes=cap.get('notes'),
                     people=cap.get('people'),
                     repository=cap.get('repository'),
+                    newspaper=cap.get('newspaper'),
                     citation=cap.get('citation'),
                     source_class=cap.get('source_class'),
                     assets=assets,
@@ -1806,6 +1821,7 @@ def run_ingest(
                     notes=cap.get('notes'),
                     people=cap.get('people'),
                     repository=cap.get('repository'),
+                    newspaper=cap.get('newspaper'),
                     citation=cap.get('citation'),
                     source_class=cap.get('source_class'),
                     dry_run=dry_run,
