@@ -1,0 +1,341 @@
+"""test_site_swarm.py - who shares records with a person (#652, TOOLING §12).
+
+Under the family tree on a person page, a bubble chart of everyone named in
+the same records or tagged in the same photographs as the person, drawn by
+vendor/fha-swarm.js from data written into the page. These tests read that
+data and the list a reader without script gets: who is in it, which of the
+four groups each person falls in, the counts, the cap, the links, and that a
+shared build leaves out the people its charts leave out (SPEC §21). The
+layout itself runs in node with the vendored D3 where node is installed.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_site  # noqa: E402
+from test_site import _Base  # noqa: E402
+
+VENDOR = Path(__file__).resolve().parent.parent / 'tools' / 'templates' / 'vendor'
+SWARM_JS = VENDOR / 'fha-swarm.js'
+HAS_NODE = shutil.which('node') is not None
+
+T, W = 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'      # Thomas and his wife Margaret
+
+
+class _SwarmBase(_Base):
+
+    # Imported by attribute, so the asset tests are not collected here too.
+    _make_photos_db = test_site.AssetTests._make_photos_db
+    _make_photos_fresh = test_site.AssetTests._make_photos_fresh
+
+    def _parent(self, child, parent):
+        self._seed_rel(child, 'parent', parent)
+        self._seed_rel(parent, 'child', child)
+
+    def _spouses(self, a, b):
+        self._seed_rel(a, 'spouse', b)
+        self._seed_rel(b, 'spouse', a)
+
+    def _swarm(self, pid=T) -> dict | None:
+        """The chart's data on `pid`'s page, or None when the page has none."""
+        page = self._read(f'persons/{pid}.html')
+        m = re.search(r'<script type="application/json" class="swarm-data">(.*?)</script>', page, re.S)
+        return json.loads(m.group(1)) if m else None
+
+    def _by_name(self, pid=T) -> dict:
+        return {n['n']: n for n in self._swarm(pid)['nodes']}
+
+    def _noscript_list(self, pid=T) -> str:
+        page = self._read(f'persons/{pid}.html')
+        m = re.search(r'<noscript>\s*<ol class="swarm-list">(.*?)</ol>\s*</noscript>', page, re.S)
+        self.assertIsNotNone(m, 'no list for a reader without script')
+        return m.group(1)
+
+
+class SwarmGroupTests(_SwarmBase):
+    """The four colours follow `fha relate`'s words."""
+
+    def _family(self):
+        people = {
+            T: 'Thomas Hartley', W: 'Margaret Cole',
+            'p-cccccccccc': 'Caleb Hartley', 'p-dddddddddd': 'Chastina Reed',
+            'p-eeeeeeeeee': 'Half Sister', 'p-ffffffffff': 'Other Mother',
+            'p-gggggggggg': 'Calvin Hartley', 'p-hhhhhhhhhh': 'Calvins Wife',
+            'p-jjjjjjjjjj': 'Grand Son', 'p-kkkkkkkkkk': 'Aunt Ada',
+            'p-mmmmmmmmmm': 'Cousin Carl', 'p-nnnnnnnnnn': 'Old Grandfather',
+            'p-pppppppppp': 'Great Grandfather', 'p-qqqqqqqqqq': 'Wifes Father',
+            'p-rrrrrrrrrr': 'Sisters Husband', 'p-ssssssssss': 'Neighbour Ned',
+            'p-tttttttttt': 'Second Cousin', 'p-vvvvvvvvvv': 'Cousin Parent',
+        }
+        females = {W, 'p-dddddddddd', 'p-eeeeeeeeee', 'p-ffffffffff', 'p-hhhhhhhhhh', 'p-kkkkkkkkkk'}
+        for pid, name in people.items():
+            self._seed_person(pid, name, surname=name.split()[-1], sex='F' if pid in females else 'M')
+        self._spouses(T, W)
+        for child, parents in (
+                (T, ('p-cccccccccc', 'p-dddddddddd')),
+                ('p-eeeeeeeeee', ('p-cccccccccc', 'p-ffffffffff')),     # half-sister
+                ('p-gggggggggg', (T, W)),                               # son
+                ('p-jjjjjjjjjj', ('p-gggggggggg',)),                    # grandson
+                ('p-cccccccccc', ('p-nnnnnnnnnn',)),                    # grandfather
+                ('p-kkkkkkkkkk', ('p-nnnnnnnnnn',)),                    # aunt
+                ('p-mmmmmmmmmm', ('p-kkkkkkkkkk',)),                    # first cousin
+                ('p-nnnnnnnnnn', ('p-pppppppppp',)),                    # great-grandfather
+                (W, ('p-qqqqqqqqqq',)),                                 # wife's father
+                ('p-vvvvvvvvvv', ('p-pppppppppp',)),                    # grandfather's brother
+                ('p-tttttttttt', ('p-vvvvvvvvvv',))):
+            for par in parents:
+                self._parent(child, par)
+        self._spouses('p-gggggggggg', 'p-hhhhhhhhhh')                    # son's wife
+        self._spouses('p-eeeeeeeeee', 'p-rrrrrrrrrr')                    # half-sister's husband
+        self._seed_source('s-1111111111', 'The family bible', source_type='bible',
+                          people=list(people))
+
+    def test_each_person_falls_in_the_right_group(self):
+        self._family()
+        self._run(linked=False)
+        nodes = self._by_name()
+        groups = {name: n['g'] for name, n in nodes.items()}
+        self.assertNotIn('Thomas Hartley', groups)
+        for name in ('Margaret Cole', 'Caleb Hartley', 'Chastina Reed', 'Half Sister',
+                     'Calvin Hartley', 'Grand Son', 'Old Grandfather'):
+            self.assertEqual(groups[name], 'immediate', name)
+        for name in ('Aunt Ada', 'Cousin Carl', 'Wifes Father', 'Calvins Wife', 'Sisters Husband'):
+            self.assertEqual(groups[name], 'close', name)
+        for name in ('Great Grandfather', 'Cousin Parent', 'Second Cousin'):
+            self.assertEqual(groups[name], 'family', name)
+        # No recorded tie: his half-sister's mother is named in the same
+        # records, nothing more.
+        for name in ('Neighbour Ned', 'Other Mother'):
+            self.assertEqual(groups[name], 'other', name)
+        self.assertIn('<span class="swarm-rel">(wife)</span>', self._noscript_list())
+        self.assertEqual(nodes['Margaret Cole']['r'], 'wife')
+        self.assertEqual(nodes['Half Sister']['r'], 'half-sister')
+        self.assertEqual(nodes['Neighbour Ned']['r'], '')
+        # The key names the groups the chart draws.
+        page = self._read(f'persons/{T}.html')
+        for label in ('Immediate family', 'Close family', 'Other family', 'Other connections'):
+            self.assertIn(label, page)
+
+
+class SwarmCountTests(_SwarmBase):
+
+    def test_sources_and_photos_are_counted_once_each(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Charley Layng', surname='Layng')
+        # Named together by a claim on one record, and listed together on another.
+        self._seed_source('s-1111111111', 'Marriage record', source_type='vital-record')
+        self._seed_claim('c-1111111111', 's-1111111111', 'marriage', 'Married',
+                         persons=(T, W), roles={T: 'spouse', W: 'spouse'})
+        self._seed_claim('c-2222222222', 's-1111111111', 'note', 'Witness',
+                         persons=(T, W, 'p-cccccccccc'))
+        self._seed_source('s-2222222222', '1880 census', people=(T, W))
+        # One photograph, front and back, with both of them tagged on each.
+        for name in ('front.jpg', 'back.jpg'):
+            f = self.archive_root / 'photos' / '1900' / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b'not-a-real-image')
+        pconn = self._make_photos_db()
+        for name, primary in (('front.jpg', 1), ('back.jpg', 0)):
+            pconn.execute('INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
+                          (f'photos/1900/{name}', 'g1', primary, 'The couple'))
+            for pid in (T, W):
+                pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                              (f'photos/1900/{name}', pid, 'pid-keyword'))
+        pconn.commit()
+        pconn.close()
+        self._make_photos_fresh()
+        self._run(linked=True)
+        nodes = self._by_name()
+        self.assertEqual((nodes['Margaret Cole']['s'], nodes['Margaret Cole']['p']), (2, 1))
+        self.assertEqual((nodes['Charley Layng']['s'], nodes['Charley Layng']['p']), (1, 0))
+        # The bigger sharer comes first.
+        self.assertEqual([n['n'] for n in self._swarm()['nodes']], ['Margaret Cole', 'Charley Layng'])
+        self.assertIn('2 shared sources, 1 photograph', self._noscript_list())
+        self.assertIn('1 shared source</li>', self._noscript_list())
+
+    def test_a_person_who_shares_nothing_gets_no_chart(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_source('s-1111111111', 'Birth record', source_type='vital-record', people=(T,))
+        self._run(linked=False)
+        page = self._read(f'persons/{T}.html')
+        self.assertIsNone(self._swarm())
+        self.assertNotIn('shared-records', page)
+        self.assertNotIn('fha-swarm.js', page)
+
+    def test_the_chart_holds_the_top_sixty_and_says_how_many_more(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        others = [f'p-{i:02d}00000000' for i in range(65)]
+        for i, pid in enumerate(others):
+            self._seed_person(pid, f'Person {i:02d}', surname=f'Name{i:02d}')
+        self._seed_source('s-1111111111', 'A town directory', source_type='directory',
+                          people=[T] + others)
+        # The first five share a second record, so they lead the chart.
+        self._seed_source('s-2222222222', 'A lodge roll', source_type='directory',
+                          people=[T] + others[:5])
+        self._run(linked=False)
+        data = self._swarm()
+        self.assertEqual(len(data['nodes']), 60)
+        self.assertEqual([n['s'] for n in data['nodes'][:6]], [2, 2, 2, 2, 2, 1])
+        page = self._read(f'persons/{T}.html')
+        self.assertIn('and 5 more', page)
+        self.assertEqual(self._noscript_list().count('<li>'), 60)
+
+
+class SwarmLinkTests(_SwarmBase):
+
+    def test_a_bubble_links_only_a_page_the_site_built(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Charley Layng', surname='Layng', tier='stub')
+        self._seed_source('s-1111111111', '1880 census', people=(T, W, 'p-cccccccccc'))
+        self._run(linked=False)
+        self.assertFalse((self.out_dir / 'persons' / 'p-cccccccccc.html').exists())
+        nodes = self._by_name()
+        self.assertEqual(nodes['Margaret Cole']['u'], f'{W}.html')
+        self.assertIsNone(nodes['Charley Layng']['u'])
+        listing = self._noscript_list()
+        self.assertIn(f'<a href="{W}.html">Margaret Cole</a>', listing)
+        self.assertIn('<li>Charley Layng: 1 shared source</li>', listing)
+        self.assertNotIn('p-cccccccccc.html', self._read(f'persons/{T}.html'))
+
+
+class SwarmPrivacyTests(_SwarmBase):
+
+    def test_people_the_shared_site_leaves_off_charts_are_absent(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Living Grandson', surname='Hartley', living='true')
+        self._seed_person('p-dddddddddd', 'Hidden Brother', surname='Hartley',
+                          frontmatter_extra='restricted: by-request')
+        # The census stays on the shared site with the living grandson left
+        # out of it; the record naming the by-request brother stays home.
+        self._seed_source('s-1111111111', '1950 census')
+        self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived at the farm',
+                         persons=(T, W, 'p-cccccccccc'))
+        self._seed_source('s-3333333333', 'A letter', source_type='letter')
+        self._seed_claim('c-3333333333', 's-3333333333', 'note', 'Wrote to his brother',
+                         persons=(T, 'p-dddddddddd'))
+        # A sealed record shared with his wife is not counted either.
+        self._seed_source('s-2222222222', 'Sealed court file', source_type='court',
+                          restricted=1, people=(T, W))
+        self._run(linked=False)
+        self.assertTrue((self.out_dir / 'sources' / 's-1111111111.html').exists())
+        page = self._read(f'persons/{T}.html')
+        for leak in ('Living Grandson', 'Hidden Brother', 'p-cccccccccc', 'p-dddddddddd'):
+            self.assertNotIn(leak, page)
+        nodes = self._by_name()
+        self.assertEqual(list(nodes), ['Margaret Cole'])
+        self.assertEqual(nodes['Margaret Cole']['s'], 1)
+        # The owner's preview shows everyone.
+        self._run(linked=True)
+        nodes = self._by_name()
+        self.assertEqual(sorted(nodes), ['Hidden Brother', 'Living Grandson', 'Margaret Cole'])
+        self.assertEqual(nodes['Margaret Cole']['s'], 2)
+
+
+class SwarmPageTests(_SwarmBase):
+
+    def test_the_chart_sits_under_the_family_tree_with_its_own_heading(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._spouses(T, W)
+        self._seed_source('s-1111111111', '1880 census', people=(T, W))
+        self._run(linked=False)
+        page = self._read(f'persons/{T}.html')
+        family = page.index('<h2 id="family">Family</h2>')
+        heading = page.index('<h3 id="shared-records">Who shares records with Thomas Hartley</h3>')
+        self.assertLess(family, heading)
+        self.assertLess(page.index('class="ftree-body"'), heading)
+        self.assertLess(heading, page.index('</section>', family))
+        self.assertIn('<script src="../vendor/d3.min.js"></script>', page)
+        self.assertIn('<script src="../vendor/fha-swarm.js"></script>', page)
+        self.assertTrue((self.out_dir / 'vendor' / 'fha-swarm.js').is_file())
+
+    def test_without_a_family_tree_the_chart_has_a_section_of_its_own(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-cccccccccc', 'Charley Layng', surname='Layng')
+        self._seed_source('s-1111111111', '1880 census', people=(T, 'p-cccccccccc'))
+        self._run(linked=False)
+        page = self._read(f'persons/{T}.html')
+        self.assertIn('<h2 id="shared-records">Who shares records with Thomas Hartley</h2>', page)
+
+
+def _node(script: str, payload) -> object:
+    """Run `script` in node with the vendored D3 as `d3`, fha-swarm.js as `S`
+    and `input` read from stdin; the script prints its answer as JSON."""
+    prelude = ('const d3 = require(process.argv[1]); const S = require(process.argv[2]);'
+               'const input = JSON.parse(require("fs").readFileSync(0, "utf8"));')
+    r = subprocess.run(['node', '-e', prelude + script, str(VENDOR / 'd3.min.js'), str(SWARM_JS)],
+                       input=json.dumps(payload), capture_output=True, text=True, encoding='utf-8')
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout)
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class SwarmLayoutJsTests(unittest.TestCase):
+    """The packed-rings layout, run to rest in node."""
+
+    def _family(self, n_other=24):
+        nodes = [{'n': 'Wife', 'g': 'immediate', 's': 40, 'p': 10},
+                 {'n': 'Father', 'g': 'immediate', 's': 15, 'p': 2},
+                 {'n': 'Son', 'g': 'immediate', 's': 1, 'p': 0}]
+        nodes += [{'n': f'Close {i}', 'g': 'close', 's': 1 + i % 3, 'p': 0} for i in range(8)]
+        nodes += [{'n': f'Family {i}', 'g': 'family', 's': 1, 'p': 0} for i in range(6)]
+        nodes += [{'n': f'Other {i}', 'g': 'other', 's': 1 + (i % 5), 'p': i % 2} for i in range(n_other)]
+        return nodes
+
+    def test_script_parses(self):
+        r = subprocess.run(['node', '--check', str(SWARM_JS)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_bubble_sizes_follow_the_count_with_group_floors(self):
+        out = _node('process.stdout.write(JSON.stringify(S.sized(input)));', self._family())
+        by = {d['n']: d for d in out}
+        self.assertEqual(by['Wife']['r'], 40)            # the biggest, on a crowded chart
+        self.assertGreaterEqual(by['Son']['r'], 12)       # immediate family floor
+        self.assertLess(by['Son']['r'], 13)
+        self.assertGreaterEqual(by['Close 0']['r'], 8)
+        self.assertGreaterEqual(by['Family 0']['r'], 4.5)
+        # A small chart lets the biggest bubble grow a little more.
+        small = _node('process.stdout.write(JSON.stringify(S.sized(input)));', self._family()[:3])
+        self.assertEqual(small[0]['r'], 46)
+
+    def test_layout_keeps_everyone_apart_inside_the_box_and_rings_by_group(self):
+        out = _node('process.stdout.write(JSON.stringify(S.layout(d3, input)));', self._family())
+        cx, cy = 450, 320
+        for d in out:
+            self.assertGreaterEqual(d['x'] - d['r'], -0.01)
+            self.assertLessEqual(d['x'] + d['r'], 900.01)
+            self.assertGreaterEqual(d['y'] - d['r'], -0.01)
+            self.assertLessEqual(d['y'] + d['r'], 640.01)
+            self.assertGreater(((d['x'] - cx) ** 2 + (d['y'] - cy) ** 2) ** 0.5, 58)
+        overlaps = sum(1 for i, a in enumerate(out) for b in out[i + 1:]
+                       if ((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2) ** 0.5 < a['r'] + b['r'] - 2)
+        self.assertEqual(overlaps, 0)
+
+        def mean_dist(group):
+            ds = [((d['x'] - cx) ** 2 + (d['y'] - cy) ** 2) ** 0.5 for d in out if d['g'] == group]
+            return sum(ds) / len(ds)
+        self.assertLess(mean_dist('immediate'), mean_dist('close'))
+        self.assertLess(mean_dist('close'), mean_dist('other'))
+        # The same data lays out the same way every time.
+        again = _node('process.stdout.write(JSON.stringify(S.layout(d3, input)));', self._family())
+        self.assertEqual([(round(d['x'], 6), round(d['y'], 6)) for d in out],
+                         [(round(d['x'], 6), round(d['y'], 6)) for d in again])
+
+
+if __name__ == '__main__':
+    unittest.main()
