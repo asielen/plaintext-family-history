@@ -307,6 +307,27 @@ class StoryTitleSummaryPrivacyTests(_Stories):
                     self.assertIn(f'A trip with {label}', self.page('stories/trip.html'))
                     self.assertIn(f'A trip with {label}', self.page('stories.html'))
 
+    def test_a_labelled_private_place_in_title_and_summary(self):
+        # A private address reads as its public town, never by the label
+        # typed for it; one with no public place above it reads as nothing
+        # (SPEC §15), as the page's own links do.
+        self.conn.execute('INSERT INTO places(id, name, within, restricted) VALUES (?,?,?,?)',
+                          ('l-hhhhhhhhhh', '9 Hidden Lane', FAIRVIEW, 'true'))
+        self.conn.execute('INSERT INTO places(id, name, within, restricted) VALUES (?,?,?,?)',
+                          ('l-jjjjjjjjjj', 'Secret Farm', None, 'true'))
+        for field in ('title', 'summary'):
+            with self.subTest(field=field):
+                line = ('A walk to [[l-hhhhhhhhhh|9 Hidden Lane]] and '
+                        '[[l-jjjjjjjjjj|the Secret Farm]] today')
+                self._write(line if field == 'title' else 'The walk',
+                            line if field == 'summary' else 'One line.')
+                self._run()
+                for rel, page in self._surfaces().items():
+                    for hidden in ('Hidden Lane', 'Secret Farm', 'l-hhhhhhhhhh',
+                                   'l-jjjjjjjjjj', '[['):
+                        self.assertNotIn(hidden, page, rel)
+                self.assertIn('A walk to Fairview and today', self.page('stories/trip.html'))
+
     def test_a_shown_person_in_the_title_reads_as_their_name(self):
         self._write(f'A trip with [[{THOMAS}|Tom]]', f'Led by [[{THOMAS}]].')
         self._run()
@@ -341,6 +362,26 @@ class NewspaperCardPrivacyTests(_Stories):
             for hidden in (LIVE, SECRET, 'Larry', 'Larrimore', 'Samsonite', '[['):
                 self.assertNotIn(hidden, page, page_rel)
         self.assertIn('[Living Person] and [Restricted Person]', self.page('stories.html'))
+
+    def test_a_labelled_private_place_in_a_newspaper_title_and_holder(self):
+        self.conn.execute('INSERT INTO places(id, name, within, restricted) VALUES (?,?,?,?)',
+                          ('l-hhhhhhhhhh', '9 Hidden Lane', FAIRVIEW, 'true'))
+        self._seed_source('s-2222222222', 'Fire at [[l-hhhhhhhhhh|9 Hidden Lane]]',
+                          source_type='newspaper', people=(THOMAS,))
+        self.conn.execute('UPDATE sources SET repository = ?, date_edtf = ?, date_min = ? '
+                          'WHERE id = ?', ('Kept at [[l-hhhhhhhhhh|9 Hidden Lane]]',
+                                           '1883', '1883', 's-2222222222'))
+        rel = 'documents/newspaper/s-2222222222.txt'
+        (self.archive_root / 'documents' / 'newspaper').mkdir(parents=True)
+        (self.archive_root / rel).write_bytes((' '.join(['word'] * 200)).encode('utf-8'))
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-2222222222', rel, 'transcript'))
+        self._run()
+        for page_rel in ('index.html', 'stories.html'):
+            page = self.page(page_rel)
+            self.assertIn('Fire at Fairview', page, page_rel)
+            self.assertNotIn('Hidden Lane', page, page_rel)
+        self.assertIn('Kept at Fairview', self.page('index.html'))
 
 
 class ExampleArchiveStoryTests(unittest.TestCase):

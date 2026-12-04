@@ -16323,10 +16323,15 @@ class _SiteBuilder:
                     display = ''
                 return display or shown['name'] or ''
             if kind == 'L':
+                # A place the build keeps private reads as its nearest public
+                # place's name, never the label typed for it, or as nothing
+                # when there is none (SPEC §15): `render_token`'s rule.
                 lid = self._shared_place(None, rid)[1]
-                # A place the build keeps private reads as the words typed,
-                # else its nearest public place's name (SPEC §15).
-                return display or (self.place_names.get(lid) or '' if lid else '')
+                if lid != rid:
+                    display = ''
+                if lid is None:
+                    return ''
+                return display or self.place_names.get(lid) or ''
             if kind == 'E':
                 view = self.event_views.get(rid)
                 return (display or view.title) if view else (display or '')

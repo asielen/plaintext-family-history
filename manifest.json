@@ -1308,7 +1308,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "1f1dd79ffcd627754f2a43d7f673dfc2b7b9cdf6b9af9ae5f493548d17263bbc",
+      "sha256": "7324e68c405bbdc9fd26a7103e355fecb2b4cd0f02de139af1d60409323a7ab2",
       "spec_version": "2.61",
       "src": "tools/site.py"
     },
@@ -1918,7 +1918,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "f6f2d3ee053b2e040f0366fee054aa6648273bdcf204cd808cfe36cfc794bbfb",
+      "sha256": "72e55ca960482be23b0fed69b2ab488188d96eb51ba259c9fa6a7e1423ea70eb",
       "spec_version": "2.61",
       "src": "TOOLING.md"
     },
