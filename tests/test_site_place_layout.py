@@ -166,7 +166,7 @@ class SharedFairviewTests(unittest.TestCase):
         who = _section(self.page, 'who-was-here')
         thomas = re.search(rf'<div class="who-row">(?:(?!</div>).)*?{THOMAS}\.html.*?</div>',
                            who, re.S).group(0)
-        self.assertIn('class="who-bar"', thomas)      # 1871 to 85
+        self.assertIn('class="who-bar"', thomas)      # 1871 to 80
         ethel = next(m for m in re.findall(r'<div class="who-row">.*?</div>', who, re.S)
                      if 'Ethel Hartley' in m)
         self.assertIn('class="who-mark"', ethel)      # the 1880 census alone
@@ -179,8 +179,11 @@ class SharedFairviewTests(unittest.TestCase):
 
     def test_the_private_house_counts_as_the_town(self):
         # Thomas's "about 1885" residence is at the restricted house; the
-        # shared page draws it in Fairview's bar and never names the house.
-        self.assertIn('1871 to 85', _row_of(self.page, 'Thomas Edward Hartley'))
+        # shared page draws it in Fairview's row and never names the house.
+        # (The 1883 hunt on the Marsh Creek places him elsewhere between, so
+        # the span rule ends his first bar at 1880.)
+        row = _row_of(self.page, 'Thomas Edward Hartley')
+        self.assertTrue(row.startswith('Thomas Edward Hartley 1871 to 80, 1885'), row)
         self.assertNotIn('214 N 5th St', self.page)
         self.assertNotIn(HOUSE, self.page)
 
@@ -445,6 +448,65 @@ class HomeYearsTests(unittest.TestCase):
     def test_home_years_add_up_the_spans_and_nothing_else(self):
         self.assertEqual(site._home_years([(1871, 1885), (1880, 1880), (1895, 1903), (1948, 1948)]), 22)
         self.assertEqual(site._home_years([(1880, 1880)]), 0)
+
+
+NOTICE_1871 = 'sources/newspaper/1871-marriage-notice-fairview_s-ea61339378.md'
+PLACE_TEMPLATE = ROOT / 'tools' / 'templates' / 'place.html'
+
+
+class TimelineLineTests(unittest.TestCase):
+    """The timeline's lines: no spaced hyphen as punctuation, footnotes
+    numbered in the order a reader meets them, and an event's line keeping
+    what its member records say about how sure they are and where they are."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls._tmp.name)
+        cls.root = _copy_example(tmp)
+        _set_up(cls.root)
+        # The wedding's one member claim is rated low.
+        notice = cls.root / NOTICE_1871
+        text = notice.read_text(encoding='utf-8')
+        notice.write_text(text.replace('  confidence: high\n', '  confidence: low\n', 1),
+                          encoding='utf-8', newline='')
+        cls.out = tmp / 'site'
+        _build(cls.root, cls.out)
+        cls.page = (cls.out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def _line(self, words: str) -> str:
+        timeline = _section(self.page, 'timeline')
+        return next(li for li in re.findall(r'<li[^>]*>.*?</li>', timeline, re.S) if words in li)
+
+    def test_no_spaced_hyphen_stands_in_for_punctuation(self):
+        self.assertTrue(_text(self._line('Hartley household residing')).startswith(
+            'June 1880: residence:'))
+        self.assertTrue(_text(self._line('Called Fairview')).startswith(
+            'Place history 1858 to 1861: Called'))
+        template = PLACE_TEMPLATE.read_text(encoding='utf-8')
+        self.assertNotIn('{% if e.date %} - {% endif %}', template)
+        self.assertNotIn('}} - {{ e.html }}', template)
+        self.assertNotIn(' - parked ', template)
+
+    def test_footnotes_are_numbered_in_the_order_a_reader_meets_them(self):
+        first_seen = []
+        for n in re.findall(r'<sup class="fn-ref"><a href="#fn-(\d+)">', self.page):
+            if int(n) not in first_seen:
+                first_seen.append(int(n))
+        self.assertEqual(first_seen, sorted(first_seen))
+        self.assertEqual(first_seen[0], 1)
+
+    def test_an_events_line_keeps_its_records_low_confidence(self):
+        self.assertIn('low confidence', self._line('Hartley-Cole wedding'))
+
+    def test_an_events_line_cites_a_withheld_member_record_as_restricted(self):
+        records = _section(self.page, 'records')
+        restricted = re.search(r'<li id="fn-(\d+)"><span class="redacted">', records).group(1)
+        self.assertIn(f'href="#fn-{restricted}"', self._line('Funeral of James Robert Bradford'))
 
 
 if __name__ == '__main__':

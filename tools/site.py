@@ -14246,10 +14246,14 @@ class _SiteBuilder:
         page shows and one per event record held here or at a place within
         it, each with the people it is about and its sources as numbered
         footnotes into the page's Sources list (call it with the footnote
-        registry open).
+        registry open). The footnotes are numbered after the lines are
+        sorted, so they count up in the order a reader meets them.
 
         An event's member claims are told by the event's line and are not
-        repeated, as on a person's timeline. The place's dated names
+        repeated, as on a person's timeline. That line cites the event's
+        records and the record behind each member claim (a withheld one as
+        the shared "Restricted" note), and is "low confidence" when every
+        member claim is, as the person timeline's event line is. The place's dated names
         (`history:`) are lines of their own marked `context`, which the page
         shows only when the reader ticks "Show the town's history"; a group
         holding only those is marked so it hides with them.
@@ -14282,8 +14286,7 @@ class _SiteBuilder:
                 'kind': 'claim', 'html': self._markup(text),
                 'people_html': self._markup(', '.join(
                     self._person_link(pid, page_dir) for pid in self._shown_claim_people(c['id']))),
-                'source_html': (self._markup(self._source_link(c['source_id'], page_dir))
-                                if c['source_id'] else ''),
+                'cites': [c['source_id']] if c['source_id'] else [],
                 'unconfirmed': c['status'] == 'suggested', 'parked': c['reviewed'] or '',
                 'confidence': c['confidence'] or ''}))
         for eid in event_ids:
@@ -14293,20 +14296,27 @@ class _SiteBuilder:
             at = self._row_place_html(view.place, lid, page_dir)
             if at:
                 text += f' at {at}'
+            cited = [sid for sid in view.sources if sid in self.source_meta]
+            for cid in view.claims:
+                sid = self._claim_source(cid)
+                if sid and sid in self.source_meta and sid not in cited:
+                    cited.append(sid)
+            lows = [self.conn.execute('SELECT confidence FROM claims WHERE id = ?',
+                                      (cid,)).fetchone() for cid in view.claims]
+            all_low = bool(lows) and all(r is not None and r['confidence'] == 'low' for r in lows)
             items.append((self._chronology_key(date, lo, hi, 1), date, {
                 'kind': 'event', 'html': self._markup(text),
                 'people_html': self._markup(', '.join(
                     self._person_link(p, page_dir) for p in view.people)),
-                'source_html': self._markup(' '.join(
-                    self._source_link(s, page_dir) for s in view.sources if s in self.source_meta)),
-                'unconfirmed': False, 'parked': '', 'confidence': ''}))
+                'cites': cited,
+                'unconfirmed': False, 'parked': '', 'confidence': 'low' if all_low else ''}))
         for h in self.conn.execute(
                 'SELECT period_edtf, date_min, hierarchy FROM place_history WHERE place_id = ? '
                 "AND date_min IS NOT NULL AND date_min != ''", (lid,)):
             items.append((self._chronology_key(h['period_edtf'], h['date_min'], None, 0),
                           h['period_edtf'], {
                 'kind': 'context', 'html': self._markup(_escape(f"Called {h['hierarchy'] or ''}")),
-                'people_html': '', 'source_html': '', 'unconfirmed': False, 'parked': '',
+                'people_html': '', 'cites': [], 'unconfirmed': False, 'parked': '',
                 'confidence': ''}))
         # A name change sorts before the events of its year and undated lines
         # come last; the sort is stable, so the SQL's order holds within a date.
@@ -14317,6 +14327,8 @@ class _SiteBuilder:
             # undated lines, under that heading, never under a decade out of order.
             decade = _decade_header(edtf) if key[0] == 0 else None
             entry['date'] = _humanize_edtf(edtf) if edtf else ''
+            entry['source_html'] = self._markup(' '.join(
+                self._source_link(sid, page_dir) for sid in entry.pop('cites')))
             if not groups or groups[-1]['decade'] != decade:
                 groups.append({'decade': decade, 'entries': []})
             groups[-1]['entries'].append(entry)

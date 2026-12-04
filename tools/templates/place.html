@@ -129,9 +129,9 @@
       <ul>
         {% for e in group.entries %}
         {% if e.kind == 'context' %}
-        <li class="tl-context"><span class="tl-label">Place history</span> {{ e.date }} - {{ e.html }}</li>
+        <li class="tl-context"><span class="tl-label">Place history</span> {{ e.date }}: {{ e.html }}</li>
         {% else %}
-        <li{% if e.kind == 'event' %} class="tl-event"{% endif %}>{{ e.date }}{% if e.date %} - {% endif %}{{ e.html }}{% if e.people_html %} <span class="tl-people">{{ e.people_html }}</span>{% endif %} {{ e.source_html }}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
+        <li{% if e.kind == 'event' %} class="tl-event"{% endif %}>{% if e.date %}{{ e.date }}: {% endif %}{{ e.html }}{% if e.people_html %} <span class="tl-people">{{ e.people_html }}</span>{% endif %} {{ e.source_html }}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} (parked {{ e.parked }}){% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% endif %}
         {% endfor %}
       </ul>
