@@ -1,1 +1,1 @@
-window.FHA_GALLERY = {"items":[{"c":"Studio portrait of Thomas Edward Hartley, circa 1895","d":1890,"h":"../photos/photo-bc896a7630fe4ed7.html","t":"../media/thumbs/51e9d809c939693f.jpg","y":"1895"}],"v":1};
+window.FHA_GALLERY = {"items":[{"c":"Studio portrait of Thomas Edward Hartley, circa 1895","d":1890,"h":"../photos/photo-bc896a7630fe4ed7.html","t":"../media/thumbs/51e9d809c939693f.jpg","w":"../media/people/51e9d809c939693f.jpg","y":"1895"}],"places":[],"v":1};

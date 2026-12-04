@@ -569,6 +569,28 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .gallery-tile .tile-note { color: var(--ink-soft); margin-top: var(--space-1); }
 .gallery-tile .tile-caption { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
 .gallery-grid[data-tiles="s"] .tile-caption { display: none; }
+.gallery-map { margin-top: var(--space-4); }
+.gallery-map .map-pin.is-active circle { stroke: var(--ink); stroke-width: 2px; }
+.gallery-unplaced { font-size: var(--text-sm); }
+.gallery-unplaced a + a { margin-left: var(--space-3); }
+
+/* The photo viewer a gallery tile opens: the picture large on a dark
+   ground, its caption and plain-word controls under it. */
+.lightbox { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: var(--space-3);
+            padding: var(--space-4); background: rgba(16, 16, 16, 0.94); color: #f2f1ee; }
+.lightbox[hidden] { display: none; }
+.lightbox-figure { margin: 0; text-align: center; min-height: 0; }
+.lightbox-figure img { max-width: 92vw; max-height: 74vh; object-fit: contain; }
+.lightbox-figure figcaption { font-style: italic; margin-top: var(--space-2); }
+.lightbox-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline;
+                  justify-content: center; margin: 0; }
+.lightbox a, .lightbox .btn { color: #f2f1ee; }
+.lightbox .btn[disabled] { opacity: 0.5; }
+body.lightbox-open { overflow: hidden; }
+/* On a dark screen the page behind is near-black too: an opaque ground keeps
+   the viewer from blending into it. */
+@media (prefers-color-scheme: dark) { .lightbox { background: #000; } }
 
 /* A source page: the scan first, large, with the transcription beside it
    on a wide screen; zoom buttons and a row of pages under it. The picture
@@ -1115,7 +1137,8 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .contribute, .page-menu,
-  .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle { display: none !important; }
+  .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle, .lightbox,
+  .gallery-map { display: none !important; }
   .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
   .photo-viewport { background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
