@@ -553,6 +553,15 @@ dl.answers dt { color: var(--ink-soft); }
 .answer-code { font-weight: 700; }
 .answer-meaning { color: var(--ink-soft); font-style: italic; }
 .answer-implies { display: block; color: var(--status-accepted-fg); font-size: var(--text-xs); }
+/* "What this record says": a mark against the person's page, a symbol with
+   its words beside it for a screen reader and in the legend under the table,
+   so colour is never the only cue. */
+td.claim-mark { font-weight: 700; width: 1.5em; padding-right: var(--space-2); }
+.mark-agrees { color: var(--status-accepted-fg); }
+.mark-less { color: var(--muted); }
+.mark-conflicts { color: var(--accent); }
+.mark-legend span { font-weight: 700; }
+dl.people-named dt { font-weight: 400; }
 
 /* Inline states */
 .note     { display: block; color: var(--muted); font-size: var(--text-sm); }
