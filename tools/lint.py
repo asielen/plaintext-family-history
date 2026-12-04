@@ -6258,6 +6258,13 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
                 '`summary: Railroad bookkeeper who raised three children in Fairview.`, '
                 'so the site can show it under the name.'))
     for event in registry.events:
+        summary = (getattr(event, 'meta', None) or {}).get('summary')
+        if summary is not None and (isinstance(summary, (list, dict))
+                                    or '\n' in str(summary).strip()):
+            findings.append(Finding('W', 'W193', event.path,
+                f'Event {event.id or event.path.name}: `summary:` should be one sentence on one '
+                'line, like `summary: Thomas and Margaret marry in Fairview early in 1871.`, so '
+                'the site can show it under the title.'))
         value = (getattr(event, 'meta', None) or {}).get('series')
         if isinstance(value, (list, dict)):
             findings.append(Finding('W', 'W193', event.path,
@@ -6267,7 +6274,8 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
         fm = FRONT_RE.match(_read_text_quietly(event.path))
         if fm:
             _check_frontmatter_text_cut_by_hash(event.path, fm.group(1),
-                                                {'title': TEXT, 'series': TEXT}, findings)
+                                                {'title': TEXT, 'series': TEXT, 'summary': TEXT},
+                                                findings)
 
 
 # ── W200: the homepage text's links to sections that moved ────────────────

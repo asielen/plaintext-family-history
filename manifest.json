@@ -1,2115 +1,2115 @@
 {
   "manifest_version": "1",
-  "spec_version": "2.61",
+  "spec_version": "2.62",
   "generated": "2026-12-04",
   "files": [
     {
       "path": ".agents/skills/README.md",
       "category": "operating",
       "sha256": "6c6ae8ed5227522420f0b27e9a83717f50db69c5904c0b3f530cd4c87c3c1fdc",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/README.md"
     },
     {
       "path": ".agents/skills/_STANDARD.md",
       "category": "operating",
       "sha256": "1d1a9278ed3ac8b12443897a9c34d666ab7275cdced467cba717ba6355e3bcff",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/_STANDARD.md"
     },
     {
       "path": ".agents/skills/find-photos/SKILL.md",
       "category": "operating",
       "sha256": "3dece21ad42174f76cb83e5de13814e73684e7fd74285063e5e23b1d3747072b",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/find-photos/SKILL.md"
     },
     {
       "path": ".agents/skills/import-notes/SKILL.md",
       "category": "operating",
       "sha256": "a9d6bed7d3a8e446bda5774abdf4fcaad63fdc41504d1fe8409b6f4b7c470185",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/import-notes/SKILL.md"
     },
     {
       "path": ".agents/skills/import-recordings/SKILL.md",
       "category": "operating",
       "sha256": "9797425204055109e61ee8ff406e43be4714debb4d6284c124f1aeb313a5f632",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/import-recordings/SKILL.md"
     },
     {
       "path": ".agents/skills/import-recordings/scripts/attribute_speakers.py",
       "category": "operating",
       "sha256": "25682defff941916a1b1e6245056d77ce263fad9137e44fd9e44ecb5873e25f1",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/import-recordings/scripts/attribute_speakers.py"
     },
     {
       "path": ".agents/skills/import-recordings/scripts/find_duplicate_media.py",
       "category": "operating",
       "sha256": "846b79ffe5f14a3318b887736e3958939ac131daf5a1c12f484456f8b10e7de9",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/import-recordings/scripts/find_duplicate_media.py"
     },
     {
       "path": ".agents/skills/merge-identities/SKILL.md",
       "category": "operating",
       "sha256": "7822793dedb55fa4f69513e8c175179bcfee891e586a8b7e66e9f14b6f6f3d0a",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/merge-identities/SKILL.md"
     },
     {
       "path": ".agents/skills/mine-transcript/SKILL.md",
       "category": "operating",
       "sha256": "fa90370e68d751bf41e9da7181a2aef9be803c74be5c55e9838c3c4609aeac70",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/mine-transcript/SKILL.md"
     },
     {
       "path": ".agents/skills/on-this-day/SKILL.md",
       "category": "operating",
       "sha256": "6f1a719b91f4fb6f9cbd86b67bb7baa7190fefed327590ec3d4ccb95f9e76f00",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/on-this-day/SKILL.md"
     },
     {
       "path": ".agents/skills/photo-context/SKILL.md",
       "category": "operating",
       "sha256": "e25842f3b34a5b32542198ad0d84990709d5b1f8738c5144e92578c03fd0b109",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/photo-context/SKILL.md"
     },
     {
       "path": ".agents/skills/place-research/SKILL.md",
       "category": "operating",
       "sha256": "875075f358ccab83fc20f8ea7da019734a186ff4828631083f0faba541fb4529",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/place-research/SKILL.md"
     },
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
       "sha256": "6a3dd8876ae8c6272909abdbd762a0d2f3c60b9878b21065ec4252bd8b3a5a0d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/process-source/SKILL.md"
     },
     {
       "path": ".agents/skills/reconcile-site-edits/SKILL.md",
       "category": "operating",
       "sha256": "61edfc9c8a4652dacca9f448359cd77c6c59b426221d196d726bb56eed77c2e6",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/reconcile-site-edits/SKILL.md"
     },
     {
       "path": ".agents/skills/records-to-get/SKILL.md",
       "category": "operating",
       "sha256": "e9480fa78e11747b45295ad2f51438cc58ccdbce0d78c9b180222ec9ea207ed8",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/records-to-get/SKILL.md"
     },
     {
       "path": ".agents/skills/research-next/SKILL.md",
       "category": "operating",
       "sha256": "1ae1ae8b75de6bd5630fb74f6d1ca60366addf8b80da95855c95c3c031bb7aff",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/research-next/SKILL.md"
     },
     {
       "path": ".agents/skills/review-claims/SKILL.md",
       "category": "operating",
       "sha256": "1672efb85ee12fc45fed86a4d35e20e9aac655c355ea4f5c1551310997291e0e",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/review-claims/SKILL.md"
     },
     {
       "path": ".agents/skills/setup-interview/SKILL.md",
       "category": "operating",
       "sha256": "090843eba6e8536ed9cd71d5ba5ecaecadb8dfb5683a4f011f7772bcdc3afff9",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/setup-interview/SKILL.md"
     },
     {
       "path": ".agents/skills/share-and-export/SKILL.md",
       "category": "operating",
       "sha256": "189fd1cbaaab70d055c15e2d03b1dedbdcbdcf0611de861e82b5e163e2272ae5",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/share-and-export/SKILL.md"
     },
     {
       "path": ".agents/skills/today/SKILL.md",
       "category": "operating",
       "sha256": "ccdc9be03d004d0df9e1d8766c5f8aa03e1ece8db6aee02b7c87f1a3742d833b",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/today/SKILL.md"
     },
     {
       "path": ".agents/skills/transcribe-audio/GAP.md",
       "category": "operating",
       "sha256": "c20fbfd5289100cbca010cea49ebdba4c1a75bec7c839cdce6ce4a43a82e2ecd",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/transcribe-audio/GAP.md"
     },
     {
       "path": ".agents/skills/transcribe-audio/SKILL.md",
       "category": "operating",
       "sha256": "6f18f89a8bdba55d91142f254c574f1e89c01850623fce3a836c745a044abf58",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/transcribe-audio/SKILL.md"
     },
     {
       "path": ".agents/skills/transcribe-audio/scripts/transcribe_audio.py",
       "category": "operating",
       "sha256": "a170e0a51c18072062c4a3d0b7bc51704c19b8365f157d08e1e6e28d32ebf1bd",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/transcribe-audio/scripts/transcribe_audio.py"
     },
     {
       "path": ".agents/skills/transcribe-source/GAP.md",
       "category": "operating",
       "sha256": "ab7a08a17f761a625088d805f4cdb532d254a61577f97930a77fa0ad72784434",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/transcribe-source/GAP.md"
     },
     {
       "path": ".agents/skills/transcribe-source/SKILL.md",
       "category": "operating",
       "sha256": "38976010b8092f7875ac6f1fcc6fd5d49d955c2caaa1b1e9da510423db832cfa",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/transcribe-source/SKILL.md"
     },
     {
       "path": ".agents/skills/weigh-evidence/SKILL.md",
       "category": "operating",
       "sha256": "33e4dc46355e542ca1b42655f76e4a7e71546dc70b11487dc311cbb1fc036c1c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/weigh-evidence/SKILL.md"
     },
     {
       "path": ".agents/skills/write-biography/SKILL.md",
       "category": "operating",
       "sha256": "0aa266eea00407210743e508a70711e6ea3318f6ec36977a609b85f3d72aea61",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/write-biography/SKILL.md"
     },
     {
       "path": ".agents/skills/write-records-request/SKILL.md",
       "category": "operating",
       "sha256": "f4ee23dbcba8489c586bbbf1d2b5cc15106f96eafa2378a61435aaf881691717",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": ".claude/skills/write-records-request/SKILL.md"
     },
     {
       "path": ".claude/skills/README.md",
       "category": "operating",
       "sha256": "6c6ae8ed5227522420f0b27e9a83717f50db69c5904c0b3f530cd4c87c3c1fdc",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/_STANDARD.md",
       "category": "operating",
       "sha256": "1d1a9278ed3ac8b12443897a9c34d666ab7275cdced467cba717ba6355e3bcff",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/find-photos/SKILL.md",
       "category": "operating",
       "sha256": "3dece21ad42174f76cb83e5de13814e73684e7fd74285063e5e23b1d3747072b",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/import-notes/SKILL.md",
       "category": "operating",
       "sha256": "a9d6bed7d3a8e446bda5774abdf4fcaad63fdc41504d1fe8409b6f4b7c470185",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/import-recordings/SKILL.md",
       "category": "operating",
       "sha256": "9797425204055109e61ee8ff406e43be4714debb4d6284c124f1aeb313a5f632",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/import-recordings/scripts/attribute_speakers.py",
       "category": "operating",
       "sha256": "25682defff941916a1b1e6245056d77ce263fad9137e44fd9e44ecb5873e25f1",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/import-recordings/scripts/find_duplicate_media.py",
       "category": "operating",
       "sha256": "846b79ffe5f14a3318b887736e3958939ac131daf5a1c12f484456f8b10e7de9",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/merge-identities/SKILL.md",
       "category": "operating",
       "sha256": "7822793dedb55fa4f69513e8c175179bcfee891e586a8b7e66e9f14b6f6f3d0a",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/mine-transcript/SKILL.md",
       "category": "operating",
       "sha256": "fa90370e68d751bf41e9da7181a2aef9be803c74be5c55e9838c3c4609aeac70",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/on-this-day/SKILL.md",
       "category": "operating",
       "sha256": "6f1a719b91f4fb6f9cbd86b67bb7baa7190fefed327590ec3d4ccb95f9e76f00",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/photo-context/SKILL.md",
       "category": "operating",
       "sha256": "e25842f3b34a5b32542198ad0d84990709d5b1f8738c5144e92578c03fd0b109",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/place-research/SKILL.md",
       "category": "operating",
       "sha256": "875075f358ccab83fc20f8ea7da019734a186ff4828631083f0faba541fb4529",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
       "sha256": "6a3dd8876ae8c6272909abdbd762a0d2f3c60b9878b21065ec4252bd8b3a5a0d",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/reconcile-site-edits/SKILL.md",
       "category": "operating",
       "sha256": "61edfc9c8a4652dacca9f448359cd77c6c59b426221d196d726bb56eed77c2e6",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/records-to-get/SKILL.md",
       "category": "operating",
       "sha256": "e9480fa78e11747b45295ad2f51438cc58ccdbce0d78c9b180222ec9ea207ed8",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/research-next/SKILL.md",
       "category": "operating",
       "sha256": "1ae1ae8b75de6bd5630fb74f6d1ca60366addf8b80da95855c95c3c031bb7aff",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/review-claims/SKILL.md",
       "category": "operating",
       "sha256": "1672efb85ee12fc45fed86a4d35e20e9aac655c355ea4f5c1551310997291e0e",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/setup-interview/SKILL.md",
       "category": "operating",
       "sha256": "090843eba6e8536ed9cd71d5ba5ecaecadb8dfb5683a4f011f7772bcdc3afff9",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/share-and-export/SKILL.md",
       "category": "operating",
       "sha256": "189fd1cbaaab70d055c15e2d03b1dedbdcbdcf0611de861e82b5e163e2272ae5",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/today/SKILL.md",
       "category": "operating",
       "sha256": "ccdc9be03d004d0df9e1d8766c5f8aa03e1ece8db6aee02b7c87f1a3742d833b",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/transcribe-audio/GAP.md",
       "category": "operating",
       "sha256": "c20fbfd5289100cbca010cea49ebdba4c1a75bec7c839cdce6ce4a43a82e2ecd",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/transcribe-audio/SKILL.md",
       "category": "operating",
       "sha256": "6f18f89a8bdba55d91142f254c574f1e89c01850623fce3a836c745a044abf58",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/transcribe-audio/scripts/transcribe_audio.py",
       "category": "operating",
       "sha256": "a170e0a51c18072062c4a3d0b7bc51704c19b8365f157d08e1e6e28d32ebf1bd",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/transcribe-source/GAP.md",
       "category": "operating",
       "sha256": "ab7a08a17f761a625088d805f4cdb532d254a61577f97930a77fa0ad72784434",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/transcribe-source/SKILL.md",
       "category": "operating",
       "sha256": "38976010b8092f7875ac6f1fcc6fd5d49d955c2caaa1b1e9da510423db832cfa",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/weigh-evidence/SKILL.md",
       "category": "operating",
       "sha256": "33e4dc46355e542ca1b42655f76e4a7e71546dc70b11487dc311cbb1fc036c1c",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/write-biography/SKILL.md",
       "category": "operating",
       "sha256": "0aa266eea00407210743e508a70711e6ea3318f6ec36977a609b85f3d72aea61",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".claude/skills/write-records-request/SKILL.md",
       "category": "operating",
       "sha256": "f4ee23dbcba8489c586bbbf1d2b5cc15106f96eafa2378a61435aaf881691717",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": ".fha/browser-companion/README.md",
       "category": "operating",
       "sha256": "f20e5716c33e72e6ce18d9ce692c34656d0c8f03b88509485c49f6f12074de73",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/README-ARCHIVE.md"
     },
     {
       "path": ".fha/browser-companion/icons/icon128.png",
       "category": "operating",
       "sha256": "b461b28ff07998efc9051a3134f558f2fe369d9c4e1c4bc15647929eb4444510",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/icons/icon128.png"
     },
     {
       "path": ".fha/browser-companion/icons/icon16.png",
       "category": "operating",
       "sha256": "995c0f975d23d4d80bf83c1d811321be7ec7c94f21be4c93b6cac5907a73856c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/icons/icon16.png"
     },
     {
       "path": ".fha/browser-companion/icons/icon32.png",
       "category": "operating",
       "sha256": "e52e4faef148acc74950afe069be9b2213dc849f05dd35197d6a2973a287d15f",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/icons/icon32.png"
     },
     {
       "path": ".fha/browser-companion/icons/icon48.png",
       "category": "operating",
       "sha256": "7f5d91423b16621e0ed7cb9bdc33b9719ace593cba24395a5212a7b7f034256a",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/icons/icon48.png"
     },
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
       "sha256": "f2ee705613747c67286f1ff79713313c1af01d3d029e40df4b0c74ca953ed997",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/manifest.json"
     },
     {
       "path": ".fha/browser-companion/src/background.js",
       "category": "operating",
       "sha256": "b71435b322f720a2822bb88633b51cafa93dc2d73e3387e7a0304709a29100ee",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/background.js"
     },
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
       "sha256": "7ce9f6f8ad61d85413001423346f6b903b741284c7d366475b9dda7aabaa39fd",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/batch.js"
     },
     {
       "path": ".fha/browser-companion/src/content.js",
       "category": "operating",
       "sha256": "b3c7ac13de5c26d0a3c38f45194d5e4de84eece2e248b8875f5ecdde7c14770c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/content.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/ancestry-record.js",
       "category": "operating",
       "sha256": "a2ce1248e28d78c19b01e8325cc68be148bb3dffc6e4cbe3018b2d236631c585",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/ancestry-record.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/archiveorg-record.js",
       "category": "operating",
       "sha256": "01f8ad501ad41a77ce7d4375ff25832869daf760cc44274a55b167e9e9e3b3c7",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/archiveorg-record.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/batch-sources.js",
       "category": "operating",
       "sha256": "bcb097ea577a23744c47292acdc8dab3cc92bd386f9f1652d1ad544398e1390d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/batch-sources.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/batch-store.js",
       "category": "operating",
       "sha256": "08da49808559d7ff9d2297d6173af0f401782b9a83a1c7d2a92663f919c417b3",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/batch-store.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/bundle.js",
       "category": "operating",
       "sha256": "84b0dcd6406c8981fa19c0295935dc7c64be210597391c28d6d0eabac60ae765",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/bundle.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/capture-batch.js",
       "category": "operating",
       "sha256": "6eb31ad0f8e88d87e5f7a05948c1e929cbca5b9957314ba194334db9f2cafa1c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/capture-batch.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/capture-json-pure.js",
       "category": "operating",
       "sha256": "f42876e5ee450f434984d90f38647fa1532f7208011cf4ea807a05e2eeb8a24b",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/capture-json-pure.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/capture-json.js",
       "category": "operating",
       "sha256": "eaa55eeed160a64163d903498ed464a12e1be33f6e5ad00bfa01035f727d1027",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/capture-json.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/capture-readiness.js",
       "category": "operating",
       "sha256": "fe60692b93ac134bb33717a3766113e35e5b34ccbbc92eba5d7fc24c8165f4e7",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/capture-readiness.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/familysearch-record.js",
       "category": "operating",
       "sha256": "94af1973ec4a63e30fd91388f4fd9e8341fc93ec05aeedbc0f6fe0eb86767b3a",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/familysearch-record.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/findagrave-record.js",
       "category": "operating",
       "sha256": "004e324d2d0e2e56e7ef2d67039a83818d4e9ff6ecc2c9f35ff2dc94ee61f38d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/findagrave-record.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/findagrave.js",
       "category": "operating",
       "sha256": "3881c97a700a415586018f257822b6e6e38ca891e366dca971ce70eeffc9245b",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/findagrave.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/iiif.js",
       "category": "operating",
       "sha256": "9ceffa476632e7d5e7aa3ead32183a3fb069ef9009f3f148bf33e29591e15c25",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/iiif.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/native-host.js",
       "category": "operating",
       "sha256": "b548540405848cf98e7ff8ec11a2efab625a57edc79041f94d02c7586319d928",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/native-host.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/newspapers-page-data.js",
       "category": "operating",
       "sha256": "6d3f0c1154e054c3767cef246c961e1a2410372c62912c743d9fa919421aecfb",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/newspapers-page-data.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/newspapers.js",
       "category": "operating",
       "sha256": "cdec7aedfb9588ba2176e1f7738e53930791417c9ef2dc7d54092f1f75648f87",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/newspapers.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/people-harvest.js",
       "category": "operating",
       "sha256": "8620f6370de3ffe05fd76d3e002f106bded2f55997dcd0aa684f13d3c7f045d4",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/people-harvest.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/srcset.js",
       "category": "operating",
       "sha256": "d0c226749cd58bfe941cb85f22beeb0d1b81795438e608da0ef63e4d6d3eed56",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/srcset.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/wikitree-record.js",
       "category": "operating",
       "sha256": "8c2e308c4963f8cf25e1882c4066507aec49980cea202097b34dac8cb6b0de08",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/wikitree-record.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/wvculture-record.js",
       "category": "operating",
       "sha256": "f8ea5f9c8617dd72e30fda3dedf419c3e8d9f9d739dc4af74f6eff8b51908476",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/wvculture-record.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/wvculture.js",
       "category": "operating",
       "sha256": "a0445be28d162bcb43ae0087886faf4d37f8ad680b4db457e224536f0c62e4f6",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/lib/wvculture.js"
     },
     {
       "path": ".fha/browser-companion/src/panel.css",
       "category": "operating",
       "sha256": "aa47ae03a2c9f6f9616fd3ec8c01775a8e829d22261b2823cd4e7467c3abd598",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/panel.css"
     },
     {
       "path": ".fha/browser-companion/src/panel.html",
       "category": "operating",
       "sha256": "7aaa6270b88d4370ae8f7d6c92e00fcd7e59bb0a5febf5318d291f906991f080",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/panel.html"
     },
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
       "sha256": "403d280a4d603c671017c953c5ec0753d1496e0212e9e8a74a0ce21f1a81457a",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "browser-companion/src/panel.js"
     },
     {
       "path": ".fha/design/custom.css",
       "category": "skeleton",
       "sha256": "058b9041e982cd0363a70a2093957c99d4bcb3d2df54fbe43cbdc0a8bd80643d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/custom.css"
     },
     {
       "path": ".fha/design/design-system.html",
       "category": "operating",
       "sha256": "fd9ea4b0869eb311cc0df66a9b63e2f1b7bf95df4838a9bdfe1bd91a688c0e54",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/design-system.html"
     },
     {
       "path": ".fha/design/fonts/lato-400-latin-ext.woff2",
       "category": "operating",
       "sha256": "242a29dce38f0afb975e69231c77943c01feb54e12494c53d557c3b6cea10d72",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/lato-400-latin-ext.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-400-latin.woff2",
       "category": "operating",
       "sha256": "e6b8347e34dfb8bedabe14251ae6420d0ae1f1d2a182b1eda201c6fc1fc03a60",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/lato-400-latin.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-400i-latin-ext.woff2",
       "category": "operating",
       "sha256": "b8f0a685d7b1277b0fa4f1d85a6de22f2208548c0cadb080510723afef2d4cf3",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/lato-400i-latin-ext.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-400i-latin.woff2",
       "category": "operating",
       "sha256": "976a1eb873b97438e7dfad926cdc787218f1f9f3706bad83a0db3cdceb5eb37b",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/lato-400i-latin.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-700-latin-ext.woff2",
       "category": "operating",
       "sha256": "6ba907795d7793c6fa80574eac12a9dc6a394889756d802046f7e5917d1d5a70",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/lato-700-latin-ext.woff2"
     },
     {
       "path": ".fha/design/fonts/lato-700-latin.woff2",
       "category": "operating",
       "sha256": "f00b3f1b81e3d37347153c9320b87a31ca257e089f08f67909d6264d7ca83549",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/lato-700-latin.woff2"
     },
     {
       "path": ".fha/design/fonts/licenses/OFL-Lato.txt",
       "category": "operating",
       "sha256": "9648253641ec1d1f8ba2fbe8997909f7bfc48cc38537946f6272321788465b84",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/licenses/OFL-Lato.txt"
     },
     {
       "path": ".fha/design/fonts/licenses/OFL-PlayfairDisplay.txt",
       "category": "operating",
       "sha256": "c052aafd2a71e90bcee6e69f475029d430a10d548c08ffcae350171f0e9668b1",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/licenses/OFL-PlayfairDisplay.txt"
     },
     {
       "path": ".fha/design/fonts/licenses/README.txt",
       "category": "operating",
       "sha256": "5a4ad82e4dae9a4fe30eca89c616245982b2dd3bf058f0f45a6695c0c910f4c9",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/licenses/README.txt"
     },
     {
       "path": ".fha/design/fonts/playfair-display-var-i-latin-ext.woff2",
       "category": "operating",
       "sha256": "b9dff4aec6d8ef27af595330c808c455fcc3ff46881642aa6028ed4e27a96f89",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/playfair-display-var-i-latin-ext.woff2"
     },
     {
       "path": ".fha/design/fonts/playfair-display-var-i-latin.woff2",
       "category": "operating",
       "sha256": "54af24bd0f911f0fd7399d5445ea2023ff501d6a69f2d728f1213072f977ab14",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/playfair-display-var-i-latin.woff2"
     },
     {
       "path": ".fha/design/fonts/playfair-display-var-latin-ext.woff2",
       "category": "operating",
       "sha256": "42898ad49a6b23f32b109243e1df596edf831015ed685f429e4dafbb181d599d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/playfair-display-var-latin-ext.woff2"
     },
     {
       "path": ".fha/design/fonts/playfair-display-var-latin.woff2",
       "category": "operating",
       "sha256": "e0c764a8e9e1cce92163c55bac4b2ad6cd4cf8c696ce2289ab5c41565e65b7e2",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/fonts/playfair-display-var-latin.woff2"
     },
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "86577e0040b26a8bfb5a081047bba2846544f0f9c3f0d13e87b1b5ef101394c0",
-      "spec_version": "2.61",
+      "sha256": "d7c4f49159b557b9bdcddd295b8f9e6e84cb6c7dfbd4138f011fc3e2b8d1edce",
+      "spec_version": "2.62",
       "src": "design/styles.css"
     },
     {
       "path": ".fha/design/view.css",
       "category": "operating",
       "sha256": "d3cc6ecfb686cf9da547a10a8ca067e49159bc169fcb4c92130e692606662a71",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "design/view.css"
     },
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "bec5870a9427094e3a06b5ebb8bd860182eee659553ac6be680dba34bf8839e4",
-      "spec_version": "2.61",
+      "sha256": "84eb430d927d5b427b369c410cf99189963edb79420533d42cd38c98808301ad",
+      "spec_version": "2.62",
       "src": "docs/DESIGN.md"
     },
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
       "sha256": "d7e616448934a5d9453704a8c257ebd4b822fad740d78b7ff2181e6e737b4d2f",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/README.md"
     },
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "6db5be5ec465468c676c4f7f2de01df186d9ddf7a0385cd9c97bdc112216d457",
-      "spec_version": "2.61",
+      "sha256": "ecd35037b968dd1430f286a51c5064ff1353b9586cd1fb10fd1aaa841d735a06",
+      "spec_version": "2.62",
       "src": "tools/_lib.py"
     },
     {
       "path": ".fha/tools/anniversaries.py",
       "category": "operating",
       "sha256": "d4c9c4b92c78c7760ed83929903dbc6f83f922e9e54815c00e9d31ec7aa047be",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/anniversaries.py"
     },
     {
       "path": ".fha/tools/backup.py",
       "category": "operating",
       "sha256": "37aba484fc92c1389a2f99b2b69bfaa4354a20245eaf0caf3945998fe46f98b9",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/backup.py"
     },
     {
       "path": ".fha/tools/capture.py",
       "category": "operating",
       "sha256": "b8ae65bbbe37bdb48d6d7d0416ecf16d003f8eae39743543afb4c78295e71df3",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture.py"
     },
     {
       "path": ".fha/tools/capture_recipes/__init__.py",
       "category": "operating",
       "sha256": "881fd77a1254e19cbd1957c27d0fc5a0099ac0de543a1810f57d68c24b0e86c2",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture_recipes/__init__.py"
     },
     {
       "path": ".fha/tools/capture_recipes/_common.py",
       "category": "operating",
       "sha256": "c34f4c5563e79962a39ec8446a1029b93a805d62e80854644b1e16c03d1651c1",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture_recipes/_common.py"
     },
     {
       "path": ".fha/tools/capture_recipes/ancestry.py",
       "category": "operating",
       "sha256": "bcdb899da26f38957cd01e7db279ff3ae622648247bc8ac8e930f2b4695ffd86",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture_recipes/ancestry.py"
     },
     {
       "path": ".fha/tools/capture_recipes/archiveorg.py",
       "category": "operating",
       "sha256": "e8e49ecede8823aaf3d0c11f981efb27a39d3d76faf356e6a9ee3a0fc28aeece",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture_recipes/archiveorg.py"
     },
     {
       "path": ".fha/tools/capture_recipes/familysearch.py",
       "category": "operating",
       "sha256": "66921f3d9e5ead96e9c6b64972d769102b2c60181d07ba62b20e3a4fcc6de340",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture_recipes/familysearch.py"
     },
     {
       "path": ".fha/tools/capture_recipes/findagrave.py",
       "category": "operating",
       "sha256": "961cec32592119d55823441692b3e613b2810b8ffdac659ab0f821481bd164c4",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture_recipes/findagrave.py"
     },
     {
       "path": ".fha/tools/capture_recipes/newspapers.py",
       "category": "operating",
       "sha256": "88f7135f90771f39f42855be6420073d601449ffd14c0e23e0d573e1299da72d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture_recipes/newspapers.py"
     },
     {
       "path": ".fha/tools/capture_recipes/wikitree.py",
       "category": "operating",
       "sha256": "dc4bfd623e79d0a121bf8a6d532dc4bdc9b36ba91cdc138eda78f865389d0a7e",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture_recipes/wikitree.py"
     },
     {
       "path": ".fha/tools/capture_recipes/wvculture.py",
       "category": "operating",
       "sha256": "50199aaec52efaa1bca3feff42836546097c23e6190fb8dbde581d976baa076c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/capture_recipes/wvculture.py"
     },
     {
       "path": ".fha/tools/census_fields/1850.json",
       "category": "operating",
       "sha256": "fda6f64d3dea4888719fb9e8bb8484749616f091a8ed99465b518021d1b3d4e6",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1850.json"
     },
     {
       "path": ".fha/tools/census_fields/1860.json",
       "category": "operating",
       "sha256": "1dff5b51430d0322d409b99c9da5fdedd6b6077f9a061b54d283ebc9366b678b",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1860.json"
     },
     {
       "path": ".fha/tools/census_fields/1870.json",
       "category": "operating",
       "sha256": "88d24cc5a77f4830c0b2ecb43764008521938b1d81b96354e32d3154ac261c69",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1870.json"
     },
     {
       "path": ".fha/tools/census_fields/1880.json",
       "category": "operating",
       "sha256": "914bff85aa40a751756af2226191176b38b55da9a2100f3116020b44730a9e06",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1880.json"
     },
     {
       "path": ".fha/tools/census_fields/1900.json",
       "category": "operating",
       "sha256": "8db64f6c9f36f994ac0f0f531e749a5192b6e91b56e4722ac6e09856ee4884b0",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1900.json"
     },
     {
       "path": ".fha/tools/census_fields/1910.json",
       "category": "operating",
       "sha256": "e2ceee6eaba6c5dfd818d9ff8dc1f1e5f84b871955ea7142848005fe72c6b3e6",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1910.json"
     },
     {
       "path": ".fha/tools/census_fields/1920.json",
       "category": "operating",
       "sha256": "f78449a856a1e8dc2e162df0715bf6718fa521d57aae5fe3895f3232a53129d7",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1920.json"
     },
     {
       "path": ".fha/tools/census_fields/1930.json",
       "category": "operating",
       "sha256": "11b5f23c4c1443108c0047e35aacebb3570e2d7290f725eeda61d4efdf9dea5c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1930.json"
     },
     {
       "path": ".fha/tools/census_fields/1940.json",
       "category": "operating",
       "sha256": "b56e5d0c01b7bed826385089c78e05fe4900e3405255c88071aff161f6662fcc",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1940.json"
     },
     {
       "path": ".fha/tools/census_fields/1950.json",
       "category": "operating",
       "sha256": "dc07147da366aa390770080745653833b9500f6cc021c1e77470afd6b7cd0717",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/census_fields/1950.json"
     },
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
       "sha256": "1591383945f2e7009fe34cf48ddc8c9ed9897c5c8b415082d91eac936de5e53d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/claim.py"
     },
     {
       "path": ".fha/tools/compare.py",
       "category": "operating",
       "sha256": "8d392ff730f6201c6e26be7461dde3e794ac42ad3dfe58e0d3e09ece2f176c86",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/compare.py"
     },
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
       "sha256": "93aeeea8c9433afbb5f213a3d89524cffad46cea8c7363fa7ebc9be52ada05f7",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/confirm.py"
     },
     {
       "path": ".fha/tools/convert_mining.py",
       "category": "operating",
       "sha256": "cc2169675dfd1c6e095e851c09d697124983948f59eb1f983f23c5090a078aba",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/convert_mining.py"
     },
     {
       "path": ".fha/tools/cooccur.py",
       "category": "operating",
       "sha256": "b5f4a500662d104d29d73e03c1803cc1a03ea76d6e8e9347c97e5621ee2edb9c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/cooccur.py"
     },
     {
       "path": ".fha/tools/dates.py",
       "category": "operating",
       "sha256": "29aa6d000cbed7ac9e5faf05a1fd0985b511db5358d833ac67b4e090728213bc",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/dates.py"
     },
     {
       "path": ".fha/tools/doctor.py",
       "category": "operating",
       "sha256": "7733788457e79cda47aebb5d97afa99c13cfdf90b35f179da3158f608c6e038e",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/doctor.py"
     },
     {
       "path": ".fha/tools/event.py",
       "category": "operating",
       "sha256": "eb44719d7c4064b2240f4c3481cbd362518504364e1fb3d7e7ae52b684db2b31",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/event.py"
     },
     {
       "path": ".fha/tools/fha.py",
       "category": "operating",
       "sha256": "48ae52b35029104322ed78c58328d885d4c1c53eb456618f03f566ff5263e4d2",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/fha.py"
     },
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
       "sha256": "75e0b3daaa7e2c4586e00288e4fc0cc42c08acf2dbaf6fa698cd2677c03d8324",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/find.py"
     },
     {
       "path": ".fha/tools/gedcom.py",
       "category": "operating",
       "sha256": "3b7fd58db1a6f04310bce87b78f646aad40f60b8d4705a2ed36d5269cecad062",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/gedcom.py"
     },
     {
       "path": ".fha/tools/gedcom_import.py",
       "category": "operating",
       "sha256": "66a3a1005369b517dc491f8d31e9b4cf620aab24caf43bb14626e9eaf7600064",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/gedcom_import.py"
     },
     {
       "path": ".fha/tools/id.py",
       "category": "operating",
       "sha256": "d044f7cf2bc36455cb89b7f4b39ad1ee39fef5385a2d5a6745cae7c591bd09ef",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/id.py"
     },
     {
       "path": ".fha/tools/index.py",
       "category": "operating",
       "sha256": "b5e3ddb76f7d8d51ffec90a4ac97f89deba59b841ceea76f866bffd89ad0efb6",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/index.py"
     },
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "7d320060942a3235aa42a858eb8ce87675519a5967730576be0669cc9827f778",
-      "spec_version": "2.61",
+      "sha256": "a4dc840b29da704b9c4ca8f1cd604021aceef9b7016bb3c578f7497c7873abfe",
+      "spec_version": "2.62",
       "src": "tools/lint.py"
     },
     {
       "path": ".fha/tools/media.py",
       "category": "operating",
       "sha256": "b108673ed67aef898b7b2c81499021f2778215cc6a4fca96ae24cf2fd3625369",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/media.py"
     },
     {
       "path": ".fha/tools/metrics.py",
       "category": "operating",
       "sha256": "95eed9594a96ca5f825741304f5b789b80564ce501e5766f490d231b9dbbb8a8",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/metrics.py"
     },
     {
       "path": ".fha/tools/normalize_links.py",
       "category": "operating",
       "sha256": "03d442e1faf21f1bf26c0adc254279a39a82421fae39c7f0b6ea5ff037225d6a",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/normalize_links.py"
     },
     {
       "path": ".fha/tools/packet.py",
       "category": "operating",
       "sha256": "385ebaaa16b56ecfe8b66f22a112e747c35c7a3a0fbd8fda86ae16ed4c261edc",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/packet.py"
     },
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
       "sha256": "4881fc87edfaecf5431fc9124d75e50cf09a4bc7bd7ed824cdabe4921f0ddce3",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/person.py"
     },
     {
       "path": ".fha/tools/photoindex.py",
       "category": "operating",
       "sha256": "b0cef5e4453ec7da70d91d88aa4f50058727e599ca1f1510f62d918554c837cc",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/photoindex.py"
     },
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
       "sha256": "3f3ec3dedaaa51f42e5304221da9235a54da66fd01e60ef958982d300ab30a0f",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/places.py"
     },
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
       "sha256": "09133d3be6c9204618b9a9525a1650e7902b711609aae92850f7395dfd780548",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/process.py"
     },
     {
       "path": ".fha/tools/reconcile.py",
       "category": "operating",
       "sha256": "11e2959c09cdcb0e25940ba0ad85f61bdff3051e99faa445c4b5e93c9276c088",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/reconcile.py"
     },
     {
       "path": ".fha/tools/record_collections.json",
       "category": "operating",
       "sha256": "3ebc3860559b307ee600e5a2ded68b964930913e444c93a79c82a267117e413d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/record_collections.json"
     },
     {
       "path": ".fha/tools/relate.py",
       "category": "operating",
       "sha256": "f1e5851cb99518f15fd24c7a8f078f14d2fef90bd35dbb63f3cd0a40bd506c4d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/relate.py"
     },
     {
       "path": ".fha/tools/reorganize.py",
       "category": "operating",
       "sha256": "d60cfefc0441535a9929e74f7e9dc4ab637af8dbc6f7be61f1aad490eb7122f3",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/reorganize.py"
     },
     {
       "path": ".fha/tools/report.py",
       "category": "operating",
       "sha256": "8c45581bb36a8b9433e7d561dcb7b6a8587b1d46d5f9b831ec5eca9a093d3cf0",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/report.py"
     },
     {
       "path": ".fha/tools/repositories.json",
       "category": "operating",
       "sha256": "59ac7420d1fc42c0b05ab4cae3bbcae318177eeab5df446d542107b1308639b0",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/repositories.json"
     },
     {
       "path": ".fha/tools/repositories.py",
       "category": "operating",
       "sha256": "d55a889b6030443468455d1c512d66bee4a34b44f019e9d49b5167502de3ad34",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/repositories.py"
     },
     {
       "path": ".fha/tools/requirements.txt",
       "category": "operating",
       "sha256": "e3d1528c3da4962c727a84159493a885304dca89985c286535852d91eba8d738",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/requirements.txt"
     },
     {
       "path": ".fha/tools/research_guides/LICENSE-autoresearch-genealogy.txt",
       "category": "operating",
       "sha256": "3fdc90d2fa46e6412b9e612fb7ada2e1365882570d12747b82a26fb5c1e5af79",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/LICENSE-autoresearch-genealogy.txt"
     },
     {
       "path": ".fha/tools/research_guides/african-american.md",
       "category": "operating",
       "sha256": "9afa0f22d310e4f5ad6fafa4cfdbefd8d01a2ff89c6dd56c3095c84284181346",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/african-american.md"
     },
     {
       "path": ".fha/tools/research_guides/australia-nz.md",
       "category": "operating",
       "sha256": "eed33b209168f5201392a13be36d9fe5e7b8775dab05fd7fe8353c55c65593c4",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/australia-nz.md"
     },
     {
       "path": ".fha/tools/research_guides/austria.md",
       "category": "operating",
       "sha256": "6a34acb5d93bfa062098dc3ce2cb8e79028458c08ed851c5beffb96102ea4c17",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/austria.md"
     },
     {
       "path": ".fha/tools/research_guides/canada.md",
       "category": "operating",
       "sha256": "95c8e9457a892f1216fc52b732cdf3422b10549ada9f83e58a11faecee311189",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/canada.md"
     },
     {
       "path": ".fha/tools/research_guides/england-wales.md",
       "category": "operating",
       "sha256": "466734246be8103163e07aa09f05ca7655fb36be908426f9e3c58231132775c7",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/england-wales.md"
     },
     {
       "path": ".fha/tools/research_guides/france.md",
       "category": "operating",
       "sha256": "5683517cec6ae04553cc9501dbe341e2ff8d1ae848738edac1b6a2b5d90f81f2",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/france.md"
     },
     {
       "path": ".fha/tools/research_guides/germany.md",
       "category": "operating",
       "sha256": "babe3ec66fc651c6de93e739ffdb8762063051312fa78cfd37be794a364044fc",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/germany.md"
     },
     {
       "path": ".fha/tools/research_guides/hungary.md",
       "category": "operating",
       "sha256": "02ca9d04a3a64838dc4dcaec96450e57d38f3d06402b0e4d999785e204a697d4",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/hungary.md"
     },
     {
       "path": ".fha/tools/research_guides/ireland.md",
       "category": "operating",
       "sha256": "266358c633534b88aece91aeb02e1417d7bee6ca993ce0a15d89e784b089d3bc",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/ireland.md"
     },
     {
       "path": ".fha/tools/research_guides/italy.md",
       "category": "operating",
       "sha256": "378ed337af41248c972c24fd7fc465f5a2617a7643a5ff96b51c3cecc4c83ff1",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/italy.md"
     },
     {
       "path": ".fha/tools/research_guides/jewish-genealogy.md",
       "category": "operating",
       "sha256": "b27253539509eca91e089a7c4c97de58f4512e2ce4a9f59a32c33d6c6ede088c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/jewish-genealogy.md"
     },
     {
       "path": ".fha/tools/research_guides/mexico-latin-america.md",
       "category": "operating",
       "sha256": "022256dda0c109ca91457b21d3edd1fa0fd0ce63fea4e34c79081cf871267c51",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/mexico-latin-america.md"
     },
     {
       "path": ".fha/tools/research_guides/netherlands.md",
       "category": "operating",
       "sha256": "182813933b7fc923af39ee3be88292fcccb1a3f51ca10fddb439c24aa883c881",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/netherlands.md"
     },
     {
       "path": ".fha/tools/research_guides/norway.md",
       "category": "operating",
       "sha256": "324d97e26f0d29692415ea582955bfd2941a5afdcad37e692a6b231a80e82fd9",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/norway.md"
     },
     {
       "path": ".fha/tools/research_guides/poland.md",
       "category": "operating",
       "sha256": "7d15a66b9168de185a0a233153eb4352795d8a2f38f7666bd29e746daf5c9dcf",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/poland.md"
     },
     {
       "path": ".fha/tools/research_guides/russia-ukraine.md",
       "category": "operating",
       "sha256": "eb0330b94166e04d6e635932648197d91382a633a1f02cce933613910a29f5b5",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/russia-ukraine.md"
     },
     {
       "path": ".fha/tools/research_guides/scotland.md",
       "category": "operating",
       "sha256": "3bdc5e432f12c3fb7e95ec4cc5bc99ae55e5622d2201b72080fbb5ae309d54df",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/scotland.md"
     },
     {
       "path": ".fha/tools/research_guides/spain-portugal.md",
       "category": "operating",
       "sha256": "1cf175bec8201d1880a0695057bf5265a48a15d61d9ba1065f3476a141e9828a",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/spain-portugal.md"
     },
     {
       "path": ".fha/tools/research_guides/sweden.md",
       "category": "operating",
       "sha256": "0433e51dca9ab76075bcbf1bc7dfd9b54a67264ca44195bcfae18d054d71fd1d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/sweden.md"
     },
     {
       "path": ".fha/tools/research_guides/usa-census.md",
       "category": "operating",
       "sha256": "367efc9627f0a9f824d798aef9efc627fe9fc46d46eb21bf13cce2c6c5d03bfd",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/usa-census.md"
     },
     {
       "path": ".fha/tools/research_guides/usa-colonial.md",
       "category": "operating",
       "sha256": "ce5775688f726cc9048bda17f8f1d80e68fc6ec9c9e2bb7614b9f14bbbd20239",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/usa-colonial.md"
     },
     {
       "path": ".fha/tools/research_guides/usa-immigration.md",
       "category": "operating",
       "sha256": "1ffc79817ce94104a8099bae0241f6cd9015ac7fae4c8bd7ee41b241d7c94537",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/usa-immigration.md"
     },
     {
       "path": ".fha/tools/research_guides/usa-military.md",
       "category": "operating",
       "sha256": "fb38a237cc3abc6de2ec35ab1a5453078785981421a14b3a29772fb1ca3d0aa3",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/usa-military.md"
     },
     {
       "path": ".fha/tools/research_guides/usa-vital-records.md",
       "category": "operating",
       "sha256": "e9df750f8a98070deb9dbb7b25cd5f902108f8bc57fc2f2d8f76b825b6500f1f",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/research_guides/usa-vital-records.md"
     },
     {
       "path": ".fha/tools/scaffold.py",
       "category": "operating",
       "sha256": "804a6b9d994fb95550d3305aeeda393eefc44eaff15a755807bb60d477d77a5d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/scaffold.py"
     },
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
       "sha256": "4063cac08d85a9b00b0b0a343592879203fe00f8521d900dea072010fd6e5a81",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/serve.py"
     },
     {
       "path": ".fha/tools/shared_cm.json",
       "category": "operating",
       "sha256": "883a449a48fb8d1ae49559de80bfd1c1e879c1accc996bd20d234fc74f18df8d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/shared_cm.json"
     },
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "71788e9abde9f8208305374e6913c60ae77ee2aa9f75bac6613764385740963c",
-      "spec_version": "2.61",
+      "sha256": "51ab9a106ae795172a733160f9aad7799790dcf176fa0e2e43b6637726046672",
+      "spec_version": "2.62",
       "src": "tools/site.py"
     },
     {
       "path": ".fha/tools/source.py",
       "category": "operating",
       "sha256": "e7c8bca9d94484669f8857226126f47b8ceb93b05dbf8555cef829a62ef06932",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/source.py"
     },
     {
       "path": ".fha/tools/stubs.py",
       "category": "operating",
       "sha256": "58040b72cef27ccec405ba07985a3cdb5cfe4c7544af50fb9283602642146662",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/stubs.py"
     },
     {
       "path": ".fha/tools/templates/_icons.html",
       "category": "operating",
-      "sha256": "436ac137871a4bb275570d61ece679bc3b236c6cebfcc24caba69bd7a60fe0a2",
-      "spec_version": "2.61",
+      "sha256": "f93c152514e9f0d12c952e4752460dac3820d6d607ffed1dc58f38b7b7f85e9e",
+      "spec_version": "2.62",
       "src": "tools/templates/_icons.html"
     },
     {
       "path": ".fha/tools/templates/_index.html",
       "category": "operating",
       "sha256": "7bd71e7eef70407eecff630bf871485e0a2b21ba944ff445388877d3f960eab6",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/_index.html"
     },
     {
       "path": ".fha/tools/templates/_page.html",
       "category": "operating",
       "sha256": "b52ba4975d758c7d6efe4d6931b0cc86c251587e17325be7fd9ceb448b946f7c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/_page.html"
     },
     {
       "path": ".fha/tools/templates/_pedigree_home.html",
       "category": "operating",
       "sha256": "eee250bdfb4b1dac829b64a369a5abc4416e37cdd0fbab37dd157ecc4f33009f",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/_pedigree_home.html"
     },
     {
       "path": ".fha/tools/templates/_recording_script.html",
       "category": "operating",
       "sha256": "3a12ffd31b7beb04d187ab727ebacd55c4c57d9e80caaa44c9095f0c59b419de",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/_recording_script.html"
     },
     {
       "path": ".fha/tools/templates/_tree.html",
       "category": "operating",
       "sha256": "797beac3ca6fa41b0337d76272e875539f1e50fb98ff7214ca4ca9b6d0e5209c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/_tree.html"
     },
     {
       "path": ".fha/tools/templates/base.html",
       "category": "operating",
       "sha256": "525e49cf29e54826cf5c1cabf75088282ef37b0ef47e52b77070a61006f0faf6",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/base.html"
     },
     {
       "path": ".fha/tools/templates/born.html",
       "category": "operating",
       "sha256": "4392020e59b73f6e7718c4dce09a0b667aeb0d15004e050f7018ea5549e40020",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/born.html"
     },
     {
       "path": ".fha/tools/templates/calendar.html",
       "category": "operating",
       "sha256": "3dc472a61967ad425c33023a3e25cfeb916b92c7acbbeabcaa8410ccc39fa0d9",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/calendar.html"
     },
     {
       "path": ".fha/tools/templates/charts.html",
       "category": "operating",
       "sha256": "af9ed016d74938a37653b478c335b4b80d629c66a37a6543cd6a5244330872a2",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/charts.html"
     },
     {
       "path": ".fha/tools/templates/discoveries.html",
       "category": "operating",
       "sha256": "aa1fada1d0d37e4b5cfc975e371bd6f8030ff9339b264ce45f84d9692df622db",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/discoveries.html"
     },
     {
       "path": ".fha/tools/templates/event.html",
       "category": "operating",
-      "sha256": "d2daf8139e80ae3513198dc897c33f85d87122995584050b3df9065818639497",
-      "spec_version": "2.61",
+      "sha256": "84d9586fa975a139c31fa5e39757e77886e0fe91e3d4f4056f92a3af1c5c8dcc",
+      "spec_version": "2.62",
       "src": "tools/templates/event.html"
     },
     {
       "path": ".fha/tools/templates/events.html",
       "category": "operating",
       "sha256": "a72be8d50ab1688dfaff45107c866972ecf0184845a4720a8c5bad21b5aba987",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/events.html"
     },
     {
       "path": ".fha/tools/templates/family.html",
       "category": "operating",
       "sha256": "12187dd71c7bb58b26031c3b00cdb385347b798021ab98f035df30c4a3ca9ed9",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/family.html"
     },
     {
       "path": ".fha/tools/templates/gallery.html",
       "category": "operating",
       "sha256": "837512f0ea323d615db4ab11da3cbd8cb838c41c130a3fb653780e69e18fe22b",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/gallery.html"
     },
     {
       "path": ".fha/tools/templates/graves.html",
       "category": "operating",
       "sha256": "0aada4a225cb5696c55b41d77fe7faeb1f848f77f3ba9f845a70e217baec08b7",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/graves.html"
     },
     {
       "path": ".fha/tools/templates/inbox.html",
       "category": "operating",
       "sha256": "b3b7797a9214e9f9f4bc34dc99a0cc36cb2f35dba496115abd38e92a929a1a17",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/inbox.html"
     },
     {
       "path": ".fha/tools/templates/index.html",
       "category": "operating",
       "sha256": "07158a8512476cebd8984424e3219eb2a5ff19a1cbae98195d2002a39b4d4e12",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/index.html"
     },
     {
       "path": ".fha/tools/templates/map.html",
       "category": "operating",
       "sha256": "725d8b30f09e1412a182258281eaa86f7fdfc0e8d2518024025d624fb9ea6a38",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/map.html"
     },
     {
       "path": ".fha/tools/templates/obsidian/Events.base",
       "category": "operating",
       "sha256": "29044892ae0a70c24be2d6a8b12ba6a152c869d45fd712ced264e22f26c4eb63",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/obsidian/Events.base"
     },
     {
       "path": ".fha/tools/templates/obsidian/People.base",
       "category": "operating",
       "sha256": "15a41429316d375267494765302476a8483348b52d157836ec0f26f9b7ab5771",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/obsidian/People.base"
     },
     {
       "path": ".fha/tools/templates/obsidian/Places.base",
       "category": "operating",
       "sha256": "3598b133881140d8ecd0852eff12b4b07225951a66d7d0c8bb96df5a9b3c9397",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/obsidian/Places.base"
     },
     {
       "path": ".fha/tools/templates/obsidian/Sources.base",
       "category": "operating",
       "sha256": "86b8cfbb4f99823e2cfdd9911da98d8383c7f6d78bcb778cd033dc6620c8bd94",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/obsidian/Sources.base"
     },
     {
       "path": ".fha/tools/templates/people.html",
       "category": "operating",
       "sha256": "286ad4f62431d7352715fa34a90ce7109633eeeb207980e2c0361765e73e38fa",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/people.html"
     },
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
       "sha256": "f22581f3c054c9f53cf3d62a6dfb5cbf7510a7893c9dfe9579481b6a0aaa49e3",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/person.html"
     },
     {
       "path": ".fha/tools/templates/photo-gallery.html",
       "category": "operating",
       "sha256": "e7b0174cc3da04e18f788267931792f113b47710eeb8a8b414b81bb1afbdd767",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/photo-gallery.html"
     },
     {
       "path": ".fha/tools/templates/photo.html",
       "category": "operating",
       "sha256": "1dd16a658a99139592d3cc735e3a8b39c790c1ec655ed24591275e3bfa4c0100",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/photo.html"
     },
     {
       "path": ".fha/tools/templates/photos.html",
       "category": "operating",
       "sha256": "347f55e3261e8a3d4f53aa5ce036ec5fa3acb0c11009f2e6117a557ee8e66c08",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/photos.html"
     },
     {
       "path": ".fha/tools/templates/place.html",
       "category": "operating",
       "sha256": "fb0f4824c93c6bb56a7b3f1bb31a45c0be2580cd4a2a25afba80858535290478",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/place.html"
     },
     {
       "path": ".fha/tools/templates/places.html",
       "category": "operating",
       "sha256": "f9ad48f5650d2b1bdc34397b75fec2b3ac9ec3626f5657d5b4f80cf24ea5b32d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/places.html"
     },
     {
       "path": ".fha/tools/templates/questions.html",
       "category": "operating",
       "sha256": "9a81d88833de4f3e41ab081731c0fcc1bfe2473ba48d2955223a3ce1ba79de0e",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/questions.html"
     },
     {
       "path": ".fha/tools/templates/related.html",
       "category": "operating",
       "sha256": "7b71400c09feac1c8768a137f72e73d1b28ee016249f53620dad4e48d9cdc556",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/related.html"
     },
     {
       "path": ".fha/tools/templates/review.html",
       "category": "operating",
       "sha256": "fa591d549a63f0d9bdc5949da00eb293e6cb4253280621bc952fa4c946c24d7c",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/review.html"
     },
     {
       "path": ".fha/tools/templates/search.html",
       "category": "operating",
       "sha256": "c9551e02bf20bb213234fd3c23a2272ce7cef610e44f4388af6d1be6ad854d25",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/search.html"
     },
     {
       "path": ".fha/tools/templates/source.html",
       "category": "operating",
       "sha256": "1e95605ea218d2e528df48541dfd4c7d2cfd8cfe993f362add6d21e5779e41df",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/source.html"
     },
     {
       "path": ".fha/tools/templates/sources.html",
       "category": "operating",
       "sha256": "19690a19115f2814b00a4ae97a168bb9d534d79a0ef29df5b61ba549c76c597b",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/sources.html"
     },
     {
       "path": ".fha/tools/templates/statistics.html",
       "category": "operating",
       "sha256": "03caedffe52d86541e43349a68d156132236534f43263514f36db891a6eb08fa",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/statistics.html"
     },
     {
       "path": ".fha/tools/templates/stories.html",
       "category": "operating",
       "sha256": "3dafb6fb4c9c359b96725d19bc23844436dd4fa073ad1b51a3d0ff43a4ec0a3e",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/stories.html"
     },
     {
       "path": ".fha/tools/templates/story.html",
       "category": "operating",
       "sha256": "e25f96f3c0bea0c4dca321dbc40e651ac8387b86acd3bbb788897cfe78b30485",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/story.html"
     },
     {
       "path": ".fha/tools/templates/surname.html",
       "category": "operating",
       "sha256": "ed9bc4bc949fd528b16120db2f14574a1376bb5264273658f65f7d94c52138c1",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/surname.html"
     },
     {
       "path": ".fha/tools/templates/surnames-moved.html",
       "category": "operating",
       "sha256": "c2935b3908fb69601d9e5ed41c518c50a8790d46de8852a9134297bcc7c356e0",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/surnames-moved.html"
     },
     {
       "path": ".fha/tools/templates/vendor/d3-flextree.js",
       "category": "operating",
       "sha256": "4c45b3000a2388fac3187771a1ac9d5e6df0adc10bb465cee6d96465a8f7a866",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/d3-flextree.js"
     },
     {
       "path": ".fha/tools/templates/vendor/d3.min.js",
       "category": "operating",
       "sha256": "f2094bbf6141b359722c4fe454eb6c4b0f0e42cc10cc7af921fc158fceb86539",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/d3.min.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-charts.js",
       "category": "operating",
       "sha256": "98d4ae3356c4cd5f26854823841617bcaa838ab0705b32bfde92b03535ce5d4d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-charts.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-gallery.js",
       "category": "operating",
       "sha256": "8e7f4c941f838a9b7d7ab3027cbca8201b942424451c9bbbfb462fd539b0d1ed",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-gallery.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-home.js",
       "category": "operating",
       "sha256": "ff7c532d64ceca8b4033e084db90d8b964de0e537c3e528df77e93313ce7e741",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-home.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
       "sha256": "c4a213fde99f6a97e432ed511649082b903a64b0ab5d25e9b6d1c588913bf966",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-index.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-map.js",
       "category": "operating",
       "sha256": "45036cd8bccf121b63de30a6d41ef0e97a0372febfcba74e438de50517128c74",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-map.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-photo.js",
       "category": "operating",
       "sha256": "157f1fed4b0e093a3d9baddc53f64e76e16152662f8a51e7f89a0c450d6459ab",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-photo.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-relate.js",
       "category": "operating",
       "sha256": "14a6559a2155e2c900564c9cea7f15cd4533051fc3e7174cc8f8ca74a45d99fc",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-relate.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-save-chart.js",
       "category": "operating",
       "sha256": "85cc43c71298ab4292f6bd3af8bd60e21a806ff2cf673e217dfbe1735e6975c4",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-save-chart.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-search.js",
       "category": "operating",
       "sha256": "ded1303877973770a81a8dbc7bde72c69f7dff4b8aab30fb2810a0fbabb16b49",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-search.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-site.js",
       "category": "operating",
       "sha256": "6b0e0afe4b747f7f70ef0671845e9c46b93e88bec6e9e79c60c31e005e6d3219",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-site.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-source.js",
       "category": "operating",
       "sha256": "c9101ea6f04a10beffe5094aca7db2a743aa2350203e8135165820c46563a258",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-source.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-tree.js",
       "category": "operating",
       "sha256": "35f237af3b599457d50fc8c9cc71b48c78430adf325db032849dfb4e2b2fd1be",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-tree.js"
     },
     {
       "path": ".fha/tools/templates/vendor/fha-world.js",
       "category": "operating",
       "sha256": "94f23c905e51a19753ec6b8f6e2349ec25092d9c0de70a5100ebed98440d6b34",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/fha-world.js"
     },
     {
       "path": ".fha/tools/templates/vendor/licenses/README.txt",
       "category": "operating",
       "sha256": "0aa2c48197e59817d84df7d41021a87629115631d85795437c265cae8fdfce68",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/licenses/README.txt"
     },
     {
       "path": ".fha/tools/templates/vendor/licenses/d3-ISC.txt",
       "category": "operating",
       "sha256": "53792be401bd0fa8bd62195869bd812c12621558c7e948ad5681a7e9a69d177d",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/licenses/d3-ISC.txt"
     },
     {
       "path": ".fha/tools/templates/vendor/licenses/d3-flextree-WTFPL.txt",
       "category": "operating",
       "sha256": "82afbc8a09a91c813f863a462db79cd760e010279b7ceb07440bf31c542f335a",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/licenses/d3-flextree-WTFPL.txt"
     },
     {
       "path": ".fha/tools/templates/vendor/licenses/topojson-client-ISC.txt",
       "category": "operating",
       "sha256": "7c5783e9d9a65ae6b9241bc3de9fd8fcc3484d6e013d56934542213423b61868",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/licenses/topojson-client-ISC.txt"
     },
     {
       "path": ".fha/tools/templates/vendor/licenses/world-atlas-ISC.txt",
       "category": "operating",
       "sha256": "d2600f720c1ee778d1b4882582ace34948a0d24fe2e21381a65e1eeca9dd49fa",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/licenses/world-atlas-ISC.txt"
     },
     {
       "path": ".fha/tools/templates/vendor/topojson-client.min.js",
       "category": "operating",
       "sha256": "25cd02ae486cc5063e0215a4e4cfb15de83700c87ac48bac4d57dc6aaf3ebb89",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/topojson-client.min.js"
     },
     {
       "path": ".fha/tools/templates/vendor/tree-adapter.js",
       "category": "operating",
       "sha256": "fed75697f0738d12e654a981bb14b8bb62f59ec61540f0acaeec5f3944acea00",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/vendor/tree-adapter.js"
     },
     {
       "path": ".fha/tools/templates/view.html",
       "category": "operating",
       "sha256": "88bc1afb58aea345a6272b4824899e5ec27bb9c51814e4abde725695ed6bc842",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/view.html"
     },
     {
       "path": ".fha/tools/templates/whats-new.html",
       "category": "operating",
       "sha256": "de9db4a004321d68cb7613a0082fc841121844b8b96a6e3e42f20f9816ee8b47",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/whats-new.html"
     },
     {
       "path": ".fha/tools/templates/workbench/_modals.html",
       "category": "operating",
       "sha256": "6c5a9c93684ece7cacce3864ae5815533d27cfed374a70fc75bef5c8430c2e37",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/workbench/_modals.html"
     },
     {
       "path": ".fha/tools/templates/workbench/_servebar.html",
       "category": "operating",
       "sha256": "7ab4f4959effd9f47709b1dc51baa081811419606fbd60318941393eae53f12e",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/workbench/_servebar.html"
     },
     {
       "path": ".fha/tools/templates/workbench/workbench.css",
       "category": "operating",
       "sha256": "02e1612e09166412d5fa01a2027910a130accb32e113b1c81253e91cd7b0c927",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/workbench/workbench.css"
     },
     {
       "path": ".fha/tools/templates/workbench/workbench.js",
       "category": "operating",
       "sha256": "31a10ad92f4aabe0eb9b80c119ae1a1140707e48bbcf81e9a88ffd337a3d3a45",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/templates/workbench/workbench.js"
     },
     {
       "path": ".fha/tools/views.py",
       "category": "operating",
       "sha256": "a1174576ce64dbd4bf6f561522b938ce4e226ec11bd52d0b9068d8cf9255ef5f",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/views.py"
     },
     {
       "path": ".fha/tools/wikitree.py",
       "category": "operating",
       "sha256": "249ae1b46f90e02281fd06dd1c615a6dc64e6f552357c0b348a4e4a5c5c88a31",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/wikitree.py"
     },
     {
       "path": ".fha/tools/wikitree_templates.yaml",
       "category": "operating",
       "sha256": "195e257c26d0fba284acb9be614ecafd8888670cf3ffee72d1f37215e7cf5f4f",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/wikitree_templates.yaml"
     },
     {
       "path": ".fha/tools/working_copy.py",
       "category": "operating",
       "sha256": "9dbce589df584d075027fed89a0670e8036c67b1c86d7852ebe0a017998469b1",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/working_copy.py"
     },
     {
       "path": ".fha/tools/xref.py",
       "category": "operating",
       "sha256": "ff0a5867ad3eb43fe08c0c9fb5a2109b8085b6412ab2f0c266c3a3d107947327",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "tools/xref.py"
     },
     {
       "path": ".gitattributes",
       "category": "skeleton",
       "sha256": "de9a2a4ca809da0b3e9ab2b300544839bc30a3c96c9925032496e0853903ba2b",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/.gitattributes"
     },
     {
       "path": ".gitignore",
       "category": "skeleton",
       "sha256": "fd78b0517e18ede915dc701a34a56919d1aa97bf852716a7f867e4fa0c35fcfb",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/.gitignore"
     },
     {
       "path": "AGENTS.md",
       "category": "operating",
       "sha256": "ce30695cc8add02277cb893d164f54a5688925a0c6abc22330f38b0a999b4ebf",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "CLAUDE.md",
       "category": "operating",
       "sha256": "76a0258b6ad72ffa8249d831678412221f32e8b6d68516d1878be1e23f145f3a",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "START_HERE.md",
       "category": "skeleton",
       "sha256": "74d67d957cb4c2b2faf74f6a175d7a99345c3d46f7c7ef233784e5e52c0fcb0e",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/START_HERE.md"
     },
     {
       "path": "docs/CHEATSHEET.md",
       "category": "operating",
       "sha256": "b4cff145e9584554146e8e93f2c67bc72ba5b566fe1cad481bccc0e50d3fde43",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
       "sha256": "5f1ac670a4384d21020835a559202194217f50b7e5e3db848c728254e52ebcaf",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/CONTRIBUTING_SOURCES.md",
       "category": "operating",
       "sha256": "a66e56daa49d677788267d2b294f49af4a41b5f43a5475d585981a3ca30f8705",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "7b13472143b921023f1db62d7984ab4403d961d98cdd959a27a264ce954e5c6a",
-      "spec_version": "2.61"
+      "sha256": "bd1a9568ff2a37b1eb1298756a4fcdeb17565edec0830cc6e9d8cd5baa202207",
+      "spec_version": "2.62"
     },
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
       "sha256": "52e9e64042c962da6414538db682de65fbd29d84a10b66ae2a2ab52a6d73a994",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/FAQ.md",
       "category": "operating",
       "sha256": "b5b17a70e90d3e03a3514fb6912f655208a5c4c57de08a07426aef0c0c345619",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/FILING_CABINET.md",
       "category": "operating",
       "sha256": "4dac0d77194b1e7a2e22e20fa021d0d30635a27fa94ac9d6b546fcdf8b6e6283",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/GETTING_STARTED.md",
       "category": "operating",
       "sha256": "cad6e05f273208d84193d58f646bc14a9e4fc0230d656617c3f45c58eeef97c9",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/GLOSSARY.md",
       "category": "operating",
       "sha256": "959c4c75dc20886c113371b51f7678d300bb8040a5f7f90970948d59fb86a75b",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/README.md",
       "category": "operating",
       "sha256": "5a089a34034c21d7136cc1fd9567e30272d898291fea797e14f7987a5de741c2",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/SETUP_FROM_ZIP.md",
       "category": "operating",
       "sha256": "261552eafa50f2ff0adf36858540b0e2dfcb62837911fde0c9ebb75ff3d58228",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "aa9cf60839ea8f151b8add4bccba450b560e74fad1a7021ea4be19df3a46faa0",
-      "spec_version": "2.61",
+      "sha256": "3f9a5abf2e375148f3ac7564a3bf61babcb1822b9c0d27606b0e57ad266c152b",
+      "spec_version": "2.62",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "0daa02e0e9acdaeb790d82596b66146351cb23715811268e35325379641b07d5",
-      "spec_version": "2.61",
+      "sha256": "9c0c8e14280114286f8bac8a7880227ad08818049a7da91e67871a6d6252361b",
+      "spec_version": "2.62",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
       "sha256": "a49e827ac783f855a4d69c9677fd2745409199bfb47006c0f2ecc9e33cff4a38",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/UPDATING.md",
       "category": "operating",
       "sha256": "dca867d657355319c66633543f1e7a7c2414cce81cdd63df28dfe00022df1601",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "docs/USING_WITH_OBSIDIAN.md",
       "category": "operating",
       "sha256": "de56d00a06e88939a61ae1002852f2139a53f2952b52c19107ddc3ba1ab7ec1f",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "documents/.gitkeep",
       "category": "skeleton",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/documents/.gitkeep"
     },
     {
       "path": "fha",
       "category": "operating",
       "sha256": "6089698ee161c8de2cc983ab573f9b6df4335b2340d16d8accff9ed9529786ec",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "fha.cmd",
       "category": "operating",
       "sha256": "3a09280ad6174cc2a2cd91ad9bc6f477b68b295fda8f17dc82a2cbbb720400de",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "fha.yaml",
       "category": "skeleton",
       "sha256": "63b7a1acd4ab62adbdce22cf9bf12a868296635466c30fab21adac0997c994da",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/fha.yaml"
     },
     {
       "path": "inbox/.gitkeep",
       "category": "skeleton",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/inbox/.gitkeep"
     },
     {
       "path": "inbox/_TEMPLATE.notes.md",
       "category": "skeleton",
       "sha256": "6a0145ed0c2f1156ce1ce1f5fefff3448eeb046896fabe8d220e2cf79d2e1d99",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/inbox/_TEMPLATE.notes.md"
     },
     {
       "path": "notes/.gitkeep",
       "category": "skeleton",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/notes/.gitkeep"
     },
     {
       "path": "notes/home.md",
       "category": "skeleton",
       "sha256": "03edfe23f04ac75de7efb27fec5829612a86e94d592480b8584177be15d7ebbc",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/notes/home.md"
     },
     {
       "path": "notes/questions.md",
       "category": "skeleton",
       "sha256": "8c7a65e74ab8b29391aa17e99ceea63eee3ff85b4bfce8d94cb583538b5d0252",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/notes/questions.md"
     },
     {
       "path": "notes/records-to-get.md",
       "category": "skeleton",
       "sha256": "29502cb37c502841c1bf505da7fd921494a375e6b8e420cfefa12231d7bca2a8",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/notes/records-to-get.md"
     },
     {
       "path": "people/.gitkeep",
       "category": "skeleton",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/people/.gitkeep"
     },
     {
       "path": "people/_TEMPLATE.person.md",
       "category": "skeleton",
       "sha256": "89634da328278d7de8048df75fdba3cd539c8ac3dd16c00d274f921837ea863f",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/people/_TEMPLATE.person.md"
     },
     {
       "path": "people/_TEMPLATE.research.md",
       "category": "skeleton",
       "sha256": "e6cb23e43c5ff31a81b9e9a62638be4e3f7de9fc452dc1cc6b4d2a572bcbc5b5",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/people/_TEMPLATE.research.md"
     },
     {
       "path": "people/connections/.gitkeep",
       "category": "skeleton",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/people/connections/.gitkeep"
     },
     {
       "path": "people/stubs/.gitkeep",
       "category": "skeleton",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/people/stubs/.gitkeep"
     },
     {
       "path": "photos/.gitkeep",
       "category": "skeleton",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/photos/.gitkeep"
     },
     {
       "path": "places/places.yaml",
       "category": "skeleton",
       "sha256": "c96093c28cc151ac0fec412e54237b43b5806853c2e7649b0e3b21e5cce641cd",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/places/places.yaml"
     },
     {
       "path": "serve.cmd",
       "category": "operating",
       "sha256": "3b4b4f4f3f41f345a6d3495f37f17f7840d001016ef6af5c215c20915efe81ba",
-      "spec_version": "2.61"
+      "spec_version": "2.62"
     },
     {
       "path": "sources/.gitkeep",
       "category": "skeleton",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/sources/.gitkeep"
     },
     {
       "path": "sources/_TEMPLATE.source.md",
       "category": "skeleton",
       "sha256": "47d03430ae20e23d79ab289aa67222e67ff5bd10f0ceba4f85f40f729ba93a95",
-      "spec_version": "2.61",
+      "spec_version": "2.62",
       "src": "archive-template/sources/_TEMPLATE.source.md"
     }
   ]
