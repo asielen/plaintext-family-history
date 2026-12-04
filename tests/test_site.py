@@ -2445,7 +2445,9 @@ class DerivativeCacheTests(_Base):
         self.assertTrue(any(rel.endswith(site.media_file_name('photos/1890/jane.png'))
                             for rel in self._media()))
         saved = self._cache_notes()
-        self.assertEqual(len(saved), 3, 'expected all three pictures saved for reuse')
+        # The three web pictures, and the small picture of Jane's photo's
+        # tile in her gallery.
+        self.assertEqual(len(saved), 4, 'expected all four pictures saved for reuse')
 
         self.conn.execute("UPDATE sources SET restricted = 1 WHERE id = 's-1111111111'")
         self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-aaaaaaaaaa'")
@@ -2802,7 +2804,9 @@ class DerivativeCacheTests(_Base):
         pconn.close()
         self._make_photos_fresh()
         _, decoded = self._run_spied(linked=False)
-        self.assertEqual(decoded, ['family.png'])
+        # Once for its web picture and once for its gallery tile's small
+        # picture, however many pages and galleries show it.
+        self.assertEqual(decoded, ['family.png', 'family.png'])
         for pid in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
             self.assertIn('media/people/' + site.media_file_name('photos/1880/family.png'),
                           self._read(f'persons/{pid}.html'))
@@ -13371,8 +13375,8 @@ class VendoredLibraryTests(_Base):
     LICENCES = VENDOR / 'licenses'
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
-    OWN_CODE = {'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-save-chart.js', 'fha-search.js', 'fha-site.js',
-                'fha-source.js',
+    OWN_CODE = {'fha-gallery.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-save-chart.js',
+                'fha-search.js', 'fha-site.js', 'fha-source.js',
                 'fha-tree.js', 'tree-adapter.js'}
 
     def _readme_entries(self):

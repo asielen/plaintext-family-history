@@ -65,6 +65,9 @@
       {%- if photo.places %}
       <dt>{{ icon('place') }}Place</dt><dd>{{ photo.places | join(', ') }}</dd>
       {%- endif %}
+      {%- if photo.albums %}
+      <dt>{{ icon('photo') }}{{ 'Album' if photo.albums | length == 1 else 'Albums' }}</dt><dd>{% for a in photo.albums %}<a href="{{ a.href }}">{{ a.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
+      {%- endif %}
       {%- if photo.versions | length > 1 %}
       <dt>{{ icon('photo') }}Versions</dt><dd>{% for v in photo.versions %}{{ v.label }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>
       {%- endif %}

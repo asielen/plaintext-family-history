@@ -547,6 +547,28 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .photo-people .index-line, .photo-claims .index-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 .photo-inscription { font-family: var(--font-serif); font-style: italic; margin: var(--space-3) 0; padding: var(--space-3);
                      background: var(--surface); max-width: var(--measure-prose); }
+.photo-strip-more { font-size: var(--text-sm); margin-top: var(--space-2); }
+
+/* A photo gallery: square tiles of one fixed size (the page never jumps as
+   pictures load), three sizes drawn from one small picture, decade headings
+   across the full row. */
+.gallery-grid { --tile: 10rem; list-style: none; margin: var(--space-4) 0 0; padding: 0;
+                display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
+                gap: var(--space-4) var(--space-3); }
+.gallery-grid[data-tiles="s"] { --tile: 6.5rem; }
+.gallery-grid[data-tiles="l"] { --tile: 15rem; }
+.gallery-grid .index-group { grid-column: 1 / -1; border-bottom: var(--rule-heavy); padding-bottom: var(--space-1);
+                             margin-top: var(--space-3); list-style: none; }
+.gallery-grid .index-group-name { font-weight: 700; }
+.gallery-grid .index-group-count { color: var(--muted); margin-left: var(--space-2); }
+.gallery-tile { min-width: 0; }
+.gallery-tile a { display: block; }
+.gallery-tile img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover;
+                    border-radius: var(--radius-md); background: var(--surface-sunken); }
+.gallery-tile .tile-note, .gallery-tile .tile-caption { display: block; font-size: var(--text-xs); }
+.gallery-tile .tile-note { color: var(--ink-soft); margin-top: var(--space-1); }
+.gallery-tile .tile-caption { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
+.gallery-grid[data-tiles="s"] .tile-caption { display: none; }
 
 /* A source page: the scan first, large, with the transcription beside it
    on a wide screen; zoom buttons and a row of pages under it. The picture
