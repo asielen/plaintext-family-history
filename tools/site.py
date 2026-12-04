@@ -17025,15 +17025,19 @@ class _SiteBuilder:
           life      {key: [born earliest, born latest(, died earliest, died
                     latest)]}: the days the person's own birth and death
                     records allow (`person_life_dates`), for the
-                    step-parent date rule. On a shared build only records
-                    the site may show are read (`_claim_row_is_publishable`).
+                    step-parent date rule.
           marriages [[a, b, start earliest, start latest, end earliest, end
                     latest]] for each marriage the chart data draws between
-                    two named people, from `kin_graph`'s marriage dates. On
-                    a shared build the end is kept only when a death or
-                    divorce record the site may show gives it.
+                    two named people, from `kin_graph`'s marriage dates. The
+                    end is kept only when a death or divorce record the
+                    site may show gives it.
           half      [[a, b]]: two named people a record the site may show
                     calls half-siblings.
+
+        On a shared build every date and record here passes
+        `_relate_claim_ok`, the test the timeline and Key facts apply: a
+        claim the site would not show, or would show without its wording
+        because it names a living person, gives nothing.
 
         Returns None when there is no chart data (no related.html then)."""
         if self._relate_cache is not None:
@@ -17044,7 +17048,7 @@ class _SiteBuilder:
             return None
         people = chart['people']
         named = {k for k, p in people.items() if not p.get('pv')}
-        claim_ok = None if self.linked else self._claim_row_is_publishable
+        claim_ok = None if self.linked else self._relate_claim_ok
         life_cache: dict = {}
         life: dict[str, list] = {}
         for key in sorted(named):
@@ -17055,7 +17059,9 @@ class _SiteBuilder:
                 life[key] = [born[0], born[1], died[0], died[1]]
             elif born != (None, None):
                 life[key] = [born[0], born[1]]
-        graph = kin_graph(self.conn, None if self.linked else self._kinship_edge_ok)
+        graph = kin_graph(self.conn, None if self.linked else (
+            lambda r: self._kinship_edge_ok(r) and self._relate_claim_ok(
+                r.get('claim_id'), r.get('source_id'), r.get('status'))))
         marriages = []
         for a in sorted(named):
             for tie in people[a].get('sp') or []:
@@ -17077,6 +17083,22 @@ class _SiteBuilder:
                               'life': life, 'marriages': marriages, 'half': half}
         return self._relate_cache
 
+    def _relate_claim_ok(self, claim_id, source_id, status) -> bool:
+        """May a shared build put a date or a tie from this claim into
+        `data/related-data.js`? Only when the site would show the claim
+        itself: publishable (`_claim_row_is_publishable`: accepted, not
+        restricted, its source not sealed) and not held back or shown
+        without its wording for the people it names (`_claim_verdicts`,
+        the `_lib.claim_people_verdict` rule the timeline and Key facts
+        follow). So a twin's birth record that is also the living twin's
+        own event, or a wedding record naming a living person with no part
+        given, dates nobody. The linked preview reads every claim."""
+        if self.linked:
+            return True
+        if not self._claim_row_is_publishable(claim_id, source_id, status):
+            return False
+        return self._claim_verdicts.get(claim_id) not in (CLAIM_UNWORDED, CLAIM_WITHHELD)
+
     def _relate_marriage_end(self, a: str, b: str, end: str) -> str | None:
         """A marriage's end ("earliest/latest", as `kin_graph` gives it) as
         the shared build may write it: only when a death or divorce record
@@ -17091,7 +17113,7 @@ class _SiteBuilder:
                  AND COALESCE(c.negated, 0) = 0 AND c.date_min = ?
                  AND cp.person_id IN (?, ?)''', (earliest, a, b)).fetchall()
         shown = [r for r in rows
-                 if self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])]
+                 if self._relate_claim_ok(r['id'], r['source_id'], r['status'])]
         if not shown:
             return None
         latest = max(r['date_max'] or '9999-12-31' for r in shown)

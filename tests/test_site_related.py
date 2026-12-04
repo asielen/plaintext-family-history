@@ -522,6 +522,37 @@ class RelatedDataPrivacyTests(_RelatedBase):
         thomas = [m for m in self._relate_data()['marriages'] if 'p-aaaaaaaaaa' in m[:2]]
         self.assertEqual(thomas[0][4], '1880-01-01')
 
+    def test_records_the_shared_site_withholds_for_a_living_person_date_nothing(self):
+        # Each record below also names the living Walter with no part given,
+        # so it counts as his own event and the shared site withholds it
+        # (SPEC §21): Ellen's death, Thomas and Margaret's wedding and a
+        # letter calling Ellen and Baby half-sisters. None may feed a date or
+        # a tie into the page's data, whoever else they name.
+        self._line_family()
+        self._seed_source('s-familybib', 'Family bible', source_type='other')
+        self._seed_claim('c-ellendied', 's-familybib', 'death', 'Died', date_edtf='1931',
+                         persons=('p-hhhhhhhhhh', 'p-cccccccccc'),
+                         roles={'p-hhhhhhhhhh': 'deceased'})
+        self._seed_claim('c-weddingtb', 's-familybib', 'marriage', 'Married', date_edtf='1869-05-02',
+                         persons=('p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'p-cccccccccc'))
+        self.conn.execute("UPDATE relationships SET claim_id = 'c-weddingtb', date_start = '1869-05-02' "
+                          "WHERE rel = 'spouse' AND person_id IN ('p-aaaaaaaaaa', 'p-bbbbbbbbbb')")
+        self._seed_claim('c-halfsisbb', 's-familybib', 'relationship', 'Half-sisters',
+                         persons=('p-hhhhhhhhhh', 'p-eeeeeeeeee', 'p-cccccccccc'), subtype='half',
+                         roles={'p-hhhhhhhhhh': 'sibling', 'p-eeeeeeeeee': 'sibling'})
+        self._run(linked=False)
+        data = self._relate_data()
+        text = self._read('data/related-data.js')
+        self.assertNotIn('p-hhhhhhhhhh', data['life'])
+        self.assertNotIn('1931', text)
+        self.assertNotIn('1869', text)
+        self.assertEqual(data['half'], [])
+        self._run(linked=True)
+        data = self._relate_data()
+        self.assertEqual(data['life']['p-hhhhhhhhhh'][2], '1931-01-01')
+        self.assertEqual(data['half'], [['p-eeeeeeeeee', 'p-hhhhhhhhhh']])
+        self.assertTrue(any(m[2] == '1869-05-02' for m in data['marriages']))
+
     def test_a_half_sibling_record_about_a_private_card_is_not_written(self):
         self._line_family()
         self._seed_source('s-halfsibss', 'Family letter', source_type='letter')
