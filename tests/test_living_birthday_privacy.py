@@ -220,13 +220,16 @@ class SubjectRoleOnABirthTests(_BirthdayBase):
     timeline, the calendar, search and the tree data, exactly as with
     `child:`."""
 
+    ROLE = 'subject'
+    CTYPE = 'birth'
+
     def sources(self):
         lena = (R.CL, R.T)
         return [s for s in super().sources() if s[0] != 's-lvlvlvlvl1'] + [
             ('s-lvlvlvlvl1', 'Hartley family Bible, living cousins',
              'Hartley family Bible, cousins page.',
-             R._claim('c-lenabirth0', 'birth', list(lena), LENA_BORN,
-                      roles=f'{{subject: {R.CL}, parent: {R.T}}}')
+             R._claim('c-lenabirth0', self.CTYPE, list(lena), LENA_BORN,
+                      roles=f'{{{self.ROLE}: {R.CL}, parent: {R.T}}}')
              + R._claim('c-ottobirth0', 'birth', [R.CU], OTTO_BORN, roles=f'{{child: {R.CU}}}')
              + R._claim('c-waltbirth0', 'birth', [R.MF], WALTER_BORN,
                         roles=f'{{child: {R.MF}}}'), '', None),
@@ -254,6 +257,38 @@ class SubjectRoleOnABirthTests(_BirthdayBase):
         self.assertTrue(ged['text'])
         self.assert_no_birthday('gedcom', ged['text'])
         self.assert_no_birthday('wikitree', wt['text'] or '')
+
+
+
+# Any other word outside SPEC §8.3's role list, standing where `child:`
+# belongs, is read the same way: by shape, not by word.
+class NewbornRoleOnABirthTests(SubjectRoleOnABirthTests):
+    ROLE = 'newborn'
+
+
+class InfantRoleOnABirthTests(SubjectRoleOnABirthTests):
+    ROLE = 'infant'
+
+
+class PrincipalRoleOnABirthTests(SubjectRoleOnABirthTests):
+    ROLE = 'principal'
+
+
+class SelfRoleOnABirthTests(SubjectRoleOnABirthTests):
+    ROLE = 'self'
+
+
+class PersonRoleOnABirthTests(SubjectRoleOnABirthTests):
+    ROLE = 'person'
+
+
+class SubjectRoleOnABaptismTests(SubjectRoleOnABirthTests):
+    CTYPE = 'baptism'
+
+
+class InfantRoleOnABaptismTests(SubjectRoleOnABirthTests):
+    ROLE = 'infant'
+    CTYPE = 'baptism'
 
 
 class OnlyTheCalendarCommandReadsTheList(unittest.TestCase):

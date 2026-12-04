@@ -321,6 +321,7 @@ from _lib import (
     configure_utf8_stdout,
     DeceasedReading,
     claim_death_reading,
+    death_reading_why,
     claim_in_text,
     claims_in_text,
     find_person_record_path,
@@ -1620,10 +1621,23 @@ def _accept_refusal(archive_root: Path, claim: dict, *,
     if (ctype in DEATH_CLAIM_TYPES and not confirm_deceased
             and str(claim.get('negated')).strip().lower() != 'true'):
         found = _event_subjects(claim)
+        stated = set(claim_death_reading(claim).named)
         for pid in (found[1] if found else []):
             _path, meta = _read_person(archive_root, pid)
             if meta and normalize_living(meta.get('living')) == 'true':
                 name = str(meta.get('name') or '').strip() or fmt_id_display(pid)
+                if pid not in stated:
+                    # --confirm-deceased marks only a person the claim names
+                    # `deceased:`, so offering it alone here would do nothing.
+                    shown = fmt_id_display(pid)
+                    return (f'{cid} was not accepted: the archive reads it as the '
+                            f'{ctype.upper()} of {name} ({shown}), who is marked as living, '
+                            f'because {death_reading_why(claim, pid)}. If it is '
+                            f'the {ctype} of {name}, put them under `deceased:` in its '
+                            f'roles (`deceased: [{shown}]`), then accept it again with '
+                            '--confirm-deceased (that also marks them as no longer '
+                            'living); if not, this record is about someone else - correct '
+                            'its persons: and roles:.')
                 return (f'{cid} was not accepted: it records the {ctype.upper()} of {name} '
                         f'({fmt_id_display(pid)}), who is marked as living. Check the '
                         f'record really is the {ctype} of {name}: if it is, accept it again '
@@ -1719,6 +1733,7 @@ def _mark_deceased_not_living(
     marked: list[str] = result.data.setdefault('marked_not_living', [])
     named_by: dict[str, tuple[str, str]] = {}    # pid -> (claim, type) naming them
     elim_by: dict[str, tuple[str, str]] = {}     # pid -> (claim, type), by elimination
+    elim_why: dict[str, str] = {}                # pid -> why it reads as theirs
     for claim in claims:
         if str(claim.get('status') or '').strip().lower() != 'accepted':
             continue
@@ -1750,6 +1765,7 @@ def _mark_deceased_not_living(
             named_by.setdefault(pid, (cid, ctype))
         for pid in reading.by_elimination:
             elim_by.setdefault(pid, (cid, ctype))
+            elim_why.setdefault(pid, death_reading_why(claim, pid))
 
     for pid in list(named_by) + [p for p in elim_by if p not in named_by]:
         named = pid in named_by
@@ -1804,8 +1820,8 @@ def _mark_deceased_not_living(
         if not named:
             result.add('warning',
                        f'{cid} does not name anyone as `deceased:`; the archive reads '
-                       f'{name} ({shown_pid}) as the one who died, because everyone '
-                       f'else on it has another part. {name} was left as not known to '
+                       f'{name} ({shown_pid}) as the one who died, because '
+                       f'{elim_why[pid]}. {name} was left as not known to '
                        f'have died, so {_stays_out(meta)} of shared exports and the '
                        f'site. If {name} did die, run `fha person set-living '
                        f'{shown_pid} false` (or add `roles: {{deceased: [{shown_pid}]}}` '

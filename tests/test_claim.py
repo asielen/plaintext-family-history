@@ -3633,6 +3633,29 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
         self.assertEqual(self._living(self.thomas), 'false')
         self.assertIn('Thomas Hartley is now marked as no longer living', self._text(result))
 
+    def test_a_subject_death_for_someone_living_asks_for_the_deceased_role(self) -> None:
+        # `--confirm-deceased` marks only someone the claim names `deceased:`,
+        # so a death written `subject:` must ask for that role first, not
+        # offer the flag alone (it would accept and leave him living).
+        source = _death_source(self.root, _claim_item(
+            'C-aa11bb22cc', 'death', _THOMAS, roles=f'  roles:\n    subject: [{_THOMAS}]\n'))
+        before = source.read_bytes()
+        text = self._text(self._accept('C-aa11bb22cc'))
+        self.assertEqual(source.read_bytes(), before)
+        self.assertIn('`subject:` rather than `deceased:`', text)
+        self.assertIn(f'deceased: [{_THOMAS.lower()}]', text.lower())
+        self.assertNotIn('everyone else', text)
+
+    def test_a_subject_death_accepted_says_why_it_reads_as_theirs(self) -> None:
+        # Ada is living: unknown. Read as her death by its role, never by
+        # "everyone else on it has another part", when nobody else is on it.
+        _death_source(self.root, _claim_item(
+            'C-aa11bb22cc', 'death', _ADA, roles=f'  roles:\n    subject: [{_ADA}]\n'))
+        text = self._text(self._accept('C-aa11bb22cc'))
+        self.assertEqual(self._living(self.ada), 'unknown')
+        self.assertIn('`subject:` rather than `deceased:`', text)
+        self.assertNotIn('everyone else', text)
+
     def test_confirming_one_death_never_marks_a_living_bystander(self) -> None:
         # The confirmation is about the deceased only: a living spouse named
         # on the same record keeps her flag.

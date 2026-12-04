@@ -3154,6 +3154,17 @@ class EventClaimSaysWhoseEventE021Tests(unittest.TestCase):
         # The right role is quiet.
         right = birth.replace('subject:', 'child:')
         self.assertEqual([f for f in self._lint_all(right) if f.code == 'W198'], [])
+        # Any other word outside SPEC §8.3's list in the child's place too.
+        for word in ('newborn', 'infant', 'principal', 'self', 'person'):
+            found = [f for f in self._lint_all(birth.replace('subject:', f'{word}:'))
+                     if f.code == 'W198']
+            self.assertEqual(len(found), 1, word)
+            self.assertIn(f'`{word}:`', found[0].message)
+            self.assertIn('`child:`', found[0].message)
+        # A descriptive role beside the child is the owner's, and quiet.
+        godparent = right.replace(f'    parent: [{self.FATHER}]\n',
+                                  f'    godparent: [{self.FATHER}]\n')
+        self.assertEqual([f for f in self._lint_all(godparent) if f.code == 'W198'], [])
 
     def _lint_all(self, claims: str) -> list:
         from _lib import load_fha_yaml

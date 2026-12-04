@@ -1881,6 +1881,20 @@ def death_claim_deceased(
     return DeceasedReading(by_elimination=tuple(subjects))
 
 
+def death_reading_why(claim: dict, pid: str,
+                      alias_map: dict[str, str] | None = None) -> str:
+    """Why a death or burial claim that names nobody `deceased:` is read as
+    `pid`'s own death (`DeceasedReading.by_elimination`), in words for a
+    message: "it names them as `subject:` rather than `deceased:`" when they
+    carry some other role, else "everyone else on it has another part".
+    `fha claim` and lint W136 both say it, so the two give the same reason."""
+    roles = roles_by_person(resolve_claim_persons_with_roles(claim, alias_map)).get(
+        normalize_id(str(pid)), ())
+    if roles:
+        return f'it names them as `{roles[0]}:` rather than `deceased:`'
+    return 'everyone else on it has another part'
+
+
 def claim_death_reading(
     claim: dict, alias_map: dict[str, str] | None = None,
 ) -> DeceasedReading:
@@ -17911,7 +17925,9 @@ def claim_subjects(claim_type: Any, persons_with_roles: Iterable[tuple[str, Any]
     own people (SPEC §8.3: the `child`, the `deceased`, the couple) and,
     failing closed, about anyone it names with no role, with a misspelling
     of that role (`chlid:`), or as `subject:` (the non-event role, an easy
-    slip on a birth): a twin listed beside his sister with no role was
+    slip on a birth); and, when nobody carries the event's own role, about
+    anyone whose roles are all outside SPEC §8.3's closed list
+    (`newborn:`, `infant:`, `self:`): a twin listed beside his sister with no role was
     born that day too, and a guess that lets a living person's birthday out
     cannot be taken back. A `relationship` claim is about every party: it is
     the tie itself. Any other claim is about the people under `subject`,
@@ -17926,6 +17942,13 @@ def claim_subjects(claim_type: Any, persons_with_roles: Iterable[tuple[str, Any]
         own.update(pid for pid, roles in roles_of.items()
                    if not roles or any(r == own_role or r == 'subject'
                                        or role_near_miss(r) == own_role for r in roles))
+        if not any(own_role in roles or any(role_near_miss(r) == own_role for r in roles)
+                   for roles in roles_of.values()):
+            # Nobody carries the event's own role, so a word outside SPEC
+            # §8.3's closed list (`newborn:`, `infant:`, `self:`) may be
+            # standing in for it: read by shape, not by word, and fail closed.
+            own.update(pid for pid, roles in roles_of.items()
+                       if roles and not any(r in CLAIM_ROLE_WORDS for r in roles))
         return [pid for pid in everyone if pid in own]
     if ctype == 'relationship':
         return everyone
