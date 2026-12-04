@@ -181,6 +181,7 @@ from _lib import (
     narrative_paths, read_narrative,
     public_prose, public_prose_sections, narrative_is_restricted, load_site_module,
     home_moved_section_links, home_moved_section_message,
+    GeneratedRegionStamps, generated_region_edit_message,  # W201 (#623)
     site_photo_settings, album_name_key, album_keyword_name, is_publish_keyword,
     is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
@@ -433,6 +434,8 @@ configure_utf8_stdout()
 #                                   with no date)
 #    _check_home_links           - W200: notes/home.md links a homepage section
 #                                  that is now a page of its own
+#    _check_hand_edited_regions  - W201: a GENERATED region changed by hand since
+#                                  the tools last wrote it (the refresh rewrites it)
 #    _check_site_photo_marks     - W194-W197: a photo marked for the family site with
 #                                  no home, an unused site album, a bad RELATED: code,
 #                                  a hand-picked photo RELATED: to a living person
@@ -5058,6 +5061,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W200: notes/home.md links to a homepage section that is now its own page
     _check_home_links(registry, findings)
 
+    # W201: a GENERATED region changed by hand since the tools last wrote it
+    _check_hand_edited_regions(registry, findings)
+
     # W183, W184: documents loose or left behind where `fha reorganize`
     # would move them (SPEC §12.1)
     _check_source_folders(registry, findings)
@@ -6302,6 +6308,35 @@ def _check_home_links(registry, findings: list) -> None:
     moved = home_moved_section_links(_read_text_quietly(path))
     if moved:
         findings.append(Finding('W', 'W200', path, home_moved_section_message(moved)))
+
+
+# ── W201: a hand edit inside a GENERATED region (SPEC §2 principle 6) ────────
+
+def _check_hand_edited_regions(registry, findings: list) -> None:
+    """W201: the owner typed inside a profile's or place page's generated
+    list, which the next `fha views refresh` rewrites from the records. One
+    finding per region, saying where the change belongs instead - the same
+    words the refresh prints (`_lib.generated_region_edit_message`). Only
+    files the tools have stamped are read (`_lib.GeneratedRegionStamps`); a
+    region never stamped, or a wiped .cache/, gives nothing. Report only.
+
+    A working copy (WORKING_COPY, kept in step by git) is skipped: the stamps
+    are this machine's, so a list another machine refreshed and this copy
+    pulled would read as a hand edit. Telling those apart would mean
+    rebuilding every list from the records here, which lint cannot do."""
+    if registry.is_working_copy:
+        return
+    root = registry.archive_root
+    stamps = GeneratedRegionStamps(root)
+    for path in stamps.paths():
+        if not path.is_file():
+            continue
+        text = _read_text_quietly(path)
+        if not text:
+            continue
+        for name in stamps.edited(path, text):
+            findings.append(Finding('W', 'W201', path,
+                generated_region_edit_message(None, name, written=False)))
 
 
 # ── W194-W197: photos marked for the family site (SPEC §20 rule 9, §21) ─────
