@@ -3131,6 +3131,77 @@ class EventClaimSaysWhoseEventE021Tests(unittest.TestCase):
                  '  status: accepted\n  confidence: high\n')
         self.assertEqual([f for f in self._lint_all(party) if f.code in ('W149', 'E021')], [])
 
+    def test_subject_on_a_birth_or_death_names_the_role_it_should_be(self) -> None:
+        # W198: `subject:` is the role for facts that are not events. On a
+        # birth the person it is about is `child:`, on a death `deceased:`.
+        birth = (f'- value: "Paul was born 1880"\n  id: c-6666666666\n  type: birth\n'
+                 f'  persons: [{self.SON}, {self.FATHER}]\n'
+                 f'  roles:\n    subject: [{self.SON}]\n    parent: [{self.FATHER}]\n'
+                 '  date: 1880\n  status: accepted\n  confidence: high\n')
+        found = [f for f in self._lint_all(birth) if f.code == 'W198']
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].severity, 'W')
+        self.assertIn(self.SON, found[0].message)
+        self.assertIn('`subject:`', found[0].message)
+        self.assertIn('`child:`', found[0].message)
+        # One person alone, a death: still named, as `deceased:`.
+        death = (f'- value: "Paul died 1904"\n  id: c-7777777777\n  type: burial\n'
+                 f'  persons: [{self.SON}]\n  roles:\n    subject: [{self.SON}]\n'
+                 '  date: 1904\n  status: suggested\n  confidence: high\n')
+        found = [f for f in self._lint_all(death) if f.code == 'W198']
+        self.assertEqual(len(found), 1)
+        self.assertIn('`deceased:`', found[0].message)
+        # The right role is quiet.
+        right = birth.replace('subject:', 'child:')
+        self.assertEqual([f for f in self._lint_all(right) if f.code == 'W198'], [])
+        # Any other word outside SPEC §8.3's list in the child's place too.
+        for word in ('newborn', 'infant', 'principal', 'self', 'person'):
+            found = [f for f in self._lint_all(birth.replace('subject:', f'{word}:'))
+                     if f.code == 'W198']
+            self.assertEqual(len(found), 1, word)
+            self.assertIn(f'`{word}:`', found[0].message)
+            self.assertIn('`child:`', found[0].message)
+        # A grandfather's burial naming his granddaughter `grandchild:`: he
+        # is left unroled, so he is the deceased (SPEC §8.3), and lint must
+        # not tell the owner to record her as deceased.
+        burial = (f'- value: "Charles buried 1904, his granddaughter Mary attending"\n'
+                  f'  id: c-8888888888\n  type: burial\n'
+                  f'  persons: [{self.FATHER}, {self.MOTHER}]\n'
+                  f'  roles:\n    grandchild: [{self.MOTHER}]\n'
+                  '  date: 1904\n  status: accepted\n  confidence: high\n')
+        found = self._lint_all(burial)
+        self.assertEqual([f for f in found if f.code == 'W198'], [])
+        self.assertFalse(any('deceased' in f.message and self.MOTHER in f.message
+                             and f.code == 'W198' for f in found))
+        from _lib import claim_subjects, vital_subjects
+        pairs = [(self.FATHER, None), (self.MOTHER, 'grandchild')]
+        self.assertEqual(vital_subjects('burial', pairs), [self.FATHER])
+        self.assertEqual(vital_subjects('burial', [(self.FATHER, None),
+                                                   (self.MOTHER, 'subject')]), [self.FATHER])
+        # Privacy still fails closed: both count as the burial's own people.
+        self.assertEqual(set(claim_subjects('burial', pairs)), {self.FATHER, self.MOTHER})
+        # When it does fire, it names nobody's replacement role.
+        found = [f for f in self._lint_all(birth) if f.code == 'W198']
+        self.assertNotIn('Change', found[0].message)
+        self.assertIn('mark the person the birth is about with `child:`', found[0].message)
+        # A child already named: the extra `subject:` beside them is what to
+        # fix, not a missing `child:`, and following the advice clears it.
+        both = (f'- value: "Paul was born 1880"\n  id: c-9999999999\n  type: birth\n'
+                f'  persons: [{self.SON}, {self.FATHER}]\n'
+                f'  roles:\n    child: [{self.SON}]\n    subject: [{self.FATHER}]\n'
+                '  date: 1880\n  status: accepted\n  confidence: high\n')
+        found = [f for f in self._lint_all(both) if f.code == 'W198']
+        self.assertEqual(len(found), 1)
+        self.assertIn(f'already names {self.SON} as `child:`', found[0].message)
+        self.assertIn(f'also names {self.FATHER} as `subject:`', found[0].message)
+        self.assertNotIn('mark the person the birth is about', found[0].message)
+        fixed = both.replace(f'    subject: [{self.FATHER}]\n', f'    parent: [{self.FATHER}]\n')
+        self.assertEqual([f for f in self._lint_all(fixed) if f.code == 'W198'], [])
+        # A descriptive role beside the child is the owner's, and quiet.
+        godparent = right.replace(f'    parent: [{self.FATHER}]\n',
+                                  f'    godparent: [{self.FATHER}]\n')
+        self.assertEqual([f for f in self._lint_all(godparent) if f.code == 'W198'], [])
+
     def _lint_all(self, claims: str) -> list:
         from _lib import load_fha_yaml
         root = Path(tempfile.mkdtemp())

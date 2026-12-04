@@ -170,6 +170,7 @@ from _lib import (
     claims_edit_problem,
     contradiction_question_heading,
     claim_death_reading,
+    death_reading_why,
     claim_dates_rule_out,           # W174: two dates that cannot be one event (fha compare's rule)
     claim_places_rule_out,          # W178: an event's place against its claims' places
     read_events,                    # W175-W181: event records (SPEC §15a), one shared reader
@@ -5181,13 +5182,13 @@ def _check_died_but_living(
         living = normalize_living(meta.get('living'))
         if living == 'false':
             continue
-        cid, ctype, named = first_claim[pid]
+        cid, ctype, why = first_claim[pid]
         who = _person_label(registry, pid)
         shown = fmt_id_display(pid)
         paths = registry.person_profile_paths.get(pid) or [Path(pid)]
-        how = ('' if named else
+        how = ('' if why is None else
                f' (the claim names nobody `deceased:`; the archive reads {who} as the '
-               'one who died because everyone else on it has another part)')
+               f'one who died because {why})')
         if living == 'true':
             message = (
                 f'{who} is marked as living (living: true), but accepted {ctype} claim '
@@ -5207,12 +5208,13 @@ def _check_died_but_living(
 
 def _accepted_death_names(
     registry: Registry, alias_map: dict[str, str],
-) -> dict[str, tuple[str, str, bool]]:
-    """{pid: (first claim id, its type, named as `deceased:`?)} for everyone
+) -> dict[str, tuple[str, str, str | None]]:
+    """{pid: (first claim id, its type, None when named `deceased:`, else why
+    the archive reads them as the one who died)} for everyone
     an accepted, non-negated death or burial claim says died, read as
     `_lib.claim_death_reading` reads it. W136 reports from it, and W173
     skips everyone in it, so the two never ask about one person twice."""
-    first_claim: dict[str, tuple[str, str, bool]] = {}
+    first_claim: dict[str, tuple[str, str, str | None]] = {}
     for sid in sorted(registry.source_claims):
         for claim in registry.source_claims[sid]:
             if not isinstance(claim, dict):
@@ -5233,7 +5235,8 @@ def _accepted_death_names(
             cid = str(claim.get('id') or '?')
             for pid, named in ([(p, True) for p in reading.named]
                                + [(p, False) for p in reading.by_elimination]):
-                first_claim.setdefault(pid, (cid, ctype, named))
+                first_claim.setdefault(
+                    pid, (cid, ctype, None if named else death_reading_why(claim, pid, alias_map)))
     return first_claim
 
 
@@ -8565,6 +8568,9 @@ _EVENT_ROLE_EXAMPLE = {
     'marriage': '`spouse: [p-…, p-…]` and, for the others, `parent:` or `witness:`',
     'divorce': '`spouse: [p-…, p-…]`',
 }
+# The event types whose own person is `child:` or `deceased:`, where W198
+# reports a `subject:` written in that person's place.
+_SUBJECT_SLIP_TYPES = frozenset({'birth', 'baptism', 'death', 'burial'})
 _TITLED_EVENT_WORDS = re.compile(r'obituar|death|funeral|cemetery|grave|burial|burie', re.I)
 
 
@@ -8600,6 +8606,55 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
                 if subjects is None:   # one person, no roles: that person died
                     subjects = list(roles_by_person(pairs))
                 deceased_here.update(subjects)
+            if ctype in _SUBJECT_SLIP_TYPES:
+                # W198: `subject:`, or (when nobody carries the event's own
+                # role) a word outside SPEC §8.3's list such as `newborn:`,
+                # on a birth, baptism, death or burial. The tools read them as
+                # the event's own person (failing closed for privacy), but the
+                # record should say so in the event's role. Only when everyone
+                # on the claim has a role: a person left unroled is the
+                # event's own by the older convention (a grandfather's burial
+                # naming his granddaughter `grandchild:`), and the word on
+                # someone else is then their real part, not a slip. Lint asks
+                # who the event is about rather than naming a replacement.
+                right = VITAL_SUBJECT_ROLES[ctype]
+                by_person = roles_by_person(pairs)
+                all_roled = all(by_person.values())
+                nobody_own = not any(
+                    right in r or any(role_near_miss(w) == right for w in r)
+                    for r in by_person.values())
+                slips: list[tuple[str, str]] = []
+                for p, r in by_person.items():
+                    word = 'subject' if 'subject' in r else next(
+                        (w for w in r if nobody_own and w not in CLAIM_ROLE_WORDS
+                         and role_near_miss(w) is None), None)
+                    if word and not any(w in CLAIM_ROLE_WORDS for w in r if w != word):
+                        slips.append((p, word))
+                if slips and not nobody_own:
+                    # Someone already carries the event's own role: the
+                    # `subject:` beside them is extra, and asking for the role
+                    # again would leave the warning standing after the fix.
+                    holders = ', '.join(fmt_id_display(p) for p, r in by_person.items()
+                                        if right in r)
+                    extra = ', '.join(fmt_id_display(p) for p, _w in slips)
+                    findings.append(Finding('W', 'W198', src_path,
+                        f'Claim {claim.get("id", "?")} (type: {ctype}) already names '
+                        f'{holders} as `{right}:`, and also names {extra} as `subject:`, '
+                        f'the role for facts that are not events. Remove that `subject:` '
+                        f'line, or replace it with the part they played on the record '
+                        f'(`parent:`, `informant:`, `witness:`, ...). Until then the tools '
+                        f'treat them as the one the {ctype} is about too, so a living '
+                        'person\'s own date stays off shared copies.'))
+                elif slips and all_roled:
+                    named = ', '.join(f'{fmt_id_display(p)} as `{w}:`' for p, w in slips)
+                    findings.append(Finding('W', 'W198', src_path,
+                        f'Claim {claim.get("id", "?")} (type: {ctype}) names {named}, '
+                        f'and nobody as `{right}:`, so it does not say whose {ctype} it '
+                        f'is. Open the claim and mark the person the {ctype} is about '
+                        f'with `{right}:` in its roles, keeping everyone else\'s part. '
+                        'Until then the tools treat everyone named that way as the one '
+                        'the record is about, so a living person\'s own date stays off '
+                        'shared copies.'))
             gaps = event_role_gaps(ctype, pairs)
             if gaps is None:
                 # W149: any other claim naming two or more people gives each a
