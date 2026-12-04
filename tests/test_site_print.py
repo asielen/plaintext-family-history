@@ -142,10 +142,6 @@ class PrintSiteTests(unittest.TestCase):
             self.assertEqual(len(re.findall(r'<p class="print-only">Printed from [^<]+\.</p>', html)),
                              1, page.name)
 
-    def test_fan_and_explorer_markup_for_print(self):
-        html = '\n'.join(p.read_text(encoding='utf-8')
-                         for p in (self.out1 / 'persons').glob('*.html'))
-        self.assertIn('class="chart fha-tree-explorer"', html)
 
     def test_calendar_keeps_its_all_months_heading_on_paper(self):
         # The whole year prints under "All months"; without that heading the

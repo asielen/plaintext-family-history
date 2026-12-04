@@ -133,7 +133,8 @@ class SharedSiteTests(_BirthdayBase):
     def test_no_page_json_or_script_of_the_shared_site_carries_a_birthday(self):
         # Prove each surface was built, so a clean scan means a clean site.
         self.assertTrue(list(self.out.rglob(f'*{R.T}*.html')), 'no person page was built')
-        self.assertTrue(list(self.out.rglob('tree_*.json')), 'no family-tree data was built')
+        self.assertTrue(any('class="family-tree"' in p.read_text(encoding='utf-8')
+                            for p in self.out.rglob('*.html')), 'no family tree was built')
         self.assertTrue(list(self.out.rglob('search-data.js')), 'search file was not built')
         self.assertGreater(self.assert_folder_clean(self.out), 5)
 
@@ -241,7 +242,8 @@ class SubjectRoleOnABirthTests(_BirthdayBase):
             site.run_site(self.root, out, linked=False)
         father = list(out.rglob(f'*{R.T}*.html'))
         self.assertTrue(father, "her father's page was not built")
-        self.assertTrue(list(out.rglob('tree_*.json')), 'no family-tree data was built')
+        self.assertTrue(any('class="family-tree"' in p.read_text(encoding='utf-8')
+                            for p in father), "her father's family tree was not built")
         self.assertTrue(list(out.rglob('search-data.js')), 'search file was not built')
         home = (out / 'index.html').read_text(encoding='utf-8')
         self.assertIn('class="family-calendar"', home, 'the calendar panel was not built')

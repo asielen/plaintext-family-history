@@ -29263,6 +29263,122 @@ def _family_natures(rows: list[dict]) -> dict[str, str | None]:
     return out
 
 
+def close_family(
+    conn: sqlite3.Connection, pid: str, *,
+    person_ok: Callable[[str], bool] | None = None,
+    edge_ok: Callable[[str, str, str, Any], bool] | None = None,
+    kin: KinshipGraph | None = None,
+) -> dict[str, dict]:
+    """The person's parents, husbands or wives, children, and brothers and
+    sisters, each with the word that names the tie and its nature.
+
+    One reading of the close family, shared by the timeline's family rows
+    (`family_life_events`) and the family sentences at the head of a person
+    page, so a page never calls a man "brother" in one place and
+    "half-brother" in another. Read only.
+
+    Returns {other_id: {'kind', 'word', 'nature'}}. `kind` is parent, spouse,
+    child or sibling (a person reached two ways keeps the nearest: a parent
+    before a spouse before a child before a sibling). `word` is the
+    relative's own word from the person's side ("father", "half-sister",
+    "stepson"). `nature` says what kind of tie it is, so a caller can word it
+    from the other side ("Half-brother of ..."): None for a tie by birth (or
+    an ordinary marriage), else 'adoptive', 'step', 'foster', 'guardian' and
+    the other SPEC §8.2 natures for a parent or child, and 'half', 'step' or
+    'foster' for a brother or sister.
+
+    The privacy tests are `family_life_events`' own: `person_ok(pid)` for a
+    relative (one it refuses is left out, though a tie may pass through
+    them), `edge_ok(person_id, rel, other_id, claim_id)` for every
+    `relationships` row a tie rests on. `kin` is the KinshipGraph the half
+    word is read from; one is built with the same edge test when omitted.
+
+    "Half" only on a firm basis, read from the kinship engine `fha relate`
+    uses (`blood_answer`): a source that says so, or one shared parent and a
+    different other parent recorded on each side. One parent unrecorded
+    stays a plain brother or sister."""
+    pid = normalize_id(str(pid))
+
+    def _edges(person: str, rel: str, other: str | None = None) -> list[dict]:
+        sql = ('SELECT r.person_id AS person_id, r.rel AS rel, r.other_id AS other_id, '
+               'r.claim_id AS claim_id, c.subtype AS subtype '
+               'FROM relationships r LEFT JOIN claims c ON r.claim_id = c.id '
+               'WHERE r.person_id = ? AND r.rel = ?')
+        params: tuple = (person, rel)
+        if other is not None:
+            sql += ' AND r.other_id = ?'
+            params = (person, rel, other)
+        rows = _family_dicts(conn.execute(sql + ' ORDER BY r.other_id, r.claim_id', params))
+        return [r for r in rows if r['other_id'] and r['other_id'] != person
+                and (edge_ok is None
+                     or edge_ok(r['person_id'], r['rel'], r['other_id'], r['claim_id']))]
+
+    def _person_passes(other: str) -> bool:
+        return person_ok is None or person_ok(other)
+
+    sexes = {r['id']: (r['sex'] or '').strip() for r in _family_dicts(
+        conn.execute('SELECT id, sex FROM persons'))}
+    relatives: dict[str, dict] = {}
+
+    def _add(other: str, kind: str, word: str, nature: str | None) -> None:
+        if other == pid or not _person_passes(other):
+            return
+        held = relatives.get(other)
+        if held is None or _FAMILY_RELATION_RANK[kind] < _FAMILY_RELATION_RANK[held['kind']]:
+            relatives[other] = {'kind': kind, 'word': word, 'nature': nature}
+
+    parent_natures = _family_natures(_edges(pid, 'parent'))
+    for other, nature in sorted(parent_natures.items()):
+        _add(other, 'parent', _family_word('parent', sexes.get(other, ''), nature), nature)
+    for other in sorted({r['other_id'] for r in _edges(pid, 'spouse')}):
+        _add(other, 'spouse', _family_word('spouse', sexes.get(other, '')), None)
+    for other, nature in sorted(_family_natures(_edges(pid, 'child')).items()):
+        _add(other, 'child', _family_word('child', sexes.get(other, ''), nature), nature)
+
+    # Siblings: the other children of each parent the person's own tie to is
+    # kept, each through a tie of their own to that parent that is kept too.
+    if kin is None:
+        kin = kin_graph(conn, edge_ok=None if edge_ok is None else (
+            lambda row: edge_ok(row['person_id'], row['rel'], row['other_id'],
+                                row['claim_id'])))
+    sibling_ties: dict[str, dict[str, str | None]] = {}   # sib -> {parent: sib's nature}
+    for parent in sorted(parent_natures):
+        for kid_edge in _edges(parent, 'child'):
+            kid = kid_edge['other_id']
+            if kid == pid:
+                continue
+            back = _edges(kid, 'parent', parent)
+            if back:
+                sibling_ties.setdefault(kid, {})[parent] = _family_natures(back)[parent]
+    my_genetic = {p for p, n in parent_natures.items() if n is None}
+    for sib, ties in sorted(sibling_ties.items()):
+        sex = sexes.get(sib, '')
+        base = kinship_word(1, 1, sex)
+        if any(n is None and p in my_genetic for p, n in ties.items()):
+            answer = blood_answer(kin, sib, pid)
+            half = bool(answer and (answer['gens_a'], answer['gens_b']) == (1, 1)
+                        and answer['half'] is True)
+            word = (answer['relationship']
+                    if answer and (answer['gens_a'], answer['gens_b']) == (1, 1)
+                    else base)
+            nature = 'half' if half else None
+        else:
+            # Tied only through a parent one of them has by marriage or
+            # fostering: a stepbrother, a foster sister. An adopted child of
+            # the same parents is a plain brother or sister.
+            natures = {parent_natures.get(p) for p in ties} | set(ties.values())
+            if 'step' in natures:
+                word = 'step-sibling' if base == 'sibling' else f'step{base}'
+                nature = 'step'
+            elif 'foster' in natures:
+                word = f'foster {base}'
+                nature = 'foster'
+            else:
+                word, nature = base, None
+        _add(sib, 'sibling', word, nature)
+    return relatives
+
+
 def family_life_events(
     conn: sqlite3.Connection, pid: str, *,
     include_parked: bool = False,
@@ -29373,82 +29489,13 @@ def family_life_events(
         return result
     result['window'] = (lo, hi)
 
-    def _edges(person: str, rel: str, other: str | None = None) -> list[dict]:
-        sql = ('SELECT r.person_id AS person_id, r.rel AS rel, r.other_id AS other_id, '
-               'r.claim_id AS claim_id, c.subtype AS subtype '
-               'FROM relationships r LEFT JOIN claims c ON r.claim_id = c.id '
-               'WHERE r.person_id = ? AND r.rel = ?')
-        params: tuple = (person, rel)
-        if other is not None:
-            sql += ' AND r.other_id = ?'
-            params = (person, rel, other)
-        rows = _family_dicts(conn.execute(sql + ' ORDER BY r.other_id, r.claim_id', params))
-        return [r for r in rows if r['other_id'] and r['other_id'] != person
-                and (edge_ok is None
-                     or edge_ok(r['person_id'], r['rel'], r['other_id'], r['claim_id']))]
-
     def _person_passes(other: str) -> bool:
         return person_ok is None or person_ok(other)
 
-    sexes = {r['id']: (r['sex'] or '').strip() for r in _family_dicts(
-        conn.execute('SELECT id, sex FROM persons'))}
     relatives: dict[str, tuple[int, str, str]] = {}   # id -> (rank, kind, word)
-
-    def _add(other: str, kind: str, word: str) -> None:
-        rank = _FAMILY_RELATION_RANK[kind]
-        if other == pid or not _person_passes(other):
-            return
-        if other not in relatives or rank < relatives[other][0]:
-            relatives[other] = (rank, kind, word)
-
-    parent_natures = _family_natures(_edges(pid, 'parent'))
-    for other, nature in sorted(parent_natures.items()):
-        _add(other, 'parent', _family_word('parent', sexes.get(other, ''), nature))
-    for other in sorted({r['other_id'] for r in _edges(pid, 'spouse')}):
-        _add(other, 'spouse', _family_word('spouse', sexes.get(other, '')))
-    for other, nature in sorted(_family_natures(_edges(pid, 'child')).items()):
-        _add(other, 'child', _family_word('child', sexes.get(other, ''), nature))
-
-    # Siblings: the other children of each parent the person's own tie to is
-    # kept, each through a tie of their own to that parent that is kept too.
-    # "Half" only on a firm basis, read from the kinship engine `fha relate`
-    # uses (`blood_answer`): a source that says so, or one shared parent and
-    # a different other parent recorded on each side. One parent unrecorded
-    # stays a plain brother or sister.
-    if kin is None:
-        kin = kin_graph(conn, edge_ok=None if edge_ok is None else (
-            lambda row: edge_ok(row['person_id'], row['rel'], row['other_id'],
-                                row['claim_id'])))
-    sibling_ties: dict[str, dict[str, str | None]] = {}   # sib -> {parent: sib's nature}
-    for parent in sorted(parent_natures):
-        for kid_edge in _edges(parent, 'child'):
-            kid = kid_edge['other_id']
-            if kid == pid:
-                continue
-            back = _edges(kid, 'parent', parent)
-            if back:
-                sibling_ties.setdefault(kid, {})[parent] = _family_natures(back)[parent]
-    my_genetic = {p for p, n in parent_natures.items() if n is None}
-    for sib, ties in sorted(sibling_ties.items()):
-        sex = sexes.get(sib, '')
-        if any(n is None and p in my_genetic for p, n in ties.items()):
-            answer = blood_answer(kin, sib, pid)
-            word = (answer['relationship']
-                    if answer and (answer['gens_a'], answer['gens_b']) == (1, 1)
-                    else kinship_word(1, 1, sex))
-        else:
-            # Tied only through a parent one of them has by marriage or
-            # fostering: a stepbrother, a foster sister. An adopted child of
-            # the same parents is a plain brother or sister.
-            natures = {parent_natures.get(p) for p in ties} | set(ties.values())
-            base = kinship_word(1, 1, sex)
-            if 'step' in natures:
-                word = 'step-sibling' if base == 'sibling' else f'step{base}'
-            elif 'foster' in natures:
-                word = f'foster {base}'
-            else:
-                word = base
-        _add(sib, 'sibling', word)
+    for other, tie in close_family(conn, pid, person_ok=person_ok, edge_ok=edge_ok,
+                                   kin=kin).items():
+        relatives[other] = (_FAMILY_RELATION_RANK[tie['kind']], tie['kind'], tie['word'])
 
     events: list[dict] = []
     seen: set[tuple[str, str]] = set()
@@ -33424,3 +33471,54 @@ def browser_ext_capture_reload_note(archive_paths, repo_root: Path, *, dry_run: 
             if dry_run else 'The capture add-on was updated. In')
     return (f'{lead} chrome://extensions click the reload arrow on "{title}" '
             f'(do not remove it - that would delete its settings).')
+
+
+# ── Where a person lived: the span rule (TOOLING §12) ───────────────────────
+
+PLACE_SPAN_MAX_GAP = 20   # years two records at one place may stand apart and still join
+
+
+def place_spans(marks: list[dict]) -> list[dict]:
+    """Turn a person's dated places into the marks and spans a page draws:
+    the place strip beside a person's timeline, and any page that says who
+    lived where and when. One rule, written in TOOLING §12 ("Where they
+    lived"), so two pages never draw the same records two ways.
+
+    `marks` are {'key', 'label', 'lo', 'hi'} and an optional 'when': one per
+    record, `key` the place as compared (a registered place's id, else its
+    written text), `lo`/`hi` the years the record covers (the same year for
+    an ordinary date), `when` the record's earliest day ("1870-03-01"), so
+    two records in one year keep the order of their dates. The
+    caller has already left out what does not count: a suggested claim, an
+    undated one, one with no place, and anything the page may not show.
+
+    In date order, a mark joins the span before it when both are at the same
+    place, nothing between them places the person elsewhere, and the gap is
+    `PLACE_SPAN_MAX_GAP` (20) years or less (owner decision). Otherwise it
+    starts anew, so one record alone is a mark at its year, places that
+    alternate break each other's spans, and a gap the records do not cover
+    stays a gap. Returns [{'key', 'label', 'lo', 'hi', 'count'}] in date
+    order; `count` is how many records back it. Records on one day sort by
+    place key, so two builds give the same answer."""
+    out: list[dict] = []
+    for m in sorted(marks, key=lambda m: (m['lo'], str(m.get('when') or ''), m['hi'],
+                                          str(m['key']))):
+        last = out[-1] if out else None
+        if (last is not None and last['key'] == m['key']
+                and m['lo'] - last['hi'] <= PLACE_SPAN_MAX_GAP):
+            last['hi'] = max(last['hi'], m['hi'])
+            last['count'] += 1
+            continue
+        out.append({'key': m['key'], 'label': m['label'], 'lo': m['lo'],
+                    'hi': m['hi'], 'count': 1})
+    return out
+
+
+def place_span_years(lo: int, hi: int) -> str:
+    """"1880" for a mark, "1869 to 86" for a span inside one century, and
+    "1898 to 1903" across two."""
+    if lo == hi:
+        return str(lo)
+    if lo // 100 == hi // 100:
+        return f'{lo} to {hi % 100:02d}'
+    return f'{lo} to {hi}'
