@@ -88,7 +88,7 @@ class FamilyTreeTests(_Base):
             'Warren Hartley', 'Harriet Webb')]
         self.assertEqual(order, sorted(order))
         self.assertIn('married 1895, first marriage', hour)
-        self.assertIn('married 1903, second marriage', hour)
+        self.assertIn('married 1903, her second marriage', hour)
         self.assertIn('Her child with Edwin', hour)
         self.assertIn('Her child with Calvin', hour)
         # Warren is a dashed stepchild, never one of her own children.
@@ -217,7 +217,7 @@ class FamilyTreeTests(_Base):
         self._run(linked=False)
         tree = self._tree(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('married 1950, first marriage', tree)
-        self.assertIn('married 1960, second marriage', tree)
+        self.assertIn('married 1960, his second marriage', tree)
 
     def test_a_marriage_left_out_takes_the_numbers_away(self):
         self._three_wives(third_living=True)
@@ -369,7 +369,7 @@ class TwoMarriagesTests(_Base):
         for kid in ('Terry Lindqvist', 'Carl Lindqvist', 'Susan Lindqvist'):
             self.assertTrue(order[5] < hour.index(kid) < order[6], kid)
         self.assertIn('married 1902, first marriage', hour)
-        self.assertIn('married 1917, second marriage', hour)
+        self.assertIn('married 1917, her second marriage', hour)
         # The stepchildren and the unnamed first wife are dashed, and the
         # Step-family switch hides them; her own children are not.
         for name in ('Terry Lindqvist', 'Carl Lindqvist', 'Susan Lindqvist'):
@@ -499,6 +499,90 @@ class TwoMarriagesTests(_Base):
             'her first marriage', 'Paul Penrose', 'His stepchildren', 'Arthur Penrose',
             'ftree-extra', 'Terry Lindqvist', 'His other children')]
         self.assertEqual(order, sorted(order))
+
+    def _dated(self, pid, ctype, year):
+        sid, cid = 's-' + ctype[0] + pid[3:], 'c-' + ctype[0] + pid[3:]
+        self._seed_source(sid, ctype.title(), source_type='vital-record')
+        self._seed_claim(cid, sid, ctype, ctype.title(), date_edtf=year, persons=(pid,))
+        self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (f'{year}-12-31', cid))
+
+    def test_a_child_born_after_the_marriage_ended_is_no_stepchild(self):
+        # Ida died in 1962, ending her marriage to Harold. A son Harold had
+        # in 1965 with a later wife was never her stepson; Carl, born 1898,
+        # was; Terry and Susan have no dates and stay.
+        self._family()
+        self._seed_person('p-3300000000', 'Late Son', surname='Lindqvist')
+        self._parent('p-3300000000', self.HAROLD)
+        self._dated(self.IDA, 'death', '1962')
+        self._dated('p-3300000000', 'birth', '1965')
+        self._dated(self.CARL, 'birth', '1898')
+        self.conn.execute("UPDATE relationships SET date_end = '1962-01-01' WHERE rel = 'spouse' "
+                          "AND ((person_id = ? AND other_id = ?) OR (person_id = ? AND other_id = ?))",
+                          (self.IDA, self.HAROLD, self.HAROLD, self.IDA))
+        self._run(linked=False)
+        tree = self._tree(self.IDA)
+        self.assertNotIn('Late Son', tree)
+        for name in ('Carl Lindqvist', 'Terry Lindqvist', 'Susan Lindqvist'):
+            self.assertIn(name, self._view(tree, 'hourglass'))
+
+    def test_later_marriages_say_whose_they_are(self):
+        # Three husbands: the label on the third rule sits between husbands
+        # two and three, so it names whose marriage it is.
+        self._family()
+        self._seed_person('p-1300000000', 'Otto Brandt', surname='Brandt')
+        self._spouses(self.IDA, 'p-1300000000', '1955-01-01')
+        self._run(linked=False)
+        hour = self._view(self._tree(self.IDA), 'hourglass')
+        self.assertIn('married 1902, first marriage', hour)
+        self.assertIn('married 1917, her second marriage', hour)
+        self.assertIn('married 1955, her third marriage', hour)
+        self.assertLess(hour.index('Harold Lindqvist'), hour.index('her third marriage'))
+        self.assertLess(hour.index('her third marriage'), hour.index('Otto Brandt'))
+
+    def test_the_key_explains_only_boxes_that_show(self):
+        self._family()
+        self._seed_person('p-0100000000', 'Ida Father', surname='Castle')
+        self._parent(self.IDA, 'p-0100000000')
+        self._run(linked=False)
+        tree = self._tree(self.IDA)
+        anc = self._view(tree, 'ancestors')
+        # Ancestors draws no dashed box and no step-family.
+        self.assertNotIn('A dashed box', anc)
+        self.assertIn('"Not recorded"', anc.replace('&#34;', '"'))   # her mother
+        hour = self._view(tree, 'hourglass').replace('&#39;', "'").replace('&#34;', '"')
+        # In the hourglass every dashed box is step-family, so the Step-family
+        # switch hides the line with them; the mother's "Not recorded" box
+        # is not step-family, so that line stays.
+        self.assertIn('<span class="ftree-stepfam">A dashed box is a stepchild', hour)
+        self.assertIn('<span>"Not recorded" is a parent', hour)
+        self.assertIn('<span>Pale blue boxes', hour)
+
+    def test_one_marriage_with_both_parents_keeps_the_rule_on_the_person(self):
+        # The common case: a man with both parents and one wife. The parents
+        # must not widen his column (or the marriage rule stops short of his
+        # box), and with him first in the line they hang from his left edge.
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Caleb Hartley', surname='Hartley')
+        self._seed_person('p-dddddddddd', 'Chastina Reed', surname='Reed', sex='F')
+        self._seed_person('p-eeeeeeeeee', 'Calvin Hartley', surname='Hartley')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb', '1871-01-01')
+        for kid, par in (('p-aaaaaaaaaa', 'p-cccccccccc'), ('p-aaaaaaaaaa', 'p-dddddddddd'),
+                         ('p-eeeeeeeeee', 'p-aaaaaaaaaa'), ('p-eeeeeeeeee', 'p-bbbbbbbbbb')):
+            self._parent(kid, par)
+        self._run(linked=False)
+        hour = self._view(self._tree('p-aaaaaaaaaa'), 'hourglass')
+        self.assertIn('<div class="ftree-hg-parents ftree-hg-parents-start" style="grid-column: 1">',
+                      hour)
+        order = [hour.index(x) for x in ('Caleb Hartley', 'Chastina Reed', 'ftree-me',
+                                         'married 1871', 'Calvin Hartley', 'Margaret Cole')]
+        self.assertEqual(order, sorted(order))
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = css[css.index('.ftree-hg-parents {'):]
+        self.assertIn('contain: inline-size', rule[:rule.index('}')])
+        self.assertIn('.ftree-hg-parents-start .ftree-row { align-self: flex-start; }', css)
+        # The script that brings his box into view on a narrow screen.
+        self.assertIn("querySelector('.ftree-me')", self._read('persons/p-aaaaaaaaaa.html'))
 
 
 class FullFamilyChartTests(_Base):

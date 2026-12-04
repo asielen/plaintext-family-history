@@ -421,7 +421,7 @@
     {%- if v.key == 'hourglass' %}
     <div class="ftree-scroll"><div class="ftree-hg">
       {%- if v.parents %}
-      <div class="ftree-hg-parents" style="grid-column: {{ v.me_col }}"><div class="ftree-row">{% for b in v.parents %}{{ ftree_box(b) }}{% endfor %}</div><div class="ftree-stem"></div></div>
+      <div class="ftree-hg-parents{% if v.me_col == 1 %} ftree-hg-parents-start{% endif %}" style="grid-column: {{ v.me_col }}"><div class="ftree-row">{% for b in v.parents %}{{ ftree_box(b) }}{% endfor %}</div><div class="ftree-stem"></div></div>
       {%- endif %}
       {%- for c in v.line %}
       {%- if c.type == 'box' %}
@@ -456,10 +456,30 @@
     <p class="note">The line from {{ person.name }} down to {% if v.home %}{{ v.home }}, {% endif %}the person the family chart starts from.{% if v.href and has_charts %} <a href="{{ v.href }}">Open the full chart</a>{% endif %}</p>
     {%- endif %}
     {%- endif %}
+    {%- if v.legend %}
+    <p class="note ftree-key">{% for k in v.legend %}<span{% if k.stepfam %} class="ftree-stepfam"{% endif %}>{{ k.text }}</span>{% if not loop.last %} {% endif %}{% endfor %}</p>
+    {%- endif %}
   </div>
   {%- endfor %}
   </div>
-  {% if ft.key %}<p class="note ftree-key">{{ ft.key }}</p>{% endif %}
+  {%- if ft.views | selectattr('key', 'equalto', 'hourglass') | list %}
+  {#- Bring the person's own box into view when the hourglass is wider
+      than the screen; without script the line simply starts at the left. -#}
+  <script>(function () {
+    function centre() {
+      document.querySelectorAll('.ftree-scroll').forEach(function (s) {
+        var me = s.querySelector('.ftree-me');
+        if (!me || !s.clientWidth || s.scrollWidth <= s.clientWidth) return;
+        var off = me.getBoundingClientRect().left - s.getBoundingClientRect().left;
+        s.scrollLeft += off - (s.clientWidth - me.offsetWidth) / 2;
+      });
+    }
+    centre();
+    document.querySelectorAll('.family-tree input').forEach(function (r) {
+      r.addEventListener('change', centre);
+    });
+  })();</script>
+  {%- endif %}
   {%- if person.family_groups %}
   {#- One family group sheet per marriage that has a page. -#}
   <p class="ftree-links">Family group sheet: {% for g in person.family_groups %}<a href="{{ g.href }}">with {{ g.spouse }}</a>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>

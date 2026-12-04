@@ -496,7 +496,7 @@ from _lib import (
     kin_graph,
     kin_relationship,
     person_life_dates,
-    KinshipGraph, _kinship_graph_from_rows, _kin_bounds,
+    KinshipGraph, _kinship_graph_from_rows, _kin_bounds, _kin_life_reader, _kin_step_state,
     kinship_answer, kinship_relatives,
     resolve_root_generation,
     root_generation_seed_position,
@@ -12267,7 +12267,8 @@ class _SiteBuilder:
         and a restricted or by-request person is left out (SPEC §21).
         Nothing is walked below or beside a Private box.
 
-        Returns {'views': [...], 'default', 'key', 'stepfam'} or None when
+        Returns {'views': [...] (each with its own 'legend'), 'default',
+        'stepfam'} or None when
         the person has no family the page may show."""
         ahnen, missing = self._build_ahnentafel(pid, 3, page_dir, private_cards=True)
         node = self._tree_node_maker()
@@ -12315,9 +12316,10 @@ class _SiteBuilder:
         if not views:
             return None
         default = 'hourglass' if any(v['key'] == 'hourglass' for v in views) else views[0]['key']
-        boxes = [b for v in views for b in v['boxes']]
-        return {'views': views, 'default': default, 'key': self._tree_key(boxes),
-                'stepfam': any(b.get('stepfam') for b in boxes)}
+        for v in views:
+            v['legend'] = self._tree_key(v['boxes'])
+        return {'views': views, 'default': default,
+                'stepfam': any(b.get('stepfam') for v in views for b in v['boxes'])}
 
     def _tree_sex(self, pid: str | None) -> str:
         """'m', 'f' or '' for a box's colour: the record's own `sex:`, never
@@ -12356,18 +12358,26 @@ class _SiteBuilder:
         return node
 
     @staticmethod
-    def _tree_key(boxes: list[dict]) -> str:
-        """The key under the tree: it names only the kinds of box drawn."""
-        key = []
-        if any(b.get('sex') for b in boxes):
-            key.append('Pale blue boxes are men and lilac boxes women.')
-        if any(b.get('step') for b in boxes):
-            key.append('A dashed box is a stepchild or a husband\'s or wife\'s other family.')
-        if any(b['kind'] == 'private' for b in boxes):
-            key.append('"Private" is a relative who is living, or whose living status is not known.')
-        if any(b['kind'] == 'empty' for b in boxes):
-            key.append('"Not recorded" is a parent or partner the records do not name yet.')
-        return ' '.join(key)
+    def _tree_key(boxes: list[dict]) -> list[dict]:
+        """The key under one view: [{'text', 'stepfam'}], naming only the
+        kinds of box that view draws. A line every one of whose boxes is
+        step-family is marked `stepfam`, so the Step-family switch hides it
+        with them and the key never explains a box that is not showing."""
+        rules = (
+            (lambda b: b.get('sex'), 'Pale blue boxes are men and lilac boxes women.'),
+            (lambda b: b.get('step'),
+             "A dashed box is a stepchild or a husband's or wife's other family."),
+            (lambda b: b['kind'] == 'private',
+             '"Private" is a relative who is living, or whose living status is not known.'),
+            (lambda b: b['kind'] == 'empty',
+             '"Not recorded" is a parent or partner the records do not name yet.'),
+        )
+        out = []
+        for test, text in rules:
+            hits = [b for b in boxes if test(b)]
+            if hits:
+                out.append({'text': text, 'stepfam': all(b.get('stepfam') for b in hits)})
+        return out
 
     @staticmethod
     def _tree_given(box: dict | None) -> str:
@@ -12661,6 +12671,14 @@ class _SiteBuilder:
         spouse_ids = [s['id'] for s in spouses]
         shown_ids = [s['id'] for s in spouses if not s.get('private')]
         notes = self._marriage_notes(pid, spouse_ids, shown_ids)
+        # From the second marriage on, the label says whose it is ("her
+        # second marriage"): with three marriages in one line, a bare
+        # "third marriage" between two husbands reads as a tie between them.
+        own = {'m': 'his', 'f': 'her'}.get(self._tree_sex(pid), 'their')
+        notes = {s: re.sub(r', (\w+) marriage$',
+                           lambda m: (m.group(0) if m.group(1) == 'first'
+                                      else f', {own} {m.group(1)} marriage'), n)
+                 for s, n in notes.items()}
         # A child the records tie to the person only as a stepchild is not
         # theirs: they are drawn with their own parent's other marriage.
         mine = {ch['id'] for ch in wings['children']
@@ -12738,8 +12756,18 @@ class _SiteBuilder:
         his = {'m': 'his', 'f': 'her'}.get(self._tree_sex(sid), 'their')
         by_partner: dict = {p: [] for p in partner_ids}
         loose: dict = {}
+        # The marriage of the person and this spouse, as the family graph
+        # dates it, and each child's life, for the step-parent date rule.
+        self._family_filters()
+        marriage = self._family_kin.spouses.get(sid, {}).get(pid, (None, None))
+        life = _kin_life_reader(lambda p: person_life_dates(
+            self.conn, p, self._family_life_cache))
         for ch in self._by_life_entries(wings['children']):
             if ch['id'] in mine:
+                continue
+            # A child born after the marriage ended, or who died before it
+            # began, was never a stepchild; an undated child stays.
+            if _kin_step_state(marriage, ch['id'], life) in ('not', 'after'):
                 continue
             natures = self._parent_natures(ch['id'])
             if sid in natures and natures[sid] is not None:

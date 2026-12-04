@@ -972,8 +972,15 @@ a.ftree-node:hover { border-color: var(--link); }
 .ftree-scroll { overflow-x: auto; }
 .ftree-hg { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; align-items: start;
             width: max-content; margin: 0 auto; }
-.ftree-hg-parents { grid-row: 1; display: flex; flex-direction: column; align-items: center; }
-.ftree-hg-parents .ftree-row { flex-wrap: nowrap; margin-bottom: 0; }
+/* The parents sit over the person without widening the person's column
+   (contain: inline-size gives the block no width of its own), so the
+   marriage rule still meets the person's box. They hang centred over the
+   person, or from the person's left edge when the person is first in the
+   line, where centring would push the father past the start. */
+.ftree-hg-parents { grid-row: 1; display: flex; flex-direction: column; align-items: center;
+                    contain: inline-size; min-width: 0; }
+.ftree-hg-parents .ftree-row { flex-wrap: nowrap; margin-bottom: 0; width: max-content; }
+.ftree-hg-parents-start .ftree-row { align-self: flex-start; }
 .ftree-hg > .ftree-cell, .ftree-hg > .ftree-u { grid-row: 2; }
 .ftree-cell { display: flex; justify-content: center; }
 .ftree-cell .ftree-node { min-height: 3.25rem; min-width: 8rem; }
@@ -988,6 +995,13 @@ a.ftree-node:hover { border-color: var(--link); }
 .ftree-kids { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2);
               border-top: 2px solid var(--ink); }
 .ftree-kids .ftree-node { min-width: 8rem; }
+/* On a phone the boxes narrow so a one-marriage family fits the screen. */
+@media (max-width: 30rem) {
+  .ftree-hg .ftree-node { min-width: 5.5rem; max-width: 6.5rem; padding: var(--space-1) var(--space-2); }
+  .ftree-hg .ftree-kids .ftree-node { min-width: 5.5rem; }
+  .ftree-u { min-width: 5.5rem; }
+  .ftree-caption { max-width: 6.5rem; }
+}
 .ftree-caption { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--text-xs); text-align: center; }
 .ftree-u.ftree-stepfam > .ftree-mline { border-bottom-style: dashed; }
 .ftree-u.ftree-stepfam > .ftree-kids { border-top-style: dashed; }

@@ -649,11 +649,11 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 31. The family tree's step-family comes from the parent ties
 
-**The rule.** On a person page's family tree, a stepchild is a husband's or wife's child by birth who is not the person's own, or a child the records tie to the person as step. In the hourglass the outermost husband's or wife's other family hangs off their far side, grouped by the child's other parent by birth, and a child with no other parent recorded hangs under a "Not recorded" box. A Private husband or wife brings no step-family.
+**The rule.** On a person page's family tree, a stepchild is a husband's or wife's child by birth who is not the person's own, or a child the records tie to the person as step. A child the dates show was born after the marriage ended, or died before it began, is left out (`_lib._kin_step_state`, the step-parent date rule `fha relate` uses); a child the dates cannot place stays. In the hourglass the outermost husband's or wife's other family hangs off their far side, grouped by the child's other parent by birth, and a child with no other parent recorded hangs under a "Not recorded" box. A Private husband or wife brings no step-family.
 
 **Why.** Few records say "stepdaughter"; the parent ties are already there, so the tree reads the step-family from them and needs nothing new in the records. Grouping by the other parent by birth draws a widower's first family as one marriage even when the first wife was never written down, which is the commonest case. Drawing it on the far side keeps the line in date order and leaves the person in the middle. A Private husband's or wife's other family would name their children and partners beside a box that names nobody, so it is left out.
 
 **Rejected.**
 
-- **Only children the dates prove were alive during the marriage**, the rule the family sentences use for "Stepmother of". Most children in a young archive have no dates, so the tree would leave out a widower's children; the tree draws the family, and the dashed boxes say how it is joined.
+- **Only children the dates prove were alive during the marriage**, the rule the family sentences use for "Stepmother of". Most children in a young archive have no dates, so the tree would leave out a widower's children; the tree draws the family, and the dashed boxes say how it is joined. It leaves out only a child the dates rule out.
 - **A middle husband's or wife's other family in the line.** Between two marriages it would read as part of the next one, so it sits in the row under the line.
