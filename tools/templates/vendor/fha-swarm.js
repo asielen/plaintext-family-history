@@ -131,6 +131,23 @@
   /* How a bubble is related to the page's person, in words, for its tip. */
   function relText(d) { return d.rel || 'named in the same records'; }
 
+  /* The tip's lines: the name in bold, the relationship, the counts and,
+     for a bubble with no page, "No page yet". */
+  function tipLines(d) {
+    return { name: d.n, rel: relText(d), counts: countsText(d), nopage: d.u ? null : 'No page yet' };
+  }
+
+  /* How a bubble takes part in the page. Every bubble is reachable with
+     the keyboard, so focusing one with no page still shows its tip and a
+     screen reader still says its name, relationship and counts; only a
+     bubble with a page is a link. */
+  function bubbleAttrs(d) {
+    return { tabindex: 0, role: d.u ? 'link' : 'img' };
+  }
+
+  /* Where a click or Enter on a bubble goes: its page, or nowhere. */
+  function target(d) { return d.u || null; }
+
   /* What a screen reader says for a bubble: "Margaret Cole, wife, 3 shared
      sources". */
   function ariaLabel(d) {
@@ -170,28 +187,29 @@
 
     var node = svg.append('g').selectAll('g').data(people).join('g')
       .attr('class', function (d) { return 'swarm-node swarm-' + d.g + (d.u ? '' : ' swarm-nopage'); })
-      .attr('tabindex', function (d) { return d.u ? 0 : null; })
-      .attr('role', function (d) { return d.u ? 'link' : null; })
+      .attr('tabindex', function (d) { return bubbleAttrs(d).tabindex; })
+      .attr('role', function (d) { return bubbleAttrs(d).role; })
       .attr('aria-label', ariaLabel);
     node.append('circle').attr('r', function (d) { return d.r; });
     node.filter(function (d) { return d.r >= 18; }).append('text').attr('dy', '0.35em')
       .text(function (d) { return d.n.split(' ')[0]; });
 
     function show(ev, d) {
+      var lines = tipLines(d);
       tip.textContent = '';
       var b = document.createElement('b');
-      b.textContent = d.n;
+      b.textContent = lines.name;
       tip.appendChild(b);
       var rel = document.createElement('span');
       rel.className = 'swarm-rel';
-      rel.textContent = relText(d);
+      rel.textContent = lines.rel;
       tip.appendChild(rel);
       tip.appendChild(document.createElement('br'));
-      tip.appendChild(document.createTextNode(countsText(d)));
-      if (!d.u) {
+      tip.appendChild(document.createTextNode(lines.counts));
+      if (lines.nopage) {
         tip.appendChild(document.createElement('br'));
         var i = document.createElement('i');
-        i.textContent = 'No page yet';
+        i.textContent = lines.nopage;
         tip.appendChild(i);
       }
       tip.hidden = false;
@@ -200,7 +218,7 @@
       tip.style.left = Math.max(0, Math.min(x + 14, rect.width - 260)) + 'px';
       tip.style.top = (y + 14) + 'px';
     }
-    function open(d) { if (d.u) global.location.href = d.u; }
+    function open(d) { var href = target(d); if (href) global.location.href = href; }
     node.on('mousemove', show)
       .on('mouseleave', function () { tip.hidden = true; })
       .on('focus', function (ev, d) {
@@ -229,7 +247,8 @@
 
   var api = { GROUPS: GROUPS, FLOOR: FLOOR, RINGS: RINGS, W: W, H: H, HUB: HUB,
               sized: sized, simulation: simulation, layout: layout, countsText: countsText,
-              relText: relText, ariaLabel: ariaLabel };
+              relText: relText, ariaLabel: ariaLabel, tipLines: tipLines,
+              bubbleAttrs: bubbleAttrs, target: target };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 
   if (typeof document !== 'undefined' && global.d3) {

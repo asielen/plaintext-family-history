@@ -323,6 +323,31 @@ class SwarmLabelJsTests(_SwarmBase):
                     'd => [S.relText(d), S.ariaLabel(d)])));', self._swarm()['nodes'])
         self.assertEqual(out, [['wife', 'Margaret Cole, wife, 1 shared source']])
 
+    def test_a_bubble_with_no_page_can_be_focused_and_does_not_navigate(self):
+        # A keyboard reader reaches every bubble: focusing one with no page
+        # shows its tip, while Enter or a click on it goes nowhere.
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Charley Layng', surname='Layng', tier='stub')
+        self._spouses(T, W)
+        self._seed_source('s-1111111111', '1880 census', people=(T, W, 'p-cccccccccc'))
+        self._run(linked=False)
+        out = _node('process.stdout.write(JSON.stringify(S.sized(input).map(d => ['
+                    'd.n, S.bubbleAttrs(d), S.tipLines(d), S.ariaLabel(d), S.target(d)])));',
+                    self._swarm()['nodes'])
+        by = {row[0]: row[1:] for row in out}
+        attrs, tip, label, target = by['Charley Layng']
+        self.assertEqual(attrs['tabindex'], 0)
+        self.assertNotEqual(attrs['role'], 'link')
+        self.assertEqual(tip, {'name': 'Charley Layng', 'rel': 'named in the same records',
+                               'counts': '1 shared source', 'nopage': 'No page yet'})
+        self.assertEqual(label, 'Charley Layng, 1 shared source, no page yet')
+        self.assertIsNone(target)
+        attrs, tip, label, target = by['Margaret Cole']
+        self.assertEqual(attrs, {'tabindex': 0, 'role': 'link'})
+        self.assertIsNone(tip['nopage'])
+        self.assertEqual(target, f'{W}.html')
+
 
 class SwarmWordsTests(_SwarmBase):
 
