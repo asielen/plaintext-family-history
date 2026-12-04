@@ -182,6 +182,7 @@ CODE MAP
     _expand_photo_groups          - path set → full variation-group path set
     _name_only_group_aliases      - paths whose whole photo group is an unverified name match
     _source_image_paths           - image-suffixed files among included sources' assets (d)
+    _left_out_photo_groups        - photo groups tagged with someone the packet leaves out
 
   Timeline
     _build_timeline_text          - self-contained fresh timeline.md content, filtered to the
@@ -228,6 +229,7 @@ import sys
 import unicodedata
 import zipfile
 from pathlib import Path, PureWindowsPath
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -2351,6 +2353,31 @@ def _expand_photo_groups(photos_conn: sqlite3.Connection, paths: set[str]) -> se
     return expanded
 
 
+def _left_out_photo_groups(photos_conn: sqlite3.Connection, paths: set[str],
+                           left_out: Callable[[str], bool]) -> set[str]:
+    """Every path in a photo group (front, back, crops) on which someone the
+    packet leaves out is tagged, among the groups of `paths`.
+
+    A relative who asked to be left out (`by-request`, or another restriction
+    the flags keep closed) vanishes from packet content (SPEC §21). A photo
+    carries his face, and its embedded keywords and face tags his P-id and
+    name, so the copy cannot be cleaned: the whole logical photo stays home.
+    Packet photos are chosen automatically, not picked by the owner, so
+    nothing is lost that he asked for, and the README says nothing about it,
+    which would hint that he exists."""
+    groups = _expand_photo_groups(photos_conn, paths)
+    if not groups:
+        return set()
+    placeholders = ','.join('?' * len(groups))
+    tagged = {
+        row['path'] for row in photos_conn.execute(
+            f'SELECT path, person_ref FROM photo_people WHERE path IN ({placeholders})',
+            list(groups)).fetchall()
+        if left_out(str(row['person_ref'] or ''))
+    }
+    return _expand_photo_groups(photos_conn, tagged) if tagged else set()
+
+
 def _name_only_group_aliases(photos_conn: sqlite3.Connection, pid: str) -> set[str]:
     """
     Every cached photo path whose *logical photo* is tied to pid by name alone.
@@ -3805,6 +3832,24 @@ def _packet_payload(
             photo_count = 0
             unverified_count = 0
             if not no_photos:
+                # Who the packet leaves out: a `restricted:` marker the flags
+                # keep closed (by-request never opens), read from the person's
+                # record and every record merged into them, the tag's merged
+                # survivor included.
+                person_rules = _packet_event_rules(
+                    conn, archive_root, shipped_sources=set(), withheld_claims=set())
+                photo_survivors = index_merge_survivors(conn)
+
+                def photo_left_out(ref: str) -> bool:
+                    pid_ref = normalize_id(ref)
+                    for who in {pid_ref, photo_survivors.get(pid_ref, pid_ref)}:
+                        marker = person_rules.person_restriction(who)
+                        if marker is not None and not _restricted_included(
+                                marker, include_restricted=include_restricted,
+                                include_dna=include_dna):
+                            return True
+                    return False
+
                 photos_db = archive_root / '.cache' / 'photos.sqlite'
                 pconn = sqlite3.connect(str(photos_db))
                 pconn.row_factory = sqlite3.Row
@@ -3837,6 +3882,10 @@ def _packet_payload(
 
                     combined_paths = set(people_paths) | set(source_alias_map)
                     expanded_aliases = _expand_photo_groups(pconn, combined_paths)
+                    # A photo with a relative the packet leaves out on it stays
+                    # home, its whole group with it, and nothing says so.
+                    expanded_aliases -= _left_out_photo_groups(
+                        pconn, combined_paths, photo_left_out)
 
                     def _is_photo_alias(a: str) -> bool:
                         return a == 'photos' or a.startswith('photos/')
