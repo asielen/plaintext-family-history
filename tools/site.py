@@ -397,6 +397,7 @@ from _lib import (
     place_hierarchy_at,
     place_tie_years,   # a claim's years at a place, as the place page shows them
     place_spans, place_span_years,
+    series_key,
     _place_country,
     census_country_key,
     COMPLETENESS_CHECK_LABELS,
@@ -8879,51 +8880,130 @@ class _SiteBuilder:
             return None, None, None
         return best['date_edtf'], best['date_min'], best['date_max']
 
+    def _event_series(self, eid: str, page_dir: Path) -> dict | None:
+        """"Part of a series" on an event's page (SPEC §15a `series:`): the
+        events whose `series:` matches this one's, case, spacing and
+        punctuation aside (`_lib.series_key`), in date order, this one
+        unlinked and marked `current`.
+
+        Only events the shared reader shows are read (`event_views`, in
+        every build), so a withheld event is neither listed nor counted and
+        leaves no gap. A series with no other shown event is not drawn: a
+        list of one would only hint that the rest are held back.
+
+        Returns None, or {'name', 'events': [{'date', 'html', 'current'}]}."""
+        view = self.event_views[eid]
+        key = series_key(view.series)
+        if not key:
+            return None
+        members = [e for e, v in self.event_views.items() if series_key(v.series) == key]
+        if len(members) < 2:
+            return None
+        items = []
+        for e in self._sorted_event_ids(members):
+            date, _lo, _hi = self._event_date(self.event_views[e])
+            items.append({
+                'date': _humanize_edtf(date) if date else '',
+                'html': self._markup(_escape(self.event_views[e].title) if e == eid
+                                     else self._event_link(e, page_dir)),
+                'current': e == eid,
+            })
+        return {'name': ' '.join(str(view.series).split()), 'events': items}
+
+    def _event_people_rows(self, view: PublicEvent, page_dir: Path) -> list[dict]:
+        """"Who was there" on an event's page: one row per person the shared
+        reader lets the page name (`view.people`, subjects first), with the
+        roles their member claims give them ("spouse", "deceased") and how
+        they are related to the home person (`_kin_line`). A person with no
+        page of their own (a stub is still in the tree) is not linked and
+        reads "No page yet", with the relationship when there is one; the
+        workbench's "add" is not part of a shared page. Nobody the reader
+        left out is listed or counted."""
+        roles: dict[str, list[str]] = {}
+        for cid in view.claims:
+            pairs = claim_role_pairs(
+                (r['person_id'], r['role']) for r in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (cid,)))
+            for pid, role in pairs:
+                pid = self._merge_survivor(normalize_id(str(pid)))
+                word = str(role or '').replace('_', ' ').strip()
+                if word and word != 'subject' and word not in roles.setdefault(pid, []):
+                    roles[pid].append(word)
+        rows = []
+        for pid in view.people:
+            rows.append({
+                'html': self._markup(self._person_link(pid, page_dir)),
+                'role': ', '.join(roles.get(pid, [])).capitalize(),
+                'kin': self._kin_line(pid) if pid in self.person_meta else '',
+                'has_page': pid in self.person_pages,
+            })
+        return rows
+
     def build_event_page(self, eid: str) -> None:
-        """Write events/{e-id}.html: a relative can read the wedding once, with
-        who was there, its story, its photos and the records of it.
+        """Write events/{e-id}.html: a relative can read the wedding once,
+        laid out like a person's page (TOOLING §12, "Event pages"): the
+        trail, "Event, Wedding" and the title, the owner's `summary:` (SPEC
+        §15a; none when there is none), Key facts (when, where, who, how many
+        records) beside the other events of its series, then who was
+        there, the story, its photos, what its records say and the sources,
+        and the citation line. An event has no timeline of its own.
 
         Everything on it comes from the shared reader's public view
-        (`self.event_views`, SPEC §21a): the people it may name, the story with
-        living and restricted names already anonymized, and only the
+        (`self.event_views`, SPEC §21a): the people it may name, the story
+        with living and restricted names already anonymized, and only the
         sources, claims and photos this site shows on their own. A living
         guest is not listed and no count says anyone was left off."""
         self._page_label = f'events/{eid}.html'
         view = self.event_views[eid]
         page_dir = self.events_dir
-        self._footnotes = {}          # the story's citations become numbered footnotes
+        self._footnotes = {}          # the page's citations become numbered footnotes
         self._footnote_seq = []
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
 
-        story_html = None
-        if view.story:
-            render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
-            embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
+        def prose_html(text: str):
             # Drafts and private fences are already cut by the reader.
-            story_html = _prose_to_html(view.story, render, embed, drop_private=True,
-                                        keep_event=self._event_public) or None
+            out = _prose_to_html(text, render, embed, drop_private=True,
+                                 keep_event=self._event_public)
+            return self._markup(out) if out else None
+
+        # The summary is the owner's own `summary:` line (SPEC §15a), as on a
+        # person page; nothing is cut out of the story to make one.
+        summary_html = (self._markup(_inline_html(view.summary, render))
+                        if view.summary else None)
+        people = self._event_people_rows(view, page_dir)
+        story_html = prose_html(view.story) if view.story else None
 
         claims = []
+        last_reviewed: list[str] = []
         for cid in view.claims:
             c = self.conn.execute(
-                'SELECT id, type, value, date_edtf, place_id, place_text, source_id, confidence '
-                'FROM claims WHERE id = ?', (cid,)).fetchone()
+                'SELECT id, type, value, date_edtf, place_id, place_text, source_id, confidence, '
+                'status, reviewed FROM claims WHERE id = ?', (cid,)).fetchone()
             if c is None:
                 continue
             value = _scrub_internal_encoding(c['value'] or '')
             if not self.linked and self._claim_unworded(c['id']):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
             claims.append({
-                'type': c['type'], 'value': value, 'date': c['date_edtf'] or '',
+                'type': c['type'], 'value': value,
+                'date': _humanize_edtf(c['date_edtf']) if c['date_edtf'] else '',
                 'place': self._place_html(c['place_text'], c['place_id'], page_dir),
                 'source_html': (self._markup(self._source_link(c['source_id'], page_dir))
                                 if c['source_id'] else ''),
                 'confidence': c['confidence'] or '',
             })
+            reviewed = str(c['reviewed'] or '').strip()
+            if c['status'] == 'accepted' and re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', reviewed):
+                last_reviewed.append(reviewed[:10])
 
         for sid in view.sources:      # every member record, cited or not, is listed
             if sid in self.source_meta and sid in self.source_pages:
                 self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
+        # The shared "Restricted" line is not a record a reader can open.
+        record_count = sum(1 for sid in self._footnote_seq if sid != _RESTRICTED_FN)
 
         # The member records' pictures and the photos marked `RELATED: e-…`
         # for it, under the strips' rule, one tile per physical photo; with
@@ -8941,19 +9021,38 @@ class _SiteBuilder:
                     photos.append(entry)
 
         date, _lo, _hi = self._event_date(view)
-        subjects = set(view.subjects)
+        place_html = self._event_place_html(view, page_dir)
+        facts: list[dict] = []
+        if date:
+            facts.append({'label': 'When', 'html': _humanize_edtf(date)})
+        if place_html:
+            facts.append({'label': 'Where', 'html': self._markup(place_html)})
+        if people:
+            with_page = sum(1 for p in people if p['has_page'])
+            who = f'{len(people)} {"person" if len(people) == 1 else "people"}'
+            if with_page < len(people):
+                who += f', {with_page or "none"} with a page'
+            facts.append({'label': 'Who', 'html': self._markup(
+                f'{who}, <a href="#who-was-there">see who</a>')})
+        if record_count:
+            facts.append({'label': 'Sources', 'html': self._markup(
+                f'{record_count} record{"" if record_count == 1 else "s"}, '
+                '<a href="#records">see the list</a>')})
+        kind = ' '.join(str(view.kind).split())
         ctx = {
             'display_id': fmt_id_display(eid), 'title': view.title, 'kind': view.kind,
-            'date': date or '', 'group': view.group,
-            'place_html': self._markup(self._event_place_html(view, page_dir)),
-            'subjects': [self._markup(self._person_link(p, page_dir)) for p in view.subjects],
-            'others': [self._markup(self._person_link(p, page_dir))
-                       for p in view.people if p not in subjects],
-            'story_html': self._markup(story_html) if story_html else None,
+            'kind_line': f'Event, {kind[:1].upper()}{kind[1:]}' if kind else 'Event',
+            'crumbs': [{'label': 'Events',
+                        'href': _rel_href(self.out_dir / 'events.html', page_dir)}],
+            'summary_html': summary_html, 'facts': facts,
+            'series': self._event_series(eid, page_dir),
+            'people': people, 'has_roles': any(p['role'] for p in people),
+            'story_html': story_html,
             'claims': claims, 'sources': sources, 'photos': photos,
             'gallery': self._gallery_link(eid, page_dir),
             # The owner's written stories that mention this event (SPEC §17e).
             'stories': self._story_links(self._stories_mentioning('events', eid), page_dir),
+            'last_updated': max(last_reviewed) if last_reviewed else None,
         }
         self._write_page(self.events_dir / _page_filename(eid), 'event.html',
                          {'event': ctx, 'root_prefix': '..'})

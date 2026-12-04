@@ -17,6 +17,7 @@ sources:
   - "[[s-fa1234567b|Hartley family notes]]"
 claims:
   - "[[c-60730c8524]]"
+summary: Thomas Hartley and Margaret Cole married in Fairview early in 1871.
 created: 2026-11-29
 ---
 
