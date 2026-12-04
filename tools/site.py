@@ -232,6 +232,8 @@ CODE MAP
                                  build holds back (SPEC §15); the linked preview
                                  asks a shared twin (`_public_twin`) and marks them
       ._public_place           - a restricted place walked up to the first public one
+      ._shared_place           - a claim's place as a shared build names it: a
+                                 restricted one as its nearest public parent
       ._load_open_questions    - index open '## Q:' blocks by referenced person
                                  id (#117; linked-or-workbench, see build_person_page)
       ._claim_is_own_vital     - is this vital claim a record OF this person,
@@ -375,6 +377,7 @@ from _lib import (
     claim_people_verdict,
     PLACE_DERIVED,
     PlaceRestriction,
+    SharedPlaceNames,
     place_restriction_words,
     restricted_places,
     PLACE_PAGE_PUBLISHED_SECTIONS,
@@ -5613,8 +5616,9 @@ class _SiteBuilder:
         # are built and read by the Places and Sources indexes.
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
         self._index_entries: dict | None = None   # `_search_entries`, once per build
-        self._full_path_cache: dict[str, tuple[str, ...]] = {}       # `_place_full_path`
-        self._full_path_index: dict[tuple[str, ...], set[str]] | None = None
+        # How a shared build names a claim's place (`_shared_place`), set once
+        # the restricted places are known (`_decide_places`).
+        self.shared_place_names: SharedPlaceNames | None = None
         # The completeness engine's read of the index, made once on the first
         # person page that shows a ring (`_completeness_context`).
         self._completeness_ctx: dict | None = None
@@ -6120,10 +6124,12 @@ class _SiteBuilder:
                 claim_publishes=lambda cid: judge()._claim_publishes(cid),
                 source_publishes=lambda sid: sid in judge().source_pages)
             self.place_pages.update(self.place_meta)
+            self.shared_place_names = SharedPlaceNames(self.conn, self.place_restrictions)
             return
         self.place_restrictions = restricted_places(
             self.conn, claim_publishes=self._claim_publishes,
             source_publishes=self.source_pages.__contains__)
+        self.shared_place_names = SharedPlaceNames(self.conn, self.place_restrictions)
         self.place_pages.update(lid for lid in self.place_meta
                                 if lid not in self.place_restrictions)
         # A town registered before any house inside it reads as an address,
@@ -6184,6 +6190,16 @@ class _SiteBuilder:
             seen.add(lid)
             lid = self.place_meta[lid]['within']
         return None
+
+    def _shared_place(self, place_text, place_id) -> tuple:
+        """A claim's (place_text, place_id) as this build names them (SPEC
+        §15, §21). A shared build shows a claim at a restricted place as the
+        nearest public place above it, by id alone so the words written for
+        the private one go too, and as no place when there is none
+        (`_lib.SharedPlaceNames`). The linked preview names every place."""
+        if self.linked or self.shared_place_names is None:
+            return place_text, place_id
+        return self.shared_place_names.shown(place_text, place_id)
 
     def _load_events(self) -> None:
         """Ask the shared reader, once, which events this build may show and
@@ -7341,7 +7357,8 @@ class _SiteBuilder:
         P-id → link to the person page when one exists; "Living Person" when the
         person is redacted under standalone; otherwise the plain (escaped) name.
         S-id → link to the source page, or "Restricted - not included…" when
-        withheld. L-id → link to the place page (places are never redacted).
+        withheld. L-id → link to the place page; on a shared build a restricted
+        place reads as its nearest public parent, or as nothing (SPEC §15).
         A dangling *ID* token renders highlighted - `<mark>[X-xxxx]</mark>` (TOOLING
         §12; already a lint error). An unresolved *name/stem* link is
         an ordinary Obsidian note-link, not a citation, and renders as plain text.
@@ -7432,6 +7449,14 @@ class _SiteBuilder:
                                quote=True)
             return f'<a href="{href}">{_escape(in_display or view.title)}</a>'
         if kind == 'L' and pid in self.place_meta:
+            shown = self._shared_place(None, pid)[1]
+            if shown != pid:
+                # A link to a restricted place is the tools' reference, so a
+                # shared build names its public parent, or nothing (SPEC §15).
+                pid, in_display = shown, None
+                if pid is None:
+                    return ''
+                display = fmt_id_display(pid)
             name = _escape(in_display or self.place_names.get(pid) or display)
             if pid in self.place_pages:
                 href = html.escape(_rel_href(self.places_dir / _page_filename(pid), page_dir), quote=True)
@@ -7516,7 +7541,10 @@ class _SiteBuilder:
         return self._cite_source(sid, page_dir)
 
     def _place_label(self, place_text: str | None, place_id: str | None) -> str:
-        """Place display string: the as-written text, else the registry name."""
+        """Place display string: the as-written text, else the registry name.
+        A shared build names a restricted place's public parent instead
+        (`_shared_place`)."""
+        place_text, place_id = self._shared_place(place_text, place_id)
         if place_text:
             return place_text
         if place_id and place_id in self.place_names:
@@ -7541,7 +7569,11 @@ class _SiteBuilder:
         ran through it - `value_raw`/`place_text_raw`'s WORKBENCH edit-form
         siblings deliberately stay unscrubbed (the human must see their real
         stored text to edit it), but this is the read-only render, not an
-        edit form, so it gets no such exemption."""
+        edit form, so it gets no such exemption.
+
+        A shared build names a restricted place's public parent, linked to
+        that place's page (`_shared_place`)."""
+        place_text, place_id = self._shared_place(place_text, place_id)
         label = _scrub_internal_encoding(self._place_label(place_text, place_id))
         if not label:
             return self._markup('')
@@ -8215,11 +8247,15 @@ class _SiteBuilder:
     def _event_place_html(self, view: PublicEvent, page_dir: Path) -> str:
         """The event's place as the owner wrote it: linked to its place page
         when it is a registered place, else the words written. A link that
-        names no place shows nothing (lint W176 tells the owner)."""
+        names no place shows nothing (lint W176 tells the owner). A shared
+        build names a restricted place's public parent (`_shared_place`)."""
         if view.place:
             return str(self._place_html(None, view.place, page_dir))
         written = (view.place_written or '').strip()
         if written and not id_type_of(written):
+            text, lid = self._shared_place(written, None)
+            if text is None:
+                return str(self._place_html(None, lid, page_dir))
             return _escape(written)
         return ''
 
@@ -9409,11 +9445,11 @@ class _SiteBuilder:
         list: the registered place with its hierarchy and links, or the
         words the claim was written with. None when it names no place.
 
-        A restricted place (SPEC §15) is treated as written words, so the
-        graves list gathers nobody under it and gives it no map or directions."""
-        lid = burial['place_id']
-        restricted = bool(lid) and lid in self.place_meta and self._public_place(lid) != lid
-        if lid and lid in self.place_meta and not restricted:
+        A shared build shows a burial at a restricted place (SPEC §15) at the
+        nearest public place above it, and with no place when there is none
+        (`_shared_place`), so the graves list never names it."""
+        text, lid = self._shared_place(burial['place_text'], burial['place_id'])
+        if lid and lid in self.place_meta:
             coords = self._place_coords(lid)
             name = self.place_names.get(lid) or fmt_id_display(lid)
             hierarchy = self._place_hierarchy(lid)
@@ -9433,9 +9469,7 @@ class _SiteBuilder:
             if coords:
                 out.update(self._map_links(coords[0], coords[1], 16))
             return out
-        text = _scrub_internal_encoding(burial['place_text'] or '').strip()
-        if not text and restricted:
-            text = self.place_names.get(lid) or ''
+        text = _scrub_internal_encoding(text or '').strip()
         if not text:
             return None
         return {'key': None, 'name': text, 'hierarchy': '', 'registered': False,
@@ -9497,8 +9531,10 @@ class _SiteBuilder:
             if place['registered']:
                 group = groups.setdefault(place['key'], {**place, 'rows': []})
                 # The plot as the record wrote it ("Fairview Cemetery,
-                # Section B, Lot 47") is what a visitor needs at the gate.
-                written = _scrub_internal_encoding(burial['place_text'] or '').strip()
+                # Section B, Lot 47") is what a visitor needs at the gate,
+                # unless it is the words for a private place.
+                written = self._shared_place(burial['place_text'], burial['place_id'])[0]
+                written = _scrub_internal_encoding(written or '').strip()
                 if written and written.lower() != place['name'].lower():
                     row['place_text'] = written
             else:
@@ -10162,14 +10198,17 @@ class _SiteBuilder:
             # (`_timeline_value_html`) with no further scrub of its own - an
             # unscrubbed place_text carrying a bare citation id or date
             # bracket would reach the reader unchanged.
-            place_label = _scrub_internal_encoding(self._place_label(r['place_text'], r['place_id']))
+            # A private address reads as its public town, linked and matched
+            # in the sentence as that town (`_shared_place`).
+            place_text, place_id = self._shared_place(r['place_text'], r['place_id'])
+            place_label = _scrub_internal_encoding(self._place_label(place_text, place_id))
             # #140: scrub BEFORE the place-mention span is computed, so a
             # length change from stripping a claim-id parenthetical or
             # expanding a `[..YYYY]` date never desyncs `mention`'s indices
             # from the text `_timeline_value_html` actually renders.
             value_text = _scrub_internal_encoding(r['value'] or '')
             mention = _place_mention_span(value_text, place_label)
-            place_linkable = bool(r['place_id']) and r['place_id'] in self.place_pages
+            place_linkable = bool(place_id) and place_id in self.place_pages
             # The remainder is computed here (not inside _timeline_value_html
             # itself) because it needs `place_label`, which that method never
             # otherwise sees - but it is SPLICED there, immediately after
@@ -10177,7 +10216,7 @@ class _SiteBuilder:
             # (#180 post-merge follow-up, finding 2; see that method's
             # docstring for the misattribution bug this fixes).
             remainder = _place_trailing_remainder(value_text, place_label, mention, place_linkable)
-            value_html = self._timeline_value_html(value_text, mention, r['place_id'], page_dir, remainder)
+            value_html = self._timeline_value_html(value_text, mention, place_id, page_dir, remainder)
             if not self.linked and self._claim_unworded(r['id']):
                 # A baptism naming a living godparent: the line says whose
                 # event it was, never the record's wording, which names him.
@@ -10186,7 +10225,7 @@ class _SiteBuilder:
             entries.append({
                 'date': r['date_edtf'] or '(undated)', 'type': r['type'],
                 'value': value_html,
-                'place': self._place_html(r['place_text'], r['place_id'], page_dir),
+                'place': self._place_html(place_text, place_id, page_dir),
                 'place_redundant': mention is not None,
                 'source_html': self._markup(self._source_link(r['source_id'], page_dir)) if r['source_id'] else '',
                 'status': r['status'], 'confidence': r['confidence'] or '',
@@ -15737,8 +15776,15 @@ class _SiteBuilder:
                 else f"{month_name} {ev['year']}")
         people = ' and '.join(self._person_link(p['id'], page_dir) for p in ev['people'])
         text = f"{_escape(ev['word'])}: {people}"
-        if ev.get('place'):
-            text += f" - {_escape(ev['place'])}"
+        place = ev.get('place')
+        row = self.conn.execute('SELECT place_text, place_id FROM claims WHERE id = ?',
+                                (ev.get('place_claim'),)).fetchone() if place else None
+        if row is not None:
+            shown = self._shared_place(row['place_text'], row['place_id'])
+            if shown != (row['place_text'], row['place_id']):
+                place = self._place_label(*shown)   # a private address: its town
+        if place:
+            text += f" - {_escape(place)}"
         # A wedding with a page of its own links it ("see Hartley-Cole
         # wedding"): only an event the shared reader shows (SPEC §21a).
         claims = {normalize_id(str(c)) for c in ev.get('claims') or ()}
@@ -16234,8 +16280,6 @@ class _SiteBuilder:
             date, _lo, _hi = self._event_date(view)
             year = _search_year(date)
             place = self._event_place_html(view, page_dir)
-            if not self.linked and self._names_restricted_place(view.place or '', view.place_written):
-                place = ''   # a private address is not named in the list
             people = len(view.people)
             kind = (view.kind or '').strip()
             bits = [kind[:1].upper() + kind[1:]] if kind else []
@@ -16316,7 +16360,7 @@ class _SiteBuilder:
                 kept = []
                 for i in range(len(largest_first)):
                     prefix = tuple(fold(x) for x in largest_first[:i + 1])
-                    at = self._places_at_full_path().get(prefix, set())
+                    at = self.shared_place_names.at_full_path().get(prefix, set())
                     if at and not (at & self.place_pages) and at & set(self.place_restrictions):
                         continue
                     kept.append(largest_first[i])
@@ -16948,73 +16992,11 @@ class _SiteBuilder:
                 continue
             if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
                 continue
-            lid = normalize_id(str(r['place_id'] or ''))
-            if not self.linked and self._names_restricted_place(lid, r['place_text']):
-                continue   # a private address: the line names no birthplace rather than it
-            label = self._place_label(r['place_text'], lid if lid in self.place_pages else None)
+            # A private address reads as its public town (`_place_label`).
+            label = self._place_label(r['place_text'], normalize_id(str(r['place_id'] or '')))
             if label:
                 return label
         return ''
-
-    def _names_restricted_place(self, lid: str, place_text) -> bool:
-        """Does a claim's place point at a place a shared build holds back
-        (SPEC §15)?
-
-        The surname pages and the line beside each name in the search list
-        print a birthplace in words, and that line is in a file every
-        visitor downloads. The claim's registered place decides
-        (`place_restrictions` already counts a place `within:` a restricted
-        one). With no registered place, the written words decide only when
-        they spell one registered place's whole path ("9 Hidden Lane,
-        Fairview, Kansas, USA") and that place carries a `restricted:`
-        marker of its own or above it. A bare name never decides: a public
-        town may share its name with a private farmhouse, and the address
-        rule holds back a town only for want of linked records, which
-        written words do not change."""
-        if lid:
-            return lid in self.place_restrictions
-        text = str(place_text or '').strip()
-        if not text or not self.place_restrictions:
-            return False
-        path = tuple(fold_accents(part).lower().strip()
-                     for part in reversed(text.split(',')) if part.strip())
-        found = self._places_at_full_path().get(path, set())
-        if len(found) != 1:
-            return False
-        restriction = self.place_restrictions.get(next(iter(found)))
-        return restriction is not None and restriction.reason != PLACE_DERIVED
-
-    def _place_full_path(self, lid: str, seen: frozenset = frozenset()) -> tuple[str, ...]:
-        """A registered place's whole path, largest first and folded for
-        matching: its `within:` chain of registered places, then the
-        `hierarchy:` text above the top one ("usa", "kansas", "breton
-        county", "fairview", "9 hidden lane"). Restricted places count
-        too, so a path can be checked against them."""
-        if lid in self._full_path_cache:
-            return self._full_path_cache[lid]
-        row = self.place_meta[lid]
-        name = fold_accents(str(row['name'] or '')).lower().strip()
-        within = normalize_id(str(row['within'])) if row['within'] else ''
-        if within and within in self.place_meta and within not in seen:
-            path = self._place_full_path(within, seen | {lid}) + (name,)
-        else:
-            parts = [fold_accents(x).lower().strip()
-                     for x in str(row['hierarchy'] or '').split(',') if x.strip()]
-            if parts and parts[0] == name:
-                parts = parts[1:]
-            path = tuple(reversed(parts)) + (name,)
-        self._full_path_cache[lid] = path
-        return path
-
-    def _places_at_full_path(self) -> dict[tuple[str, ...], set[str]]:
-        """Every registered place by its whole path (`_place_full_path`);
-        two places on one path share an entry."""
-        if self._full_path_index is None:
-            index: dict[tuple[str, ...], set[str]] = {}
-            for lid in self.place_meta:
-                index.setdefault(self._place_full_path(lid), set()).add(lid)
-            self._full_path_index = index
-        return self._full_path_index
 
     def _surname_records(self, pids: list[str], page_dir: Path) -> tuple[list[dict], int]:
         """The records that mention the group's people: published sources
