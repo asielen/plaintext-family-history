@@ -212,9 +212,11 @@ class WallCalendarTests(_Base):
         self.assertIn('class="wall-face"', self.page('calendar.html'))
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
-    def test_a_portrait_photo_that_also_shows_a_living_person_is_not_used(self):
+    def test_a_chosen_portrait_that_also_shows_a_living_person_is_used_with_a_warning(self):
         # Ada has died; her chosen portrait is a group photo tagged to a
-        # living cousin. The calendar shows her name and no face.
+        # living cousin. The owner chose it, so it is her portrait everywhere
+        # (owner decision on #622), the build warns, and the cousin is named
+        # nowhere.
         from PIL import Image
         from photoindex import _DDL as PHOTOS_DDL
         img = self.root / 'photos' / '1950' / 'ada.png'
@@ -237,10 +239,14 @@ class WallCalendarTests(_Base):
         pconn.close()
         future = time.time() + 10_000
         os.utime(self.root / '.cache' / 'photos.sqlite', (future, future))
-        self.build()
+        res = self.build()
         html = self.page('calendar.html')
         self.assertIn('Ada Example', html)
-        self.assertNotIn('wall-face', html)
+        self.assertIn('wall-face', html)
+        self.assertNotIn('Cleo', html)
+        self.assertTrue([m for m in res['messages']
+                         if 'because you placed it there' in m and 'ada.png' in m
+                         and 'shows someone living' in m], res['messages'])
 
     def test_month_only_events_pass_the_same_privacy_filter(self):
         self.person(LIVE, 'Cleo Example', living='true')

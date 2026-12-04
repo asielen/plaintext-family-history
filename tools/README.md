@@ -41,13 +41,13 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `gedcom_import.py` | fha gedcom import: import a family tree file such as an Ancestry export (TOOLING §13a2) |
 | `id.py` | fha id: mint and check archive IDs |
 | `index.py` | fha index: build the SQLite query surface |
-| `lint.py` | fha lint: verify the archive against the spec. Every E and W code in the TOOLING §3 lint table, W191-W193 (narratives, census households, summary and series lines) included, is ✓ implemented; `tests/test_commands_doc.py` (LintCatalogueTests) fails if the table and the codes lint emits ever differ |
+| `lint.py` | fha lint: verify the archive against the spec. Every E and W code in the TOOLING §3 lint table, W191-W193 (narratives, census households, summary and series lines) and W194-W197 and W199 (photos marked for the family site) included, is ✓ implemented; `tests/test_commands_doc.py` (LintCatalogueTests) fails if the table and the codes lint emits ever differ |
 | `media.py` | fha media: content-hash dedupe and recording-metadata probe for incoming audio and video |
 | `metrics.py` | fha metrics: person completeness checks and archive totals (TOOLING §7a) |
 | `normalize_links.py` | fha normalize-links: settle citations to their canonical form |
 | `packet.py` | fha packet: build a person data-export packet |
 | `person.py` | fha person: deterministic person-field write-backs (TOOLING §3c). `set-external-id`: `--replace`, `--dry-run`, `--root` all ✓ implemented |
-| `photoindex.py` | fha photoindex: photo metadata catalog |
+| `photoindex.py` | fha photoindex: photo metadata catalog. `publish` (mark photos for the family site, SPEC §20 rule 9): `--album`, `--related`, `--remove`, `--recursive`, `--dry-run`, `--root` all ✓ implemented; exit codes 0 written, previewed, declined or refused in working-copy mode, 3 a target or code refused, a write failed, or the catalog is missing or out of date |
 | `places.py` | fha places: place registry hygiene, recurrence detection, linking claims to registered places and registering a backlog in one reviewed batch, geocoding from GeoNames (one reviewed batch) and human-directed edits |
 | `process.py` | fha process: Stage A of the intake pipeline |
 | `reconcile.py` | fha reconcile: heal record inventory paths after files move (TOOLING §9) |

@@ -59,6 +59,8 @@ import datetime
 import json
 import os
 import posixpath
+import contextlib
+import io
 import re
 import sqlite3
 import stat
@@ -177,6 +179,9 @@ from _lib import (
     records_to_get_path,
     NARRATIVES_REL,                 # W191: notes/narratives/ (SPEC §17e)
     narrative_paths, read_narrative,
+    public_prose, public_prose_sections, narrative_is_restricted, load_site_module,
+    site_photo_settings, album_name_key, album_keyword_name, is_publish_keyword,
+    is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
     source_original_problem,        # W182: a source `original:` the tools cannot read
@@ -424,6 +429,9 @@ configure_utf8_stdout()
 #    _check_records_to_get       - W182: a notes/records-to-get.md line the tools
 #                                   cannot read (no person, no heading, a stamp
 #                                   with no date)
+#    _check_site_photo_marks     - W194-W197: a photo marked for the family site with
+#                                  no home, an unused site album, a bad RELATED: code,
+#                                  a hand-picked photo RELATED: to a living person
 #    _check_story_records        - W191-W193: a narrative (SPEC §17e) or a census
 #                                   ## Household block (§14) the tools cannot read,
 #                                   or linking nothing; a summary: or series: that
@@ -1981,7 +1989,9 @@ def _missing_photo_message(file_path_str: str, registry: Registry) -> str:
     return (f'Inventory file not found on disk: {file_path_str!r} - if the photo '
             f'was moved within the photos folder, {command} finds it again by '
             'the SOURCE: keyword inside it and re-ties this record (preview with '
-            f'--dry-run); {roots_hint}')
+            f'--dry-run). If the photo never got that keyword (it was attached by '
+            f'hand), {hand_edit}, or run {command} to see same-named candidates; '
+            f'{roots_hint}')
 
 
 # Fields SPEC 2.1 retired. An older record keeps working with them in place -
@@ -5038,6 +5048,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W191-W193: narratives, census households, summary and series lines
     _check_story_records(registry, findings)
 
+    # W194-W197: photos marked for the family site (SPEC §20 rule 9, §21)
+    _check_site_photo_marks(registry, findings)
+
     # W183, W184: documents loose or left behind where `fha reorganize`
     # would move them (SPEC §12.1)
     _check_source_folders(registry, findings)
@@ -6249,6 +6262,555 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
         if fm:
             _check_frontmatter_text_cut_by_hash(event.path, fm.group(1),
                                                 {'title': TEXT, 'series': TEXT}, findings)
+
+
+# ── W194-W197: photos marked for the family site (SPEC §20 rule 9, §21) ─────
+#
+# A photo marked `PUBLISH: Family Site` with nowhere to live never reaches
+# the site, and the owner who marked it would not know why. These read the
+# photo catalog only when it exists, read-only, like W137: lint never needs
+# `fha photoindex` to have run.
+
+def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None:
+    """W194 a photo marked for the family site with no home on it (not a
+    source, nobody tagged in it, no `RELATED:` record, no listed album);
+    W195 a `site: albums:` name no published photo carries; W196 a
+    `RELATED:` keyword that names no person, event or place in the archive;
+    W197 a hand-picked photo that shows or is tied to a living or private
+    person, or comes from a record kept off the site."""
+    db = registry.archive_root / '.cache' / 'photos.sqlite'
+    if not db.is_file():
+        # No catalog: what lint can still see without one is a hand-placed
+        # `s-` code or file of a record the site keeps off (W197).
+        _check_hand_picked_related(registry, findings, [], [], [])
+        return
+    _mode, albums, _warnings = site_photo_settings(registry.fha_config)
+    listed = {album_name_key(a): a for a in albums}
+    try:
+        conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
+        try:
+            photo_rows = conn.execute(
+                "SELECT path, group_id, source_id FROM photos WHERE path NOT LIKE 'MISSING:%' "
+                'ORDER BY path').fetchall()
+            keyword_rows = conn.execute('SELECT path, keyword FROM photo_keywords').fetchall()
+            people_refs = conn.execute(
+                'SELECT DISTINCT path, person_ref FROM photo_people').fetchall()
+            people_rows = sorted({(path,) for path, _ref in people_refs})
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return
+    known = set(registry.all_known_ids())
+    # A person merged away keeps its id in the survivor's `aliases:` (SPEC
+    # §9): a RELATED: code naming it is the survivor's, not unknown.
+    for meta in registry.person_meta.values():
+        aliases = meta.get('aliases') if isinstance(meta, dict) else None
+        for alias in aliases if isinstance(aliases, list) else []:
+            if _id_like(str(alias)):
+                known.add(normalize_id(str(alias)))
+    # A photo a source record lists in `files:` is a source photo even when
+    # the file never got its SOURCE: keyword, as the site reads it.
+    owned = _w137_owned_paths(registry)
+    group_of: dict[str, str] = {}
+    groups: dict[str, dict] = {}
+    for path, group_id, source_id in photo_rows:
+        key = group_id or path
+        group_of[path] = key
+        g = groups.setdefault(key, {'paths': [], 'source': False, 'publish': False,
+                                    'people': False, 'home_related': False, 'albums': set(),
+                                    'related': set()})
+        g['paths'].append(path)
+        if source_id or _w137_key(path) in owned:
+            g['source'] = True
+    for (path,) in people_rows:
+        if path in group_of:
+            groups[group_of[path]]['people'] = True
+    reported_bad: set[tuple[str, str]] = set()
+    for path, keyword in keyword_rows:
+        if path not in group_of:
+            continue
+        g = groups[group_of[path]]
+        if is_publish_keyword(keyword):
+            g['publish'] = True
+        name = album_keyword_name(keyword)
+        if name is not None:
+            g['albums'].add(album_name_key(name))
+        if is_related_keyword(keyword):
+            target = related_keyword_target(keyword)
+            if target and target in known:
+                g['related'].add(target)
+            elif (path, keyword) not in reported_bad:
+                reported_bad.add((path, keyword))
+                old_code = keyword.split(':', 1)[1].strip()
+                findings.append(Finding('W', 'W196', _photo_finding_path(registry, path),
+                    f'The photo {path} carries `{keyword}`, which names no person, event or '
+                    f'place in the archive. Check the code with `fha find`, then fix it with '
+                    f'`fha photoindex publish {path} --remove --related "{old_code}"` '
+                    f'and `fha photoindex publish {path} --related <right code>`.'))
+    # A RELATED: record is a home only when the shared site builds its page
+    # (a stub or a connection has none). Asked only for a marked photo that
+    # has no other place, and the site's own build only then (`_site_pages`).
+    needs = [g for g in groups.values()
+             if g['publish'] and not g['source'] and not g['people'] and g['related']]
+    if needs:
+        pages = _site_pages(registry)
+        private = {pid for pid, meta in registry.person_meta.items() if _private_person(meta)}
+        events = {normalize_id(str(e.id)): e for e in registry.events if getattr(e, 'id', None)}
+        for g in needs:
+            g['home_related'] = any(_related_has_page(registry, t, pages, private, events)
+                                    for t in g['related'])
+    used_albums: set[str] = set()
+    for key, g in sorted(groups.items()):
+        if g['publish'] or g['source']:
+            used_albums |= g['albums']
+        if not g['publish'] or g['source'] or g['people'] or g['home_related']:
+            continue
+        path = sorted(g['paths'])[0]
+        if g['albums'] & set(listed):
+            # The gallery that shows albums is not built yet (#608), so an
+            # album is not yet a place on the site.
+            findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
+                f'The photo {path} is marked for the family site and its only place is a '
+                'gallery album. Its album shows once the gallery is built; until then give '
+                'it a person, event or place with `fha photoindex tag-person` or '
+                '`fha photoindex publish --related <code>`.'))
+            continue
+        findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
+            f'The photo {path} is marked for the family site but has no place on it: nobody '
+            'is tagged in it, and it is not tied to a listed album or to a person, event or place '
+            'whose page the shared site builds (a stub or a private record has none). '
+            'Give it one with `fha photoindex tag-person`, `fha photoindex publish '
+            '--related <code>` or `--album <name>` (an album the site shows is listed in '
+            'fha.yaml under `site: albums:`), or take the mark off with '
+            '`fha photoindex publish --remove`.'))
+    # Every group the site may ship, as `_group_may_ship` reads it: marked,
+    # a source photo, or anything with a place when `site: photos: all`.
+    shipping = {key for key, g in groups.items()
+                if g['publish'] or g['source'] or _mode == 'all'}
+    _check_hand_picked_related(registry, findings, photo_rows, keyword_rows, people_refs,
+                               shipping_groups=shipping)
+    fha_yaml = registry.archive_root / 'fha.yaml'
+    for key, name in sorted(listed.items()):
+        if key not in used_albums:
+            findings.append(Finding('W', 'W195', fha_yaml,
+                f'fha.yaml lists the album "{name}" under `site: albums:`, and no photo marked '
+                'for the family site carries `ALBUM: ' + name + '`. Check the spelling '
+                'against the album keyword on the photos, or mark them with '
+                f'`fha photoindex publish <photos> --album "{name}"`.'))
+
+
+_EMBED_RE = re.compile(r'!\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]')
+
+
+def _published_sections(text: str, headings, *, place_page: bool = False) -> str:
+    """The sections the shared site prints from a page, joined, with private
+    fences and unaccepted drafts cut; '' when a damaged marker withholds them."""
+    sections = public_prose_sections(text, headings, place_page=place_page)
+    return '\n\n'.join(sections.values()) if sections else ''
+
+
+def _related_has_page(registry: Registry, target: str, pages, private: set[str],
+                      events: dict) -> bool:
+    """Does the shared site build the page a `RELATED:` code would put a
+    photo on? The site's own decisions when it has been asked (`pages`),
+    else read from the records the same way."""
+    target = normalize_id(target)
+    if target.startswith('p-'):
+        # A merged-away id is its survivor's (`merged_into`, or the
+        # survivor's `aliases:`).
+        pid, seen = target, set()
+        while pid not in seen:
+            seen.add(pid)
+            meta = registry.person_meta.get(pid)
+            if isinstance(meta, dict) and meta.get('merged_into'):
+                pid = normalize_id(str(meta['merged_into']))
+                continue
+            if meta is None:
+                owner = next((p for p, m in registry.person_meta.items() if isinstance(m, dict)
+                              and target in {normalize_id(str(a)) for a in (m.get('aliases') or [])
+                                             if _id_like(str(a))}), None)
+                if owner and owner not in seen:
+                    pid = owner
+                    continue
+            break
+        if pages is not None:
+            return pid in pages['persons']
+        meta = registry.person_meta.get(pid)
+        return (isinstance(meta, dict) and str(meta.get('tier') or '') == 'curated'
+                and not meta.get('merged_into') and not _private_person(meta))
+    if target.startswith('e-'):
+        if pages is not None:
+            return target in pages['events']
+        event = events.get(target)
+        if event is None or getattr(event, 'is_restricted', False):
+            return False
+        return not any(normalize_id(str(r)) in private
+                       for r in _plain_refs(getattr(event, 'subjects', None)))
+    if target.startswith('l-'):
+        if pages is not None:
+            return target in pages['places']
+        row = registry.place_rows.get(target) if isinstance(registry.place_rows, dict) else None
+        return isinstance(row, dict) and row.get('restricted') in (None, False, 'false', '')
+    return False
+
+
+def _site_pages(registry: Registry) -> dict | None:
+    """Which person, source, place and event pages the shared site builds,
+    decided by the site itself (`fha site`'s own `_SiteBuilder.prepare`, read
+    from the index): W197 must speak about exactly the pictures the site
+    ships. None when there is no index to ask, and lint falls back to
+    reading the records."""
+    db = registry.archive_root / '.cache' / 'index.sqlite'
+    if not db.is_file():
+        return None
+    try:
+        site_mod = load_site_module()
+        conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
+        conn.row_factory = sqlite3.Row
+    except Exception:  # noqa: BLE001 - lint never needs the site to run
+        return None
+    builder = None
+    try:
+        builder = site_mod._SiteBuilder(conn, registry.archive_root, registry.fha_config,
+                                        registry.archive_root / '.cache' / 'lint-site',
+                                        linked=False, picture_pool=False)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            builder.prepare()
+        return {'persons': {normalize_id(p) for p in builder.person_pages},
+                'sources': {normalize_id(s) for s in builder.source_pages},
+                'places': {normalize_id(p) for p in builder.place_pages},
+                'events': {normalize_id(e) for e in builder.event_views}}
+    except Exception:  # noqa: BLE001 - an index the site cannot read: fall back
+        return None
+    finally:
+        if builder is not None:
+            try:
+                builder.close()
+            except Exception:  # noqa: BLE001
+                pass
+        conn.close()
+
+
+def _plain_refs(value) -> list[str]:
+    """The ids in a `people:`/`subjects:` value as written: a list of
+    `[[p-…]]` links or bare ids, or one of them."""
+    items = value if isinstance(value, (list, tuple)) else ([value] if value else [])
+    out = []
+    for item in items:
+        m = re.search(r'[pP]-[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{10}', str(item))
+        if m:
+            out.append(m.group(0))
+    return out
+
+
+def _private_person(meta) -> bool:
+    """Living, unknown (or never said) or restricted: the people a shared
+    site never names (SPEC §21)."""
+    if not isinstance(meta, dict):
+        return False
+    living = normalize_living(meta.get('living'))
+    restricted = meta.get('restricted')
+    return living != 'false' or (restricted not in (None, False, 'false', ''))
+
+
+def _source_kept_off(meta) -> bool:
+    """A source the shared site never gives a page: restricted, DNA, or
+    `rights: publication_ok: false` (SPEC §21). The site holds back more
+    (a source whose claims name a living person); lint names the plain cases."""
+    if not isinstance(meta, dict):
+        return False
+    if meta.get('restricted') not in (None, False, 'false', ''):
+        return True
+    if str(meta.get('source_type') or '').lower() == 'dna':
+        return True
+    rights = meta.get('rights')
+    return isinstance(rights, dict) and rights.get('publication_ok') in (False, 'false', 'no')
+
+
+def _check_hand_picked_related(registry: Registry, findings: list[Finding],
+                               photo_rows, keyword_rows, people_refs,
+                               shipping_groups=frozenset()) -> None:
+    """W197: a photo the owner placed by hand (an embed in writing, a
+    `profile_photo:`, `site.hero`) shows a living, unknown or private person,
+    is marked `RELATED:` to one, or comes from a record the shared site keeps
+    off. The site still shows it where it was placed (owner decision on
+    #622: "Hand picked photos should show no matter what"); this warning is
+    how the owner hears about it. It never names the person."""
+    by_path = {path: (group_id or path, source_id) for path, group_id, source_id in photo_rows}
+    private = {pid for pid, meta in registry.person_meta.items() if _private_person(meta)}
+    asked = {pid for pid, meta in registry.person_meta.items()
+             if isinstance(meta, dict) and str(meta.get('restricted') or '').strip().lower()
+             == 'by-request'}
+    reasons: dict[str, set[str]] = {}
+    for path, keyword in keyword_rows:
+        target = related_keyword_target(keyword)
+        if path in by_path and target in private:
+            reasons.setdefault(by_path[path][0], set()).add(
+                'is marked RELATED: to a person who asked to be left out' if target in asked
+                else 'is marked RELATED: to someone living, whose status is unknown, or who '
+                     'is kept private')
+    for path, pid in people_refs:
+        pid = normalize_id(str(pid or ''))
+        if path in by_path and pid in private:
+            reasons.setdefault(by_path[path][0], set()).add(
+                'shows a person who asked to be left out' if pid in asked
+                else 'shows someone living, whose status is unknown, or who is kept private')
+    kept_off_reason = 'comes from a record kept off the shared site'
+    dna_reason = 'is DNA evidence'
+    # The sources the records alone keep off the site (restricted, DNA,
+    # publication refused). The site also withholds a source for naming a
+    # living person, which only its own build decides (`_site_pages`); that
+    # build is asked lazily, only for a hand-placed picture it could change.
+    kept_off_sids = {sid for sid, meta in registry.source_meta.items() if _source_kept_off(meta)}
+
+    def files_of(sids) -> set[str]:
+        out: set[str] = set()
+        for sid in sids:
+            for entry in registry.source_meta[sid].get('files') or []:
+                alias = entry.get('file') if isinstance(entry, dict) else entry
+                if alias:
+                    out.add(_w137_key(alias))
+        return out
+
+    kept_off_files = files_of(kept_off_sids)
+    dna_sids = {sid for sid in kept_off_sids
+                if str(registry.source_meta[sid].get('source_type') or '').lower() == 'dna'}
+    dna_files = files_of(dna_sids)
+    for path, (group, sid) in by_path.items():
+        if (sid and normalize_id(sid) in dna_sids) or _w137_key(path) in dna_files:
+            reasons.setdefault(group, set()).add(dna_reason)
+        elif ((sid and normalize_id(sid) in kept_off_sids)
+                or _w137_key(path) in kept_off_files):
+            reasons.setdefault(group, set()).add(kept_off_reason)
+    # Sources the site may yet withhold for naming someone private: only
+    # these send a picture to the site's own decision.
+    claim_people: dict[str, set[str]] = {}
+    for sid, claims in registry.source_claims.items():
+        for claim in claims or []:
+            if isinstance(claim, dict):
+                claim_people.setdefault(sid, set()).update(
+                    normalize_id(str(r)) for r in _plain_refs(claim.get('persons')))
+    maybe_sids = {sid for sid, meta in registry.source_meta.items()
+                  if sid not in kept_off_sids
+                  and ((claim_people.get(sid, set())
+                        | {normalize_id(str(r)) for r in _plain_refs(
+                            meta.get('people') if isinstance(meta, dict) else None)})
+                       & private)}
+    maybe_files = files_of(maybe_sids)
+    if not reasons and not kept_off_sids and not maybe_sids:
+        return
+
+    def groups_for(ref: str) -> set[str]:
+        ref = ref.strip().replace('\\', '/')
+        if _id_like(ref) and ref.lower().startswith('s-'):
+            # As the site resolves a code (`_resolve_photo_ref`, then
+            # `_resolve_sid_image`): the photos carrying its SOURCE: keyword,
+            # and the files its record lists, keyword or not.
+            sid = normalize_id(ref)
+            listed = files_of([sid]) if sid in registry.source_meta else set()
+            return {g for p_, (g, src) in by_path.items()
+                    if (src and normalize_id(src) == sid) or _w137_key(p_) in listed}
+        # As the site resolves it (`_resolve_photo_ref`): the exact path
+        # first; only when no photo has it, the photos with that file name.
+        exact = {g for path, (g, _src) in by_path.items() if path == ref}
+        if exact:
+            return exact
+        base = ref.rsplit('/', 1)[-1].lower()
+        return {g for path, (g, _src) in by_path.items()
+                if path.rsplit('/', 1)[-1].lower() == base}
+
+    site_state: dict = {}
+
+    def site_pages():
+        """The site's own decisions, asked once and only when needed."""
+        if 'pages' not in site_state:
+            site_state['pages'] = _site_pages(registry)
+        return site_state['pages']
+
+    # Only writing on a page the shared site builds: the site's own rules
+    # when it has been asked, else read from the records (a living,
+    # unknown, restricted or merged-away person, or a stub, has no page; nor
+    # a restricted event or one about a private person, or a restricted place).
+    def person_has_page(pid: str, pages) -> bool:
+        if pages is not None:
+            return normalize_id(pid) in pages['persons']
+        meta = registry.person_meta.get(pid)
+        return (isinstance(meta, dict) and str(meta.get('tier') or '') == 'curated'
+                and not meta.get('merged_into') and not _private_person(meta))
+
+    def event_has_page(event, pages) -> bool:
+        if pages is not None:
+            return normalize_id(str(getattr(event, 'id', '') or '')) in pages['events']
+        if getattr(event, 'is_restricted', False):
+            return False
+        subjects = [normalize_id(str(r)) for r in _plain_refs(getattr(event, 'subjects', None))]
+        return not any(pid in private for pid in subjects)
+
+    def place_has_page(lid: str, pages) -> bool:
+        if pages is not None:
+            return normalize_id(lid) in pages['places']
+        row = registry.place_rows.get(lid) if isinstance(registry.place_rows, dict) else None
+        restricted = row.get('restricted') if isinstance(row, dict) else None
+        return restricted in (None, False, 'false', '')
+
+    # Every hand-placed use, with the page it sits on: (ref, where, what,
+    # page check). A page check is asked only for a use that would warn.
+    uses: list[tuple[str, Path | str, str, object]] = []
+    site_cfg = registry.fha_config.get('site') if isinstance(registry.fha_config.get('site'), dict) else {}
+    hero = site_cfg.get('hero')
+    if isinstance(hero, dict):
+        hero = hero.get('image')
+    if isinstance(hero, str) and hero.strip():
+        uses.append((hero, registry.archive_root / 'fha.yaml', 'the homepage banner (`site: hero`)',
+                     None))
+    for pid, meta in sorted(registry.person_meta.items()):
+        ref = meta.get('profile_photo') if isinstance(meta, dict) else None
+        if isinstance(ref, str) and ref.strip():
+            where = (registry.person_profile_paths.get(pid) or [registry.archive_root])[0]
+            uses.append((ref, where, f'the portrait of {pid} (`profile_photo:`)',
+                         lambda pages, pid=pid: person_has_page(pid, pages)))
+    # Only the writing the shared site prints: a picture inside a private
+    # fence or an unaccepted AI draft never ships, and a person's Research
+    # Notes stay home (`_lib.public_prose`, `public_prose_sections`, the
+    # readers the site uses). A shared source page prints none of a source
+    # record's own writing, so source bodies are not read.
+    texts: list[tuple[Path | str, str, object]] = []
+    for pid, body in registry.person_bodies.items():
+        if '![[' in (body or ''):
+            texts.append(((registry.person_profile_paths.get(pid) or [pid])[0],
+                          _published_sections(body, ('Biography', 'Stories')),
+                          lambda pages, pid=pid: person_has_page(pid, pages)))
+    for path, lid in registry.place_pages:
+        if Path(path).is_file():
+            text = _read_text_quietly(Path(path))
+            if '![[' in text:
+                texts.append((path, _published_sections(
+                    text, ('Description', 'Biography', 'Stories'), place_page=True),
+                    lambda pages, lid=normalize_id(str(lid)): place_has_page(lid, pages)))
+    for event in registry.events:
+        if Path(event.path).is_file():
+            text = _read_text_quietly(Path(event.path))
+            if '![[' in text:
+                texts.append((event.path, _published_sections(text, ('Story',)),
+                               lambda pages, event=event: event_has_page(event, pages)))
+    for path in narrative_paths(registry.archive_root):
+        story = read_narrative(path)
+        if story.get('share') is True and not narrative_is_restricted(story):
+            texts.append((path, public_prose(_read_text_quietly(Path(path))) or '', None))
+    for extra in [registry.archive_root / 'notes' / 'home.md',
+                  registry.archive_root / 'notes' / 'discoveries.md',
+                  *sorted((registry.archive_root / 'notes' / 'surnames').glob('*.md'))]:
+        if Path(extra).is_file():
+            texts.append((extra, public_prose(_read_text_quietly(Path(extra))) or '', None))
+    for where, text, check in texts:
+        for m in _EMBED_RE.finditer(text or ''):
+            uses.append((m.group(1), where, 'a picture placed in the writing', check))
+
+    def direct_reasons(ref: str) -> set[str]:
+        # Read from the source records, with or without the catalog: an
+        # `s-` code of a withheld record, or a file one of them lists.
+        ref = ref.strip().replace('\\', '/')
+        if _id_like(ref) and ref.lower().startswith('s-'):
+            sid = normalize_id(ref)
+            if sid in dna_sids:
+                return {dna_reason}
+            return {kept_off_reason} if sid in kept_off_sids else set()
+        # A path a withheld record lists, never a file name alone (owner
+        # decision on #622); a bare name reaches its photo through the
+        # catalog (`groups_for`), as the site resolves it.
+        key = _w137_key(ref)
+        if key in dna_files:
+            return {dna_reason}
+        if key in kept_off_files:
+            return {kept_off_reason}
+        return set()
+
+    def maybe_held_sources(ref: str, groups: set[str]) -> set[str]:
+        """The sources behind this picture that only the site's build can
+        say it withholds (they name someone private)."""
+        ref = ref.strip().replace('\\', '/')
+        out: set[str] = set()
+        if _id_like(ref) and ref.lower().startswith('s-'):
+            if normalize_id(ref) in maybe_sids:
+                out.add(normalize_id(ref))
+        else:
+            key = _w137_key(ref)
+            if key in maybe_files:
+                out |= {sid for sid in maybe_sids if key in files_of([sid])}
+        for path, (g, sid) in by_path.items():
+            if g in groups and sid and normalize_id(sid) in maybe_sids:
+                out.add(normalize_id(sid))
+        return out
+
+    seen: set[tuple[str, str]] = set()
+    for ref, where, what, page_check in uses:
+        groups = groups_for(ref)
+        why = set().union(direct_reasons(ref), *(reasons.get(g, set()) for g in groups))
+        maybe = maybe_held_sources(ref, groups)
+        if not why and not maybe:
+            continue
+        # Now, and only now, the site's own decisions may matter.
+        pages = site_pages() if (maybe or page_check is not None) else None
+        if page_check is not None and not page_check(pages):
+            continue
+        if maybe and pages is not None and any(sid not in pages['sources'] for sid in maybe):
+            why = why | {kept_off_reason}
+        if why and (ref, str(where)) not in seen:
+            seen.add((ref, str(where)))
+            findings.append(Finding('W', 'W197', where,
+                f'{what} uses the photo {ref}, which ' + ' and '.join(sorted(why)) + '. '
+                'The shared site shows it there anyway, because you placed it by hand. '
+                'If it should stay private, use another photo.'))
+
+    # W199: a photo the shared site may publish shares its file name with a
+    # file a withheld record lists that is not on disk. A name alone never
+    # makes it that record's photo (owner decision on #622), so it ships; it
+    # may be that record's photo, moved, so the owner is asked to check.
+    missing_names: set[str] = set()
+    for sid in kept_off_sids:
+        for entry in registry.source_meta[sid].get('files') or []:
+            alias = entry.get('file') if isinstance(entry, dict) else entry
+            if not alias:
+                continue
+            try:
+                on_disk = resolve_path(str(alias), registry.fha_config,
+                                       registry.archive_root).exists()
+            except Exception:  # noqa: BLE001 - an unresolvable entry is not on disk
+                on_disk = False
+            if not on_disk:
+                missing_names.add(_w137_key(alias).rsplit('/', 1)[-1])
+    if not missing_names:
+        return
+    candidates: dict[str, Path | str] = {}
+    for path, (group, _sid) in by_path.items():
+        held = reasons.get(group, set()) & {kept_off_reason, dna_reason}
+        if (group in shipping_groups and not held
+                and _w137_key(path).rsplit('/', 1)[-1] in missing_names):
+            candidates.setdefault(path, _photo_finding_path(registry, path))
+    for ref, where, _what, _check in uses:
+        if _id_like(ref.strip()):
+            continue
+        groups = groups_for(ref)
+        hits = [path for path, (g, _s) in by_path.items() if g in groups]
+        if not hits and _w137_key(ref).rsplit('/', 1)[-1] in missing_names:
+            candidates.setdefault(ref, where)
+        for path in hits:
+            if _w137_key(path).rsplit('/', 1)[-1] in missing_names:
+                candidates.setdefault(path, _photo_finding_path(registry, path))
+    for photo, where in sorted(candidates.items(), key=lambda kv: kv[0]):
+        findings.append(Finding('W', 'W199', where,
+            f'The photo {photo} can go on the shared site, and a private record lists a '
+            'file with the same name that cannot be found. It may be that record\'s photo, '
+            'moved. Check it; if it is, fix the record\'s `file:` line (or run '
+            '`fha reconcile` to see same-named candidates).'))
+
+def _photo_finding_path(registry: Registry, alias: str) -> Path | str:
+    """Where a photo finding points: the file on disk when its alias
+    resolves, else the catalog's alias form."""
+    try:
+        return resolve_path(alias, registry.fha_config, registry.archive_root)
+    except Exception:  # noqa: BLE001 - an unresolvable alias still names the photo
+        return alias
 
 
 # ── W183, W184: documents out of their source's folder (SPEC §12.1) ─────────

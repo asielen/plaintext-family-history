@@ -332,6 +332,7 @@ from urllib.parse import quote as _urlquote
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    site_photo_settings, is_publish_keyword, related_keyword_target,
     anchor_seconds,
     _chart_year, _chart_bare_year,
     claim_date_order_sql,
@@ -5281,6 +5282,14 @@ def _tree_row_subtype(row) -> str | None:
     """A tree row's claim subtype, lower-cased (None when unset: genetic)."""
     return (row['subtype'] or '').strip().lower() or None
 
+
+def media_file_name(alias_path: str) -> str:
+    """The web copy's file name for a picture (`_SiteBuilder._media_dest`):
+    a hash of the path or reference, and nothing a reader could recognise."""
+    norm = str(alias_path).replace('\\', '/')
+    return hashlib.sha1(norm.encode('utf-8')).hexdigest()[:16] + '.jpg'
+
+
 class _SiteBuilder:
     """Holds the shared state for one site build and renders every page.
 
@@ -5375,6 +5384,31 @@ class _SiteBuilder:
         self._switch_warnings = [w for w in (ring_warning, calendar_warning, search_warning,
                                              surname_warning, statistics_warning, whats_new_warning,
                                              questions_warning, contact_warning) if w]
+        # Which photos that are not sources reach a shared site (SPEC §21):
+        # only those marked `PUBLISH: Family Site`, unless `site: photos: all`.
+        self.site_photos_mode, _albums, photo_warnings = site_photo_settings(fha_config)
+        self._switch_warnings += photo_warnings
+        self._photo_marks_cache: dict[str, dict] | None = None
+        # Photo groups found among the files source records list, and those
+        # files' keys (`_group_is_filed`, `_source_file_keys`).
+        self._filed_groups: dict[str, bool] = {}
+        # Photo groups held back because a version belongs to a withheld
+        # source (`_group_withheld`).
+        self._withheld_groups: dict[str, bool] = {}
+        self._source_files_rows: list[str] = []
+        self._source_files_spelled: set[str] | None = None
+        self._source_files_canon: set[str] | None = None
+        # While a hand-picked image (an embed, a `profile_photo:`, the
+        # `site.hero` banner) is being resolved: what it is for, in words.
+        # A `RELATED:` tie to a living person does not withhold one of those
+        # (owner decision on #622); the build says so instead.
+        self._hand_pick: str | None = None
+        self._hand_pick_warned: set[tuple[str, str]] = set()
+        self._hand_pick_reasons: list[str] = []
+        self._page_label = ''
+        # Photo groups of people left off this shared build only because
+        # nobody marked them for the family site; counted for one closing line.
+        self._unmarked_left_out: set[str] = set()
         self._surname_cache: list[dict] | None = None
         # The person page's ancestor fan: its angle and how many generations.
         self.fan_degrees, self.fan_generations, fan_warnings = _fan_settings(site_cfg)
@@ -5576,14 +5610,11 @@ class _SiteBuilder:
         self._gate_last_unknown = False
         # The files of the sources this snapshot withholds, read once on first
         # use by `_file_has_withheld_source` (see `_withheld_source_files`).
-        self._withheld_files_cache: tuple[set[str], set[str], dict[str, set[str]]] | None = None
-        # The pictures already named in a "left out: same file name" message,
-        # so each is explained once per build however many pages ask for it;
-        # and whether the picture `_resolve_image_source` just refused was
-        # refused for that reason, so its caller does not add a second, vaguer
-        # "matched no publishable photo" line for the same picture.
-        self._same_name_explained: set[str] = set()
-        self._last_hold_explained = False
+        self._withheld_files_cache: tuple[set[str], set[str]] | None = None
+        # File names of withheld sources' `files:` entries that are not on
+        # disk, and the photos already warned about for sharing one.
+        self._missing_withheld_names: set[str] = set()
+        self._moved_sealed_warned: set[str] = set()
         # discoveries.md is read for both the discoveries page and the home
         # teaser; memoize so the file is parsed once per build.
         self._discoveries: tuple[str, list[str]] | None = None
@@ -6273,10 +6304,11 @@ class _SiteBuilder:
 
     def _audio_dest(self, alias_path: str, sid: str) -> Path:
         """Where the shared copy of a recording goes: media/{sid}/, named like
-        the web pictures (`_media_dest`) but keeping the recording's type."""
+        the web pictures (`_media_dest`, a hash and nothing a reader could
+        recognise, since a recording's file name usually names who is on it)
+        but keeping the recording's type."""
         norm = alias_path.replace('\\', '/')
-        digest = hashlib.sha1(norm.encode('utf-8')).hexdigest()[:8]
-        return self.media_dir / sid / f'{Path(norm).stem}_{digest}{Path(norm).suffix.lower()}'
+        return self.media_dir / sid / (Path(media_file_name(norm)).stem + Path(norm).suffix.lower())
 
     def _remux_audio(self, src: Path, dest: Path) -> bool:
         """Make the copy of a recording the shared site plays, without the
@@ -6298,7 +6330,8 @@ class _SiteBuilder:
         # A video kept under the photos root can carry a person tag in the
         # photo catalog; one naming a living person stays home too.
         if not self._recording_is_public(sid) or (
-                not self.linked and self._is_living_tagged_photo(f['path'])):
+                not self.linked and (self._is_living_tagged_photo(f['path'])
+                                     or self._path_group_withheld(f['path']))):
             return {'label': _RECORDING_KEPT_LABEL, 'note': None,
                     'link_href': None, 'thumb_href': None}
         entry = self._file_entry(f['path'], f['role'], f['copy'], f['date_edtf'], page_dir)
@@ -7497,10 +7530,13 @@ class _SiteBuilder:
         publish the wrong image. A short hash of the full alias path makes the
         name unique while staying deterministic - the same asset always maps to
         the same derivative, so it is built once and reused across pages rather
-        than churning or colliding."""
-        norm = alias_path.replace('\\', '/')
-        digest = hashlib.sha1(norm.encode('utf-8')).hexdigest()[:8]
-        return self.media_dir / subdir / f'{Path(norm).stem}_{digest}.jpg'
+        than churning or colliding.
+
+        The name is the hash alone. A file name often says who is in the
+        picture (`jane-smith-wedding.jpg`), and a reference may be the code of
+        a record the site withholds; neither belongs in a web address anyone
+        with the site can read."""
+        return self.media_dir / subdir / media_file_name(alias_path)
 
     def _derive(self, src: Path, dest: Path, max_px: int = _DERIVATIVE_MAX_PX,
                 crop: tuple[float, float, float, float] | None = None) -> bool:
@@ -7722,6 +7758,7 @@ class _SiteBuilder:
         falls back to the title-only citation and a plain warning, and the rest
         of the site still renders (M8 UX bar (a)+(c)).
         """
+        self._page_label = f'sources/{sid}.html'
         row = self.source_meta[sid]
         page_dir = self.sources_dir
 
@@ -7916,10 +7953,15 @@ class _SiteBuilder:
             # the indexed date/role/copy facts about it, so the fixed message
             # is composed onto _role_note via _with_role_note rather than
             # replacing it outright.
-            if not self.linked and self._is_living_tagged_photo(f['path']):
+            if not self.linked and (self._is_living_tagged_photo(f['path'])
+                                    or self._path_group_withheld(f['path'])):
                 entries.append({
                     'label': Path(f['path']).name,
-                    'note': _with_role_note('image omitted - tagged to a living person',
+                    # A neutral note: the reason may be a sealed version of
+                    # the same photo, or a person who is not living (a
+                    # by-request relative), and the page must not say who or
+                    # why - only that the picture stays home.
+                    'note': _with_role_note('image kept in the archive',
                                             _role_note(f['role'], f['copy'], f['date_edtf'])),
                     'link_href': None,
                     'thumb_href': None,
@@ -8010,6 +8052,7 @@ class _SiteBuilder:
         living and restricted names already anonymized, and only the
         sources, claims and photos this site shows on their own. A living
         guest is not listed and no count says anyone was left off."""
+        self._page_label = f'events/{eid}.html'
         view = self.event_views[eid]
         page_dir = self.events_dir
         self._footnotes = {}          # the story's citations become numbered footnotes
@@ -8048,9 +8091,17 @@ class _SiteBuilder:
 
         photos = []
         for _sid, path in view.photos:
+            if not self.linked and self._path_group_withheld(path):
+                continue
             entry = self._photo_entry({'path': path, 'caption': ''}, page_dir)
             if entry:
                 photos.append(entry)
+        # Photos marked `RELATED: e-…` for this event and for the family site,
+        # under the strips' rules (`_photo_strip`); one already shown as a
+        # member record's picture is not repeated.
+        shown = {p['href'] for p in photos}
+        photos += [p for p in self._photo_strip(self._related_photo_rows([eid]), page_dir)
+                   if p['href'] not in shown]
 
         date, _lo, _hi = self._event_date(view)
         subjects = set(view.subjects)
@@ -8083,6 +8134,7 @@ class _SiteBuilder:
     def build_person_page(self, pid: str) -> None:
         """Render one person page (TOOLING §12) - curated persons, plus
         stub-tier persons in workbench mode (see the person_pages build)."""
+        self._page_label = f'persons/{pid}.html'
         row = self.person_meta[pid]
         page_dir = self.persons_dir
         self._footnotes = {}          # start this page's source-footnote numbering
@@ -8126,6 +8178,7 @@ class _SiteBuilder:
         sources = self._person_sources(pid, page_dir)
         family = self._person_family(pid, page_dir)
         photos = self._person_photos(pid, page_dir)
+        related_photos = self._person_related_photos(pid, page_dir, photos)
         vitals = self._vitals_cached(pid)
         # Show died or buried, never both (#606): a burial row stays only
         # when no death is known.
@@ -8273,7 +8326,7 @@ class _SiteBuilder:
                                 'html': self._markup(q['html'])}
                                for q in (self._person_open_questions(pid, page_dir)
                                          if self.linked else [])],
-            'timeline': timeline, 'sources': sources, 'family': family, 'photos': photos,
+            'timeline': timeline, 'sources': sources, 'family': family, 'photos': photos, 'related_photos': related_photos,
             'recordings': recordings, 'quote': quote,
             'has_play': bool(recordings or (quote and quote['play'])
                              or any(e.get('listen') for g in timeline for e in g['entries'])),
@@ -9253,6 +9306,7 @@ class _SiteBuilder:
 
     def build_graves_page(self) -> None:
         """Write graves.html when anyone has an accepted burial to list."""
+        self._page_label = 'graves.html'
         groups = self._graves()
         if not groups:
             return
@@ -9470,6 +9524,7 @@ class _SiteBuilder:
         draws over the vendored world outline; the same places are listed as
         plain links, grouped by country (the last part of the place's full
         name), for a reader without script and for printing."""
+        self._page_label = 'map.html'
         data = self._map_data()
         if data is None:
             return
@@ -10308,8 +10363,34 @@ class _SiteBuilder:
             # living/unknown - mirror the person photo strips, which gate on the
             # full _person_is_redacted predicate.
             if person and self._person_is_redacted(person):
-                return True
+                # A photo the owner placed by hand ships anyway (owner
+                # decision on #622), with a warning; every other use withholds.
+                return not self._hand_pick_allows(
+                    alias_path, self._shows_reason(row['person_ref'] or ''))
+        # A photo marked `RELATED: p-…` for a living person names them as
+        # surely as a face tag does (SPEC §21): withheld the same way.
+        tied = [t for t in self._related_people_of(conn, keys) if self._pid_is_redacted(t)]
+        if tied:
+            return not self._hand_pick_allows(alias_path, self._related_reason(tied))
         return False
+
+    def _related_people_of(self, conn: sqlite3.Connection, keys) -> set[str]:
+        """The people any version of the photo at `keys` is marked
+        `RELATED:` to, read from `conn` (fresh or out-of-date catalog)."""
+        out: set[str] = set()
+        try:
+            rows = conn.execute(
+                'SELECT pk.keyword FROM photo_keywords pk JOIN photos ph ON ph.path = pk.path '
+                'WHERE ph.path IN (?, ?) OR (ph.group_id IS NOT NULL AND ph.group_id IN '
+                '(SELECT group_id FROM photos WHERE path IN (?, ?)))',
+                (*keys, *keys)).fetchall()
+        except sqlite3.DatabaseError:
+            return out
+        for r in rows:
+            target = related_keyword_target(r[0])
+            if target and target.startswith('p-'):
+                out.add(target)
+        return out | {self._merge_survivor(t) for t in out}
 
     def _warn_living_photo_check_unavailable(self, *, unknown_to_catalog: bool = False) -> None:
         """Say once that this build published photos nobody checked for living-person tags.
@@ -10637,51 +10718,282 @@ class _SiteBuilder:
             return []
         return self._photo_strip(rows, page_dir)
 
-    def _place_photos(self, source_ids, page_dir: Path) -> list[dict]:
-        """A place page's photo strip: the pictures of the photo sources that
-        name the place in `places:` or hold a claim the page shows, under the
-        person strip's rules (`_photo_strip`), so a photo taken on the farm
-        with a living grandchild in it stays off the shared page."""
-        wanted = sorted({str(s).lower() for s in source_ids if s})
+    def _related_photo_rows(self, targets) -> list:
+        """Catalog rows of every photo group carrying `RELATED:` one of
+        `targets` (person, event or place ids), every version of the group,
+        so the strip can pick its primary. Present files only."""
+        wanted = {normalize_id(str(t)) for t in targets if t}
         if self.photos_conn is None or not wanted:
             return []
-        marks = ','.join('?' * len(wanted))
+        keys = {key for key, m in self._photo_marks().items() if m['related'] & wanted}
+        if not keys:
+            return []
+        rows = []
         try:
-            rows = self.photos_conn.execute(
-                'SELECT DISTINCT group_id, path, caption, is_primary, source_id FROM photos '
-                f'WHERE lower(source_id) IN ({marks}) AND path NOT LIKE ? ORDER BY path',
-                (*wanted, f'{_MISSING_PREFIX}%'),
-            ).fetchall()
+            for r in self.photos_conn.execute(
+                    'SELECT group_id, path, caption, is_primary, source_id FROM photos '
+                    'WHERE path NOT LIKE ? ORDER BY path', (f'{_MISSING_PREFIX}%',)):
+                if (r['group_id'] or r['path']) in keys:
+                    rows.append(r)
         except sqlite3.DatabaseError:
             return []
+        return rows
+
+    def _person_related_photos(self, pid: str, page_dir: Path, shown: list[dict]) -> list[dict]:
+        """"Connected to Thomas": photos marked `RELATED: p-…` for him - one he
+        took, his house, his tools - that he is not in. A photo already in
+        his own strip is not repeated here."""
+        rows = self._related_photo_rows([pid])
+        if not rows:
+            return []
+        hrefs = {p['href'] for p in shown}
+        return [p for p in self._photo_strip(rows, page_dir) if p['href'] not in hrefs]
+
+    def _place_photos(self, source_ids, page_dir: Path, place_ids=()) -> list[dict]:
+        """A place page's photo strip: the pictures of the photo sources that
+        name the place in `places:` or hold a claim the page shows, and the
+        photos marked `RELATED: l-…` for it, under the person strip's rules
+        (`_photo_strip`), so a photo taken on the farm with a living
+        grandchild in it stays off the shared page."""
+        wanted = sorted({str(s).lower() for s in source_ids if s})
+        rows = []
+        if self.photos_conn is not None and wanted:
+            marks = ','.join('?' * len(wanted))
+            try:
+                rows = self.photos_conn.execute(
+                    'SELECT DISTINCT group_id, path, caption, is_primary, source_id FROM photos '
+                    f'WHERE lower(source_id) IN ({marks}) AND path NOT LIKE ? ORDER BY path',
+                    (*wanted, f'{_MISSING_PREFIX}%'),
+                ).fetchall()
+            except sqlite3.DatabaseError:
+                rows = []
+        rows = list(rows) + self._related_photo_rows(place_ids)
+        if not rows:
+            return []
         return self._photo_strip(rows, page_dir)
+
+    def _photo_marks(self) -> dict[str, dict]:
+        """For each photo group in the fresh catalog (its group id, or the
+        path of a photo with none): is any version a source, is any version
+        marked `PUBLISH: Family Site`, and which people, events and places a
+        `RELATED:` keyword ties it to (SPEC §20 rule 9). Keywords count for
+        the whole group, so marking the front marks its back. Read once."""
+        if self._photo_marks_cache is None:
+            marks: dict[str, dict] = {}
+            conn = self.photos_conn
+            if conn is not None:
+                try:
+                    for r in conn.execute('SELECT path, group_id, source_id FROM photos'):
+                        m = marks.setdefault(r['group_id'] or r['path'],
+                                             {'source': False, 'publish': False, 'related': set()})
+                        if r['source_id']:
+                            m['source'] = True
+                    for r in conn.execute(
+                            'SELECT ph.path, ph.group_id, pk.keyword FROM photo_keywords pk '
+                            'JOIN photos ph ON ph.path = pk.path'):
+                        m = marks.setdefault(r['group_id'] or r['path'],
+                                             {'source': False, 'publish': False, 'related': set()})
+                        if is_publish_keyword(r['keyword']):
+                            m['publish'] = True
+                        target = related_keyword_target(r['keyword'])
+                        if target:
+                            m['related'].add(target)
+                            if target.startswith('p-'):
+                                # A merged-away id is the survivor's (SPEC §9).
+                                m['related'].add(self._merge_survivor(target))
+                except sqlite3.DatabaseError:
+                    pass
+            self._photo_marks_cache = marks
+        return self._photo_marks_cache
+
+    def _group_may_ship(self, row) -> bool:
+        """May a shared build show this photo at all, before the privacy
+        gates? A source photo always may; any other photo only when the owner
+        marked it `PUBLISH: Family Site`, or `site: photos: all` says every
+        photo with a home goes (SPEC §21). The linked preview shows all."""
+        if self.linked:
+            return True
+        if row['source_id']:
+            return True
+        key = row['group_id'] or row['path']
+        mark = self._photo_marks().get(key)
+        if mark is not None and (mark['source'] or mark['publish']
+                                 or self.site_photos_mode == 'all'):
+            return True
+        # A photo a source record lists in `files:` is a source photo even
+        # when the file never got its SOURCE: keyword (attached by hand).
+        return self._group_is_filed(key)
+
+    def _group_is_filed(self, key: str) -> bool:
+        """Is any version of this photo group a file some source record lists
+        (`source_files`), matched the way `_file_has_withheld_source` matches:
+        by the record's spelling, then by the file itself (links, `.` and
+        `..`, case where the disk ignores it)? Read once per group."""
+        if key in self._filed_groups:
+            return self._filed_groups[key]
+        spelled, canon = self._source_file_keys()
+        found = False
+        try:
+            paths = [r[0] for r in self.photos_conn.execute(
+                'SELECT path FROM photos WHERE group_id = ? OR path = ?', (key, key))]
+        except (sqlite3.DatabaseError, AttributeError):
+            paths = []
+        for path in paths:
+            alias = _live_alias(path)
+            if posixpath.normpath(alias).lower() in spelled:
+                found = True
+                break
+            try:
+                c = self._canonical_file(resolve_path(alias, self.fha_config, self.archive_root))
+            except Exception:  # noqa: BLE001 - an unresolvable row is no source file
+                c = None
+            if c is not None and c in canon():
+                found = True
+                break
+        self._filed_groups[key] = found
+        return found
+
+    def _source_file_keys(self):
+        """Every file a source record lists: (lowercased normalised
+        spellings, a function giving their canonical on-disk paths, worked out
+        the first time it is asked)."""
+        if self._source_files_spelled is None:
+            try:
+                rows = [r[0] for r in self.conn.execute('SELECT path FROM source_files') if r[0]]
+            except sqlite3.DatabaseError:
+                rows = []
+            self._source_files_rows = [posixpath.normpath(str(r).replace('\\', '/')) for r in rows]
+            self._source_files_spelled = {r.lower() for r in self._source_files_rows}
+
+        def canon() -> set[str]:
+            if self._source_files_canon is None:
+                out: set[str] = set()
+                for r in self._source_files_rows:
+                    try:
+                        c = self._canonical_file(resolve_path(r, self.fha_config, self.archive_root))
+                    except Exception:  # noqa: BLE001
+                        c = None
+                    if c is not None:
+                        out.add(c)
+                self._source_files_canon = out
+            return self._source_files_canon
+        return self._source_files_spelled, canon
+
+    def _path_group_withheld(self, alias_path: str) -> bool:
+        """`_group_withheld` for a file a source page lists, by its path: its
+        group in the catalog when the catalog knows it."""
+        return self._group_withheld(self._path_group_key(alias_path))
+
+    def _path_group_key(self, alias_path: str) -> str:
+        """The photo group a file belongs to in the fresh or the out-of-date
+        catalog, or the path itself when no catalog knows it."""
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        if conn is not None:
+            try:
+                row = conn.execute('SELECT group_id FROM photos WHERE path = ?',
+                                   (alias_path,)).fetchone()
+            except sqlite3.DatabaseError:
+                row = None
+            if row is not None and row[0]:
+                return row[0]
+        return alias_path
+
+    def _group_withheld(self, key: str) -> bool:
+        """Does any version of this physical photo belong to a source the
+        shared site withholds: a `SOURCE:` keyword naming one, or a file one
+        lists in `files:`? Then every version is held back - a restored copy
+        or a crop of a sealed photo is the sealed photo. `key` is a group id,
+        or the path of a photo with none. Read once per group, from the fresh
+        or the out-of-date catalog; with neither, only the path itself."""
+        if key in self._withheld_groups:
+            return self._withheld_groups[key]
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        rows: list = []
+        if conn is not None:
+            try:
+                rows = conn.execute(
+                    'SELECT path, source_id FROM photos WHERE group_id = ? OR path = ? '
+                    'OR group_id = (SELECT group_id FROM photos WHERE path = ?)',
+                    (key, key, key)).fetchall()
+            except sqlite3.DatabaseError:
+                rows = []
+        if not rows:
+            rows = [(key, None)]
+        published = {s.lower() for s in self.source_pages}
+        held = False
+        for path, sid in rows:
+            if sid and str(sid).lower() not in published:
+                held = True
+                break
+            # The SOURCE: keyword or the file itself, never a name alone.
+            try:
+                disk = resolve_path(_live_alias(path), self.fha_config, self.archive_root)
+            except Exception:  # noqa: BLE001 - an unresolvable row is held on its own
+                continue
+            if self._file_has_withheld_source(disk):
+                held = True
+                break
+        self._withheld_groups[key] = held
+        return held
+
+    def _path_may_ship(self, path: str) -> bool:
+        """`_group_may_ship` for one catalog path. An automatic face-crop
+        portrait is cut only from a photo that may ship, so a face from an
+        unmarked snapshot never becomes the portrait on a shared page."""
+        if self.linked:
+            return True
+        if self.photos_conn is None:
+            return False
+        try:
+            row = self.photos_conn.execute(
+                'SELECT group_id, path, source_id FROM photos WHERE path = ?', (path,)).fetchone()
+        except sqlite3.DatabaseError:
+            return False
+        return row is not None and self._group_may_ship(row)
+
+    def _group_related_redacted(self, key: str) -> bool:
+        """Is this photo group marked `RELATED:` to a living, unknown or
+        restricted person? Then the shared build withholds it like a photo
+        showing them: the keyword names them (SPEC §21)."""
+        mark = self._photo_marks().get(key)
+        return bool(mark) and any(t.startswith('p-') and self._pid_is_redacted(t)
+                                  for t in mark['related'])
 
     def _photo_strip(self, rows: list, page_dir: Path) -> list[dict]:
         """The photos of `rows` (photo catalog rows: group_id, path, caption,
         is_primary, source_id) a page may show, one entry per variation group.
-        Shared by the person and place strips, so a photo one leaves out the
-        other leaves out too. A shared build drops a photo whose source has no
-        page here and every group that also pictures a living, unknown or
-        restricted person; the linked preview shows them all."""
+        Shared by the person, place and event strips, so a photo one leaves
+        out the others leave out too. A shared build drops a photo that is not
+        a source and not marked for the family site (`_group_may_ship`), a
+        photo whose source has no page here, and every group that also
+        pictures, or is marked related to, a living, unknown or restricted
+        person; the linked preview shows them all."""
+        # Photos nobody marked are taken off last, after every privacy hold,
+        # so the closing "left out" count names only photos that marking
+        # would really put on the site - never one showing a living person.
+        unmarked = ({r['group_id'] or r['path'] for r in rows if not self._group_may_ship(r)}
+                    if not self.linked else set())
         # Standalone: exclude photos from withheld sources.
         # photos.source_id is stored lowercase by normalize_id; compare case-insensitively.
         # The catalog's source_id comes from the file's SOURCE: keyword, which
         # a file attached by hand may not carry, so the main index's
         # source_files is asked too (#236 audit).
+        # The whole physical photo: a restored copy or a crop of a sealed
+        # source's photo is that photo too, listed or not (`_group_withheld`).
         if not self.linked:
-            source_pages_lower = {s.lower() for s in self.source_pages}
-            rows = [
-                r for r in rows
-                if (not r['source_id'] or r['source_id'].lower() in source_pages_lower)
-                and not self._photo_row_has_withheld_source(r['path'])
-            ]
-        # Standalone: exclude groups that are also tagged to a living person.
+            rows = [r for r in rows if not self._group_withheld(r['group_id'] or r['path'])
+                    and not self._photo_row_has_withheld_source(r['path'])]
+        # Standalone: exclude groups that are also tagged to a living person,
+        # or marked related to one.
         if not self.linked:
             safe: set[str] = set()
             unsafe: set[str] = set()
             for r in rows:
                 gkey = r['group_id'] or r['path']
                 if gkey in safe or gkey in unsafe:
+                    continue
+                if self._group_related_redacted(gkey):
+                    unsafe.add(gkey)
                     continue
                 try:
                     if r['group_id']:
@@ -10704,6 +11016,10 @@ class _SiteBuilder:
                 )
                 (unsafe if has_living else safe).add(gkey)
             rows = [r for r in rows if (r['group_id'] or r['path']) not in unsafe]
+        if unmarked:
+            self._unmarked_left_out.update(
+                k for k in (r['group_id'] or r['path'] for r in rows) if k in unmarked)
+            rows = [r for r in rows if (r['group_id'] or r['path']) not in unmarked]
 
         # One representative per group: prefer the group's primary.
         best: dict[str, sqlite3.Row] = {}
@@ -10737,6 +11053,7 @@ class _SiteBuilder:
             return {'href': href, 'full_href': href, 'caption': caption}
         if not _PIL_AVAILABLE:
             return None
+        self._warn_if_moved_sealed(resolved)
         dest = self._media_dest(row['path'], 'people')
         if not self._derive(resolved, dest):
             self.messages.append(f'WARNING: could not build a web image for {row["path"]} (omitted from photo strip)')
@@ -10835,7 +11152,8 @@ class _SiteBuilder:
             except (ValueError, TypeError, KeyError):
                 continue
         for _primary, _area, path, box, source_id in sorted(found):
-            if not self._photo_is_public(path) or self._photo_row_has_withheld_source(path):
+            if (not self._path_may_ship(path) or not self._photo_is_public(path)
+                    or self._photo_row_has_withheld_source(path)):
                 continue
             try:
                 src = resolve_path(path, self.fha_config, self.archive_root)
@@ -10843,6 +11161,7 @@ class _SiteBuilder:
                 continue
             if not src.is_file() or self._crop_holds_a_neighbour(src, box, faces_in.get(path, [])):
                 continue
+            self._warn_if_moved_sealed(src)
             dest = self._media_dest(f'{path}@{pid}', 'faces')
             if self._derive(src, dest, max_px=_FACE_MAX_PX, crop=box):
                 self._face_photo_source[pid] = source_id.lower() if source_id else None
@@ -11017,7 +11336,8 @@ class _SiteBuilder:
         if not re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
             return None
         sid = normalize_id(ref.strip())
-        if not self.linked and sid not in self.source_pages:
+        if (not self.linked and sid not in self.source_pages
+                and not self._hand_pick_allows(ref.strip(), self._source_reason([sid]))):
             return None
         try:
             rows = self.conn.execute(
@@ -11048,7 +11368,7 @@ class _SiteBuilder:
             return Path(cand)
         return None
 
-    def _resolve_image_source(self, ref: str) -> Path | None:
+    def _resolve_image_source(self, ref: str, use: str | None = None) -> Path | None:
         """The publishable on-disk file for a photo reference, or None.
 
         Standalone: a file attached to a source that gets no page in this
@@ -11059,13 +11379,32 @@ class _SiteBuilder:
         photo's source from the `SOURCE:` keyword in the file, which may be
         missing or out of date; the main index's `source_files` is not (#236
         audit)."""
-        self._last_hold_explained = False
-        found = self._find_image_source(ref)
-        if found is None or self.linked:
+        # Every caller places the image by hand: an embed, a portrait, the
+        # banner. `use` says which; while it is set, a privacy hold lets the
+        # picture through with a warning (`_hand_pick_allows`, owner decision
+        # on #622). Automatic choices never run under it.
+        self._hand_pick = use or 'a photo placed by hand'
+        self._hand_pick_reasons = []
+        try:
+            found = self._find_image_source(ref)
+            if found is None or self.linked:
+                return found
+            # The file's own attachment, and - whatever state the catalog is
+            # in - its physical photo's other versions: a restored copy of a
+            # sealed photo is the sealed photo, out-of-date catalog or not.
+            alias = self._display_path(found)
+            group = self._path_group_key(alias)
+            if ((self._file_has_withheld_source(found) or self._group_withheld(group))
+                    and not self._hand_pick_allows(
+                        alias, self._source_reason(self._sources_listing(alias)
+                                                   + self._group_sources(group)))):
+                return None
+            self._warn_hand_picked(found)
+            self._warn_if_moved_sealed(found)
             return found
-        if self._file_has_withheld_source(found):
-            return None
-        return found
+        finally:
+            self._hand_pick = None
+            self._hand_pick_reasons = []
 
     def _find_image_source(self, ref: str) -> Path | None:
         """The on-disk source file for a photo reference. Prefers a catalogued
@@ -11111,6 +11450,10 @@ class _SiteBuilder:
         if self.photos_conn is not None:
             cat_path = self._catalog_path_for_disk(disk)
             if cat_path is None:
+                if self._hand_pick_allows(
+                        disk.name, 'it is not in the photo catalog, so nothing checked who is in it '
+                                   '(run fha photoindex)'):
+                    return disk
                 return None
             if not self._photo_is_public(cat_path):
                 return None
@@ -11137,23 +11480,18 @@ class _SiteBuilder:
         `photos/./x.jpg` or `photos/sub/../x.jpg`, still names the file a hero
         or embed resolves to (#236 delta audit). The spellings themselves are
         kept as a second key - normalised, lowercased, under every root alias
-        - in case the canonical form cannot be taken. A withheld source's
-        entry that cannot be checked at all (its root is unplugged, the file
-        is not where it says) holds back any picture with the same file name:
-        nothing proves it is a different file. And when the index will not
-        answer, every picture is held back. Restricted material must never
-        reach public output (SPEC §21), and this is enrichment, not something
-        the build needs to finish."""
+        - in case the canonical form cannot be taken. A file name alone never
+        makes a photo a source's (owner decision on #622): a picture that only
+        shares a name with a listed file that cannot be found is not that
+        file. When the index will not answer, every picture is held back.
+        Restricted material must never reach public output (SPEC §21), and
+        this is enrichment, not something the build needs to finish."""
         withheld = self._withheld_source_files()
         if withheld is None:
             return True
-        canon_keys, alias_keys, unchecked_names = withheld
+        canon_keys, alias_keys = withheld
         canon = self._canonical_file(disk)
         if canon is not None and canon in canon_keys:
-            return True
-        unchecked = unchecked_names.get(disk.name.lower())
-        if unchecked:
-            self._explain_same_name_hold(disk, unchecked)
             return True
         keys = set()
         for alias in ASSET_ROOT_ALIASES:
@@ -11169,30 +11507,27 @@ class _SiteBuilder:
             pass
         return not keys.isdisjoint(alias_keys)
 
-    def _explain_same_name_hold(self, disk: Path, stored: set[str]) -> None:
-        """Tell the researcher, once per picture, why a photo that is itself
-        fine to share was left out: a source the site keeps private lists a
-        file of the same name that cannot be found, so the two cannot be told
-        apart (`_file_has_withheld_source`). Without this the picture just
-        vanished from a strip, or the hero and embeds said only "matched no
-        publishable photo" - a dead end. The next-step rule: name what went
-        wrong and the fix.
-
-        Names the picture and the path the record wrote, and nothing else
-        about that source - not its title, id or contents - since the
-        message is about something the shared site is keeping private. It goes
-        to the build's messages (printed by `fha site`), never into a page."""
-        self._last_hold_explained = True
-        shown = self._display_path(disk)
-        if shown in self._same_name_explained:
+    def _warn_if_moved_sealed(self, disk: Path) -> None:
+        """A photo the shared build is publishing shares its file name with a
+        file a withheld source lists that cannot be found. A file name alone
+        never makes it that record's photo (owner decision on #622), so it
+        ships - but it may be that photo, moved, so the owner hears about it
+        once: the photo and the page, never the record's title or code."""
+        if self.linked:
             return
-        self._same_name_explained.add(shown)
-        listed = ', '.join(sorted(stored))
+        self._withheld_source_files()
+        if disk.name.lower() not in self._missing_withheld_names:
+            return
+        shown = self._display_path(disk)
+        if shown in self._moved_sealed_warned:
+            return
+        self._moved_sealed_warned.add(shown)
+        where = self._page_label or 'the site'
         self.messages.append(
-            f'WARNING: {shown} was left out of the site: a source this site keeps '
-            f'private lists a file of the same name, {listed}, that can\'t be found, '
-            'so the two can\'t be told apart. Reconnect the drive or fix that path, '
-            'then run `fha index` and `fha site` again.')
+            f'WARNING: {shown} is on the shared site ({where}), and a private record lists '
+            f'a file with the same name that cannot be found. It may be that record\'s '
+            f'photo, moved. Check it; if it is, fix the record\'s `file:` line (or run '
+            f'`fha reconcile` to see same-named candidates) and build again.')
 
     def _display_path(self, disk: Path) -> str:
         """A file's path the way the archive writes it (`photos/1950/x.jpg`),
@@ -11221,9 +11556,8 @@ class _SiteBuilder:
         return os.path.normcase(str(real))
 
     def _withheld_source_files(self):
-        """The files attached to sources this snapshot withholds, three ways:
-        canonical on-disk paths, normalised lowercased stored spellings, and
-        the lowercased file names of entries that could not be checked.
+        """The files attached to sources this snapshot withholds, two ways:
+        canonical on-disk paths and normalised lowercased stored spellings.
 
         Only withheld sources' rows are resolved - usually a handful - so the
         filesystem is asked a few times per build, not once per attached file.
@@ -11236,7 +11570,6 @@ class _SiteBuilder:
                 return None
             canon_keys: set[str] = set()
             alias_keys: set[str] = set()
-            unchecked_names: dict[str, set[str]] = {}
             for r in rows:
                 stored, sid = r['path'], r['source_id']
                 if not stored or not sid or normalize_id(str(sid)) in self.source_pages:
@@ -11252,9 +11585,11 @@ class _SiteBuilder:
                 if canon is not None:
                     canon_keys.add(canon)
                 else:
-                    unchecked_names.setdefault(
-                        posixpath.basename(spelled).lower(), set()).add(spelled)
-            self._withheld_files_cache = (canon_keys, alias_keys, unchecked_names)
+                    # Not on disk: remembered by name only to WARN about a
+                    # published photo that shares it (`_warn_if_moved_sealed`),
+                    # never to hold one back (owner decision on #622).
+                    self._missing_withheld_names.add(posixpath.basename(spelled).lower())
+            self._withheld_files_cache = (canon_keys, alias_keys)
         return self._withheld_files_cache
 
     def _catalog_path_for_disk(self, disk: Path) -> str | None:
@@ -11278,10 +11613,13 @@ class _SiteBuilder:
                     'SELECT path FROM photos WHERE path = ?', (rel,)).fetchone()
                 if row:
                     return row['path']
+            # The file name matched literally (a `_` in it is not a wildcard,
+            # as it was under LIKE), case folded as LIKE folded it.
+            tail = '/' + disk.name
             row = self.photos_conn.execute(
-                'SELECT path FROM photos WHERE path = ? OR path LIKE ? '
-                'ORDER BY (path LIKE ?), path',
-                (disk.name, '%/' + disk.name, f'{_MISSING_PREFIX}%')).fetchone()
+                'SELECT path FROM photos WHERE path = ? OR lower(substr(path, -?)) = lower(?) '
+                'ORDER BY (substr(path, 1, ?) = ?), path',
+                (disk.name, len(tail), tail, len(_MISSING_PREFIX), _MISSING_PREFIX)).fetchone()
             if row:
                 return row['path']
         except sqlite3.DatabaseError:
@@ -11323,11 +11661,12 @@ class _SiteBuilder:
         ref = str((rec.get('meta') or {}).get('profile_photo') or '').strip()
         if not ref:
             return None
-        resolved = self._resolve_image_source(ref)
+        resolved = self._resolve_image_source(
+            ref, use=f'the portrait of {meta["name"] or fmt_id_display(pid)} '
+                     f'(profile_photo: in {fmt_id_display(pid)})')
         if resolved is None:
-            if not self._last_hold_explained:
-                self.messages.append(
-                    f'WARNING: profile_photo for {fmt_id_display(pid)} ("{ref}") matched no photo; skipped.')
+            self.messages.append(
+                f'WARNING: profile_photo for {fmt_id_display(pid)} ("{ref}") matched no photo; skipped.')
             return None
         if self.linked:
             return resolved
@@ -11375,8 +11714,10 @@ class _SiteBuilder:
         if hit:
             return hit
         base = r.rsplit('/', 1)[-1]
-        return pick('SELECT path, is_primary FROM photos WHERE path = ? OR path LIKE ?',
-                    (base, '%/' + base))
+        tail = '/' + base   # literal: a `_` in the name is not a wildcard; case folded
+        return pick('SELECT path, is_primary FROM photos WHERE path = ? '
+                    'OR lower(substr(path, -?)) = lower(?)',
+                    (base, len(tail), tail))
 
     def _photo_is_public(self, path: str) -> bool:
         """Standalone gate for a single photo: its source (if any) must be
@@ -11391,9 +11732,11 @@ class _SiteBuilder:
             return False
         if row is None:
             return False
-        src = (row['source_id'] or '').lower()
-        if src and src not in {s.lower() for s in self.source_pages}:
-            return False
+        if self._group_withheld(row['group_id'] or path) or \
+                self._photo_row_has_withheld_source(path):
+            if not self._hand_pick_allows(
+                    path, self._source_reason(self._group_sources(row['group_id'] or path))):
+                return False
         try:
             if row['group_id']:
                 refs = self.photos_conn.execute(
@@ -11408,16 +11751,117 @@ class _SiteBuilder:
         for ref in refs:
             m = self.person_meta.get(ref['person_ref'])
             if m is not None and self._person_is_redacted(m):
-                return False
+                if not self._hand_pick_allows(path, self._shows_reason(ref['person_ref'])):
+                    return False
+                break
+        if self._group_related_redacted(row['group_id'] or path):
+            mark = self._photo_marks().get(row['group_id'] or path) or {'related': set()}
+            tied = [t for t in mark['related'] if t.startswith('p-') and self._pid_is_redacted(t)]
+            return self._hand_pick_allows(path, self._related_reason(tied))
         return True
 
-    def _image_href(self, ref: str, page_dir: Path, subdir: str) -> str | None:
+    # The words a hand-placed photo's warning gives for why it would otherwise
+    # be held back (owner decision on #622: "human edits beat everything. But
+    # still warn."). They name the kind of hold, never the person or record.
+
+    def _shows_reason(self, pid: str) -> str:
+        if pid and self._by_request_pid(pid):
+            return 'it shows a person who asked to be left out'
+        return 'it shows someone living, whose status is unknown, or who is kept private'
+
+    def _related_reason(self, pids) -> str:
+        if any(self._by_request_pid(p) for p in pids):
+            return 'it is marked RELATED: to a person who asked to be left out'
+        return ('it is marked RELATED: to someone living, whose status is unknown, '
+                'or who is kept private')
+
+    def _by_request_pid(self, pid: str) -> bool:
+        try:
+            return bool(self._person_is_by_request(pid)) or bool(
+                self._person_is_by_request(self._merge_survivor(pid)))
+        except Exception:  # noqa: BLE001 - only the wording depends on it
+            return False
+
+    def _source_reason(self, sids) -> str:
+        for sid in sids:
+            row = self.source_meta.get(normalize_id(str(sid))) if sid else None
+            if row is not None and (row['source_type'] or '') == 'dna':
+                return 'it is DNA evidence'
+        return 'its record is kept off the shared site'
+
+    def _sources_listing(self, alias_path: str) -> list[str]:
+        """The sources whose `files:` list this path, as the record spells it."""
+        try:
+            return [r[0] for r in self.conn.execute(
+                'SELECT source_id FROM source_files WHERE lower(path) = lower(?)', (alias_path,))]
+        except sqlite3.DatabaseError:
+            return []
+
+    def _group_sources(self, key: str) -> list[str]:
+        """Every source any version of this photo belongs to: its SOURCE:
+        keyword, or a source that lists the file."""
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        out: list[str] = []
+        if conn is None:
+            return self._sources_listing(key)
+        try:
+            rows = conn.execute(
+                'SELECT path, source_id FROM photos WHERE group_id = ? OR path = ?',
+                (key, key)).fetchall()
+        except sqlite3.DatabaseError:
+            rows = []
+        for path, sid in rows:
+            if sid:
+                out.append(sid)
+            out += self._sources_listing(_live_alias(path))
+        return out
+
+    def _hand_pick_allows(self, photo: str, why: str) -> bool:
+        """While a photo the owner placed by hand (an embed, a
+        `profile_photo:`, `site.hero`) is being resolved, a privacy hold lets
+        it through and the build says so; otherwise the hold stands.
+
+        Owner decision on #622: "Hand picked photos should show no matter
+        what." The picture still goes out only where it was placed, as the
+        stripped web copy; no page, name, link or list opens for anyone kept
+        off the site. One warning per photo, use and reason, naming the photo,
+        where it was placed and why, never the person."""
+        if not self._hand_pick:
+            return False
+        # Collected, not said yet: one reference can trip several holds on
+        # the way to its file (an s- code, then the file itself), and the
+        # warning is given once, for the file that ships
+        # (`_warn_hand_picked`).
+        if why not in self._hand_pick_reasons:
+            self._hand_pick_reasons.append(why)
+        return True
+
+    def _warn_hand_picked(self, found: Path) -> None:
+        """One warning per shipped file and place, naming the file, where it
+        was placed and every reason it would otherwise be held back."""
+        if not self._hand_pick_reasons:
+            return
+        try:
+            key_file = str(found.resolve())
+        except OSError:
+            key_file = str(found)
+        key = (key_file, self._hand_pick or '')
+        if key in self._hand_pick_warned:
+            return
+        self._hand_pick_warned.add(key)
+        self.messages.append(
+            f'WARNING: {self._display_path(found)} is on the shared site as {self._hand_pick}, '
+            f'because you placed it there, although {" and ".join(self._hand_pick_reasons)}. '
+            f'If it should stay private, take it out there.')
+
+    def _image_href(self, ref: str, page_dir: Path, subdir: str,
+                    use: str | None = None) -> str | None:
         """Resolve a photo reference (S-id, path, or filename) to a publishable
         image href, or None. Shared by prose embeds and the homepage hero: a
         catalogued photo goes through the strip's privacy gate; a hand-written
         path/filename resolves directly on disk (no catalog / exiftool needed).
         Standalone emits an EXIF-stripped derivative; linked points at the file."""
-        resolved = self._resolve_image_source(ref)
+        resolved = self._resolve_image_source(ref, use=use)
         if resolved is None:
             return None
         if self.linked:
@@ -11443,10 +11887,11 @@ class _SiteBuilder:
         claim id would otherwise leak into both the visible <figcaption>
         text and the image's alt attribute (P2, PR #158 follow-up). The
         embed TARGET is never scrubbed - it is an id/path, not prose."""
-        href = self._image_href(target, page_dir, 'embeds')
+        href = self._image_href(
+            target, page_dir, 'embeds',
+            use=f'a picture in the writing on {self._page_label or "a page in " + page_dir.name + "/"}')
         if not href:
-            if not self._last_hold_explained:
-                self.messages.append(f'WARNING: embed {target!r} matched no publishable photo; skipped.')
+            self.messages.append(f'WARNING: embed {target!r} matched no publishable photo; skipped.')
             return ''
         caption = _scrub_internal_encoding(caption) if caption else caption
         cap = _escape(caption) if caption else ''
@@ -11663,6 +12108,7 @@ class _SiteBuilder:
         redaction rule, and "Who was here" omits redacted persons entirely so a
         standalone place page never links to - or even names - a living
         person."""
+        self._page_label = f'places/{lid}.html'
         row = self.place_meta[lid]
         page_dir = self.places_dir
         # The owner's own words about the place come first, their citations
@@ -11807,7 +12253,10 @@ class _SiteBuilder:
         event_sources = {s for v in self.event_views.values() if v.place in in_scope
                          for s in v.sources}
         sources = self._place_sources(named_here | page_sources | event_sources, page_dir)
-        photos = self._place_photos(named_here | page_sources, page_dir)
+        # Photos marked `RELATED: l-…` for this place or one within it; a
+        # restricted place has no page, so a photo tied to it alone stays off.
+        photos = self._place_photos(named_here | page_sources, page_dir,
+                                    place_ids=[p for p in scope if p in self.place_pages])
         # What the Places index counts for this place, and which records the
         # Sources index finds under it: exactly the people and records this
         # page lists, so the two never disagree.
@@ -11991,6 +12440,7 @@ class _SiteBuilder:
         """Write questions.html: the open questions he marked `share: family`,
         so relatives can see what he is still trying to find out. Written even
         when none qualify, because the nav link points at it."""
+        self._page_label = 'questions.html'
         self._write_page(self.out_dir / 'questions.html', 'questions.html', {
             'questions': self._shared_questions(), 'root_prefix': '.',
         })
@@ -12003,6 +12453,7 @@ class _SiteBuilder:
         renderer, so a living person named in a discovery never leaks here under
         standalone. A missing or empty file yields a plain "nothing logged yet"
         page rather than a broken link from the home teaser."""
+        self._page_label = 'discoveries.html'
         body, _entries = self._read_discoveries()
         page_dir = self.out_dir
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
@@ -12262,6 +12713,7 @@ class _SiteBuilder:
 
     def build_whats_new_page(self) -> None:
         """Write whats-new.html (fha.yaml `site: whats_new: true`)."""
+        self._page_label = 'whats-new.html'
         months, older_not_listed = self._whats_new(self.out_dir)
         self._write_page(self.out_dir / 'whats-new.html', 'whats-new.html', {
             'months': months, 'older_not_listed': older_not_listed, 'root_prefix': '.'})
@@ -13954,6 +14406,7 @@ class _SiteBuilder:
         navigation so every generated page is reachable. The surname index is
         built from `person_pages`, which already excludes redacted persons under
         standalone - so the home page never lists or links a living person."""
+        self._page_label = 'index.html'
         page_dir = self.out_dir
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
         embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
@@ -14099,8 +14552,9 @@ class _SiteBuilder:
             hero_tagline = None
         hero_image = None
         if hero_ref:
-            hero_image = self._image_href(hero_ref, page_dir, 'hero')
-            if not hero_image and not self._last_hold_explained:
+            hero_image = self._image_href(hero_ref, page_dir, 'hero',
+                                          use='the homepage banner (site: hero)')
+            if not hero_image:
                 self.messages.append(
                     f'WARNING: site.hero {hero_ref!r} matched no publishable photo; using the default banner.')
         if hero_image or hero_title or hero_tagline:
@@ -14200,6 +14654,7 @@ class _SiteBuilder:
         is the build's own (`_today`): the site is a snapshot, and a rebuild
         next January makes next year's. A 29 February moves to the 28th in a
         year without one, as on the printed calendar."""
+        self._page_label = 'calendar.html'
         try:
             year = int(_today()[:4])
         except ValueError:
@@ -14607,6 +15062,7 @@ class _SiteBuilder:
         `_reset_targets` removes an old `search.html` on every rebuild, so
         turning search off, or a person becoming private, never leaves a
         stale copy behind."""
+        self._page_label = 'search.html'
         entries = self._search_entries()
         data = {'v': 1, 'fold': _search_fold_table(),
                 **{k: v for k, v in entries.items() if k != 'sources'}}
@@ -14723,6 +15179,7 @@ class _SiteBuilder:
         linking its surname page. With JavaScript off the family names are
         plain links. A shared build says once that living people are not
         listed, and no number anywhere counts who was left out."""
+        self._page_label = 'people.html'
         entries = self._search_entries()['people']
         groups = sorted(self._surname_groups(),
                         key=lambda g: (fold_accents(g['display']).lower(), g['slug']))
@@ -14764,6 +15221,7 @@ class _SiteBuilder:
         the first 50, oldest first under decade headings, so it is useful
         with JavaScript off and quick to open however many records there
         are. The list file is the search box's record list too."""
+        self._page_label = 'sources.html'
         entries = self._search_entries()
         sources = entries['sources']
         shipped = sources
@@ -14812,6 +15270,7 @@ class _SiteBuilder:
         and how many people it names, oldest first, filtered by kind and
         decade in the browser. Built only when there is an event to list;
         a withheld event is not counted anywhere."""
+        self._page_label = 'events.html'
         if not self.event_views:
             return
         page_dir = self.out_dir
@@ -14997,6 +15456,7 @@ class _SiteBuilder:
         place by name, and a sort by name or by number of people. The map
         (`map.html`) is the map view; places with no position are listed
         under it there."""
+        self._page_label = 'places.html'
         tree = self._place_tree()
 
         def strip(nodes: list[dict]) -> int:
@@ -15297,6 +15757,7 @@ class _SiteBuilder:
         their first marriage, how many children they had, the commonest
         names, and the direct line generation by generation. Written only
         when fha.yaml says `site: statistics: true`."""
+        self._page_label = 'statistics.html'
         ctx = self._statistics_context()
 
         def table(rows: list[dict]) -> list[dict]:
@@ -15636,6 +16097,7 @@ class _SiteBuilder:
         read the way `notes/home.md` is: the private fence and unaccepted AI
         drafts come out of a shared build, and a damaged draft marker
         withholds the whole note."""
+        self._page_label = f'surnames/{slug}.html'
         path = self.archive_root / 'notes' / 'surnames' / f'{slug}.md'
         if not path.is_file():
             return None
@@ -15667,6 +16129,7 @@ class _SiteBuilder:
         Nothing is written when no name qualifies: an empty page would
         reveal that a name exists only because someone hidden carries it.
         `_reset_targets` clears the folder on every rebuild."""
+        self._page_label = 'surnames/index.html'
         groups = self._surname_groups()
         if not groups:
             return
@@ -15744,6 +16207,14 @@ class _SiteBuilder:
         """Render `template` with shared context and write it. Per-page failures
         are caught and reported so one bad page never aborts the whole build."""
         try:
+            self._write_page_now(path, template, ctx)
+        finally:
+            # The page is done: a hand-placed photo's warning on the next page
+            # must never name this one (`_page_label`).
+            self._page_label = ''
+
+    def _write_page_now(self, path: Path, template: str, ctx: dict) -> None:
+        try:
             tmpl = self.env.get_template(template)
             site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
             full = {
@@ -15816,6 +16287,14 @@ class _SiteBuilder:
             self.build_place_page(lid)
         for eid in sorted(self.event_views):
             self.build_event_page(eid)
+        if self._unmarked_left_out and not self.linked:
+            n = len(self._unmarked_left_out)
+            self.messages.append(
+                f'NOTE: {n} photo{"s" if n != 1 else ""} of people, places or events '
+                f'{"are" if n != 1 else "is"} not marked for the family site and '
+                f'{"were" if n != 1 else "was"} left out. Mark the ones to share with '
+                '`fha photoindex publish`, or set `site: photos: all` in fha.yaml to '
+                'show every photo.')
         self.build_graves_page()
         self.build_map_page()
         self.build_discoveries_page()

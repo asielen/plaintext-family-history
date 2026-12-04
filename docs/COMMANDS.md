@@ -806,6 +806,7 @@ Make your photo library searchable without opening Lightroom.
   fha photoindex gallery --person <p-id>  A clickable HTML page of the same photos
   fha photoindex triage --top 20       Un-filed photos to process next
   fha photoindex tag-person <p-id>     Tag a face across every copy
+  fha photoindex publish <photos or folder>   Mark photos for the family site
   fha photoindex set-summary <path> --text "..."   Update a photo's AI summary
 
 Photos are never renamed; identity lives in the embedded metadata.
@@ -886,6 +887,20 @@ Write a bare p-id keyword onto matched or explicit photos
 | `--from-face-tag` `TAG` | Tag every photo whose cached face region carries this name |
 | `--paths` `PATH [PATH ...]` | Tag these specific catalog paths |
 | `--dry-run` | Preview the candidate list without writing or prompting |
+
+### `fha photoindex publish`
+
+Mark photos for the family site (PUBLISH: Family Site), with an album or a related person, event or place
+
+| Argument | What it does |
+|---|---|
+| `--root` `PATH` | Archive root (overrides auto-detection) |
+| `PHOTO-OR-FOLDER [PHOTO-OR-FOLDER ...]` | Photos (as fha photoindex find prints them, or file paths) or folders |
+| `--album` `NAME` | Also write ALBUM: NAME (the site shows albums listed in fha.yaml site: albums:) |
+| `--related` `ID` | Also write RELATED: ID for a person, event or place the photo belongs with (repeatable) |
+| `--remove` | Take the marks off instead (PUBLISH, or only the --album / --related ones named) |
+| `--recursive` | Include photos in subfolders of a folder target |
+| `--dry-run` | Preview the changes without writing or prompting |
 
 ### `fha photoindex set-summary`
 

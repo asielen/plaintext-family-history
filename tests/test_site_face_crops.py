@@ -110,8 +110,11 @@ class FaceCropTests(_Base):
         return path
 
     def catalog(self, rel=WEDDING, *, who=(ME,), group=None, primary=1, source=None,
-                name='Ada Example', area=AREA, via='face-tag', color=(200, 30, 30)):
+                name='Ada Example', area=AREA, via='face-tag', color=(200, 30, 30), marked=True):
         self.image(rel, color)
+        if marked:   # a face is cut only from a photo marked for the family site (SPEC §21)
+            self.photos.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                                (rel, 'PUBLISH: Family Site'))
         self.photos.execute(
             'INSERT OR REPLACE INTO photos(path, mtime, size, source_id, group_id, is_primary) '
             'VALUES (?,?,?,?,?,?)', (rel, 1.0, 1, source, group, primary))
@@ -160,6 +163,11 @@ class FaceCropTests(_Base):
         self.photos.commit()
         self.build()
         self.assertNotIn('From a group photo.', self.page(f'persons/{ME}.html'))
+
+    def test_an_unmarked_snapshot_gives_no_face(self):
+        self.catalog(marked=False)
+        self.build()
+        self.assertEqual(self.faces(), [])
 
     def test_an_out_of_date_catalog_shows_no_face(self):
         self.catalog()

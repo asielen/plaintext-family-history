@@ -21,7 +21,7 @@ Any photo-shaped ask: "show me photos of X", "pictures of grandma", "which photo
 ## The contract for this skill
 
 - **Read-only.** This skill drafts no claims, edits no records, and **never writes to photo files itself.**
-- **The one adjacent write is a hand-off.** When the human identifies someone mid-conversation ("that's definitely Margaret"), the skill runs `fha photoindex tag-person`, and that tool's own preview and `[y/N]` prompt is the gate. The skill runs the command; the human answers the prompt. It never pre-answers it.
+- **The one adjacent write is a hand-off.** When the human identifies someone mid-conversation ("that's definitely Margaret"), the skill runs `fha photoindex tag-person`, and that tool's own preview and `[y/N]` prompt is the gate. The skill runs the command; the human answers the prompt. It never pre-answers it. The same goes for "put these on the family site": the skill runs `fha photoindex publish <photos or folder>` (with `--related <code>` or `--album <name>` when the human says where they belong), and that command's preview and `[y/N]` is the human's gate.
 - **No AI-pass entry.** Nothing here is written to any source record, so there is nothing to record in `ai_passes:`.
 - **Privacy.** Results are spoken to the archive's owner in the session. The gallery page is a private research page (unredacted, for the owner's own computer), so nothing produced here is for publication.
 
