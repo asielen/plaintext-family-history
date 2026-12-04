@@ -1976,7 +1976,7 @@
     {
       "path": "notes/home.md",
       "category": "skeleton",
-      "sha256": "27b085fe06cc063bda61576392f1c12f1c72e2a8bda7d7465b6cf7ecf68da791",
+      "sha256": "03edfe23f04ac75de7efb27fec5829612a86e94d592480b8584177be15d7ebbc",
       "spec_version": "2.61",
       "src": "archive-template/notes/home.md"
     },
