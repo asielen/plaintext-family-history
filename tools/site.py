@@ -338,6 +338,7 @@ from _lib import (
     claim_date_order_sql,
     place_hierarchy_at,
     place_tie_years,   # a claim's years at a place, as the place page shows them
+    place_spans, place_span_years,
     _place_country,
     census_country_key,
     COMPLETENESS_CHECK_LABELS,
@@ -7972,6 +7973,11 @@ class _SiteBuilder:
         # family came from", "Who overlapped", the family explorer) are gone
         # from the page; a Charts page of its own is the place for charts.
         family_tree = self._person_family_tree(pid, page_dir)
+        # Where the person lived (the place strip) and, with no written
+        # biography, the life story told from the records chapter by chapter.
+        lived = self._person_places_lived(pid, page_dir)
+        chapters = ([] if biography_html or not lived
+                    else self._life_chapters(timeline, lived))
 
         ctx = {
             'display_id': fmt_id_display(pid), 'name': name,
@@ -7985,6 +7991,8 @@ class _SiteBuilder:
             'family_sentences': self._person_family_sentences(pid, page_dir),
             'kinship': self._person_kinship(pid),
             'family_tree': family_tree,
+            'lived': lived,
+            'chapters': chapters,
             'summary': summary,
             # The page header (#606): one line of years and age, the
             # owner's summary, and a page with almost nothing on it says so.
@@ -9553,6 +9561,11 @@ class _SiteBuilder:
             rows = [r for r in rows
                     if normalize_id(str(r['id'])) not in self.restricted_claims
                     and not self._source_hard_restricted(r['source_id'])]
+        # A census is where the person lived, not an event in the life: it
+        # feeds the place strip beside the timeline and makes no line
+        # (TOOLING §12, "Where they lived").
+        visited_rows = rows      # a census still places the person for "Place history"
+        rows = [r for r in rows if not self._is_census_line(r)]
         # Family rows: her father's death and her children's births sit
         # between her own records, each saying how old she was
         # (`_lib.family_life_events`). A claim shown as a family row is not
@@ -9596,7 +9609,7 @@ class _SiteBuilder:
         # (standalone) page names only places that have a page. A context row
         # sorts after own and family rows on the same day.
         keep = None if self.linked else (lambda p: p in self.place_pages)
-        context = place_history_context(self.conn, place_visits_from_rows(rows, keep))
+        context = place_history_context(self.conn, place_visits_from_rows(visited_rows, keep))
         if keep:
             context = [c for c in context if keep(c['place_id'])]
         for c in context:
@@ -9686,6 +9699,130 @@ class _SiteBuilder:
         if entries:
             groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
         return groups
+
+    def _is_census_line(self, r) -> bool:
+        """A census claim, or a residence claim from a census record: where
+        the person was living, which the place strip shows, not an event the
+        timeline tells."""
+        if (r['type'] or '') == 'census':
+            return True
+        if (r['type'] or '') != 'residence' or not r['source_id']:
+            return False
+        row = self.conn.execute('SELECT source_type FROM sources WHERE id = ?',
+                                (r['source_id'],)).fetchone()
+        return row is not None and (row['source_type'] or '').strip().lower() == 'census'
+
+    @staticmethod
+    def _claim_years(date_edtf: str | None, date_min: str | None) -> tuple[int, int] | None:
+        """The years one record covers, for the span rule: both ends of a
+        span of years ("1869/1874"), else the year the date names ("1885~"
+        is 1885, "[..1920]" is 1920, a decade "188X" its first year).
+        None for an undated record."""
+        years = [int(y) for y in re.findall(r'\d{4}', str(date_edtf or ''))]
+        if '/' in str(date_edtf or '') and len(years) >= 2:
+            return (min(years[0], years[-1]), max(years[0], years[-1]))
+        if years:
+            return (years[0], years[0])
+        if date_min and str(date_min)[:4].isdigit():
+            return (int(str(date_min)[:4]),) * 2
+        return None
+
+    def _person_places_lived(self, pid: str, page_dir: Path) -> list[dict]:
+        """Where the person lived, as the place strip beside the timeline
+        draws it: the marks and spans of `_lib.place_spans` (TOOLING §12,
+        "Where they lived"), oldest first.
+
+        A mark is an accepted claim the page shows, about the person, with a
+        date and a place: a census or residence, and any other dated record
+        with a place (an occupation, the person's own birth, marriage or
+        burial). A suggested claim never counts, in any build. A birth,
+        marriage or death that is somebody else's (her son's birth record)
+        is not hers to place her by. On a shared build the claims are the
+        timeline's own: none that is restricted, on a withheld source, or
+        withheld for a living person's sake. A place is compared by its
+        registered id, else by its written text, and named the way the
+        timeline names it (a link only to a place with a page).
+
+        Returns [{'label' (Markup), 'years', 'lo', 'hi', 'anchor'}]."""
+        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
+            "c.source_id FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+            "AND c.date_edtf IS NOT NULL AND c.date_edtf != '' "
+            "AND ((c.place_id IS NOT NULL AND c.place_id != '') "
+            "     OR (c.place_text IS NOT NULL AND TRIM(c.place_text) != '')) "
+            f"{living_filter} ORDER BY c.id", (pid,)).fetchall()
+        marks = []
+        for r in rows:
+            if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
+                                    or self._source_hard_restricted(r['source_id'])):
+                continue
+            if r['type'] in _VITAL_LABELS or r['type'] == 'divorce':
+                if not claim_is_own_vital(self.conn, pid, r['id'], r['type'],
+                                          self._vital_subjects):
+                    continue
+            years = self._claim_years(r['date_edtf'], r['date_min'])
+            if years is None:
+                continue
+            key = r['place_id'] or ' '.join(str(r['place_text']).lower().split())
+            marks.append({'key': key, 'lo': years[0], 'hi': years[1],
+                          'label': (r['place_text'], r['place_id'])})
+        out = []
+        for i, s in enumerate(place_spans(marks), start=1):
+            text, lid = s['label']
+            out.append({'label': self._place_html(text, lid, page_dir),
+                        'years': place_span_years(s['lo'], s['hi']),
+                        'lo': s['lo'], 'hi': s['hi'], 'anchor': f'lived-{i}'})
+        return out
+
+    def _life_chapters(self, timeline: list[dict], lived: list[dict]) -> list[dict]:
+        """The life story told from the records, for a person with no
+        written biography: one chapter for each place the person lived (the
+        place strip's marks and spans), headed by the place and its years,
+        holding the timeline's lines from those years. A line from years no
+        place covers goes in a chapter of its own, headed by its years, and
+        undated lines come last. Each chapter says it was generated from the
+        records (TOOLING §12)."""
+        chapters: list[dict] = []
+        for group in timeline:
+            for e in group['entries']:
+                if e.get('kind') == 'context':
+                    continue
+                years = self._claim_years(e.get('date'), None)
+                if years is None:
+                    key, seg = 'undated', None
+                else:
+                    seg = next((s for s in lived if s['lo'] <= years[0] <= s['hi']), None)
+                    key = seg['anchor'] if seg else 'gap'
+                if not chapters or chapters[-1]['key'] != key:
+                    chapters.append({'key': key, 'place': seg, 'entries': [],
+                                     'lo': years[0] if years else None,
+                                     'hi': years[1] if years else None})
+                c = chapters[-1]
+                c['entries'].append(e)
+                if years:
+                    c['lo'], c['hi'] = min(c['lo'], years[0]), max(c['hi'], years[1])
+        for c in chapters:
+            if c['place'] is not None:
+                c['heading'] = c['place']['label']
+                c['years'] = c['place']['years']
+                c['anchor'] = c['place']['anchor']
+            elif c['key'] == 'undated':
+                c['heading'], c['years'], c['anchor'] = 'Undated', '', None
+            else:
+                c['heading'] = 'Where is not recorded'
+                c['years'] = place_span_years(c['lo'], c['hi'])
+                c['anchor'] = None
+        # A place lived in twice makes two chapters; only the first carries
+        # the strip's anchor.
+        seen = set()
+        for c in chapters:
+            if c['anchor'] in seen:
+                c['anchor'] = None
+            elif c['anchor']:
+                seen.add(c['anchor'])
+        return chapters
 
     def _family_events(self, pid: str) -> dict:
         """The family rows for one person's timeline, under this build's

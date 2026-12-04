@@ -140,8 +140,8 @@
   {#- The page's own menu (#606): plain words, one per section that is on
       the page. A section with nothing in it is not listed. -#}
   {%- set menu = [] %}
-  {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
-  {%- if person.timeline %}{% set _ = menu.append(('timeline', 'Timeline')) %}{% endif %}
+  {%- if person.timeline or person.lived %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
+  {%- if person.biography_html or person.chapters %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
   {%- if person.stories_html %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
   {%- if person.family_tree or person.family %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}{% endif %}
   {%- set _ = menu.append(('records', 'Records')) %}
@@ -150,13 +150,7 @@
   <nav class="page-menu" aria-label="On this page">{% for anchor, label in menu %}<a href="#{{ anchor }}">{{ label }}</a>{% endfor %}</nav>
   {%- endif %}
 
-  {% if person.biography_html or workbench %}
-  <h2 id="life-story">Biography{% if workbench %}
-    <a class="wb-fix" href="#" data-wb-open="tpl-edit-bio" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">edit&hellip;</a>{% endif %}</h2>
-  {% if person.biography_html %}<div class="prose">{{ person.biography_html }}</div>{% endif %}
-  {% endif %}
-
-  <h2 id="timeline">Timeline</h2>
+  <h2 id="timeline">Life at a glance</h2>
   {% if person.has_qa_badges %}
   {#- #130: a plain-language, one-time gloss for the "low confidence"/
       "unconfirmed" marks a Timeline entry (or, for low confidence, a
@@ -184,6 +178,17 @@
   {% endif %}
   {% if person.has_place_history %}
   <p class="note">Lines marked Place history are background about the places, not records of the family.</p>
+  {% endif %}
+  {#- Where the person lived (#606): the span rule's marks and spans, oldest
+      first, beside the timeline; each links to its chapter of the life
+      story when the page tells the life chapter by chapter. -#}
+  {% if person.lived or person.timeline %}<div class="glance">{% endif %}
+  {% if person.lived %}
+  <ol class="lived-strip" aria-label="Where {{ person.given }} lived">
+    {% for s in person.lived %}{% set ch = person.chapters | selectattr('anchor', 'equalto', s.anchor) | list %}
+    <li class="lived-{{ 'span' if s.lo != s.hi else 'mark' }}">{% if ch %}<a class="lived-jump" href="#chapter-{{ s.anchor }}" aria-label="Read this chapter">{{ s.years }}</a>{% else %}<span class="lived-years">{{ s.years }}</span>{% endif %} <span class="lived-place">{{ s.label }}</span></li>
+    {% endfor %}
+  </ol>
   {% endif %}
   {% if person.timeline %}
   <div class="timeline">
@@ -227,15 +232,38 @@
       </ul>
     {% endfor %}
   </div>
-  {% else %}
+  {% elif not person.lived %}
   <p class="empty">No dated events recorded yet.</p>
   {% endif %}
+  {% if person.lived or person.timeline %}</div>
+  <p class="note glance-note">Each line is something that happened in the life; the lighter lines are births, marriages and deaths in the close family. The list beside it is where the records place {{ person.given }}, worked out from censuses and other dated records, and a gap is years no record covers.</p>{% endif %}
   {% if workbench %}
   {#- No `persons` in data-wb-args: the fill below seeds the visible field, and
       collect() sends exactly what is on screen - a fixed arg would silently
       re-attach this person even after the human deleted them from the field. -#}
   <p><button class="btn btn-sm" data-wb-open="tpl-add-event" data-wb-fill="persons={{ person.display_id }}">Add a timeline event&hellip;</button>
     <span class="wb-later">timeline entries are claims - the form asks which source it comes from.</span></p>
+  {% endif %}
+
+  {#- Life story (#606): the written biography, or, with none, the life told
+      from the records chapter by chapter, one chapter for each place the
+      person lived, each saying it was generated. -#}
+  {% if person.biography_html or person.chapters or workbench %}
+  <h2 id="life-story">Life story{% if workbench %}
+    <a class="wb-fix" href="#" data-wb-open="tpl-edit-bio" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">edit&hellip;</a>{% endif %}</h2>
+  {% if person.biography_html %}<div class="prose">{{ person.biography_html }}</div>
+  {%- else %}
+  {% for c in person.chapters %}
+  <section class="life-chapter"{% if c.anchor %} id="chapter-{{ c.anchor }}"{% endif %}>
+    <h3>{{ c.heading }}{% if c.years %} <span class="chapter-years">{{ c.years }}</span>{% endif %}</h3>
+    <p class="note chapter-note">Generated from records, no biography written for this chapter yet.</p>
+    <ul class="chapter-lines">
+      {% for e in c.entries %}<li{% if e.kind == 'family' %} class="tl-family"{% endif %}><span class="chapter-date">{{ e.date }}</span> {% if e.kind in ('event', 'family') %}{{ e.sentence }}{% else %}{{ e.value }}{% if e.place and not e.place_redundant %} at {{ e.place }}{% endif %}{% endif %} {{ e.source_html }}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  {%- endif %}
   {% endif %}
 
   {% if person.recordings -%}

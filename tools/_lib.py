@@ -33351,3 +33351,51 @@ def browser_ext_capture_reload_note(archive_paths, repo_root: Path, *, dry_run: 
             if dry_run else 'The capture add-on was updated. In')
     return (f'{lead} chrome://extensions click the reload arrow on "{title}" '
             f'(do not remove it - that would delete its settings).')
+
+
+# ── Where a person lived: the span rule (TOOLING §12) ───────────────────────
+
+PLACE_SPAN_MAX_GAP = 20   # years two records at one place may stand apart and still join
+
+
+def place_spans(marks: list[dict]) -> list[dict]:
+    """Turn a person's dated places into the marks and spans a page draws:
+    the place strip beside a person's timeline, and any page that says who
+    lived where and when. One rule, written in TOOLING §12 ("Where they
+    lived"), so two pages never draw the same records two ways.
+
+    `marks` are {'key', 'label', 'lo', 'hi'}: one per record, `key` the place
+    as compared (a registered place's id, else its written text), `lo`/`hi`
+    the years the record covers (the same year for an ordinary date). The
+    caller has already left out what does not count: a suggested claim, an
+    undated one, one with no place, and anything the page may not show.
+
+    In date order, a mark joins the span before it when both are at the same
+    place, nothing between them places the person elsewhere, and the gap is
+    `PLACE_SPAN_MAX_GAP` (20) years or less (owner decision). Otherwise it
+    starts anew, so one record alone is a mark at its year, places that
+    alternate break each other's spans, and a gap the records do not cover
+    stays a gap. Returns [{'key', 'label', 'lo', 'hi', 'count'}] in date
+    order; `count` is how many records back it. Ties sort by place key, so
+    two builds give the same answer."""
+    out: list[dict] = []
+    for m in sorted(marks, key=lambda m: (m['lo'], m['hi'], str(m['key']))):
+        last = out[-1] if out else None
+        if (last is not None and last['key'] == m['key']
+                and m['lo'] - last['hi'] <= PLACE_SPAN_MAX_GAP):
+            last['hi'] = max(last['hi'], m['hi'])
+            last['count'] += 1
+            continue
+        out.append({'key': m['key'], 'label': m['label'], 'lo': m['lo'],
+                    'hi': m['hi'], 'count': 1})
+    return out
+
+
+def place_span_years(lo: int, hi: int) -> str:
+    """"1880" for a mark, "1869 to 86" for a span inside one century, and
+    "1898 to 1903" across two."""
+    if lo == hi:
+        return str(lo)
+    if lo // 100 == hi // 100:
+        return f'{lo} to {hi % 100:02d}'
+    return f'{lo} to {hi}'

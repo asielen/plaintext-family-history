@@ -736,6 +736,27 @@ a.ftree-node:hover { border-color: var(--link); }
               padding-left: var(--space-3); border-left: 1px dotted var(--rule-strong); }
 .ftree-key { font-size: var(--text-xs); }
 @media print { .ftree-mode, .ftree-label { display: none; } }
+
+/* Life at a glance: where the person lived (.lived-strip) beside the
+   timeline. A span sits on a thick ink rule, a single record on a hairline,
+   so the difference never rests on colour. The life story's generated
+   chapters follow the same places. */
+.glance { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: 0 var(--space-6);
+          align-items: start; }
+@media (max-width: 40rem) { .glance { grid-template-columns: minmax(0, 1fr); } }
+.lived-strip { list-style: none; margin: var(--space-2) 0; padding: 0; font-size: var(--text-sm); }
+.lived-strip li { padding: var(--space-2) 0 var(--space-2) var(--space-3); margin-bottom: var(--space-2);
+                  border-left: 1px solid var(--rule-strong); }
+.lived-strip li.lived-span { border-left: var(--rule-heavy); }
+.lived-years, .lived-jump { display: block; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lived-place { color: var(--ink-soft); }
+.glance-note, .chapter-note { font-size: var(--text-xs); }
+.life-chapter h3 .chapter-years { font-family: var(--font-sans); font-weight: 400; font-size: var(--text-base);
+                                  color: var(--muted); }
+.chapter-lines { list-style: none; padding: 0; margin: var(--space-2) 0 var(--space-5); }
+.chapter-lines li { padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
+.chapter-lines li.tl-family { color: var(--ink-soft); font-size: var(--text-sm); }
+.chapter-date { font-weight: 700; margin-right: var(--space-2); font-variant-numeric: tabular-nums; }
 .thin-invite { background: var(--surface); padding: var(--space-4) var(--space-5); max-width: var(--measure-prose); }
 .page-menu { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); margin: var(--space-6) 0 0;
              padding: var(--space-2) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);

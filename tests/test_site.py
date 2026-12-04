@@ -204,6 +204,14 @@ class _Base(unittest.TestCase):
     def _read(self, relpath):
         return (self.out_dir / relpath).read_text(encoding='utf-8')
 
+    @staticmethod
+    def _timeline_part(html):
+        """Just the timeline's own lines: the place strip beside it and the
+        life story's chapters repeat places and lines from it."""
+        start = html.index('<div class="timeline">')
+        end = html.find('<p class="note glance-note">', start)
+        return html[start:end if end != -1 else len(html)]
+
 
 class SourcePageTests(_Base):
     def test_source_page_has_citation_claims_and_status(self):
@@ -495,7 +503,7 @@ class PersonPageTests(_Base):
                '## Stories\nA tale worth keeping.\n')
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', body=bio)
         self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', tier='stub')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='other')
         self._seed_source('s-2222222222', 'Marriage Record', source_type='vital-record',
                           people=('p-aaaaaaaaaa',))
         self._seed_claim('c-1111111111', 's-1111111111', 'birth', 'Born about 1840',
@@ -513,8 +521,8 @@ class PersonPageTests(_Base):
         self._setup_thomas()
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Biography</h2>', html)
-        self.assertIn('Timeline</h2>', html)
+        self.assertIn('Life story</h2>', html)
+        self.assertIn('Life at a glance</h2>', html)
         self.assertIn('Husband of', html)        # the family sentences
         self.assertIn('Sources</h2>', html)
         # Summary block from accepted vitals
@@ -709,7 +717,7 @@ class PersonPageTests(_Base):
         # parked/"unconfirmed" only ever reaches linked or workbench
         # pages (never standalone), so this exercises that surface.
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived in Fairview',
                          status='suggested', date_edtf='1900', reviewed='2026-08-20',
                          persons=('p-aaaaaaaaaa',))
@@ -740,13 +748,13 @@ class PersonPageTests(_Base):
         # earlier ("moved to Millbrook to farm @ Millbrook"). Only append the
         # tag when the sentence does NOT already contain the place text.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook to farm', status='accepted',
                          date_edtf='1900', place_text='Millbrook',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook to farm', html)
         self.assertNotIn('@ Millbrook', html)
         # Not duplicated as a second, separate mention either.
@@ -775,13 +783,13 @@ class PersonPageTests(_Base):
         # place is the same one said twice, so the trailing mention still has
         # to go - the comma is not a second fact.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook NY to farm', status='accepted',
                          date_edtf='1900', place_text='Millbrook, NY',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook NY to farm', html)
         self.assertNotIn('at Millbrook, NY', html)
 
@@ -808,13 +816,13 @@ class PersonPageTests(_Base):
         # separate, structured summary row that also prints the place, which
         # would double-count "Millbrook" for a reason unrelated to this bug.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'The birth certificate was delivered at the Grange Hall '
                          'in Millbrook', status='accepted', date_edtf='1900',
                          place_text='Millbrook, New York', persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('The birth certificate was delivered at the Grange Hall '
                       'in Millbrook, New York', html)     # remainder appended, not dropped
         self.assertNotIn('at Millbrook, New York', html)  # never a second, separate "at" tag
@@ -840,13 +848,13 @@ class PersonPageTests(_Base):
         # used to read as though "to farm" were somewhere in Dutchess
         # County rather than the county being a fact about Millbrook.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook to farm', status='accepted',
                          date_edtf='1900', place_text='Millbrook, Dutchess County, New York',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook, Dutchess County, New York to farm', html)
         self.assertNotIn('Moved to Millbrook to farm, Dutchess County, New York', html)  # not appended past "to farm"
         self.assertNotIn('at Millbrook, Dutchess County, New York', html)  # not a second "at" repeat
@@ -867,14 +875,14 @@ class PersonPageTests(_Base):
         # end of the sentence (after "at age 79") - the old placement would
         # have made "at age 79" read as part of the Cook County qualifier.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Resided at the family home as of the 1920 census, at age 79',
                          status='accepted', date_edtf='1920',
                          place_text='the family home, Cook County, Illinois',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Resided at the family home, Cook County, Illinois as of the '
                       '1920 census, at age 79', html)             # remainder sits right after the mention
         self.assertNotIn('at age 79, Cook County, Illinois', html)  # not appended past the whole sentence
@@ -896,14 +904,14 @@ class PersonPageTests(_Base):
         # "remainder" the way a hierarchy does, so this shape keeps its
         # full-suppress-when-matched behavior even with no place_id here.)
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'Traveled through Italy (Rome, Milan) and France (Paris, Lyon) '
                          'in 1920', status='accepted', date_edtf='1920',
                          place_text='Italy and France (Rome, Milan, Paris, Lyon)',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Traveled through Italy (Rome, Milan) and France (Paris, Lyon) in 1920', html)
         self.assertNotIn('at Italy and France (Rome, Milan, Paris, Lyon)', html)
         self.assertEqual(html.count('Italy'), 1)   # named once, not doubled
@@ -991,12 +999,12 @@ class PersonPageTests(_Base):
         # comma, so the tag never suppressed and the compound name printed
         # twice for no reason the sentence's own wording explains.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'immigration',
                          'Born in Trinidad, and Tobago', status='accepted', date_edtf='1900',
                          place_text='Trinidad and Tobago, Caribbean', persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Born in Trinidad, and Tobago', html)
         self.assertNotIn('at Trinidad and Tobago, Caribbean', html)
         self.assertEqual(html.count('Trinidad'), 1)   # named once, not doubled
@@ -1045,13 +1053,13 @@ class PersonPageTests(_Base):
         # after "Washington", not vanish and not print as a second, separate
         # "at Washington, D.C." tag.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'event',
                          'Attended a ceremony in Washington while visiting',
                          status='accepted', date_edtf='1900',
                          place_text='Washington, D.C.', persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Attended a ceremony in Washington, D.C. while visiting', html)
         self.assertNotIn('while visiting at Washington, D.C.', html)  # not a second, separate trailing tag
         self.assertEqual(html.count('Washington'), 1)
@@ -1075,13 +1083,13 @@ class PersonPageTests(_Base):
         # misattribution bug itself is identical either way.) The fix
         # splices the remainder in immediately after "Millbrook".
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'She moved from Millbrook to Boston', status='accepted',
                          date_edtf='1900', place_text='Millbrook, Dutchess County, New York',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('She moved from Millbrook, Dutchess County, New York to Boston', html)
         self.assertNotIn('to Boston, Dutchess County, New York', html)  # never misattributed to Boston
         self.assertEqual(html.count('Millbrook'), 1)
@@ -1100,13 +1108,13 @@ class PersonPageTests(_Base):
         # from the rendered remainder entirely, with no link anywhere on an
         # unlinkable claim to recover it.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook', status='accepted', date_edtf='1900',
                          place_text='Millbrook (formerly Oakville), Dutchess County, New York',
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
-        html = self._read('persons/p-aaaaaaaaaa.html')
+        html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to Millbrook (formerly Oakville), Dutchess County, New York', html)
         self.assertEqual(html.count('Millbrook'), 1)   # named once, not doubled
 
@@ -1190,7 +1198,7 @@ class PersonPageTests(_Base):
         # Here date_min order is 1930, 1945, 1950 but decade order is
         # 1930s, 1940s, 1930s - exactly that shape.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived in Millbrook',
                          status='accepted', date_edtf='1930', date_min='1930-01-01',
                          persons=('p-aaaaaaaaaa',))
@@ -1220,7 +1228,7 @@ class PersonPageTests(_Base):
         # (verified separately) - the gap is template-side: give that group
         # its own explicit "Undated" heading.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence', 'Lived in Millbrook',
                          status='accepted', date_edtf='1930', persons=('p-aaaaaaaaaa',))
         self._seed_claim('c-2222222222', 's-1111111111', 'occupation', 'Worked as a farmer',
@@ -1245,7 +1253,7 @@ class PersonPageTests(_Base):
         # "Undated" headings on one page. Every dateless entry belongs to one
         # group, at the end.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'occupation', 'Unreadable date entry',
                          status='accepted', date_edtf='circa 1870', date_min='1870-01-01',
                          persons=('p-aaaaaaaaaa',))
@@ -4642,7 +4650,7 @@ class TimelinePlaceHistoryTests(_Base):
 
     def _seed(self, years, *, history=None):
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
-        self._seed_source('s-1111111111', 'Census')
+        self._seed_source('s-1111111111', 'Letters home', source_type='letter')
         self.conn.execute(
             'INSERT INTO places(id, name, hierarchy) VALUES (?,?,?)',
             ('l-1111111111', 'Fairview', 'Fairview, Breton Co., Kansas, USA'))
@@ -4904,12 +4912,12 @@ class PlacePageTests(_Base):
         # its link would have left this person page with no route to the
         # place at all.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Fairview')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Lived in Fairview', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Lived in <a href="../places/l-1111111111.html">Fairview</a>', person_html)
         self.assertEqual(person_html.count('Fairview'), 1)          # named once, not doubled
         self.assertNotIn(' at <a href="../places/l-1111111111.html">', person_html)
@@ -4921,13 +4929,13 @@ class PlacePageTests(_Base):
         # place name and every piece has to be escaped, or a claim someone
         # typed with angle brackets in it becomes markup.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Fairview')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   '<b>Lived</b> in Fairview & <i>farmed</i>',
                                   ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('&lt;b&gt;Lived&lt;/b&gt; in '
                       '<a href="../places/l-1111111111.html">Fairview</a> '
                       '&amp; &lt;i&gt;farmed&lt;/i&gt;', person_html)
@@ -4939,12 +4947,12 @@ class PlacePageTests(_Base):
         # place (and its link) off the page. Losing a fact is worse than
         # repeating one, so this claim keeps its trailing place.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Hampton')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Married at Southampton', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Married at Southampton at '
                       '<a href="../places/l-1111111111.html">Hampton</a>', person_html)
 
@@ -4971,12 +4979,12 @@ class PlacePageTests(_Base):
         # `_place_trailing_remainder`'s docstring for why that link is what
         # makes suppression safe only in this (place_id-present) case.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Millbrook, Dutchess County, New York')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Moved to Millbrook', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Moved to <a href="../places/l-1111111111.html">Millbrook</a>',
                       person_html)
         self.assertNotIn('Dutchess County', person_html)   # qualifier not force-printed
@@ -5001,12 +5009,12 @@ class PlacePageTests(_Base):
         # unlinked prose and the full trailing tag - itself linked to the
         # place page, exactly where the link belongs - prints instead.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Washington, D.C.')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Met George Washington while visiting', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Met George Washington while visiting at '
                       '<a href="../places/l-1111111111.html">Washington, D.C.</a>', person_html)
         self.assertNotIn('Met George <a href="../places/l-1111111111.html">', person_html)
@@ -5025,12 +5033,12 @@ class PlacePageTests(_Base):
         # confusingly narrow link a reader would not expect. The fix hangs
         # the link on the complete coordinated expression.
         self._seed_person('p-aaaaaaaaaa', 'Jane')
-        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Census', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_place('l-1111111111', 'Trinidad and Tobago, Caribbean')
         self._seed_claim_at_place('c-1111111111', 's-1111111111', 'l-1111111111',
                                   'Born in Trinidad and Tobago', ('p-aaaaaaaaaa',))
         self._run(linked=True)
-        person_html = self._read('persons/p-aaaaaaaaaa.html')
+        person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
         self.assertIn('Born in <a href="../places/l-1111111111.html">Trinidad and Tobago</a>',
                       person_html)
         self.assertNotIn('</a> and Tobago', person_html)   # link isn't cut short at "Trinidad"
@@ -8496,7 +8504,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok')
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Biography</h2>', html)
+        self.assertIn('Life story</h2>', html)
         self.assertIn('crossed the plains twice', html)
         self.assertIn('Research Notes</h2>', html)
         self.assertIn('Carrow County probate index', html)
@@ -8516,7 +8524,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         res = self._run(linked=False)
         self.assertEqual(res['status'], 'ok')
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Biography</h2>', html)
+        self.assertIn('Life story</h2>', html)
         self.assertIn("father's farm", html)
         self.assertNotIn('Research Notes</h2>', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
@@ -12657,7 +12665,7 @@ class TimelineFamilyRowsTests(_Base):
     def _timeline(self, *, linked=False):
         self._run(linked=linked)
         page = self._read(f'persons/{self.M}.html')
-        start = page.index('Timeline</h2>')
+        start = page.index('Life at a glance</h2>')
         return page[start:page.index('</div>', page.index('class="timeline"', start))]
 
     def test_parent_death_shows_with_age(self):
@@ -13485,7 +13493,8 @@ class MergedDuplicateClaimTests(_Base):
         self._seed_person(self.DUP, 'Lars Quistdup', living='false', surname='Quistdup')
         self._merge(self.DUP, self.LARRY)
         self._seed_person(self.GRANDPA, 'Grandpa Gone', surname='Gone')
-        self._seed_source('s-1111111111', 'Household census', people=(self.GRANDPA,))
+        self._seed_source('s-1111111111', 'Household census', people=(self.GRANDPA,),
+                          source_type='other')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence', self.SECRET,
                          date_edtf='1950', persons=(self.GRANDPA, self.DUP))
         self._seed_source('s-2222222222', 'Wedding register')

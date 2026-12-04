@@ -247,7 +247,7 @@ class SharedSiteTests(_SiteBase):
 
     def timeline(self, pid):
         html = self.page(f'persons/{pid}.html')
-        return html.split('Timeline</h2>', 1)[1] if 'Timeline</h2>' in html else html
+        return html.split('Life at a glance</h2>', 1)[1] if 'Life at a glance</h2>' in html else html
 
     def test_a_birth_naming_a_living_godparent_is_shown_without_him(self):
         self.seed()
@@ -382,7 +382,13 @@ class SharedSiteTests(_SiteBase):
 
     def test_a_census_naming_a_living_grandson_stays_on_the_dead_heads_page(self):
         self.census()
-        self.assertIn('1940-04-01', self.timeline(CALVIN))
+        # A census makes no timeline line (it feeds the place strip): the
+        # strip places him in 1940, and names no one else on the record.
+        page = self.page(f'persons/{CALVIN}.html')
+        strip = page[page.index('class="lived-strip"'):]
+        strip = strip[:strip.index('</ol>')]
+        self.assertIn('1940', strip)
+        self.assertNotIn('Pip', strip)
         # Its source is cited by name and linked, not withheld.
         self.assertIn('s-8888888888.html', self.page(f'persons/{CALVIN}.html'))
 
