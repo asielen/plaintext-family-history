@@ -64,6 +64,10 @@
   </div>
   {%- endif %}
 
+  {%- if f.chart_href %}
+  <p class="ftree-links"><a href="{{ f.chart_href }}">See this family in a chart</a></p>
+  {%- endif %}
+
   <p class="note family-cite">Cite this page: {{ site_title }}, &ldquo;{{ f.title }}, family group.&rdquo;{% if f.updated %} Last updated {{ f.updated }}.{% endif %}</p>
 </article>
 {% endblock %}

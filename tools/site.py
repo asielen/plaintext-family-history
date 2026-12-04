@@ -11892,11 +11892,20 @@ class _SiteBuilder:
             children = self._family_children(husband, wife, page_dir)
             title = f"{h['name']} & {w['name']}"
             h['role'], w['role'] = self._family_roles(husband, wife)[1]
+            # "See this family in a chart": the Charts page's Descendants,
+            # starting from the first person named, when the charts can
+            # start from them.
+            chart = self._chart_people()
+            chart_href = None
+            for who in (husband, wife):
+                if chart is not None and who in chart['people'] and not chart['people'][who].get('pv'):
+                    chart_href = f'../charts.html#start={who}&type=descendants'
+                    break
             self._write_page(path, 'family.html', {
                 'root_prefix': '..',
                 'family': {'title': title, 'husband': h, 'wife': w,
                            'marriage': self._couple_marriage(husband, wife, page_dir),
-                           'children': children,
+                           'children': children, 'chart_href': chart_href,
                            'updated': _long_date(self._family_updated(husband, wife))},
             })
 

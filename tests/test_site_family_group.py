@@ -86,6 +86,13 @@ class FamilyGroupTests(_Base):
         self.assertIn('href="p-cccccccccc_p-jjjjjjjjjj.html">With Harriet Webb', page)
         self.assertIn('Last updated 4 March 2026.', page)
 
+    def test_the_sheet_links_the_family_in_a_chart(self):
+        self._couple()
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertIn('href="../charts.html#start=p-aaaaaaaaaa&amp;type=descendants"', page)
+        self.assertIn('See this family in a chart', page)
+
     def test_living_and_restricted_children(self):
         self._couple()
         self._run(linked=False)
