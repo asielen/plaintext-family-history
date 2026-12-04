@@ -72,9 +72,20 @@ def _section(page: str, heading: str) -> str:
     return m.group(0) if m else ''
 
 
+def _rows(section: str) -> list[str]:
+    """Each person's row of "Who was here, when" as its words."""
+    return [' '.join(re.sub(r'<[^>]+>', ' ', m).split())
+            for m in re.findall(r'<div class="who-row(?! who-axis)[^"]*">(.*?)</div>', section, re.S)]
+
+
 def _person_line(section: str, pid: str) -> str:
-    m = re.search(rf'<li>[^\n]*?{pid}\.html[^\n]*?</li>', section)
-    return re.sub(r'<[^>]+>', '', m.group(0)) if m else ''
+    m = re.search(rf'<div class="who-row[^"]*">((?:(?!</div>).)*?{pid}\.html.*?)</div>',
+                  section, re.S)
+    return ' '.join(re.sub(r'<[^>]+>', ' ', m.group(1)).split()) if m else ''
+
+
+def _row_of(section: str, name: str) -> str:
+    return next((r for r in _rows(section) if r.startswith(name)), '')
 
 
 def _add_claims(root: Path, source_rel: str, claim_yaml: str) -> None:
@@ -167,8 +178,11 @@ class SharedFarmPageTests(unittest.TestCase):
 
     def test_a_deceased_residents_ties_and_years(self):
         line = _person_line(_section(self.farm, 'Who was here'), THOMAS)
-        self.assertIn('Thomas Edward Hartley: lived 1890–1895, buried 1920', line)
-        self.assertIn('Hartley family notes', line)       # the record that says so
+        self.assertIn('lived 1890–1895, buried 1920', line)
+        # The two residences five years apart join into one bar (the span
+        # rule); the record that says so is in the page's Sources.
+        self.assertIn('1890 to 95', line)
+        self.assertIn('Hartley family notes', _section(self.farm, 'Sources'))
 
     def test_a_living_resident_appears_nowhere_on_the_page(self):
         for text in (CAROL, 'Carol Anne Simmons', 'Carol at the farm', 'rented the farmhouse'):
@@ -199,8 +213,8 @@ class SharedFarmPageTests(unittest.TestCase):
         self.assertNotIn('People associated', self.fairview)
 
     def test_two_weddings_read_as_two_dates_not_a_span(self):
-        line = re.sub(r'<[^>]+>', '', _section(self.fairview, 'Who was here'))
-        self.assertIn('Calvin George Hartley: married 1898, 1903', line)
+        line = _row_of(_section(self.fairview, 'Who was here'), 'Calvin George Hartley')
+        self.assertIn('married 1898, 1903', line)
 
 
 class LinkedFarmPageTests(unittest.TestCase):
@@ -223,7 +237,7 @@ class LinkedFarmPageTests(unittest.TestCase):
     def test_the_preview_shows_everyone_and_every_source(self):
         people = _section(self.farm, 'Who was here')
         self.assertIn('lived 1890–1895, buried 1920', _person_line(people, THOMAS))
-        self.assertIn('Carol Anne Simmons: lived 1985', re.sub(r'<[^>]+>', '', people))
+        self.assertIn('lived 1985', _row_of(people, 'Carol Anne Simmons'))
         sources = _section(self.farm, 'Sources')
         self.assertIn('Obituary - James Robert Bradford', sources)
         self.assertIn('Marriage certificate - Calvin Hartley', sources)

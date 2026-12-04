@@ -4887,7 +4887,7 @@ class PlacePageTests(_Base):
                                'Buried in the cemetery', '1880', ('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._read('places/l-1111111111.html')
-        self.assertIn('Through the years', html)
+        self.assertIn('<h2>Timeline</h2>', html)
         self.assertIn('Buried in the cemetery', html)
         self.assertIn('at <a href="l-2222222222.html">', html)
 
@@ -4906,7 +4906,7 @@ class PlacePageTests(_Base):
         self._seed_dated_claim('c-2222222222', 's-1111111111', 'l-2222222222', 'Buried 1859', '1859')
         self._run(linked=False)
         for page in ('places/l-1111111111.html', 'places/l-2222222222.html'):
-            rows = {v: r for r in re.findall(r'<tr[^>]*>(.*?)</tr>', self._read(page), re.S)
+            rows = {v: r for r in re.findall(r'<li[^>]*>(.*?)</li>', self._read(page), re.S)
                     for v in ('Buried 2001', 'Buried 1859') if v in r}
             self.assertNotIn('then called', rows['Buried 2001'], page)
             self.assertIn('then called Fairview, Kansas Territory', rows['Buried 1859'], page)
@@ -4925,7 +4925,7 @@ class PlacePageTests(_Base):
                                    'Lived 2001', '2001')
         self._run(linked=False)
         for lid, hierarchy in places:
-            row = next(r for r in re.findall(r'<tr[^>]*>(.*?)</tr>',
+            row = next(r for r in re.findall(r'<li[^>]*>(.*?)</li>',
                                              self._read(f'places/{lid}.html'), re.S)
                        if 'Lived 2001' in r)
             self.assertNotIn('then called', row, hierarchy)
@@ -4938,7 +4938,7 @@ class PlacePageTests(_Base):
         self._run(linked=True)
         html = self._read('places/l-1111111111.html')
         by_value = {}
-        for row in re.findall(r'<tr[^>]*>(.*?)</tr>', html, re.S):
+        for row in re.findall(r'<li[^>]*>(.*?)</li>', html, re.S):
             for v in ('Lived in 1859', 'Lived in 1880', 'Lived across'):
                 if v in row:
                     by_value[v] = row
@@ -4953,7 +4953,7 @@ class PlacePageTests(_Base):
         self._seed_dated_claim('c-3333333333', 's-1111111111', 'l-1111111111', 'EventC undated', '')
         self._run(linked=True)
         html = self._read('places/l-1111111111.html')
-        body = html.split('Through the years', 1)[1]
+        body = html.split('<h2>Timeline</h2>', 1)[1]
         a, name, b, c = (body.index(x) for x in
                          ('EventA 1857', 'Called Fairview, Kansas Territory', 'EventB 1858', 'EventC undated'))
         self.assertTrue(a < name < b < c)

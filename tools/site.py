@@ -5080,6 +5080,68 @@ def _place_tie_when(word: str, spans: list) -> str:
     return ', '.join(texts)
 
 
+# How many names a Key facts row on a place page lists before "and 6 more".
+_FACT_NAMES_MAX = 6
+
+
+def _who_axis(lo: int, hi: int) -> tuple[int, int, list[int]]:
+    """The shared year axis of a place's "Who was here, when": (first year,
+    the year after the last, the years to label). It starts and ends on a
+    round year and labels every 10, 20, 25, 50, 100 or 200 years, the
+    smallest step that needs no more than eight labels, so a town known for
+    two centuries reads as easily as a house known for twenty years."""
+    for step in (10, 20, 25, 50, 100, 200):
+        start = (lo // step) * step
+        end = -(-(hi + 1) // step) * step
+        if (end - start) // step <= 8:
+            break
+    return start, end, list(range(start, end + 1, step))
+
+
+def _merged_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The years a place page's chart draws for everyone together, oldest
+    first, a span joined to the next only where the two overlap or touch.
+    It adds no year the chart does not draw, so a gap stays a gap."""
+    merged: list[list[int]] = []
+    for lo, hi in sorted(spans):
+        if merged and lo <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+    return [(lo, hi) for lo, hi in merged]
+
+
+def _family_years(spans: list[tuple[int, int]]) -> str:
+    """"Family here" on a place's page: `_merged_spans` in words ("1871 to
+    85, 1895 to 1903, 1948")."""
+    return ', '.join(place_span_years(lo, hi) for lo, hi in _merged_spans(spans))
+
+
+def _home_years(spans: list[tuple[int, int]]) -> int:
+    """"Home, N years" at the head of a place's page: the years between the
+    first and last year of each joined span the chart draws, added up. A
+    single record adds none, so the number never rests on a year no two
+    records bracket."""
+    return sum(hi - lo for lo, hi in _merged_spans(spans))
+
+
+# A block of place prose that is not a paragraph of words: a picture, a
+# heading, a list item, a quote, a table row or a comment.
+_NOT_PROSE_RE = re.compile(r'^(?:!\[\[|#|[-*+][ \t]|\d+[.)][ \t]|>|\||<!--)')
+
+
+def _summary_paragraph(text: str) -> tuple[str, str]:
+    """(the summary, the rest) of a place page's `## Description` (SPEC §9):
+    the first paragraph of words, skipping any picture, heading, list,
+    quote or table before it, and every other block in its order. ('', the
+    text) when it holds no paragraph of words."""
+    blocks = [b for b in re.split(r'\n[ \t]*\n', text.strip()) if b.strip()]
+    for i, block in enumerate(blocks):
+        if not _NOT_PROSE_RE.match(block.lstrip()):
+            return block, '\n\n'.join(blocks[:i] + blocks[i + 1:])
+    return '', '\n\n'.join(blocks)
+
+
 def _place_span_text(lo: int | None, hi: int | None) -> str:
     """'1900', '1900\u20131910', 'from 1900', 'by 1910' or ''."""
     if lo is not None and hi is not None:
@@ -5789,6 +5851,10 @@ class _SiteBuilder:
         # place id -> (people, records) its page lists, filled as place pages
         # are built and read by the Places and Sources indexes.
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
+        # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
+        self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
+        # `_search_organizations`'s memo, read by the place pages and the search file.
+        self._organizations_cache: list[dict] | None = None
         self._index_entries: dict | None = None   # `_search_entries`, once per build
         # How many claims each source page shows, for the Sources index's
         # record cards (filled as source pages are built, before the index).
@@ -9957,6 +10023,20 @@ class _SiteBuilder:
             'directions_url': f'https://www.openstreetmap.org/directions?to={lat}%2C{lon}',
         }
 
+    @staticmethod
+    def _map_embed_url(lat: float | None, lon: float | None) -> str | None:
+        """The embedded OpenStreetMap view a place or event page shows beside
+        its Key facts (owner decision, review 2026-07-16): a town-scale
+        window around one pin, or None without coordinates. It needs the
+        internet and is an empty frame without it; the page's map link
+        always works."""
+        if lat is None or lon is None:
+            return None
+        d_lat, d_lon = 0.03, 0.05
+        return ('https://www.openstreetmap.org/export/embed.html'
+                f'?bbox={lon - d_lon}%2C{lat - d_lat}%2C{lon + d_lon}%2C{lat + d_lat}'
+                f'&layer=mapnik&marker={lat}%2C{lon}')
+
     def _grave_place(self, burial: sqlite3.Row, page_dir: Path) -> dict | None:
         """Where one picked burial is, for the person page and the graves
         list: the registered place with its hierarchy and links, or the
@@ -10791,8 +10871,24 @@ class _SiteBuilder:
 
     def _person_places_lived(self, pid: str, page_dir: Path) -> list[dict]:
         """Where the person lived, as the place strip beside the timeline
-        draws it: the marks and spans of `_lib.place_spans` (TOOLING §12,
-        "Where they lived"), oldest first.
+        draws it: the marks and spans of `_person_place_spans`, oldest first,
+        each named the way the timeline names a place (a link only to a
+        place with a page).
+
+        Returns [{'label' (Markup), 'years', 'lo', 'hi'}]."""
+        out = []
+        for s in self._person_place_spans(pid):
+            text, lid = s['label']
+            out.append({'label': self._place_html(text, lid, page_dir),
+                        'years': place_span_years(s['lo'], s['hi']),
+                        'lo': s['lo'], 'hi': s['hi']})
+        return out
+
+    def _person_place_spans(self, pid: str, fold_addresses: bool = True) -> list[dict]:
+        """The marks and spans of `_lib.place_spans` (TOOLING §12, "Where
+        they lived") for one person, oldest first. The person page's place
+        strip and a place page's "Who was here, when" both read this, so the
+        two pages never draw the same records two ways.
 
         A mark is an accepted claim the page shows, about the person, with a
         date and a place: a census or residence, and any other dated record
@@ -10802,10 +10898,18 @@ class _SiteBuilder:
         is not hers to place her by. On a shared build the claims are the
         timeline's own: none that is restricted, on a withheld source, or
         withheld for a living person's sake. A place is compared by its
-        registered id, else by its written text, and named the way the
-        timeline names it (a link only to a place with a page).
+        registered id, else by its written text. A restricted place is its
+        nearest public parent, or no place (`_shared_place`).
 
-        Returns [{'label' (Markup), 'years', 'lo', 'hi'}]."""
+        With `fold_addresses` (the person page, and a town's page) an
+        address counts as the town it is in. An address's own page asks with
+        it off, so the house's page can draw who lived at the house.
+
+        Returns [{'key', 'label' ((text, l-id)), 'lo', 'hi', 'count'}];
+        `key` is the l-id when the place is registered. Memoized per build."""
+        memo_key = (pid, fold_addresses)
+        if memo_key in self._place_spans_cache:
+            return self._place_spans_cache[memo_key]
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
@@ -10836,7 +10940,7 @@ class _SiteBuilder:
             lid = lid or None
             if not lid and not (text and str(text).strip()):
                 continue
-            if lid and lid in self.place_meta and lid not in parents:
+            if fold_addresses and lid and lid in self.place_meta and lid not in parents:
                 # An address (a place within another, with none inside it)
                 # counts as the town it is in: the strip says Fairview, not
                 # the house on North 5th Street.
@@ -10847,13 +10951,9 @@ class _SiteBuilder:
             marks.append({'key': key, 'lo': years[0], 'hi': years[1],
                           'when': r['date_min'] or '',
                           'label': (None if lid != r['place_id'] else text, lid)})
-        out = []
-        for s in place_spans(marks):
-            text, lid = s['label']
-            out.append({'label': self._place_html(text, lid, page_dir),
-                        'years': place_span_years(s['lo'], s['hi']),
-                        'lo': s['lo'], 'hi': s['hi']})
-        return out
+        spans = place_spans(marks)
+        self._place_spans_cache[memo_key] = spans
+        return spans
 
     def _family_events(self, pid: str) -> dict:
         """The family rows for one person's timeline, under this build's
@@ -14052,7 +14152,11 @@ class _SiteBuilder:
         A person counts only through a claim about them (`_lib.claim_subjects`),
         so a witness at a wedding is not listed as married here. A shared build
         names nobody living, unknown or restricted, and a claim it shows
-        without its wording adds no one. Oldest first, undated people last."""
+        without its wording adds no one. Oldest first, undated people last.
+
+        Returns [{'pid', 'html', 'ties'}]; `ties` names
+        each tie with its own dates, so two weddings read "married 1898,
+        1903" under the bar that spans them."""
         found: dict[str, dict] = {}
         for order, c in enumerate(claim_rows):
             if c['status'] != 'accepted':
@@ -14089,55 +14193,120 @@ class _SiteBuilder:
 
         people = []
         for pid, entry in found.items():
+            ordered = sorted(entry['ties'].items(), key=tie_key)
             ties = ', '.join(
-                f'{word} {_place_tie_when(word, spans)}'.rstrip()
-                for word, (spans, _o) in sorted(entry['ties'].items(), key=tie_key))
+                f'{word} {_place_tie_when(word, spans)}'.rstrip() for word, (spans, _o) in ordered)
             first = first_year([y for spans, _o in entry['ties'].values() for y in spans])
             name = self.person_meta[pid]['name'] or ''
             people.append(((first is None, first or 0, fold_accents(name).lower(), pid), {
                 'pid': pid,
                 'html': self._markup(self._person_link(pid, page_dir)),
                 'ties': ties,
-                'sources_html': self._markup(', '.join(
-                    self._source_link(sid, page_dir) for sid in entry['sources'])),
             }))
         people.sort(key=lambda kv: kv[0])
         return [p for _k, p in people]
 
-    def _place_sources(self, source_ids, page_dir: Path) -> list[dict]:
-        """The "Sources" list of a place's page, oldest record first: each
-        source's title linked to its page. A shared build lists only sources
-        with a page here, as a person's source list does, and never a withheld
-        one, not even as a "restricted" line."""
-        shown = [sid for sid in source_ids
-                 if sid in self.source_meta and (self.linked or sid in self.source_pages)]
-        shown.sort(key=lambda sid: (self.source_meta[sid]['date_min'] or '9999',
-                                    fold_accents(self.source_meta[sid]['title'] or '').lower(), sid))
-        out = []
-        for sid in shown:
-            title = _escape(self.source_meta[sid]['title'] or fmt_id_display(sid))
-            if sid in self.source_pages:
-                href = html.escape(_rel_href(self.sources_dir / _page_filename(sid), page_dir),
-                                   quote=True)
-                title = f'<a href="{href}">{title}</a>'
-            out.append(self._markup(title))
-        return out
+    def _place_who_chart(self, lid: str, scope: list[str], people: list[dict]) -> dict | None:
+        """"Who was here, when" on a place's page: one row per person of
+        "Who was here" (`_place_people`), drawn on one shared year axis.
 
-    def _place_page_prose(self, lid: str, name: object, page_dir: Path) -> dict:
+        Each row's bars and marks are that person's spans and marks from the
+        span rule (`_person_place_spans`, TOOLING §12), kept where the place
+        is this one or a place within it, so the place page and the person
+        page's "Where they lived" never disagree. A town's page folds an
+        address into the town as the person page does; an address's own page
+        does not, so the house's page still draws who lived at the house. A
+        person "Who was here" lists with no dated record here gets a dashed
+        row saying the dates are not known yet. Nobody else is drawn: the
+        people come from "Who was here", which already leaves out anyone a
+        shared build may not name.
+
+        Returns None when there are no people, else {'axis': [{'year',
+        'left'}], 'rows': [{'html', 'bars': [{'left', 'width'}], 'marks':
+        [{'left'}], 'years', 'ties', 'unknown'}], 'family_years',
+        'home_years'}; positions are percentages of the axis."""
+        if not people:
+            return None
+        in_scope = set(scope)
+        is_address = bool(self.place_meta[lid]['within']) and not any(
+            normalize_id(str(m['within'] or '')) == lid for m in self.place_meta.values())
+        spans_of: dict[str, list[dict]] = {}
+        for p in people:
+            spans_of[p['pid']] = [s for s in self._person_place_spans(
+                p['pid'], fold_addresses=not is_address) if s['key'] in in_scope]
+        years = [y for spans in spans_of.values() for s in spans for y in (s['lo'], s['hi'])]
+        axis_lo, axis_hi, ticks = _who_axis(min(years), max(years)) if years else (0, 1, [])
+
+        def pct(year: float) -> float:
+            return round((year - axis_lo) / (axis_hi - axis_lo) * 100, 2)
+
+        rows = []
+        for p in people:
+            spans = spans_of[p['pid']]
+            rows.append({
+                'html': p['html'],
+                'bars': [{'left': pct(s['lo']), 'width': round(pct(s['hi'] + 1) - pct(s['lo']), 2)}
+                         for s in spans if s['hi'] > s['lo']],
+                'marks': [{'left': pct(s['lo'] + 0.5)} for s in spans if s['hi'] == s['lo']],
+                'years': ', '.join(place_span_years(s['lo'], s['hi']) for s in spans),
+                'ties': p['ties'],
+                'unknown': not spans,
+            })
+        all_spans = [(s['lo'], s['hi']) for spans in spans_of.values() for s in spans]
+        return {'axis': [{'year': t, 'left': pct(t)} for t in ticks], 'rows': rows,
+                'family_years': _family_years(all_spans),
+                'home_years': _home_years(all_spans)}
+
+    def _place_crumbs(self, lid: str, page_dir: Path) -> list[dict]:
+        """The place's breadcrumb, outermost first: "Places", then the parts
+        of the hierarchy above the outermost registered place it sits
+        `within:` ("USA", "Kansas", "Breton County"), then those registered
+        places, each linked when it has a page. The place itself is not in
+        it: its name is the heading under it. Hierarchy words are shown as
+        written and never matched to a place by name."""
+        chain: list[str] = []
+        seen = {lid}
+        up = self.place_meta[lid]['within']
+        while up:
+            up = normalize_id(str(up))
+            if up in seen or up not in self.place_meta:
+                break
+            seen.add(up)
+            chain.append(up)
+            up = self.place_meta[up]['within']
+        top = chain[-1] if chain else lid
+        parts = [x.strip() for x in str(self.place_meta[top]['hierarchy'] or '').split(',')
+                 if x.strip()]
+        crumbs = [{'label': 'Places',
+                   'href': _rel_href(self.out_dir / 'places.html', page_dir)}]
+        crumbs += [{'label': part, 'href': None} for part in reversed(parts[1:])]
+        for up in reversed(chain):
+            # A place within a restricted one is restricted too, so a shared
+            # build never reaches here with one; the check keeps it so.
+            if not self.linked and self._public_place(up) != up:
+                continue
+            href = (_rel_href(self.places_dir / _page_filename(up), page_dir)
+                    if up in self.place_pages else None)
+            crumbs.append({'label': self.place_meta[up]['name'] or fmt_id_display(up),
+                           'href': href})
+        return crumbs
+
+    def _place_page_prose(self, lid: str, name: object) -> dict:
         """What a relative reads about the place in the owner's own words:
         the `## Description`, `## Biography` and `## Stories` of its place
-        page (SPEC §15, Part IV), as {'page_file', 'sections', 'sources'}.
+        page (SPEC §15, Part IV), as {'page_file', 'sections'}, not yet
+        rendered, so the page renders them in page order and their
+        citations share the page's one numbered Sources list.
 
-        `sections` is [{'heading', 'html'}] for each section with prose left
-        once the shared reader (`_lib.public_prose_sections`) has cut
-        unaccepted drafts and, on a shared build, private fences and linked
-        living or restricted people, exactly as an event's story is cut.
-        `## Research Notes` is never read. A damaged AI marker anywhere on
-        the page withholds every section, with one warning naming the file
-        (SPEC §16c). Citations become numbered footnotes, `sources`, as on a
-        person page. A place with no page has none of this. `page_file` is
-        the page's archive path, for the workbench's open-file strip."""
-        out: dict = {'page_file': None, 'sections': [], 'sources': []}
+        `sections` is {heading: text} for each section with prose left once
+        the shared reader (`_lib.public_prose_sections`) has cut unaccepted
+        drafts and, on a shared build, private fences and linked living or
+        restricted people, exactly as an event's story is cut. `## Research
+        Notes` is never read. A damaged AI marker anywhere on the page
+        withholds every section, with one warning naming the file (SPEC
+        §16c). A place with no page has none of this. `page_file` is the
+        page's archive path, for the workbench's open-file strip."""
+        out: dict = {'page_file': None, 'sections': {}}
         path = place_page_path(self.archive_root, lid, name)
         if path is None:
             return out
@@ -14168,20 +14337,7 @@ class _SiteBuilder:
                 'the draft, then rebuild. Until then this place\'s Description, Biography '
                 'and Stories are withheld from the site.')
             return out
-        self._footnotes = {}
-        self._footnote_seq = []
-        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
-        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
-        for heading, body in sections.items():
-            # Fences are already cut on a shared build; the owner's copies
-            # keep the fenced words and drop only the fence markers.
-            html_text = _prose_to_html(body, render, embed, drop_private=dp,
-                                       keep_event=self._event_public)
-            if html_text:
-                out['sections'].append({'heading': heading, 'html': self._markup(html_text)})
-        out['sources'] = self._footnote_list(page_dir)
-        self._footnotes = None
-        self._footnote_seq = []
+        out['sections'] = dict(sections)
         return out
 
     def _place_scope_claims(self, lid: str) -> tuple[list[str], list]:
@@ -14204,7 +14360,7 @@ class _SiteBuilder:
         marks = ','.join('?' * len(scope))
         claim_rows = self.conn.execute(
             "SELECT c.id, c.type, c.value, c.date_edtf, c.date_min, c.date_max, c.place_id, "
-            "c.source_id, c.status, c.confidence, c.reviewed FROM claims c "
+            "c.source_id, c.status, c.confidence, c.reviewed, c.value_org FROM claims c "
             f"WHERE c.place_id IN ({marks}) AND COALESCE(c.negated, 0) = 0 "
             f"AND {place_status_filter} {living_filter} "
             f"ORDER BY {claim_date_order_sql('c')}",
@@ -14233,38 +14389,156 @@ class _SiteBuilder:
             if r[0]}
         return named_here | {normalize_id(str(c['source_id'])) for c in claim_rows if c['source_id']}
 
+    def _place_timeline(self, lid: str, claim_rows: list, event_ids: list[str],
+                        page_dir: Path) -> list[dict]:
+        """"Timeline" on a place's page: what happened there, oldest first,
+        grouped by decade like a person's timeline, one line per claim the
+        page shows and one per event record held here or at a place within
+        it, each with the people it is about and its sources as numbered
+        footnotes into the page's Sources list (call it with the footnote
+        registry open). The footnotes are numbered after the lines are
+        sorted, so they count up in the order a reader meets them.
+
+        An event's member claims are told by the event's line and are not
+        repeated, as on a person's timeline. That line cites the event's
+        records and the record behind each member claim (a withheld one as
+        the shared "Restricted" note), and is "low confidence" when every
+        member claim is, as the person timeline's event line is. The place's dated names
+        (`history:`) are lines of their own marked `context`, which the page
+        shows only when the reader ticks "Show the town's history"; a group
+        holding only those is marked so it hides with them.
+
+        Returns [{'decade', 'context_only', 'entries': [{'kind', 'date',
+        'html', 'people_html', 'source_html', 'unconfirmed', 'parked',
+        'confidence'}]}]."""
+        told_by_event = {normalize_id(str(c)) for eid in event_ids
+                         for c in self.event_views[eid].claims}
+        items: list[tuple] = []
+        for c in claim_rows:
+            if normalize_id(str(c['id'])) in told_by_event:
+                continue
+            # Reader-facing words, scrubbed of internal-only encoding as on a
+            # source page's claims table. A baptism naming a living godparent
+            # shows whose it was instead of its wording, and the people list
+            # leaves him out rather than labelling him.
+            value = _escape(_scrub_internal_encoding(c['value'] or ''))
+            if not self.linked and self._claim_unworded(c['id']):
+                value = str(self._unworded_claim_html(c['id'], c['type'], page_dir))
+            text = f'{_escape(c["type"] or "")}: {value}'
+            at = self._row_place_html(c['place_id'], lid, page_dir)
+            if at:
+                text += f' at {at}'
+            then = self._then_name(c, lid)
+            if then:
+                text += f' <span class="tl-then">(then called {_escape(then)})</span>'
+            items.append((self._chronology_key(c['date_edtf'], c['date_min'], c['date_max'], 1),
+                          c['date_edtf'], {
+                'kind': 'claim', 'html': self._markup(text),
+                'people_html': self._markup(', '.join(
+                    self._person_link(pid, page_dir) for pid in self._shown_claim_people(c['id']))),
+                'cites': [c['source_id']] if c['source_id'] else [],
+                'unconfirmed': c['status'] == 'suggested', 'parked': c['reviewed'] or '',
+                'confidence': c['confidence'] or ''}))
+        for eid in event_ids:
+            view = self.event_views[eid]
+            date, lo, hi = self._event_date(view)
+            text = f'{_escape(view.kind)}: {self._event_link(eid, page_dir)}'
+            at = self._row_place_html(view.place, lid, page_dir)
+            if at:
+                text += f' at {at}'
+            cited = [sid for sid in view.sources if sid in self.source_meta]
+            for cid in view.claims:
+                sid = self._claim_source(cid)
+                if sid and sid in self.source_meta and sid not in cited:
+                    cited.append(sid)
+            lows = [self.conn.execute('SELECT confidence FROM claims WHERE id = ?',
+                                      (cid,)).fetchone() for cid in view.claims]
+            all_low = bool(lows) and all(r is not None and r['confidence'] == 'low' for r in lows)
+            items.append((self._chronology_key(date, lo, hi, 1), date, {
+                'kind': 'event', 'html': self._markup(text),
+                'people_html': self._markup(', '.join(
+                    self._person_link(p, page_dir) for p in view.people)),
+                'cites': cited,
+                'unconfirmed': False, 'parked': '', 'confidence': 'low' if all_low else ''}))
+        for h in self.conn.execute(
+                'SELECT period_edtf, date_min, hierarchy FROM place_history WHERE place_id = ? '
+                "AND date_min IS NOT NULL AND date_min != ''", (lid,)):
+            items.append((self._chronology_key(h['period_edtf'], h['date_min'], None, 0),
+                          h['period_edtf'], {
+                'kind': 'context', 'html': self._markup(_escape(f"Called {h['hierarchy'] or ''}")),
+                'people_html': '', 'cites': [], 'unconfirmed': False, 'parked': '',
+                'confidence': ''}))
+        # A name change sorts before the events of its year and undated lines
+        # come last; the sort is stable, so the SQL's order holds within a date.
+        items.sort(key=lambda it: it[0])
+        groups: list[dict] = []
+        for key, edtf, entry in items:
+            # A date the sort cannot read (lint names it) files with the
+            # undated lines, under that heading, never under a decade out of order.
+            decade = _decade_header(edtf) if key[0] == 0 else None
+            entry['date'] = _humanize_edtf(edtf) if edtf else ''
+            entry['source_html'] = self._markup(' '.join(
+                self._source_link(sid, page_dir) for sid in entry.pop('cites')))
+            if not groups or groups[-1]['decade'] != decade:
+                groups.append({'decade': decade, 'entries': []})
+            groups[-1]['entries'].append(entry)
+        for g in groups:
+            g['context_only'] = all(e['kind'] == 'context' for e in g['entries'])
+        return groups
+
+    @staticmethod
+    def _place_last_reviewed(claim_rows: list) -> str | None:
+        """The latest day an accepted claim the page shows was reviewed, for
+        its citation line. The rows are the page's own, already filtered for
+        the build, so the date never points at a hidden record."""
+        dates = []
+        for c in claim_rows:
+            value = str(c['reviewed'] or '').strip()
+            if c['status'] == 'accepted' and re.fullmatch(r'\d{4}-\d{2}-\d{2}.*', value):
+                dates.append(value[:10])
+        return max(dates) if dates else None
+
     def build_place_page(self, lid: str) -> None:
-        """Render one place page (TOOLING §12): name, coords (an embedded
-        OpenStreetMap view plus the plain map link - owner decision, review
-        2026-07-16; the iframe degrades to nothing offline and the link always
-        works), dated `history:`, the registry's `notes:` prose, claims naming
-        the place, contained micro-places (`within:` children), who was here
-        with their tie and years (`_place_people`), the photos (`_place_gallery_rows`)
-        and the sources (`_place_sources`). People links follow the standard
-        redaction rule, and "Who was here" omits redacted persons entirely so a
-        standalone place page never links to - or even names - a living
-        person."""
+        """Render one place page (TOOLING §12, "Place"), laid out like a
+        person page: the breadcrumb from `within:` and the hierarchy, "Place"
+        and the name, the summary (the first paragraph of the place page's
+        `## Description`, SPEC §9), Key facts beside the map, the page's
+        menu, then "Who was here, when" (`_place_who_chart`), the Timeline
+        (`_place_timeline`), History (the rest of the owner's prose and the
+        registry's `notes:`), Stories, Photos and Sources, and the citation
+        line. A section with nothing in it is left out.
+
+        Citations on the whole page share one numbered Sources list, as on a
+        person page, numbered in page order; the sources that name the
+        place without a line here follow the ones cited. People links
+        follow the standard redaction rule, and nobody a shared build may
+        not name is listed, drawn, counted or linked."""
         self._page_label = f'places/{lid}.html'
         row = self.place_meta[lid]
         page_dir = self.places_dir
-        # The owner's own words about the place come first, their citations
-        # numbered as on a person page; the lists below cite by name.
-        prose = self._place_page_prose(lid, row['name'], page_dir)
-        self._footnotes = None        # place-page sources render as named links, not footnotes
+        self._footnotes = {}
+        self._footnote_seq = []
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
+        dp = not self.linked
+
+        def prose_html(text: str):
+            # Fences are already cut on a shared build; the owner's copies
+            # keep the fenced words and drop only the fence markers.
+            out = _prose_to_html(text, render, embed, drop_private=dp,
+                                 keep_event=self._event_public)
+            return self._markup(out) if out else None
+
+        prose = self._place_page_prose(lid, row['name'])
+        sections = prose['sections']
+        # The summary is the Description's first paragraph of words (SPEC
+        # §9), never a picture, heading or list; the rest opens the History.
+        summary_text, description_rest = _summary_paragraph(sections.get('Description') or '')
+        summary_html = prose_html(summary_text) if summary_text else None
 
         lat, lon = row['lat'], row['lon']
-        map_url = None
-        map_embed_url = None
-        if lat is not None and lon is not None:
-            map_url = self._map_links(lat, lon)['map_url']
-            # The embed endpoint needs an explicit bounding box; roughly a
-            # town-scale window around the pin reads best for family places.
-            d_lat, d_lon = 0.03, 0.05
-            map_embed_url = (
-                'https://www.openstreetmap.org/export/embed.html'
-                f'?bbox={lon - d_lon}%2C{lat - d_lat}%2C{lon + d_lon}%2C{lat + d_lat}'
-                f'&layer=mapnik&marker={lat}%2C{lon}')
-
+        map_url = (self._map_links(lat, lon)['map_url']
+                   if lat is not None and lon is not None else None)
         alt_names = [
             r['alt_name'] for r in self.conn.execute(
                 'SELECT alt_name FROM place_names WHERE place_id = ? ORDER BY alt_name', (lid,))
@@ -14278,105 +14552,20 @@ class _SiteBuilder:
         ]
 
         scope, claim_rows = self._place_scope_claims(lid)
-        marks = ','.join('?' * len(scope))
-        claims = []
-        for c in claim_rows:
-            # Reader-facing cell: scrubbed of internal-only encoding, same
-            # as the source page's claims table (#144 finding 4). The
-            # place page's Events table has no workbench edit-prefill for
-            # a claim value, so unlike build_source_page there is no raw
-            # counterpart to keep alongside it. A baptism naming a living
-            # godparent shows whose it was instead of its wording, and the
-            # People cell leaves him out rather than labelling him.
-            value = _scrub_internal_encoding(c['value'] or '')
-            if not self.linked and self._claim_unworded(c['id']):
-                value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
-            claims.append({
-                'type': c['type'],
-                'value': value,
-                'date': c['date_edtf'] or '',
-                'persons_html': self._markup(
-                    ', '.join(self._person_link(pid, page_dir)
-                              for pid in self._shown_claim_people(c['id']))),
-                'source_html': self._markup(self._source_link(c['source_id'], page_dir)) if c['source_id'] else '',
-                'status': c['status'], 'confidence': c['confidence'] or '',
-                'unconfirmed': c['status'] == 'suggested',
-                'parked': c['reviewed'] or '',
-                'kind': 'event',
-                'at_html': self._row_place_html(c['place_id'], lid, page_dir),
-                'then_name': self._then_name(c, lid),
-                '_sort': self._chronology_key(c['date_edtf'], c['date_min'], c['date_max'], 1),
-            })
-
-        # The weddings and reunions held here or at a place within it, each
-        # one row linking its page: only events the shared reader shows
-        # (SPEC §21a), naming only the people it may name.
         in_scope = set(scope)
-        for eid in self._sorted_event_ids(e for e, v in self.event_views.items()
-                                          if v.place in in_scope):
-            view = self.event_views[eid]
-            date, lo, hi = self._event_date(view)
-            claims.append({
-                'kind': 'event-record', 'type': view.kind,
-                'value': self._markup(self._event_link(eid, page_dir)),
-                'date': date or '',
-                'persons_html': self._markup(', '.join(
-                    self._person_link(p, page_dir) for p in view.people)),
-                'source_html': self._markup(', '.join(
-                    self._source_link(s, page_dir) for s in view.sources if s in self.source_meta)),
-                'status': 'accepted', 'confidence': '', 'unconfirmed': False, 'parked': '',
-                'at_html': self._row_place_html(view.place, lid, page_dir),
-                'then_name': '',
-                '_sort': self._chronology_key(date, lo, hi, 1),
-            })
-
-        # Merge the place's dated names into the same list, name rows first
-        # on a shared date, undated events last (Python's sort is stable, so
-        # the SQL's date-and-source order holds within a date).
-        for h in self.conn.execute(
-                'SELECT period_edtf, date_min, hierarchy FROM place_history WHERE place_id = ? '
-                "AND date_min IS NOT NULL AND date_min != ''", (lid,)):
-            claims.append({
-                'kind': 'name', 'type': 'name', 'value': f"Called {h['hierarchy'] or ''}",
-                'date': h['period_edtf'] or '', 'persons_html': '', 'source_html': '',
-                'unconfirmed': False, 'parked': '', 'confidence': '', 'at_html': '', 'then_name': '',
-                '_sort': self._chronology_key(h['period_edtf'], h['date_min'], None, 0),
-            })
-        claims.sort(key=lambda e: e['_sort'])
-        for e in claims:
-            del e['_sort']
-
+        marks = ','.join('?' * len(scope))
+        # The weddings and reunions held here or at a place within it: only
+        # events the shared reader shows (SPEC §21a), naming only the people
+        # it may name.
+        event_ids = self._sorted_event_ids(e for e, v in self.event_views.items()
+                                           if v.place in in_scope)
         people = self._place_people(claim_rows, page_dir)
+        who = self._place_who_chart(lid, scope, people)
+        timeline = self._place_timeline(lid, claim_rows, event_ids, page_dir)
 
-        # The records behind the page: every source of a row it shows, and
-        # every source that names the place (or a place within it) in its
-        # `places:`, so a photo of the farmhouse with no claim yet is listed.
-        named_here = {normalize_id(str(r[0])) for r in self.conn.execute(
-            f'SELECT DISTINCT source_id FROM source_places WHERE place_id IN ({marks})', scope)
-            if r[0]}
-        page_sources = {normalize_id(str(c['source_id'])) for c in claim_rows if c['source_id']}
-        event_sources = {s for v in self.event_views.values() if v.place in in_scope
-                         for s in v.sources}
-        sources = self._place_sources(named_here | page_sources | event_sources, page_dir)
-        # Photos marked `RELATED: l-…` for this place or one within it; a
-        # restricted place has no page, so a photo tied to it alone stays off.
-        photos = self._photo_strip(self._place_gallery_rows(lid, scope, claim_rows), page_dir,
-                                   _STRIP_MAX)
-        # What the Places index counts for this place, and which records the
-        # Sources index finds under it: exactly the people and records this
-        # page lists, so the two never disagree.
-        self._place_tally[lid] = (
-            {p['pid'] for p in people},
-            {sid for sid in named_here | page_sources | event_sources
-             if sid in self.source_meta and (self.linked or sid in self.source_pages)})
-
-        # A restricted place inside this one is left off the list, so the
-        # town's page never points at a private address (SPEC §15).
-        micro = []
-        for r in self.conn.execute('SELECT id FROM places WHERE within = ? ORDER BY id', (lid,)):
-            child = r['id']
-            if child in self.place_meta and self._public_place(child) == child:
-                micro.append(self._markup(self.render_token(fmt_id_display(child), page_dir)))
+        history_html = prose_html(description_rest) if description_rest else None
+        biography_html = prose_html(sections['Biography']) if sections.get('Biography') else None
+        stories_html = prose_html(sections['Stories']) if sections.get('Stories') else None
 
         # The registry's `notes:` prose - reference context (SPEC §15, loose
         # citations welcome), rendered in both modes; [[links]] resolve like
@@ -14387,33 +14576,78 @@ class _SiteBuilder:
         notes_entries: list[dict] = []
         notes_raw = str(row['notes'] or '').strip()
         if notes_raw:
-            render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
-            embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
-            notes_html = self._markup(_prose_to_html(
-                notes_raw, render, embed, drop_private=not self.linked, keep_event=self._event_public))
+            notes_html = prose_html(notes_raw)
             if self.workbench:
-                notes_entries = [
-                    {'html': self._markup(_prose_to_html(
-                        e, render, embed, drop_private=not self.linked, keep_event=self._event_public)), 'raw': e}
-                    for e in split_log_entries(notes_raw)]
+                notes_entries = [{'html': prose_html(e), 'raw': e}
+                                 for e in split_log_entries(notes_raw)]
+
+        # The records behind the page: every source of a line it shows, and
+        # every source that names the place (or a place within it) in its
+        # `places:`, so a photo of the farmhouse with no claim yet is listed.
+        # Those not cited above follow the cited ones, oldest first; a shared
+        # build lists only sources with a page, never a withheld one.
+        named_here = {normalize_id(str(r[0])) for r in self.conn.execute(
+            f'SELECT DISTINCT source_id FROM source_places WHERE place_id IN ({marks})', scope)
+            if r[0]}
+        page_sources = {normalize_id(str(c['source_id'])) for c in claim_rows if c['source_id']}
+        event_sources = {s for eid in event_ids for s in self.event_views[eid].sources}
+        listed = [sid for sid in named_here | page_sources | event_sources
+                  if sid in self.source_meta and (self.linked or sid in self.source_pages)]
+        listed.sort(key=lambda sid: (self.source_meta[sid]['date_min'] or '9999',
+                                     fold_accents(self.source_meta[sid]['title'] or '').lower(), sid))
+        for sid in listed:
+            self._footnote_number(sid)
+        sources = self._footnote_list(page_dir)
+        # The shared "Restricted" line is not a record a reader can open.
+        record_count = sum(1 for sid in self._footnote_seq if sid != _RESTRICTED_FN)
+        self._footnotes = None
+        self._footnote_seq = []
+
+        # Photos marked `RELATED: l-…` for this place or one within it; a
+        # restricted place has no page, so a photo tied to it alone stays off.
+        photos = self._photo_strip(self._place_gallery_rows(lid, scope, claim_rows), page_dir,
+                                   _STRIP_MAX)
+        # What the Places index counts for this place, and which records the
+        # Sources index finds under it: exactly the people and records this
+        # page lists, so the two never disagree.
+        self._place_tally[lid] = ({p['pid'] for p in people}, set(listed))
+
+        # A restricted place inside this one is left off the list, so the
+        # town's page never points at a private address (SPEC §15).
+        micro = []
+        for r in self.conn.execute('SELECT id FROM places WHERE within = ? ORDER BY id', (lid,)):
+            child = r['id']
+            if child in self.place_meta and self._public_place(child) == child:
+                micro.append(self.render_token(fmt_id_display(child), page_dir))
+
+        facts = self._place_key_facts(
+            who=who, people=people, micro=micro, alt_names=alt_names, history=history,
+            event_ids=event_ids, source_count=record_count, map_url=map_url,
+            organizations=self._place_organizations(claim_rows), page_dir=page_dir)
 
         # The owner's own copies keep a restricted place's page and say why a
         # shared build leaves it out (SPEC §15).
         restriction = self.place_restrictions.get(lid) if self.linked else None
+        name = row['name'] or fmt_id_display(lid)
         ctx = {
-            'display_id': fmt_id_display(lid), 'name': row['name'] or fmt_id_display(lid),
+            'display_id': fmt_id_display(lid), 'name': name,
+            'cite_name': row['hierarchy'] or name,
+            'crumbs': self._place_crumbs(lid, page_dir),
+            'summary_html': summary_html,
             'restricted_note': (place_restriction_words(
                 restriction, lambda x: self.place_names.get(x) or fmt_id_display(x))
                 if restriction is not None else ''),
-            'hierarchy': row['hierarchy'] or '', 'map_url': map_url,
-            'map_embed_url': map_embed_url,
-            'alt_names': alt_names, 'history': history, 'claims': claims,
-            'people': people, 'sources': sources, 'photos': photos,
-            'gallery': self._gallery_link(lid, page_dir),
-            'micro': micro, 'notes_html': notes_html,
+            'map_url': map_url, 'map_embed_url': self._map_embed_url(lat, lon),
+            'facts': facts, 'who': who, 'timeline': timeline,
+            'home_years': who['home_years'] if who else 0,
+            'has_context': any(e['kind'] == 'context' for g in timeline for e in g['entries']),
+            'history_html': history_html, 'biography_html': biography_html,
+            'stories_html': stories_html, 'notes_html': notes_html,
             'notes_entries': notes_entries,
-            'page_file': prose['page_file'], 'prose': prose['sections'],
-            'prose_sources': prose['sources'],
+            'sources': sources, 'photos': photos,
+            'gallery': self._gallery_link(lid, page_dir),
+            'page_file': prose['page_file'],
+            'last_updated': self._place_last_reviewed(claim_rows),
             # Workbench-only prefills (template gates on `workbench`): the
             # current values in exactly the plain shapes the edit modals and
             # `fha places set` speak - "lat, lon", one alias per line (a
@@ -14430,6 +14664,83 @@ class _SiteBuilder:
         ctx['stories'] = self._story_links(self._stories_mentioning('places', lid), page_dir)
         self._write_page(self.places_dir / _page_filename(lid), 'place.html',
                          {'place': ctx, 'root_prefix': '..'})
+
+    def _place_organizations(self, claim_rows: list) -> list[str]:
+        """The organizations the page's own claims name (`value_org`: a
+        lodge, a church, a regiment), each once, case and spacing aside, in
+        the order the page tells them. A claim a shared build shows without
+        its wording names none, since the organization is part of it."""
+        seen: dict[str, str] = {}
+        for c in claim_rows:
+            org = ' '.join(str(c['value_org'] or '').split())
+            if not org or c['status'] != 'accepted':
+                continue
+            if not self.linked and self._claim_unworded(c['id']):
+                continue
+            seen.setdefault(fold_accents(org).casefold(), org)
+        return list(seen.values())
+
+    def _place_key_facts(self, *, who, people, micro, alt_names, history, event_ids,
+                         source_count, map_url, organizations, page_dir: Path) -> list[dict]:
+        """The Key facts rows of a place's page, as [{'label', 'html'}]: when
+        the family was here (the years "Who was here, when" draws, joined
+        where they touch), who (the first few names and how many more), the
+        places within it, the organizations its claims name, its events, how
+        many records (the shared "Restricted" line is not one), its other
+        names and the map link. A row with nothing to say is left out. Every count is
+        of what the page itself shows, so no number tells a reader how many
+        were held back."""
+        rows: list[dict] = []
+        if who and who['family_years']:
+            rows.append({'label': 'Family here', 'html': who['family_years']})
+        if people:
+            shown = [str(p['html']) for p in people[:_FACT_NAMES_MAX]]
+            text = ', '.join(shown)
+            if len(people) > len(shown):
+                text += f' <a href="#who-was-here">and {len(people) - len(shown)} more</a>'
+            rows.append({'label': 'People', 'html': self._markup(text)})
+        if micro:
+            rows.append({'label': 'Places within', 'html': self._markup(' · '.join(micro))})
+        if organizations:
+            # Organizations have no page of their own (docs/DESIGN_RATIONALE.md
+            # §6): a name opens the site's search for it, but only when the
+            # search file has an entry for it. One named only on a record
+            # with no page here would find nothing, so it stays plain words.
+            findable = ({fold_accents(e['name']).casefold() for e in self._search_organizations()}
+                        if self.show_search else set())
+            names = []
+            for org in organizations:
+                if fold_accents(org).casefold() in findable:
+                    href = _rel_href(self.out_dir / 'search.html', page_dir)
+                    q = _urlquote(org, safe='')
+                    names.append(f'<a href="{html.escape(href, quote=True)}?q={q}">{_escape(org)}</a>')
+                else:
+                    names.append(_escape(org))
+            rows.append({'label': 'Organizations', 'html': self._markup(' · '.join(names))})
+        if event_ids:
+            links = []
+            for eid in event_ids[:_FACT_NAMES_MAX]:
+                date, _lo, _hi = self._event_date(self.event_views[eid])
+                year = _search_year(date)
+                links.append(self._event_link(eid, page_dir) + (f', {year}' if year else ''))
+            text = ' · '.join(links)
+            if len(event_ids) > len(links):
+                text += f' <a href="#timeline">and {len(event_ids) - len(links)} more</a>'
+            rows.append({'label': 'Events', 'html': self._markup(text)})
+        if source_count:
+            rows.append({'label': 'Sources', 'html': self._markup(
+                f'{source_count} record{"" if source_count == 1 else "s"}, '
+                '<a href="#records">see the list</a>')})
+        if alt_names:
+            rows.append({'label': 'Also known as', 'html': ', '.join(alt_names)})
+        if history:
+            rows.append({'label': 'Names over time', 'html': self._markup('<br>'.join(
+                _escape(f"{_humanize_edtf(h['period'])}: {h['hierarchy']}" if h['period']
+                        else h['hierarchy']) for h in history))})
+        if map_url:
+            rows.append({'label': 'Map', 'html': self._markup(
+                f'<a href="{html.escape(map_url, quote=True)}">View on OpenStreetMap</a>')})
+        return rows
 
     # - questions page -
 
@@ -18030,7 +18341,55 @@ class _SiteBuilder:
         out = {'people': people, 'places': places, 'sources': sources}
         if events:
             out['events'] = events
+        organizations = self._search_organizations()
+        if organizations:
+            out['organizations'] = organizations
         self._index_entries = out
+        return out
+
+    def _search_organizations(self) -> list[dict]:
+        """The organizations the search box can find (`value_org` on claims:
+        a lodge, a church, a regiment), so a place page's Organizations row
+        leads somewhere. Organizations stay values with no page of their own
+        (docs/DESIGN_RATIONALE.md §6): each entry opens the oldest record
+        that names it and says how many do.
+
+        Only claims a page shows count: accepted, not a confirmed absence,
+        and on a shared build not restricted, not on a hard-restricted
+        source, not withheld for a living person's sake (so a living
+        member's club is never named) and not shown without its wording, on
+        a source with a page. Grouped by name, case and spacing aside, the
+        first spelling kept. Sorted by name. Worked out once per build: the
+        place pages ask which names it holds, so they link only those."""
+        if self._organizations_cache is not None:
+            return self._organizations_cache
+        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT c.id, c.value_org, c.source_id FROM claims c "
+            "WHERE c.value_org IS NOT NULL AND TRIM(c.value_org) != '' "
+            "AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+            f"{living_filter} ORDER BY {claim_date_order_sql('c')}").fetchall()
+        found: dict[str, dict] = {}
+        for r in rows:
+            sid = normalize_id(str(r['source_id'])) if r['source_id'] else None
+            if not sid or sid not in self.source_pages:
+                continue
+            if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
+                                    or self._source_hard_restricted(sid)
+                                    or self._claim_unworded(r['id'])):
+                continue
+            name = ' '.join(str(r['value_org']).split())
+            entry = found.setdefault(fold_accents(name).casefold(), {
+                'name': name, 'href': f'sources/{_page_filename(sid)}',
+                't': _search_tokens(name), 'sources': set()})
+            entry['sources'].add(sid)
+        out = []
+        for entry in found.values():
+            n = len(entry.pop('sources'))
+            entry['line'] = f'named in {n} record{"" if n == 1 else "s"}'
+            out.append(entry)
+        out.sort(key=lambda e: (e['name'].lower(), e['href']))
+        self._organizations_cache = out
         return out
 
     def _write_data_js(self, name: str, global_name: str, data: dict, lost: str) -> None:

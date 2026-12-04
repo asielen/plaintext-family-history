@@ -3509,7 +3509,10 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # public, where the WikiTree export and photo name matching would use it.
 # 19: places.restricted, the registry's `restricted:` value as written (SPEC
 # §15). A v18 index has no column, so a marked address would get a site page.
-INDEX_SCHEMA_VERSION = 19
+# 20: claims.value_org, the organization a claim names (a lodge, a regiment),
+# so the site can list a town's organizations and search can find them. A
+# v19 index has no column, so bump to force the rebuild.
+INDEX_SCHEMA_VERSION = 20
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
