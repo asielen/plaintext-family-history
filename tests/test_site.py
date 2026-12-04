@@ -3425,7 +3425,8 @@ def _save_sideways(path: Path) -> None:
     """A photo as a phone held sideways stores it: 400 by 200 stored pixels
     with Exif Orientation 6 (turn a quarter clockwise to view). The stored
     left quarter is red, so the upright picture is 200 by 400 with red at
-    the top; the rest is blue."""
+    the top; the rest is blue. The file's ending picks the format (a `.tif`
+    is a TIFF scan)."""
     from PIL import Image
     path.parent.mkdir(parents=True, exist_ok=True)
     im = Image.new('RGB', (400, 200), (0, 0, 255))
@@ -3519,6 +3520,23 @@ class UprightWebPictureTests(_Base):
         self._run(linked=False)
         self.assertIn('media/', self._read('index.html'))
         self.assert_media_upright()
+
+    def test_a_sideways_tiff_scan_is_turned_once(self):
+        # Pillow's TIFF reader turns the picture upright itself as it loads;
+        # turning it again would lay it on its other side.
+        _save_sideways(self.archive_root / 'photos' / '1950' / 'scan.tif')
+        self._seed_source('s-1111111111', 'Scanned photo', source_type='photo')
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-1111111111', 'photos/1950/scan.tif', 'front'))
+        self._run(linked=False)
+        self.assertIn('media/', self._read('sources/s-1111111111.html'))
+        self.assert_media_upright()
+
+    def test_a_pictures_size_is_given_upright(self):
+        for name in ('phone.jpg', 'scan.tif'):
+            path = self.archive_root / 'photos' / name
+            _save_sideways(path)
+            self.assertEqual(site._picture_size(path), (200, 400), name)
 
     def test_a_picture_saved_before_pictures_were_turned_is_made_again(self):
         # A build from before pictures were turned upright saved the stored

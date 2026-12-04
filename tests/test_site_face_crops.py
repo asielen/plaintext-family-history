@@ -87,6 +87,24 @@ class RotatedPhotoTests(unittest.TestCase):
             self.assertGreater(r, 200)
             self.assertLess(b, 60)
 
+    def test_a_sideways_tiff_scan_is_cut_on_its_stored_pixels_too(self):
+        # Pillow's TIFF reader turns the picture upright as it loads, so the
+        # region (on the stored pixels) must be turned to match before the cut.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'sideways.tif'
+            im = Image.new('RGB', (400, 200), (0, 0, 255))
+            im.paste((255, 0, 0), (0, 0, 100, 200))   # red on the stored left edge
+            exif = Image.Exif()
+            exif[0x0112] = 6
+            im.save(src, exif=exif)
+            data = site._picture_bytes(src, 128, '.jpg', (0.125, 0.5, 0.2, 0.4))
+            self.assertIsNotNone(data)
+            out = Image.open(io.BytesIO(data)).convert('RGB')
+            r, g, b = out.getpixel((out.width // 2, out.height // 2))
+            self.assertGreater(r, 200)
+            self.assertLess(b, 60)
+
 
 class FaceCropTests(_Base):
     def setUp(self):

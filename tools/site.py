@@ -2677,6 +2677,18 @@ def _place_leading_name_end(place_label: str) -> int | None:
 _EXIF_UPRIGHT = ({2: Image.FLIP_LEFT_RIGHT, 3: Image.ROTATE_180, 4: Image.FLIP_TOP_BOTTOM,
                   5: Image.TRANSPOSE, 6: Image.ROTATE_270, 7: Image.TRANSVERSE,
                   8: Image.ROTATE_90} if _PIL_AVAILABLE else {})
+
+
+def _orientation_to_apply(im) -> int | None:
+    """The Exif Orientation still to be applied to the pixels Pillow gives
+    for `im`, an opened (not yet loaded) picture. Pillow's TIFF reader turns
+    the picture upright itself: it reports the upright size when the file is
+    opened and turns the pixels as they load. Every other reader gives the
+    stored pixels and the stored size, so the tag still applies. Read without
+    loading, so a size or a face box never decodes a whole scan."""
+    return None if im.format == 'TIFF' else im.getexif().get(0x0112)
+
+
 _FACE_WIDEN = 1.56  # a face crop shows hair and shoulders, not just the face (owner: 20% more room than the first 1.3)
 
 
@@ -2730,15 +2742,20 @@ def _picture_bytes(src: Path, max_px: int, suffix: str,
     """
     try:
         with Image.open(src) as im:
-            turn = _EXIF_UPRIGHT.get(im.getexif().get(0x0112))
+            stored = im.getexif().get(0x0112)
+            to_apply = _orientation_to_apply(im)
             if crop is not None:
                 # MWG Guidelines 2.0 5.9: regions are relative to the stored
-                # pixels, before Exif Orientation: cut first, then turn upright.
-                im = im.crop(_face_box(crop, im.size))
-            if turn is not None:
-                im = im.transpose(turn)
+                # pixels, before Exif Orientation. A reader that turns the
+                # picture as it loads (TIFF) needs the region turned to match.
+                area = crop if to_apply == stored else _upright_area(crop, stored)
+                im = im.crop(_face_box(area, im.size))
             im = im.convert('RGB') if im.mode not in ('RGB', 'L') else im
             im.thumbnail((max_px, max_px))
+            # Turned after shrinking: the same picture, with fewer pixels to move.
+            turn = _EXIF_UPRIGHT.get(to_apply)
+            if turn is not None:
+                im = im.transpose(turn)
             buf = io.BytesIO()
             # Re-save without the original info dict, so no EXIF/GPS survives.
             im.save(buf, format=Image.registered_extensions()[suffix.lower()])
@@ -5692,7 +5709,7 @@ def _picture_size(path: Path) -> tuple[int, int] | None:
     try:
         with Image.open(path) as im:
             width, height = im.size
-            if im.getexif().get(0x0112) in (5, 6, 7, 8):
+            if _orientation_to_apply(im) in (5, 6, 7, 8):
                 return height, width
             return width, height
     except Exception:  # noqa: BLE001 - a size is a detail; leave it out
@@ -13431,7 +13448,8 @@ class _SiteBuilder:
         the face regions are measured on: by the file's Exif Orientation.
         The web copy is turned upright by it (`_picture_bytes`), and the
         linked preview shows the original, which a browser turns the same
-        way."""
+        way. The tag is read before the picture loads, so a TIFF, whose
+        reader turns it on load, still answers with its stored turn."""
         if not _PIL_AVAILABLE:
             return None
         try:
