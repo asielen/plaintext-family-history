@@ -90,6 +90,12 @@ PRIVACY RULES (TOOLING §8 - apply at gather time, not as a post-filter):
   - Any *other* person named in the packet's included claims/sources who is
     themselves `living`/`unknown` gets a README caution (their prose/facts
     are still included - packets are private, not for redistribution).
+  - A person the packet leaves out (`by-request` always, another
+    restriction unless the flags open it) vanishes from copied source
+    records too: a link to them in the prose reads `[Restricted Person]`,
+    as in an event's story, and a census `## Household` row linking them is
+    left out with no placeholder (`_anonymize_source_links`). The README
+    counts the rewritten links and names nobody.
   - Events (events.md) are never decided here: each is the shared reader's
     packet-mode view (`_lib.public_event_view`), fed this build's own
     sources, claims and person markers (`_packet_event_rules`), so an event
@@ -204,6 +210,10 @@ CODE MAP
     _plural_note                  - one plain "left out for privacy" README line
     _draft_note                   - one plain "draft awaiting your review left out" README line
     _private_fence_note           - one plain "notes you marked private left out" README line
+    _anonymize_source_links       - a source copy's links to left-out people as [Restricted Person]
+    _keeping_spacing              - the shared anonymizer, keeping a piece's own blank space
+    _drop_household_rows          - a `## Household` block minus the rows of left-out people
+    _anonymized_links_note        - one plain "links now read [Restricted Person]" README line
     _copy_redacted_source         - like _copy_into, but with the withheld claims cut out
     _copy_source_with_scaffolding_stripped - like _copy_into, but with #75's purpose
                                      block cut out (the ordinary-source sibling of
@@ -228,6 +238,7 @@ import sys
 import unicodedata
 import zipfile
 from pathlib import Path, PureWindowsPath
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -251,6 +262,8 @@ from _lib import (
     EVENT_AUDIENCE_PACKET,
     EventPrivacyRules,
     PublicEvent,
+    RESTRICTED_PERSON_LABEL,
+    prose_person_anonymizer,
     event_privacy_rules,
     public_events,
     read_events,
@@ -2837,6 +2850,122 @@ def _private_fence_note(count: int, filename: str) -> str:
             'they stay in your archive.')
 
 
+_HOUSEHOLD_BLOCK_RE = re.compile(
+    r'^##[ \t]+Household[ \t]*\r?\n(?:(?!^##[ \t]).)*?^```ya?ml[ \t]*\r?\n(.*?)^```',
+    re.S | re.M | re.I)
+_HOUSEHOLD_ROWS_RE = re.compile(r'^rows:[ \t]*(?:#.*)?\r?\n', re.M)
+_TOP_LEVEL_KEY_RE = re.compile(r'^(?![-#\s])\S', re.M)
+
+
+def _anonymize_source_links(text: str,
+                            anonymize: Callable[[str], str]) -> tuple[str, int]:
+    """A source record copy with its links to people this packet leaves out
+    anonymized, and the count of links rewritten (SPEC §21, §21a).
+
+    A relative who asked to be left out (`restricted: by-request`, or any
+    restriction the flags keep closed) vanishes from packet content, but a
+    source record is copied as written, and the owner may have linked that
+    relative in its notes or listed them in its census `## Household` block.
+    In the prose, each such link reads `[Restricted Person]`, as in an
+    event's story (`anonymize` is `_lib.prose_person_anonymizer`, packet
+    audience). A household row that links such a person is left out whole,
+    with no placeholder, as public output leaves it (SPEC §14). The
+    frontmatter and the `## Claims` block are left alone: the claims are the
+    redactor's (`_redact_source_record_text`), and a label inside YAML would
+    change what it says. Names typed as plain words stay as written (§18).
+    The count covers prose links only, so the README can say how many links
+    were changed without hinting at a removed row."""
+    anonymize = _keeping_spacing(anonymize)
+    fm = FRONT_RE.match(text)
+    body_start = fm.end() if fm else 0
+    # Spans left out of the prose pass: (start, end, kind).
+    blocks: list[tuple[int, int, str]] = []
+    cm = CLAIMS_RE.search(text, body_start)
+    if cm:
+        blocks.append((cm.start(1), cm.end(1), 'claims'))
+    hm = _HOUSEHOLD_BLOCK_RE.search(text, body_start)
+    if hm and not (cm and cm.start(1) <= hm.start(1) < cm.end(1)):
+        blocks.append((hm.start(1), hm.end(1), 'household'))
+    blocks.sort()
+
+    out: list[str] = [text[:body_start]]
+    links = 0
+    pos = body_start
+
+    def prose(segment: str) -> str:
+        nonlocal links
+        new = anonymize(segment)
+        if new != segment:
+            links += new.count(RESTRICTED_PERSON_LABEL) - segment.count(RESTRICTED_PERSON_LABEL)
+        return new
+
+    for start, end, kind in blocks:
+        out.append(prose(text[pos:start]))
+        block = text[start:end]
+        if kind == 'household':
+            block = _drop_household_rows(block, anonymize)
+        out.append(block)
+        pos = end
+    out.append(prose(text[pos:]))
+    return ''.join(out), links
+
+
+def _keeping_spacing(anonymize: Callable[[str], str]) -> Callable[[str], str]:
+    """`anonymize` for a piece of a record: the shared anonymizer trims the
+    text it returns (it was made for a story shown on its own), so the
+    piece's own leading and trailing blank space is put back, and a piece
+    with nothing to change comes back exactly as it was."""
+    def wrapped(segment: str) -> str:
+        core = segment.strip()
+        if not core:
+            return segment
+        new = anonymize(segment)
+        if new == core:
+            return segment
+        lead = segment[:len(segment) - len(segment.lstrip())]
+        trail = segment[len(segment.rstrip()):]
+        return lead + new + trail
+    return wrapped
+
+
+def _drop_household_rows(block: str, anonymize: Callable[[str], str]) -> str:
+    """A `## Household` YAML block minus every row that links someone the
+    packet leaves out. A row is one `- person:` entry under `rows:` with its
+    answers. When the rows cannot be told apart (no `rows:` list, or text
+    before its first entry), each such link in the block is anonymized
+    instead, so nothing of the person ships either way."""
+    rows = _HOUSEHOLD_ROWS_RE.search(block)
+    if rows is None:
+        return anonymize(block)
+    base = rows.end()
+    # The list ends at the next top-level key (a `columns:` written after it).
+    after = _TOP_LEVEL_KEY_RE.search(block, base)
+    limit = after.start() if after else len(block)
+    spans = _yaml_list_item_spans(block[base:limit])
+    if spans is None:
+        return anonymize(block)
+    kept = [block[:base]]
+    pos = base
+    for start, end in spans:
+        kept.append(block[pos:base + start])
+        row = block[base + start:base + end]
+        if anonymize(row) == row:
+            kept.append(row)
+        pos = base + end
+    kept.append(anonymize(block[pos:]))
+    return ''.join(kept)
+
+
+def _anonymized_links_note(count: int, filename: str) -> str:
+    """One plain README line for links to left-out relatives rewritten in a
+    copied source record. It says how many, and never who."""
+    if count == 1:
+        return (f'1 link in {filename} to a relative who is kept out of this packet '
+                'now reads [Restricted Person]; your archive\'s own record is unchanged.')
+    return (f'{count} links in {filename} to relatives who are kept out of this packet '
+            'now read [Restricted Person]; your archive\'s own record is unchanged.')
+
+
 def _asset_path_note(count: int, filename: str) -> str:
     """One plain README line for a `files:` entry redacted INSIDE a copied
     source record - not the missing-asset sentence `_redact_asset_path`
@@ -2863,6 +2992,7 @@ def _copy_redacted_source(
     include_dna: bool,
     messages: list[str],
     redaction_notes: list[str],
+    anonymize: Callable[[str], str] | None = None,
 ) -> Path | None:
     """Copy a source record into the packet minus the claims the flags withhold.
 
@@ -2926,6 +3056,10 @@ def _copy_redacted_source(
     new_text = _strip_source_original(new_text)
     # Notes the genealogist fenced `<!-- private -->` stay home too.
     new_text, private_count = _drop_private_fences(new_text)
+    # And so does a relative he linked who is kept out of the packet.
+    link_count = 0
+    if anonymize is not None:
+        new_text, link_count = _anonymize_source_links(new_text, anonymize)
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = _unique_dest_path(dest_dir, src.name)
     try:
@@ -2948,6 +3082,8 @@ def _copy_redacted_source(
         redaction_notes.append(_plural_note(removed, 'fact', dest.name))
     if private_count:
         redaction_notes.append(_private_fence_note(private_count, dest.name))
+    if link_count:
+        redaction_notes.append(_anonymized_links_note(link_count, dest.name))
     if asset_paths_redacted:
         redaction_notes.append(_asset_path_note(asset_paths_redacted, dest.name))
     return dest
@@ -2957,6 +3093,7 @@ def _copy_source_with_scaffolding_stripped(
     src: Path, dest_dir: Path, *,
     messages: list[str] | None = None,
     redaction_notes: list[str] | None = None,
+    anonymize: Callable[[str], str] | None = None,
 ) -> Path | None:
     """Copy a source record that needs no claim redaction, minus #75's
     purpose block - the byte-copy sibling of `_copy_redacted_source`.
@@ -3039,6 +3176,10 @@ def _copy_source_with_scaffolding_stripped(
     # A source record's notes and a research file are both prose the
     # genealogist writes, so a `<!-- private -->` fence in either stays home.
     new_text, private_count = _drop_private_fences(new_text)
+    # A link to a relative kept out of the packet reads [Restricted Person].
+    link_count = 0
+    if anonymize is not None:
+        new_text, link_count = _anonymize_source_links(new_text, anonymize)
     if new_text == text and not asset_paths_redacted:
         return _copy_into(src, dest_dir, messages=messages)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -3051,6 +3192,8 @@ def _copy_source_with_scaffolding_stripped(
         return None
     if private_count and redaction_notes is not None:
         redaction_notes.append(_private_fence_note(private_count, dest.name))
+    if link_count and redaction_notes is not None:
+        redaction_notes.append(_anonymized_links_note(link_count, dest.name))
     if asset_paths_redacted and redaction_notes is not None:
         redaction_notes.append(_asset_path_note(asset_paths_redacted, dest.name))
     return dest
@@ -3719,6 +3862,11 @@ def _packet_payload(
                     kept, 'The place and phone it was recorded with could not be taken '
                     'out of the copy, because ffmpeg is not installed.'))
             files_dir = packet_dir / 'files'
+            # A relative kept out of the packet (by-request, or a marker the
+            # flags leave closed) vanishes from the copied source records too.
+            source_anonymizer = prose_person_anonymizer(
+                event_rules, audience=EVENT_AUDIENCE_PACKET,
+                include_restricted=include_restricted, include_dna=include_dna)
             for row in included_rows:
                 src_record = archive_root / row['path']
                 if src_record.exists():
@@ -3744,6 +3892,7 @@ def _packet_payload(
                             include_restricted=include_restricted,
                             include_dna=include_dna,
                             messages=messages, redaction_notes=redaction_notes,
+                            anonymize=source_anonymizer,
                         )
                     else:
                         # No claim here needs withholding, but #75's purpose
@@ -3753,6 +3902,7 @@ def _packet_payload(
                         source_copy = _copy_source_with_scaffolding_stripped(
                             src_record, sources_dir,
                             messages=messages, redaction_notes=redaction_notes,
+                            anonymize=source_anonymizer,
                         )
                     # A relative reading a proof argument the AI drafted
                     # (weigh-evidence) before he accepted it must be told it
