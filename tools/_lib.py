@@ -590,6 +590,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 inherited through `within:`, or an address with
 #                                 nothing publishable tied to it)
 #    place_restriction_words   - that reason in the owner's words, for his own copies
+#    SharedPlaceNames          - the place public output names for a claim: a
+#                                 restricted one shows as its nearest public parent
+#    export_place_names        - that, for GEDCOM and WikiTree
 #
 #  Export privacy (shared by exporters that are not the site: gedcom, printed reports)
 #    ExportPrivacy, export_privacy - what the record files withhold, read once:
@@ -17476,6 +17479,122 @@ def place_restriction_words(restriction: PlaceRestriction,
             '`restricted: false` to it in places/places.yaml.')
 
 
+class SharedPlaceNames:
+    """Which place public output names for a claim (SPEC §15, §21).
+
+    A family site, a GEDCOM file and a WikiTree profile never print a
+    restricted place's name. A claim at a restricted place shows the nearest
+    place above it by `within:` that is not restricted ("Fairview" for the
+    family's private house in Fairview), and no place at all when there is
+    none. The owner restricted the place to keep the address off shared
+    copies, and the town still tells a relative where the family was.
+
+    A claim is at a place when its `place:` names it, or when it has no
+    `place:` and its written words spell that one registered place's whole
+    path, largest last ("9 Hidden Lane, Fairview, Breton County, Kansas,
+    USA"). Places are never matched by name alone: a public town may share
+    its name with a private farmhouse. Written words that spell no whole
+    path ("9 Hidden Lane" alone) are the owner's own typing, and print as
+    written (SPEC §2, principle 6).
+
+    Written words never count against a place the address rule holds back
+    (`PLACE_DERIVED`): that rule restricts a place only because no published
+    record is linked to it, and a claim whose words name it is one."""
+
+    def __init__(self, conn: sqlite3.Connection,
+                 restrictions: dict[str, PlaceRestriction]) -> None:
+        self.restrictions = restrictions
+        self._rows: dict[str, tuple[str, str, str]] = {}
+        for row in conn.execute('SELECT id, name, hierarchy, within FROM places'):
+            lid = normalize_id(str(row[0] or ''))
+            if lid:
+                self._rows[lid] = (str(row[1] or ''), str(row[2] or ''),
+                                   normalize_id(str(row[3])) if row[3] else '')
+        self._paths: dict[str, tuple[str, ...]] = {}
+        self._by_path: dict[tuple[str, ...], set[str]] | None = None
+
+    def full_path(self, lid: str, seen: frozenset = frozenset()) -> tuple[str, ...]:
+        """A registered place's whole path, largest first and folded for
+        matching: its `within:` chain of registered places, then the
+        `hierarchy:` text above the top one ("usa", "kansas", "breton
+        county", "fairview", "9 hidden lane")."""
+        if lid in self._paths:
+            return self._paths[lid]
+        name, hierarchy, within = self._rows[lid]
+        folded = fold_accents(name).lower().strip()
+        if within and within in self._rows and within not in seen:
+            path = self.full_path(within, seen | {lid}) + (folded,)
+        else:
+            parts = [fold_accents(x).lower().strip() for x in hierarchy.split(',') if x.strip()]
+            if parts and parts[0] == folded:
+                parts = parts[1:]
+            path = tuple(reversed(parts)) + (folded,)
+        self._paths[lid] = path
+        return path
+
+    def at_full_path(self) -> dict[tuple[str, ...], set[str]]:
+        """Every registered place by its whole path; two places on one path
+        share an entry."""
+        if self._by_path is None:
+            index: dict[tuple[str, ...], set[str]] = {}
+            for lid in self._rows:
+                index.setdefault(self.full_path(lid), set()).add(lid)
+            self._by_path = index
+        return self._by_path
+
+    def written_place(self, text: Any) -> str | None:
+        """The one registered place whose whole path these words spell, or
+        None (no such place, or two)."""
+        path = tuple(fold_accents(part).lower().strip()
+                     for part in reversed(str(text or '').split(',')) if part.strip())
+        found = self.at_full_path().get(path, set()) if path else set()
+        return next(iter(found)) if len(found) == 1 else None
+
+    def restricted_place(self, place_text: Any, place_id: Any) -> str | None:
+        """The restricted place a claim is at, or None when it is at none."""
+        lid = normalize_id(str(place_id or ''))
+        if lid:
+            return lid if lid in self.restrictions else None
+        if not self.restrictions:
+            return None
+        lid = self.written_place(place_text)
+        restriction = self.restrictions.get(lid) if lid else None
+        if restriction is None or restriction.reason == PLACE_DERIVED:
+            return None
+        return lid
+
+    def public_place(self, lid: str) -> str | None:
+        """`lid` itself when it is not restricted, else the first place above
+        it by `within:` that is not, else None."""
+        seen: set[str] = set()
+        cur: str | None = lid
+        while cur and cur in self._rows and cur not in seen:
+            if cur not in self.restrictions:
+                return cur
+            seen.add(cur)
+            cur = self._rows[cur][2] or None
+        return None
+
+    def shown(self, place_text: Any, place_id: Any) -> tuple[Any, Any]:
+        """(place_text, place_id) as public output may show them: unchanged,
+        or (None, the public parent's id) for a claim at a restricted place,
+        or (None, None) when that place has no public parent."""
+        lid = self.restricted_place(place_text, place_id)
+        if lid is None:
+            return place_text, place_id
+        return None, self.public_place(lid)
+
+
+def export_place_names(conn: sqlite3.Connection) -> SharedPlaceNames:
+    """The place names a public export that is not the site writes (GEDCOM,
+    WikiTree): restricted places by their marker, theirs or one above them.
+    Everything such an export writes is published, so it asks the address
+    rule of `restricted_places` with every record counting, and an address
+    is held back that way only when nothing at all is recorded there."""
+    return SharedPlaceNames(conn, restricted_places(
+        conn, claim_publishes=lambda _cid: True, source_publishes=lambda _sid: True))
+
+
 # ── Export privacy (shared by exporters that are not the site) ────────────────
 # A GEDCOM file and a printed report for a relative must agree about who is
 # private, so they ask this one reader the same question the same way. It
@@ -29802,8 +29921,9 @@ def family_calendar_events(
     and then oldest first.
 
     Each event: {type, word, year, month, day, date, years_ago, people:
-    [{id, name, living}], place, claims: [c-ids], sources: [s-ids],
-    source_restricted, accepted}. `living` is a bool: True for living or
+    [{id, name, living}], place, place_claim, claims: [c-ids], sources:
+    [s-ids], source_restricted, accepted}. `place_claim` is the claim the
+    place comes from, so a shared copy can name a private place's town. `living` is a bool: True for living or
     unknown, merges followed (`person_is_living`). `accepted` is True when at
     least one accepted claim stands behind the event, so a caller counting
     suggested claims can mark the rest as unreviewed.
@@ -29857,9 +29977,9 @@ def family_calendar_events(
                 'people': [{'id': p, 'name': persons[p]['name'],
                             'living': person_is_living(conn, p)}
                            for p in subjects],
-                'place': None, 'claims': [], 'sources': [],
+                'place': None, 'place_claim': None, 'claims': [], 'sources': [],
                 'source_restricted': False, 'accepted': False,
-                '_places': [],          # (place, from an accepted claim), in order
+                '_places': [],          # (place, from an accepted claim, claim), in order
             }
         ev['claims'].append(r['id'])
         claim_accepted = (r['status'] or '').strip().lower() == 'accepted'
@@ -29867,7 +29987,7 @@ def family_calendar_events(
         if r['source_id'] and r['source_id'] not in ev['sources']:
             ev['sources'].append(r['source_id'])
         if r['place_name'] or r['place_text']:
-            ev['_places'].append((r['place_name'] or r['place_text'], claim_accepted))
+            ev['_places'].append((r['place_name'] or r['place_text'], claim_accepted, r['id']))
         # Shared output withholds an event if ANY source behind it is
         # restricted; a second, open copy does not make the first one public.
         ev['source_restricted'] = ev['source_restricted'] or bool(r['restricted'])
@@ -29892,8 +30012,8 @@ def family_calendar_events(
     # reads as a settled fact beside it.
     for ev in events.values():
         places = ev.pop('_places')
-        usable = [p for p, ok in places if ok] if ev['accepted'] else [p for p, _ok in places]
-        ev['place'] = usable[0] if usable else None
+        usable = [(p, c) for p, ok, c in places if ok or not ev['accepted']]
+        ev['place'], ev['place_claim'] = usable[0] if usable else (None, None)
 
     return sorted(events.values(),
                   key=lambda e: (e['day'] or 0, e['year'], e['type'],

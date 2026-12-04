@@ -508,16 +508,144 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .photo-strip img { border-radius: var(--radius-md); background: var(--surface-sunken); }
 .photo-strip figcaption { font-size: var(--text-xs); color: var(--muted); font-style: italic; margin-top: var(--space-1); }
 
-/* Source scan thumbnail at the head of a record - same floated-plate visual
-   language as .person-portrait, but its own class: this one wraps an <img> +
-   <figcaption> so both stack inside a single float instead of two
-   same-direction floats fighting for position. */
-.source-portrait { float: right; width: 9rem; margin: 0 0 var(--space-4) var(--space-5); text-align: center; }
-.source-portrait img { display: block; width: 100%; height: 11rem; object-fit: cover;
-                        border-radius: var(--radius-md); background: var(--surface-sunken); }
-.source-portrait figcaption { font-size: var(--text-xs); color: var(--muted); font-style: italic;
-                               margin-top: var(--space-1); }
-@media (max-width: 32rem) { .source-portrait { width: 7rem; } .source-portrait img { height: 8.5rem; } }
+/* A photo's own page: the picture large beside its facts, the versions in a
+   row under it. Face boxes are drawn over the picture as fractions of it
+   (left/top/width/height in %), so they stay on the faces at any size. */
+.photo-head { display: flex; flex-wrap: wrap; gap: var(--space-6); align-items: flex-start; }
+.photo-main { flex: 999 1 32rem; min-width: 0; }
+.photo-side { flex: 1 1 18rem; max-width: 28rem; }
+.photo-kind { font-size: var(--text-sm); font-style: italic; color: var(--muted); margin: 0; }
+.photo-side h1 { margin-top: var(--space-1); }
+.photo-stage { margin: 0; }
+.photo-viewport { overflow: auto; max-height: 80vh; background: var(--surface-sunken); border-radius: var(--radius-md); }
+.photo-frame { position: relative; width: max-content; max-width: 100%; margin: 0 auto; transform-origin: 0 0; }
+.photo-frame img { display: block; max-width: 100%; height: auto; max-height: 80vh; }
+.photo-viewport.is-zoomed .photo-frame { max-width: none; }
+.photo-viewport.is-zoomed .photo-frame img { max-width: none; max-height: none; }
+.photo-stage figcaption { font-size: var(--text-sm); color: var(--muted); font-style: italic; margin-top: var(--space-2); }
+.face-box { position: absolute; border: 2px solid var(--paper); outline: 1px solid var(--ink); }
+.face-box .face-name { position: absolute; left: -2px; top: 100%; margin-top: 2px; white-space: nowrap;
+                       font-size: var(--text-xs); background: var(--paper); color: var(--ink); padding: 0 var(--space-1); }
+.face-box.face-unknown { border-style: dashed; }
+.face-box.is-lit { border-color: var(--accent); outline-color: var(--accent); }
+.face-toggle:not(:checked) ~ .photo-stage .face-box { display: none; }
+.photo-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; font-size: var(--text-sm); }
+.face-toggle { margin: var(--space-2) var(--space-2) 0 0; }
+.photo-face-count { color: var(--muted); }
+.photo-tools [data-full-size] { margin-left: auto; }
+.photo-versions-head .count { color: var(--muted); font-weight: 400; }
+.photo-versions { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.photo-versions li { width: 8rem; }
+.photo-versions a { display: block; text-decoration: none; color: var(--ink); font-size: var(--text-sm); }
+.photo-versions img { width: 8rem; height: 8rem; object-fit: cover; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.photo-versions a[aria-current] .version-label { font-weight: 700; }
+.photo-versions .version-label, .photo-versions .version-what { display: block; }
+.photo-versions .version-what { color: var(--muted); font-size: var(--text-xs); }
+.photo-people, .photo-claims { list-style: none; margin: 0; padding: 0; border-top: var(--rule-heavy); }
+.photo-people li, .photo-claims li { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+.photo-people li.is-lit { background: var(--surface); }
+.photo-people .index-line, .photo-claims .index-line { display: block; color: var(--muted); font-size: var(--text-sm); }
+.photo-inscription { font-family: var(--font-serif); font-style: italic; margin: var(--space-3) 0; padding: var(--space-3);
+                     background: var(--surface); max-width: var(--measure-prose); }
+.photo-strip-more { font-size: var(--text-sm); margin-top: var(--space-2); }
+
+/* A photo gallery: square tiles of one fixed size (the page never jumps as
+   pictures load), three sizes drawn from one small picture, decade headings
+   across the full row. */
+.gallery-grid { --tile: 10rem; list-style: none; margin: var(--space-4) 0 0; padding: 0;
+                display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
+                gap: var(--space-4) var(--space-3); }
+.gallery-grid[data-tiles="s"] { --tile: 6.5rem; }
+.gallery-grid[data-tiles="l"] { --tile: 15rem; }
+.gallery-grid .index-group { grid-column: 1 / -1; border-bottom: var(--rule-heavy); padding-bottom: var(--space-1);
+                             margin-top: var(--space-3); list-style: none; }
+.gallery-grid .index-group-name { font-weight: 700; }
+.gallery-grid .index-group-count { color: var(--muted); margin-left: var(--space-2); }
+.gallery-tile { min-width: 0; }
+.gallery-tile a { display: block; }
+.gallery-tile img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover;
+                    border-radius: var(--radius-md); background: var(--surface-sunken); }
+.gallery-tile .tile-note, .gallery-tile .tile-caption { display: block; font-size: var(--text-xs); }
+.gallery-tile .tile-note { color: var(--ink-soft); margin-top: var(--space-1); }
+.gallery-tile .tile-caption { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
+.gallery-grid[data-tiles="s"] .tile-caption { display: none; }
+.gallery-map { margin-top: var(--space-4); }
+.gallery-map .map-pin.is-active circle { stroke: var(--ink); stroke-width: 2px; }
+.gallery-unplaced { font-size: var(--text-sm); }
+.gallery-unplaced a + a { margin-left: var(--space-3); }
+
+/* The photo viewer a gallery tile opens: the picture large on a dark
+   ground, its caption and plain-word controls under it. */
+.lightbox { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: var(--space-3);
+            padding: var(--space-4); background: rgba(16, 16, 16, 0.94); color: #f2f1ee; }
+.lightbox[hidden] { display: none; }
+.lightbox-figure { margin: 0; text-align: center; min-height: 0; }
+.lightbox-figure img { max-width: 92vw; max-height: 74vh; object-fit: contain; }
+.lightbox-figure figcaption { font-style: italic; margin-top: var(--space-2); }
+.lightbox-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline;
+                  justify-content: center; margin: 0; }
+.lightbox a, .lightbox .btn { color: #f2f1ee; }
+.lightbox .btn[disabled] { opacity: 0.5; }
+body.lightbox-open { overflow: hidden; }
+/* On a dark screen the page behind is near-black too: an opaque ground keeps
+   the viewer from blending into it. */
+@media (prefers-color-scheme: dark) { .lightbox { background: #000; } }
+
+/* A source page: the scan first, large, with the transcription beside it
+   on a wide screen; zoom buttons and a row of pages under it. The picture
+   never floats over the text; a zoomed picture scrolls inside its frame. */
+.source-top { display: grid; gap: var(--space-5); margin: 0 0 var(--space-5); }
+@media (min-width: 64rem) { .source-top.has-text { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+.source-scan { margin: 0; }
+.scan-view { overflow: auto; max-height: 80vh; background: var(--surface-sunken);
+             border-radius: var(--radius-md); text-align: center; }
+.scan-view img { display: block; max-width: 100%; margin: 0 auto; }
+.scan-view.is-zoomed img { margin: 0; }
+.scan-view:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.source-scan figcaption { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: baseline;
+                          font-size: var(--text-sm); margin-top: var(--space-2); }
+.scan-page { color: var(--muted); font-style: italic; }
+ol.scan-pages { list-style: none; padding: 0; margin: var(--space-2) 0 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+ol.scan-pages img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-radius: var(--radius-md);
+                    background: var(--surface-sunken); display: block; }
+ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offset: 1px; }
+.source-text h2 { margin-top: 0; }
+.transcript { white-space: pre-wrap; font-family: var(--font-serif); font-size: var(--text-base);
+              line-height: 1.6; max-width: var(--measure-prose); }
+.source-top .transcript { max-height: 80vh; overflow: auto; }
+.page-kind { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0; }
+.page-kind + h1 { margin-top: var(--space-1); }
+.cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }
+.cite-copied { color: var(--muted); font-style: italic; }
+/* A wide table scrolls sideways inside its own box rather than the page. */
+.table-scroll { overflow-x: auto; }
+/* A census household: one row per person, one column per question. */
+.household-table td, .household-table th { white-space: nowrap; }
+.household-table td.household-name { white-space: normal; min-width: 11rem; }
+.household-table tr[data-answers] { cursor: pointer; }
+.household-open { font-size: var(--text-xs); margin-left: var(--space-1); }
+.not-typed { color: var(--muted); }
+details.household-answers { margin: var(--space-4) 0; }
+details.household-answers > summary { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-lg); cursor: pointer; }
+.answer-groups { display: grid; gap: 0 var(--space-6); grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+dl.answers { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 1fr); margin: 0;
+             border-top: var(--rule-heavy); font-size: var(--text-sm); }
+dl.answers dt, dl.answers dd { margin: 0; padding: var(--space-2) var(--space-3) var(--space-2) 0;
+                               border-bottom: 1px solid var(--rule); }
+dl.answers dt { color: var(--ink-soft); }
+.answer-code { font-weight: 700; }
+.answer-meaning { color: var(--ink-soft); font-style: italic; }
+.answer-implies { display: block; color: var(--status-accepted-fg); font-size: var(--text-xs); }
+/* "What this record says": a mark against the person's page, a symbol with
+   its words beside it for a screen reader and in the legend under the table,
+   so colour is never the only cue. */
+td.claim-mark { font-weight: 700; width: 1.5em; padding-right: var(--space-2); }
+.mark-agrees { color: var(--status-accepted-fg); }
+.mark-less { color: var(--muted); }
+.mark-conflicts { color: var(--accent); }
+.mark-legend span { font-weight: 700; }
+dl.people-named dt { font-weight: 400; }
 
 /* Inline states */
 .note     { display: block; color: var(--muted); font-size: var(--text-sm); }
@@ -1029,7 +1157,11 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .map-panel, .map-reset, .map-journey-picker, .map-years, .btn, .index-tools, .combo-list,
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
-  .wb-add-hint, audio, .play-from, .contribute, .page-menu { display: none !important; }
+  .wb-add-hint, audio, .play-from, .contribute, .page-menu,
+  .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle, .lightbox,
+  .gallery-map { display: none !important; }
+  .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
+  .photo-viewport { background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
   html:root {

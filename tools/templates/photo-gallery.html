@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% import "_index.html" as idx %}
+{% block title %}{{ 'Album' if gallery.kind == 'album' else 'Photos' }}: {{ gallery.title }} - {{ site_title }}{% endblock %}
+{% block content %}
+{#- One photo gallery (TOOLING 12, "Galleries"): every photo of a person,
+    place, event or album, one tile per physical photo, oldest first under
+    decade headings. The page holds the first tiles, so it is complete with
+    JavaScript off; vendor/fha-gallery.js reads the whole list from the
+    gallery's own data file and adds the filters, the sort, the tile size and
+    "Show 60 more", with the index pages' lister (vendor/fha-index.js), a
+    Map view, and a viewer that opens a tile large with Previous and Next.
+    Every tile has fixed dimensions, so the page does not jump as pictures
+    load. -#}
+<article class="gallery-page" data-gallery="{{ gallery.id }}" data-page-size="{{ gallery.page_size }}">
+  <h1>{{ 'Album' if gallery.kind == 'album' else 'Photos' }}: {{ gallery.title }}</h1>
+  <p class="index-lede">{{ gallery.lede }}{% if gallery.page_href %} <a href="{{ gallery.page_href }}">Back to the page for {{ gallery.title }}</a>.{% endif %}</p>
+  <div class="index-tools" data-index-tools hidden>
+    {%- if gallery.albums %}
+    {{ idx.filter_links('album', 'Album', gallery.albums) }}
+    {%- endif %}
+    {%- if gallery.decades | length > 1 %}
+    {{ idx.filter_links('decade', 'Decade', gallery.decades) }}
+    {%- endif %}
+    {{ idx.sort_links([{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Newest first'}] + ([{'value': 'album', 'label': 'By album'}] if gallery.albums else [])) }}
+    {%- if gallery.has_map %}
+    <p class="index-sort gallery-views" data-gallery-views hidden><span class="index-label">View</span>
+      <a href="#" data-view="grid" aria-current="true">Grid</a> <a href="#" data-view="map">Map</a></p>
+    {%- endif %}
+    <p class="index-sort gallery-size"><span class="index-label">Size</span>
+      <a href="#" data-tile-size="s">Small</a> <a href="#" data-tile-size="m" aria-current="true">Medium</a> <a href="#" data-tile-size="l">Large</a></p>
+  </div>
+  {%- if gallery.has_map %}
+  {#- The Map view: the photos pinned where the archive says they were
+      taken, drawn over the family map's world outline (vendor/fha-map.js),
+      with no internet. Only places with a page and a map position are
+      pinned; a private address has neither. #}
+  <div class="gallery-map map-canvas" data-gallery-map role="region" aria-label="Map of where these photos were taken" hidden></div>
+  <p class="gallery-unplaced" data-gallery-unplaced aria-live="polite" hidden></p>
+  {%- endif %}
+  {{ idx.count_line(gallery.count_text) }}
+  <ul class="gallery-grid" data-index-list data-tiles="m">
+    {%- for r in gallery.rows %}
+    {%- if r.group is defined %}
+    <li class="index-group"><span class="index-group-name">{{ r.group }}</span> <span class="index-group-count">{{ '{:,}'.format(r.count) }}</span></li>
+    {%- else %}
+    <li class="gallery-tile"><a href="{{ r.h }}"><img src="{{ r.t }}" alt="{{ r.c or 'Photo' }}" width="160" height="160" loading="lazy"></a>{% if r.n %}<span class="tile-note">{{ r.n }}</span>{% endif %}<span class="tile-caption">{{ r.c }}{% if r.c and r.y %}, {% endif %}{{ r.y }}</span></li>
+    {%- endif %}
+    {%- endfor %}
+  </ul>
+  {%- if gallery.more %}
+  <p class="index-more"><a href="#" class="btn" data-index-more hidden>Show {{ gallery.page_size }} more</a></p>
+  {%- endif %}
+</article>
+<script src="{{ root_prefix }}/data/gallery-{{ gallery.id }}.js"></script>
+{%- if gallery.has_map %}
+<script src="{{ root_prefix }}/vendor/d3.min.js"></script>
+<script src="{{ root_prefix }}/vendor/topojson-client.min.js"></script>
+<script src="{{ root_prefix }}/vendor/fha-world.js"></script>
+<script src="{{ root_prefix }}/vendor/fha-map.js"></script>
+{%- endif %}
+<script src="{{ root_prefix }}/vendor/fha-index.js"></script>
+<script src="{{ root_prefix }}/vendor/fha-gallery.js"></script>
+{% endblock %}

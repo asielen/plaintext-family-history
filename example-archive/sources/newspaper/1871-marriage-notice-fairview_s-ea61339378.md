@@ -15,6 +15,7 @@ places:
   - "[[l-7c1a9f4e22|Fairview]]"
 files:
   - file: documents/newspaper/1871-marriage-notice-fairview_s-ea61339378.txt
+    role: transcript
     is_primary: true
     original_filename: 1871-marriage-notice-fairview.txt
 created: 2026-06-12

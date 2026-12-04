@@ -6296,6 +6296,11 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
             people_refs = conn.execute(
                 'SELECT DISTINCT path, person_ref FROM photo_people').fetchall()
             people_rows = sorted({(path,) for path, _ref in people_refs})
+            try:
+                face_rows = conn.execute(
+                    'SELECT path, name FROM photo_face_regions').fetchall()
+            except sqlite3.Error:   # a catalog from before face regions
+                face_rows = []
         finally:
             conn.close()
     except sqlite3.Error:
@@ -6363,18 +6368,11 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
     for key, g in sorted(groups.items()):
         if g['publish'] or g['source']:
             used_albums |= g['albums']
-        if not g['publish'] or g['source'] or g['people'] or g['home_related']:
+        # A listed album is a place on the site: the album's own gallery.
+        if (not g['publish'] or g['source'] or g['people'] or g['home_related']
+                or g['albums'] & set(listed)):
             continue
         path = sorted(g['paths'])[0]
-        if g['albums'] & set(listed):
-            # The gallery that shows albums is not built yet (#608), so an
-            # album is not yet a place on the site.
-            findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
-                f'The photo {path} is marked for the family site and its only place is a '
-                'gallery album. Its album shows once the gallery is built; until then give '
-                'it a person, event or place with `fha photoindex tag-person` or '
-                '`fha photoindex publish --related <code>`.'))
-            continue
         findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
             f'The photo {path} is marked for the family site but has no place on it: nobody '
             'is tagged in it, and it is not tied to a listed album or to a person, event or place '
@@ -6388,13 +6386,15 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
     shipping = {key for key, g in groups.items()
                 if g['publish'] or g['source'] or _mode == 'all'}
     _check_hand_picked_related(registry, findings, photo_rows, keyword_rows, people_refs,
+                               face_rows=face_rows,
                                shipping_groups=shipping)
     fha_yaml = registry.archive_root / 'fha.yaml'
     for key, name in sorted(listed.items()):
         if key not in used_albums:
             findings.append(Finding('W', 'W195', fha_yaml,
                 f'fha.yaml lists the album "{name}" under `site: albums:`, and no photo marked '
-                'for the family site carries `ALBUM: ' + name + '`. Check the spelling '
+                'for the family site carries `ALBUM: ' + name + '`, so the site has no '
+                'gallery for it. Check the spelling '
                 'against the album keyword on the photos, or mark them with '
                 f'`fha photoindex publish <photos> --album "{name}"`.'))
 
@@ -6529,7 +6529,7 @@ def _source_kept_off(meta) -> bool:
 
 def _check_hand_picked_related(registry: Registry, findings: list[Finding],
                                photo_rows, keyword_rows, people_refs,
-                               shipping_groups=frozenset()) -> None:
+                               shipping_groups=frozenset(), face_rows=()) -> None:
     """W197: a photo the owner placed by hand (an embed in writing, a
     `profile_photo:`, `site.hero`) shows a living, unknown or private person,
     is marked `RELATED:` to one, or comes from a record the shared site keeps
@@ -6555,6 +6555,37 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
             reasons.setdefault(by_path[path][0], set()).add(
                 'shows a person who asked to be left out' if pid in asked
                 else 'shows someone living, whose status is unknown, or who is kept private')
+    # A face whose name may be someone private holds the photo on the site
+    # (SPEC §20 rule 8): a person's `face_tags:` settles the name, else the
+    # people of that name; a `p-` keyword on the photo narrows a shared one.
+    if face_rows:
+        tags: dict[str, set[str]] = {}
+        names: dict[str, set[str]] = {}
+        for pid, meta in registry.person_meta.items():
+            if not isinstance(meta, dict):
+                continue
+            for tag in meta.get('face_tags') or []:
+                if isinstance(tag, str) and tag.strip():
+                    tags.setdefault(tag.strip(), set()).add(pid)
+            spelled = [meta.get('name')] + list(meta.get('name_variants') or [])
+            for v in spelled:
+                v = v.get('value') if isinstance(v, dict) else v
+                if isinstance(v, str) and v.strip():
+                    names.setdefault(v.strip(), set()).add(pid)
+        keyed: dict[str, set[str]] = {}
+        for path, pid in people_refs:
+            if path in by_path:
+                keyed.setdefault(by_path[path][0], set()).add(normalize_id(str(pid or '')))
+        for path, name in face_rows:
+            if path not in by_path or not name:
+                continue
+            group = by_path[path][0]
+            who = tags.get(name) or names.get(name, set())
+            if len(who) > 1 and who & keyed.get(group, set()):
+                who = who & keyed[group]
+            if who & private:
+                reasons.setdefault(group, set()).add(
+                    'has a face whose name may be someone living or kept private')
     kept_off_reason = 'comes from a record kept off the shared site'
     dna_reason = 'is DNA evidence'
     # The sources the records alone keep off the site (restricted, DNA,

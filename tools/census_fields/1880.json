@@ -1,0 +1,294 @@
+{
+  "census": "1880 United States Federal Census",
+  "fields": [
+    {
+      "heading": "Dwelling",
+      "group": "Home and farm",
+      "also": [
+        "Dwelling number",
+        "Dwelling no",
+        "Dwelling-houses numbered in the order of visitation",
+        "Number of dwelling house in order of visitation"
+      ]
+    },
+    {
+      "heading": "Family",
+      "group": "Home and farm",
+      "also": [
+        "Family number",
+        "Family no",
+        "Families numbered in the order of visitation",
+        "Number of family in order of visitation"
+      ]
+    },
+    {
+      "heading": "Name",
+      "group": "Identity",
+      "also": [
+        "Name of each person",
+        "Names"
+      ],
+      "supports": [
+        "name"
+      ]
+    },
+    {
+      "heading": "Color",
+      "group": "Identity",
+      "also": [
+        "Color or race",
+        "Race",
+        "Colour",
+        "Color, white, black, or mulatto",
+        "Race or color"
+      ],
+      "codes": {
+        "W": "White",
+        "B": "Black",
+        "Mu": "Mulatto",
+        "C": "Chinese",
+        "Ch": "Chinese",
+        "I": "Indian",
+        "In": "Indian"
+      }
+    },
+    {
+      "heading": "Sex",
+      "group": "Identity",
+      "codes": {
+        "M": "Male",
+        "F": "Female"
+      }
+    },
+    {
+      "heading": "Age",
+      "group": "Identity",
+      "also": [
+        "Age at last birthday",
+        "Age at last birthday prior to June 1",
+        "Age last birthday"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Month of birth",
+      "group": "Identity",
+      "also": [
+        "If born within the census year, give the month"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Relation",
+      "group": "Identity",
+      "also": [
+        "Relationship",
+        "Relationship to head",
+        "Relationship to head of household",
+        "Relationship of this person to the head of the household",
+        "Relationship to head of family"
+      ],
+      "supports": [
+        "relationship"
+      ]
+    },
+    {
+      "heading": "Single",
+      "group": "Identity",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Married",
+      "group": "Identity",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      },
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Widowed, divorced",
+      "group": "Identity",
+      "also": [
+        "Widowed or divorced"
+      ],
+      "codes": {
+        "W": "Widowed",
+        "D": "Divorced",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Married during census year",
+      "group": "Identity",
+      "also": [
+        "Married within the year"
+      ],
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      },
+      "supports": [
+        "marriage"
+      ]
+    },
+    {
+      "heading": "Occupation",
+      "group": "Work and income",
+      "also": [
+        "Profession, occupation, or trade",
+        "Trade, profession, or particular kind of work done",
+        "Occupation, trade, or profession"
+      ],
+      "supports": [
+        "occupation"
+      ]
+    },
+    {
+      "heading": "Months unemployed",
+      "group": "Work and income",
+      "also": [
+        "Number of months this person has been unemployed during the census year"
+      ]
+    },
+    {
+      "heading": "Sickness or disability",
+      "group": "Health",
+      "also": [
+        "Is the person sick or temporarily disabled",
+        "Sick"
+      ]
+    },
+    {
+      "heading": "Blind",
+      "group": "Health",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Deaf and dumb",
+      "group": "Health",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Idiotic",
+      "group": "Health",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Insane",
+      "group": "Health",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Maimed, crippled, bedridden, or otherwise disabled",
+      "group": "Health",
+      "also": [
+        "Disabled"
+      ],
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Attended school",
+      "group": "Education",
+      "also": [
+        "Attended school within the year",
+        "Attended school within the census year",
+        "Attended school any time since Sept. 1",
+        "Attended school any time since September 1",
+        "At school"
+      ],
+      "codes": {
+        "Yes": "Yes",
+        "No": "No",
+        "X": "Yes (marked)",
+        "/": "Yes (marked)"
+      },
+      "supports": [
+        "education"
+      ]
+    },
+    {
+      "heading": "Cannot read",
+      "group": "Education",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Cannot write",
+      "group": "Education",
+      "codes": {
+        "X": "Yes (marked)",
+        "/": "Yes (marked)",
+        "1": "Yes (marked)"
+      }
+    },
+    {
+      "heading": "Birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth",
+        "Place of birth of this person",
+        "Born in"
+      ],
+      "supports": [
+        "birth"
+      ]
+    },
+    {
+      "heading": "Father's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of father",
+        "Place of birth of the father",
+        "Father's place of birth",
+        "Birthplace of father"
+      ]
+    },
+    {
+      "heading": "Mother's birthplace",
+      "group": "Birth and residence",
+      "also": [
+        "Place of birth of mother",
+        "Place of birth of the mother",
+        "Mother's place of birth",
+        "Birthplace of mother"
+      ]
+    }
+  ]
+}
