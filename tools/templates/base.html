@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ site_title }}{% endblock %}</title>
+{% block head %}{% endblock %}
 {% if workbench %}<meta name="fha-csrf" content="{{ csrf_token }}">{% endif %}
 {% if workbench %}<meta name="fha-provisional" content="{{ provisional_vital_fields }}">{% endif %}
 {# Design system (see docs/DESIGN.md). styles.css is the source of truth;
@@ -19,15 +20,17 @@
   <a class="home-link" href="{{ root_prefix }}/index.html">{{ site_title }}</a>
   <nav class="site-nav" aria-label="Primary">
     <a href="{{ root_prefix }}/index.html">Home</a>
-    <a href="{{ root_prefix }}/index.html#people">People</a>
-    <a href="{{ root_prefix }}/index.html#places">Places</a>
+    {#- The indexes (TOOLING 12, "Indexes"): the way in to every person,
+        place, record and event, built for archives of thousands. #}
+    <a href="{{ root_prefix }}/people.html"{% if nav_current == 'people' %} aria-current="page"{% endif %}>People</a>
+    <a href="{{ root_prefix }}/places.html"{% if nav_current == 'places' %} aria-current="page"{% endif %}>Places</a>
     {#- The family map (map.html), built only when a place has a pin. #}
     {%- if has_map %}
     <a href="{{ root_prefix }}/map.html">Map</a>
     {%- endif %}
-    <a href="{{ root_prefix }}/index.html#sources">Sources</a>
-    {%- if show_surnames %}
-    <a href="{{ root_prefix }}/surnames/index.html">Surnames</a>
+    <a href="{{ root_prefix }}/sources.html"{% if nav_current == 'sources' %} aria-current="page"{% endif %}>Sources</a>
+    {%- if has_events %}
+    <a href="{{ root_prefix }}/events.html"{% if nav_current == 'events' %} aria-current="page"{% endif %}>Events</a>
     {%- endif %}
     {#- Issue #121: discoveries.html always builds (build_discoveries_page runs
         unconditionally), but with zero entries the home teaser that used to be
@@ -42,10 +45,13 @@
   {#- One box on every page (fha.yaml `site: search`, on unless false). It
       sends the words to search.html, which looks them up in the site's own
       search file: nothing leaves the computer. #}
-  <form class="site-search" action="{{ root_prefix }}/search.html" method="get" role="search">
+  {#- With its script it suggests as she types (vendor/fha-search.js,
+      loading the site's lists the first time it is used); without, Enter
+      sends the words to search.html. #}
+  <form class="site-search" action="{{ root_prefix }}/search.html" method="get" role="search" data-root="{{ root_prefix }}">
     <label for="site-q" class="visually-hidden">Search this site</label>
     <input id="site-q" name="q" type="search" placeholder="Find a name, place or record" autocomplete="off">
-    <button type="submit">Search</button>
+    <button type="submit" class="visually-hidden">Search</button>
   </form>
   {%- endif %}
 </header>
@@ -86,6 +92,7 @@
 <script src="{{ root_prefix }}/assets/workbench.js"></script>
 {% endif %}
 <script src="{{ root_prefix }}/vendor/fha-site.js" defer></script>
+{% if show_search %}<script src="{{ root_prefix }}/vendor/fha-search.js" defer></script>{% endif %}
 <script src="{{ root_prefix }}/vendor/fha-save-chart.js" defer></script>
 </body>
 </html>

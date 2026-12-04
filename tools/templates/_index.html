@@ -1,0 +1,32 @@
+{#- The parts every index page shares (TOOLING 12, "Indexes"), in the order
+    the page shows them: a search box, filters as plain links, a sort, a
+    count, the list's "Show 50 more". vendor/fha-index.js finds them by
+    their data- attributes. The box, filters and sort sit in a block that
+    stays hidden until the script runs, since without it they would do
+    nothing; the page's own first rows are there either way. -#}
+
+{% macro search_box(label, placeholder) -%}
+<form class="index-search" role="search">
+  <label for="index-q" class="visually-hidden">{{ label }}</label>
+  <input id="index-q" type="search" data-index-q placeholder="{{ placeholder }}" autocomplete="off">
+</form>
+{%- endmacro %}
+
+{% macro filter_links(key, label, options) -%}
+<p class="index-filter" data-filter="{{ key }}"><span class="index-label">{{ label }}</span>
+  <a href="#" data-value="">All</a>
+  {%- for o in options %} <a href="#" data-value="{{ o.value if o.value is defined else o.label }}">{{ o.label }}</a>{% endfor %}</p>
+{%- endmacro %}
+
+{% macro sort_links(options) -%}
+<p class="index-sort"><span class="index-label">Sort</span>
+  {%- for o in options %} <a href="#" data-sort="{{ o.value }}"{% if o.desc %} data-desc="true"{% endif %}>{{ o.label }}</a>{% endfor %}</p>
+{%- endmacro %}
+
+{% macro count_line(text) -%}
+<p class="index-count" data-index-count aria-live="polite">{{ text }}</p>
+{%- endmacro %}
+
+{% macro more_link() -%}
+<p class="index-more"><a href="#" class="btn" data-index-more hidden>Show 50 more</a></p>
+{%- endmacro %}
