@@ -111,7 +111,7 @@
       <div class="home-way">
         {% if has_charts %}
         <h3>By chart</h3>
-        <p><a href="charts.html">The family tree</a></p>
+        <p><a href="charts.html">The family tree</a>{% if has_related %} &middot; <a href="related.html">How are two people related?</a>{% endif %}</p>
         {% endif %}
         {% if family_of %}
         <h3>Are you family?</h3>
