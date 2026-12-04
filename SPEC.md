@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.59, 2026-12-03**
+**Version 2.60, 2026-12-03**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -1248,7 +1248,7 @@ An AI photo-categorization pipeline (a separate tool, not part of this kit) is a
 9. **Photos marked for the family site.** Three keywords say what the shared family site does with a photo that is not a source. `fha photoindex publish` writes each into all three keyword fields (rule 3); a photo manager can add them by hand. Case and spacing do not matter. Like every keyword, they count for the whole physical photo: marking the front marks its back.
    - **`PUBLISH: Family Site`** marks the photo for the site. It is the one switch: without it, a photo that is not a source stays off a shared site (§21), whatever else it carries.
    - **`RELATED: p-…`**, **`RELATED: e-…`**, **`RELATED: l-…`** tie the photo to a person, an event or a place it belongs with but does not show: a photo the person took, their house, the hall where the reunion was held. A bare `p-` keyword (rule 4) still means the person is in the photo; `RELATED:` never does, so it adds no one to a face count or to a packet's "photos of them".
-   - **`ALBUM: name`** is an ordinary keyword the owner may use for anything. The site reads it only for album names listed under `site: albums:` in `fha.yaml` (§12); there it puts a marked photo into that album of the gallery (shown once the site has its photo gallery).
+   - **`ALBUM: name`** is an ordinary keyword the owner may use for anything. The site reads it only for album names listed under `site: albums:` in `fha.yaml` (§12); there it puts a marked photo into that album, which the site shows as a gallery of its own.
 
 ## 21. Publication and export
 
@@ -1273,7 +1273,7 @@ Generated output that leaves the archive falls into two categories with differen
 **Public output, which photos the family site shows (mandatory):** a photo that is not evidence is a choice, and the owner makes it, so a snapshot of a cousin's wedding never goes out only because the grandmother is in it.
 - A photo used as a source, and every document, is shown under the rules above. It needs no mark. A photo is a source's when it carries that source's `SOURCE:` keyword or is the file the source's `files:` lists (the same file on disk), never by file name alone, and what holds one version of a physical photo back holds every version.
 - A photo put into a page's writing (`![[s-…]]`, or the picture's own file name) or chosen in `fha.yaml` or a record (`site: hero`, `profile_photo:`) is shown where it was put. Choosing it is the mark, and the next paragraph says what else choosing it decides.
-- Any other photo is shown only when it is marked `PUBLISH: Family Site` (§20 rule 9), and only where it has a place: the page of a person in it (a bare `p-` keyword or a face tag), a "Connected to" group on the page of a person it is `RELATED:` to, the page of an event or place it is `RELATED:` to, or a gallery album listed in `site: albums:` (shown once the site has its photo gallery). A marked photo with none of these is not shown, and lint says so; until the gallery is built, lint also asks for a person, event or place for a photo whose only place is an album.
+- Any other photo is shown only when it is marked `PUBLISH: Family Site` (§20 rule 9), and only where it has a place: the page of a person in it (a bare `p-` keyword or a face tag), a "Connected to" group on the page of a person it is `RELATED:` to, the page of an event or place it is `RELATED:` to, or an album listed in `site: albums:`, which has a gallery of its own. A marked photo with none of these is not shown, and lint says so. Every photo the site shows has a page of its own and is in the gallery of each person, place, event and album it belongs to.
 - An automatic portrait, a face cut from a photo when no `profile_photo:` is chosen, is cut only from a photo the site may show.
 - A photo marked `RELATED:` to a living, unknown or restricted person is withheld wherever the site picks photos itself (strips, galleries, an automatic portrait, a source's own page, an event's or place's photos), as a photo showing them is: the keyword names them.
 - `site: photos: all` in `fha.yaml` (§12) shows every photo that has a place, marked or not; every other rule in this section still applies.

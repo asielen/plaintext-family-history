@@ -6363,18 +6363,11 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
     for key, g in sorted(groups.items()):
         if g['publish'] or g['source']:
             used_albums |= g['albums']
-        if not g['publish'] or g['source'] or g['people'] or g['home_related']:
+        # A listed album is a place on the site: the album's own gallery.
+        if (not g['publish'] or g['source'] or g['people'] or g['home_related']
+                or g['albums'] & set(listed)):
             continue
         path = sorted(g['paths'])[0]
-        if g['albums'] & set(listed):
-            # The gallery that shows albums is not built yet (#608), so an
-            # album is not yet a place on the site.
-            findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
-                f'The photo {path} is marked for the family site and its only place is a '
-                'gallery album. Its album shows once the gallery is built; until then give '
-                'it a person, event or place with `fha photoindex tag-person` or '
-                '`fha photoindex publish --related <code>`.'))
-            continue
         findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
             f'The photo {path} is marked for the family site but has no place on it: nobody '
             'is tagged in it, and it is not tied to a listed album or to a person, event or place '
@@ -6394,7 +6387,8 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
         if key not in used_albums:
             findings.append(Finding('W', 'W195', fha_yaml,
                 f'fha.yaml lists the album "{name}" under `site: albums:`, and no photo marked '
-                'for the family site carries `ALBUM: ' + name + '`. Check the spelling '
+                'for the family site carries `ALBUM: ' + name + '`, so the site has no '
+                'gallery for it. Check the spelling '
                 'against the album keyword on the photos, or mark them with '
                 f'`fha photoindex publish <photos> --album "{name}"`.'))
 

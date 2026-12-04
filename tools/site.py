@@ -299,6 +299,9 @@ CODE MAP
       ._photo_page_groups / .build_photo_page: photos/photo-*.html, one
           page per photo with a home: versions, face boxes (._photo_faces),
           people, evidence, the back, details, where it appears
+      ._galleries / .build_gallery_page / .build_photos_index: galleries/*.html
+          and data/gallery-*.js, one gallery per person, place, event and
+          listed album with photos, and photos.html listing them
       ._page_count: the page count `run` and --dry-run both report
       .run                     - orchestrate: prepare, build all pages, write
 
@@ -338,7 +341,8 @@ from urllib.parse import quote as _urlquote
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
-    site_photo_settings, is_publish_keyword, related_keyword_target,
+    site_photo_settings, is_publish_keyword, related_keyword_target, album_keyword_name,
+    album_name_key,
     anchor_seconds,
     _chart_year, _chart_bare_year,
     claim_date_order_sql,
@@ -5296,6 +5300,32 @@ def media_file_name(alias_path: str) -> str:
     return hashlib.sha1(norm.encode('utf-8')).hexdigest()[:16] + '.jpg'
 
 
+# A page's photo strip shows this many photos; the rest are in its gallery.
+_STRIP_MAX = 8
+# A gallery page holds its first photos in the page itself and the rest in
+# its data file, shown this many at a time ("Show 60 more").
+_GALLERY_PAGE_SIZE = 60
+# A gallery tile's picture: one small copy, drawn at three sizes by CSS.
+_THUMB_MAX_PX = 320
+
+
+def _album_gallery_id(name: str) -> str:
+    """An album gallery's page name (`galleries/album-{hash}.html`): a hash
+    of the album name as the site compares it, so any spelling works."""
+    key = album_name_key(name)
+    return 'album-' + hashlib.sha1(key.encode('utf-8')).hexdigest()[:12]
+
+
+def _tile_note(roles: list) -> str:
+    """The small note on a gallery tile when the photo has more than one
+    file: "Front + back", or "4 versions"."""
+    n = len(roles)
+    if n < 2:
+        return ''
+    has_back = any(_version_parts(r)[0] == 'back' for r in roles)
+    return 'Front + back' if n == 2 and has_back else f'{n} versions'
+
+
 def photo_page_name(group_key: str) -> str:
     """A photo page's file name (`photos/{name}`): a hash of the photo
     group's key, which holds a file name or a record code, so the address
@@ -5558,6 +5588,13 @@ class _SiteBuilder:
         # The photo pages (`_photo_page_groups`): group key -> the row its
         # tiles show; and, per group, the pages whose strips showed it.
         self._photo_pages: dict[str, sqlite3.Row] | None = None
+        # The photo galleries (`_galleries`) and the catalog rows by photo
+        # group (`_catalog_rows_by_key`), each worked out once per build.
+        self._gallery_cache: dict[str, dict] | None = None
+        self._galleries_of: dict[str, list[str]] = {}    # photo group -> its galleries
+        self._photo_titles: dict[str, str] = {}   # photo group -> its page's title, for tiles
+        self._rows_by_key: dict[str, list] | None = None
+        self._group_years: dict[str, str] | None = None
         self._photo_seen_on: dict[str, list[str]] = {}
         # What a source page showed of its record, for the photo page of a
         # photo that is that source (`build_source_page` fills it).
@@ -5610,6 +5647,9 @@ class _SiteBuilder:
         # One page per photo the site shows (TOOLING §12, "Photo pages"), at
         # photos/{hash}.html: never the file name, which often names people.
         self.photos_dir = out_dir / 'photos'
+        # One gallery per person, place, event and listed album with photos
+        # (TOOLING §12, "Galleries"), at galleries/{id}.html.
+        self.galleries_dir = out_dir / 'galleries'
         self.media_dir = out_dir / 'media'
         self.data_dir = out_dir / 'data'       # neutral tree JSON artifacts
         self.vendor_dir = out_dir / 'vendor'    # vendored tree renderer + adapter
@@ -8258,19 +8298,20 @@ class _SiteBuilder:
                 self._footnote_number(sid)
         sources = self._footnote_list(page_dir)
 
-        photos = []
-        for _sid, path in view.photos:
-            if not self.linked and self._path_group_withheld(path):
-                continue
-            entry = self._photo_entry({'path': path, 'caption': ''}, page_dir)
-            if entry:
-                photos.append(entry)
-        # Photos marked `RELATED: e-…` for this event and for the family site,
-        # under the strips' rules (`_photo_strip`); one already shown as a
-        # member record's picture is not repeated.
-        shown = {p['href'] for p in photos}
-        photos += [p for p in self._photo_strip(self._related_photo_rows([eid]), page_dir)
-                   if p['href'] not in shown]
+        # The member records' pictures and the photos marked `RELATED: e-…`
+        # for it, under the strips' rule, one tile per physical photo; with
+        # no catalog, the member records' pictures as the event reader gives
+        # them. An event shows no caption: a caption is not part of its view.
+        if self.photos_conn is not None:
+            photos = self._photo_strip(self._event_gallery_rows(eid), page_dir, _STRIP_MAX)
+        else:
+            photos = []
+            for _sid, path in view.photos:
+                if not self.linked and self._path_group_withheld(path):
+                    continue
+                entry = self._photo_entry({'path': path, 'caption': ''}, page_dir)
+                if entry:
+                    photos.append(entry)
 
         date, _lo, _hi = self._event_date(view)
         subjects = set(view.subjects)
@@ -8283,6 +8324,7 @@ class _SiteBuilder:
                        for p in view.people if p not in subjects],
             'story_html': self._markup(story_html) if story_html else None,
             'claims': claims, 'sources': sources, 'photos': photos,
+            'gallery': self._gallery_link(eid, page_dir),
         }
         self._write_page(self.events_dir / _page_filename(eid), 'event.html',
                          {'event': ctx, 'root_prefix': '..'})
@@ -8346,8 +8388,8 @@ class _SiteBuilder:
                                 for group in timeline for e in group['entries'])
         sources = self._person_sources(pid, page_dir)
         family = self._person_family(pid, page_dir)
-        photos = self._person_photos(pid, page_dir)
-        related_photos = self._person_related_photos(pid, page_dir, photos)
+        photos = self._person_photos(pid, page_dir, _STRIP_MAX)
+        related_photos = self._person_related_photos(pid, page_dir, photos, _STRIP_MAX)
         vitals = self._vitals_cached(pid)
         # Show died or buried, never both (#606): a burial row stays only
         # when no death is known.
@@ -8496,6 +8538,7 @@ class _SiteBuilder:
                                for q in (self._person_open_questions(pid, page_dir)
                                          if self.linked else [])],
             'timeline': timeline, 'sources': sources, 'family': family, 'photos': photos, 'related_photos': related_photos,
+            'gallery': self._gallery_link(pid, page_dir),
             'recordings': recordings, 'quote': quote,
             'has_play': bool(recordings or (quote and quote['play'])
                              or any(e.get('listen') for g in timeline for e in g['entries'])),
@@ -10863,7 +10906,7 @@ class _SiteBuilder:
                 out.append(target)
         return out
 
-    def _person_photos(self, pid: str, page_dir: Path) -> list[dict]:
+    def _person_photos(self, pid: str, page_dir: Path, limit: int | None = None) -> list[dict]:
         """Photo strip from `.cache/photos.sqlite` (`photo_people`), one entry
         per variation group. Omitted silently when the photo index is absent or
         stale (`self.photos_conn` None) - it is an optional enrichment, never a
@@ -10874,10 +10917,15 @@ class _SiteBuilder:
         picture - and, worse, a vanished row still carries `is_primary`, so
         leaving it in would let it win the one-entry-per-group pick below and
         take the still-present back scan off the page with it."""
+        return self._photo_strip(self._person_photo_rows(pid), page_dir, limit)
+
+    def _person_photo_rows(self, pid: str) -> list:
+        """The catalog rows of the photos `pid` is in (`photo_people`),
+        present files only; the person strip and gallery both read them."""
         if self.photos_conn is None:
             return []
         try:
-            rows = self.photos_conn.execute(
+            return self.photos_conn.execute(
                 'SELECT DISTINCT ph.group_id, ph.path, ph.caption, ph.is_primary, ph.source_id '
                 'FROM photo_people pp JOIN photos ph ON pp.path = ph.path '
                 'WHERE pp.person_ref = ? AND ph.path NOT LIKE ?',
@@ -10885,7 +10933,23 @@ class _SiteBuilder:
             ).fetchall()
         except sqlite3.DatabaseError:
             return []
-        return self._photo_strip(rows, page_dir)
+
+    def _catalog_rows_by_key(self) -> dict[str, list]:
+        """Every present catalog row, by photo group (its group id, or the
+        path of a photo with none), read once per build: the strips and
+        galleries look groups up here rather than scanning the catalog for
+        each page, which matters with thousands of photos."""
+        if self._rows_by_key is None:
+            self._rows_by_key = {}
+            if self.photos_conn is not None:
+                try:
+                    for r in self.photos_conn.execute(
+                            'SELECT group_id, path, caption, is_primary, source_id, variant_role FROM photos '
+                            'WHERE path NOT LIKE ? ORDER BY path', (f'{_MISSING_PREFIX}%',)):
+                        self._rows_by_key.setdefault(r['group_id'] or r['path'], []).append(r)
+                except sqlite3.DatabaseError:
+                    self._rows_by_key = {}
+        return self._rows_by_key
 
     def _related_photo_rows(self, targets) -> list:
         """Catalog rows of every photo group carrying `RELATED:` one of
@@ -10894,21 +10958,12 @@ class _SiteBuilder:
         wanted = {normalize_id(str(t)) for t in targets if t}
         if self.photos_conn is None or not wanted:
             return []
-        keys = {key for key, m in self._photo_marks().items() if m['related'] & wanted}
-        if not keys:
-            return []
-        rows = []
-        try:
-            for r in self.photos_conn.execute(
-                    'SELECT group_id, path, caption, is_primary, source_id FROM photos '
-                    'WHERE path NOT LIKE ? ORDER BY path', (f'{_MISSING_PREFIX}%',)):
-                if (r['group_id'] or r['path']) in keys:
-                    rows.append(r)
-        except sqlite3.DatabaseError:
-            return []
-        return rows
+        by_key = self._catalog_rows_by_key()
+        return [r for key, m in sorted(self._photo_marks().items()) if m['related'] & wanted
+                for r in by_key.get(key, [])]
 
-    def _person_related_photos(self, pid: str, page_dir: Path, shown: list[dict]) -> list[dict]:
+    def _person_related_photos(self, pid: str, page_dir: Path, shown: list[dict],
+                               limit: int | None = None) -> list[dict]:
         """"Connected to Thomas": photos marked `RELATED: p-…` for him - one he
         took, his house, his tools - that he is not in. A photo already in
         his own strip is not repeated here."""
@@ -10916,17 +10971,23 @@ class _SiteBuilder:
         if not rows:
             return []
         hrefs = {p['href'] for p in shown}
-        return [p for p in self._photo_strip(rows, page_dir) if p['href'] not in hrefs]
+        return [p for p in self._photo_strip(rows, page_dir) if p['href'] not in hrefs][:limit]
 
-    def _place_photos(self, source_ids, page_dir: Path, place_ids=()) -> list[dict]:
-        """A place page's photo strip: the pictures of the photo sources that
-        name the place in `places:` or hold a claim the page shows, and the
-        photos marked `RELATED: l-…` for it, under the person strip's rules
-        (`_photo_strip`), so a photo taken on the farm with a living
+    def _place_gallery_rows(self, lid: str, scope=None, claim_rows=None) -> list:
+        """The catalog rows of a place's photos: the pictures of the photo
+        sources that name the place (or a place within it) in `places:` or
+        hold a claim its page shows, and the photos marked `RELATED: l-…`
+        for it or a place within it that has a page. The place page's strip
+        and its gallery both read them, under the strips' rule
+        (`_photo_strip_keep`), so a photo taken on the farm with a living
         grandchild in it stays off the shared page."""
-        wanted = sorted({str(s).lower() for s in source_ids if s})
+        if self.photos_conn is None:
+            return []
+        if scope is None:
+            scope, claim_rows = self._place_scope_claims(lid)
+        wanted = sorted({str(s).lower() for s in self._place_photo_sources(scope, claim_rows) if s})
         rows = []
-        if self.photos_conn is not None and wanted:
+        if wanted:
             marks = ','.join('?' * len(wanted))
             try:
                 rows = self.photos_conn.execute(
@@ -10936,10 +10997,24 @@ class _SiteBuilder:
                 ).fetchall()
             except sqlite3.DatabaseError:
                 rows = []
-        rows = list(rows) + self._related_photo_rows(place_ids)
-        if not rows:
+        return list(rows) + self._related_photo_rows([p for p in scope if p in self.place_pages])
+
+    def _event_gallery_rows(self, eid: str) -> list:
+        """The catalog rows of an event's photos: its member records'
+        pictures (as the event reader lists them) and the photos marked
+        `RELATED: e-…` for it."""
+        view = self.event_views.get(eid)
+        if view is None or self.photos_conn is None:
             return []
-        return self._photo_strip(rows, page_dir)
+        rows = []
+        for _sid, path in view.photos:
+            try:
+                rows += self.photos_conn.execute(
+                    'SELECT group_id, path, caption, is_primary, source_id FROM photos '
+                    'WHERE path = ?', (path,)).fetchall()
+            except sqlite3.DatabaseError:
+                continue
+        return rows + self._related_photo_rows([eid])
 
     def _photo_marks(self) -> dict[str, dict]:
         """For each photo group in the fresh catalog (its group id, or the
@@ -11128,15 +11203,20 @@ class _SiteBuilder:
         return bool(mark) and any(t.startswith('p-') and self._pid_is_redacted(t)
                                   for t in mark['related'])
 
-    def _photo_strip(self, rows: list, page_dir: Path) -> list[dict]:
+    def _photo_strip(self, rows: list, page_dir: Path, limit: int | None = None) -> list[dict]:
         """The photos of `rows` (photo catalog rows: group_id, path, caption,
-        is_primary, source_id) a page may show, one entry per variation group.
-        Shared by the person, place and event strips, so a photo one leaves
-        out the others leave out too; which ones is `_photo_strip_keep`. Each
-        photo shown is noted against the page being built, so its own photo
-        page can say where else it appears."""
+        is_primary, source_id) a page may show, one entry per variation group,
+        oldest first, at most `limit` of them (the rest are in the page's
+        gallery). Shared by the person, place and event strips, so a photo
+        one leaves out the others leave out too; which ones is
+        `_photo_strip_keep`. Each photo shown is noted against the page being
+        built, so its own photo page can say where else it appears."""
         entries = []
-        for r in self._photo_strip_keep(rows):
+        kept = sorted(self._photo_strip_keep(rows),
+                      key=lambda r: self._photo_sort_key(r['group_id'] or r['path']))
+        for r in kept:
+            if limit is not None and len(entries) >= limit:
+                break
             entry = self._photo_entry(r, page_dir)
             if entry is None:
                 continue
@@ -11293,40 +11373,293 @@ class _SiteBuilder:
         """Every photo that gets a page of its own: group key -> the row its
         tiles show (the group's primary when it may ship).
 
-        A photo gets a page when it has a home on the site and passes the
-        strips' rule (`_photo_strip_keep`): a person with a page is tagged in
-        it, it is marked `RELATED:` to a person, event or place with a page,
-        or it is the photo of a source with a page. Worked out from the
-        catalog alone, with no picture made, so `--dry-run` counts the same
-        pages a build writes. Read once per build; empty with no fresh
-        catalog, as the strips are."""
+        A photo gets a page when it is in a gallery (`_galleries`: the
+        photos of a person, place or event with a page, and the albums
+        listed under `site: albums:`) or is the photo of a source with a
+        page, and passes the strips' rule (`_photo_strip_keep`). Worked out
+        from the catalog alone, with no picture made, so `--dry-run` counts
+        the same pages a build writes. Read once per build; empty with no
+        fresh catalog, as the strips are."""
         if self._photo_pages is not None:
             return self._photo_pages
         self._photo_pages = {}
-        conn = self.photos_conn
-        if conn is None:
+        if self.photos_conn is None:
             return self._photo_pages
-        missing = f'{_MISSING_PREFIX}%'
-        try:
-            rows = conn.execute(
-                'SELECT group_id, path, caption, is_primary, source_id FROM photos '
-                'WHERE path NOT LIKE ? ORDER BY path', (missing,)).fetchall()
-            tagged = {r[0] or r[1] for r in conn.execute(
-                'SELECT ph.group_id, ph.path, pp.person_ref FROM photo_people pp '
-                'JOIN photos ph ON ph.path = pp.path WHERE ph.path NOT LIKE ?', (missing,))
-                if r[2] in self.person_pages}
-        except sqlite3.DatabaseError:
-            return self._photo_pages
-        homes = set(self.person_pages) | set(self.event_views) | set(self.place_pages)
-        related = {k for k, m in self._photo_marks().items() if m['related'] & homes}
+        in_gallery = {k for g in self._galleries().values() for k in g['keys']}
         published = {s.lower() for s in self.source_pages}
-        wanted = [r for r in rows
-                  if (r['group_id'] or r['path']) in tagged or (r['group_id'] or r['path']) in related
+        wanted = [r for key, rows in self._catalog_rows_by_key().items() for r in rows
+                  if key in in_gallery
                   or (r['source_id'] and str(r['source_id']).lower() in published)]
         for r in sorted(self._photo_strip_keep(wanted, count_unmarked=False),
                         key=lambda r: r['group_id'] or r['path']):
             self._photo_pages[r['group_id'] or r['path']] = r
         return self._photo_pages
+
+    # - photo galleries (TOOLING §12, "Galleries") -
+
+    def _galleries(self) -> dict[str, dict]:
+        """Every photo gallery the site has: gallery id -> {'id', 'kind'
+        (person, place, event or album), 'title', 'page' (the page it
+        belongs to, or None for an album), 'album' (the album's name),
+        'keys' (its photo groups, oldest first)}.
+
+        One gallery per person, place and event with a page and at least
+        one photo, holding what that page's strips hold (the same rows,
+        under `_photo_strip_keep`), and one per album listed under
+        `site: albums:` that a photo the site shows carries (`ALBUM:` on
+        any version; case and spacing do not matter). A photo tagged with
+        several people is in each person's gallery. Worked out from the
+        catalog alone, so `--dry-run` counts the same pages; empty with no
+        fresh catalog."""
+        if self._gallery_cache is not None:
+            return self._gallery_cache
+        out: dict[str, dict] = {}
+        self._gallery_cache = out
+        if self.photos_conn is None:
+            return out
+
+        def add(gid: str, kind: str, title: str, page: Path | None, rows: list,
+                album: str | None = None) -> None:
+            kept = self._photo_strip_keep(rows, count_unmarked=False)
+            if kept:
+                keys = sorted({r['group_id'] or r['path'] for r in kept}, key=self._photo_sort_key)
+                out[gid] = {'id': gid, 'kind': kind, 'title': title, 'page': page,
+                            'album': album, 'keys': keys}
+                for k in keys:
+                    self._galleries_of.setdefault(k, []).append(gid)
+
+        for pid in sorted(self.person_pages):
+            meta = self.person_meta.get(pid)
+            name = (self._shown_row(meta)['name'] if meta is not None else '') or fmt_id_display(pid)
+            add(pid, 'person', name, self.persons_dir / _page_filename(pid),
+                list(self._person_photo_rows(pid)) + self._related_photo_rows([pid]))
+        for lid in sorted(self.place_pages):
+            add(lid, 'place', self.place_names.get(lid) or fmt_id_display(lid),
+                self.places_dir / _page_filename(lid), self._place_gallery_rows(lid))
+        for eid in sorted(self.event_views):
+            add(eid, 'event', self.event_views[eid].title,
+                self.events_dir / _page_filename(eid), self._event_gallery_rows(eid))
+        by_key = self._catalog_rows_by_key()
+        for name in self._listed_albums():
+            want = album_name_key(name)
+            rows = [r for key, albums in sorted(self._group_albums().items()) if want in albums
+                    for r in by_key.get(key, [])]
+            add(_album_gallery_id(name), 'album', name, None, rows, album=name)
+        return out
+
+    def _listed_albums(self) -> list[str]:
+        """The album names fha.yaml lists under `site: albums:`, as written,
+        each once (the first spelling wins when two differ only in case)."""
+        _mode, albums, _warnings = site_photo_settings(self.fha_config)
+        seen, out = set(), []
+        for name in albums:
+            key = album_name_key(name)
+            if key and key not in seen:
+                seen.add(key)
+                out.append(' '.join(str(name).split()))
+        return out
+
+    def _group_albums(self) -> dict[str, set[str]]:
+        """For each photo group, the listed albums (`album_name_key`) an
+        `ALBUM:` keyword on any of its versions puts it in. An album not
+        listed under `site: albums:` means nothing to the site."""
+        listed = {album_name_key(a) for a in self._listed_albums()}
+        out: dict[str, set[str]] = {}
+        if not listed or self.photos_conn is None:
+            return out
+        try:
+            for r in self.photos_conn.execute(
+                    'SELECT ph.path, ph.group_id, pk.keyword FROM photo_keywords pk '
+                    'JOIN photos ph ON ph.path = pk.path'):
+                name = album_keyword_name(r['keyword'])
+                if name is not None and album_name_key(name) in listed:
+                    out.setdefault(r['group_id'] or r['path'], set()).add(album_name_key(name))
+        except sqlite3.DatabaseError:
+            return {}
+        return out
+
+    def _group_year(self, key: str) -> str:
+        """A photo group's year as a gallery sorts and groups it: the
+        group's own date (`photo_groups.edtf_resolved`, or the one file's
+        date), else its source's date; '' when nothing dates it."""
+        if self._group_years is None:
+            years: dict[str, str] = {}
+            try:
+                for r in self.photos_conn.execute('SELECT group_id, edtf_resolved FROM photo_groups'):
+                    if r[1]:
+                        years[r[0]] = _search_year(r[1])
+                for r in self.photos_conn.execute(
+                        'SELECT path, group_id, edtf, source_id FROM photos WHERE path NOT LIKE ?',
+                        (f'{_MISSING_PREFIX}%',)):
+                    key2 = r['group_id'] or r['path']
+                    if years.get(key2):
+                        continue
+                    edtf = r['edtf']
+                    sid = normalize_id(str(r['source_id'])) if r['source_id'] else None
+                    if not edtf and sid in self.source_meta:
+                        edtf = self.source_meta[sid]['date_edtf']
+                    if edtf:
+                        years[key2] = _search_year(edtf)
+            except (sqlite3.DatabaseError, AttributeError):
+                pass
+            self._group_years = years
+        return self._group_years.get(key) or ''
+
+    def _photo_sort_key(self, key: str) -> tuple:
+        """Oldest first, undated last, then by group, so every gallery and
+        strip lists one archive's photos in the same order."""
+        year = self._group_year(key)
+        return (int(year) if year else 9999, key)
+
+    def _photo_thumb(self, path: str, page_dir: Path) -> str | None:
+        """A gallery tile's picture: one small stripped copy (`media/thumbs/`,
+        at most `_THUMB_MAX_PX`), drawn small, medium or large by CSS, or the
+        real file in the linked preview. None when it cannot be made."""
+        try:
+            resolved = resolve_path(path, self.fha_config, self.archive_root)
+        except Exception:  # noqa: BLE001 - an unresolvable row shows nothing
+            return None
+        if not resolved.is_file():
+            return None
+        if self.linked:
+            return self._asset_href(resolved, page_dir)
+        if not _PIL_AVAILABLE:
+            return None
+        self._warn_if_moved_sealed(resolved)
+        dest = self._media_dest(path, 'thumbs')
+        if not self._derive(resolved, dest, max_px=_THUMB_MAX_PX):
+            self.messages.append(f'WARNING: could not build a small picture for {path} (left out of its galleries)')
+            return None
+        return _rel_href(dest, page_dir)
+
+    def _gallery_item(self, key: str, page_dir: Path) -> dict | None:
+        """One gallery tile as the gallery's data file holds it: `h` the
+        photo page, `t` the small picture, `c` the caption, `y` the year and
+        `d` its decade, `a` its listed albums, `n` the note on a photo with
+        more than one file. Keys are short: a gallery of thousands of
+        photos is one file the page loads."""
+        row = self._photo_page_groups().get(key)
+        if row is None:
+            return None
+        thumb = self._photo_thumb(row['path'], page_dir)
+        if thumb is None:
+            return None
+        files = self._catalog_rows_by_key().get(key, [])
+        caption = (row['caption'] or '').strip() or next(
+            ((f['caption'] or '').strip() for f in files if (f['caption'] or '').strip()
+             and _version_parts(f['variant_role'])[0] != 'back'), '')
+        # The tile reads as the photo's page is titled (built just before).
+        item = {'h': _rel_href(self.photos_dir / photo_page_name(key), page_dir), 't': thumb,
+                'c': self._photo_titles.get(key) or _photo_title_from_caption(caption)}
+        year = self._group_year(key)
+        if year:
+            item['y'] = year
+            item['d'] = int(year) // 10 * 10
+        albums = self._group_albums().get(key)
+        if albums:
+            names = {album_name_key(a): a for a in self._listed_albums()}
+            item['a'] = sorted((names[a] for a in albums if a in names), key=str.casefold)
+        note = _tile_note([f['variant_role'] for f in files])
+        if note:
+            item['n'] = note
+        return item
+
+    def build_gallery_pages(self) -> None:
+        """Every gallery page (`_galleries`) and the Photos index."""
+        galleries = self._galleries()
+        for gid in galleries:
+            self.build_gallery_page(gid)
+        if galleries:
+            self.build_photos_index()
+
+    def build_gallery_page(self, gid: str) -> None:
+        """One gallery (TOOLING §12, "Galleries"): every photo of a person,
+        place, event or album, one tile per physical photo, oldest first
+        under decade headings. The page holds the first `_GALLERY_PAGE_SIZE`
+        tiles, so it is complete with JavaScript off and quick to open; the
+        whole list is `data/gallery-{id}.js`, which vendor/fha-gallery.js
+        filters by album and decade, sorts, sizes and pages."""
+        g = self._galleries()[gid]
+        page_dir = self.galleries_dir
+        self._page_label = f'galleries/{gid}.html'
+        items = [it for it in (self._gallery_item(k, page_dir) for k in g['keys']) if it]
+        by_key = self._catalog_rows_by_key()
+        n = len(items)
+        files = sum(len(by_key.get(k, [])) for k in g['keys'])
+        albums = sorted({a for it in items for a in it.get('a', ())}, key=str.casefold)
+        self._write_data_js(f'gallery-{gid}.js', 'FHA_GALLERY', {'v': 1, 'items': items},
+                            'the gallery cannot filter or show more than its first photos')
+        lede = f'{n:,} photo{"" if n == 1 else "s"}'
+        if files > n:
+            lede += f' ({files:,} files with backs and versions)'
+        if albums and g['kind'] != 'album':
+            lede += f', {len(albums)} album{"" if len(albums) == 1 else "s"}'
+        lede += '.'
+        if files > n:
+            lede += ' Each photo shows once, with its back and other versions inside.'
+        decade_counts: dict[str, int] = {}
+        for it in items:
+            label = f'{it["d"]}s' if 'd' in it else 'Undated'
+            decade_counts[label] = decade_counts.get(label, 0) + 1
+        rows, last = [], None
+        for it in items[:_GALLERY_PAGE_SIZE]:
+            label = f'{it["d"]}s' if 'd' in it else 'Undated'
+            if label != last:
+                rows.append({'group': label, 'count': decade_counts[label]})
+                last = label
+            rows.append(it)
+        decades = sorted({it['d'] for it in items if 'd' in it})
+        self._write_page(self.galleries_dir / f'{gid}.html', 'photo-gallery.html', {
+            'root_prefix': '..', 'nav_current': 'photos',
+            'gallery': {
+                'id': gid, 'kind': g['kind'], 'title': g['title'],
+                'page_href': _rel_href(g['page'], page_dir) if g['page'] else None,
+                'lede': lede, 'rows': rows, 'total': n,
+                'count_text': _index_count_text(min(n, _GALLERY_PAGE_SIZE), n, ('photo', 'photos')),
+                'more': n > _GALLERY_PAGE_SIZE, 'page_size': _GALLERY_PAGE_SIZE,
+                'albums': ([{'value': a, 'label': a} for a in albums]
+                           if g['kind'] != 'album' else []),
+                'decades': [{'value': str(d), 'label': f'{d}s'} for d in decades]
+                           + ([{'value': 'undated', 'label': 'Undated'}]
+                              if any('d' not in it for it in items) else []),
+            }})
+
+    def _gallery_link(self, gid: str, page_dir: Path) -> dict | None:
+        """The "All 46 photos" link under a page's photo strip, or None when
+        the page has no gallery."""
+        g = self._galleries().get(gid)
+        if g is None:
+            return None
+        n = len(g['keys'])
+        return {'href': _rel_href(self.galleries_dir / f'{gid}.html', page_dir), 'count': n}
+
+    def build_photos_index(self) -> None:
+        """`photos.html`, the way in to every gallery: the albums, then the
+        people, places and events with photos, each with how many photos
+        and albums it holds, found with a box and filtered by kind like the
+        other indexes. Only galleries the site shows are listed, so nothing
+        counts a withheld photo or person."""
+        self._page_label = 'photos.html'
+        kinds = (('album', 'Albums'), ('person', 'People'), ('place', 'Places'), ('event', 'Events'))
+        groups_albums = self._group_albums()
+        rows = []
+        for kind, _label in kinds:
+            for gid, g in self._galleries().items():
+                if g['kind'] != kind:
+                    continue
+                n = len(g['keys'])
+                albums = {a for k in g['keys'] for a in groups_albums.get(k, ())}
+                line = f'{n:,} photo{"" if n == 1 else "s"}'
+                if albums and kind != 'album':
+                    line += f', {len(albums)} album{"" if len(albums) == 1 else "s"}'
+                rows.append({'kind': kind, 'title': g['title'], 'href': f'galleries/{gid}.html',
+                             'count': n, 'line': line})
+        present = {r['kind'] for r in rows}
+        total = len({k for g in self._galleries().values() for k in g['keys']})
+        self._write_page(self.out_dir / 'photos.html', 'photos.html', {
+            'root_prefix': '.', 'nav_current': 'photos', 'rows': rows, 'total': total,
+            'kinds': [{'value': k, 'label': label} for k, label in kinds if k in present],
+            'count_text': _index_count_text(len(rows), len(rows), ('gallery', 'galleries'))})
 
     def build_photo_pages(self) -> None:
         """One page per photo the site shows (`_photo_page_groups`)."""
@@ -11514,6 +11847,11 @@ class _SiteBuilder:
                 continue
             out.append({'href': _rel_href(self.out_dir / label, page_dir), 'title': title,
                         'what': what})
+        for gid in self._galleries_of.get(key, ()):
+            g = self._galleries()[gid]
+            out.append({'href': _rel_href(self.galleries_dir / f'{gid}.html', page_dir),
+                        'title': g['title'],
+                        'what': 'Album' if g['kind'] == 'album' else 'Gallery'})
         return out
 
     def build_photo_page(self, key: str) -> None:
@@ -11582,6 +11920,7 @@ class _SiteBuilder:
         title = ((source['title'] if source else '') or main['title']
                  or _photo_title_from_caption(caption) or _photo_title_from_people(people)
                  or ', '.join(['Photo'] + [w for w in (place_words, str(date or '')) if w]))
+        self._photo_titles[key] = title
         backs = [v for v in versions if v['role'] == 'back' or v['role'].startswith('back-')]
         back = None
         if backs:
@@ -11608,6 +11947,10 @@ class _SiteBuilder:
             'source': ({**source, 'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir)}
                        if source else None),
             'files': files, 'appears': self._photo_appears(key, sid, page_dir),
+            'albums': [{'title': self._galleries()[g]['title'],
+                        'href': _rel_href(self.galleries_dir / f'{g}.html', page_dir)}
+                       for g in self._galleries_of.get(key, ())
+                       if self._galleries()[g]['kind'] == 'album'],
         }
         self._write_page(self.photos_dir / photo_page_name(key), 'photo.html',
                          {'photo': ctx, 'root_prefix': '..'})
@@ -12648,13 +12991,62 @@ class _SiteBuilder:
         self._footnote_seq = []
         return out
 
+    def _place_scope_claims(self, lid: str) -> tuple[list[str], list]:
+        """(the place and every place `within:` it, the claims at them a
+        place page shows), the one read the place page and its photo
+        gallery share. Claims at a cemetery or a house inside the town count
+        for the town, so its page tells the whole story; SPEC A.9 makes this
+        one hop, and the depth cap guards a registry cycle. A shared build
+        keeps accepted claims only, drops a claim about a living person, a
+        restricted claim and one on a hard-restricted source."""
+        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        # Same audience split as the person timeline (owner decision 2026-07-22):
+        # public = accepted only; linked/workbench keeps reviewed-but-open, marked.
+        place_status_filter = (_ACCEPTED_OR_PARKED_SQL if self.linked
+                               else "c.status = 'accepted'")
+        scope = [r[0] for r in self.conn.execute(
+            'WITH RECURSIVE scope(id, depth) AS (SELECT ?, 0 UNION '
+            'SELECT p.id, scope.depth + 1 FROM places p JOIN scope ON p.within = scope.id '
+            'WHERE scope.depth < 8) SELECT DISTINCT id FROM scope ORDER BY id', (lid,))]
+        marks = ','.join('?' * len(scope))
+        claim_rows = self.conn.execute(
+            "SELECT c.id, c.type, c.value, c.date_edtf, c.date_min, c.date_max, c.place_id, "
+            "c.source_id, c.status, c.confidence, c.reviewed FROM claims c "
+            f"WHERE c.place_id IN ({marks}) AND COALESCE(c.negated, 0) = 0 "
+            f"AND {place_status_filter} {living_filter} "
+            f"ORDER BY {claim_date_order_sql('c')}",
+            scope,
+        ).fetchall()
+        if not self.linked:
+            # Match the person-timeline policy (`_source_hard_restricted`): show
+            # the event with its citation redacted when the source is merely
+            # withheld (names a living person), and omit only a restricted claim
+            # or a hard-restricted source. Using `source_pages` here instead
+            # would drop the same fact from the place page while the person
+            # page still shows it.
+            claim_rows = [c for c in claim_rows
+                          if not self._source_hard_restricted(c['source_id'])
+                          and normalize_id(str(c['id'])) not in self.restricted_claims]
+        return scope, claim_rows
+
+    def _place_photo_sources(self, scope: list[str], claim_rows: list) -> set[str]:
+        """The records whose photos a place page shows: every source that
+        names the place (or a place within it) in its `places:`, so a photo
+        of the farmhouse with no claim yet counts, and the source of every
+        claim the page shows."""
+        marks = ','.join('?' * len(scope))
+        named_here = {normalize_id(str(r[0])) for r in self.conn.execute(
+            f'SELECT DISTINCT source_id FROM source_places WHERE place_id IN ({marks})', scope)
+            if r[0]}
+        return named_here | {normalize_id(str(c['source_id'])) for c in claim_rows if c['source_id']}
+
     def build_place_page(self, lid: str) -> None:
         """Render one place page (TOOLING §12): name, coords (an embedded
         OpenStreetMap view plus the plain map link - owner decision, review
         2026-07-16; the iframe degrades to nothing offline and the link always
         works), dated `history:`, the registry's `notes:` prose, claims naming
         the place, contained micro-places (`within:` children), who was here
-        with their tie and years (`_place_people`), the photos (`_place_photos`)
+        with their tie and years (`_place_people`), the photos (`_place_gallery_rows`)
         and the sources (`_place_sources`). People links follow the standard
         redaction rule, and "Who was here" omits redacted persons entirely so a
         standalone place page never links to - or even names - a living
@@ -12692,39 +13084,8 @@ class _SiteBuilder:
                 "ORDER BY CASE WHEN date_min IS NULL OR date_min = '' THEN 1 ELSE 0 END, date_min", (lid,))
         ]
 
-        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
-        # Same audience split as the person timeline (owner decision 2026-07-22):
-        # public = accepted only; linked/workbench keeps reviewed-but-open, marked.
-        place_status_filter = (_ACCEPTED_OR_PARKED_SQL if self.linked
-                               else "c.status = 'accepted'")
-        # Claims at the place and at every place `within:` it (a cemetery or
-        # house inside the town), so the town's page tells the whole story.
-        # SPEC A.9 makes this one hop; the depth cap guards a registry cycle.
-        scope = [r[0] for r in self.conn.execute(
-            'WITH RECURSIVE scope(id, depth) AS (SELECT ?, 0 UNION '
-            'SELECT p.id, scope.depth + 1 FROM places p JOIN scope ON p.within = scope.id '
-            'WHERE scope.depth < 8) SELECT DISTINCT id FROM scope ORDER BY id', (lid,))]
+        scope, claim_rows = self._place_scope_claims(lid)
         marks = ','.join('?' * len(scope))
-        claim_rows = self.conn.execute(
-            "SELECT c.id, c.type, c.value, c.date_edtf, c.date_min, c.date_max, c.place_id, "
-            "c.source_id, c.status, c.confidence, c.reviewed FROM claims c "
-            f"WHERE c.place_id IN ({marks}) AND COALESCE(c.negated, 0) = 0 "
-            f"AND {place_status_filter} {living_filter} "
-            f"ORDER BY {claim_date_order_sql('c')}",
-            scope,
-        ).fetchall()
-        # Standalone: also withhold events whose only source is restricted/living-linked,
-        # and a restricted claim regardless of its source.
-        if not self.linked:
-            # Match the person-timeline policy (`_source_hard_restricted`): show
-            # the event with its citation redacted when the source is merely
-            # withheld (names a living person), and omit only a restricted claim
-            # or a hard-restricted source. Using `source_pages` here instead
-            # would drop the same fact from the place page while the person
-            # page still shows it.
-            claim_rows = [c for c in claim_rows
-                          if not self._source_hard_restricted(c['source_id'])
-                          and normalize_id(str(c['id'])) not in self.restricted_claims]
         claims = []
         for c in claim_rows:
             # Reader-facing cell: scrubbed of internal-only encoding, same
@@ -12806,8 +13167,8 @@ class _SiteBuilder:
         sources = self._place_sources(named_here | page_sources | event_sources, page_dir)
         # Photos marked `RELATED: l-…` for this place or one within it; a
         # restricted place has no page, so a photo tied to it alone stays off.
-        photos = self._place_photos(named_here | page_sources, page_dir,
-                                    place_ids=[p for p in scope if p in self.place_pages])
+        photos = self._photo_strip(self._place_gallery_rows(lid, scope, claim_rows), page_dir,
+                                   _STRIP_MAX)
         # What the Places index counts for this place, and which records the
         # Sources index finds under it: exactly the people and records this
         # page lists, so the two never disagree.
@@ -12855,6 +13216,7 @@ class _SiteBuilder:
             'map_embed_url': map_embed_url,
             'alt_names': alt_names, 'history': history, 'claims': claims,
             'people': people, 'sources': sources, 'photos': photos,
+            'gallery': self._gallery_link(lid, page_dir),
             'micro': micro, 'notes_html': notes_html,
             'notes_entries': notes_entries,
             'page_file': prose['page_file'], 'prose': prose['sections'],
@@ -16736,6 +17098,9 @@ class _SiteBuilder:
         `--dry-run` both report this one number."""
         return (len(self.source_pages) + len(self.person_pages) + len(self.place_pages)
                 + len(self.event_views) + len(self._photo_page_groups())
+                # a gallery per person, place, event and album with photos,
+                # and photos.html listing them
+                + (len(self._galleries()) + 1 if self._galleries() else 0)
                 + 2 + (1 if self.show_search else 0) + (1 if self._graves() else 0)
                 + (1 if self._wall_calendar_on() else 0)
                 + (1 if self.show_whats_new else 0)
@@ -16788,6 +17153,8 @@ class _SiteBuilder:
                 'questions_page_built': self.show_questions,
                 # The "Events" link in the header: only when events.html is built.
                 'has_events': bool(self.event_views),
+                # The "Photos" link: only when photos.html is built.
+                'has_photos': bool(self._galleries()),
             }
             # Workbench chrome (serve only). base.html gates the serve bar, the
             # CSRF meta tag, the workbench assets, and the modal templates on
@@ -16840,6 +17207,7 @@ class _SiteBuilder:
             self.build_event_page(eid)
         # After every strip, so each photo page can say where it appears.
         self.build_photo_pages()
+        self.build_gallery_pages()
         if self._unmarked_left_out and not self.linked:
             n = len(self._unmarked_left_out)
             self.messages.append(
@@ -16886,8 +17254,9 @@ class _SiteBuilder:
                 # (a guest turns out to be the subject, a record is sealed)
                 # loses its page (SPEC §21a invariant 2).
                 self.events_dir,
-                # A photo that becomes withheld loses its page the same way.
-                self.photos_dir,
+                # A photo that becomes withheld loses its page the same way,
+                # and a gallery left with no photo its gallery.
+                self.photos_dir, self.galleries_dir, self.out_dir / 'photos.html',
                 self.media_dir, self.data_dir, self.vendor_dir, self.assets_dir,
                 self.out_dir / 'index.html', self.out_dir / 'discoveries.html',
                 self.out_dir / 'graves.html', self.out_dir / 'map.html',

@@ -288,13 +288,10 @@ class LintSitePhotoTests(unittest.TestCase):
         for fine in ('tagged', 'related', 'not-marked'):
             self.assertNotIn(f'photos/{fine}.jpg', w194)
 
-    def test_an_album_only_photo_warns_until_the_gallery_is_built(self):
-        # The gallery that shows albums is #608; until it lands an album is
-        # not a place on the site, and the warning says what to do meanwhile.
+    def test_a_photo_in_a_listed_album_has_a_home(self):
+        # A listed album is a gallery of its own on the site.
         album_only = [m for m in self.codes().get('W194', []) if 'photos/in-album.jpg' in m]
-        self.assertEqual(len(album_only), 1, album_only)
-        self.assertIn('once the gallery is built', album_only[0])
-        self.assertIn('person, event or place', album_only[0])
+        self.assertEqual(album_only, [])
 
     def test_a_listed_album_no_published_photo_carries_is_reported(self):
         w195 = self.codes().get('W195', [])
@@ -581,7 +578,9 @@ class WebCopyNameTests(unittest.TestCase):
                 'jane-smith-wedding': ([], [], None),
                 'bob-jones-picnic': ([THOMAS], ['PUBLISH: Family Site'], None)})
             media = [p.name for p in (out / 'media').rglob('*') if p.is_file()]
-            self.assertEqual(len(media), 2, media)
+            # Two photos: the strip's copy of the marked one shares its name
+            # with its gallery tile's small picture (media/thumbs/).
+            self.assertEqual(len(set(media)), 2, media)
             for name in media:
                 self.assertRegex(name, r'^[0-9a-f]{16}\.jpg$')
 

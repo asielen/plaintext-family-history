@@ -344,6 +344,9 @@
     {% endfor %}
   </div>
   {%- endif %}
+  {%- if person.gallery %}
+  <p class="photo-strip-more"><a href="{{ person.gallery.href }}">See all {{ '{:,}'.format(person.gallery.count) }} photo{{ '' if person.gallery.count == 1 else 's' }}</a></p>
+  {%- endif %}
   {% endif %}
 
   {% if person.stories_html or workbench %}

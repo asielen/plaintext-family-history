@@ -142,6 +142,9 @@
     </figure>
     {% endfor %}
   </div>
+  {%- if place.gallery %}
+  <p class="photo-strip-more"><a href="{{ place.gallery.href }}">See all {{ '{:,}'.format(place.gallery.count) }} photo{{ '' if place.gallery.count == 1 else 's' }}</a></p>
+  {%- endif %}
   {% endif %}
 
   {% if place.sources %}
