@@ -826,6 +826,7 @@ a.fha-name:hover { color: var(--accent); }
 @media (max-width: 48rem) { .person-facts { grid-template-columns: minmax(0, 1fr); } }
 .family-sentences .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
 .family-sentences p:not(.facts-head) { margin: var(--space-2) 0; }
+<<<<<<< HEAD
 
 /* The Family section's family tree: boxes in rows, three views chosen by a
    no-script switch (the radios sit before .ftree-body). Boxes are tree boxes:
@@ -864,6 +865,8 @@ a.ftree-node:hover { border-color: var(--link); }
               padding-left: var(--space-3); border-left: 1px dotted var(--rule-strong); }
 .ftree-key { font-size: var(--text-xs); }
 @media print { .ftree-mode, .ftree-label { display: none; } }
+=======
+>>>>>>> plaintext-family-history/master
 .thin-invite { background: var(--surface); padding: var(--space-4) var(--space-5); max-width: var(--measure-prose); }
 .page-menu { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); margin: var(--space-6) 0 0;
              padding: var(--space-2) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
