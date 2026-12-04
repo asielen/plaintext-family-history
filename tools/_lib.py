@@ -18944,8 +18944,20 @@ def _public_event_parts(event: EventRecord, rules: EventPrivacyRules, audience: 
         sources=tuple(sources), claims=claims, photos=tuple(photos),
         created=None if event.created is None else str(event.created),
         series=str(event.series or ''),
-        summary=_event_anonymize_links(event.summary, rules, shown_as)
-        if event.summary else '')
+        summary=public_event_summary(
+            event.summary, lambda text: _event_anonymize_links(text, rules, shown_as)))
+
+
+def public_event_summary(summary: str, anonymize: Callable[[str], str]) -> str:
+    """The `summary:` line a shared copy may print (SPEC §9, §15a): read the
+    way its story is (`public_prose`), so words fenced private and an
+    unaccepted AI draft stay home, and a linked person the copy does not
+    show is anonymized. '' when nothing is left, or when a damaged marker
+    withholds it."""
+    if not summary:
+        return ''
+    text = public_prose(summary, drop_private=True, anonymize=anonymize)
+    return ' '.join((text or '').split())
 
 
 def _event_public_story(story: str, rules: EventPrivacyRules,

@@ -81,7 +81,8 @@ def _set_up(root: Path) -> None:
     path.write_text(text, encoding='utf-8', newline='')
     path = root / 'events' / 'bradford-hartley-reunion_e-ghwvgcn0g7.md'
     text = path.read_text(encoding='utf-8').replace(
-        '\nseries:', f'\nsummary: "A summer day in Fairview with [[{CAROL}|Carol Anne Simmons]]."\nseries:', 1)
+        '\nseries:', f'\nsummary: "A summer day in Fairview with [[{CAROL}|Carol Anne Simmons]].'
+        '<!-- private --> Uncle Ned left early.<!-- /private -->"\nseries:', 1)
     path.write_text(text, encoding='utf-8', newline='')
     _add_source(root, 'bradford-hartley-reunion_e-ghwvgcn0g7.md',
                 f'[[s-fa1234567b|Hartley family notes]]')
@@ -172,6 +173,15 @@ class SharedEventTests(unittest.TestCase):
         self.assertIn('A summer day in Fairview with', summary)
         self.assertNotIn('Carol', summary)
         self.assertNotIn(CAROL, self.r1985)
+
+    def test_a_private_fence_in_a_summary_stays_home(self):
+        # The owner fenced part of the summary private (SPEC §16c): the
+        # shared page prints the rest and never the fenced words.
+        summary = re.search(r'<div class="person-summary record-summary">(.*?)</div>',
+                            self.r1985, re.S).group(1)
+        self.assertIn('A summer day in Fairview with', summary)
+        self.assertNotIn('Uncle Ned', self.r1985)
+        self.assertNotIn('private', summary)
 
     def test_the_event_page_loads_nothing_from_the_internet(self):
         for page in (self.wedding, self.funeral, self.r1962, self.r1985):
@@ -272,6 +282,14 @@ class SeriesWithOneShownEventTests(unittest.TestCase):
 
 
 class SummaryLineTests(unittest.TestCase):
+    def test_a_shared_summary_drops_fences_and_unaccepted_drafts(self):
+        import _lib
+        keep = lambda text: text   # noqa: E731
+        self.assertEqual(_lib.public_event_summary(
+            'Kept.<!-- private --> Hidden.<!-- /private -->', keep), 'Kept.')
+        self.assertEqual(_lib.public_event_summary(
+            'Drafted line. <!-- AI-DRAFT 2026-12-04 test-model - seeded -->', keep), '')
+
     def test_a_summary_is_one_line_of_text_or_nothing(self):
         self.assertEqual(event_summary_text('A day in Fairview.'), 'A day in Fairview.')
         self.assertEqual(event_summary_text(['A list', 'of lines']), '')
