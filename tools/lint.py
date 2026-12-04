@@ -59,6 +59,8 @@ import datetime
 import json
 import os
 import posixpath
+import contextlib
+import io
 import re
 import sqlite3
 import stat
@@ -176,7 +178,7 @@ from _lib import (
     records_to_get_path,
     NARRATIVES_REL,                 # W191: notes/narratives/ (SPEC §17e)
     narrative_paths, read_narrative,
-    public_prose, public_prose_sections, narrative_is_restricted,
+    public_prose, public_prose_sections, narrative_is_restricted, load_site_module,
     site_photo_settings, album_name_key, album_keyword_name, is_publish_keyword,
     is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
@@ -6364,7 +6366,10 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
             '--related <code>` or `--album <name>` (an album the site shows is listed in '
             'fha.yaml under `site: albums:`), or take the mark off with '
             '`fha photoindex publish --remove`.'))
-    shipping = {key for key, g in groups.items() if g['publish'] or g['source']}
+    # Every group the site may ship, as `_group_may_ship` reads it: marked,
+    # a source photo, or anything with a place when `site: photos: all`.
+    shipping = {key for key, g in groups.items()
+                if g['publish'] or g['source'] or _mode == 'all'}
     _check_hand_picked_related(registry, findings, photo_rows, keyword_rows, people_refs,
                                shipping_groups=shipping)
     fha_yaml = registry.archive_root / 'fha.yaml'
@@ -6385,6 +6390,43 @@ def _published_sections(text: str, headings, *, place_page: bool = False) -> str
     fences and unaccepted drafts cut; '' when a damaged marker withholds them."""
     sections = public_prose_sections(text, headings, place_page=place_page)
     return '\n\n'.join(sections.values()) if sections else ''
+
+
+def _site_pages(registry: Registry) -> dict | None:
+    """Which person, source, place and event pages the shared site builds,
+    decided by the site itself (`fha site`'s own `_SiteBuilder.prepare`, read
+    from the index): W197 must speak about exactly the pictures the site
+    ships. None when there is no index to ask, and lint falls back to
+    reading the records."""
+    db = registry.archive_root / '.cache' / 'index.sqlite'
+    if not db.is_file():
+        return None
+    try:
+        site_mod = load_site_module()
+        conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
+        conn.row_factory = sqlite3.Row
+    except Exception:  # noqa: BLE001 - lint never needs the site to run
+        return None
+    builder = None
+    try:
+        builder = site_mod._SiteBuilder(conn, registry.archive_root, registry.fha_config,
+                                        registry.archive_root / '.cache' / 'lint-site',
+                                        linked=False, picture_pool=False)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            builder.prepare()
+        return {'persons': {normalize_id(p) for p in builder.person_pages},
+                'sources': {normalize_id(s) for s in builder.source_pages},
+                'places': {normalize_id(p) for p in builder.place_pages},
+                'events': {normalize_id(e) for e in builder.event_views}}
+    except Exception:  # noqa: BLE001 - an index the site cannot read: fall back
+        return None
+    finally:
+        if builder is not None:
+            try:
+                builder.close()
+            except Exception:  # noqa: BLE001
+                pass
+        conn.close()
 
 
 def _plain_refs(value) -> list[str]:
@@ -6495,25 +6537,26 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
     # read from the records): a living, unknown, restricted or merged-away
     # person, or a stub, has no page; nor a source or event kept off the
     # site, a narrative without `share: true`, or a restricted place.
+    pages = _site_pages(registry)
+
     def person_has_page(pid: str) -> bool:
+        if pages is not None:
+            return normalize_id(pid) in pages['persons']
         meta = registry.person_meta.get(pid)
         return (isinstance(meta, dict) and str(meta.get('tier') or '') == 'curated'
                 and not meta.get('merged_into') and not _private_person(meta))
 
-    def source_has_page(sid: str) -> bool:
-        meta = registry.source_meta.get(sid)
-        if not isinstance(meta, dict) or _source_kept_off(meta):
-            return False
-        named = [normalize_id(str(r)) for r in _plain_refs(meta.get('people'))]
-        return not any(pid in private for pid in named)
-
     def event_has_page(event) -> bool:
+        if pages is not None:
+            return normalize_id(str(getattr(event, 'id', '') or '')) in pages['events']
         if getattr(event, 'is_restricted', False):
             return False
         subjects = [normalize_id(str(r)) for r in _plain_refs(getattr(event, 'subjects', None))]
         return not any(pid in private for pid in subjects)
 
     def place_has_page(lid: str) -> bool:
+        if pages is not None:
+            return normalize_id(lid) in pages['places']
         row = registry.place_rows.get(lid) if isinstance(registry.place_rows, dict) else None
         restricted = row.get('restricted') if isinstance(row, dict) else None
         return restricted in (None, False, 'false', '')
@@ -6539,9 +6582,9 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         if person_has_page(pid):
             texts.append(((registry.person_profile_paths.get(pid) or [pid])[0],
                           _published_sections(body, ('Biography', 'Stories'))))
-    for sid, body in registry.source_bodies.items():
-        if source_has_page(sid):
-            texts.append((registry.source_paths.get(sid, sid), public_prose(body) or ''))
+    # A shared source page prints none of the record's own writing (its
+    # `## Notes` show only in the owner's workbench), so source bodies hold
+    # no picture the shared site shows.
     for path, lid in registry.place_pages:
         if Path(path).is_file() and place_has_page(normalize_id(str(lid))):
             texts.append((path, _published_sections(

@@ -10825,8 +10825,12 @@ class _SiteBuilder:
     def _path_group_withheld(self, alias_path: str) -> bool:
         """`_group_withheld` for a file a source page lists, by its path: its
         group in the catalog when the catalog knows it."""
+        return self._group_withheld(self._path_group_key(alias_path))
+
+    def _path_group_key(self, alias_path: str) -> str:
+        """The photo group a file belongs to in the fresh or the out-of-date
+        catalog, or the path itself when no catalog knows it."""
         conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
-        key = alias_path
         if conn is not None:
             try:
                 row = conn.execute('SELECT group_id FROM photos WHERE path = ?',
@@ -10834,8 +10838,8 @@ class _SiteBuilder:
             except sqlite3.DatabaseError:
                 row = None
             if row is not None and row[0]:
-                key = row[0]
-        return self._group_withheld(key)
+                return row[0]
+        return alias_path
 
     def _group_withheld(self, key: str) -> bool:
         """Does any version of this physical photo belong to a source the
@@ -11328,10 +11332,15 @@ class _SiteBuilder:
             found = self._find_image_source(ref)
             if found is None or self.linked:
                 return found
-            if (self._file_has_withheld_source(found)
+            # The file's own attachment, and - whatever state the catalog is
+            # in - its physical photo's other versions: a restored copy of a
+            # sealed photo is the sealed photo, out-of-date catalog or not.
+            alias = self._display_path(found)
+            group = self._path_group_key(alias)
+            if ((self._file_has_withheld_source(found) or self._group_withheld(group))
                     and not self._hand_pick_allows(
-                        self._display_path(found),
-                        self._source_reason(self._sources_listing(self._display_path(found))))):
+                        alias, self._source_reason(self._sources_listing(alias)
+                                                   + self._group_sources(group)))):
                 return None
             self._warn_hand_picked(found)
             self._warn_if_moved_sealed(found)

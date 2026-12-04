@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -1052,6 +1053,114 @@ class W197ResolvesLikeTheSiteTests(unittest.TestCase):
             w197 = [f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
                     if f.code == 'W197']
             self.assertEqual(w197, [])
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class W199AllPhotosModeTests(unittest.TestCase):
+    """With `site: photos: all` an unmarked photo with a place ships, so a
+    moved sealed photo among them gets W199 too (#622 round 5)."""
+
+    def test_an_unmarked_photo_gets_w199_under_photos_all(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            (root / 'fha.yaml').write_text(
+                'roots:\n  documents: documents\n  photos: photos\nsite:\n  photos: all\n',
+                encoding='utf-8')
+            tep._source(root, SEALED_PHOTO, 'Sealed snapshot', 'photo', [THOMAS],
+                        extra='restricted: true\nfiles:\n  - file: photos/old/sealed1.jpg\n'
+                              '    role: front\n')
+            index_mod.build_index(root, load_fha_yaml(root))
+            (root / 'photos' / 'new').mkdir(parents=True)
+            _group_catalog(root, [('photos/new/sealed1.jpg', 'g-n', [THOMAS], [], None, None)])
+            codes = [f.code for f in lint._run_lint_core(root, load_fha_yaml(root))[0]]
+            self.assertIn('W199', codes)
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class W197MatchesTheSiteTests(unittest.TestCase):
+    """W197 speaks about exactly the hand-placed pictures the shared site
+    ships: a picture showing living Livia is placed in every event story,
+    person biography and source record of the event-privacy fixture; the
+    site's own build decides which ship (#622 round 5)."""
+
+    def test_no_false_warning_and_none_missed(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            tep.build_fixture_archive(root)
+            (root / 'fha.yaml').write_text(
+                'roots:\n  documents: documents\n  photos: photos\n', encoding='utf-8')
+            photos = {}
+            for f in sorted((root / 'events').glob('*.md')):
+                name = 'ev-' + re.search(r'e-[0-9a-z]{10}', f.name).group(0)
+                photos[name] = ([LIVIA], [], None)
+                t = f.read_text(encoding='utf-8')
+                if '## Story\n' in t:
+                    t = t.replace('## Story\n', f'## Story\n![[{name}.jpg|x]]\n\n', 1)
+                else:
+                    t += f'\n## Story\n![[{name}.jpg|x]]\n'
+                f.write_text(t, encoding='utf-8')
+            for f in sorted((root / 'people').glob('*.md')):
+                name = 'pe-' + re.search(r'p-[0-9a-z]{10}', f.name).group(0)
+                photos[name] = ([LIVIA], [], None)
+                f.write_text(f.read_text(encoding='utf-8')
+                             + f'\n## Biography\nText.\n\n![[{name}.jpg|x]]\n', encoding='utf-8')
+            for f in sorted((root / 'sources').rglob('*.md')):
+                name = 'so-' + re.search(r's-[0-9a-z]{10}', f.name).group(0)
+                photos[name] = ([LIVIA], [], None)
+                f.write_text(f.read_text(encoding='utf-8') + f'\n## Notes\n![[{name}.jpg|x]]\n',
+                             encoding='utf-8')
+            index_mod.build_index(root, load_fha_yaml(root))
+            _build_catalog(root, photos)
+            _out, msgs = _built(root)
+            shipped = {m.group(1) for m in (
+                re.search(r'photos/((?:ev|pe|so)-[a-z0-9-]+)\.jpg is on the shared site', x)
+                for x in msgs) if m}
+            linted = {m.group(1) for m in (
+                re.search(r'photo ((?:ev|pe|so)-[a-z0-9-]+)\.jpg', f.message)
+                for f in lint._run_lint_core(root, load_fha_yaml(root))[0] if f.code == 'W197')
+                if m}
+            self.assertTrue(shipped)
+            self.assertEqual(sorted(linted - shipped), [], 'W197 about pictures the site never ships')
+            self.assertEqual(sorted(shipped - linted), [], 'shipped pictures W197 missed')
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class HandPlacedCopyOfSealedPhotoTests(unittest.TestCase):
+    """A hand-placed restored copy whose physical photo holds a sealed
+    record's file ships with the private-record warning whether the photo
+    catalog is fresh or out of date (Codex P2 on #622, round 5)."""
+
+    def _build(self, stale: bool) -> list[str]:
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        root = Path(d.name)
+        _fixture(root)
+        tep._source(root, SEALED_PHOTO, 'Sealed photo', 'photo', [THOMAS],
+                    extra='restricted: true\nfiles:\n  - file: photos/sealed.jpg\n'
+                          '    role: front\n')
+        thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+        thomas.write_text(thomas.read_text(encoding='utf-8')
+                          + '\n## Biography\nRestored.\n\n![[sealed-restored.jpg|Restored]]\n',
+                          encoding='utf-8')
+        index_mod.build_index(root, load_fha_yaml(root))
+        _group_catalog(root, [
+            ('photos/sealed.jpg', 'g-s', [], [f'SOURCE: {SEALED_PHOTO}'], SEALED_PHOTO, None),
+            ('photos/sealed-restored.jpg', 'g-s', [], [], None, None)])
+        if stale:
+            long_ago = time.time() - 100_000
+            os.utime(root / '.cache' / 'photos.sqlite', (long_ago, long_ago))
+        out, msgs = _built(root)
+        self.assertIn(MF('sealed-restored.jpg'),
+                      {p.name for p in (out / 'media').rglob('*') if p.is_file()})
+        return [m for m in msgs if 'because you placed it there' in m
+                and 'sealed-restored.jpg' in m and 'kept off the shared site' in m]
+
+    def test_fresh_catalog_warns(self):
+        self.assertEqual(len(self._build(stale=False)), 1)
+
+    def test_out_of_date_catalog_warns(self):
+        self.assertEqual(len(self._build(stale=True)), 1)
 
 
 if __name__ == '__main__':
