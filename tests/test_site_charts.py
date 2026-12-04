@@ -339,11 +339,26 @@ class ChartDrawingTests(_ChartsBase):
         data = self._data()
         res = _node("""
             const s = C.initialState(data, '#start=p-cccccccccc&type=descendants');
+            s.hide = true;
             const hidden = C.draw(data, s).svg;
             s.hide = false;
             out([hidden, C.draw(data, s).svg]);""", data)
         self.assertNotIn('Living Wife', res[0])
         self.assertIn('Living Wife', res[1])
+
+    def test_hide_living_starts_off_in_the_owners_preview(self):
+        # Owner decision: the private preview shows everyone until he ticks
+        # the box; the shared build never has living people to show.
+        self._family()
+        self._run(linked=True)
+        page = self._read('charts.html')
+        box = page[page.index('data-chart-opt="hide"') - 40:page.index('Hide living people')]
+        self.assertNotIn('checked', box)
+        data = self._data()
+        state = _node("out(C.initialState(data, '#start=p-cccccccccc&type=descendants'))", data)
+        self.assertFalse(state['hide'])
+        svg = _node("""out(C.draw(data, C.initialState(data, '#start=p-cccccccccc&type=descendants')).svg)""", data)
+        self.assertIn('Living Wife', svg)
 
     def test_fan_labels_stay_upright_on_a_full_circle(self):
         self._family()

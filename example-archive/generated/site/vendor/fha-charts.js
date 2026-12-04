@@ -57,7 +57,8 @@
       root: data.people[start] && !data.people[start].pv ? start : data.start,
       type: TYPES.indexOf(h.type) >= 0 ? h.type : 'fan',
       gen: gen >= 3 && gen <= 6 ? gen : (data.generations || 4),
-      dates: true, hide: true, shade: true, walls: true,
+      // "Hide living people" (owner's preview only) starts off.
+      dates: true, hide: false, shade: true, walls: true,
       preview: false, paper: 'letter', orient: 'landscape', tiles: 1, sel: null
     };
   }
