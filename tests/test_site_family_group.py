@@ -191,6 +191,68 @@ class FamilyGroupTests(_Base):
     def test_two_men_read_spouse_twice(self):
         self._spouse_twice('M', 'M')
 
+    def test_a_childs_wedding_is_not_the_parents_marriage(self):
+        # Calvin's 1898 marriage record names his parents too: it must not
+        # date Thomas and Margaret's own marriage.
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Calvin Hartley', surname='Hartley')
+        self._seed_person('p-dddddddddd', 'Harriet Webb', surname='Webb', sex='F')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self._seed_source('s-1111111111', 'Marriage register', source_type='vital-record')
+        self._seed_claim('c-1111111111', 's-1111111111', 'marriage', 'Married',
+                         date_edtf='1898-06-01', place_text='Topeka',
+                         persons=('p-cccccccccc', 'p-dddddddddd', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                         roles={'p-cccccccccc': 'spouse', 'p-dddddddddd': 'spouse',
+                                'p-aaaaaaaaaa': 'parent', 'p-bbbbbbbbbb': 'parent'})
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertNotIn('1898', page)
+        self.assertNotIn('Topeka', page)
+
+    def test_a_sealed_record_does_not_name_how_a_child_joined_the_family(self):
+        # A public record says adopted; a sealed one says foster. The sheet
+        # may only say what the public record says.
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Calvin Hartley', surname='Hartley')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self._seed_source('s-1111111111', 'Sealed file', source_type='court', restricted=1)
+        self._seed_source('s-2222222222', 'Decree', source_type='court')
+        for cid, sid, sub in (('c-1111111111', 's-1111111111', 'foster'),
+                              ('c-2222222222', 's-2222222222', 'adoptive')):
+            self._seed_claim(cid, sid, 'relationship', 'Son', subtype=sub,
+                             persons=('p-cccccccccc', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb'),
+                             roles={'p-cccccccccc': 'child', 'p-aaaaaaaaaa': 'parent',
+                                    'p-bbbbbbbbbb': 'parent'})
+            for par in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
+                self._parent('p-cccccccccc', par, claim_id=cid)
+        self._run(linked=False)
+        page = self._read(PAGE)
+        self.assertIn('Calvin Hartley', page)
+        self.assertIn('(adopted)', page)
+        self.assertNotIn('foster', page)
+
+    def test_a_parent_of_unrecorded_sex_reads_parent(self):
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
+        self._seed_person('p-bbbbbbbbbb', 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_person('p-cccccccccc', 'Lee Hartley', surname='Hartley', sex='')
+        self._spouses('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self._parent('p-aaaaaaaaaa', 'p-cccccccccc')
+        self._run(linked=False)
+        page = self._read(PAGE)
+        husband = page[page.index('>Husband<'):page.index('>Wife<')]
+        self.assertRegex(husband, r'<dt>Parent</dt><dd><a [^>]*>Lee Hartley')
+        self.assertNotIn('<dt>Father</dt><dd><a', husband)
+
+    def test_a_guessed_marriage_gets_no_sheet(self):
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley',
+                          frontmatter_extra='relationships:\n  - type: spouse\n'
+                                            '    to: "[[p-bbbbbbbbbb]]"\n    status: hypothesis')
+        self._seed_person('p-bbbbbbbbbb', 'Maybe Wife', surname='Cole', sex='F')
+        self._run(linked=True, workbench=True)
+        self.assertFalse((self.out_dir / PAGE).exists())
+
     def test_a_stepchild_is_not_the_couples_child(self):
         self._seed_person('p-aaaaaaaaaa', 'Calvin Hartley', surname='Hartley')
         self._seed_person('p-bbbbbbbbbb', 'Louisa Denton', surname='Denton', sex='F')

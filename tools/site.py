@@ -11604,7 +11604,9 @@ class _SiteBuilder:
             wings = self._build_family_wings(pid, self.persons_dir, private_cards=True)
             for s in wings['spouses']:
                 other = s.get('id')
-                if (not other or s.get('private') or s.get('redacted')
+                # A workbench guess (an unsourced `relationships:` entry) is
+                # not a marriage the records show: no sheet for it.
+                if (not other or s.get('private') or s.get('redacted') or s.get('hypothesis')
                         or self._tree_card_kind(other) != 'shown'):
                     continue
                 a, b = sorted((pid, other))
@@ -11673,7 +11675,8 @@ class _SiteBuilder:
             "AND COALESCE(c.negated, 0) = 0 ORDER BY c.id", (a, b)).fetchall()
         rows = [r for r in rows
                 if self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])
-                and self._claim_verdicts.get(r['id']) != CLAIM_WITHHELD]
+                and self._claim_verdicts.get(r['id']) != CLAIM_WITHHELD
+                and self._claim_marries(r['id'], a, b)]
         out = {'when': '', 'place': '', 'event': None}
         if not rows:
             when = self._marriage_start(a, b)
@@ -11691,6 +11694,36 @@ class _SiteBuilder:
                 break
         return out
 
+    def _claim_marries(self, claim_id: str, a: str, b: str) -> bool:
+        """Does this marriage claim marry `a` and `b` to each other? A
+        child's marriage record often names the parents too, and must not
+        date their own marriage (`spouse_parties`, the index's rule)."""
+        pairs = claim_role_pairs(
+            (r['person_id'], r['role']) for r in self.conn.execute(
+                'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
+                (claim_id,)))
+        couple = set(spouse_parties(pairs))
+        return a in couple and b in couple
+
+    def _shown_parent_natures(self, kid: str) -> dict:
+        """`_parent_natures` read only from the records this build may show:
+        a sealed record never decides whether a child is the couple's, or
+        whether the sheet calls them adopted or foster."""
+        out: dict = {}
+        for r in self.conn.execute(
+                "SELECT r.other_id AS other_id, r.claim_id AS claim_id, c.subtype AS subtype, "
+                "c.source_id AS source_id, c.status AS status FROM relationships r "
+                "LEFT JOIN claims c ON r.claim_id = c.id "
+                "WHERE r.person_id = ? AND r.rel = 'parent' ORDER BY r.other_id", (kid,)):
+            if not self.linked and r['status'] is not None and not self._claim_row_is_publishable(
+                    r['claim_id'], r['source_id'], r['status']):
+                continue
+            nature = (None if is_genetic_parent_subtype(r['subtype'])
+                      else str(r['subtype']).strip().lower())
+            if r['other_id'] not in out or nature is None:
+                out[r['other_id']] = nature
+        return out
+
     def _family_member(self, pid: str, page_dir: Path) -> dict:
         """One husband or wife on a family group page: name, link, years,
         father and mother (each a box from the same Private-card walk the
@@ -11702,9 +11735,14 @@ class _SiteBuilder:
             e = ahnen.get(num)
             if e is None or (e.get('redacted') and not e.get('private')):
                 return None
+            # "Father" or "Mother" only when the records give the sex; a
+            # parent placed in the slot by elimination, or a Private card,
+            # is a "Parent".
+            word = ('Father' if num == 2 else 'Mother') if e.get('sex_derived') else 'Parent'
             if e.get('private'):
-                return {'name': 'Private', 'url': None, 'private': True}
-            return {'name': e.get('name') or '', 'url': e.get('url'), 'private': False}
+                return {'name': 'Private', 'url': None, 'private': True, 'word': word}
+            return {'name': e.get('name') or '', 'url': e.get('url'), 'private': False,
+                    'word': word}
 
         father, mother = parent(2), parent(3)
         up = None
@@ -11713,7 +11751,9 @@ class _SiteBuilder:
             up = self._family_href(fa, mo, page_dir)
         return {'name': me['name'], 'url': me['url'],
                 'years': _chart_lifespan(me.get('dates'), ' to '),
-                'father': father, 'mother': mother, 'parents_family': up}
+                'father': father, 'mother': mother, 'parents_family': up,
+                'father_word': father['word'] if father else 'Father',
+                'mother_word': mother['word'] if mother else 'Mother'}
 
     def _family_children(self, husband: str, wife: str, page_dir: Path) -> list[dict]:
         """The couple's children for the family group sheet, oldest first:
@@ -11727,7 +11767,7 @@ class _SiteBuilder:
             for ch in self._build_family_wings(me, page_dir, private_cards=True)['children']:
                 if other not in ch.get('co_parents', []) or ch['id'] in found:
                     continue
-                natures = self._parent_natures(ch['id'])
+                natures = self._shown_parent_natures(ch['id'])
                 if 'step' in (natures.get(husband), natures.get(wife)):
                     continue
                 found[ch['id']] = ch
@@ -11736,7 +11776,7 @@ class _SiteBuilder:
             if ch.get('private'):
                 rows.append({'private': True})
                 continue
-            natures = self._parent_natures(ch['id'])
+            natures = self._shown_parent_natures(ch['id'])
             nature = natures.get(husband) or natures.get(wife) or ''
             married = []
             families = []

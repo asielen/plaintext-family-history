@@ -32,8 +32,8 @@
       <h2>{% if p.url %}<a href="{{ p.url }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}</h2>
       <dl class="summary">
         {%- if p.years %}<dt>Lived</dt><dd>{{ p.years }}</dd>{% endif %}
-        <dt>Father</dt><dd>{{ who(p.father) }}</dd>
-        <dt>Mother</dt><dd>{{ who(p.mother) }}</dd>
+        <dt>{{ p.father_word }}</dt><dd>{{ who(p.father) }}</dd>
+        <dt>{{ p.mother_word }}</dt><dd>{{ who(p.mother) }}</dd>
       </dl>
       {%- if p.parents_family %}
       <p><a href="{{ p.parents_family }}">Parents' family</a></p>
