@@ -54,6 +54,13 @@
   </table>
   {% endif %}
 
+  {% if event.stories %}
+  <h2>Stories</h2>
+  <ul class="story-list">
+    {% for s in event.stories %}<li><a href="{{ s.href }}">{{ s.title }}</a>{% if s.summary %} <span class="index-line">{{ s.summary }}</span>{% endif %}</li>{% endfor %}
+  </ul>
+  {% endif %}
+
   {% if event.sources %}
   <h2>Sources</h2>
   <ol class="footnotes">

@@ -142,7 +142,15 @@ class SharedSiteTests(unittest.TestCase):
         self.assertNotIn('AI-ACCEPTED', self.page)
 
     def test_a_section_holding_only_a_draft_gets_no_heading(self):
-        self.assertNotIn('<h2>Stories</h2>', self.page)
+        # His `## Stories` holds only a draft: no prose block under that
+        # heading and none of the draft. (A "Stories" list of the owner's
+        # written stories that mention the place may still be there.)
+        self.assertNotRegex(self.page, r'<h2>Stories</h2>\s*<div class="prose">')
+        self.assertNotIn('Drafted sentence', self.page)
+        stories = _h2(self.page, 'Stories')
+        if stories:
+            self.assertIn('class="story-list"', stories)
+            self.assertNotIn('class="prose"', stories)
 
     def test_research_notes_stay_home(self):
         self.assertNotIn('county plat book', self.page)

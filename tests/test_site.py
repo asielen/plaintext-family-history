@@ -3583,14 +3583,18 @@ class ParallelPictureTests(_Base):
         parallel, parallel_messages, parallel_notes, parallel_decoded = build('parallel', 2)
         media = [rel for rel in serial if rel.startswith('media/')]
         self.assertGreater(len(media), 3)
-        self.assertEqual(serial_decoded, len(media))
+        # One decode per distinct picture: the same photo placed in two
+        # spots (a portrait that a story also shows as a figure) is made
+        # once and its saved copy written to the second spot.
+        distinct = len({serial[rel] for rel in media})
+        self.assertEqual(serial_decoded, distinct)
         self.assertEqual(parallel_decoded, 0, 'the pictures were not made by the workers')
         self.assertEqual(sorted(parallel), sorted(serial))
         self.assertEqual([rel for rel in serial if serial[rel] != parallel[rel]], [])
         self.assertEqual(parallel_messages, serial_messages)
         self.assertEqual(parallel_notes, serial_notes)
         self.assertEqual(len(list((root / '.cache' / 'site-derivatives').glob('*.json'))),
-                         len(media), 'every picture the workers made should be saved')
+                         distinct, 'every picture the workers made should be saved')
 
     def test_a_picture_the_workers_cannot_make_gives_the_serial_pages_and_warnings(self):
         # The pages are written before a worker's answer arrives. When one
