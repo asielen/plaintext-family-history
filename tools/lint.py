@@ -176,7 +176,7 @@ from _lib import (
     records_to_get_path,
     NARRATIVES_REL,                 # W191: notes/narratives/ (SPEC §17e)
     narrative_paths, read_narrative,
-    public_prose, public_prose_sections,
+    public_prose, public_prose_sections, narrative_is_restricted,
     site_photo_settings, album_name_key, album_keyword_name, is_publish_keyword,
     is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
@@ -1986,7 +1986,9 @@ def _missing_photo_message(file_path_str: str, registry: Registry) -> str:
     return (f'Inventory file not found on disk: {file_path_str!r} - if the photo '
             f'was moved within the photos folder, {command} finds it again by '
             'the SOURCE: keyword inside it and re-ties this record (preview with '
-            f'--dry-run); {roots_hint}')
+            f'--dry-run). If the photo never got that keyword (it was attached by '
+            f'hand), {hand_edit}, or run {command} to see same-named candidates; '
+            f'{roots_hint}')
 
 
 # Fields SPEC 2.1 retired. An older record keeps working with them in place -
@@ -6362,7 +6364,9 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
             '--related <code>` or `--album <name>` (an album the site shows is listed in '
             'fha.yaml under `site: albums:`), or take the mark off with '
             '`fha photoindex publish --remove`.'))
-    _check_hand_picked_related(registry, findings, photo_rows, keyword_rows, people_refs)
+    shipping = {key for key, g in groups.items() if g['publish'] or g['source']}
+    _check_hand_picked_related(registry, findings, photo_rows, keyword_rows, people_refs,
+                               shipping_groups=shipping)
     fha_yaml = registry.archive_root / 'fha.yaml'
     for key, name in sorted(listed.items()):
         if key not in used_albums:
@@ -6381,6 +6385,18 @@ def _published_sections(text: str, headings, *, place_page: bool = False) -> str
     fences and unaccepted drafts cut; '' when a damaged marker withholds them."""
     sections = public_prose_sections(text, headings, place_page=place_page)
     return '\n\n'.join(sections.values()) if sections else ''
+
+
+def _plain_refs(value) -> list[str]:
+    """The ids in a `people:`/`subjects:` value as written: a list of
+    `[[p-…]]` links or bare ids, or one of them."""
+    items = value if isinstance(value, (list, tuple)) else ([value] if value else [])
+    out = []
+    for item in items:
+        m = re.search(r'[pP]-[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{10}', str(item))
+        if m:
+            out.append(m.group(0))
+    return out
 
 
 def _private_person(meta) -> bool:
@@ -6408,7 +6424,8 @@ def _source_kept_off(meta) -> bool:
 
 
 def _check_hand_picked_related(registry: Registry, findings: list[Finding],
-                               photo_rows, keyword_rows, people_refs) -> None:
+                               photo_rows, keyword_rows, people_refs,
+                               shipping_groups=frozenset()) -> None:
     """W197: a photo the owner placed by hand (an embed in writing, a
     `profile_photo:`, `site.hero`) shows a living, unknown or private person,
     is marked `RELATED:` to one, or comes from a record the shared site keeps
@@ -6465,9 +6482,41 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         if _id_like(ref) and ref.lower().startswith('s-'):
             sid = normalize_id(ref)
             return {g for _p, (g, src) in by_path.items() if src and normalize_id(src) == sid}
+        # As the site resolves it (`_resolve_photo_ref`): the exact path
+        # first; only when no photo has it, the photos with that file name.
+        exact = {g for path, (g, _src) in by_path.items() if path == ref}
+        if exact:
+            return exact
         base = ref.rsplit('/', 1)[-1].lower()
         return {g for path, (g, _src) in by_path.items()
-                if path.lower() == ref.lower() or path.rsplit('/', 1)[-1].lower() == base}
+                if path.rsplit('/', 1)[-1].lower() == base}
+
+    # Only writing on a page the shared site builds (the site's own rules,
+    # read from the records): a living, unknown, restricted or merged-away
+    # person, or a stub, has no page; nor a source or event kept off the
+    # site, a narrative without `share: true`, or a restricted place.
+    def person_has_page(pid: str) -> bool:
+        meta = registry.person_meta.get(pid)
+        return (isinstance(meta, dict) and str(meta.get('tier') or '') == 'curated'
+                and not meta.get('merged_into') and not _private_person(meta))
+
+    def source_has_page(sid: str) -> bool:
+        meta = registry.source_meta.get(sid)
+        if not isinstance(meta, dict) or _source_kept_off(meta):
+            return False
+        named = [normalize_id(str(r)) for r in _plain_refs(meta.get('people'))]
+        return not any(pid in private for pid in named)
+
+    def event_has_page(event) -> bool:
+        if getattr(event, 'is_restricted', False):
+            return False
+        subjects = [normalize_id(str(r)) for r in _plain_refs(getattr(event, 'subjects', None))]
+        return not any(pid in private for pid in subjects)
+
+    def place_has_page(lid: str) -> bool:
+        row = registry.place_rows.get(lid) if isinstance(registry.place_rows, dict) else None
+        restricted = row.get('restricted') if isinstance(row, dict) else None
+        return restricted in (None, False, 'false', '')
 
     uses: list[tuple[str, Path | str, str]] = []   # (ref, where, what)
     site_cfg = registry.fha_config.get('site') if isinstance(registry.fha_config.get('site'), dict) else {}
@@ -6478,7 +6527,7 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
         uses.append((hero, registry.archive_root / 'fha.yaml', 'the homepage banner (`site: hero`)'))
     for pid, meta in sorted(registry.person_meta.items()):
         ref = meta.get('profile_photo') if isinstance(meta, dict) else None
-        if isinstance(ref, str) and ref.strip():
+        if isinstance(ref, str) and ref.strip() and person_has_page(pid):
             where = (registry.person_profile_paths.get(pid) or [registry.archive_root])[0]
             uses.append((ref, where, f'the portrait of {pid} (`profile_photo:`)'))
     # Only the writing the shared site prints: a picture inside a private
@@ -6487,23 +6536,30 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
     # readers the site uses).
     texts: list[tuple[Path | str, str]] = []
     for pid, body in registry.person_bodies.items():
-        texts.append(((registry.person_profile_paths.get(pid) or [pid])[0],
-                      _published_sections(body, ('Biography', 'Stories'))))
+        if person_has_page(pid):
+            texts.append(((registry.person_profile_paths.get(pid) or [pid])[0],
+                          _published_sections(body, ('Biography', 'Stories'))))
     for sid, body in registry.source_bodies.items():
-        texts.append((registry.source_paths.get(sid, sid), public_prose(body) or ''))
-    for path, _lid in registry.place_pages:
-        if Path(path).is_file():
+        if source_has_page(sid):
+            texts.append((registry.source_paths.get(sid, sid), public_prose(body) or ''))
+    for path, lid in registry.place_pages:
+        if Path(path).is_file() and place_has_page(normalize_id(str(lid))):
             texts.append((path, _published_sections(
                 _read_text_quietly(Path(path)), ('Description', 'Biography', 'Stories'),
                 place_page=True)))
     for event in registry.events:
-        if Path(event.path).is_file():
+        if Path(event.path).is_file() and event_has_page(event):
             texts.append((event.path, _published_sections(
                 _read_text_quietly(Path(event.path)), ('Story',))))
+    shared_stories = []
+    for path in narrative_paths(registry.archive_root):
+        story = read_narrative(path)
+        if story.get('share') is True and not narrative_is_restricted(story):
+            shared_stories.append(path)
     for extra in [registry.archive_root / 'notes' / 'home.md',
                   registry.archive_root / 'notes' / 'discoveries.md',
                   *sorted((registry.archive_root / 'notes' / 'surnames').glob('*.md')),
-                  *narrative_paths(registry.archive_root)]:
+                  *shared_stories]:
         if Path(extra).is_file():
             texts.append((extra, public_prose(_read_text_quietly(Path(extra))) or ''))
     for where, text in texts:
@@ -6537,6 +6593,48 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
                 f'{what} uses the photo {ref}, which ' + ' and '.join(sorted(why)) + '. '
                 'The shared site shows it there anyway, because you placed it by hand. '
                 'If it should stay private, use another photo.'))
+
+    # W199: a photo the shared site may publish shares its file name with a
+    # file a withheld record lists that is not on disk. A name alone never
+    # makes it that record's photo (owner decision on #622), so it ships; it
+    # may be that record's photo, moved, so the owner is asked to check.
+    missing_names: set[str] = set()
+    for sid in kept_off_sids:
+        for entry in registry.source_meta[sid].get('files') or []:
+            alias = entry.get('file') if isinstance(entry, dict) else entry
+            if not alias:
+                continue
+            try:
+                on_disk = resolve_path(str(alias), registry.fha_config,
+                                       registry.archive_root).exists()
+            except Exception:  # noqa: BLE001 - an unresolvable entry is not on disk
+                on_disk = False
+            if not on_disk:
+                missing_names.add(_w137_key(alias).rsplit('/', 1)[-1])
+    if not missing_names:
+        return
+    candidates: dict[str, Path | str] = {}
+    for path, (group, _sid) in by_path.items():
+        held = reasons.get(group, set()) & {kept_off_reason, dna_reason}
+        if (group in shipping_groups and not held
+                and _w137_key(path).rsplit('/', 1)[-1] in missing_names):
+            candidates.setdefault(path, _photo_finding_path(registry, path))
+    for ref, where, _what in uses:
+        if _id_like(ref.strip()):
+            continue
+        groups = groups_for(ref)
+        hits = [path for path, (g, _s) in by_path.items() if g in groups]
+        if not hits and _w137_key(ref).rsplit('/', 1)[-1] in missing_names:
+            candidates.setdefault(ref, where)
+        for path in hits:
+            if _w137_key(path).rsplit('/', 1)[-1] in missing_names:
+                candidates.setdefault(path, _photo_finding_path(registry, path))
+    for photo, where in sorted(candidates.items(), key=lambda kv: kv[0]):
+        findings.append(Finding('W', 'W199', where,
+            f'The photo {photo} can go on the shared site, and a private record lists a '
+            'file with the same name that cannot be found. It may be that record\'s photo, '
+            'moved. Check it; if it is, fix the record\'s `file:` line (or run '
+            '`fha reconcile` to see same-named candidates).'))
 
 def _photo_finding_path(registry: Registry, alias: str) -> Path | str:
     """Where a photo finding points: the file on disk when its alias

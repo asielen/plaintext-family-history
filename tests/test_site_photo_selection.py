@@ -946,5 +946,113 @@ class SourcePageOmissionNoteTests(unittest.TestCase):
             self.assertNotIn('living', article.lower())
 
 
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class MovedSealedPhotoWarningTests(unittest.TestCase):
+    """A private record lists photos/old/sealed1.jpg, gone from there; a
+    marked photos/new/sealed1.jpg with no SOURCE: keyword ships (a name alone
+    proves nothing), but the build and lint ask the owner to check it (#622
+    round 4)."""
+
+    def test_the_build_and_lint_warn_and_name_no_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            tep._source(root, SEALED_PHOTO, 'Sealed snapshot', 'photo', [THOMAS],
+                        extra='restricted: true\nfiles:\n  - file: photos/old/sealed1.jpg\n'
+                              '    role: front\n')
+            index_mod.build_index(root, load_fha_yaml(root))
+            (root / 'photos' / 'new').mkdir(parents=True)
+            _group_catalog(root, [('photos/new/sealed1.jpg', 'g-n', [THOMAS],
+                                   ['PUBLISH: Family Site'], None, None)])
+            out, msgs = _built(root)
+            media = {p.name for p in (out / 'media').rglob('*') if p.is_file()}
+            self.assertIn(MF('photos/new/sealed1.jpg'), media)
+            said = [m for m in msgs if 'cannot be found' in m and 'sealed1.jpg' in m]
+            self.assertEqual(len(said), 1, msgs)
+            self.assertIn(f'persons/{THOMAS}.html', said[0])
+            self.assertIn('fha reconcile', said[0])
+            findings = lint._run_lint_core(root, load_fha_yaml(root))[0]
+            w199 = [f.message for f in findings if f.code == 'W199']
+            self.assertEqual(len(w199), 1, w199)
+            for m in said + w199:
+                self.assertNotIn(SEALED_PHOTO, m)
+                self.assertNotIn('Sealed snapshot', m)
+            e011 = [f.message for f in findings if f.code == 'E011' and 'sealed1.jpg' in f.message]
+            self.assertTrue(e011 and 'same-named candidates' in e011[0], e011)
+
+    def test_no_warning_when_the_listed_file_is_on_disk(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            tep._source(root, SEALED_PHOTO, 'Sealed snapshot', 'photo', [THOMAS],
+                        extra='restricted: true\nfiles:\n  - file: photos/old/sealed1.jpg\n'
+                              '    role: front\n')
+            index_mod.build_index(root, load_fha_yaml(root))
+            (root / 'photos' / 'new').mkdir(parents=True)
+            (root / 'photos' / 'old').mkdir(parents=True)
+            _group_catalog(root, [('photos/new/sealed1.jpg', 'g-n', [THOMAS],
+                                   ['PUBLISH: Family Site'], None, None),
+                                  ('photos/old/sealed1.jpg', 'g-o', [], [], None, None)])
+            _out, msgs = _built(root)
+            self.assertFalse([m for m in msgs if 'cannot be found' in m], msgs)
+            codes = {f.code for f in lint._run_lint_core(root, load_fha_yaml(root))[0]}
+            self.assertNotIn('W199', codes)
+
+
+class W197OnlyPublishedPagesTests(unittest.TestCase):
+    """W197 counts only writing on a page the shared site builds (Codex P2
+    on #622): a living relative's own biography, a story without
+    `share: true`, or a restricted source never ships its pictures."""
+
+    def test_unbuilt_pages_draw_no_warning(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            livia = next((root / 'people').glob(f'*_{LIVIA}.md'))
+            livia.write_text(livia.read_text(encoding='utf-8')
+                             + '\n## Biography\nShe gardens.\n\n![[livia-own.jpg|Her]]\n',
+                             encoding='utf-8')
+            (root / 'notes' / 'narratives').mkdir(parents=True)
+            (root / 'notes' / 'narratives' / 'kept-home.md').write_text(
+                '---\ntitle: Kept home\n---\n![[kept-story.jpg|Home]]\n', encoding='utf-8')
+            tep._source(root, 's-4343434343', 'Private notes', 'notes', [THOMAS],
+                        extra='restricted: true\n')
+            src = next((root / 'sources').rglob('*_s-4343434343.md'))
+            src.write_text(src.read_text(encoding='utf-8') + '\n![[sealed-notes.jpg|x]]\n',
+                           encoding='utf-8')
+            thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+            thomas.write_text(thomas.read_text(encoding='utf-8')
+                              + '\n## Biography\nHe gardened.\n\n![[thomas-shown.jpg|Him]]\n',
+                              encoding='utf-8')
+            _build_catalog(root, {name: ([LIVIA], [], None) for name in (
+                'livia-own', 'kept-story', 'sealed-notes', 'thomas-shown')})
+            w197 = ' '.join(f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                            if f.code == 'W197')
+            self.assertIn('thomas-shown.jpg', w197)
+            for unbuilt in ('livia-own.jpg', 'kept-story.jpg', 'sealed-notes.jpg'):
+                self.assertNotIn(unbuilt, w197)
+
+
+class W197ResolvesLikeTheSiteTests(unittest.TestCase):
+    """A path reference reaches that photo only; a bare name reaches the
+    photos with that name only when no photo has the path (Codex P2 on #622)."""
+
+    def test_an_exact_path_does_not_borrow_a_same_named_photo(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _fixture(root)
+            (root / 'photos' / 'a').mkdir(parents=True)
+            (root / 'photos' / 'b').mkdir(parents=True)
+            thomas = root / 'people' / f'hartley__thomas_{THOMAS}.md'
+            thomas.write_text(thomas.read_text(encoding='utf-8')
+                              + '\n## Biography\nA visit.\n\n![[photos/a/visit.jpg|Visit]]\n',
+                              encoding='utf-8')
+            _group_catalog(root, [('photos/a/visit.jpg', 'g-a', [THOMAS], [], None, None),
+                                  ('photos/b/visit.jpg', 'g-b', [LIVIA], [], None, None)])
+            w197 = [f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+                    if f.code == 'W197']
+            self.assertEqual(w197, [])
+
+
 if __name__ == '__main__':
     unittest.main()

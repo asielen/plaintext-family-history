@@ -5554,6 +5554,10 @@ class _SiteBuilder:
         # The files of the sources this snapshot withholds, read once on first
         # use by `_file_has_withheld_source` (see `_withheld_source_files`).
         self._withheld_files_cache: tuple[set[str], set[str]] | None = None
+        # File names of withheld sources' `files:` entries that are not on
+        # disk, and the photos already warned about for sharing one.
+        self._missing_withheld_names: set[str] = set()
+        self._moved_sealed_warned: set[str] = set()
         # discoveries.md is read for both the discoveries page and the home
         # teaser; memoize so the file is parsed once per build.
         self._discoveries: tuple[str, list[str]] | None = None
@@ -10988,6 +10992,7 @@ class _SiteBuilder:
             return {'href': href, 'full_href': href, 'caption': caption}
         if not _PIL_AVAILABLE:
             return None
+        self._warn_if_moved_sealed(resolved)
         dest = self._media_dest(row['path'], 'people')
         if not self._derive(resolved, dest):
             self.messages.append(f'WARNING: could not build a web image for {row["path"]} (omitted from photo strip)')
@@ -11095,6 +11100,7 @@ class _SiteBuilder:
                 continue
             if not src.is_file() or self._crop_holds_a_neighbour(src, box, faces_in.get(path, [])):
                 continue
+            self._warn_if_moved_sealed(src)
             dest = self._media_dest(f'{path}@{pid}', 'faces')
             if self._derive(src, dest, max_px=_FACE_MAX_PX, crop=box):
                 self._face_photo_source[pid] = source_id.lower() if source_id else None
@@ -11328,6 +11334,7 @@ class _SiteBuilder:
                         self._source_reason(self._sources_listing(self._display_path(found))))):
                 return None
             self._warn_hand_picked(found)
+            self._warn_if_moved_sealed(found)
             return found
         finally:
             self._hand_pick = None
@@ -11434,6 +11441,28 @@ class _SiteBuilder:
             pass
         return not keys.isdisjoint(alias_keys)
 
+    def _warn_if_moved_sealed(self, disk: Path) -> None:
+        """A photo the shared build is publishing shares its file name with a
+        file a withheld source lists that cannot be found. A file name alone
+        never makes it that record's photo (owner decision on #622), so it
+        ships - but it may be that photo, moved, so the owner hears about it
+        once: the photo and the page, never the record's title or code."""
+        if self.linked:
+            return
+        self._withheld_source_files()
+        if disk.name.lower() not in self._missing_withheld_names:
+            return
+        shown = self._display_path(disk)
+        if shown in self._moved_sealed_warned:
+            return
+        self._moved_sealed_warned.add(shown)
+        where = self._page_label or 'the site'
+        self.messages.append(
+            f'WARNING: {shown} is on the shared site ({where}), and a private record lists '
+            f'a file with the same name that cannot be found. It may be that record\'s '
+            f'photo, moved. Check it; if it is, fix the record\'s `file:` line (or run '
+            f'`fha reconcile` to see same-named candidates) and build again.')
+
     def _display_path(self, disk: Path) -> str:
         """A file's path the way the archive writes it (`photos/1950/x.jpg`),
         falling back to its archive-relative path, then its name."""
@@ -11489,6 +11518,11 @@ class _SiteBuilder:
                     canon = None
                 if canon is not None:
                     canon_keys.add(canon)
+                else:
+                    # Not on disk: remembered by name only to WARN about a
+                    # published photo that shares it (`_warn_if_moved_sealed`),
+                    # never to hold one back (owner decision on #622).
+                    self._missing_withheld_names.add(posixpath.basename(spelled).lower())
             self._withheld_files_cache = (canon_keys, alias_keys)
         return self._withheld_files_cache
 
