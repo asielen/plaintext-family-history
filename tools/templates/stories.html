@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Stories - {{ site_title }}{% endblock %}
+{% block content %}
+{#- The Stories index (TOOLING §12, "Stories"): the owner's written stories,
+    then the newspaper records the site lists as short stories, each opening
+    its source page. Nothing here counts what the site leaves out. -#}
+<article class="index-page stories-index">
+  <h1>Stories</h1>
+  {% if stories %}
+  <h2>Written stories</h2>
+  <ul class="story-cards">
+    {% for s in stories %}<li><a class="story-card" href="{{ s.href }}">
+      <span class="story-card-title">{{ s.title }}</span>
+      {% if s.summary %}<span class="story-card-summary">{{ s.summary }}</span>{% endif %}
+      {% if s.years %}<span class="story-card-years">{{ s.years }}</span>{% endif %}
+    </a></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if newspapers %}
+  <h2>Short newspaper stories</h2>
+  <ul class="index-rows">
+    {% for n in newspapers %}<li class="index-row"><span class="index-year">{{ n.date }}</span><span class="index-main"><a href="{{ n.href }}">{{ n.title }}</a></span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</article>
+{% endblock %}

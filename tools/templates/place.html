@@ -83,7 +83,7 @@
   {%- if place.who %}{% set _ = menu.append(('who-was-here', 'Who was here')) %}{% endif %}
   {%- if place.timeline %}{% set _ = menu.append(('timeline', 'Timeline')) %}{% endif %}
   {%- if place.history_html or place.biography_html or place.notes_html %}{% set _ = menu.append(('history', 'History')) %}{% endif %}
-  {%- if place.stories_html %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
+  {%- if place.stories_html or place.stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
   {%- if place.photos %}{% set _ = menu.append(('photos', 'Photos')) %}{% endif %}
   {%- if place.sources %}{% set _ = menu.append(('records', 'Sources')) %}{% endif %}
   {{ page_menu(menu) }}
@@ -164,10 +164,17 @@
   </section>
   {% endif %}
 
-  {% if place.stories_html %}
+  {% if place.stories_html or place.stories %}
+  {#- The page's own Stories, then the owner's written stories that mention
+      the place (SPEC §17e), as on a person page. -#}
   <section id="stories">
   <h2>Stories</h2>
-  <div class="prose">{{ place.stories_html }}</div>
+  {% if place.stories_html %}<div class="prose">{{ place.stories_html }}</div>{% endif %}
+  {%- if place.stories %}
+  <ul class="story-list">
+    {% for s in place.stories %}<li><a href="{{ s.href }}">{{ s.title }}</a>{% if s.summary %} <span class="index-line">{{ s.summary }}</span>{% endif %}</li>{% endfor %}
+  </ul>
+  {%- endif %}
   </section>
   {% endif %}
 
