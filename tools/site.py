@@ -335,6 +335,8 @@ CODE MAP
       ._search_entries: what the search box can find (published pages
           only, behind the site's gates and the shared export reader)
       .build_search_page: data/search-data.js and search.html
+      .build_dates_page: dates.html, how to read a date's marks, linked
+          from every page's footer
       ._kin_words: how a person is related to the home person, once each
       ._maiden_form / ._distinguishing_line: "Edith Louise (Hartley)
           Bradford" and the line that tells two of one name apart
@@ -1565,7 +1567,7 @@ _BARE_ID_LABEL = '[record]'
 _INLINE_BOUNDARY_CHAR = 'x'
 
 # A raw `[..YYYY[-MM[-DD]]]` "before" date (SPEC §11's bracket form) embedded
-# mid-sentence in prose (#140) - the same notation base.html's shared footer
+# mid-sentence in prose (#140) - the same notation dates.html's
 # legend explains (#131) when it appears as a standalone structured date, but
 # a reader meeting the literal brackets/dots inside a sentence gets no such
 # context and the sentence reads as broken. Translated in place instead.
@@ -1869,7 +1871,7 @@ def _apply_edtf_qualifier(label: str, qualifier: str | None) -> str:
 
 
 def _translate_date_before(match: re.Match) -> str:
-    """One `[..YYYY[-MM[-DD]]]` match -> the plain phrase base.html's date-
+    """One `[..YYYY[-MM[-DD]]]` match -> the plain phrase dates.html's date-
     notation legend already uses for this form ("before <date>"), so prose
     and the legend never teach the reader two different words for the same
     mark.
@@ -1915,7 +1917,7 @@ def _translate_date_before(match: re.Match) -> str:
 
 
 def _translate_date_after(match: re.Match) -> str:
-    """One `[YYYY[-MM[-DD]]..]` match -> "after <date>", the word base.html's
+    """One `[YYYY[-MM[-DD]]..]` match -> "after <date>", the word dates.html's
     date-notation legend uses for the after-form (SPEC §11, #206).
 
     The same two guards as `_translate_date_before`, for the same reasons: an
@@ -10629,7 +10631,7 @@ class _SiteBuilder:
                 row_out = {
                     'label': _VITAL_LABELS[t],
                     # #144 finding 4: a vital claim WITH a date_edtf shows that
-                    # structured date as-is (base.html's own legend explains
+                    # structured date as-is (dates.html's legend explains
                     # its bracket/tilde/question-mark notation - it is not
                     # prose and must not be translated to "before ..."
                     # phrasing). Only the free-text FALLBACK - a vital claim
@@ -16371,6 +16373,14 @@ class _SiteBuilder:
             'root_prefix': '.',
         })
 
+    def build_dates_page(self) -> None:
+        """`dates.html`: how to read a date's marks (~ ? X / [..1920]),
+        written once. Every page's footer links it ("How to read the dates",
+        base.html), so a reader who meets `1891~` is one click from what it
+        means without the explanation filling the foot of every page."""
+        self._page_label = 'dates.html'
+        self._write_page(self.out_dir / 'dates.html', 'dates.html', {'root_prefix': '.'})
+
     def _read_discoveries(self) -> tuple[str, list[str]]:
         """Read notes/discoveries.md and return (body_without_leading_H1,
         recent_entry_chunks). An entry is a `##`/`###` section or a top-level
@@ -21338,7 +21348,7 @@ class _SiteBuilder:
     def _page_count(self) -> int:
         """How many pages a build writes: one per source, person, place,
         family group (couple),
-        shown event and photo page, plus discoveries.html and index.html, plus search.html when
+        shown event and photo page, plus discoveries.html, index.html and dates.html, plus search.html when
         search is on, plus graves.html when anyone has a grave to list, plus
         calendar.html when the calendar is on (not in the workbench), plus
         statistics.html when statistics are on, plus questions.html when the
@@ -21354,7 +21364,8 @@ class _SiteBuilder:
                 # a gallery per person, place, event and album with photos,
                 # and photos.html listing them
                 + (len(self._galleries()) + 1 if self._galleries() else 0)
-                + 2 + (1 if self.show_search else 0) + (1 if self._graves() else 0)
+                # discoveries.html, index.html and dates.html
+                + 3 + (1 if self.show_search else 0) + (1 if self._graves() else 0)
                 + (1 if self._wall_calendar_on() else 0)
                 + (1 if self.show_whats_new else 0)
                 + (1 if self.show_statistics else 0)
@@ -21503,6 +21514,7 @@ class _SiteBuilder:
         self.build_charts_page()
         self.build_related_page()
         self.build_discoveries_page()
+        self.build_dates_page()
         if self.show_whats_new:
             self.build_whats_new_page()
         if self.show_questions:
@@ -21547,6 +21559,7 @@ class _SiteBuilder:
                 self.photos_dir, self.galleries_dir, self.out_dir / 'photos.html',
                 self.media_dir, self.data_dir, self.vendor_dir, self.assets_dir,
                 self.out_dir / 'index.html', self.out_dir / 'discoveries.html',
+                self.out_dir / 'dates.html',
                 self.out_dir / 'graves.html', self.out_dir / 'map.html',
                 self.out_dir / 'questions.html',
                 # Listed whether the calendar is on or off, so switching it

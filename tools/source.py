@@ -227,6 +227,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import yaml
 
 from _lib import (
+    index_after_write,
     _find_claims_block,
     attachment_base,
     claims_in_text,
@@ -2981,13 +2982,19 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
     result.note_changed(keeper_path)
     result.note_changed(retiree_path)
     photos = any(p['root'] == 'photos' and (p['add'] or p['remove']) for p in plans)
+    # The index line stands alone, so the command line can drop it once the
+    # index has caught up with the merge itself (`index_after_write`).
     result.add('info',
-               'Next: run `fha index` so search, lint and the workbench see the merge'
-               + (', then `fha photoindex` so the photo catalog reads the new keywords'
-                  if photos else '')
-               + f'. `fha lint` then lists any link that still names {retiree_shown} (W107), '
-               'for cleanup when convenient.',
+               'Next: run `fha index` so search, lint and the workbench see the merge.',
                next_step='fha index')
+    if photos:
+        result.add('info',
+                   'Run `fha photoindex` so the photo catalog reads the new keywords.',
+                   next_step='fha photoindex')
+    result.add('info',
+               f'`fha lint` lists any link that still names {retiree_shown} (W107), '
+               'for cleanup when convenient.',
+               next_step='fha lint')
     return result
 
 
@@ -3024,6 +3031,13 @@ def _emit(result: Result) -> int:
     return result.exit_code
 
 
+def _emit_write(command: str, args: argparse.Namespace, archive_root, result: Result) -> int:
+    """Render a write verb's Result after the index catches up with what it
+    wrote (#658 write-through, `_lib.index_after_write`)."""
+    return _emit(index_after_write(result, archive_root, command=command,
+                                   dry_run=bool(getattr(args, 'dry_run', False))))
+
+
 def _cmd_source_extract(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha source extract')
     if archive_root is None:
@@ -3039,7 +3053,7 @@ def _cmd_source_extract(args: argparse.Namespace) -> int:
     except FhaConfigError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_FAILURE
-    return _emit(run_source_extract(
+    return _emit_write('fha source extract', args, archive_root, run_source_extract(
         archive_root, fha_config, source_id=args.source_id,
         pages=getattr(args, 'pages', None),
         copy_label=getattr(args, 'copy_label', None),
@@ -3095,7 +3109,7 @@ def _cmd_source_clear_keyword(args: argparse.Namespace) -> int:
     except FhaConfigError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_FAILURE
-    return _emit(run_source_clear_keyword(
+    return _emit_write('fha source clear-keyword', args, archive_root, run_source_clear_keyword(
         archive_root, fha_config, source_id=args.source_id,
         keyword=args.keyword, replace_with=getattr(args, 'replace_with', None),
         file=getattr(args, 'file', None),
@@ -3155,7 +3169,7 @@ def _cmd_source_set_primary(args: argparse.Namespace) -> int:
     # No fha.yaml load: the edit is to the record's own text, and a photos-root
     # alias is recognized by its root NAME ('photos/...'), never by where that
     # root lives on disk.
-    return _emit(run_source_set_primary(
+    return _emit_write('fha source set-primary', args, archive_root, run_source_set_primary(
         archive_root, source_id=args.source_id, file=args.file,
         dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -3319,7 +3333,7 @@ def _cmd_source_new(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha source new')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_source_new(
+    return _emit_write('fha source new', args, archive_root, run_source_new(
         archive_root, title=args.title, source_type=args.source_type,
         people=args.people, date=args.date,
         dry_run=bool(getattr(args, 'dry_run', False))))
@@ -3364,7 +3378,7 @@ def _cmd_source_note(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha source note')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_source_note(
+    return _emit_write('fha source note', args, archive_root, run_source_note(
         archive_root, source_id=args.source_id, text=args.text,
         dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -3373,7 +3387,7 @@ def _cmd_source_edit_note(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha source edit-note')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_source_edit_note(
+    return _emit_write('fha source edit-note', args, archive_root, run_source_edit_note(
         archive_root, source_id=args.source_id, old_text=args.old_text,
         text=args.text, dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -3390,7 +3404,7 @@ def _cmd_source_merge(args: argparse.Namespace) -> int:
     except FhaConfigError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_FAILURE
-    return _emit(run_source_merge(
+    return _emit_write('fha source merge', args, archive_root, run_source_merge(
         archive_root, fha_config, args.keeper, args.retiree,
         dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -3410,7 +3424,7 @@ record's aliases:, so every old link still finds it, and a merged_from:
 entry lists what moved.
 
 Refused, with nothing written, when the two records' accepted claims are
-about different people. Preview first with --dry-run, then run `fha index`."""
+about different people. Preview first with --dry-run."""
 
 
 def _add_merge_arguments(sub: argparse._SubParsersAction) -> None:
@@ -4527,7 +4541,8 @@ def run_source_extract(
         result.add('warning', text)
     result.add('info',
                'Next: mine the dump like a transcript, anchoring every claim '
-               '`anchor: "page N"`; run `fha index` so search sees the text.',
+               '`anchor: "page N"`.')
+    result.add('info', 'Run `fha index` so search sees the text.',
                next_step='fha index')
     return result
 

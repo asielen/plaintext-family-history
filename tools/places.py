@@ -156,6 +156,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import yaml
 
 from _lib import (
+    write_through_index,  # `places link` writes source records the index can re-read (#658)
     PARKED_CLAIM_SQL,
     PLACE_DIVISION_WORDS,
     _names_a_county,
@@ -2307,8 +2308,14 @@ def run_link(archive_root: Path, *, apply: bool = False) -> Result:
     result = Result(exit_code=EXIT_CLEAN, data=data)
     for p in plans:
         result.note_changed(p)
-    messages.append(f'Linked {summary}. Next: run `fha index` so place pages and maps show them.')
+    messages.append(f'Linked {summary}.')
+    # Its own line, so the command line can drop it once the index has caught
+    # up with these records itself (#658 write-through).
+    messages.append(_LINK_INDEX_REMINDER)
     return result
+
+
+_LINK_INDEX_REMINDER = 'Next: run `fha index` so place pages and maps show them.'
 
 
 # ── Register: one place per recurring cluster, one yes ──────────────────────────
@@ -3600,6 +3607,14 @@ def _cmd_places_link(args: argparse.Namespace) -> int:
     if archive_root is None:
         return EXIT_FAILURE
     result = run_link(archive_root, apply=bool(getattr(args, 'apply', False)))
+    if result.changed:
+        # The links are written into source records, which the index can
+        # re-read on its own; places.yaml itself is untouched.
+        status, line, _warnings = write_through_index(
+            archive_root, 'fha places link', result.changed)
+        if line:
+            result['messages'][:] = [m for m in result['messages']
+                                     if m != _LINK_INDEX_REMINDER] + [line]
     for m in result['messages']:
         print(m, file=sys.stderr if m.startswith('ERROR: ') else sys.stdout)
     return result.exit_code

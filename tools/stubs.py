@@ -25,6 +25,7 @@ from _lib import (
     EXIT_CLEAN,
     EXIT_ERRORS,
     EXIT_FAILURE,
+    print_index_after_write,
     archive_root_missing_message,
     duplicate_name_problems,
     find_archive_root,
@@ -317,7 +318,19 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help='With --from-names: mint even when a name already has a record '
              '(two different people who share a name, e.g. a father and son).',
     )
-    p.set_defaults(func=_run_stubs)
+    p.set_defaults(func=_cmd_stubs)
+
+
+def _cmd_stubs(args: argparse.Namespace) -> int:
+    """`fha stubs`, then the index catches up once with every stub it minted
+    (#658 write-through; the path manifest finds the new files)."""
+    rc = _run_stubs(args)
+    if rc == EXIT_CLEAN and not getattr(args, 'dry_run', False):
+        root = getattr(args, 'root', None)
+        archive_root = Path(root).resolve() if root else find_archive_root()
+        if archive_root is not None:
+            print_index_after_write(archive_root, 'fha stubs')
+    return rc
 
 
 def _run_stubs(args: argparse.Namespace) -> int:
@@ -373,7 +386,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--force', action='store_true')
     args = parser.parse_args(argv)
-    return _run_stubs(args)
+    return _cmd_stubs(args)
 
 
 if __name__ == '__main__':

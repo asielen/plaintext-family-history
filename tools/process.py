@@ -210,6 +210,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _lib import (
     EXIT_CLEAN,
     FILENAME_SOURCE_ID_RE,
+    print_index_after_write,
     attachment_base,
     discard_undo_copies,
     restore_undo_copy,
@@ -5941,8 +5942,12 @@ def process_refile(
     dry_run: bool = False,
     assume_yes: bool = False,
     backup: OriginalBackup | None = None,
+    report: dict | None = None,
 ) -> int:
     """Move one of a source's files to the other asset root - the correction verb.
+
+    `report`, when given, gets 'refiled': True once the move has landed, so
+    the command line knows the index has something to catch up with.
 
     The sanctioned CROSS-ROOT move (SPEC §12.1 carve-out): a file filed to the
     wrong root at processing is moved to the right one, its identity carriers
@@ -6829,13 +6834,16 @@ def process_refile(
             old_folder.rmdir()
         except OSError:
             pass
-    print('Next: run `fha index` so searches see the new location, then '
-          '`fha photoindex` to refresh the photo catalog'
+    # The index line comes from `_cmd_refile`, after the index has had its
+    # chance to catch up with the move itself (#658 write-through).
+    print('Next: run `fha photoindex` to refresh the photo catalog'
           + (' (this file is new to it).' if to == _PHOTO_DIR
              else ' (its old row clears on the next scan).'))
     if to == _PHOTO_DIR:
         print(f'Your photo tool (Lightroom) does not know about this file yet - '
               f'import/synchronize {_rel(dest_dir, archive_root)}/ there.')
+    if report is not None:
+        report['refiled'] = True
     return EXIT_CLEAN
 
 
@@ -7225,15 +7233,18 @@ def _cmd_refile(args: argparse.Namespace) -> int:
               'the photo and document files are on the main machine. '
               'Run this command there.', file=sys.stderr)
         return EXIT_WARNINGS
+    dry_run = bool(getattr(args, 'dry_run', False))
+    report: dict = {}
     try:
-        return process_refile(
+        rc = process_refile(
             archive_root, fha_config, args.source_id,
             to=args.to,
             file_name=getattr(args, 'file_name', None),
             dest=getattr(args, 'dest', None),
             new_type=getattr(args, 'new_type', None),
-            dry_run=bool(getattr(args, 'dry_run', False)),
+            dry_run=dry_run,
             assume_yes=bool(getattr(args, 'yes', False)),
+            report=report,
         )
     except (ProcessError, RuntimeError) as e:
         print(f'ERROR: {e}', file=sys.stderr)
@@ -7244,6 +7255,11 @@ def _cmd_refile(args: argparse.Namespace) -> int:
         print(f'ERROR: refile hit an unexpected problem: {e}. '
               'Run `fha lint` to check the record, then re-run.', file=sys.stderr)
         return EXIT_FAILURE
+    if report.get('refiled') and not dry_run:
+        print_index_after_write(
+            archive_root, 'fha process refile',
+            reminder='Next: run `fha index` so searches see the new location.')
+    return rc
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -7254,7 +7270,22 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_arguments(p)
-    p.set_defaults(func=_run_process)
+    p.set_defaults(func=_cmd_process)
+
+
+def _cmd_process(args: argparse.Namespace) -> int:
+    """`fha process` on the command line: the intake flow, then the index
+    catches up with whatever it filed (#658 write-through). A folder or a
+    variation set files several sources and is caught up once, at the end;
+    the path manifest finds what was written, moves included. `fha serve`
+    calls `run_process` and does its own reindex."""
+    rc = _run_process(args)
+    if getattr(args, 'dry_run', False) or rc not in (EXIT_CLEAN, EXIT_WARNINGS):
+        return rc
+    archive_root = resolve_root_arg(args)
+    if archive_root is not None and not is_working_copy(archive_root):
+        print_index_after_write(archive_root, 'fha process')
+    return rc
 
 
 def _add_arguments(p: argparse.ArgumentParser) -> None:
@@ -7757,7 +7788,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     )
     _add_arguments(parser)
     args = parser.parse_args(argv)
-    return _run_process(args)
+    return _cmd_process(args)
 
 
 if __name__ == '__main__':

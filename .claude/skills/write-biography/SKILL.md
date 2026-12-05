@@ -90,9 +90,8 @@ Extending an existing biography keeps the register already on the page unless th
    fha confirm draft <p-id> --dry-run
    fha confirm draft <p-id>
    ```
-   This turns `<!-- AI-DRAFT … -->` into `<!-- AI-ACCEPTED … (accepted 2026-07-01) -->`. The original date and model stay in the marker, so provenance is preserved. **You never hand-edit the marker.** If he wants changes first, revise the AI-DRAFT prose and offer it again; don't flip until he says yes. Once accepted, reindex and regenerate this person's draft queue. The profile cites those sources after acceptance, and the old draft-queue file would otherwise keep listing them as uncited:
+   This turns `<!-- AI-DRAFT … -->` into `<!-- AI-ACCEPTED … (accepted 2026-07-01) -->`. The original date and model stay in the marker, so provenance is preserved. **You never hand-edit the marker.** If he wants changes first, revise the AI-DRAFT prose and offer it again; don't flip until he says yes. Once accepted, regenerate this person's draft queue. The profile cites those sources after acceptance, and the old draft-queue file would otherwise keep listing them as uncited. `fha confirm draft` has already brought the index up to date; if it said the index catches up later, run `fha index --changed` first:
    ```
-   fha index
    fha views draft-queue <p-id>
    ```
 

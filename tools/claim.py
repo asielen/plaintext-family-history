@@ -129,7 +129,9 @@ and any hand comments are preserved - mirroring `places geocode`'s surgical
 `places.yaml` edit and `process --more`'s frontmatter edit. The claim is located
 by scanning the `sources/` records directly (the `.md` files are the truth), so
 the command works even when `.cache/index.sqlite` is stale or absent. After a
-write, re-run `fha index` so the new status enters the query surface.
+write the command line brings the index up to date itself
+(`_lib.index_after_write`, #658); the engine's "run `fha index`" reminder is
+what shows when it cannot (no index yet, another fha command busy).
 
 **Batch status moves (2026-07, TOOLING §3b amendment).** The edit verb takes
 SEVERAL c-ids at once - `fha claim c-a c-b c-c --status accepted` - because the
@@ -289,7 +291,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import yaml
 
 from _lib import (
-    event_role_gaps,      # an event claim naming several people says whose event it is (SPEC §8.3)
+    index_after_write,    # the index catches up with each write in the same run (#658)
+    event_role_gaps,     # an event claim naming several people says whose event it is (SPEC §8.3)
     VITAL_SUBJECT_ROLES,
     vital_subjects,
     roles_by_person,
@@ -3533,6 +3536,9 @@ def _cmd_claim(args: argparse.Namespace) -> int:
         keep_living=bool(getattr(args, 'keep_living', False)),
         confirm_deceased=bool(getattr(args, 'confirm_deceased', False)),
     )
+    # A batch is one write, so the index catches up once for all its claims.
+    result = index_after_write(result, archive_root, command='fha claim',
+                               dry_run=bool(getattr(args, 'dry_run', False)))
     for msg in result.messages:
         stream = sys.stderr if msg.level == 'error' else sys.stdout
         prefix = 'ERROR: ' if msg.level == 'error' else ''
@@ -3571,6 +3577,8 @@ def _cmd_claim_new(args: argparse.Namespace) -> int:
         confirm_deceased=bool(getattr(args, 'confirm_deceased', False)),
         reviewed_by=getattr(args, 'reviewed_by', None),
     )
+    result = index_after_write(result, archive_root, command='fha claim new',
+                               dry_run=bool(getattr(args, 'dry_run', False)))
     for msg in result.messages:
         stream = sys.stderr if msg.level == 'error' else sys.stdout
         prefix = 'ERROR: ' if msg.level == 'error' else ''
