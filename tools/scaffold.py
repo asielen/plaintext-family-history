@@ -1492,7 +1492,9 @@ def _write_manifest(repo_root: Path) -> Path:
     repo_root = Path(repo_root).resolve()
     manifest = generate_manifest(repo_root)
     path = repo_root / 'manifest.json'
-    path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    # LF on every platform: .gitattributes pins *.json to LF, so a CRLF file
+    # written on Windows would need fixing by hand before it was committed.
+    path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
     return path
 
 
@@ -1900,7 +1902,7 @@ def _write_version_stamp(archive_root: Path, stamp: dict) -> None:
     tmp = path.with_name(path.name + '.fha-tmp')
     _clear_stale_temp(tmp)          # same deterministic-temp hazard as _copy_in
     try:
-        tmp.write_text(json.dumps(stamp, indent=2) + '\n', encoding='utf-8')
+        tmp.write_text(json.dumps(stamp, indent=2) + '\n', encoding='utf-8', newline='\n')
         tmp.replace(path)
     except OSError:
         tmp.unlink(missing_ok=True)
