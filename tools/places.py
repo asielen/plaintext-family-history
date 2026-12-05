@@ -1451,7 +1451,9 @@ def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | No
             break
     if start is None:
         return None
-    start_indent = len(re.match(r'^(\s*)', lines[start]).group(1))
+    # Measured after the byte-order mark: before it, an indented list reads
+    # as indent 0 and the next entries would fall inside this one's block.
+    start_indent = len(re.match(r'^(\s*)', lines[start].lstrip(chr(0xFEFF))).group(1))
     end = len(lines)
     for j in range(start + 1, len(lines)):
         m = re.match(r'^(\s*)-\s', lines[j])

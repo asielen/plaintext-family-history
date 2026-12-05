@@ -192,6 +192,46 @@ class RegistryWriterTests(unittest.TestCase):
                          b'\xef\xbb\xbf- id: l-7c1a9f4e22\n  name: Fairview\n'
                          b'  coords: [39.8, -95.6]\n')
 
+    # A byte-order mark before an indented list: editing the first place must
+    # not reach into the second place's entry.
+    _BOM_INDENTED = (b'\xef\xbb\xbf  - id: l-7c1a9f4e22\n    name: Fairview\n'
+                     b'  - id: l-a1b2c3d4e5\n    name: Elmdale\n    coords: [38.0, -94.0]\n')
+
+    def _second_entry_unchanged(self) -> None:
+        data = self.path.read_bytes()
+        self.assertTrue(data.endswith(b'  - id: l-a1b2c3d4e5\n    name: Elmdale\n'
+                                      b'    coords: [38.0, -94.0]\n'), data)
+
+    def test_places_set_on_the_first_indented_entry_leaves_the_second_alone(self) -> None:
+        self.path.write_bytes(self._BOM_INDENTED)
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = places.run_place_set(self.root, 'l-7c1a9f4e22', coords='39.8, -95.6')
+        self.assertEqual(result.exit_code, 0, [m.text for m in result.messages])
+        self.assertTrue(self.path.read_bytes().startswith(
+            b'\xef\xbb\xbf  - id: l-7c1a9f4e22\n    name: Fairview\n    coords: [39.8, -95.6]\n'))
+        self._second_entry_unchanged()
+
+    def test_places_note_on_the_first_indented_entry_leaves_the_second_alone(self) -> None:
+        self.path.write_bytes(self._BOM_INDENTED)
+        with contextlib.redirect_stdout(io.StringIO()):
+            places.run_place_note(self.root, 'l-7c1a9f4e22', 'Laid out in 1855.')
+        data = self.path.read_bytes()
+        self.assertLess(data.index(b'Laid out in 1855.'), data.index(b'l-a1b2c3d4e5'))
+        self._second_entry_unchanged()
+
+    def test_geocode_on_the_first_indented_entry_leaves_the_second_alone(self) -> None:
+        text = self._BOM_INDENTED.decode('utf-8')
+        new, changed = places._apply_geocode_to_yaml(text, 'l-7c1a9f4e22', 39.8, -95.6, [])
+        self.assertTrue(changed)
+        self.path.write_bytes(new.encode('utf-8'))
+        self.assertTrue(new.startswith(chr(0xFEFF) + '  - id: l-7c1a9f4e22\n    coords: [39.8, -95.6]\n'))
+        self._second_entry_unchanged()
+
+    def test_confirm_place_into_finds_the_first_entry_after_a_byte_order_mark(self) -> None:
+        import confirm
+        self.path.write_bytes(self._BOM_INDENTED)
+        self.assertTrue(confirm._place_exists(self.root, 'l-7c1a9f4e22'))
+
     def test_places_note_edits_the_first_entry_after_a_byte_order_mark(self) -> None:
         self.path.write_bytes(b'\xef\xbb\xbf- id: l-7c1a9f4e22\n  name: Fairview\n')
         with contextlib.redirect_stdout(io.StringIO()):
@@ -206,6 +246,7 @@ FAIRVIEW = 'l-7c1a9f4e22'
 CEMETERY = 'l-cem0000000'
 CHURCH = 'l-chr0000000'
 CAMP = 'l-ccc0000000'
+FAMILY_CEMETERY = 'l-fam0000000'
 OBITUARY_1948 = 'sources/newspaper/fairview-gazette-hartley-obituary-1948_s-vme3hhkdm1.md'
 LOUISA = 'p-nf819w33dy'
 
@@ -240,7 +281,12 @@ class SiteKindTests(unittest.TestCase):
                   f'  within: {FAIRVIEW}\n'
                 + f'- id: {CHURCH}\n  name: Grace Church\n  kind: church\n  within: {FAIRVIEW}\n'
                 + f'- id: {CAMP}\n  name: Breton River Camp\n  kind: CCC Camp\n'
-                  f'  within: {FAIRVIEW}\n')
+                  f'  within: {FAIRVIEW}\n'
+                # A public burial ground whose hierarchy names the private
+                # house (214 N 5th St, restricted: true) as written text.
+                + f'- id: {FAMILY_CEMETERY}\n  name: Family Cemetery\n  kind: cemetery\n'
+                  '  hierarchy: Family Cemetery, 214 N 5th St, Fairview, Breton County, '
+                  'Kansas, USA\n')
         reg.write_text(text, encoding='utf-8', newline='')
         _add_claims(root, OBITUARY_1948, (
             f'- value: Louisa May Hartley buried in Fairview Cemetery\n  id: c-cem0000001\n'
@@ -254,6 +300,10 @@ class SiteKindTests(unittest.TestCase):
             f'- value: Louisa May Hartley visited the Breton River Camp\n  id: c-cem0000003\n'
             f'  type: residence\n  persons:\n    - "[[{LOUISA}|Louisa May Denton]]"\n'
             f'  roles:\n    subject: {LOUISA}\n  date: 1937\n  place: {CAMP}\n'
+            '  status: accepted\n  reviewed: 2026-12-03\n'
+            f'- value: Louisa May Hartley tended the Family Cemetery\n  id: c-cem0000004\n'
+            f'  type: residence\n  persons:\n    - "[[{LOUISA}|Louisa May Denton]]"\n'
+            f'  roles:\n    subject: {LOUISA}\n  date: 1940\n  place: {FAMILY_CEMETERY}\n'
             '  status: accepted\n  reviewed: 2026-12-03\n'))
         import index as index_mod
         out = tmp / 'site'
@@ -265,6 +315,12 @@ class SiteKindTests(unittest.TestCase):
         cls.fairview_page = (out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
         cls.index_page = (out / 'places.html').read_text(encoding='utf-8')
         cls.camp_page = (out / 'places' / f'{CAMP}.html').read_text(encoding='utf-8')
+        cls.family_cemetery_page = (out / 'places' / f'{FAMILY_CEMETERY}.html').read_text(
+            encoding='utf-8')
+        cls.files_naming_the_house = sorted(
+            str(f.relative_to(out)) for f in out.rglob('*')
+            if f.suffix in ('.html', '.js', '.json')
+            and '214 N 5th St' in f.read_text(encoding='utf-8', errors='replace'))
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -289,15 +345,27 @@ class SiteKindTests(unittest.TestCase):
         section = m.group(0)
         headings = [self._text(h) for h in re.findall(r'<h3>(.*?)</h3>', section, re.S)]
         # An owner's own word heads its group as written, after the list's words.
-        self.assertEqual(headings, ['Cemeteries 1', 'Churches 1', 'CCC Camp 1',
+        self.assertEqual(headings, ['Cemeteries 2', 'Churches 1', 'CCC Camp 1',
                                     'Other places 1'])
         groups = re.findall(r'<h3>.*?</h3>\s*<ul class="place-kind-list">(.*?)</ul>',
                             section, re.S)
         self.assertIn('Fairview Cemetery', groups[0])
+        self.assertIn('Family Cemetery', groups[0])
         self.assertIn('Fairview, Breton County', self._text(groups[0]))
         self.assertIn('Grace Church', groups[1])
         self.assertIn('Breton River Camp', groups[2])
         self.assertIn('>Fairview<', groups[3])
+
+    def test_a_private_address_in_a_hierarchy_is_never_named(self) -> None:
+        # SPEC §15: a shared build never names a restricted place, even as
+        # words in another place's hierarchy.
+        m = re.search(r'<section class="place-kinds".*?</section>', self.index_page, re.S)
+        self.assertNotIn('214 N 5th St', m.group(0))
+        line = re.search(r'<p class="place-kind">(.*?)</p>', self.family_cemetery_page, re.S)
+        self.assertIsNotNone(line)
+        self.assertEqual(self._text(line.group(1)), 'Cemetery, Fairview, Breton County')
+        self.assertNotIn('214 N 5th St', self.family_cemetery_page)
+        self.assertEqual(self.files_naming_the_house, [])
 
     def test_an_owners_own_word_shows_as_written(self) -> None:
         m = re.search(r'<p class="place-kind">(.*?)</p>', self.camp_page, re.S)

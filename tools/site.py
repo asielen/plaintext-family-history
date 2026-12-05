@@ -10206,7 +10206,7 @@ class _SiteBuilder:
             seen.add(lid)
             row = self.place_meta[lid]
             if row['hierarchy']:
-                return row['hierarchy']
+                return self._shared_hierarchy_text(row['hierarchy'])
             lid = row['within']
         return ''
 
@@ -10458,7 +10458,7 @@ class _SiteBuilder:
                                 kv[0]))
             places.append({
                 'id': lid, 'name': place_name(lid),
-                'label': meta['hierarchy'] or place_name(lid),
+                'label': self._shared_hierarchy_text(meta['hierarchy']) or place_name(lid),
                 'lat': meta['lat'], 'lon': meta['lon'],
                 'href': href(self.places_dir / _page_filename(lid)),
                 'events': pin['events'],
@@ -15191,7 +15191,10 @@ class _SiteBuilder:
                  if x.strip()]
         crumbs = [{'label': 'Places',
                    'href': _rel_href(self.out_dir / 'places.html', page_dir)}]
-        crumbs += [{'label': part, 'href': None} for part in reversed(parts[1:])]
+        # A hierarchy word that spells a place a shared build holds back is
+        # not printed (`_shared_hierarchy_parts`, as the Places tree does).
+        crumbs += [{'label': part, 'href': None}
+                   for part in self._shared_hierarchy_parts(list(reversed(parts[1:])))]
         for up in reversed(chain):
             # A place within a restricted one is restricted too, so a shared
             # build never reaches here with one; the check keeps it so.
@@ -15223,7 +15226,8 @@ class _SiteBuilder:
                  if x.strip()]
         names = [str(self.place_meta[u]['name'] or '') for u in chain
                  if self.linked or self._public_place(u) == u]
-        return [n for n in names if n] + parts[1:]
+        above = list(reversed(self._shared_hierarchy_parts(list(reversed(parts[1:])))))
+        return [n for n in names if n] + above
 
     def _place_kind_line(self, lid: str) -> str:
         """What a place is, under its name on its page: its `kind:` word with
@@ -15577,7 +15581,7 @@ class _SiteBuilder:
         ctx = {
             'display_id': fmt_id_display(lid), 'name': name,
             'kind_line': self._place_kind_line(lid),
-            'cite_name': row['hierarchy'] or name,
+            'cite_name': self._shared_hierarchy_text(row['hierarchy']) or name,
             'crumbs': self._place_crumbs(lid, page_dir),
             'summary_html': summary_html,
             'restricted_note': (place_restriction_words(
@@ -19920,6 +19924,41 @@ class _SiteBuilder:
             within = self.place_meta[w]['within']
         return None
 
+    def _shared_hierarchy_parts(self, largest_first: list[str]) -> list[str]:
+        """Hierarchy words, largest first, as a shared build may print them:
+        a part whose whole path (it and every part above it) is a place the
+        build holds back, with no page of its own at that path, is dropped
+        (SPEC §15: no private address on the shared site). Matched by path,
+        never by name alone, so a public town that shares a private
+        farmhouse's name keeps its words. The owner's own copies keep every
+        part."""
+        if self.linked:
+            return list(largest_first)
+
+        def fold(text: str) -> str:
+            return fold_accents(str(text)).lower().strip()
+
+        kept = []
+        for i in range(len(largest_first)):
+            prefix = tuple(fold(x) for x in largest_first[:i + 1])
+            at = self.shared_place_names.at_full_path().get(prefix, set())
+            if at and not (at & self.place_pages) and at & set(self.place_restrictions):
+                continue
+            kept.append(largest_first[i])
+        return kept
+
+    def _shared_hierarchy_text(self, hierarchy: object) -> str:
+        """A place's `hierarchy:` as a shared build may print it: its first
+        part (the place's own name) as written, then the parts above it that
+        `_shared_hierarchy_parts` keeps. "Family Cemetery, 214 N 5th St,
+        Fairview, …" reads "Family Cemetery, Fairview, …" when the house is
+        held back."""
+        parts = [x.strip() for x in str(hierarchy or '').split(',') if x.strip()]
+        if not parts:
+            return ''
+        above = list(reversed(self._shared_hierarchy_parts(list(reversed(parts[1:])))))
+        return ', '.join([parts[0]] + above)
+
     def _place_tree(self) -> list[dict]:
         """The Places index as a tree, largest place first: country, state,
         county, town, address.
@@ -19958,16 +19997,7 @@ class _SiteBuilder:
             # shared site). Matched by path, never by name alone: a public
             # town that shares a private farmhouse's name keeps its heading.
             largest_first = list(reversed(parts))
-            if not self.linked:
-                kept = []
-                for i in range(len(largest_first)):
-                    prefix = tuple(fold(x) for x in largest_first[:i + 1])
-                    at = self.shared_place_names.at_full_path().get(prefix, set())
-                    if at and not (at & self.place_pages) and at & set(self.place_restrictions):
-                        continue
-                    kept.append(largest_first[i])
-                largest_first = kept
-            text_path[lid] = tuple(largest_first)
+            text_path[lid] = tuple(self._shared_hierarchy_parts(largest_first))
 
         # Every place's full path, largest first, whether it hangs by
         # `within:` or by its text, so "Fairview, Kansas, USA" finds the
