@@ -170,6 +170,7 @@
 
   
   
+  
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
   <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-ancestors"><label for="ftree-ancestors" class="ftree-label">Ancestors</label>
@@ -177,20 +178,34 @@
   
   <div class="ftree-body">
   <div class="ftree-view ftree-view-ancestors" aria-label="Ancestors">
-    <div class="ftree-row"><span class="ftree-node ftree-empty">Not recorded</span><span class="ftree-node ftree-empty">Not recorded</span><span class="ftree-node">Warren Calvin Hartley</span><span class="ftree-node">Clara Mabel Frost</span></div>
-    <div class="ftree-row"><span class="ftree-node">George Arthur Bradford</span><span class="ftree-node">Edith Louise Hartley</span></div>
-    <div class="ftree-row"><span class="ftree-node ftree-me">James Robert Bradford<small>1955 to 2015</small></span></div>
+    <div class="ftree-row"><span class="ftree-node ftree-empty">Not recorded</span><span class="ftree-node ftree-empty">Not recorded</span><span class="ftree-node ftree-sex-m">Warren Calvin Hartley</span><span class="ftree-node ftree-sex-f">Clara Mabel Frost</span></div>
+    <div class="ftree-row"><span class="ftree-node ftree-sex-m">George Arthur Bradford</span><span class="ftree-node ftree-sex-f">Edith Louise Hartley</span></div>
+    <div class="ftree-row"><span class="ftree-node ftree-me ftree-sex-m">James Robert Bradford<small>1955 to 2015</small></span></div>
+    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span>&#34;Not recorded&#34; is a parent or partner the records do not name yet.</span></p>
   </div>
   <div class="ftree-view ftree-view-hourglass" aria-label="Hourglass">
-    <div class="ftree-row"><span class="ftree-node">George Arthur Bradford</span><span class="ftree-node">Edith Louise Hartley</span></div>
-    <div class="ftree-row"><span class="ftree-node ftree-me">James Robert Bradford<small>1955 to 2015</small></span></div>
-    <div class="ftree-unions">
-      <div class="ftree-union ftree-union-marriage"><p class="ftree-union-head"><span class="ftree-node ftree-private">Private</span></p>
-      </div>
-    </div>
+    <div class="ftree-scroll"><div class="ftree-hg">
+      <div class="ftree-hg-parents ftree-hg-parents-start ftree-hg-parents-start-nostep" style="--ftree-col: 1; --ftree-col-nostep: 1"><div class="ftree-row"><span class="ftree-node ftree-sex-m">George Arthur Bradford</span><span class="ftree-node ftree-sex-f">Edith Louise Hartley</span></div><div class="ftree-stem"></div></div>
+      <div class="ftree-cell"><span class="ftree-node ftree-me ftree-sex-m">James Robert Bradford<small>1955 to 2015</small></span></div>
+      <div class="ftree-u"><div class="ftree-mline"></div></div>
+      <div class="ftree-cell"><span class="ftree-node ftree-private">Private</span></div>
+    </div></div>
+    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span>&#34;Private&#34; is a relative who is living, or whose living status is not known.</span></p>
   </div>
-  </div>
-  <p class="note ftree-key">&#34;Private&#34; is a relative who is living, or whose living status is not known. &#34;Not recorded&#34; is a parent the records do not name yet.</p><p class="ftree-links"><a href="../charts.html#start=p-2b3c4d5e6f">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from James Robert Bradford)</span></p>
+  </div><script>(function () {
+    function centre() {
+      document.querySelectorAll('.ftree-scroll').forEach(function (s) {
+        var me = s.querySelector('.ftree-me');
+        if (!me || !s.clientWidth || s.scrollWidth <= s.clientWidth) return;
+        var off = me.getBoundingClientRect().left - s.getBoundingClientRect().left;
+        s.scrollLeft += off - (s.clientWidth - me.offsetWidth) / 2;
+      });
+    }
+    centre();
+    document.querySelectorAll('.family-tree input').forEach(function (r) {
+      r.addEventListener('change', centre);
+    });
+  })();</script><p class="ftree-links"><a href="../charts.html#start=p-2b3c4d5e6f">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from James Robert Bradford)</span></p>
   <div class="swarm" data-swarm>
   <h3 id="shared-records">Who shares records with James Robert Bradford</h3>
   <p class="swarm-lede">Each bubble is someone named in the same records or photographs as James. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>

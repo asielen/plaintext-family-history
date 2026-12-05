@@ -192,6 +192,7 @@
 
   
   
+  
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
   <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-ancestors"><label for="ftree-ancestors" class="ftree-label">Ancestors</label>
@@ -200,36 +201,49 @@
   
   <div class="ftree-body">
   <div class="ftree-view ftree-view-ancestors" aria-label="Ancestors">
-    <div class="ftree-row"><span class="ftree-node">Caleb Comstock Hartley</span><span class="ftree-node">Chastina Augusta Reed</span></div>
-    <div class="ftree-row"><span class="ftree-node ftree-me">Thomas Edward Hartley<small>b. abt. 1840</small></span></div>
+    <div class="ftree-row"><span class="ftree-node ftree-sex-m">Caleb Comstock Hartley</span><span class="ftree-node ftree-sex-f">Chastina Augusta Reed</span></div>
+    <div class="ftree-row"><span class="ftree-node ftree-me ftree-sex-m">Thomas Edward Hartley<small>b. abt. 1840</small></span></div>
+    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span></p>
   </div>
   <div class="ftree-view ftree-view-hourglass" aria-label="Hourglass">
-    <div class="ftree-row"><span class="ftree-node">Caleb Comstock Hartley</span><span class="ftree-node">Chastina Augusta Reed</span></div>
-    <div class="ftree-row"><span class="ftree-node ftree-me">Thomas Edward Hartley<small>b. abt. 1840</small></span></div>
-    <div class="ftree-unions">
-      <div class="ftree-union ftree-union-marriage"><p class="ftree-union-head"><span class="ftree-node">Margaret A. Cole</span><span class="ftree-union-note">married 1871</span></p>
-        <ul class="ftree-children">
-          <li><span class="ftree-node">Calvin George Hartley</span></li>
-          <li><span class="ftree-node">Ethel Hartley</span></li>
-          <li><span class="ftree-node">Frances Hartley</span></li>
-        </ul>
-      </div>
-    </div>
+    <div class="ftree-scroll"><div class="ftree-hg">
+      <div class="ftree-hg-parents ftree-hg-parents-start ftree-hg-parents-start-nostep" style="--ftree-col: 1; --ftree-col-nostep: 1"><div class="ftree-row"><span class="ftree-node ftree-sex-m">Caleb Comstock Hartley</span><span class="ftree-node ftree-sex-f">Chastina Augusta Reed</span></div><div class="ftree-stem"></div></div>
+      <div class="ftree-cell"><span class="ftree-node ftree-me ftree-sex-m">Thomas Edward Hartley<small>b. abt. 1840</small></span></div>
+      <div class="ftree-u"><div class="ftree-mline"><span>married 1871</span></div><div class="ftree-stem"></div><div class="ftree-kids"><span class="ftree-node ftree-sex-m">Calvin George Hartley</span><span class="ftree-node ftree-sex-f">Ethel Hartley</span><span class="ftree-node ftree-sex-f">Frances Hartley</span></div><p class="ftree-caption">His children with Margaret</p></div>
+      <div class="ftree-cell"><span class="ftree-node ftree-sex-f">Margaret A. Cole</span></div>
+    </div></div>
+    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span></p>
   </div>
   <div class="ftree-view ftree-view-descendants" aria-label="Descendants">
-    <div class="ftree-row"><span class="ftree-node ftree-me">Thomas Edward Hartley<small>b. abt. 1840</small></span></div>
-    <div class="ftree-unions">
-      <div class="ftree-union ftree-union-marriage"><p class="ftree-union-head"><span class="ftree-node">Margaret A. Cole</span><span class="ftree-union-note">married 1871</span></p>
-        <ul class="ftree-children">
-          <li><span class="ftree-node">Calvin George Hartley</span><span class="ftree-next"><span class="ftree-union-note">children</span><span class="ftree-node">Ada Jane Hartley</span><span class="ftree-node">Warren Calvin Hartley</span></span></li>
-          <li><span class="ftree-node">Ethel Hartley</span></li>
-          <li><span class="ftree-node">Frances Hartley</span></li>
-        </ul>
+    <div class="ftree-row"><span class="ftree-node ftree-me ftree-sex-m">Thomas Edward Hartley<small>b. abt. 1840</small></span></div>
+    <div class="ftree-dgroup">
+      <p class="ftree-union-head"><span class="ftree-node ftree-sex-f">Margaret A. Cole</span><span class="ftree-union-note">married 1871</span></p>
+      <div class="ftree-dgrid">
+        <p class="ftree-dhead">Children</p><p class="ftree-dhead">Grandchildren</p>
+        <div class="ftree-dchild"><span class="ftree-node ftree-sex-m">Calvin George Hartley</span><span class="ftree-spouses">married Harriet Frances Webb and <a href="p-nf819w33dy.html">Louisa May Denton</a></span></div>
+        <div class="ftree-dkids"><span class="ftree-node ftree-sex-f">Ada Jane Hartley<small>with Louisa</small></span><span class="ftree-node ftree-sex-m">Warren Calvin Hartley<small>with Harriet</small></span></div>
+        <div class="ftree-dchild"><span class="ftree-node ftree-sex-f">Ethel Hartley</span></div>
+        <div class="ftree-dkids"></div>
+        <div class="ftree-dchild"><span class="ftree-node ftree-sex-f">Frances Hartley</span></div>
+        <div class="ftree-dkids"></div>
       </div>
     </div>
+    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span></p>
   </div>
-  </div>
-  <p class="ftree-links">Family group sheet: <a href="../families/p-cd795c61e0_p-de957bcda1.html">with Margaret A. Cole</a></p><p class="ftree-links"><a href="../charts.html#start=p-de957bcda1">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from Thomas Edward Hartley)</span></p>
+  </div><script>(function () {
+    function centre() {
+      document.querySelectorAll('.ftree-scroll').forEach(function (s) {
+        var me = s.querySelector('.ftree-me');
+        if (!me || !s.clientWidth || s.scrollWidth <= s.clientWidth) return;
+        var off = me.getBoundingClientRect().left - s.getBoundingClientRect().left;
+        s.scrollLeft += off - (s.clientWidth - me.offsetWidth) / 2;
+      });
+    }
+    centre();
+    document.querySelectorAll('.family-tree input').forEach(function (r) {
+      r.addEventListener('change', centre);
+    });
+  })();</script><p class="ftree-links">Family group sheet: <a href="../families/p-cd795c61e0_p-de957bcda1.html">with Margaret A. Cole</a></p><p class="ftree-links"><a href="../charts.html#start=p-de957bcda1">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from Thomas Edward Hartley)</span></p>
   <div class="swarm" data-swarm>
   <h3 id="shared-records">Who shares records with Thomas Edward Hartley</h3>
   <p class="swarm-lede">Each bubble is someone named in the same records or photographs as Thomas. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
