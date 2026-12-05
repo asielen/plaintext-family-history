@@ -1287,7 +1287,7 @@
     {
       "path": ".fha/tools/scaffold.py",
       "category": "operating",
-      "sha256": "804a6b9d994fb95550d3305aeeda393eefc44eaff15a755807bb60d477d77a5d",
+      "sha256": "21398cfebb4d554615ce63667ee42d02b82b941f1949abf71c9c9091a901bac7",
       "spec_version": "2.63",
       "src": "tools/scaffold.py"
     },
