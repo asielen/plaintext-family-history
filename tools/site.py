@@ -389,6 +389,7 @@ import math
 import os
 import posixpath
 import re
+import secrets
 import shutil
 import sqlite3
 import sys
@@ -1397,6 +1398,65 @@ def _inline_html(text: str, render_token) -> str:
         out.append(rendered)
     out.append(_escape(_scrub_internal_encoding(text[pos:])))
     return ''.join(out)
+
+
+# A claim's value can link a record: "clerk for [[p-…|John Smith]]" (#668).
+# The value is scrubbed of internal ids before it reaches a page, and the
+# scrub would turn that link's id into "[record]" and print broken brackets.
+# So each link is set aside first, as a numbered slot the scrub and the
+# timeline's place-mention search leave alone, and is put back afterwards
+# rendered by the page's own link reader (`render_token`), the one a
+# biography's links go through: a link where the record has a page, the
+# withheld wording for a person the build withholds, never an id.
+#
+# A slot is a private-use character, a number drawn for this one value and
+# the link's place in the list. The number is drawn again until the value
+# itself does not contain it, so text in a value that happens to look like
+# a slot is never taken for one and prints as written.
+
+
+class _HeldLinks(list):
+    """The links `_hold_value_links` set aside, in slot order, with the
+    pattern that finds their slots."""
+    slot_re: re.Pattern
+
+
+def _hold_value_links(text: str) -> tuple[str, _HeldLinks]:
+    """`text` with each `[[…]]` link and legacy `[ID]` token replaced by a
+    numbered slot, and the links as written, in slot order. A link inside
+    `**bold**` or a markdown link's words is set aside too: the value's
+    words print as written, so the bold would not hide a withheld name."""
+    text = text or ''
+    held = _HeldLinks()
+    while True:
+        key = f'\ue000{secrets.randbelow(10 ** 8):08d}:'
+        if key not in text:
+            break
+    held.slot_re = re.compile(re.escape(key) + r'(\d+)\ue001')
+
+    def hold(m: re.Match) -> str:
+        if m.group('bold') is not None:
+            return f"**{_INLINE_RE.sub(hold, m.group('bold'))}**"
+        if m.group('ltext') is not None:
+            return f"[{_INLINE_RE.sub(hold, m.group('ltext'))}]({m.group('lurl')})"
+        held.append(m.group(0))
+        return f'{key}{len(held) - 1}\ue001'
+
+    return _INLINE_RE.sub(hold, text), held
+
+
+def _fill_value_links(escaped: str, held: _HeldLinks | None, render_token) -> str:
+    """Put the links `_hold_value_links` set aside back into already-escaped
+    HTML, each rendered through `_inline_html` with the page's
+    `render_token`. A slot that names no held link stays as it is."""
+    if not held:
+        return escaped
+
+    def fill(m: re.Match) -> str:
+        n = int(m.group(1))
+        return _inline_html(held[n], render_token) if n < len(held) else m.group(0)
+
+    return held.slot_re.sub(fill, escaped)
 
 
 _HTML_TAG_RE = re.compile(r'<[^>]*>')
@@ -7959,6 +8019,54 @@ class _SiteBuilder:
         """A bare person reference (not from prose) → link / redaction / name."""
         return self.render_token(fmt_id_display(pid), page_dir)
 
+    def _value_html(self, value: str | None, page_dir: Path) -> str:
+        """A claim's value as HTML for a page (#668): scrubbed of internal ids
+        like any reader-facing text, with each link it carries
+        ("clerk for [[p-…|John Smith]]") rendered by the page's link reader
+        rather than printed as brackets. A person the shared build withholds
+        reads as the withheld wording there, as in a biography."""
+        held_text, held = _hold_value_links(value or '')
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        return _fill_value_links(_escape(_scrub_internal_encoding(held_text)), held, render)
+
+    def _value_links_place(self, held: list[str], place_id: str | None) -> bool:
+        """Does one of a value's links (set aside by `_hold_value_links`)
+        name `place_id`, by its ID or by a name that resolves to it? A link
+        to a restricted place counts as its public parent, as it renders."""
+        if not place_id:
+            return False
+        for link in held:
+            m = _INLINE_RE.fullmatch(link)
+            if m is None:
+                continue
+            target = (link_parts(m.group('wtarget'), m.group('wdisp'))[0]
+                      if m.group('wtarget') is not None else m.group('token'))
+            rid = normalize_id(target or '')
+            if not id_type_of(rid):
+                rid = self.alias_map.get(strip_link_wrapper(target or '').strip().lower()) or ''
+            if id_type_of(rid) == 'L' and self._shared_place(None, rid)[1] == place_id:
+                return True
+        return False
+
+    def _value_words(self, value: str | None) -> str:
+        """A claim's value as plain words, for a line printed as text (a
+        vital's words, a census row's hint): each link reads as its words,
+        under the rule a story's title follows (`_plain_line`), then the
+        internal-id scrub. A legacy `[P-…]` token is read as the link it
+        stands for, as the HTML pages read it, so it prints as a name (or
+        the withheld wording), never as "[[record]]"."""
+        def as_link(m: re.Match) -> str:
+            if m.group('token'):
+                return f"[[{m.group('token')}]]"
+            if m.group('bold') is not None:
+                return f"**{_INLINE_RE.sub(as_link, m.group('bold'))}**"
+            if m.group('ltext') is not None:
+                return f"[{_INLINE_RE.sub(as_link, m.group('ltext'))}]({m.group('lurl')})"
+            return m.group(0)
+
+        text = _INLINE_RE.sub(as_link, value or '')
+        return _scrub_internal_encoding(self._plain_line(text) or '')
+
     def _footnote_number(self, sid: str) -> int:
         """The stable footnote number for a source on the current person page,
         assigning the next one on first citation (repeated cites reuse it)."""
@@ -8058,7 +8166,8 @@ class _SiteBuilder:
         return self._markup(_escape(label))
 
     def _timeline_value_html(self, value: str, mention: tuple[int, int] | None,
-                             place_id: str | None, page_dir: Path, remainder: str = ''):
+                             place_id: str | None, page_dir: Path, remainder: str = '',
+                             held: list[str] | None = None):
         """A timeline sentence as HTML, with the place it already names linked
         - or, for an unlinkable claim, with its label's droppable qualifier
         spliced in right where the mention itself sits.
@@ -8093,18 +8202,27 @@ class _SiteBuilder:
 
         Escaping happens here at the leaves (the same rule as every other
         `_markup` caller in this file), since the returned Markup goes to the
-        template with autoescape already satisfied."""
+        template with autoescape already satisfied.
+
+        `held` is the value's links that `_hold_value_links` set aside as
+        slots before the scrub (#668); each is put back rendered by the
+        page's link reader."""
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+
+        def esc(text: str) -> str:
+            return _fill_value_links(_escape(text), held or [], render)
+
         if mention is None:
-            return self._markup(_escape(value))
+            return self._markup(esc(value))
         start, end = mention
         if place_id and place_id in self.place_pages:
             href = html.escape(_rel_href(self.places_dir / _page_filename(place_id), page_dir), quote=True)
-            return self._markup(f'{_escape(value[:start])}<a href="{href}">'
-                                f'{_escape(value[start:end])}</a>{_escape(value[end:])}')
+            return self._markup(f'{esc(value[:start])}<a href="{href}">'
+                                f'{esc(value[start:end])}</a>{esc(value[end:])}')
         if remainder:
-            return self._markup(f'{_escape(value[:start])}{_escape(value[start:end])}'
-                                f'{_escape(remainder)}{_escape(value[end:])}')
-        return self._markup(_escape(value))
+            return self._markup(f'{esc(value[:start])}{esc(value[start:end])}'
+                                f'{_escape(remainder)}{esc(value[end:])}')
+        return self._markup(esc(value))
 
     # - assets -
 
@@ -8563,8 +8681,9 @@ class _SiteBuilder:
             about = [pid for pid in claim_subjects(c['type'], pairs) if pid in shown_people]
             # Reader-facing cell: scrubbed of internal-only encoding the
             # same way prose/timeline values already are (#144 finding
-            # 4) - a source page is a reader-facing page like any other.
-            value = _scrub_internal_encoding(c['value'] or '')
+            # 4) - a source page is a reader-facing page like any other -
+            # with any link in it rendered, not printed as brackets (#668).
+            value = self._markup(self._value_html(c['value'], page_dir))
             if not self.linked and self._claim_unworded(c['id']):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
             claims.append({
@@ -8905,7 +9024,7 @@ class _SiteBuilder:
             if not self.linked and self._claim_unworded(c['id']):
                 words = _escape(' '.join(x for x in (c['type'], c['date_edtf'] or '') if x))
             else:
-                words = _escape(_scrub_internal_encoding(c['value'] or ''))
+                words = _escape(self._value_words(c['value']))
             for pid in claim_subjects(c['type'], pairs):
                 implied.setdefault(normalize_id(pid), []).append((c['id'], c['type'], words))
 
@@ -9276,13 +9395,18 @@ class _SiteBuilder:
                 'status, reviewed FROM claims WHERE id = ?', (cid,)).fetchone()
             if c is None:
                 continue
-            value = _scrub_internal_encoding(c['value'] or '')
+            value = self._markup(self._value_html(c['value'], page_dir))
+            place = self._place_html(c['place_text'], c['place_id'], page_dir)
+            if self._value_links_place(_hold_value_links(c['value'] or '')[1],
+                                       self._shared_place(c['place_text'], c['place_id'])[1]):
+                place = ''          # the words already name and link it
             if not self.linked and self._claim_unworded(c['id']):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
+                place = self._place_html(c['place_text'], c['place_id'], page_dir)
             claims.append({
                 'type': c['type'], 'value': value,
                 'date': _humanize_edtf(c['date_edtf']) if c['date_edtf'] else '',
-                'place': self._place_html(c['place_text'], c['place_id'], page_dir),
+                'place': place,
                 'source_html': (self._markup(self._source_link(c['source_id'], page_dir))
                                 if c['source_id'] else ''),
                 'confidence': c['confidence'] or '',
@@ -9724,10 +9848,13 @@ class _SiteBuilder:
             if self._claim_unworded(r['id']):
                 # Its wording may name the living person it also names.
                 words = str(r['value_org'] or '').strip()
-            words = _scrub_internal_encoding(words).strip()
+            # The words keep their links ("clerk for [[p-…|John Smith]]")
+            # for `_value_html` to render; only the row's key is scrubbed.
+            words = words.strip()
+            same = ' '.join(_scrub_internal_encoding(words).lower().split())
             kind, icon_name = self._ROLE_KINDS[key]
             years = self._claim_years(r['date_edtf'], r['date_min'])
-            group = groups.setdefault((key, ' '.join(words.lower().split())), {
+            group = groups.setdefault((key, same), {
                 'kind': kind, 'icon': icon_name, 'words': words, 'years': [],
                 'dates': [], 'sources': [], 'first': len(groups)})
             if years:
@@ -9738,9 +9865,6 @@ class _SiteBuilder:
             if r['source_id'] and r['source_id'] not in group['sources']:
                 group['sources'].append(r['source_id'])
 
-        def render(tok, disp=None):
-            return self.render_token(tok, page_dir, disp)
-
         out = []
         for g in groups.values():
             lo = min(g['years']) if g['years'] else None
@@ -9748,7 +9872,7 @@ class _SiteBuilder:
             out.append({
                 'kind': g['kind'], 'icon': g['icon'],
                 'years': _role_years_words(g['dates']),
-                'detail': self._markup(_inline_html(g['words'], render)) if g['words'] else '',
+                'detail': self._markup(self._value_html(g['words'], page_dir)) if g['words'] else '',
                 'source_html': self._markup(' '.join(
                     self._source_link(sid, page_dir) for sid in g['sources'])),
                 'sort': (lo is None, lo or 0, g['first']),
@@ -10600,7 +10724,7 @@ class _SiteBuilder:
         year"). The graves list uses the same, so the two never disagree."""
         return r['date_edtf'] or (
             '' if not self.linked and self._claim_unworded(r['id'])
-            else _scrub_internal_encoding(r['value'] or ''))
+            else self._value_words(r['value']))
 
     # - graves to visit -
 
@@ -11411,7 +11535,10 @@ class _SiteBuilder:
             # length change from stripping a claim-id parenthetical or
             # expanding a `[..YYYY]` date never desyncs `mention`'s indices
             # from the text `_timeline_value_html` actually renders.
-            value_text = _scrub_internal_encoding(r['value'] or '')
+            # A link in the value ("clerk for [[p-…|John Smith]]") is set
+            # aside as a slot first, so the scrub cannot break it (#668).
+            held_text, held = _hold_value_links(r['value'] or '')
+            value_text = _scrub_internal_encoding(held_text)
             mention = _place_mention_span(value_text, place_label)
             place_linkable = bool(place_id) and place_id in self.place_pages
             # The remainder is computed here (not inside _timeline_value_html
@@ -11421,17 +11548,22 @@ class _SiteBuilder:
             # (#180 post-merge follow-up, finding 2; see that method's
             # docstring for the misattribution bug this fixes).
             remainder = _place_trailing_remainder(value_text, place_label, mention, place_linkable)
-            value_html = self._timeline_value_html(value_text, mention, place_id, page_dir, remainder)
+            value_html = self._timeline_value_html(value_text, mention, place_id, page_dir,
+                                                   remainder, held)
+            # "moved to [[l-…|Fairview]]" already names, and links, its own
+            # place: the line does not add "at Fairview" after it.
+            named_by_link = mention is None and self._value_links_place(held, place_id)
             if not self.linked and self._claim_unworded(r['id']):
                 # A baptism naming a living godparent: the line says whose
                 # event it was, never the record's wording, which names him.
                 value_html = self._markup(self._unworded_claim_html(r['id'], r['type'], page_dir))
                 mention = None
+                named_by_link = False
             entries.append({
                 'date': r['date_edtf'] or '(undated)', 'type': r['type'],
                 'value': value_html,
                 'place': self._place_html(place_text, place_id, page_dir),
-                'place_redundant': mention is not None,
+                'place_redundant': mention is not None or named_by_link,
                 'source_html': self._markup(self._source_link(r['source_id'], page_dir)) if r['source_id'] else '',
                 'status': r['status'], 'confidence': r['confidence'] or '',
                 'unconfirmed': r['status'] == 'suggested',
@@ -15776,7 +15908,7 @@ class _SiteBuilder:
             # source page's claims table. A baptism naming a living godparent
             # shows whose it was instead of its wording, and the people list
             # leaves him out rather than labelling him.
-            value = _escape(_scrub_internal_encoding(c['value'] or ''))
+            value = self._value_html(c['value'], page_dir)
             if not self.linked and self._claim_unworded(c['id']):
                 value = str(self._unworded_claim_html(c['id'], c['type'], page_dir))
             text = f'{_escape(c["type"] or "")}: {value}'
