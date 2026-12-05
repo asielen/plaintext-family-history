@@ -15722,6 +15722,7 @@ class LinkWriter:
         self._paths: dict[str, Path] = {}
         self._claim_sources: dict[str, str | None] = dict(claim_sources or {})
         self._claims_complete = claim_sources is not None
+        self._claim_table: ClaimTable | None = None
         self._names: dict[str, str | None] = (
             {k: _usable_link_name(v) for k, v in names.items()} if names is not None else {})
         self._names_complete = names is not None
@@ -15818,6 +15819,8 @@ class LinkWriter:
                 parsed = parse_filename(path)
                 if not parsed or parsed.get('id_type') != 'S' or is_template_file(path):
                     continue
+                if not _may_alias_another_source(path, parsed['id_str']):
+                    continue
                 try:
                     aliases = read_record(path)['meta'].get('aliases') or []
                 except Exception:  # noqa: BLE001 - unreadable: no aliases to follow
@@ -15847,14 +15850,36 @@ class LinkWriter:
             self.find_claims([cid])
         return self._claim_sources.get(cid)
 
+    def keep_claim_table(self) -> None:
+        """Read every source's claims once for the rest of this writer's life,
+        instead of walking sources/ again for each new batch of claim links.
+
+        For a run that converts many files (`fha normalize-links`): on an
+        archive of 7,400 sources each walk took most of a second, and a walk
+        per record file made a read-only run take 20 minutes. A run that
+        writes a source file must call `note_written` for it, so the table
+        reads what the file now says."""
+        if self._claim_table is None and self.archive_root is not None:
+            self._claim_table = ClaimTable(self.archive_root)
+
+    def note_written(self, path: str | Path) -> None:
+        """Tell the writer this run has just written `path`, so a kept claim
+        table re-reads that file's claims."""
+        if self._claim_table is not None:
+            self._claim_table.refresh(Path(path))
+
     def find_claims(self, cids: Iterable[str]) -> None:
-        """Look up many claims' sources in one pass over sources/."""
+        """Look up many claims' sources in one pass over sources/ (or in the
+        table `keep_claim_table` keeps)."""
         if self._claims_complete or self.archive_root is None:
             return
         wanted = sorted({normalize_id(str(c)) for c in cids} - set(self._claim_sources))
         if not wanted:
             return
-        found = locate_claim_records(self.archive_root, wanted)
+        if self._claim_table is not None:
+            found = self._claim_table.find(wanted)
+        else:
+            found = locate_claim_records(self.archive_root, wanted)
         for cid in wanted:
             hit = found.get(cid)
             sid = None
@@ -16138,6 +16163,32 @@ class LinkWriter:
                 default = None
             display = default
         return f'[[{stem}{fragment}{bar}{display}]]' if display else f'[[{stem}{fragment}]]'
+
+
+# An S-id as it can be written in frontmatter, case and all (`ID_RE` without
+# its edges, so it finds at least every alias `ID_RE` would accept).
+_SOURCE_ID_TEXT_RE = re.compile(r'S-[0-9a-hjkmnp-tv-z]{10}', re.I)
+
+
+def _may_alias_another_source(path: Path, own_id: str) -> bool:
+    """False when this source's `aliases:` cannot name another source: its
+    frontmatter has no `aliases` key or names no S-id but its own.
+
+    Parsing every source's frontmatter to find the few that a merge left
+    holding another's ID took 17 s on an archive of 7,400 sources, and every
+    command that writes links paid it (#658). Reading the text and looking is
+    a small fraction of that. The frontmatter is found the way `read_record`
+    finds it, and a file `read_record` could not read is skipped, as before."""
+    try:
+        text = path.read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError):
+        return False
+    fm = FRONT_RE.match(text)
+    if not fm or 'aliases' not in fm.group(1):
+        return False
+    own = normalize_id(own_id)
+    return any(normalize_id(m.group(0)) != own
+               for m in _SOURCE_ID_TEXT_RE.finditer(fm.group(1)))
 
 
 def link_writer(archive_root: str | Path | None, fha_config: dict | None = None) -> LinkWriter:
@@ -22222,6 +22273,13 @@ def scan_person_merge_survivors(archive_root: str | Path) -> dict[str, str]:
             continue
         pid = normalize_id(parsed['id_str'])
         known.add(pid)
+        # Only a tombstone says `merged_into`; the rest need no YAML parse
+        # (#658: thousands of person files, a handful of merges).
+        try:
+            if b'merged_into' not in p.read_bytes():
+                continue
+        except OSError:
+            continue
         meta = _person_frontmatter_all(p) or {}
         target = merge_pointer(meta.get('status'), meta.get('merged_into'))
         if target:
@@ -22617,7 +22675,7 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     sources_dir = archive_root / 'sources'
     if not remaining or not sources_dir.is_dir():
         return found
-    for path in sorted(sources_dir.rglob('*.md')):
+    for path in _claim_scan_paths(sources_dir):
         try:
             blob = path.read_bytes().lower()
         except OSError:
@@ -22633,6 +22691,104 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
         if not remaining:
             break
     return found
+
+
+def _claim_scan_paths(sources_dir: Path) -> list[Path]:
+    """The source files a claim lookup reads, in the order it reads them."""
+    return sorted(sources_dir.rglob('*.md'))
+
+
+class ClaimTable:
+    """`locate_claim_records` for a run that asks many times: every source's
+    claims read once, then each lookup answered from memory.
+
+    `fha normalize-links` asks once per record file it converts; on an archive
+    of 7,400 sources each `locate_claim_records` walk took most of a second,
+    so a read-only run took 20 minutes (#658). The table gives the same answer
+    a fresh `locate_claim_records` call would: for each id, the first file in
+    the same sorted order whose raw text names the id and whose claims hold it.
+    A run that writes a source file calls `refresh` for it, so later answers
+    read what the file now says. An id that is not a plain `c-…` claim id
+    (never one a link carries) is still looked up by a walk."""
+
+    def __init__(self, archive_root: str | Path):
+        self.sources_dir = Path(archive_root) / 'sources'
+        # {claim id: [(path, claim), …] in scan order}; built on first use.
+        self._holders: dict[str, list[tuple[Path, dict]]] | None = None
+        self._ids_in: dict[Path, list[str]] = {}
+
+    @staticmethod
+    def _tabled(cid: str) -> bool:
+        return cid.isascii() and cid.startswith('c-')
+
+    def _read(self, path: Path) -> dict[str, dict]:
+        """{claim id: claim} for the ids `locate_claim_records` would find in
+        this file: its raw text names the id and its claims hold it."""
+        try:
+            blob = path.read_bytes().lower()
+        except OSError:
+            return {}
+        if b'c-' not in blob:
+            return {}
+        return {cid: claim for cid, claim in record_claims_by_id(path).items()
+                if self._tabled(cid) and cid.encode('ascii') in blob}
+
+    def _add(self, path: Path, claims: dict[str, dict]) -> None:
+        assert self._holders is not None
+        for cid, claim in claims.items():
+            bisect.insort(self._holders.setdefault(cid, []), (path, claim),
+                          key=lambda hit: hit[0])
+        self._ids_in[path] = list(claims)
+
+    def _build(self) -> None:
+        self._holders = {}
+        if not self.sources_dir.is_dir():
+            return
+        for path in _claim_scan_paths(self.sources_dir):
+            claims = self._read(path)
+            if claims:
+                self._add(path, claims)
+
+    def find(self, targets: Iterable[str]) -> dict[str, tuple[Path, dict]]:
+        """{id: (path, claim)} for each id in `targets` found, as
+        `locate_claim_records` returns it."""
+        remaining = {t for t in targets if t}
+        tabled = {t for t in remaining if self._tabled(t)}
+        found: dict[str, tuple[Path, dict]] = {}
+        if tabled:
+            if self._holders is None:
+                self._build()
+            for t in tabled:
+                hits = self._holders.get(t)
+                if hits:
+                    found[t] = hits[0]
+        rest = sorted(remaining - tabled)
+        if rest:
+            found.update(locate_claim_records(self.sources_dir.parent, rest))
+        return found
+
+    def refresh(self, path: Path) -> None:
+        """Re-read one source file this run has written (or created)."""
+        if self._holders is None:
+            return
+        try:
+            # The scan's own spelling of the path, however the caller wrote it.
+            path = self.sources_dir / Path(os.path.abspath(path)).relative_to(
+                os.path.abspath(self.sources_dir))
+        except ValueError:
+            return
+        for cid in self._ids_in.pop(path, []):
+            hits = [h for h in self._holders.get(cid, []) if h[0] != path]
+            if hits:
+                self._holders[cid] = hits
+            else:
+                self._holders.pop(cid, None)
+        # Case-blind, as the scan's own rglob('*.md') is on Windows: a
+        # source saved as `.MD` must be read back after it is written.
+        if path.suffix.lower() == '.md' and path.is_file():
+            claims = self._read(path)
+            if claims:
+                self._add(path, claims)
 
 
 def find_source_record_path(
