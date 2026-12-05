@@ -263,6 +263,7 @@ import yaml
 
 from _lib import (
     relationship_nature_word,
+    same_external_id,     # an Ancestry bare number and tree/number are one profile
     parse_questions,      # question entries, to check a --working-answer h-id exists
     strip_link_wrapper,
     LIVING_VALUES as _LIB_LIVING_VALUES,
@@ -815,7 +816,9 @@ _EXTERNAL_ID_KEY_RE = re.compile(r'^[a-z][a-z0-9_]*$')
 _EXTERNAL_ID_SHAPES = {
     'wikitree': (re.compile(r'^[A-Za-z][^/?#\s:]*-\d+$'), 'Hartley-6084'),
     'findagrave': (re.compile(r'^\d+$'), '12345678'),
-    'ancestry': (re.compile(r'^\d+$'), '382013742308'),
+    # An Ancestry tree person: `<tree>/<person>` as capture stores it, or the
+    # person's number alone (SPEC A.7).
+    'ancestry': (re.compile(r'^(?:\d+/)?\d+$'), '382013742308/192837465'),
     'familysearch': (re.compile(r'^[A-Za-z0-9]{4}-[A-Za-z0-9]{2,4}$'), 'KWCD-4PQ'),
 }
 
@@ -856,7 +859,8 @@ def _external_id_holder(
             continue
         ext = meta.get('external_ids')
         if isinstance(ext, dict) and any(
-                str(k).casefold() == key and str(v or '').strip().casefold() == want
+                str(k).casefold() == key and (str(v or '').strip().casefold() == want
+                                              or same_external_id(key, v, value))
                 for k, v in ext.items()):
             return (other, str(meta.get('name') or '').strip()), unreadable
     return None, unreadable

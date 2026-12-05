@@ -96,6 +96,15 @@
 #   - match: "Scans/Records/**"
 #     source_type: other
 #
+# ── Your own place kinds (optional) ──
+#   A place in places/places.yaml may say what it is with kind:, one word
+#   from a list: country, state, county, township, district, town,
+#   neighborhood, address, farm, cemetery, church, school, hospital,
+#   institution, military, station, park, business. If your places need a
+#   word the list lacks, add it here and `fha lint` accepts it too.
+#
+# place_kinds: [mill, ferry]
+#
 # ── A safety copy of every photo fha writes into (optional, recommended) ──
 #   To keep your photo tool (Lightroom and the like) from losing track of a
 #   photo, fha writes its keywords and captions INTO the original file rather

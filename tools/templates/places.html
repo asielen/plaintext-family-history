@@ -36,6 +36,26 @@
   {% else %}
   <p class="empty">No places are published yet.</p>
   {% endif %}
+  {#- The same places under what each one is (its `kind:`), in the order
+      of the list of place kinds, then those with no kind. Only when some
+      place has a kind. -#}
+  {% if kind_groups %}
+  <section class="place-kinds" id="by-kind">
+    <h2>Places by kind</h2>
+    {%- for g in kind_groups %}
+    <h3>{{ g.heading }} <span class="index-group-count">{{ g.places|length }}</span></h3>
+    <ul class="place-kind-list">
+      {%- for p in g.places %}
+      <li><a href="{{ p.href }}">{{ p.name }}</a>{% if p.where %} <span class="where">{{ p.where }}</span>{% endif %}
+        {%- if p.people or p.sources %} <span class="ct">
+          {%- if p.people %}{{ '{:,}'.format(p.people) }} {{ 'person' if p.people == 1 else 'people' }}{% endif %}
+          {%- if p.people and p.sources %}, {% endif %}
+          {%- if p.sources %}{{ '{:,}'.format(p.sources) }} {{ 'record' if p.sources == 1 else 'records' }}{% endif %}</span>{% endif %}</li>
+      {%- endfor %}
+    </ul>
+    {%- endfor %}
+  </section>
+  {% endif %}
 </article>
 <script src="vendor/fha-index.js"></script>
 {% endblock %}

@@ -132,6 +132,7 @@ The index is a disposable cache, always rebuildable from your files.
 | `--dry-run` | With ids or --changed: list what would be re-read and why, and change nothing |
 | `--source` `s-id` | Upsert only this source (incremental mode) |
 | `-v`, `--verbose` | Show progress, or with ids or --changed, each file re-read |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha lint`
 
@@ -174,6 +175,7 @@ Exit: 0 clean, 1 warnings, 2 errors, 3 tool failure.
 | `--fix-duplicates` | Remove each relationships: entry W160 names, one that cites no evidence beside an entry for the same person that does; an entry holding a note, another line or a comment is left for you to remove by hand (with --dry-run to preview) |
 | `--fix-surnames` | Write the surname: line each W138 file name implies, so the record keeps the surname its file name was sorted under (with --dry-run to preview) |
 | `--fix-aliases` | Bring each W111 record's aliases: into step: its own ID, and for a person their name and other public names (variants, nicknames, birth and married names), so typing [[ in Obsidian finds them by name (with --dry-run to preview) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha stubs`
 
@@ -559,6 +561,7 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 | `--degrees` `N` | With --around: how far out to go. 0 the person only, 1 (default) adds their close family (parents, spouses, children, brothers and sisters, and a spouse's own), 2 another step. |
 | `--dry-run` | With --around: list the people and views that would be rewritten, without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha doctor`
 
@@ -853,6 +856,7 @@ Photos are never renamed; identity lives in the embedded metadata.
 |---|---|
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--full` | Rescan every file via exiftool, bypassing the incremental mtime/size check |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ### `fha photoindex find`
 
@@ -912,6 +916,7 @@ Re-match moved photos by name and SOURCE: keyword; flag the rest as missing
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--with-exif` | Read embedded SOURCE: keywords from untracked files to re-match missing paths (requires exiftool) |
 | `--dry-run` | Report the rematch/missing/new-file plan without changing the cache |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ### `fha photoindex tag-person`
 
@@ -1011,6 +1016,7 @@ you'll hear this narrated by asking "what should I work on?".
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--full` | Ignore the snapshot baseline (everything looks new) |
 | `--section` `NAME` | Print only this section (still refreshes and records the full snapshot) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha packet`
 
@@ -1072,6 +1078,7 @@ Check places/places.yaml + claims.place_id for registry hygiene
 | Argument | What it does |
 |---|---|
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ### `fha places candidates`
 
@@ -2364,6 +2371,7 @@ Living people and restricted material are redacted by default.
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
 | `--dry-run` | Report how many pages would be built and what a rebuild would first remove from the output folder, without writing anything. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha serve`
 
@@ -2489,6 +2497,7 @@ ID form.
 | `--dry-run` | Preview without writing (already the default; accepted so the always-preview habit works here too) |
 | `--quiet` | Suppress the per-file diff (show only the summary) |
 | `--obsidian` | Point each person, source, claim and place link at the record's file (Obsidian link mode); already on when fha.yaml says links: obsidian |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha backup`
 
@@ -2535,6 +2544,7 @@ Re-tie moved files to their records. Rearrange the documents folder any way you 
 | `--root` `PATH` | Archive root |
 | `--dry-run` | Preview every re-tie without writing anything |
 | `--with-exif` | Photos: read the SOURCE: keyword inside photos the catalog does not cover, to find moved photos (needs exiftool; see fha photoindex reconcile) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha media`
 
@@ -2602,3 +2612,4 @@ fha lint tells you when this is worth running: W183 counts sources whose files s
 | `--batch-size` `N` | Files per batch before checking the records just changed (default 200) |
 | `--group-threshold` `N` | A source with N or more files of its own gets its own folder (default 2, the rule in SPEC 12.1; 0 or 1 gives every source its own folder) |
 | `--limit` `N` | Only plan/apply the first N eligible files this run, whole records only: a record whose own files would cross N is skipped, never split (default: no cap) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |

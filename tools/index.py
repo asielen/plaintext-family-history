@@ -105,6 +105,7 @@ from _lib import (
     role_meaning,
     parse_filename,
     place_marker_text,
+    place_kind_text,
     person_file_kind,
     read_events,
     read_record,
@@ -144,6 +145,7 @@ from _lib import (
     notes_fts_rowids_by_path,
     read_path_manifest,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 import yaml  # noqa: F401 - a missing PyYAML fails here, where fha.py explains it
 
@@ -374,6 +376,9 @@ CREATE TABLE IF NOT EXISTS relationships(
 -- an explicit `false` keeps an address's derived restriction off (SPEC §15),
 -- which a missing key does not, so the two must stay apart.
 -- `_lib.restricted_places` reads it.
+-- `kind` is the entry's `kind:` word as written, trimmed
+-- (`_lib.place_kind_text`), NULL when it has none. Readers fold it with
+-- `_lib.place_kind_key` to compare and group; the site shows it as written.
 CREATE TABLE IF NOT EXISTS places(
   id TEXT PRIMARY KEY,
   name TEXT,
@@ -382,7 +387,8 @@ CREATE TABLE IF NOT EXISTS places(
   lat REAL,
   lon REAL,
   notes TEXT,
-  restricted TEXT
+  restricted TEXT,
+  kind TEXT
 );
 -- place_names: alternate names for each registered place.
 CREATE TABLE IF NOT EXISTS place_names(place_id TEXT, alt_name TEXT);
@@ -860,10 +866,11 @@ def _index_places(conn: sqlite3.Connection, archive_root: Path) -> list[str]:
             warnings.append(coord_warning)
         notes_text = str(place.get('notes') or '').strip()
         conn.execute(
-            'INSERT OR REPLACE INTO places(id, name, hierarchy, within, lat, lon, notes, restricted) '
-            'VALUES (?,?,?,?,?,?,?,?)',
+            'INSERT OR REPLACE INTO places(id, name, hierarchy, within, lat, lon, notes, '
+            'restricted, kind) VALUES (?,?,?,?,?,?,?,?,?)',
             (pid, place.get('name'), place.get('hierarchy'), place.get('within'),
-             lat, lon, notes_text or None, place_marker_text(place.get('restricted'))),
+             lat, lon, notes_text or None, place_marker_text(place.get('restricted')),
+             place_kind_text(place.get('kind'))),
         )
         # Place research notes are prose like any other note, so they join
         # notes_fts too - the JSON/workbench search reads text hits ONLY from
@@ -2258,6 +2265,10 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
     son's marriage ended on the day his father died.
     """
     conn.execute('DELETE FROM relationships')
+    # The death branch below closes a marriage by either partner's id; the
+    # table's own unique index covers person_id, this one other_id.
+    conn.execute('CREATE INDEX IF NOT EXISTS _idx_relationships_spouse_lookup '
+                 'ON relationships(other_id, rel)')
 
     # Negated claims record a researched negative - "these two did NOT marry",
     # "no death record found" (SPEC §8.6). They are accepted findings, but they
@@ -2464,12 +2475,21 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
             # closing a living relative's marriage.
             subjects = vital_subjects('death', all_persons)
             for deceased_id in (pids if subjects is None else subjects):
-                conn.execute(
-                    '''UPDATE relationships SET date_end = ?
-                       WHERE rel = 'spouse' AND (person_id = ? OR other_id = ?)
-                         AND (date_end IS NULL OR date_end > ?)''',
-                    (dmin, deceased_id, deceased_id, dmin),
-                )
+                # Two statements, each on an index, where one `person_id = ?
+                # OR other_id = ?` read the whole table once per death claim:
+                # about 2,000 deaths made that most of a targeted update.
+                # A row matching both halves is set once, then left alone.
+                for column in ('person_id', 'other_id'):
+                    conn.execute(
+                        f'''UPDATE relationships SET date_end = ?
+                            WHERE {column} = ? AND rel = 'spouse'
+                              AND (date_end IS NULL OR date_end > ?)''',
+                        (dmin, deceased_id, dmin),
+                    )
+    # Built for the death lookups above only, and dropped again so that no
+    # reader's query plan, and so no row order on a page, changes (see the
+    # note on lookup indexes in _DDL).
+    conn.execute('DROP INDEX IF EXISTS _idx_relationships_spouse_lookup')
 
 
 # ── Full build ────────────────────────────────────────────────────────────────
@@ -4012,6 +4032,7 @@ def _add_index_arguments(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument('-v', '--verbose', action='store_true',
                    help='Show progress, or with ids or --changed, each file re-read')
+    add_no_wait_argument(p)
 
 
 def _say_reading_pages(count: int) -> None:
@@ -4020,6 +4041,7 @@ def _say_reading_pages(count: int) -> None:
           'this takes a moment once.', flush=True)
 
 
+@heavy_command('fha index')
 def _run_index(args: argparse.Namespace) -> int:
     """argparse → build_index / upsert_source bridge; returns the exit code.
 

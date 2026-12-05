@@ -21,6 +21,9 @@
   {{ crumbs(place.crumbs) }}
   <p class="page-kind">Place</p>
   <h1>{{ place.name }}</h1>
+  {#- What the place is, from its `kind:`, and where ("Cemetery, Breton
+      County, Kansas"). A place with no kind has no line. -#}
+  {% if place.kind_line %}<p class="place-kind">{{ place.kind_line }}</p>{% endif %}
   {% if place.summary_html %}<div class="person-summary record-summary">{{ place.summary_html }}</div>{% endif %}
   {#- How long the records place the family here, by the span rule's years
       (the joined spans the chart below draws, added up). -#}

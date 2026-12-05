@@ -111,6 +111,7 @@ from _lib import (
     write_text_exact_atomic,
     safe_load_yaml,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 try:
     import yaml
@@ -757,6 +758,7 @@ def _emit(result: Result, show_diff: bool) -> int:
     return result.exit_code
 
 
+@heavy_command('fha normalize-links')
 def _cmd_normalize_links(args: argparse.Namespace) -> int:
     # `--dry-run` names the default preview explicitly (AGENTS.md tells agents
     # to always pass it before any mutating operation, so it must parse here);
@@ -818,6 +820,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument('--obsidian', action='store_true',
                    help="Point each person, source, claim and place link at the record's "
                         'file (Obsidian link mode); already on when fha.yaml says links: obsidian')
+    add_no_wait_argument(p)
     p.set_defaults(func=_cmd_normalize_links)
 
 
@@ -832,6 +835,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     parser.add_argument('--dry-run', action='store_true', dest='dry_run')
     parser.add_argument('--quiet', action='store_true')
     parser.add_argument('--obsidian', action='store_true')
+    add_no_wait_argument(parser)
     args = parser.parse_args(argv)
     return _cmd_normalize_links(args)
 

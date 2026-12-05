@@ -516,6 +516,70 @@ class TargetedIndexTests(unittest.TestCase):
         self.assertIn('No record file has changed since the last update', text)
         self.assertIn('fha index s-<id>', text)
 
+    # ── Family relationships after a targeted update ─────────────────────────
+
+    def _new_source(self, sid: str, claims: str) -> None:
+        (self.root / f'sources/other/family-note_{sid}.md').write_bytes((
+            f'---\nid: {sid}\ntitle: A family note\nsource_type: other\n---\n\n'
+            f'## Claims\n```yaml\n{claims}```\n').encode('utf-8'))
+
+    def assert_relationships_match(self) -> None:
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            self.assertTrue(conn.execute('SELECT COUNT(*) FROM relationships').fetchone()[0])
+        finally:
+            conn.close()
+        self.assert_equivalent()
+
+    def test_a_parent_claim_added(self) -> None:
+        # Cody gains a second father on a new record: a half-sibling tie to
+        # every other child of either parent changes with it.
+        self._new_source('s-9w8v7t6s6a', (
+            '- value: Cody is a son of Thomas\n  id: c-9w8v7t6s6b\n  type: relationship\n'
+            f'  persons: [{CODY}, {THOMAS}]\n  roles: {{child: {CODY}, parent: {THOMAS}}}\n'
+            '  status: accepted\n  reviewed: 2026-12-04\n  confidence: low\n'))
+        self.update('s-9w8v7t6s6a')
+        self.assert_relationships_match()
+
+    def test_a_parent_claim_negated(self) -> None:
+        proof = self.root / 'sources/proofs/thomas-hartley-parentage_s-3p8v6n0d5t.md'
+        _edit(proof, '  subtype: biological', '  subtype: biological\n  negated: true')
+        self.update('c-2e6b1f9c45')
+        self.assert_relationships_match()
+
+    def test_a_spouse_added_with_a_step_child(self) -> None:
+        # Thomas marries again; her son from before becomes his step-son, and
+        # her new child with Thomas a half-sibling of his first children.
+        self._new_source('s-9w8v7t6s6c', (
+            '- value: Thomas marries Louisa\n  id: c-9w8v7t6s6d\n  type: marriage\n'
+            f'  persons: [{THOMAS}, p-nf819w33dy]\n  date: 1902\n'
+            '  status: accepted\n  reviewed: 2026-12-04\n  confidence: medium\n'
+            '- value: Charley is Louisa\'s son\n  id: c-9w8v7t6s6e\n  type: relationship\n'
+            '  persons: [p-ajnng40q36, p-nf819w33dy]\n'
+            '  roles: {child: p-ajnng40q36, parent: p-nf819w33dy}\n'
+            '  status: accepted\n  reviewed: 2026-12-04\n  confidence: medium\n'
+            '- value: Cody is a son of Thomas and Louisa\n  id: c-9w8v7t6s6f\n'
+            f'  type: relationship\n  persons: [{CODY}, {THOMAS}, p-nf819w33dy]\n'
+            f'  roles: {{child: {CODY}, parent: [{THOMAS}, p-nf819w33dy]}}\n'
+            '  status: accepted\n  reviewed: 2026-12-04\n  confidence: low\n'
+            '- value: Louisa died\n  id: c-9w8v7t6s6g\n  type: death\n'
+            '  persons: [p-nf819w33dy]\n  date: 1910\n'
+            '  status: accepted\n  reviewed: 2026-12-04\n  confidence: medium\n'))
+        self.update(changed=True)
+        self.assert_relationships_match()
+
+    def test_a_merge_moves_relationships(self) -> None:
+        # Margaret, a wife and mother, merged into Louisa: every edge moves.
+        _edit(self.root / MARGARET_FILE, 'sex: F',
+              'sex: F\nstatus: merged\nmerged_into: p-nf819w33dy')
+        self.update(MARGARET)
+        self.assert_relationships_match()
+
+    def test_a_person_with_relationships_deleted(self) -> None:
+        (self.root / MARGARET_FILE).unlink()
+        self.update(MARGARET)
+        self.assert_relationships_match()
+
     def _move_roster_claim_to_bible(self) -> Path:
         bible = self.root / 'sources/other/castle-family-bible-register_s-7xzcj5506r.md'
         roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')

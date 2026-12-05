@@ -55,9 +55,9 @@
     {%- if person.contribute_href %} <a href="{{ person.contribute_href }}">Tell me what you know</a>.{% endif %}</p>
   {% endif %}
 
-  {#- Key facts and the family sentences sit side by side on a wide
+  {#- Key facts beside the family sentences and the roles panel on a wide
       screen, one over the other on a phone. -#}
-  {% if person.summary or person.family_sentences %}<div class="person-facts">{% endif %}
+  {% if person.summary or person.family_sentences or person.roles %}<div class="person-facts">{% endif %}
   {% if person.summary %}
   <div class="person-facts-main">
   <p class="facts-head" id="key-facts">Key facts</p>
@@ -82,13 +82,30 @@
   </dl>
   </div>
   {% endif %}
+  {% if person.family_sentences or person.roles %}<div class="person-facts-side">{% endif %}
   {% if person.family_sentences %}
   <div class="family-sentences">
   <p class="facts-head">Family</p>
   {% for s in person.family_sentences %}<p>{{ s }}</p>
   {% endfor %}</div>
   {% endif %}
-  {% if person.summary or person.family_sentences %}</div>{% endif %}
+  {% if person.roles %}
+  {#- The roles panel (#606), turned on with `page_sections: roles`: what
+      the person did, one row per kind with its years and one line. -#}
+  <div class="roles-panel">
+  <p class="facts-head">Roles</p>
+  <ul class="roles-list">
+    {% for r in person.roles %}<li><span class="role-kind">{{ icon(r.icon) }}{{ r.kind }}</span>{% if r.years %}, <span class="role-years">{{ r.years }}</span>{% endif %}.{% if r.detail %} <span class="role-detail">{{ r.detail }}</span>{% endif %} {{ r.source_html }}</li>
+    {% endfor %}
+  </ul>
+  </div>
+  {% endif %}
+  {% if person.family_sentences or person.roles %}</div>{% endif %}
+  {% if person.summary or person.family_sentences or person.roles %}</div>{% endif %}
+  {%- if person.elsewhere %}
+  {#- The person's own pages on other sites (SPEC A.7 external_ids). -#}
+  <p class="elsewhere"><span class="elsewhere-head">Elsewhere:</span> {% for l in person.elsewhere %}<a href="{{ l.url }}" rel="external noopener">{{ l.label }}</a>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+  {%- endif %}
   {%- if person.burial_visit %}{% set bv = person.burial_visit %}
   <p class="burial-visit">Buried at {{ bv.html }}{% if bv.hierarchy %}, {{ bv.hierarchy }}{% endif %}.
     <a href="{{ bv.map_url }}">Map</a> &middot; <a href="{{ bv.directions_url }}">Directions</a></p>
@@ -143,7 +160,7 @@
   {%- set menu = [] %}
   {%- if person.timeline or person.lived %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
   {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
-  {%- if person.stories_html or person.written_stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
+  {%- if person.stories_html or person.written_stories or person.newspaper_stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
   {%- if person.family_tree or person.family %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}
   {%- elif person.shared_records %}{% set _ = menu.append(('shared-records', 'Family')) %}{% endif %}
   {%- set _ = menu.append(('records', 'Records')) %}
@@ -240,6 +257,21 @@
     {%- if person.has_family_rows %}The lighter lines are events in the family around {{ person.name }}: the births, marriages and deaths of parents, brothers and sisters, husbands or wives, and children, while {{ person.name }} was alive. Ages are worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
     {%- if person.lived %}{% if person.has_family_rows %} {% endif %}The list {% if person.timeline %}beside the timeline {% endif %}is where the records place {{ person.given }}, worked out from censuses and other dated records; a gap is years no record covers.{% endif %}</p>
   {% endif %}
+  {% if person.life_map %}
+  {#- The map of the places in the life (#606), turned on with
+      `page_sections: map`: vendor/fha-map.js draws the numbered pins from
+      the inline JSON; the numbered list is the same places as text, which
+      is what a reader without script, or a printer, gets. -#}
+  <section class="person-map" aria-labelledby="life-map">
+  <h3 id="life-map">Places in {{ person.given }}'s life</h3>
+  <div id="fha-person-map" class="map-canvas person-map-canvas" role="img" aria-label="Map of the places in {{ person.given }}'s life, numbered in order" hidden></div>
+  <ol class="person-map-stops">
+    {% for st in person.life_map.stops %}<li>{{ st.html }}, {{ st.years }}</li>
+    {% endfor %}
+  </ol>
+  <script type="application/json" id="fha-person-map-data">{{ person.life_map.json }}</script>
+  </section>
+  {% endif %}
   {% if workbench %}
   {#- No `persons` in data-wb-args: the fill below seeds the visible field, and
       collect() sends exactly what is on screen - a fixed arg would silently
@@ -292,7 +324,7 @@
   {%- endif %}
   {% endif %}
 
-  {% if person.stories_html or person.written_stories or workbench %}
+  {% if person.stories_html or person.written_stories or person.newspaper_stories or workbench %}
   <h2 id="stories">Stories{% if workbench %}
     <a class="wb-fix" href="#" data-wb-open="tpl-note" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">add&hellip;</a>{% endif %}</h2>
   {%- if workbench and person.stories_entries %}
@@ -304,11 +336,31 @@
        data-wb-args='{{ {"person_id": person.display_id, "section": "stories", "old_text": e.raw} | tojson }}'
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
-  {%- elif person.stories_html %}<div class="prose">{{ person.stories_html }}</div>{% elif workbench and not person.written_stories %}<p class="empty">(none yet)</p>{% endif %}
+  {%- elif person.stories_html %}<div class="prose">{{ person.stories_html }}</div>{% elif workbench and not person.written_stories and not person.newspaper_stories %}<p class="empty">(none yet)</p>{% endif %}
+  {#- The owner's written stories that mention this person (SPEC §17e) as
+      cards, and the newspaper clippings about them as a list of headlines.
+      Each list has its own heading only when the page has both (#606). -#}
+  {%- set both_kinds = person.written_stories and person.newspaper_stories %}
   {%- if person.written_stories %}
-  {#- The owner's written stories that mention this person (SPEC §17e). -#}
-  <ul class="story-list">
-    {% for s in person.written_stories %}<li><a href="{{ s.href }}">{{ s.title }}</a>{% if s.summary %} <span class="index-line">{{ s.summary }}</span>{% endif %}</li>{% endfor %}
+  {%- if both_kinds %}
+  <h3 id="written-stories">Written stories</h3>
+  {%- endif %}
+  <ul class="story-cards">
+    {% for s in person.written_stories %}<li><a class="story-card" href="{{ s.href }}">
+      <span class="story-card-title">{{ s.title }}</span>
+      {% if s.summary %}<span class="story-card-summary">{{ s.summary }}</span>{% endif %}
+      {% if s.years %}<span class="story-card-years">{{ s.years }}</span>{% endif %}
+    </a></li>
+    {% endfor %}
+  </ul>
+  {%- endif %}
+  {%- if person.newspaper_stories %}
+  {%- if both_kinds %}
+  <h3 id="newspaper-stories">Newspaper stories</h3>
+  {%- endif %}
+  <ul class="index-rows newspaper-stories">
+    {% for n in person.newspaper_stories %}<li class="index-row"><span class="index-year">{{ n.date }}</span><span class="index-main"><a href="{{ n.href }}">{{ n.title }}</a>{% if n.paper %}<span class="index-line">{{ n.paper }}</span>{% endif %}</span></li>
+    {% endfor %}
   </ul>
   {%- endif %}
   {% if workbench %}
@@ -526,8 +578,15 @@
   {%- endif %}
 </article>{% if person.has_play %}
 {% include "_recording_script.html" %}{% endif %}
-{%- if person.shared_records %}
+{%- if person.shared_records or person.life_map %}
 <script src="{{ root_prefix }}/vendor/d3.min.js"></script>
+{%- endif %}
+{%- if person.shared_records %}
 <script src="{{ root_prefix }}/vendor/fha-swarm.js"></script>
+{%- endif %}
+{%- if person.life_map %}
+<script src="{{ root_prefix }}/vendor/topojson-client.min.js"></script>
+<script src="{{ root_prefix }}/vendor/fha-world.js"></script>
+<script src="{{ root_prefix }}/vendor/fha-map.js"></script>
 {%- endif %}
 {% endblock %}
