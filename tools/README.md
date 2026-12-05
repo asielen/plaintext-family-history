@@ -75,7 +75,7 @@ One test at a time, the whole suite takes about an hour on a Windows machine. Sp
 py -3.14 -m pytest tests -q -n auto --dist loadscope
 ```
 
-`--dist loadscope` keeps each test class on one worker, so a class's shared setup (`setUpClass`) is built once. CI runs the suite this way. A test that writes to a fixed path (the system temp folder, a fixed port, a file in the repo) can collide with another worker, so give each test its own temp folder or port 0.
+`--dist loadscope` keeps each test class on one worker, so a class's shared setup (`setUpClass`) is built once. CI runs the suite this way, split across five parallel jobs (shards). `tests/ci_shards.py` gives each shard whole test files, balanced by the per-file times in `tests/ci_durations.json`, and `tests/test_ci_shards.py` checks that every test file is in exactly one shard. A new test file runs in whichever shard is lightest. When the shards drift out of balance, download the `junit-shard-*` artifacts from a recent CI run and refresh the times with `py -3.14 tests/ci_shards.py --update junit-shard-*.xml`. A test that writes to a fixed path (the system temp folder, a fixed port, a file in the repo) can collide with another worker, so give each test its own temp folder or port 0.
 
 Two scale checks build a made-up archive the size of a large real one: `ScaleTests` in `test_site_indexes.py` (2,000 people and 10,000 records) and `ThousandsOfPhotosTests` in `test_site_galleries.py` (2,500 photos). They take minutes, so neither CI nor a plain run includes them, and they show as skipped. Run them by name with `FHA_SCALE_TESTS=1` set after a change to how the index pages or galleries are split into pages:
 
