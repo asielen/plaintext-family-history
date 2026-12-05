@@ -251,6 +251,27 @@ class HomeSearchTests(unittest.TestCase):
         self.assertRegex(rule, r'align-self:\s*stretch')
 
 
+class ClaimsTableDateTests(unittest.TestCase):
+    """A date in a ledger table stays on one line ("1955-03-15", never
+    "1955-" over "03-15"); the long text columns wrap instead (#489)."""
+
+    def test_a_date_cell_never_wraps(self):
+        rule = _rule(_css(), 'table.claims .date-cell')
+        self.assertTrue(rule, 'table.claims .date-cell rule not found')
+        self.assertRegex(rule, r'white-space:\s*nowrap')
+
+    def test_the_claims_and_children_tables_mark_their_date_column(self):
+        source = (TEMPLATES / 'source.html').read_text(encoding='utf-8')
+        self.assertIn('<td class="date-cell">{{ c.date }}</td>', source)
+        self.assertIn('<th class="date-cell">Date</th>', source)
+        family = (TEMPLATES / 'family.html').read_text(encoding='utf-8')
+        self.assertIn('<td class="date-cell">{{ c.years }}</td>', family)
+
+    def test_a_narrow_screen_still_scrolls_the_table_sideways(self):
+        self.assertRegex(_rules_only(_css()),
+                         r'@media \(max-width: 40rem\) \{ table\.claims \{ display: block; overflow-x: auto; \} \}')
+
+
 class IconTests(unittest.TestCase):
     """Each icon is a drawing beside a word, hidden from screen readers, so
     the page reads the same without it."""

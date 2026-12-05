@@ -117,6 +117,8 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
   fha index --changed --dry-run
                              List what would be re-read, and why
   fha index --source S-xxxx  Update just one source (older form)
+  fha index --schedule-help  Show how to have --changed run by itself every
+                             night, with this archive's folder filled in
 
 A place, fha.yaml or a tools update still needs a full rebuild; a targeted
 update does one instead when it meets one, and says why.
@@ -136,6 +138,7 @@ The index is a disposable cache, always rebuildable from your files.
 | `--dry-run` | With ids or --changed: list what would be re-read and why, and change nothing |
 | `--source` `s-id` | Upsert only this source (incremental mode) |
 | `-v`, `--verbose` | Show progress, or with ids or --changed, each file re-read |
+| `--schedule-help` | Print how to run `fha index --changed` every night with Task Scheduler (Windows) or cron (Mac, Linux), with this archive's folder filled in. Sets nothing up itself |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha lint`

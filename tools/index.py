@@ -8,6 +8,7 @@ index.py - fha index: build the SQLite query surface.
   fha index --changed        Targeted update of every file changed since the
                              index last read it (the path manifest)
   fha index --source S-xxxx  Upsert one source (incremental, sub-second)
+  fha index --schedule-help  Print the nightly Task Scheduler / cron setup
 
 The index is a disposable SQLite cache - never authoritative, always rebuildable.
 SPEC §8.7, TOOLING §2.
@@ -51,6 +52,7 @@ import json
 import math
 import os
 import re
+import shlex
 import sqlite3
 import sys
 import tempfile
@@ -4004,6 +4006,8 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
   fha index --changed --dry-run
                              List what would be re-read, and why
   fha index --source S-xxxx  Update just one source (older form)
+  fha index --schedule-help  Show how to have --changed run by itself every
+                             night, with this archive's folder filled in
 
 A place, fha.yaml or a tools update still needs a full rebuild; a targeted
 update does one instead when it meets one, and says why.
@@ -4023,7 +4027,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_index_arguments(p)
-    p.set_defaults(func=_run_index)
+    p.set_defaults(func=_run_index_or_schedule_help)
 
 
 def _add_index_arguments(p: argparse.ArgumentParser) -> None:
@@ -4043,7 +4047,76 @@ def _add_index_arguments(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument('-v', '--verbose', action='store_true',
                    help='Show progress, or with ids or --changed, each file re-read')
+    p.add_argument('--schedule-help', action='store_true',
+                   help='Print how to run `fha index --changed` every night with '
+                        'Task Scheduler (Windows) or cron (Mac, Linux), with this '
+                        "archive's folder filled in. Sets nothing up itself")
     add_no_wait_argument(p)
+
+
+def schedule_help_text(archive_root: Path, *, windows: bool,
+                       python_dir: str | None = None) -> str:
+    """How to have the index refresh itself nightly, filled in for this archive.
+
+    Hand edits reach search and the timelines only when the index re-reads
+    them, and nobody remembers to run it. This prints the exact boxes to fill
+    in (Task Scheduler) or the one line to paste (cron); it never creates a
+    task itself, since that changes his computer, not his archive. `--no-wait`
+    makes a night when another fha command is busy a skip, never a pile-up.
+    `python_dir` goes first on cron's PATH, which is short and often lacks
+    the Python the launcher needs (a python.org or Homebrew install on a Mac).
+    """
+    root = str(archive_root)
+    tail = [
+        'With --no-wait, a night when another fha command is working on the '
+        'archive is skipped, and the next night catches up.',
+        'To check it ran: run `fha doctor`; its "index" line says fresh.',
+    ]
+    if windows:
+        launcher = archive_root / 'fha.cmd'
+        program = f'"{launcher}"' if ' ' in str(launcher) else str(launcher)
+        lines = [
+            'To refresh the index every night with Windows Task Scheduler:',
+            '  1. Open Task Scheduler from the Start menu and click Create Basic Task.',
+            '  2. Name it "Refresh family archive index", choose Daily, and pick a',
+            '     time the computer is usually on.',
+            '  3. Choose "Start a program" and fill in the three boxes:',
+            f'       Program/script:  {program}',
+            '       Add arguments:   index --changed --no-wait',
+            f'       Start in:        {root}',
+            '     (Start in takes no quotation marks.)',
+            '  4. Click Finish.',
+        ]
+        if not launcher.is_file():
+            lines.append('This folder has no fha.cmd yet; `fha update-tools` puts it back.')
+        lines += tail
+        lines.append('To turn it off: open Task Scheduler Library, right-click the task, '
+                     'and choose Disable (or Delete).')
+    else:
+        path = f'PATH={shlex.quote(python_dir)}:"$PATH" ' if python_dir else ''
+        lines = [
+            'To refresh the index every night at 2:30 a.m., run `crontab -e`, '
+            'paste this line at the end, then save and close:',
+            f'  30 2 * * * cd {shlex.quote(root)} && {path}./fha index --changed '
+            '--no-wait >/dev/null 2>&1',
+        ]
+        if not (archive_root / 'fha').is_file():
+            lines.append('This folder has no fha launcher yet; `fha update-tools` puts it back.')
+        lines += tail
+        lines.append('To turn it off: run `crontab -e` again and delete that line.')
+    return '\n'.join(lines)
+
+
+def _run_index_or_schedule_help(args: argparse.Namespace) -> int:
+    """`--schedule-help` only prints, so it never waits on the heavy-run lock."""
+    if not getattr(args, 'schedule_help', False):
+        return _run_index(args)
+    archive_root = resolve_root_arg(args, command='fha index')
+    if archive_root is None:
+        return EXIT_FAILURE
+    print(schedule_help_text(archive_root, windows=os.name == 'nt',
+                             python_dir=os.path.dirname(sys.executable) or None))
+    return EXIT_CLEAN
 
 
 def _say_reading_pages(count: int) -> None:
@@ -4218,7 +4291,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     )
     _add_index_arguments(parser)
     args = parser.parse_args(argv)
-    return _run_index(args)
+    return _run_index_or_schedule_help(args)
 
 
 if __name__ == '__main__':

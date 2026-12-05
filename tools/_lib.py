@@ -11450,7 +11450,7 @@ def _humanize_edtf_bound(s: str) -> str:
     a bracket-qualified bound, so 'about 1912' and the '1912' half of a
     '1912/1915' range go through the same month/day/decade logic.
 
-    A `~` (approximate - base.html's date-notation legend: "about this year -
+    A `~` (approximate - dates.html's date-notation legend: "about this year -
     close, but not exact") renders as an "about " prefix. A `?` (uncertain -
     the legend: "the year is probably right but has not been confirmed") once
     got the exact same "about " prefix, which quietly turned "not sure this is

@@ -115,7 +115,7 @@
   {% if source.claims %}
   <div class="table-scroll">
   <table class="claims">
-    <thead><tr><th><span class="visually-hidden">Compared with the person's page</span></th><th>What it says</th><th>Supports</th><th>Used on</th><th>Date</th><th>Place</th>{% if linked %}<th>Named</th><th>Status</th>{% endif %}{% if source.has_play %}<th>Listen</th>{% endif %}{% if workbench %}<th></th>{% endif %}</tr></thead>
+    <thead><tr><th><span class="visually-hidden">Compared with the person's page</span></th><th>What it says</th><th>Supports</th><th>Used on</th><th class="date-cell">Date</th><th>Place</th>{% if linked %}<th>Named</th><th>Status</th>{% endif %}{% if source.has_play %}<th>Listen</th>{% endif %}{% if workbench %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for c in source.claims %}
       <tr{% if workbench and c.parked %} class="wb-parked"{% elif workbench and c.status == 'suggested' %} class="wb-suggested"{% endif %}>
@@ -123,7 +123,7 @@
         <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</td>
         <td>{{ c.supports }}</td>
         <td>{{ c.used_on_html }}</td>
-        <td>{{ c.date }}</td>
+        <td class="date-cell">{{ c.date }}</td>
         <td>{{ c.place }}</td>{% if linked %}
         <td>{{ c.persons_html }}</td>
         <td><span class="status status-{{ c.status }}">{% if c.parked %}not sure yet{% else %}{{ c.status }}{% endif %}</span></td>{% endif %}{% if source.has_play %}
