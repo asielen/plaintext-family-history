@@ -986,7 +986,7 @@
     {
       "path": ".fha/tools/index.py",
       "category": "operating",
-      "sha256": "cff6669b8c3aa7d244f1f6e465f7950bde089fb06da87425d95821cfb95f367d",
+      "sha256": "7bec73e378ca47eaea0cd12004a7ffcfcebec8dba42ce86711d91b7a229a8007",
       "spec_version": "2.64",
       "src": "tools/index.py"
     },
@@ -1893,7 +1893,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "7340b87227ec7454ba46ed2c07442621be07ae8857d7e07f908a3a61a353e03d",
+      "sha256": "ea4bb05c826bb63db2a17f56c7c269e78a3b0faf8d21e50258306f85f7276f33",
       "spec_version": "2.64"
     },
     {
@@ -1960,14 +1960,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "d6973658d920d9baaac87324f4caef2a4ea9a681f68ae4862f4f436f579735bf",
+      "sha256": "8cc02aef35d347509129e3c1445eb4d4ec35024dec6774445c09dc684f8d3117",
       "spec_version": "2.64",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "a49e827ac783f855a4d69c9677fd2745409199bfb47006c0f2ecc9e33cff4a38",
+      "sha256": "c40945d226c41c058272011b9042e28121164fa76c0b66a8f9d43e65f7ca42d2",
       "spec_version": "2.64"
     },
     {

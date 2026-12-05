@@ -320,6 +320,60 @@ class GuardedCommandsTests(_ArchiveCase):
         self.assertFalse(self.lock.exists())
 
 
+
+class ScheduledRefreshTests(_ArchiveCase):
+    """A nightly `fha index --changed --no-wait` from Task Scheduler or cron
+    has no one at the keyboard: a busy night must end at once with exit 3 and
+    no question, and the setup help must print even while a run is busy."""
+
+    def _fha(self, *argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(TOOLS / 'fha.py'), *argv, '--root', str(self.root)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            encoding='utf-8', timeout=60)
+
+    def test_unattended_run_skips_a_busy_night_at_once(self) -> None:
+        holder = _start_holder(self.root, 'fha lint')
+        try:
+            run = self._fha('index', '--changed', '--no-wait')
+        finally:
+            _finish(holder)
+        self.assertEqual(run.returncode, _lib.EXIT_FAILURE)
+        self.assertIn('Nothing was done', run.stderr)
+        self.assertNotIn('Traceback', run.stderr)
+        self.assertEqual(run.stdout, '')
+
+    def test_schedule_help_prints_while_another_run_is_busy(self) -> None:
+        holder = _start_holder(self.root, 'fha lint')
+        try:
+            run = self._fha('index', '--schedule-help')
+        finally:
+            _finish(holder)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('index --changed --no-wait', run.stdout)
+        self.assertIn(str(self.root), run.stdout)
+
+    def test_task_scheduler_boxes_are_filled_in(self) -> None:
+        import index
+        root = Path('D:/Genealogy/Family Archive')
+        text = index.schedule_help_text(root, windows=True)
+        self.assertIn(f'Program/script:  "{root / "fha.cmd"}"', text)
+        self.assertIn('Add arguments:   index --changed --no-wait', text)
+        self.assertIn(f'Start in:        {root}\n', text)
+        self.assertIn('Disable', text)
+
+    def test_cron_line_quotes_the_folder_and_finds_python(self) -> None:
+        import shlex
+
+        import index
+        root = Path('/home/ann/Family Archive')
+        text = index.schedule_help_text(root, windows=False, python_dir='/usr/local/bin')
+        self.assertIn(f'cd {shlex.quote(str(root))} '
+                      '&& PATH=/usr/local/bin:"$PATH" ./fha index --changed --no-wait '
+                      '>/dev/null 2>&1', text)
+        self.assertIn('crontab -e', text)
+
+
 class ReusedNumberTests(_ArchiveCase):
     """A run killed hard leaves its lock; its number may then belong to
     another program, or to the next fha run itself."""
