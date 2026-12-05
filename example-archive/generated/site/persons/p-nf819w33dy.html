@@ -154,9 +154,12 @@
   
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
+  <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-hourglass" checked><label for="ftree-hourglass" class="ftree-label">Hourglass</label>
+  <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-descendants"><label for="ftree-descendants" class="ftree-label">Descendants</label>
+  
   <input type="checkbox" class="ftree-stepswitch" id="ftree-stepfam" checked><label for="ftree-stepfam" class="ftree-steplabel">Step-family</label>
   <div class="ftree-body">
-  <div class="ftree-view ftree-view-hourglass ftree-only" aria-label="Hourglass">
+  <div class="ftree-view ftree-view-hourglass" aria-label="Hourglass">
     <div class="ftree-scroll"><div class="ftree-hg">
       <div class="ftree-cell"><span class="ftree-node ftree-sex-m">Edwin Pryor<small>d. 1901</small></span></div>
       <div class="ftree-u"><div class="ftree-mline"><span>married 1895, first marriage</span></div><div class="ftree-stem"></div><div class="ftree-kids"><span class="ftree-node ftree-sex-f">Nora Pryor<small>b. 1896</small></span></div><p class="ftree-caption">Her child with Edwin</p></div>
@@ -166,6 +169,34 @@
       <div class="ftree-u ftree-stepfam"><div class="ftree-mline"><span>married 1898, his first marriage</span></div><div class="ftree-stem"></div><div class="ftree-kids"><span class="ftree-node ftree-step ftree-stepfam ftree-sex-m">Warren Calvin Hartley</span></div><p class="ftree-caption">Her stepchild</p></div>
       <div class="ftree-cell ftree-stepfam"><span class="ftree-node ftree-step ftree-stepfam ftree-sex-f">Harriet Frances Webb</span></div>
     </div></div>
+    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span class="ftree-stepfam">A dashed box is a stepchild or a husband&#39;s or wife&#39;s other family.</span></p>
+  </div>
+  <div class="ftree-view ftree-view-descendants" aria-label="Descendants">
+    <div class="ftree-row"><span class="ftree-node ftree-me ftree-sex-f">Louisa May Denton<small>d. 1948</small></span></div>
+    <div class="ftree-dgroup">
+      <p class="ftree-union-head"><span class="ftree-node ftree-sex-m">Edwin Pryor<small>d. 1901</small></span><span class="ftree-union-note">married 1895, first marriage</span></p>
+      <div class="ftree-dgrid">
+        <p class="ftree-dhead">Children</p><p class="ftree-dhead">Grandchildren</p>
+        <div class="ftree-dchild"><span class="ftree-node ftree-sex-f">Nora Pryor<small>b. 1896</small></span></div>
+        <div class="ftree-dkids"></div>
+      </div>
+    </div>
+    <div class="ftree-dgroup">
+      <p class="ftree-union-head"><span class="ftree-node ftree-sex-m">Calvin George Hartley</span><span class="ftree-union-note">married 1903, her second marriage</span></p>
+      <div class="ftree-dgrid">
+        <p class="ftree-dhead">Children</p><p class="ftree-dhead">Grandchildren</p>
+        <div class="ftree-dchild"><span class="ftree-node ftree-sex-f">Ada Jane Hartley</span></div>
+        <div class="ftree-dkids"></div>
+      </div>
+    </div>
+    <div class="ftree-dgroup ftree-stepfam">
+      <p class="ftree-union-head"><span class="ftree-node ftree-stepfam ftree-sex-m">Calvin George Hartley</span><span class="ftree-union-note">Her stepchildren, children of Calvin</span></p>
+      <div class="ftree-dgrid">
+        <p class="ftree-dhead">Children</p><p class="ftree-dhead">Grandchildren</p>
+        <div class="ftree-dchild"><span class="ftree-node ftree-step ftree-stepfam ftree-sex-m">Warren Calvin Hartley</span></div>
+        <div class="ftree-dkids"><span class="ftree-node ftree-step ftree-stepfam ftree-sex-f">Edith Louise Hartley</span></div>
+      </div>
+    </div>
     <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span class="ftree-stepfam">A dashed box is a stepchild or a husband&#39;s or wife&#39;s other family.</span></p>
   </div>
   </div><script>(function () {

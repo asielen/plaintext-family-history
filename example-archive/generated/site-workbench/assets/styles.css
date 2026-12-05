@@ -981,6 +981,11 @@ a.ftree-node:hover { border-color: var(--link); }
                     contain: inline-size; min-width: 0; }
 .ftree-hg-parents .ftree-row { flex-wrap: nowrap; margin-bottom: 0; width: max-content; }
 .ftree-hg-parents-start .ftree-row { align-self: flex-start; }
+/* The page gives the person's column with and without the step-family
+   cells on the left; unticking Step-family moves the parents with them. */
+.ftree-hg > .ftree-hg-parents { grid-column: var(--ftree-col); }
+.ftree-stepswitch:not(:checked) ~ .ftree-body .ftree-hg > .ftree-hg-parents { grid-column: var(--ftree-col-nostep); }
+.ftree-stepswitch:not(:checked) ~ .ftree-body .ftree-hg-parents-start-nostep .ftree-row { align-self: flex-start; }
 .ftree-hg > .ftree-cell, .ftree-hg > .ftree-u { grid-row: 2; }
 .ftree-cell { display: flex; justify-content: center; }
 .ftree-cell .ftree-node { min-height: 3.25rem; min-width: 8rem; }

@@ -12334,7 +12334,10 @@ class _SiteBuilder:
                                               unions, word))
         # Descendants earns its place only when it shows more than the
         # hourglass does: a grandchild, or a child's husband or wife.
-        if any(c['kids'] or c['spouses'] for u in desc_unions for c in u['children']):
+        # A stepchild's own family counts too: their group is in
+        # Descendants even when the person has no children of their own.
+        if any(c['kids'] or c['spouses'] for u in desc_unions
+               for c in [*u['children'], *(c for g in u['stepfam'] for c in g['children'])]):
             views.append(self._tree_descendants(me, desc_unions, word))
         chart = self._tree_chart_line(pid, node)
         if chart is not None:
@@ -12431,8 +12434,8 @@ class _SiteBuilder:
         two marriages would read as one of them.
 
         Returns {'key': 'hourglass', 'parents', 'line', 'me_col', 'extra',
-        'boxes'}; `me_col` is the grid column (from 1) the parents sit
-        over."""
+        'boxes'}; `me_col` is the grid column (from 1) the parents sit over,
+        and `me_col_nostep` the one with the step-family hidden."""
         marriages = [u for u in unions if u['kind'] == 'marriage']
         line: list[dict] = []
         extra: list[dict] = []
@@ -12457,7 +12460,11 @@ class _SiteBuilder:
                     'caption': kids_caption(u['spouse'], len(kids)), 'stepfam': False}
 
         def step_cells(groups: list, *, leftward: bool) -> list:
-            cells = []
+            # Each other marriage is [its rule][the other partner] going
+            # outward from the spouse. On the left that reads
+            # [partner][rule] left to right, and the marriages run outward,
+            # so the group order is reversed once and each pair once.
+            blocks = []
             for g in groups:
                 kids = [dict(c['box'], step=True, stepfam=True) for c in g['children']]
                 partner = dict(g['partner'], step=True, stepfam=True)
@@ -12465,8 +12472,10 @@ class _SiteBuilder:
                 pair = [{'type': 'union', 'label': g['label'], 'children': kids,
                          'caption': step_caption(len(kids)), 'stepfam': True},
                         {'type': 'box', 'box': partner, 'stepfam': True}]
-                cells.extend(reversed(pair) if leftward else pair)
-            return list(reversed(cells)) if leftward else cells
+                blocks.append(pair[::-1] if leftward else pair)
+            if leftward:
+                blocks.reverse()
+            return [c for b in blocks for c in b]
 
         def spouse_cell(u: dict) -> dict:
             boxes.append(u['spouse'])
@@ -12480,6 +12489,9 @@ class _SiteBuilder:
         else:
             right = marriages
         me_col = len(line) + 1
+        # With Step-family unticked the step cells on the left are hidden,
+        # so the person's column moves left; the parents follow it.
+        me_col_nostep = sum(1 for c in line if not c['stepfam']) + 1
         line.append({'type': 'box', 'box': me, 'stepfam': False})
         for i, u in enumerate(right):
             line += [union_cell(u), spouse_cell(u)]
@@ -12512,7 +12524,8 @@ class _SiteBuilder:
                 extra.append({'type': 'union', 'label': '', 'children': kids,
                               'caption': step_caption(len(kids)), 'stepfam': True})
         return {'key': 'hourglass', 'label': 'Hourglass', 'parents': parents,
-                'line': line, 'me_col': me_col, 'extra': extra, 'boxes': boxes}
+                'line': line, 'me_col': me_col, 'me_col_nostep': me_col_nostep,
+                'extra': extra, 'boxes': boxes}
 
     def _tree_descendants(self, me: dict, unions: list, word: str) -> dict:
         """The Descendants view: the person, then one group per marriage

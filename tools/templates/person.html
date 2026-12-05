@@ -421,7 +421,7 @@
     {%- if v.key == 'hourglass' %}
     <div class="ftree-scroll"><div class="ftree-hg">
       {%- if v.parents %}
-      <div class="ftree-hg-parents{% if v.me_col == 1 %} ftree-hg-parents-start{% endif %}" style="grid-column: {{ v.me_col }}"><div class="ftree-row">{% for b in v.parents %}{{ ftree_box(b) }}{% endfor %}</div><div class="ftree-stem"></div></div>
+      <div class="ftree-hg-parents{% if v.me_col == 1 %} ftree-hg-parents-start{% endif %}{% if v.me_col_nostep == 1 %} ftree-hg-parents-start-nostep{% endif %}" style="--ftree-col: {{ v.me_col }}; --ftree-col-nostep: {{ v.me_col_nostep }}"><div class="ftree-row">{% for b in v.parents %}{{ ftree_box(b) }}{% endfor %}</div><div class="ftree-stem"></div></div>
       {%- endif %}
       {%- for c in v.line %}
       {%- if c.type == 'box' %}
@@ -442,7 +442,7 @@
       <div class="ftree-dgrid">
         <p class="ftree-dhead">Children</p><p class="ftree-dhead">Grandchildren</p>
         {%- for r in g.rows %}
-        <div class="ftree-dchild">{{ ftree_box(r.box) }}{% if r.spouses %}<span class="ftree-spouses">married {% for s in r.spouses %}{% if s.kind == 'shown' %}<a href="{{ s.url }}">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}{% if not loop.last %}{{ ' and ' if loop.revindex == 2 else ', ' }}{% endif %}{% endfor %}</span>{% endif %}</div>
+        <div class="ftree-dchild">{{ ftree_box(r.box) }}{% if r.spouses %}<span class="ftree-spouses">married {% for s in r.spouses %}{% if s.kind == 'shown' %}<a href="{{ s.url }}">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}{% if s.hypothesis %} (unsourced hypothesis){% endif %}{% if not loop.last %}{{ ' and ' if loop.revindex == 2 else ', ' }}{% endif %}{% endfor %}</span>{% endif %}</div>
         <div class="ftree-dkids">{% for k in r.kids %}{{ ftree_box(k) }}{% endfor %}</div>
         {%- endfor %}
       </div>

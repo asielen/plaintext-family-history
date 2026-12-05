@@ -557,6 +557,73 @@ class TwoMarriagesTests(_Base):
         self.assertIn('<span>"Not recorded" is a parent', hour)
         self.assertIn('<span>Pale blue boxes', hour)
 
+    def _arthurs_first_family(self):
+        # Arthur had a first wife, Rose, and a son with her before Ida.
+        self._seed_person('p-1400000000', 'Rose Hale', surname='Hale', sex='F')
+        self._seed_person('p-2400000000', 'Early Penrose', surname='Penrose')
+        self._spouses(self.ARTHUR, 'p-1400000000', '1898-01-01')
+        self._parent('p-2400000000', self.ARTHUR)
+        self._parent('p-2400000000', 'p-1400000000')
+
+    def test_the_first_husbands_other_marriage_sits_between_its_two_partners(self):
+        # On the left the line reads [Rose][their rule, Early under it]
+        # [Arthur][his rule with Ida][Ida]: the other marriage's rule sits
+        # between its own two partners, never outside them.
+        self._family()
+        self._arthurs_first_family()
+        self._run(linked=False)
+        hour = self._view(self._tree(self.IDA), 'hourglass')
+        cells = re.findall(r'<div class="ftree-(cell|u)[^"]*">', hour)
+        self.assertEqual(cells[:5], ['cell', 'u', 'cell', 'u', 'cell'])
+        order = [hour.index(x) for x in ('Rose Hale', 'Early Penrose', 'Arthur Penrose',
+                                         'Her children with Arthur', 'ftree-me')]
+        self.assertEqual(order, sorted(order))
+
+    def test_the_parents_follow_her_when_the_step_family_is_hidden(self):
+        # Two step cells sit left of Arthur, so Ida is in column 5 with them
+        # and column 3 without them; the parents carry both and the
+        # stylesheet picks one by the Step-family box.
+        self._family()
+        self._arthurs_first_family()
+        self._seed_person('p-0100000000', 'Ida Father', surname='Castle')
+        self._parent(self.IDA, 'p-0100000000')
+        self._run(linked=False)
+        hour = self._view(self._tree(self.IDA), 'hourglass')
+        self.assertIn('style="--ftree-col: 5; --ftree-col-nostep: 3"', hour)
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertIn('.ftree-hg > .ftree-hg-parents { grid-column: var(--ftree-col); }', css)
+        self.assertIn('.ftree-stepswitch:not(:checked) ~ .ftree-body .ftree-hg > .ftree-hg-parents '
+                      '{ grid-column: var(--ftree-col-nostep); }', css)
+
+    def test_descendants_is_offered_for_a_stepchilds_family_alone(self):
+        # Mae married Harold and had no children; his son Carl has a wife
+        # and a son. Descendants still has something to show.
+        self._family()
+        self._seed_person('p-1500000000', 'Mae Orr', surname='Orr', sex='F')
+        self._spouses('p-1500000000', self.HAROLD, '1955-01-01')
+        self._run(linked=False)
+        tree = self._tree('p-1500000000')
+        self.assertIn('ftree-view-descendants', tree)
+        desc = self._view(tree, 'descendants')
+        self.assertIn('Owen Lindqvist', desc)
+        self.assertIn('Her stepchildren', desc)
+
+    def test_a_guessed_marriage_of_a_child_says_it_is_a_guess(self):
+        # Workbench: Paul's record guesses a second wife with no source. The
+        # Descendants row must not read as a recorded marriage.
+        self._family()
+        self._seed_person('p-4700000000', 'Guess Wife', surname='Guess', sex='F')
+        path = next((self.archive_root / 'people').glob(f'*{self.PAUL}.md'))
+        path.write_text(f'---\nid: {self.PAUL}\nname: Paul Penrose\nrelationships:\n'
+                        '  - to: "[[p-4700000000|Guess Wife]]"\n    type: spouse\n'
+                        '    status: hypothesis\n---\n# Paul\n', encoding='utf-8', newline='')
+        self._run(linked=True, workbench=True)
+        desc = self._view(self._tree(self.IDA), 'descendants')
+        row = desc[desc.index('Paul Penrose'):]
+        row = row[:row.index('</span>', row.index('ftree-spouses'))]
+        self.assertIn('Guess Wife</a> (unsourced hypothesis)', row)
+        self.assertNotRegex(row, r'Helen Dorsey</a> \(unsourced')
+
     def test_one_marriage_with_both_parents_keeps_the_rule_on_the_person(self):
         # The common case: a man with both parents and one wife. The parents
         # must not widen his column (or the marriage rule stops short of his
@@ -572,7 +639,8 @@ class TwoMarriagesTests(_Base):
             self._parent(kid, par)
         self._run(linked=False)
         hour = self._view(self._tree('p-aaaaaaaaaa'), 'hourglass')
-        self.assertIn('<div class="ftree-hg-parents ftree-hg-parents-start" style="grid-column: 1">',
+        self.assertIn('<div class="ftree-hg-parents ftree-hg-parents-start ftree-hg-parents-start-nostep" '
+                      'style="--ftree-col: 1; --ftree-col-nostep: 1">',
                       hour)
         order = [hour.index(x) for x in ('Caleb Hartley', 'Chastina Reed', 'ftree-me',
                                          'married 1871', 'Calvin Hartley', 'Margaret Cole')]
