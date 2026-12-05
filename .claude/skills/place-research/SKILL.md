@@ -24,6 +24,7 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
 - **Long prose goes on the place's page, in AI-DRAFT markers.** The registry's `notes:` holds a line or two; anything longer (what the town was, the story of the house) goes on the place's page (SPEC §15), which the human accepts with `fha confirm draft <l-id>`. A place with no page gets one only on his yes.
 - **The page's generated parts are the tools'.** Never write between a `<!-- GENERATED-BEGIN … -->` and its `<!-- GENERATED-END … -->` (the facts under the title, and the lists under `## Who was here`, `## Through the years` and `## Sources`), and leave the purpose block at the top as it is.
 - **Respect privacy** on any person you cross-link into place notes or a page.
+- **A place's `kind:` comes from the list.** Use one word from SPEC §15's list of place kinds, or from the owner's `place_kinds:` in `fha.yaml`. When none fits, propose the word you would add and why, and add it to `place_kinds:` only on his yes. Never invent a kind and never change one he wrote.
 
 ## Flow
 
@@ -33,7 +34,9 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
                                       #   micro-places (within: children), existing history:
    fha find <l-id>                    # the registry entry + every reference
    ```
-   Read what's already in `places.yaml` for this `l-id` (its `hierarchy`, `alt_names`, existing `history:` entries) so you extend it and never overwrite it.
+   Read what's already in `places.yaml` for this `l-id` (its `hierarchy`, `alt_names`, `kind`, existing `history:` entries) so you extend it and never overwrite it.
+
+1b. **Say what the place is, if it has no `kind:`.** Pick the word from the list (`country`, `state`, `county`, `township`, `district`, `town`, `neighborhood`, `address`, `farm`, `cemetery`, `church`, `school`, `hospital`, `institution`, `military`, `station`, `park`, `business`, plus any in `fha.yaml`'s `place_kinds:`) and tell him: "Fairview Cemetery is a cemetery; shall I write that?" On his yes, add one `kind: cemetery` line to the entry, under its `name:`. When no word fits (a mill, a ferry), say which word you would add to `place_kinds:` and why, and add it there and on the place only on his yes. For a whole registry at once, `fha places suggest-kinds` lists a word for every place with none; read it with him and run it with `--write` on his yes.
 
 2. **Draft dated `history:` entries and place notes.** Add to the place's `history:` list the dated name and jurisdiction changes, each as a period plus what it was called or governed by:
    ```yaml
@@ -97,7 +100,8 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
 - Registry entries are minted or merged via `fha confirm place`, never by hand-editing `places.yaml`.
 - Dated `history:`, place notes and page prose read as context; a bare fact still carries a source.
 - A place page is made only on the human's yes (`fha places page`). Everything written on it sits in AI-DRAFT markers until `fha confirm draft <l-id>`, and nothing is written inside its GENERATED regions or its purpose block.
-- Extend existing registry entries; never overwrite a human's `hierarchy`/`alt_names`/`notes`.
+- Extend existing registry entries; never overwrite a human's `hierarchy`/`alt_names`/`notes`/`kind`.
+- A `kind:` is a word from the list or from `place_kinds:`; a new word is proposed, never invented.
 - Any record ID written into place notes or history prose is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured registry fields and tool arguments (_STANDARD.md §11).
 - Place notes, page prose and `history:` prose keep each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
 

@@ -438,6 +438,8 @@ from _lib import (
     PlaceRestriction,
     SharedPlaceNames,
     place_restriction_words,
+    place_kind_words,
+    place_kind_heading,
     restricted_places,
     PLACE_PAGE_PUBLISHED_SECTIONS,
     place_page_path,
@@ -6299,7 +6301,7 @@ class _SiteBuilder:
         ):
             self.source_meta[row['id']] = row
         for row in self.conn.execute(
-            'SELECT id, name, hierarchy, within, lat, lon, notes FROM places'
+            'SELECT id, name, hierarchy, within, lat, lon, notes, kind FROM places'
         ):
             self.place_meta[row['id']] = row
             self.place_names[row['id']] = row['name'] or ''
@@ -15199,6 +15201,39 @@ class _SiteBuilder:
                            'href': href})
         return crumbs
 
+    def _place_where(self, lid: str) -> list[str]:
+        """The places above a place, nearest first, as its trail names them
+        (`_place_crumbs`): the registered places it sits `within:`, then the
+        parts of the outermost one's `hierarchy:` above it. A shared build
+        leaves out a place it holds back, as the trail does."""
+        chain: list[str] = []
+        seen = {lid}
+        up = self.place_meta[lid]['within']
+        while up:
+            up = normalize_id(str(up))
+            if up in seen or up not in self.place_meta:
+                break
+            seen.add(up)
+            chain.append(up)
+            up = self.place_meta[up]['within']
+        top = chain[-1] if chain else lid
+        parts = [x.strip() for x in str(self.place_meta[top]['hierarchy'] or '').split(',')
+                 if x.strip()]
+        names = [str(self.place_meta[u]['name'] or '') for u in chain
+                 if self.linked or self._public_place(u) == u]
+        return [n for n in names if n] + parts[1:]
+
+    def _place_kind_line(self, lid: str) -> str:
+        """What a place is, under its name on its page: its `kind:` word with
+        a capital, then the two places nearest above it ("Cemetery, Breton
+        County, Kansas"). Empty when the place has no kind. The word is
+        shown as written in the registry, on the list or not (lint W202 is
+        where an off-list word is named)."""
+        kind = str(self.place_meta[lid]['kind'] or '').strip()
+        if not kind:
+            return ''
+        return ', '.join([kind[:1].upper() + kind[1:]] + self._place_where(lid)[:2])
+
     def _place_page_prose(self, lid: str, name: object) -> dict:
         """What a relative reads about the place in the owner's own words:
         the `## Description`, `## Biography` and `## Stories` of its place
@@ -15539,6 +15574,7 @@ class _SiteBuilder:
         name = row['name'] or fmt_id_display(lid)
         ctx = {
             'display_id': fmt_id_display(lid), 'name': name,
+            'kind_line': self._place_kind_line(lid),
             'cite_name': row['hierarchy'] or name,
             'crumbs': self._place_crumbs(lid, page_dir),
             'summary_html': summary_html,
@@ -20033,8 +20069,42 @@ class _SiteBuilder:
         total = strip(tree)
         self._write_page(self.out_dir / 'places.html', 'places.html', {
             'root_prefix': '.', 'linked': self.linked, 'tree': tree,
+            'kind_groups': self._place_kind_groups(),
             'count_text': _index_count_text(total, total, ('place', 'places')),
             'has_map': self._map_data() is not None, 'nav_current': 'places'})
+
+    def _place_kind_groups(self) -> list[dict]:
+        """The Places index's second list: every place with a page under
+        what it is (SPEC §15 `kind:`), one group per kind in the order of
+        the list of place kinds (the built-in words, then the owner's
+        `place_kinds:`), then any other word written, A to Z, then "Other
+        places" for those with no kind. Each place shows the two places
+        nearest above it and the people and records its page lists, as the
+        tree counts them. Empty when no place on this build has a kind, so
+        an archive that has not given kinds sees the tree alone."""
+        entries = self._search_entries()
+        shown_people = {_href_id(e['href']) for e in entries['people']}
+        shown_sources = {_href_id(e['href']) for e in entries['sources']}
+        by_kind: dict[str, list[dict]] = {}
+        for lid in self.place_pages:
+            kind = str(self.place_meta[lid]['kind'] or '').strip()
+            pids, sids = self._place_tally.get(lid, (set(), set()))
+            by_kind.setdefault(kind, []).append({
+                'name': str(self.place_meta[lid]['name'] or fmt_id_display(lid)),
+                'href': f'places/{_page_filename(lid)}',
+                'where': ', '.join(self._place_where(lid)[:2]),
+                'people': len(pids & shown_people), 'sources': len(sids & shown_sources)})
+        if not any(by_kind):
+            return []
+        words, _warning = place_kind_words(self.fha_config)
+        order = [w for w in words if w in by_kind]
+        order += sorted((k for k in by_kind if k and k not in words), key=_index_plain)
+        groups = []
+        for kind in order + ([''] if '' in by_kind else []):
+            places = sorted(by_kind[kind], key=lambda p: (_index_plain(p['name']), p['href']))
+            groups.append({'heading': place_kind_heading(kind) if kind else 'Other places',
+                           'places': places})
+        return groups
 
     # - the statistics page (`site: statistics: true`) -
 

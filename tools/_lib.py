@@ -491,6 +491,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 clustering key `fha places candidates` groups
 #                                 unlinked place_text with (moved here from
 #                                 places.py so claim.py can reuse it - #79 pt.3)
+#    PLACE_KINDS, place_kind_key, place_kind_words, place_kind_heading - a place's
+#                                 `kind:` word, the list it is chosen from (plus
+#                                 fha.yaml place_kinds:), its Places index heading
 #    read_places_registry      - places/places.yaml parsed to (rows, error);
 #                                 never raises - error is None on a clean read
 #                                 or a missing file, set only when the file
@@ -3517,7 +3520,10 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # 20: claims.value_org, the organization a claim names (a lodge, a regiment),
 # so the site can list a town's organizations and search can find them. A
 # v19 index has no column, so bump to force the rebuild.
-INDEX_SCHEMA_VERSION = 20
+# 21: places.kind, the registry's `kind:` word (SPEC §15), so the site can
+# say what a place is and group the Places index by it. A v20 index has no
+# column, so bump to force the rebuild.
+INDEX_SCHEMA_VERSION = 21
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -11494,6 +11500,77 @@ def place_part_key(text: str | None) -> str:
     while len(tokens) > 1 and tokens[-1] in PLACE_DIVISION_WORDS:
         tokens.pop()
     return ' '.join(tokens)
+
+
+# The words a place's `kind:` may say (SPEC §15), in the order the Places
+# index lists its groups: largest first, then buildings and grounds. The
+# owner adds words of his own with `place_kinds:` in fha.yaml
+# (`place_kind_words`); lint W202 names any other word.
+PLACE_KINDS = (
+    'country', 'state', 'county', 'township', 'district', 'town',
+    'neighborhood', 'address', 'farm', 'cemetery', 'church', 'school',
+    'hospital', 'institution', 'military', 'station', 'park', 'business',
+)
+
+# How the Places index heads each built-in group. An owner's own word is
+# headed by the word itself, capitalised.
+PLACE_KIND_HEADINGS = {
+    'country': 'Countries', 'state': 'States and provinces', 'county': 'Counties',
+    'township': 'Townships', 'district': 'Districts', 'town': 'Towns and cities',
+    'neighborhood': 'Neighborhoods', 'address': 'Addresses', 'farm': 'Farms',
+    'cemetery': 'Cemeteries', 'church': 'Churches', 'school': 'Schools',
+    'hospital': 'Hospitals', 'institution': 'Institutions',
+    'military': 'Forts, camps and bases', 'station': 'Stations', 'park': 'Parks',
+    'business': 'Businesses',
+}
+
+
+def place_kind_key(value: object) -> str | None:
+    """A place's `kind:` as the tools compare it: trimmed, inner spaces
+    collapsed, lowercase ("Cemetery " reads as "cemetery"). None for no kind
+    (missing, blank, null) and for a value that is not text (a list, a
+    mapping, a number), which lint W202 names."""
+    if not isinstance(value, str):
+        return None
+    key = ' '.join(value.split()).casefold()
+    return key or None
+
+
+def place_kind_words(fha_config: dict | None) -> tuple[list[str], str | None]:
+    """Every word a place's `kind:` may say: the built-in `PLACE_KINDS`,
+    then the owner's own `place_kinds:` from fha.yaml in his order, each
+    once and lowercase. Returns `(words, warning)`: a `place_kinds:` that is
+    not a list of words is left out with a plain warning (lint W202 shows
+    it), and the built-in words still count."""
+    words = list(PLACE_KINDS)
+    raw = (fha_config or {}).get('place_kinds') if isinstance(fha_config, dict) else None
+    if raw is None:
+        return words, None
+    example = 'for example\n  place_kinds: [mill, ferry]'
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return words, (f'place_kinds in fha.yaml should be a list of words ({example}). '
+                       'Until it is, only the built-in place kinds count.')
+    bad: list[str] = []
+    for entry in raw:
+        key = place_kind_key(entry)
+        if key is None:
+            if entry is not None:
+                bad.append(repr(entry))
+            continue
+        if key not in words:
+            words.append(key)
+    warning = None
+    if bad:
+        warning = (f'place_kinds in fha.yaml lists {", ".join(bad)}, which is not a word '
+                   f'({example}). It is left out; the other words still count.')
+    return words, warning
+
+
+def place_kind_heading(kind: str) -> str:
+    """The Places index heading for one kind word."""
+    return PLACE_KIND_HEADINGS.get(kind) or (kind[:1].upper() + kind[1:])
 
 
 _PLACES_REGISTRY_EXAMPLE = '- id: L-0123456789\n  name: Fairview'

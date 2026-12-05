@@ -279,6 +279,8 @@ from _lib import (
     question_priority,
     parse_filename,
     read_places_registry,
+    place_kind_key,
+    place_kind_words,
     is_place_page,
     place_frontmatter_lines,
     place_note_stem,
@@ -436,6 +438,8 @@ configure_utf8_stdout()
 #                                  that is now a page of its own
 #    _check_hand_edited_regions  - W201: a GENERATED region changed by hand since
 #                                  the tools last wrote it (the refresh rewrites it)
+#    _check_place_kinds          - W202: a place kind: not on the list (built-in
+#                                  words plus fha.yaml place_kinds:)
 #    _check_site_photo_marks     - W194-W197: a photo marked for the family site with
 #                                  no home, an unused site album, a bad RELATED: code,
 #                                  a hand-picked photo RELATED: to a living person
@@ -5064,6 +5068,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W201: a GENERATED region changed by hand since the tools last wrote it
     _check_hand_edited_regions(registry, findings)
 
+    # W202: a place kind that is not on the list of place kinds
+    _check_place_kinds(registry, findings)
+
     # W183, W184: documents loose or left behind where `fha reorganize`
     # would move them (SPEC §12.1)
     _check_source_folders(registry, findings)
@@ -6308,6 +6315,42 @@ def _check_home_links(registry, findings: list) -> None:
     moved = home_moved_section_links(_read_text_quietly(path))
     if moved:
         findings.append(Finding('W', 'W200', path, home_moved_section_message(moved)))
+
+
+# ── W202: a place kind that is not on the list (SPEC §15) ───────────────────
+
+def _check_place_kinds(registry, findings: list) -> None:
+    """W202: a place's `kind:` that is not one of the place kinds (the
+    built-in `PLACE_KINDS` plus the owner's `place_kinds:` in fha.yaml,
+    compared without case), or is not a single word of text; and a
+    `place_kinds:` in fha.yaml that is not a list of words. A place with no
+    kind is fine. The word is the owner's: nothing rewrites it, and the site
+    shows it as written. Report only."""
+    words, warning = place_kind_words(registry.fha_config)
+    if warning:
+        findings.append(Finding('W', 'W202', registry.archive_root / 'fha.yaml', warning))
+    allowed = set(words)
+    listed = ', '.join(words)
+    places_path = registry.archive_root / 'places' / 'places.yaml'
+    for pid, row in sorted(registry.place_rows.items()):
+        raw = row.get('kind')
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            continue
+        name = str(row.get('name') or '').strip()
+        label = f'{pid} ({name})' if name else pid
+        key = place_kind_key(raw)
+        if key is None:
+            findings.append(Finding('W', 'W202', places_path,
+                f'Place {label} has kind: {raw!r}, which is not a single word. Give it one '
+                f'word from the list of place kinds: {listed}. Or leave kind: out.'))
+            continue
+        if key in allowed:
+            continue
+        findings.append(Finding('W', 'W202', places_path,
+            f'Place {label} has kind: {raw.strip()}, which is not on the list of place '
+            f'kinds. Change it to one of these: {listed}. Or, to keep "{key}" as a kind '
+            f'of your own, add it to fha.yaml as a line reading place_kinds: [{key}] '
+            '(add it to that list if the line is already there).'))
 
 
 # ── W201: a hand edit inside a GENERATED region (SPEC §2 principle 6) ────────

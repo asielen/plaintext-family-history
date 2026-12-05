@@ -1018,10 +1018,13 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places edit-note l-id --old-text "..." --text "..."  Rewrite one existing note
                                      (--old-text is the note's whole paragraph)
   fha places page l-id [--dry-run]   Give a place a page of its own to write in
+  fha places suggest-kinds [--write] Suggest what each place is (town, cemetery,
+                                     address...) for places with no kind yet
 
 "Am I spelling this town three different ways?", "which place should become a
 real entry?", "fill in the coordinates for these towns", "move the pin",
-"note what I found out about this town", "I want to write up the family home."
+"note what I found out about this town", "I want to write up the family home",
+"which of my places are cemeteries?"
 ```
 
 | Argument | What it does |
@@ -1130,6 +1133,19 @@ Make the page for one place: places/{name}_{l-id}.md, a file of your own for wha
 | `l-id` | The place to make the page for. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Say what would be written, and write nothing. |
+
+### `fha places suggest-kinds`
+
+Suggest a kind (town, cemetery, address...) for places with none
+
+```text
+Suggest what each place is, for every place in places/places.yaml with no kind yet: its name says most of it ("Fairview Cemetery" is a cemetery, "214 N 5th St" an address), and its hierarchy the rest (one part is a country, two a state, a place under a county or state a town). Shows the list and writes nothing. With --write it asks once, then adds the kinds. A kind already written is never changed, and comments in places.yaml stay as they are.
+```
+
+| Argument | What it does |
+|---|---|
+| `--write` | Add the suggested kinds to places/places.yaml after one yes. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha gedcom`
 
