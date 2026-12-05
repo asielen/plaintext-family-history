@@ -680,6 +680,33 @@ class ReaderEntryPointTest(unittest.TestCase):
             self.assertIn(doc, shipped, f'fha.yaml names {doc}, which no archive has')
 
 
+class GeneratedFilesWriteLfTests(unittest.TestCase):
+    """The files scaffold.py generates are written with LF line endings.
+
+    A Windows contributor who regenerated manifest.json got a file full of
+    CRLF line endings that git then warned about and that had to be fixed by
+    hand before committing. The repo pins *.json to LF (.gitattributes), so
+    the generated file must match on every platform. The version stamp an
+    archive keeps (and may commit) follows the same rule.
+    """
+
+    def test_write_manifest_writes_lf_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = _make_fake_repo(Path(td) / 'repo')
+            path = scaffold._write_manifest(repo)
+            data = path.read_bytes()
+        self.assertIn(b'\n', data)
+        self.assertNotIn(b'\r\n', data)
+
+    def test_version_stamp_writes_lf_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            archive = Path(td)
+            scaffold._write_version_stamp(archive, {'tools_version': 'x', 'spec_version': '1'})
+            data = (archive / scaffold.VERSION_FILE).read_bytes()
+        self.assertIn(b'\n', data)
+        self.assertNotIn(b'\r\n', data)
+
+
 @unittest.skipUnless((ROOT / '.git').exists(), 'requires a git checkout')
 class ManifestChecksumMatchesGitBlobTests(unittest.TestCase):
     """Postmortem for a manifest checksum that disagreed with git itself.
