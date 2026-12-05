@@ -55,6 +55,11 @@ class TheListTests(unittest.TestCase):
         self.assertIsNone(warning)
         self.assertEqual(words, OWNER_LIST + ['mill', 'ferry'])
 
+    def test_words_written_without_brackets_are_a_list(self) -> None:
+        words, warning = place_kind_words({'place_kinds': 'mill, Ferry'})
+        self.assertIsNone(warning)
+        self.assertEqual(words, OWNER_LIST + ['mill', 'ferry'])
+
     def test_a_place_kinds_that_is_not_a_list_is_named_and_the_list_still_counts(self) -> None:
         words, warning = place_kind_words({'place_kinds': {'mill': True}})
         self.assertEqual(words, OWNER_LIST)
@@ -81,7 +86,9 @@ class IndexKindTests(unittest.TestCase):
                 got = dict(conn.execute('SELECT id, kind FROM places'))
             finally:
                 conn.close()
-        self.assertEqual(got, {'l-a1b2c3d4e5': 'cemetery', 'l-b2c3d4e5f6': None,
+        # Kept as written (trimmed) so the site shows the owner's word; the
+        # tools fold it only to compare.
+        self.assertEqual(got, {'l-a1b2c3d4e5': 'Cemetery', 'l-b2c3d4e5f6': None,
                                'l-c3d4e5f6g7': None})
 
 
@@ -132,6 +139,12 @@ class LintW202Tests(unittest.TestCase):
         self._config('place_kinds: [Mill, ferry]\n')
         self.assertEqual(self._w202(), [])
 
+    def test_words_written_without_brackets_in_fha_yaml_are_accepted(self) -> None:
+        self._places('- id: l-a1b2c3d4e5\n  name: Hartley Mill\n  kind: mill\n'
+                     '- id: l-b2c3d4e5f6\n  name: Breton Ferry\n  kind: Ferry\n')
+        self._config('place_kinds: mill, ferry\n')
+        self.assertEqual(self._w202(), [])
+
     def test_a_kind_that_is_not_one_word_of_text_is_named(self) -> None:
         self._places('- id: l-a1b2c3d4e5\n  name: Fairview\n  kind: [town, county]\n')
         found = self._w202()
@@ -154,40 +167,77 @@ class SuggestRuleTests(unittest.TestCase):
         return hit[0] if hit else None
 
     def test_name_rules(self) -> None:
-        cases = {
-            'Fairview Cemetery': 'cemetery',
-            'Mount Hope Memorial Park': 'cemetery',
-            'Hartley Mausoleum': 'cemetery',
-            'First Baptist Church': 'church',
-            "St. Mary's Chapel": 'church',
-            'Fairview High School': 'school',
-            'Breton University': 'school',
-            'Plains College': 'school',
-            'Fort Breton': 'military',
-            'Camp Funston': 'military',
-            'Breton County Hospital': 'hospital',
-            'Elm Grove Sanitarium': 'hospital',
-            'Plains Junction Depot': 'station',
-            'Union Station': 'station',
-            'Riverside Park': 'park',
-            '214 N 5th St': 'address',
-            'Elm Street': 'address',
-            'Church Street': 'address',   # a street word at the end wins
-            'Park Avenue': 'address',
-            'Old Mill Road': 'address',
-            'Sunset Drive': 'address',
-            'Washington Township': 'township',
-            'Breton County': 'county',
-            'Breton Co.': 'county',
-        }
-        for name, want in cases.items():
+        # (name, hierarchy above the name or None, within Fairview?, kind)
+        in_town = ', Fairview, Breton County, Kansas, USA'
+        town_level = ', Breton County, Kansas, USA'
+        cases = [
+            ('Fairview Cemetery', None, True, 'cemetery'),
+            ('Mount Hope Memorial Park', None, True, 'cemetery'),
+            ('Hartley Mausoleum', None, True, 'cemetery'),
+            ('Mount Calvary Cemetery', in_town, False, 'cemetery'),
+            ('Oak Grove Cemetery', town_level, False, 'cemetery'),   # last word: strong
+            ('First Baptist Church', None, True, 'church'),
+            ("St. Mary's Chapel", None, True, 'church'),
+            ('Fairview High School', None, True, 'school'),
+            ('Breton University', town_level, False, 'school'),
+            ('Plains College', None, True, 'school'),
+            ('Fort Breton', None, True, 'military'),
+            ('Camp Funston', None, True, 'military'),
+            ('Breton County Hospital', town_level, False, 'hospital'),
+            ('Elm Grove Sanitarium', None, True, 'hospital'),
+            ('Plains Junction Depot', town_level, False, 'station'),
+            ('Union Station', ', Kansas City, Jackson County, Missouri, USA', False, 'station'),
+            ('Riverside Park', None, True, 'park'),
+            ('Hartley Homestead', None, True, 'farm'),
+            ('214 N 5th St', None, True, 'address'),
+            ('Elm Street', None, True, 'address'),
+            ('Church Street', None, True, 'address'),   # a street word at the end wins
+            ('School House Road', None, True, 'address'),
+            ('Park Avenue', None, True, 'address'),
+            ('Sunset Drive', None, True, 'address'),
+            ('Washington Township', town_level, False, 'township'),
+            ('Fairview Township', town_level, False, 'township'),
+            ('Breton County', ', Kansas, USA', False, 'county'),
+            ('Breton Co.', ', Kansas, USA', False, 'county'),
+            ('St. John the Baptist Parish', ', Louisiana, USA', False, 'county'),
+            # A keyword that starts a town's name is part of the name: no guess.
+            ('Fort Scott', ', Bourbon County, Kansas, USA', False, None),
+            ('Fort Wayne', ', Allen County, Indiana, USA', False, None),
+            ('Park City', ', Summit County, Utah, USA', False, None),
+            ('Oak Park', ', Cook County, Illinois, USA', False, None),
+            ('Chapel Hill', ', Orange County, North Carolina, USA', False, None),
+            ('College Station', ', Brazos County, Texas, USA', False, None),
+            ('Homestead', ', Miami-Dade County, Florida, USA', False, None),
+            ('Camp Hill', ', Cumberland County, Pennsylvania, USA', False, None),
+            # "County" or "Co." that does not name a county.
+            ('County Road 12', None, True, None),
+            ('Smith & Co.', None, True, None),
+        ]
+        for name, above, within, want in cases:
             with self.subTest(name=name):
-                self.assertEqual(self._kind(name, 'X, Breton County, Kansas, USA'), want)
+                hierarchy = name + above if above else None
+                self.assertEqual(
+                    self._kind(name, hierarchy, 'l-7c1a9f4e22' if within else None), want)
 
     def test_hierarchy_depth(self) -> None:
         self.assertEqual(self._kind('USA', 'USA'), 'country')
         self.assertEqual(self._kind('Kansas', 'Kansas, USA'), 'state')
+        self.assertEqual(self._kind('Ontario', 'Ontario, Canada'), 'state')
         self.assertEqual(self._kind('Fairview', 'Fairview, Breton County, Kansas, USA'), 'town')
+        self.assertEqual(self._kind('Kansas City', 'Kansas City, Jackson County, Missouri, USA'),
+                         'town')
+        self.assertEqual(self._kind('Wola Mala', 'Wola Mala, Suwalki County, Podlaskie, Poland'),
+                         'town')
+        # Two parts under a country with no states: a town or a region; no guess.
+        self.assertIsNone(self._kind('Bergen', 'Bergen, Norway'))
+        self.assertIsNone(self._kind('Dublin', 'Dublin, Ireland'))
+        # Under a town (house, part of town, farm): no guess, and never "town".
+        self.assertIsNone(self._kind('Oak Hill', 'Oak Hill, Fairview, Breton County, Kansas, USA'))
+
+    def test_the_town_reason_names_what_it_sits_under(self) -> None:
+        _kind, reason = places.suggest_place_kind(
+            'Fairview', 'Fairview, Breton County, Kansas, USA', None)
+        self.assertIn('Breton County', reason)
 
     def test_town_only_when_nothing_else_says_and_it_sits_under_a_county_or_state(self) -> None:
         # A place inside another with no word in its name could be a house,
@@ -301,10 +351,68 @@ class SuggestKindsCommandTests(unittest.TestCase):
         self.assertEqual(result['written'], 2)
         self.assertIn('Fairview Cemetery', '\n'.join(result['messages']))
 
+    def _write_registry(self, text: str) -> None:
+        self.path.write_bytes(text.encode('utf-8'))
+
+    def test_a_comment_on_an_empty_kind_line_is_kept(self) -> None:
+        self._write_registry('- id: l-a1b2c3d4e5\n  name: Oak Grove Cemetery\n'
+                             '  kind:        # not sure yet - ask Aunt Rose\n'
+                             '  within: l-7c1a9f4e22\n')
+        self._run(write=True, answer=True)
+        self.assertEqual(self.path.read_text(encoding='utf-8'),
+                         '- id: l-a1b2c3d4e5\n  name: Oak Grove Cemetery\n'
+                         '  kind: cemetery        # not sure yet - ask Aunt Rose\n'
+                         '  within: l-7c1a9f4e22\n')
+
+    def test_an_id_on_two_entries_is_never_written(self) -> None:
+        reg = ('- id: l-7c1a9f4e22\n  name: Fairview\n'
+               '  hierarchy: Fairview, Breton County, Kansas, USA\n'
+               '- id: l-b2c3d4e5f6\n  name: Oak Hill\n  within: l-7c1a9f4e22\n'
+               '- id: l-b2c3d4e5f6\n  name: Riverside Cemetery\n  within: l-7c1a9f4e22\n')
+        self._write_registry(reg)
+        result, _asked = self._run(write=True, answer=True)
+        text = self.path.read_text(encoding='utf-8')
+        self.assertEqual(text, reg.replace('  name: Fairview\n', '  name: Fairview\n  kind: town\n'))
+        self.assertEqual([p['place_id'] for p in result['proposals']], ['l-7c1a9f4e22'])
+        said = '\n'.join(result['messages'])
+        self.assertIn('l-b2c3d4e5f6', said)
+        self.assertIn('more than one entry', said)
+
+    def test_an_entry_written_on_one_line_says_why_it_is_left(self) -> None:
+        reg = ('- {id: l-a1b2c3d4e5, name: Fairview Cemetery, within: l-7c1a9f4e22}\n'
+               '- id: l-7c1a9f4e22\n  name: Fairview\n'
+               '  hierarchy: Fairview, Breton County, Kansas, USA\n')
+        self._write_registry(reg)
+        result, asked = self._run(write=True, answer=True)
+        self.assertIn('- {id: l-a1b2c3d4e5, name: Fairview Cemetery, within: l-7c1a9f4e22}\n',
+                      self.path.read_text(encoding='utf-8'))
+        said = '\n'.join(result['messages'] + asked)
+        self.assertNotIn('changed in places.yaml while', said)
+        self.assertIn('one line', said)
+        self.assertEqual(result['written'], 1)
+
+    def test_the_first_entry_after_a_byte_order_mark_is_written(self) -> None:
+        self.path.write_bytes(b'\xef\xbb\xbf- id: l-a1b2c3d4e5\n  name: Fairview Cemetery\n'
+                              b'  within: l-7c1a9f4e22\n')
+        result, _asked = self._run(write=True, answer=True)
+        self.assertEqual(result['written'], 1)
+        self.assertEqual(self.path.read_bytes(),
+                         b'\xef\xbb\xbf- id: l-a1b2c3d4e5\n  name: Fairview Cemetery\n'
+                         b'  kind: cemetery\n  within: l-7c1a9f4e22\n')
+
+    def test_geocode_filling_an_empty_alt_names_keeps_its_comment(self) -> None:
+        text = ('- id: l-7c1a9f4e22\n  name: Fairview\n'
+                '  alt_names: []   # none found yet\n')
+        new, changed = places._apply_geocode_to_yaml(text, 'l-7c1a9f4e22', 39.8, -95.6,
+                                                     ['Fair View'])
+        self.assertTrue(changed)
+        self.assertIn("alt_names: [Fair View]   # none found yet\n", new)
+
 
 FAIRVIEW = 'l-7c1a9f4e22'
 CEMETERY = 'l-cem0000000'
 CHURCH = 'l-chr0000000'
+CAMP = 'l-ccc0000000'
 OBITUARY_1948 = 'sources/newspaper/fairview-gazette-hartley-obituary-1948_s-vme3hhkdm1.md'
 LOUISA = 'p-nf819w33dy'
 
@@ -337,7 +445,9 @@ class SiteKindTests(unittest.TestCase):
         text = (text.rstrip('\n')
                 + f'\n- id: {CEMETERY}\n  name: Fairview Cemetery\n  kind: Cemetery\n'
                   f'  within: {FAIRVIEW}\n'
-                + f'- id: {CHURCH}\n  name: Grace Church\n  kind: church\n  within: {FAIRVIEW}\n')
+                + f'- id: {CHURCH}\n  name: Grace Church\n  kind: church\n  within: {FAIRVIEW}\n'
+                + f'- id: {CAMP}\n  name: Breton River Camp\n  kind: CCC Camp\n'
+                  f'  within: {FAIRVIEW}\n')
         reg.write_text(text, encoding='utf-8', newline='')
         _add_claims(root, OBITUARY_1948, (
             f'- value: Louisa May Hartley buried in Fairview Cemetery\n  id: c-cem0000001\n'
@@ -347,6 +457,10 @@ class SiteKindTests(unittest.TestCase):
             f'- value: Louisa May Hartley remembered at Grace Church\n  id: c-cem0000002\n'
             f'  type: residence\n  persons:\n    - "[[{LOUISA}|Louisa May Denton]]"\n'
             f'  roles:\n    subject: {LOUISA}\n  date: 1948-03\n  place: {CHURCH}\n'
+            '  status: accepted\n  reviewed: 2026-12-03\n'
+            f'- value: Louisa May Hartley visited the Breton River Camp\n  id: c-cem0000003\n'
+            f'  type: residence\n  persons:\n    - "[[{LOUISA}|Louisa May Denton]]"\n'
+            f'  roles:\n    subject: {LOUISA}\n  date: 1937\n  place: {CAMP}\n'
             '  status: accepted\n  reviewed: 2026-12-03\n'))
         import index as index_mod
         out = tmp / 'site'
@@ -357,6 +471,7 @@ class SiteKindTests(unittest.TestCase):
         cls.cemetery_page = (out / 'places' / f'{CEMETERY}.html').read_text(encoding='utf-8')
         cls.fairview_page = (out / 'places' / f'{FAIRVIEW}.html').read_text(encoding='utf-8')
         cls.index_page = (out / 'places.html').read_text(encoding='utf-8')
+        cls.camp_page = (out / 'places' / f'{CAMP}.html').read_text(encoding='utf-8')
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -380,13 +495,21 @@ class SiteKindTests(unittest.TestCase):
         self.assertIsNotNone(m)
         section = m.group(0)
         headings = [self._text(h) for h in re.findall(r'<h3>(.*?)</h3>', section, re.S)]
-        self.assertEqual(headings, ['Cemeteries 1', 'Churches 1', 'Other places 1'])
+        # An owner's own word heads its group as written, after the list's words.
+        self.assertEqual(headings, ['Cemeteries 1', 'Churches 1', 'CCC Camp 1',
+                                    'Other places 1'])
         groups = re.findall(r'<h3>.*?</h3>\s*<ul class="place-kind-list">(.*?)</ul>',
                             section, re.S)
         self.assertIn('Fairview Cemetery', groups[0])
         self.assertIn('Fairview, Breton County', self._text(groups[0]))
         self.assertIn('Grace Church', groups[1])
-        self.assertIn('>Fairview<', groups[2])
+        self.assertIn('Breton River Camp', groups[2])
+        self.assertIn('>Fairview<', groups[3])
+
+    def test_an_owners_own_word_shows_as_written(self) -> None:
+        m = re.search(r'<p class="place-kind">(.*?)</p>', self.camp_page, re.S)
+        self.assertIsNotNone(m)
+        self.assertEqual(self._text(m.group(1)), 'CCC Camp, Fairview, Breton County')
 
     def test_no_kind_anywhere_means_no_kind_groups(self) -> None:
         builder = site._SiteBuilder.__new__(site._SiteBuilder)

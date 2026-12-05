@@ -571,7 +571,7 @@ biography:
   style: chronicle            # chronicle (fact-forward, the default) | narrative (story-driven)
 links: id                     # id (the default) | obsidian: how tools write a link (§18)
 place_kinds: [mill, ferry]    # words added to the list of place kinds (§15); the built-in
-                              # words still count
+                              # words still count. `place_kinds: mill, ferry` is the same list
 promotion:
   claims_threshold: 5         # accepted facts on a stub before tools suggest curating it (default 5)
 views:

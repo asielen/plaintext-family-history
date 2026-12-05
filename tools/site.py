@@ -438,6 +438,8 @@ from _lib import (
     PlaceRestriction,
     SharedPlaceNames,
     place_restriction_words,
+    PLACE_KINDS,
+    place_kind_key,
     place_kind_words,
     place_kind_heading,
     restricted_places,
@@ -20086,8 +20088,12 @@ class _SiteBuilder:
         shown_people = {_href_id(e['href']) for e in entries['people']}
         shown_sources = {_href_id(e['href']) for e in entries['sources']}
         by_kind: dict[str, list[dict]] = {}
-        for lid in self.place_pages:
-            kind = str(self.place_meta[lid]['kind'] or '').strip()
+        written: dict[str, str] = {}   # folded word -> the first spelling met, A to Z by place
+        for lid in sorted(self.place_pages,
+                          key=lambda x: (_index_plain(self.place_meta[x]['name'] or ''), x)):
+            text = str(self.place_meta[lid]['kind'] or '').strip()
+            kind = place_kind_key(text) or ''
+            written.setdefault(kind, text)
             pids, sids = self._place_tally.get(lid, (set(), set()))
             by_kind.setdefault(kind, []).append({
                 'name': str(self.place_meta[lid]['name'] or fmt_id_display(lid)),
@@ -20102,8 +20108,14 @@ class _SiteBuilder:
         groups = []
         for kind in order + ([''] if '' in by_kind else []):
             places = sorted(by_kind[kind], key=lambda p: (_index_plain(p['name']), p['href']))
-            groups.append({'heading': place_kind_heading(kind) if kind else 'Other places',
-                           'places': places})
+            if not kind:
+                heading = 'Other places'
+            elif kind in words[:len(PLACE_KINDS)]:
+                heading = place_kind_heading(kind)
+            else:
+                # The owner's own word, as he wrote it ("CCC Camp").
+                heading = place_kind_heading(written[kind])
+            groups.append({'heading': heading, 'places': places})
         return groups
 
     # - the statistics page (`site: statistics: true`) -

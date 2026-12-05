@@ -1139,7 +1139,7 @@ Make the page for one place: places/{name}_{l-id}.md, a file of your own for wha
 Suggest a kind (town, cemetery, address...) for places with none
 
 ```text
-Suggest what each place is, for every place in places/places.yaml with no kind yet: its name says most of it ("Fairview Cemetery" is a cemetery, "214 N 5th St" an address), and its hierarchy the rest (one part is a country, two a state, a place under a county or state a town). Shows the list and writes nothing. With --write it asks once, then adds the kinds. A kind already written is never changed, and comments in places.yaml stay as they are.
+Suggest what each place is, for every place in places/places.yaml with no kind yet: its name says most of it ("Fairview Cemetery" is a cemetery, "214 N 5th St" an address), and its hierarchy the rest (one part is a country, two a state in a country that has states, a place under a county or state a town). When the name could be read two ways ("Fort Wayne", "Park City") it suggests nothing, and you decide. Shows the list and writes nothing. With --write it asks once, then adds the kinds. A kind already written is never changed, and comments in places.yaml stay as they are.
 ```
 
 | Argument | What it does |

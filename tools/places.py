@@ -1452,7 +1452,8 @@ def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | No
     (both valid YAML). A deeper-indented dash is a nested alt_names/history
     item inside the block, never a sibling, so it never ends the block."""
     pid = normalize_id(place_id)
-    id_re = re.compile(r'^\s*-\s+id:\s*([PSCLHpsclh]-[0-9a-hjkmnp-tv-z]{10})\s*(?:#.*)?$')
+    # A file saved with a byte-order mark carries it before the first entry.
+    id_re = re.compile(r'^(?:\N{ZERO WIDTH NO-BREAK SPACE})?\s*-\s+id:\s*([PSCLHpsclh]-[0-9a-hjkmnp-tv-z]{10})\s*(?:#.*)?$')
     start = None
     for i, line in enumerate(lines):
         m = id_re.match(line)
@@ -1469,6 +1470,18 @@ def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | No
             end = j
             break
     return start, end
+
+
+_EMPTY_VALUE_COMMENT_RE = re.compile(
+    r'''^\s*[^\s:#][^:#]*:(?:[ \t]*(?:\[\]|\{\}|~|null|''|""))?([ \t]+#.*)$''')
+
+
+def _empty_value_comment(line: str) -> str:
+    """The `#` comment, with the spaces before it, on a `key:` line whose
+    value is empty ("  kind:      # ask Aunt Rose"), or ''. A writer that
+    fills the value in appends it, so the owner's note stays on its line."""
+    m = _EMPTY_VALUE_COMMENT_RE.match(line)
+    return m.group(1) if m else ''
 
 
 def _value_is_empty(span_lines: list[str]) -> bool:
@@ -1522,6 +1535,8 @@ def _apply_geocode_to_yaml(
     # as missing, the way the index reads it, so the table and the write agree.
     alt_span = _key_span(block, 'alt_names', indent)
     has_alt = alt_span is not None and not _value_is_empty(block[alt_span[0]:alt_span[1]])
+    # Read before any line is inserted above it.
+    note = _empty_value_comment(block[alt_span[0]]) if alt_span is not None else ''
 
     if coords_idx is not None:
         block[coords_idx] = coords_line
@@ -1534,9 +1549,10 @@ def _apply_geocode_to_yaml(
 
     if alt_names and not has_alt:
         # `_set_block_key` replaces an empty key in place, or adds the key
-        # before any trailing blank lines so it stays in its own mapping.
+        # before any trailing blank lines so it stays in its own mapping. A
+        # note on the empty line ("alt_names: []  # none found yet") stays.
         _set_block_key(block, 'alt_names', indent,
-                       [f'{indent}alt_names: {yaml_inline(list(alt_names))}'])
+                       [f'{indent}alt_names: {yaml_inline(list(alt_names))}{note}'])
 
     new_lines = lines[:start] + block + lines[end:]
     trailing_nl = '\n' if text.endswith('\n') else ''
@@ -3371,76 +3387,130 @@ def run_place_note(
 # ── Suggest kinds (SPEC §15 `kind:`) ─────────────────────────────────────────
 # An archive with hundreds of places gets a kind for most of them in one pass:
 # the name says most of it ("Fairview Cemetery", "214 N 5th St"), and how many
-# parts the hierarchy has says the rest (one part is a country, two a state).
+# parts the hierarchy has says the rest. When a name could be read two ways
+# ("Fort Wayne" the town, "Fort Breton" the fort) nothing is suggested.
 # The tool proposes; the owner says yes once; a kind already written is never
 # changed. The write is the same one-block text surgery `fha places set` does,
 # so comments and every other line of places.yaml stay as they are.
 
 # Words in a place's name that say what it is, checked in this order (first
-# match wins). A street word counts only as the name's last word, so "Church
-# Street" is an address and "St. Mary's Church" is a church.
-_KIND_NAME_PHRASES: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
+# match wins), each marked strong or weak. A strong word counts when it ends
+# the name ("Oak Grove Cemetery") or the place sits inside a town. A weak
+# word is also the start of many town names ("Fort Wayne", "Park City",
+# "Chapel Hill", "College Station", "Camp Hill", "Homestead"), so it counts
+# only for a place inside a town; at town level it stops the guess
+# altogether. A street word counts only as the name's last word, so "Church
+# Street" is an address and "St. Mary's Church" a church.
+_KIND_NAME_PHRASES: tuple[tuple[str, tuple[tuple[str, ...], ...], bool], ...] = (
     ('cemetery', (('cemetery',), ('memorial', 'park'), ('mausoleum',), ('graveyard',),
-                  ('burial', 'ground'))),
-    ('church', (('church',), ('chapel',), ('synagogue',), ('cathedral',))),
-    ('school', (('school',), ('university',), ('college',))),
-    ('hospital', (('hospital',), ('sanitarium',), ('sanatorium',))),
-    ('station', (('depot',), ('station',))),
-    ('farm', (('farm',), ('homestead',))),
-    ('township', (('township',), ('twp',))),
-    ('county', (('county',),)),
-    ('military', (('fort',), ('camp',))),
-    ('park', (('park',),)),
+                  ('burial', 'ground')), True),
+    ('church', (('church',), ('synagogue',), ('cathedral',)), True),
+    ('church', (('chapel',),), False),
+    ('school', (('school',), ('university',)), True),
+    ('school', (('college',),), False),
+    ('hospital', (('hospital',), ('sanitarium',), ('sanatorium',)), True),
+    ('station', (('depot',),), True),
+    ('station', (('station',),), False),
+    ('farm', (('farm',),), True),
+    ('farm', (('homestead',),), False),
+    ('township', (('township',), ('twp',)), True),
+    ('military', (('fort',), ('camp',)), False),
+    ('park', (('park',),), False),
 )
 _STREET_LAST_WORDS = frozenset({
     'street', 'st', 'avenue', 'ave', 'road', 'rd', 'drive', 'dr', 'lane', 'ln',
     'boulevard', 'blvd',
 })
 _HOUSE_NUMBER_RE = re.compile(r'^\s*\d+[A-Za-z]?\b')
+# Countries whose next level down is a state or province, so a two-part
+# hierarchy there ("Kansas, USA") is a state. Elsewhere two parts may be a
+# town or a region ("Bergen, Norway"), and no guess is made.
+_STATE_COUNTRIES = frozenset({
+    'usa', 'us', 'u s a', 'united states', 'united states of america', 'america',
+    'canada', 'australia',
+})
 
 
-def _has_phrase(words: list[str], phrase: tuple[str, ...]) -> bool:
+def _phrase_at(words: list[str], phrase: tuple[str, ...]) -> int | None:
     n = len(phrase)
-    return any(tuple(words[i:i + n]) == phrase for i in range(len(words) - n + 1))
+    for i in range(len(words) - n + 1):
+        if tuple(words[i:i + n]) == phrase:
+            return i
+    return None
+
+
+def _under_a_town(above: list[str]) -> bool:
+    """Whether the hierarchy above a place starts with a town: its first
+    level is not a county, and below the country and state there is room for
+    both a town and a county ("Fairview, Breton County, Kansas, USA" above
+    "Oak Hill")."""
+    if len(above) < 3 or _names_a_county(above[0]):
+        return False
+    return len(above) >= 4 or _names_a_county(above[1])
 
 
 def suggest_place_kind(name: object, hierarchy: object, within: object) -> tuple[str, str] | None:
     """A kind for one place from its name and hierarchy, with the reason in
-    plain words, or None when nothing says.
+    plain words, or None when nothing says it clearly. It errs toward no
+    suggestion: a place left blank costs the owner nothing, a wrong word
+    does.
 
-    The name first: a leading house number or a street word at the end is an
-    address; then the words in `_KIND_NAME_PHRASES` ("Cemetery", "Memorial
-    Park", "Chapel", "Depot", "Township", "County", "Fort", "Park"), the first
-    rule that matches winning. Then the hierarchy, for a place not `within:`
-    another: one part is a country, two a state, and three or more (a place
-    under a county or state) a town. A place `within:` another with nothing
-    in its name gets no suggestion: it could be a house, a school or a farm."""
+    The name first: a leading house number or a street word at the end is
+    an address; then the words in `_KIND_NAME_PHRASES` (strong and weak, see
+    there); then County, Parish or Co. ending the name of a place that is not
+    inside a town ("Breton County", "St. John the Baptist Parish"; never
+    "County Road 12" or "Smith & Co."). Then the hierarchy, for a place not
+    `within:` another and not under a town: one level is a country, two a
+    state when the country has states, and a place under a county or state
+    a town. A place inside a town with nothing in its name gets no
+    suggestion: it could be a house, a part of town or a farm."""
     text = str(name or '').strip()
     if not text:
         return None
-    words = fold_place_words(text.split(',')[0])
+    first = text.split(',')[0]
+    words = fold_place_words(first)
     if _HOUSE_NUMBER_RE.match(text):
         return 'address', 'its name starts with a house number'
     if words and words[-1] in _STREET_LAST_WORDS and len(words) > 1:
-        return 'address', f'its name ends in "{text.split(",")[0].split()[-1]}"'
-    for kind, phrases in _KIND_NAME_PHRASES:
+        return 'address', f'its name ends in "{first.split()[-1]}"'
+
+    parts = [p.strip() for p in str(hierarchy or '').split(',') if p.strip()]
+    above = parts[1:] if parts and place_part_key(parts[0]) == place_part_key(first) else parts
+    inside = within is not None and bool(str(within).strip())
+    in_town = inside or _under_a_town(above)
+
+    weak_seen = False
+    for kind, phrases, strong in _KIND_NAME_PHRASES:
         for phrase in phrases:
-            if _has_phrase(words, phrase):
+            at = _phrase_at(words, phrase)
+            if at is None:
+                continue
+            at_end = at + len(phrase) == len(words)
+            if in_town or (strong and at_end):
                 shown = ' '.join(w.capitalize() for w in phrase)
                 return kind, f'its name says "{shown}"'
-    # "Breton Co." folds to "breton co": a trailing Co is County.
-    if len(words) > 1 and words[-1] == 'co':
-        return 'county', 'its name says "Co."'
-    if within is not None and str(within).strip():
+            weak_seen = True
+    if weak_seen:
+        return None     # "Fort Wayne", "Park City": part of a town's name
+
+    if not in_town and len(words) > 1:
+        if words[-1] in ('county', 'parish'):
+            return 'county', f'its name ends in "{first.split()[-1]}"'
+        if words[0] == 'county' and len(words) == 2:
+            return 'county', 'its name says "County"'
+        # "Breton Co." folds to "breton co"; "Smith & Co." is a business.
+        if words[-1] == 'co' and '&' not in first and ' and ' not in f' {first.lower()} ':
+            return 'county', 'its name says "Co."'
+
+    if in_town or not parts:
         return None
-    parts = [p for p in str(hierarchy or '').split(',') if p.strip()]
-    if len(parts) == 1:
+    if not above:
         return 'country', 'its hierarchy has one part'
-    if len(parts) == 2:
-        return 'state', 'its hierarchy has two parts'
-    if len(parts) >= 3:
-        return 'town', 'it sits under a county or state, and its name says nothing else'
-    return None
+    if len(above) == 1:
+        if ' '.join(fold_place_words(above[0])) in _STATE_COUNTRIES:
+            return 'state', f'its hierarchy has two parts, and {above[0]} has states'
+        return None
+    return 'town', f'it sits under {above[0]}, and its name says nothing else'
 
 
 def _insert_kind(text: str, place_id: str, kind: str) -> str | None:
@@ -3459,7 +3529,9 @@ def _insert_kind(text: str, place_id: str, kind: str) -> str | None:
     if kind_span is not None:
         if not _value_is_empty(block[kind_span[0]:kind_span[1]]):
             return None
-        block[kind_span[0]:kind_span[1]] = [new_line]
+        # "kind:   # ask Aunt Rose" keeps its note: "kind: cemetery   # ask Aunt Rose".
+        block[kind_span[0]:kind_span[1]] = [
+            new_line + _empty_value_comment(block[kind_span[0]])]
     else:
         name_span = _key_span(block, 'name', indent)
         at = name_span[1] if name_span is not None else 1
@@ -3516,6 +3588,15 @@ def run_suggest_kinds(archive_root: Path, fha_config: dict | None = None, *,
                         'elsewhere, then run this again.')
         return done('failed')
 
+    id_count: dict[str, int] = {}
+    for row in rows:
+        pid = normalize_id(str(row.get('id') or ''))
+        if pid:
+            id_count[pid] = id_count.get(pid, 0) + 1
+    # Places the command will not write, each with the true reason; said
+    # after the list in every mode.
+    left_lines: list[str] = []
+    told_twice: set[str] = set()
     for row in rows:
         pid = normalize_id(str(row.get('id') or ''))
         if not pid:
@@ -3525,13 +3606,29 @@ def run_suggest_kinds(archive_root: Path, fha_config: dict | None = None, *,
         if raw_kind is not None and not (isinstance(raw_kind, str) and not raw_kind.strip()):
             report['has_kind'] += 1
             continue
+        if id_count[pid] > 1:
+            # The write finds a place by its id; with two entries it could
+            # land on the wrong one.
+            if pid not in told_twice:
+                told_twice.add(pid)
+                left_lines.append(
+                    f'{pid} is on more than one entry in places/places.yaml, so no kind is '
+                    'written for it. Give each place its own id (`fha lint` lists the '
+                    'duplicate), then run this again.')
+            continue
         hit = suggest_place_kind(row.get('name'), row.get('hierarchy'), row.get('within'))
         if hit is None:
             report['unsure'].append({'place_id': pid, 'name': name})
             continue
+        block = _place_block_text(start_text, pid)
+        if block is None:
+            left_lines.append(
+                f'{pid} ({name}) would be "{hit[0]}", but its entry is written on one line '
+                '(or in another form this command cannot edit), so it was left as it is. '
+                f'Add the line "kind: {hit[0]}" to it by hand if that is right.')
+            continue
         report['proposals'].append({'place_id': pid, 'name': name, 'kind': hit[0],
-                                    'reason': hit[1],
-                                    'block': _place_block_text(start_text, pid)})
+                                    'reason': hit[1], 'block': block})
 
     proposals = report['proposals']
     preview: list[str] = []
@@ -3555,13 +3652,17 @@ def run_suggest_kinds(archive_root: Path, fha_config: dict | None = None, *,
                        f'{"has" if report["has_kind"] == 1 else "have"} a kind; '
                        'those are left as they are.')
 
+    if left_lines:
+        left_block = ['', 'Left as they are:', *(f'  {line}' for line in left_lines)]
+    else:
+        left_block = []
     if not proposals:
-        messages.extend(preview)
+        messages.extend(preview + left_block)
         return done('ok')
     n = len(proposals)
     these = 'this kind' if n == 1 else f'these {n} kinds'
     if not write:
-        messages.extend(preview)
+        messages.extend(preview + left_block)
         messages.append('')
         messages.append(f'Nothing written. To add {these} to places/places.yaml, run '
                         '`fha places suggest-kinds --write` (it asks first). To change one, '
@@ -3569,6 +3670,7 @@ def run_suggest_kinds(archive_root: Path, fha_config: dict | None = None, *,
         return done('ok')
     # The question carries the list, as `fha places geocode`'s does; the
     # messages after it say only what happened.
+    messages.extend(left_block[1:])
     if not confirm('\n'.join(preview) + f'\n\nWrite {these} to places/places.yaml?'):
         messages.append('Nothing written.')
         return done('ok')
@@ -3581,7 +3683,7 @@ def run_suggest_kinds(archive_root: Path, fha_config: dict | None = None, *,
     new_text = text
     written = 0
     for p in proposals:
-        if _place_block_text(text, p['place_id']) != p['block'] or p['block'] is None:
+        if _place_block_text(text, p['place_id']) != p['block']:
             messages.append(f'{p["place_id"]} ({p["name"]}) changed in places.yaml while the '
                             'question was open, so it was left as it is.')
             continue
@@ -4105,8 +4207,10 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         description=('Suggest what each place is, for every place in places/places.yaml '
                      'with no kind yet: its name says most of it ("Fairview Cemetery" is a '
                      'cemetery, "214 N 5th St" an address), and its hierarchy the rest (one '
-                     'part is a country, two a state, a place under a county or state a '
-                     'town). Shows the list and writes nothing. With --write it asks once, '
+                     'part is a country, two a state in a country that has states, a place '
+                     'under a county or state a town). When the name could be read two ways '
+                     '("Fort Wayne", "Park City") it suggests nothing, and you decide. Shows '
+                     'the list and writes nothing. With --write it asks once, '
                      'then adds the kinds. A kind already written is never changed, and '
                      'comments in places.yaml stay as they are.'))
     kinds_p.add_argument('--write', action='store_true',

@@ -491,8 +491,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 clustering key `fha places candidates` groups
 #                                 unlinked place_text with (moved here from
 #                                 places.py so claim.py can reuse it - #79 pt.3)
-#    PLACE_KINDS, place_kind_key, place_kind_words, place_kind_heading - a place's
-#                                 `kind:` word, the list it is chosen from (plus
+#    PLACE_KINDS, place_kind_key, place_kind_text, place_kind_words, place_kind_heading
+#                                 - a place's `kind:` word (folded to compare, as
+#                                 written to show), the list it is chosen from (plus
 #                                 fha.yaml place_kinds:), its Places index heading
 #    read_places_registry      - places/places.yaml parsed to (rows, error);
 #                                 never raises - error is None on a clean read
@@ -11530,10 +11531,17 @@ def place_kind_key(value: object) -> str | None:
     collapsed, lowercase ("Cemetery " reads as "cemetery"). None for no kind
     (missing, blank, null) and for a value that is not text (a list, a
     mapping, a number), which lint W202 names."""
+    text = place_kind_text(value)
+    return text.casefold() if text else None
+
+
+def place_kind_text(value: object) -> str | None:
+    """A place's `kind:` as the owner wrote it, trimmed and with inner
+    spaces collapsed ("CCC Camp" stays "CCC Camp"): what the index keeps and
+    the site shows. None as for `place_kind_key`."""
     if not isinstance(value, str):
         return None
-    key = ' '.join(value.split()).casefold()
-    return key or None
+    return ' '.join(value.split()) or None
 
 
 def place_kind_words(fha_config: dict | None) -> tuple[list[str], str | None]:
@@ -11548,7 +11556,9 @@ def place_kind_words(fha_config: dict | None) -> tuple[list[str], str | None]:
         return words, None
     example = 'for example\n  place_kinds: [mill, ferry]'
     if isinstance(raw, str):
-        raw = [raw]
+        # `place_kinds: mill, ferry` with no brackets is one YAML string; it
+        # means the same list.
+        raw = [part for part in raw.split(',') if part.strip()]
     if not isinstance(raw, list):
         return words, (f'place_kinds in fha.yaml should be a list of words ({example}). '
                        'Until it is, only the built-in place kinds count.')
