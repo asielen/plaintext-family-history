@@ -9558,18 +9558,25 @@ class _SiteBuilder:
         address a source record holds (its `external_links:`, its notes), so
         a bare person number links the tree it was captured from before the
         owner's own `site: ancestry_tree` (SPEC A.7). Read from the records
-        once a build."""
+        once a build. A shared build reads no restricted, DNA, by-request or
+        unpublishable record and nothing inside a private fence, so a tree
+        named only there never reaches a public link; the linked preview and
+        the workbench read them all."""
         if self._ancestry_trees is None:
             found: dict[str, str] = {}
             for sid in sorted(self.source_meta):
                 path = self.source_meta[sid]['path']
                 if not path:
                     continue
+                if not self.linked and self._source_hard_restricted(sid):
+                    continue
                 try:
                     text = (self.archive_root / path).read_text(encoding='utf-8',
                                                                errors='replace')
                 except OSError:
                     continue
+                if not self.linked:
+                    text = apply_private_fence(text, drop=True)
                 for person, tree in ancestry_trees_in_text(text).items():
                     found.setdefault(person, tree)
             self._ancestry_trees = found

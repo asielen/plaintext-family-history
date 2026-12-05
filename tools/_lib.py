@@ -13225,14 +13225,22 @@ def ancestry_id_parts(value: object) -> tuple[str | None, str] | None:
     return m.group(1), m.group(2)
 
 
+# Sites whose ids read the same in any case: FamilySearch writes its ids in
+# capitals and finds them either way. Any other site's id may tell AbC from
+# abc, so two such values are two profiles until the owner says otherwise.
+_CASELESS_ID_SITES = frozenset({'familysearch'})
+
+
 def same_external_id(site: str, a: object, b: object) -> bool:
     """Do two `external_ids:` values for one site name the same profile?
-    Equal text, or for Ancestry the same person number when at most one of
-    them says which tree (a bare number and `tree/number`)."""
+    The same text (spaces around it aside; case aside only for a site in
+    `_CASELESS_ID_SITES`), or for Ancestry the same person number when at
+    most one of them says which tree (a bare number and `tree/number`)."""
     sa, sb = str(a).strip(), str(b).strip()
-    if sa.casefold() == sb.casefold():
+    key = str(site).strip().lower()
+    if sa == sb or (key in _CASELESS_ID_SITES and sa.casefold() == sb.casefold()):
         return True
-    if str(site).strip().lower() != 'ancestry':
+    if key != 'ancestry':
         return False
     pa, pb = ancestry_id_parts(sa), ancestry_id_parts(sb)
     if pa is None or pb is None or pa[1] != pb[1]:

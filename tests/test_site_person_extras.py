@@ -115,6 +115,14 @@ class ElsewhereLinkTests(unittest.TestCase):
             'wikitree': 'https://www.wikitree.com/wiki/Hartley-6084',
             'ancestry': 'Hartley', 'findagrave': 'abc', 'geni': '6000'}, '55555'), [])
 
+    def test_other_sites_ids_compare_exactly(self):
+        # A site's ids may tell capitals apart; only FamilySearch's (always
+        # written in capitals) and Ancestry's numbers are known not to.
+        self.assertFalse(_lib.same_external_id('custom', 'AbC123', 'abc123'))
+        self.assertFalse(_lib.same_external_id('wikitree', 'Hartley-1', 'hartley-1'))
+        self.assertTrue(_lib.same_external_id('familysearch', 'kwcd-4pq', 'KWCD-4PQ'))
+        self.assertTrue(_lib.same_external_id('custom', ' AbC123 ', 'AbC123'))
+
     def test_one_ancestry_person_written_two_ways_is_one_profile(self):
         self.assertTrue(_lib.same_external_id('ancestry', '192837465', '111/192837465'))
         self.assertFalse(_lib.same_external_id('ancestry', '111/192837465', '222/192837465'))
@@ -497,6 +505,39 @@ class ElsewhereTests(_Person):
         self.assertIn('https://www.ancestry.com/family-tree/person/tree/98765/person/43210/facts',
                       self.elsewhere())
         self.assertNotIn('/tree/55555/', self.page())
+
+    def _cousin_page(self, frontmatter_extra: str = '', body: str = '') -> None:
+        self._seed_source('s-6666666666', 'Thomas in a cousin\'s tree', source_type='other',
+                          frontmatter=('---\nid: s-6666666666\ntitle: Thomas in a cousin\'s tree\n'
+                                       f'source_type: other\n{frontmatter_extra}---\n\n## Claims\n\n'
+                                       f'## Notes\n{body}\n'))
+
+    _URL = 'https://www.ancestry.com/family-tree/person/tree/98765/person/43210/facts'
+
+    def _private_tree_case(self, extra: str, body: str, restricted: bool) -> None:
+        # The tree of a page captured into a restricted record, or written
+        # inside a private fence, stays home: the shared site falls back to
+        # the owner's own tree setting. The owner's preview still uses it.
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nsite:\n  ancestry_tree: "55555"\n', encoding='utf-8')
+        self.thomas()
+        self.ids(ancestry='43210')
+        self._cousin_page(extra, body)
+        if restricted:
+            self.conn.execute("UPDATE sources SET restricted = 1 WHERE id = 's-6666666666'")
+        self._run()
+        self.assertNotIn('98765', self.page())
+        self.assertIn('/tree/55555/person/43210/', self.elsewhere())
+        self._run(linked=True)
+        self.assertIn('/tree/98765/person/43210/', self.elsewhere())
+
+    def test_a_restricted_record_never_lends_its_tree_to_the_shared_site(self):
+        self._private_tree_case(
+            f'restricted: true\nexternal_links:\n  - url: {self._URL}\n', '', True)
+
+    def test_a_private_fence_never_lends_its_tree_to_the_shared_site(self):
+        self._private_tree_case(
+            '', f'<!-- private -->\nFound him at {self._URL}\n<!-- /private -->', False)
 
     def test_a_bare_ancestry_number_with_no_tree_makes_no_link(self):
         self.thomas()
