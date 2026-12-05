@@ -625,7 +625,7 @@ def ensure_snapshot(state: ServeState) -> Result | None:
         # any point during a long-running session.
         conn = open_index_db(state.archive_root, ('persons', 'sources', 'claims'), strict=True)
         if conn is None:
-            index_mod.build_index(state.archive_root, state.fha_config)
+            _full_index_rebuild(state)
         else:
             conn.close()
         review_count, inbox_count = _counts(state)
@@ -655,6 +655,17 @@ def ensure_snapshot(state: ServeState) -> Result | None:
         return result
 
 
+def _full_index_rebuild(state: ServeState) -> Result:
+    """Rebuild the whole index, the heavy-run lock held by the caller. A full
+    rebuild covers every save `pending_reindex` was holding, so a successful
+    one settles them all: otherwise the next page load would run a second
+    full rebuild, which takes minutes on a large archive."""
+    build = index_mod.build_index(state.archive_root, state.fha_config)
+    if getattr(build, 'ok', False):
+        state.pending_reindex = []
+    return build
+
+
 def _catch_up_pending_reindex(state: ServeState) -> None:
     """Do the reindex work saves had to skip while another long command held
     the archive (`state.pending_reindex`). Caller holds both locks.
@@ -669,7 +680,7 @@ def _catch_up_pending_reindex(state: ServeState) -> None:
         for _policy, data in pending:
             _reindex_after_locked(state, 'source', data)
     else:
-        index_mod.build_index(state.archive_root, state.fha_config)
+        _full_index_rebuild(state)
     state.pending_reindex = []
 
 
@@ -2017,7 +2028,7 @@ def _verb_index(state, kw, dry_run):
     with heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
         if busy:
             return _heavy_busy_result(busy)
-        return index_mod.build_index(state.archive_root, state.fha_config)
+        return _full_index_rebuild(state)
 
 
 def _echo_index(kw):
@@ -2212,7 +2223,7 @@ def _reindex_after_locked(state: ServeState, policy: str, result) -> None:
             if outcome == 'indexed':
                 return
         # Fall through to a full rebuild when we could not target a source.
-    index_mod.build_index(state.archive_root, state.fha_config)
+    _full_index_rebuild(state)
 
 
 def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tuple[int, dict]:
@@ -3014,7 +3025,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         with self.state.lock, heavy_run_lock_or_busy(self.state.archive_root, 'fha serve') as busy:
             if not busy:
-                index_mod.build_index(self.state.archive_root, self.state.fha_config)
+                _full_index_rebuild(self.state)
                 invalidate_snapshot(self.state)
         if busy:
             self._send_json(200, _msg_payload(False, heavy_run_busy_text(busy)))

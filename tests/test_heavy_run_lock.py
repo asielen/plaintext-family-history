@@ -577,6 +577,26 @@ class ServeSaveWhileBusyTests(_ArchiveCase):
         self.assertEqual(self.state.pending_reindex, [])
 
 
+    def test_a_full_rebuild_settles_skipped_saves(self) -> None:
+        """A full rebuild covers what a skipped save needed: the next page
+        load must not run a second one (minutes on a large archive)."""
+        holder = _start_holder(self.root, 'fha index')
+        try:
+            result = self.serve.Result(ok=True, exit_code=0, data={'source_id': 's-2b3c4d5e6f'})
+            self.serve._reindex_after(self.state, 'source.note', result)
+        finally:
+            _finish(holder)
+        self.assertEqual(len(self.state.pending_reindex), 1)
+        ok = self.serve.Result(ok=True, exit_code=0)
+        for rebuild in (lambda: self.serve._verb_index(self.state, {}, False),
+                        lambda: self.serve._reindex_after(
+                            self.state, 'person.note', self.serve.Result(ok=True, exit_code=0))):
+            self.state.pending_reindex.append(('source', {'source_id': 's-2b3c4d5e6f'}))
+            with mock.patch.object(self.serve.index_mod, 'build_index', return_value=ok):
+                rebuild()
+            self.assertEqual(self.state.pending_reindex, [])
+
+
 class ServeStartCtrlCTests(_ArchiveCase):
     def test_ctrl_c_while_start_waits_is_one_plain_line(self) -> None:
         import serve
