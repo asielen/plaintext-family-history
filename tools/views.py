@@ -128,6 +128,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import functools
 import json
 import os
 import re
@@ -221,6 +222,8 @@ from _lib import (
     write_generated_region,  # rewrite a `## Heading` section as one GENERATED-BEGIN/END
                              # region, in place or newly created (SPEC §21b, #76),
     write_summary_region,  # the profile's Born/Died/... summary region (SPEC §16),
+    GeneratedRegionStamps,  # what the tools last wrote in each region (#623),
+    generated_region_edit_message,  # the hand-edit warning, shared with lint W201,
     completeness_context,  # the completeness engine's index read (TOOLING §7a),
     person_completeness,   # one person's five checks - the opt-in Records line,
     completeness_summary_line,  # those checks as one plain line,
@@ -491,6 +494,46 @@ def _view_links(archive_root: Path) -> LinkWriter:
     if key not in _VIEW_LINKS:
         _VIEW_LINKS[key] = link_writer(key)
     return _VIEW_LINKS[key]
+
+
+# What the tools last wrote in each GENERATED region (#623), loaded once per
+# run and saved when it ends (`_saves_region_stamps`), so a refresh of every
+# profile writes the cache file once, not once per profile.
+_REGION_STAMPS: dict[Path, GeneratedRegionStamps] = {}
+
+
+def _region_stamps(archive_root: Path) -> GeneratedRegionStamps:
+    key = Path(archive_root)
+    if key not in _REGION_STAMPS:
+        _REGION_STAMPS[key] = GeneratedRegionStamps(key)
+    return _REGION_STAMPS[key]
+
+
+def _saves_region_stamps(fn):
+    """Save the run's region stamps when `fn` returns or raises, then forget
+    them, so a long-lived front door (fha serve) reads them fresh next run."""
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            stamps = list(_REGION_STAMPS.values())
+            _REGION_STAMPS.clear()
+            for s in stamps:
+                s.save()
+    return run
+
+
+def _warn_hand_edited_regions(archive_root: Path, path: Path, old: str, new: str,
+                              names, *, dry_run: bool = False) -> None:
+    """The owner typed inside a generated list, and this write replaces it:
+    say so, naming the file, the list and where the change belongs (#623,
+    SPEC §2 principle 6). The write still goes ahead - the region is the
+    tools' - and `fha lint` W201 gives the same warning before any refresh."""
+    rel = Path(_rel_display(path, archive_root)).as_posix()
+    for name, lost in _region_stamps(archive_root).overwritten(path, old, new, names):
+        print('WARNING: ' + generated_region_edit_message(
+            rel, name, written=not dry_run, lost=lost), file=sys.stderr)
 
 
 def _write_view_file(out_path: Path, content: str, links: LinkWriter | None = None) -> Path:
@@ -1862,9 +1905,13 @@ def _generate_sources_index_person(
     new_text, _created = write_generated_region(
         text, heading='Sources', region_name='sources-index',
         subcommand='sources-index', body=body)
+    stamps = _region_stamps(archive_root)
     if new_text == text:
+        stamps.stamp(profile_p, text, ('sources-index',))
         return profile_p   # already current - nothing to write, still a success
     write_text_exact_atomic(profile_p, reapply_newline(new_text, text))
+    _warn_hand_edited_regions(archive_root, profile_p, text, new_text, ('sources-index',))
+    stamps.stamp(profile_p, new_text, ('sources-index',))
     if written is not None:
         written.add(profile_p)
     return profile_p
@@ -2137,8 +2184,11 @@ def _generate_summary_person(
               '(no GENERATED markers) - left as they are.')
     if status == 'written':
         write_text_exact_atomic(profile_p, reapply_newline(new_text, text))
+        _warn_hand_edited_regions(archive_root, profile_p, text, new_text, ('summary',))
         if written is not None:
             written.add(profile_p)
+    if status in ('written', 'unchanged'):
+        _region_stamps(archive_root).stamp(profile_p, new_text, ('summary',))
     return profile_p
 
 
@@ -4877,6 +4927,7 @@ def _cmd_timeline(args: argparse.Namespace) -> int:
     ).exit_code
 
 
+@_saves_region_stamps
 def run_sources_index(
     archive_root: Path,
     person_id: str | None = None,
@@ -5005,6 +5056,7 @@ def _cmd_sources_index(args: argparse.Namespace) -> int:
     ).exit_code
 
 
+@_saves_region_stamps
 def run_summary(
     archive_root: Path,
     person_id: str | None = None,
@@ -5602,7 +5654,12 @@ def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
                   f'`<!-- GENERATED-END {region} -->` where they end (or delete the BEGIN '
                   'line), then run `fha views places` again.', file=sys.stderr)
             stats['skipped'] += 1
+        # The regions this pass owns and wrote (or found current) this time.
+        kept = tuple(n for n in _PLACE_REGION_LABELS
+                     if n not in problems and f'unmarked:{n}' not in problems)
         if new == text:
+            if not dry_run:
+                _region_stamps(archive_root).stamp(path, text, kept)
             stats['unchanged'] += 1
             continue
         if not dry_run:
@@ -5614,6 +5671,9 @@ def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
                       file=sys.stderr)
                 stats['skipped'] += 1
                 continue
+        _warn_hand_edited_regions(archive_root, source, text, new, kept, dry_run=dry_run)
+        if not dry_run:
+            _region_stamps(archive_root).stamp(path, new, kept)
         print(f'  {would}update place page -> {rel}')
         stats['written'].append(path)
     # A page counts toward the index's freshness (his edits must reach `fha
@@ -5756,6 +5816,7 @@ def _open_places_index(archive_root: Path, dry_run: bool):
     return _open_index_or_explain(archive_root)
 
 
+@_saves_region_stamps
 def run_places(archive_root: Path, dry_run: bool = False) -> Result:
     """`fha views places`: the place notes and place pages (SPEC §15).
 
@@ -6440,6 +6501,7 @@ def _cmd_clean(args: argparse.Namespace) -> int:
     return run_clean(archive_root, dry_run=getattr(args, 'dry_run', False)).exit_code
 
 
+@_saves_region_stamps
 def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
     """Regenerate every curated person's view files, and every person's two
     in-profile regions (## Sources, the summary lines - stubs included),

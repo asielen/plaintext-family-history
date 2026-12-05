@@ -434,6 +434,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    find_generated_region, strip_generated_region - locate / cut a region by its markers
 #    write_summary_region      - the profile's Born/Died/... summary region under the title
 #                                 (SPEC §16); hand-written summary lines are never touched
+#    GeneratedRegionStamps     - what the tools last wrote in each region (.cache/), so a
+#                                 refresh and lint W201 can name a hand edit (#623)
+#    generated_region_edit_message - that warning's wording, shared by views and lint
 #
 #  relationships: entries - one per person and role (SPEC §9)
 #    relationship_entry_claim_ids - an entry's claim ids, from its `claims:` list
@@ -19769,6 +19772,224 @@ def write_marker_region(
                 look += 1
             at = look
     return '\n'.join(_insert_block_at_line(lines, at, region, cr)), 'written'
+
+
+# ── Hand edits inside a GENERATED region (SPEC §2 principle 6, #623) ─────────
+# The owner corrects a line in his grandmother's `## Sources` list, or in a
+# town's "Who was here", and the next refresh rewrites the list from the
+# records. The region stays the tools' (owner decision 2026-12-03), but the
+# edit must not vanish without a word: the refresh and `fha lint` (W201) say
+# which file and which list he changed, and where the change belongs instead.
+#
+# "What the tools last wrote" is a fingerprint of each region's lines, kept in
+# .cache/generated-regions.json - disposable, like everything under .cache/.
+# Recomputing the region from today's records cannot tell a hand edit from a
+# record that changed since the last refresh, so the fingerprint is the one
+# honest comparison. A missing or wiped cache means nothing to compare: no
+# warning, never an error. Fingerprints are stamped every time a writer
+# writes a region or finds it already current, so an archive from before this
+# check is covered from its first refresh on.
+
+GENERATED_REGION_STAMPS_NAME = 'generated-regions.json'
+
+# Where a hand edit belongs, by region name: (what the region is, where the
+# change goes instead). Region names are unique within one file kind.
+_REGION_EDIT_ADVICE: dict[str, tuple[str, str]] = {
+    'sources-index': (
+        'the "## Sources" list',
+        'A source is listed there when one of its claims names this person, so '
+        'add or correct the claim on that source record. Your own notes about '
+        'the sources belong in your own sections of the profile, outside the '
+        'GENERATED markers.'),
+    'summary': (
+        'the Born / Died / Married / Parents / Children lines under the title',
+        'They come from accepted claims, so correct the claim on its source '
+        'record. To write those lines yourself instead, delete the two marker '
+        'comments around them.'),
+    'facts': (
+        'the place lines under the title',
+        'They come from places/places.yaml, so change the place there. Your own '
+        'words about the place belong in ## Description.'),
+    'people': (
+        'the "Who was here" list',
+        'It comes from accepted claims, so add or correct the claim on its '
+        'source record. Your own words belong in ## Description or ## Stories.'),
+    'timeline': (
+        'the "Through the years" list',
+        'It comes from accepted claims, so add or correct the claim on its '
+        'source record. Your own words belong in ## Description or ## Stories.'),
+    'sources': (
+        'the "Sources" list',
+        'It comes from accepted claims, so add or correct the claim on its '
+        'source record. Your own words belong in ## Description or ## Stories.'),
+}
+
+
+def generated_region_bodies(text: str) -> dict[str, list[str]]:
+    """{region name: its lines} for every complete GENERATED-BEGIN/END region
+    in `text`, the marker lines left out (the BEGIN line carries a date that
+    changes on its own). Each line loses its trailing spaces and `\\r`, and
+    blank lines at either end go, so a re-save in another editor is not an
+    edit. A region with no END line is left out: the writers do not touch
+    it either. The first region of a name wins."""
+    lines = text.split('\n')
+    out: dict[str, list[str]] = {}
+    i = 0
+    while i < len(lines):
+        m = _ANY_REGION_BEGIN_RE.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        name = m.group(1)
+        end_re = _region_marker_res(name)[1]
+        j = next((k for k in range(i + 1, len(lines)) if end_re.match(lines[k])), None)
+        if j is None:
+            i += 1
+            continue
+        if name not in out:
+            body = [ln.rstrip() for ln in lines[i + 1:j]]
+            while body and not body[0]:
+                body.pop(0)
+            while body and not body[-1]:
+                body.pop()
+            out[name] = body
+        i = j + 1
+    return out
+
+
+def generated_region_fingerprint(body: list[str]) -> str:
+    """A short fingerprint of one region's lines (`generated_region_bodies`)."""
+    return hashlib.sha256('\n'.join(body).encode('utf-8')).hexdigest()[:16]
+
+
+# The regions named as lines ("the place lines ... were changed"), not a list.
+_REGION_PLURAL_LABELS = frozenset({'summary', 'facts'})
+
+
+def generated_region_edit_message(rel: str | None, region_name: str, *, written: bool,
+                                  lost: list[str] | None = None) -> str:
+    """The warning for a hand edit inside a region, shared by the refresh and
+    lint (W201) so the two say the same thing. `rel` is the file to name, or
+    None when the caller prints the path itself (a lint finding). `written`:
+    the refresh has just written over it (True), or the next one will
+    (False). `lost` is up to a few of his lines that are gone, so he can put
+    them where they belong."""
+    label, where = _REGION_EDIT_ADVICE.get(region_name, (
+        f'the "{region_name}" lines',
+        'They are rebuilt from the records, so make the change in the record '
+        'or claim they come from, or in your own writing outside the markers.'))
+    when = ('This refresh wrote over that change.' if written else
+            'The next `fha views refresh` will write over it.')
+    plural = region_name in _REGION_PLURAL_LABELS
+    lead = f'{rel}: {label}' if rel else label[:1].upper() + label[1:]
+    msg = (f'{lead} {"were" if plural else "was"} changed by hand since the tools '
+           f'last wrote {"them" if plural else "it"} (between the GENERATED markers). '
+           f'{when} {where}')
+    if lost:
+        shown = lost[:5]
+        more = f' (and {len(lost) - 5} more)' if len(lost) > 5 else ''
+        msg += ' Your lines that are gone: ' + ' | '.join(shown) + more
+    return msg
+
+
+class GeneratedRegionStamps:
+    """What the tools last wrote in each GENERATED region, by file.
+
+    A writer asks `overwritten(path, old_text, new_text, names)` before it
+    writes - the regions a person changed that this write replaces - and
+    calls `stamp(path, text, names)` once the regions in `text` are what the
+    tools wrote, then `save()` at the end of its run. Lint uses `edited`.
+    Nothing here ever raises over a missing, unreadable or unwritable cache:
+    it just means no warning next time."""
+
+    def __init__(self, archive_root: Path) -> None:
+        self.archive_root = Path(archive_root)
+        self.path = self.archive_root / '.cache' / GENERATED_REGION_STAMPS_NAME
+        self._stamps = self._load()
+        self._updates: dict[str, dict[str, str]] = {}
+
+    def _load(self) -> dict[str, dict[str, str]]:
+        try:
+            data = json.loads(self.path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+        files = data.get('files') if isinstance(data, dict) else None
+        if not isinstance(files, dict):
+            return {}
+        return {str(k): {str(n): str(f) for n, f in v.items()}
+                for k, v in files.items() if isinstance(v, dict)}
+
+    def _key(self, path: Path) -> str | None:
+        try:
+            return Path(path).resolve().relative_to(self.archive_root.resolve()).as_posix()
+        except (ValueError, OSError):
+            return None
+
+    def paths(self) -> list[Path]:
+        """Every file with a stamp, as an absolute path."""
+        return [self.archive_root / k for k in sorted(self._stamps)]
+
+    def edited(self, path: Path, text: str,
+               names: list[str] | tuple[str, ...] | None = None) -> list[str]:
+        """The regions in `text` (only `names`, when given) whose lines are not
+        what the tools last wrote there. A region with no stamp is never
+        counted: there is nothing to compare it with."""
+        key = self._key(path)
+        stamps = self._stamps.get(key or '', {})
+        if not stamps:
+            return []
+        return [name for name, body in generated_region_bodies(text).items()
+                if (names is None or name in names) and name in stamps
+                and stamps[name] != generated_region_fingerprint(body)]
+
+    def overwritten(self, path: Path, old_text: str, new_text: str,
+                    names: list[str] | tuple[str, ...]) -> list[tuple[str, list[str]]]:
+        """[(region name, his lines that are gone)] for each region a person
+        edited in `old_text` that `new_text` writes over. An edit the new
+        text already matches loses nothing, so it is not listed."""
+        edited = self.edited(path, old_text, names)
+        if not edited:
+            return []
+        old = generated_region_bodies(old_text)
+        new = generated_region_bodies(new_text)
+        out = []
+        for name in edited:
+            if new.get(name) == old[name]:
+                continue
+            kept = set(new.get(name, []))
+            out.append((name, [ln.strip() for ln in old[name]
+                               if ln.strip() and ln not in kept]))
+        return out
+
+    def stamp(self, path: Path, text: str, names: list[str] | tuple[str, ...]) -> None:
+        """Remember the regions `names` in `text` as the tools' own lines."""
+        key = self._key(path)
+        if key is None:
+            return
+        for name, body in generated_region_bodies(text).items():
+            if name not in names:
+                continue
+            fp = generated_region_fingerprint(body)
+            if self._stamps.get(key, {}).get(name) != fp:
+                self._stamps.setdefault(key, {})[name] = fp
+                self._updates.setdefault(key, {})[name] = fp
+
+    def save(self) -> None:
+        """Write this run's stamps into the cache file, on top of whatever
+        another run wrote there meanwhile."""
+        if not self._updates:
+            return
+        merged = self._load()
+        for key, regions in self._updates.items():
+            merged.setdefault(key, {}).update(regions)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            write_text_exact_atomic(self.path, json.dumps(
+                {'version': 1, 'files': merged}, indent=1, sort_keys=True) + '\n')
+        except OSError:
+            return
+        self._stamps = merged
+        self._updates = {}
 
 
 # ── Place notes and place pages: shared builders (SPEC §15, §21b) ────────────
