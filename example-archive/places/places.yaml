@@ -5,12 +5,16 @@
 # - id: l-__________        # _TEMPLATE - OPTIONAL code: 10 chars, digits and a-z but NOT i,l,o,u
 #                           # (e.g. l-3b8k0wq5tn). A tool can also generate one for you.
 #   name: Fairview          # what you call this place
+#   kind: town              # OPTIONAL - what it is, one word: country, state, county, township,
+#                           # district, town, neighborhood, address, farm, cemetery, church,
+#                           # school, hospital, institution, military, station, park, business
 #   coords: [39.8, -89.6]   # OPTIONAL - latitude, longitude (look it up on a map, or leave it out)
 #   hierarchy: Fairview, Breton County, Kansas, USA   # OPTIONAL - the full place, largest last
 #   alt_names:              # OPTIONAL - other names it's gone by, so [[old name]] still links
 #     - Fair View
 - id: l-7c1a9f4e22
   name: Fairview
+  kind: town
   hierarchy: Fairview, Breton County, Kansas, USA
   coords: [39.8, -95.6]
   alt_names: [Fairview City]
@@ -20,11 +24,13 @@
     2026-06-12: A fictional town, laid out on the Kansas River in the 1850s; the Plains Junction Railroad reached it about 1869.
 - id: l-t5dgrd3rxj
   name: 214 N 5th St
+  kind: address
   within: l-7c1a9f4e22
   coords: [39.8123, -95.6045]
   restricted: true
 - id: l-n97978c2y1
   name: 88 Elm St
+  kind: address
   within: l-7c1a9f4e22
   coords: [39.7951, -95.5912]
 - id: l-hs0wwyd15z

@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.65, 2026-12-04**
+**Version 2.65, 2026-12-05**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -574,6 +574,8 @@ browser_extensions: extensions   # folder where `fha update-tools` keeps the opt
 biography:
   style: chronicle            # chronicle (fact-forward, the default) | narrative (story-driven)
 links: id                     # id (the default) | obsidian: how tools write a link (§18)
+place_kinds: [mill, ferry]    # words added to the list of place kinds (§15); the built-in
+                              # words still count. `place_kinds: mill, ferry` is the same list
 promotion:
   claims_threshold: 5         # accepted facts on a stub before tools suggest curating it (default 5)
 views:
@@ -854,6 +856,7 @@ A single `places/places.yaml` holds all places and every structured fact about t
 ```yaml
 - id: l-baba9801fa
   name: Fairview                     # modern/common name
+  kind: town                         # optional; one word from the list below
   coords: [39.5631, -95.1216]        # lat, lon - the identity anchor; tooling backfills
   hierarchy: Fairview, Breton County, Kansas, USA   # modern hierarchy
   alt_names: [Fairview City]
@@ -862,6 +865,37 @@ A single `places/places.yaml` holds all places and every structured fact about t
 ```
 
 `notes:` is optional and written only when there is something to say about the place: a brief history, with loose citations (Wikipedia) acceptable, since places are reference data, not genealogical conclusions. A new place carries none.
+
+**`kind:`** is optional and says what the place is now, as `name:` gives its modern name (what it was before belongs in `history:` or `notes:`). It is one word from a fixed list, so that one cemetery is not a "graveyard" and the next a "burial ground", and places can be gathered by kind. Unlike an event's free-text `kind:` (§15a), the list is closed, and only the owner extends it:
+
+| Word | Meaning |
+|---|---|
+| `country` | a country |
+| `state` | a state, province or region |
+| `county` | a county, or a parish as a civil division |
+| `township` | a township |
+| `district` | a civil or magisterial district |
+| `town` | a city, town or village |
+| `neighborhood` | a part of a town |
+| `address` | a street address: a house, apartment or lot |
+| `farm` | a farm or homestead |
+| `cemetery` | a cemetery, memorial park or mausoleum |
+| `church` | a church, chapel, parish church or synagogue |
+| `school` | a school, college or university |
+| `hospital` | a hospital or sanitarium |
+| `institution` | a soldiers' home, asylum, orphanage or prison |
+| `military` | a fort, camp or base |
+| `station` | a railway depot or station |
+| `park` | a park |
+| `business` | a store, factory or office |
+
+- The owner may add words with `place_kinds:` in `fha.yaml` (§12.4). The owner's words add to the list and never replace it.
+- Words compare without regard to case or extra spaces, so `Cemetery` matches and is not flagged. The list is written lowercase.
+- A place with no kind is complete. Nothing requires one, and nothing is inferred from its absence.
+- A word on neither list, or a value that is not a single word of text (a list, a number), is the owner's to keep or change: the linter warns about it, names the place and the word, and rewrites nothing. The site shows a word as written.
+- No tool assigns a kind. The owner writes it, or an AI proposes one from what the archive says about the place (its name, notes, history, claims and sources, never the name alone) and writes it only on the owner's yes. When no word fits, the AI proposes a word for `place_kinds:` and does not write one of its own.
+- A kind does not change whether a place is restricted (§19). The derived address rule above reads `within:` and what is recorded there, never `kind:`, and `restricted: false` is still the way to turn it off.
+- The site shows the kind on the place's page with the two places nearest above it: the places it sits `within:`, then the parts of the outermost one's `hierarchy:` above that place's own name ("Cemetery, Fairview, Breton County" for a cemetery `within:` Fairview; "Cemetery, Breton County, Kansas" for one registered by its hierarchy alone). The Places index gathers places by kind: the listed words in list order, then any other word as its own group, then the places with no kind.
 
 **Place notes (Obsidian link mode).** With `links: obsidian` (§18), `fha views places` (and `fha views refresh`) writes one generated note per registered place: `places/{slug}_{l-id}.md`, the slug being the place's `name` folded to lowercase letters, digits and hyphens. The note exists so a place link has a file Obsidian can follow and each place is one node in its graph. It opens with frontmatter whose `aliases:` hold the place's ID, `name` and `alt_names`, and, for a place with coords, `location: [lat, lon]`, the property Obsidian's map views read; then the `<!-- GENERATED … -->` header and the purpose block (§16a), then what the registry says: the hierarchy, the place it sits `within`, the coords, the other names, the dated `history:` and the `notes:`. Every registered place without a page gets one. It lists no people or sources: Obsidian's backlinks show what mentions the place. `places.yaml` stays the only truth: the note is rebuilt from it and never read back, a change is made in `places.yaml`, and a place renamed there gets a note under its new name while the old note is removed and links naming the old file are pointed at the new one. A file in `places/` without the header is the human's: it is never overwritten or removed, and it is a link target only when it is that place's page (below). `fha views clean` removes the notes and never a page, and in `id` mode no notes are written. The note adds nothing an export can carry: `fha site` builds its place pages from the registry, the index and the place's page, and no export copies `places/`.
 

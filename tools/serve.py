@@ -71,6 +71,7 @@ import dataclasses
 import datetime
 import hmac
 import io
+from html import escape as html_escape
 import json
 import mimetypes
 import os
@@ -119,6 +120,8 @@ from _lib import (  # noqa: E402
     VENDOR_DIR,
     write_text_exact_atomic,
     yaml_inline,)
+from _lib import (  # noqa: E402 - one long run at a time
+    heavy_run_busy_text, heavy_run_lock_or_busy, heavy_run_lock_or_refusal)
 
 configure_utf8_stdout()
 
@@ -215,7 +218,15 @@ def run_serve_preflight(archive_root: Path, *, port: int = DEFAULT_PORT) -> Resu
     # missing or stale db.
     conn = open_index_db(archive_root, ('persons', 'sources', 'claims'), strict=True)
     if conn is None:
-        build = index_mod.build_index(archive_root, fha_config)
+        # Starting up in a terminal, like any CLI command: wait its turn.
+        with heavy_run_lock_or_refusal(archive_root, 'fha serve') as refused:
+            if refused:      # Ctrl+C while waiting
+                result.ok = False
+                result.exit_code = EXIT_FAILURE
+                result.data['status'] = 'stopped'
+                result.add('error', refused)
+                return result
+            build = index_mod.build_index(archive_root, fha_config)
         result.data['index_built'] = True
         if not build.ok:
             result.ok = False
@@ -297,6 +308,18 @@ class ServeState:
         # ever consulted, so None here never needs its own special case.
         self._snapshot_manifest: dict[str, float] | None = None
         self._manifest_memo: tuple[float, dict] | None = None
+        # Whether this session has built the pages on disk. Kept apart from
+        # the `.built` marker, which every save deletes to force a rebuild:
+        # while another long command holds the archive, the pages this
+        # session built are still the ones to show (with a note).
+        self.pages_built_this_session = False
+        # Reindex work a save could not do because another long command held
+        # the archive: (policy, the save's source_id and person flags). That
+        # command may already have read the saved file, and then its index
+        # looks fresh without the change, so this list, not the index's own
+        # freshness check, is what makes sure it is done. Consumed by
+        # `ensure_snapshot` once the lock is free, before the next rebuild.
+        self.pending_reindex: list[tuple[str, dict]] = []
         # Guards the native file-picker dialog (/api/pickfile): one at a time,
         # never under the mutation `lock` - a dialog can sit open for minutes
         # and must not block writes or page renders while it does.
@@ -576,9 +599,17 @@ def ensure_snapshot(state: ServeState) -> Result | None:
     page would 404 against an empty snapshot dir until the process restarts.
     Callers apply the same `status != 'working-copy'` check to the returned
     Result before trusting it to serve, for the identical reason."""
-    if not snapshot_is_stale(state):
+    if not snapshot_is_stale(state) and not state.pending_reindex:
         return None
-    with state.lock:
+    # A page request never waits minutes on a long command run elsewhere
+    # (`fha index` in a terminal): it says who is busy instead.
+    with state.lock, heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
+        if busy:
+            # The pages already built keep being served (`_snapshot_busy`).
+            result = _heavy_busy_result(busy)
+            result.data.update({'status': 'busy', 'holder': busy})
+            return result
+        _catch_up_pending_reindex(state)
         if not snapshot_is_stale(state):
             return None   # another thread rebuilt while we waited
         # A record edited outside serve (a text editor save, a git checkout)
@@ -594,7 +625,7 @@ def ensure_snapshot(state: ServeState) -> Result | None:
         # any point during a long-running session.
         conn = open_index_db(state.archive_root, ('persons', 'sources', 'claims'), strict=True)
         if conn is None:
-            index_mod.build_index(state.archive_root, state.fha_config)
+            _full_index_rebuild(state)
         else:
             conn.close()
         review_count, inbox_count = _counts(state)
@@ -613,6 +644,7 @@ def ensure_snapshot(state: ServeState) -> Result | None:
             # First line: the building session's token (see snapshot_is_stale);
             # second: a human-readable build time for anyone poking at .cache.
             state.marker.write_text(f'{state.csrf_token}\n{time.time()}\n', encoding='utf-8')
+            state.pages_built_this_session = True
             # #48: capture what this rebuild actually saw, so the NEXT
             # staleness check can catch a deletion (see snapshot_is_stale /
             # _snapshot_input_manifest). In-memory only - serve's snapshot is
@@ -621,6 +653,41 @@ def ensure_snapshot(state: ServeState) -> Result | None:
             # rebuilt from scratch every process start regardless.
             state._snapshot_manifest = _snapshot_input_manifest(state)
         return result
+
+
+def _full_index_rebuild(state: ServeState) -> Result:
+    """Rebuild the whole index, the heavy-run lock held by the caller. A full
+    rebuild covers every save `pending_reindex` was holding, so a successful
+    one settles them all: otherwise the next page load would run a second
+    full rebuild, which takes minutes on a large archive."""
+    build = index_mod.build_index(state.archive_root, state.fha_config)
+    if getattr(build, 'ok', False):
+        state.pending_reindex = []
+    return build
+
+
+def _catch_up_pending_reindex(state: ServeState) -> None:
+    """Do the reindex work saves had to skip while another long command held
+    the archive (`state.pending_reindex`). Caller holds both locks.
+
+    One full rebuild when any skipped save needed one; otherwise one upsert
+    per source those saves named. Cleared only once it has run, so a failure
+    here is tried again on the next page load."""
+    pending = list(state.pending_reindex)
+    if not pending:
+        return
+    if all(policy == 'source' for policy, _data in pending):
+        for _policy, data in pending:
+            _reindex_after_locked(state, 'source', data)
+    else:
+        _full_index_rebuild(state)
+    state.pending_reindex = []
+
+
+def _heavy_busy_result(holder: str) -> Result:
+    """The refusal for a rebuild that would have to wait on another long fha
+    command (heavy_run_lock_or_busy): who is busy, and to try again later."""
+    return Result(ok=False, exit_code=EXIT_FAILURE).add('error', heavy_run_busy_text(holder))
 
 
 def _snapshot_failure_message(rebuild: Result) -> str:
@@ -642,6 +709,48 @@ def _snapshot_rebuild_failed(rebuild: Result | None) -> bool:
     refuses the request instead of silently falling through to whatever
     snapshot files an earlier, now-stale build left on disk."""
     return rebuild is not None and (not rebuild.ok or rebuild.data.get('status') == 'working-copy')
+
+
+def _snapshot_busy(rebuild: Result | None) -> str | None:
+    """Who holds the archive when `ensure_snapshot` skipped a rebuild because
+    another long fha command was working, else None. Such a skip is not a
+    failure: the pages already built are served as they are, marked as maybe
+    out of date (`_busy_page_note`), and pages that read the index directly
+    (/review, /inbox) are not held up at all."""
+    if rebuild is not None and rebuild.data.get('status') == 'busy':
+        return rebuild.data.get('holder') or 'another fha command'
+    return None
+
+
+def _snapshot_is_this_sessions(state: ServeState) -> bool:
+    """True when the pages on disk were built by this serve session, so they
+    are fit to serve as they are while a rebuild waits. Pages an earlier
+    session left carry that session's security token (see
+    `snapshot_is_stale`), and every Apply on them would be refused.
+
+    Read from `state.pages_built_this_session`, never from the `.built`
+    marker: every save deletes the marker to force a rebuild, and a save
+    made while another command works must not hide the pages."""
+    return (state.pages_built_this_session
+            and (state.snapshot_dir / 'index.html').is_file())
+
+
+def _busy_page_note(holder: str) -> bytes:
+    """The small notice put at the top of a built page served while another
+    long fha command keeps the workbench from rebuilding it."""
+    text = html_escape(f'Another fha command is working on this archive ({holder}). '
+                       'These pages may be out of date until it finishes; reload then.')
+    return ('<p class="fha-busy-note" role="status" style="margin:0;padding:.5em 1em;'
+            'background:#fff3cd;color:#3d2e00;font:14px/1.4 sans-serif">'
+            f'{text}</p>').encode('utf-8')
+
+
+def _with_busy_note(page: bytes, holder: str) -> bytes:
+    """`page` with `_busy_page_note` just inside <body> (or at the start)."""
+    note = _busy_page_note(holder)
+    m = re.search(rb'<body[^>]*>', page, re.I)
+    at = m.end() if m else 0
+    return page[:at] + note + page[at:]
 
 
 # ── Page context + counts ───────────────────────────────────────────────────────
@@ -1888,7 +1997,11 @@ def _echo_capture_path(kw):
 
 def _verb_publish(state, kw, dry_run):
     out_dir = state.archive_root / 'generated' / 'site'
-    result = state.site_mod.run_site(state.archive_root, out_dir, linked=False, dry_run=dry_run)
+    with heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
+        if busy:
+            return _heavy_busy_result(busy)
+        result = state.site_mod.run_site(state.archive_root, out_dir, linked=False,
+                                         dry_run=dry_run)
     if dry_run:
         # Wireframe (home.html Publish dry run): tell the human when the
         # shareable snapshot was last built, so "rebuild or not" is judgeable.
@@ -1912,7 +2025,10 @@ def _verb_index(state, kw, dry_run):
     if dry_run:
         return Result(ok=True, exit_code=EXIT_CLEAN).add(
             'info', 'would rebuild the search index (.cache/index.sqlite).')
-    return index_mod.build_index(state.archive_root, state.fha_config)
+    with heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
+        if busy:
+            return _heavy_busy_result(busy)
+        return _full_index_rebuild(state)
 
 
 def _echo_index(kw):
@@ -2077,6 +2193,23 @@ def _reindex_after(state: ServeState, verb: str, result: Result) -> None:
     policy = VERBS[verb]['reindex']
     if policy == 'none':
         return
+    with heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
+        if busy:
+            # The write itself is saved. Remember the reindex it still needs:
+            # the other command may already have read this file, and then its
+            # index looks fresh without the change (`state.pending_reindex`).
+            state.pending_reindex.append((policy, {
+                key: result.get(key)
+                for key in ('source_id', 'marked_not_living', 'relationships_updated')}))
+            result.add('info', f'Saved. The search index catches up once the other '
+                               f'fha command working on this archive finishes ({busy}).')
+            return
+        _reindex_after_locked(state, policy, result)
+
+
+def _reindex_after_locked(state: ServeState, policy: str, result) -> None:
+    """`_reindex_after`'s work, run with the heavy-run lock held. `result` is
+    the save's Result, or the plain dict `pending_reindex` kept of it."""
     # Accepting a death can also mark the person as no longer living (#246),
     # and accepting or rejecting a relationship claim can change a person's
     # relationships: list: a person record changed, which a one-source upsert
@@ -2090,7 +2223,7 @@ def _reindex_after(state: ServeState, verb: str, result: Result) -> None:
             if outcome == 'indexed':
                 return
         # Fall through to a full rebuild when we could not target a source.
-    index_mod.build_index(state.archive_root, state.fha_config)
+    _full_index_rebuild(state)
 
 
 def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tuple[int, dict]:
@@ -2701,7 +2834,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == '/review':
                 rebuild = ensure_snapshot(self.state)
-                if _snapshot_rebuild_failed(rebuild):
+                if _snapshot_rebuild_failed(rebuild) and not _snapshot_busy(rebuild):
                     self._reject(503, f'fha serve could not refresh its view: '
                                       f'{_snapshot_failure_message(rebuild)}')
                     return
@@ -2714,7 +2847,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == '/inbox':
                 rebuild = ensure_snapshot(self.state)
-                if _snapshot_rebuild_failed(rebuild):
+                if _snapshot_rebuild_failed(rebuild) and not _snapshot_busy(rebuild):
                     self._reject(503, f'fha serve could not refresh its view: '
                                       f'{_snapshot_failure_message(rebuild)}')
                     return
@@ -2727,13 +2860,32 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             # Static snapshot file.
             rebuild = ensure_snapshot(self.state)
-            if _snapshot_rebuild_failed(rebuild):
+            busy = _snapshot_busy(rebuild)
+            if _snapshot_rebuild_failed(rebuild) and not busy:
                 self._reject(503, f'fha serve could not refresh its view: '
                                   f'{_snapshot_failure_message(rebuild)}')
                 return
             resolved = _resolve_snapshot_request(self.state, path)
+            # Only a page carries a session's security token. Style sheets,
+            # scripts and pictures are served as they are, whoever built
+            # them: /review and /inbox are drawn live and need them.
+            is_page = resolved is None or resolved.suffix.lower() in ('.html', '.htm')
+            if busy and is_page and not _snapshot_is_this_sessions(self.state):
+                self._reject(503, f'Another fha command is working on this archive ({busy}). '
+                                  'The workbench pages are built once it is done: reload '
+                                  'this page when it finishes.')
+                return
             if resolved is None:
                 self._not_found()
+                return
+            if busy and resolved.suffix.lower() in ('.html', '.htm'):
+                # The page as last built, marked as maybe out of date.
+                try:
+                    page = resolved.read_bytes()
+                except OSError:
+                    self._not_found()
+                    return
+                self._send(200, _with_busy_note(page, busy), 'text/html; charset=utf-8')
                 return
             self._send_file(resolved)
         except Exception:  # noqa: BLE001 - never leak a traceback to the browser
@@ -2871,9 +3023,13 @@ class _Handler(BaseHTTPRequestHandler):
         if body is None:
             self._send_json(413, _msg_payload(False, 'request too large.'))
             return
-        with self.state.lock:
-            index_mod.build_index(self.state.archive_root, self.state.fha_config)
-            invalidate_snapshot(self.state)
+        with self.state.lock, heavy_run_lock_or_busy(self.state.archive_root, 'fha serve') as busy:
+            if not busy:
+                _full_index_rebuild(self.state)
+                invalidate_snapshot(self.state)
+        if busy:
+            self._send_json(200, _msg_payload(False, heavy_run_busy_text(busy)))
+            return
         self._send_json(200, _msg_payload(True, 'index rebuilt; pages will refresh.'))
 
     def _handle_find(self, query: dict) -> None:
@@ -3004,6 +3160,18 @@ class _Handler(BaseHTTPRequestHandler):
 
 # ── Serving loop + CLI ──────────────────────────────────────────────────────────
 
+def _first_snapshot(state: ServeState) -> None:
+    """Build the first snapshot up front so the first page render is instant.
+
+    When another long fha command holds the archive, serve starts anyway and
+    says so: the review and inbox pages work at once, and the built pages
+    come on the first page load after that command finishes."""
+    busy = _snapshot_busy(ensure_snapshot(state))
+    if busy:
+        print(f'  Another fha command is working on this archive ({busy}); the '
+              'workbench pages will be ready once it finishes.')
+
+
 def _resolved_port(args: argparse.Namespace) -> int:
     """The bind port `_cmd_serve` uses: `--port`'s value, or DEFAULT_PORT when
     `--port` is genuinely ABSENT.
@@ -3052,8 +3220,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     state = ServeState(archive_root, fha_config, port)
     httpd.state = state  # type: ignore[attr-defined]
 
-    # Build the first snapshot up front so the first page render is instant.
-    ensure_snapshot(state)
+    _first_snapshot(state)
     review_count, inbox_count = _counts(state)
 
     url = f'http://127.0.0.1:{port}/'

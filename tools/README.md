@@ -41,7 +41,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `gedcom_import.py` | fha gedcom import: import a family tree file such as an Ancestry export (TOOLING §13a2) |
 | `id.py` | fha id: mint and check archive IDs |
 | `index.py` | fha index: build the SQLite query surface |
-| `lint.py` | fha lint: verify the archive against the spec. Every E and W code in the TOOLING §3 lint table, W191-W193 (narratives, census households, summary and series lines) and W194-W197 and W199 (photos marked for the family site) and W200 (homepage links to sections that moved), W201 (a hand edit inside a generated region) and W203 (a person's page_sections: line) included, is ✓ implemented; `tests/test_commands_doc.py` (LintCatalogueTests) fails if the table and the codes lint emits ever differ |
+| `lint.py` | fha lint: verify the archive against the spec. Every E and W code in the TOOLING §3 lint table, W191-W193 (narratives, census households, summary and series lines) and W194-W197 and W199 (photos marked for the family site) and W200 (homepage links to sections that moved), W201 (a hand edit inside a generated region), W202 (a place kind not on the list) and W203 (a person's page_sections: line) included, is ✓ implemented; `tests/test_commands_doc.py` (LintCatalogueTests) fails if the table and the codes lint emits ever differ |
 | `media.py` | fha media: content-hash dedupe and recording-metadata probe for incoming audio and video |
 | `metrics.py` | fha metrics: person completeness checks and archive totals (TOOLING §7a) |
 | `normalize_links.py` | fha normalize-links: settle citations to their canonical form |

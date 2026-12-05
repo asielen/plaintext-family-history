@@ -569,6 +569,13 @@ ul.place-tree li:last-child { border-bottom: none; }
 ul.place-tree summary { cursor: pointer; }
 ul.place-tree .ct { color: var(--muted); font-size: var(--text-sm); }
 .place-heading { font-weight: 700; }
+/* The Places index's second list: every place under what it is (its kind:). */
+.place-kinds { margin-top: var(--space-6); }
+.place-kinds h3 { font-size: var(--text-lg); margin: var(--space-5) 0 var(--space-1); }
+ul.place-kind-list { list-style: none; padding-left: 0; margin: 0; border-top: var(--rule-heavy); max-width: 60rem; }
+ul.place-kind-list li { padding: 0.3em 0; border-bottom: 1px solid var(--rule); }
+ul.place-kind-list li:last-child { border-bottom: none; }
+ul.place-kind-list .where, ul.place-kind-list .ct { color: var(--muted); font-size: var(--text-sm); }
 @media (max-width: 32rem) {
   .index-row { flex-direction: column; gap: 0; }
   .index-year { flex: none; }
@@ -1204,6 +1211,7 @@ a.ftree-node:hover { border-color: var(--link); }
 .crumb-sep { color: var(--muted); padding: 0 var(--space-1); }
 .record-summary p { margin: 0 0 var(--space-2); }
 .record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }
+.place-kind { margin: 0 0 var(--space-2); color: var(--ink-soft); }
 .record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
 .record-top-rail { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 @media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }

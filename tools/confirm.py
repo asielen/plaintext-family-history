@@ -1669,7 +1669,9 @@ def _place_exists(archive_root: Path, place_id: str) -> bool:
         return False
     target = normalize_id(place_id)
     id_re = re.compile(r'^\s*-\s+id:\s*(L-[0-9a-hjkmnp-tv-z]{10})\b', re.I)
-    for line in places_yaml.read_text(encoding='utf-8').splitlines():
+    # utf-8-sig: a file saved with a byte-order mark carries it before the
+    # first entry, which would hide that place's id from the pattern.
+    for line in places_yaml.read_text(encoding='utf-8-sig').splitlines():
         m = id_re.match(line)
         if m and normalize_id(m.group(1)) == target:
             return True
