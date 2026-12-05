@@ -12,7 +12,46 @@ Nothing here is a disaster. Your archive is plain files, you have backups, and m
 
 **What happened.** Search, trees and reports read from an *index*, a copy the tools build from your files. If you edited records by hand or added a lot at once, the index can fall behind.
 
-**Fix.** Ask: *"Rebuild the index."* (Or run `fha index`.) The index is rebuilt from your files, so nothing is lost and you can do it as often as you like. `fha doctor` tells you when the index is out of date.
+**Fix.** Ask: *"Rebuild the index."* (Or run `fha index`.) The index is rebuilt from your files, so nothing is lost and you can do it as often as you like. `fha doctor` tells you when the index is out of date. To have it catch up by itself every night, see the next section.
+
+---
+
+## Have the index catch up by itself every night (optional)
+
+**Why.** When you edit a record by hand (in Notepad, Obsidian or a file browser), search and the timelines see the change only once the index catches up. `fha index --changed` re-reads just the files added, edited or deleted since the last update, so it is quick. Your computer can run it every night for you.
+
+**The easy way.** Run `fha index --schedule-help` in your archive folder. It prints the steps below with your own archive's folder filled in. It sets nothing up itself.
+
+**Windows (Task Scheduler).**
+
+1. Open the Start menu, type **Task Scheduler**, and open it.
+2. On the right, click **Create Basic Task**.
+3. Name it `Refresh family archive index` and click **Next**.
+4. Choose **Daily** and click **Next**. Pick a time the computer is usually on and click **Next**.
+5. Choose **Start a program** and click **Next**.
+6. Fill in the three boxes, using your archive's folder in place of `D:\Genealogy\Family Archive`:
+   - **Program/script:** `"D:\Genealogy\Family Archive\fha.cmd"` (with the quotation marks)
+   - **Add arguments:** `index --changed --no-wait`
+   - **Start in:** `D:\Genealogy\Family Archive` (no quotation marks)
+7. Click **Next**, then **Finish**.
+
+If the computer is often off or asleep at that time, right-click the task in the **Task Scheduler Library**, choose **Properties**, open the **Settings** tab and tick **Run task as soon as possible after a scheduled start is missed**. A black window may flash up for a moment when it runs.
+
+**Mac or Linux (cron).** Open Terminal, run `crontab -e`, paste this line at the end with your archive's folder in place of the one shown, then save and close:
+
+```
+30 2 * * * cd "/Users/you/Family Archive" && ./fha index --changed --no-wait >/dev/null 2>&1
+```
+
+That runs it every night at 2:30 a.m. If it never seems to run, use the line `fha index --schedule-help` prints instead: it also tells cron where your Python is. On a Mac, an archive in Documents or Desktop also needs cron to have Full Disk Access (System Settings, Privacy & Security, Full Disk Access; click **+**, press Command+Shift+G and type `/usr/sbin/cron`).
+
+**When another command is running.** `--no-wait` means that if another fha command is working on the archive at that moment (a website build you left running, say), the nightly run does nothing that night instead of waiting in line. The next night picks up every change.
+
+**How to check it ran.** Run `fha doctor`. Its `index` line says `fresh` when the index has caught up with your files. On Windows, the **Task Scheduler Library** also shows the task's **Last Run Result**: `(0x0)` means it ran; `(0x1)` means it ran but something in a record needs a look, and running `fha index` yourself names it; `(0x3)` means it was skipped or could not start, and running `fha index --changed --no-wait` yourself says why.
+
+**How to turn it off.** On Windows, right-click the task in the **Task Scheduler Library** and choose **Disable** (or **Delete**). On a Mac or Linux, run `crontab -e` and delete the line.
+
+The nightly run watches record files only. After correcting a transcript or adding a document file, `fha index s-<id>` for its source still does that one.
 
 ---
 
