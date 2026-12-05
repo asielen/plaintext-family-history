@@ -216,6 +216,7 @@ from _lib import (
     shell_quote,
     fha_launcher,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 configure_utf8_stdout()
 
@@ -3494,6 +3495,7 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
+@heavy_command('fha places lint')
 def _cmd_places_lint(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
@@ -3717,6 +3719,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     lint_p = deferred.add_parser('lint', help='Check places/places.yaml + claims.place_id for registry hygiene')
     lint_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (auto-detected if omitted).')
+    add_no_wait_argument(lint_p)
     lint_p.set_defaults(func=_cmd_places_lint)
 
     candidates_p = deferred.add_parser('candidates', help='Detect recurring unlinked place_text and GPS clusters')
@@ -3847,6 +3850,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
 
     lint_p = subs.add_parser('lint')
     lint_p.add_argument('--root', metavar='PATH')
+    add_no_wait_argument(lint_p)
     lint_p.set_defaults(func=_cmd_places_lint)
 
     candidates_p = subs.add_parser('candidates')

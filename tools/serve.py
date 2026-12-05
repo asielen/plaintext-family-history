@@ -119,6 +119,8 @@ from _lib import (  # noqa: E402
     VENDOR_DIR,
     write_text_exact_atomic,
     yaml_inline,)
+from _lib import (  # noqa: E402 - one long run at a time
+    heavy_run_busy_text, heavy_run_lock, heavy_run_lock_or_busy)
 
 configure_utf8_stdout()
 
@@ -215,7 +217,9 @@ def run_serve_preflight(archive_root: Path, *, port: int = DEFAULT_PORT) -> Resu
     # missing or stale db.
     conn = open_index_db(archive_root, ('persons', 'sources', 'claims'), strict=True)
     if conn is None:
-        build = index_mod.build_index(archive_root, fha_config)
+        # Starting up in a terminal, like any CLI command: wait its turn.
+        with heavy_run_lock(archive_root, 'fha serve'):
+            build = index_mod.build_index(archive_root, fha_config)
         result.data['index_built'] = True
         if not build.ok:
             result.ok = False
@@ -578,7 +582,11 @@ def ensure_snapshot(state: ServeState) -> Result | None:
     Result before trusting it to serve, for the identical reason."""
     if not snapshot_is_stale(state):
         return None
-    with state.lock:
+    # A page request never waits minutes on a long command run elsewhere
+    # (`fha index` in a terminal): it says who is busy instead.
+    with state.lock, heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
+        if busy:
+            return _heavy_busy_result(busy)
         if not snapshot_is_stale(state):
             return None   # another thread rebuilt while we waited
         # A record edited outside serve (a text editor save, a git checkout)
@@ -621,6 +629,12 @@ def ensure_snapshot(state: ServeState) -> Result | None:
             # rebuilt from scratch every process start regardless.
             state._snapshot_manifest = _snapshot_input_manifest(state)
         return result
+
+
+def _heavy_busy_result(holder: str) -> Result:
+    """The refusal for a rebuild that would have to wait on another long fha
+    command (heavy_run_lock_or_busy): who is busy, and to try again later."""
+    return Result(ok=False, exit_code=EXIT_FAILURE).add('error', heavy_run_busy_text(holder))
 
 
 def _snapshot_failure_message(rebuild: Result) -> str:
@@ -1888,7 +1902,11 @@ def _echo_capture_path(kw):
 
 def _verb_publish(state, kw, dry_run):
     out_dir = state.archive_root / 'generated' / 'site'
-    result = state.site_mod.run_site(state.archive_root, out_dir, linked=False, dry_run=dry_run)
+    with heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
+        if busy:
+            return _heavy_busy_result(busy)
+        result = state.site_mod.run_site(state.archive_root, out_dir, linked=False,
+                                         dry_run=dry_run)
     if dry_run:
         # Wireframe (home.html Publish dry run): tell the human when the
         # shareable snapshot was last built, so "rebuild or not" is judgeable.
@@ -1912,7 +1930,10 @@ def _verb_index(state, kw, dry_run):
     if dry_run:
         return Result(ok=True, exit_code=EXIT_CLEAN).add(
             'info', 'would rebuild the search index (.cache/index.sqlite).')
-    return index_mod.build_index(state.archive_root, state.fha_config)
+    with heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
+        if busy:
+            return _heavy_busy_result(busy)
+        return index_mod.build_index(state.archive_root, state.fha_config)
 
 
 def _echo_index(kw):
@@ -2077,6 +2098,18 @@ def _reindex_after(state: ServeState, verb: str, result: Result) -> None:
     policy = VERBS[verb]['reindex']
     if policy == 'none':
         return
+    with heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
+        if busy:
+            # The write itself is saved; the next page load rebuilds the
+            # stale index once the other command has finished.
+            result.add('info', f'Saved. The search index catches up once the other '
+                               f'fha command working on this archive finishes ({busy}).')
+            return
+        _reindex_after_locked(state, policy, result)
+
+
+def _reindex_after_locked(state: ServeState, policy: str, result: Result) -> None:
+    """`_reindex_after`'s work, run with the heavy-run lock held."""
     # Accepting a death can also mark the person as no longer living (#246),
     # and accepting or rejecting a relationship claim can change a person's
     # relationships: list: a person record changed, which a one-source upsert
@@ -2871,9 +2904,13 @@ class _Handler(BaseHTTPRequestHandler):
         if body is None:
             self._send_json(413, _msg_payload(False, 'request too large.'))
             return
-        with self.state.lock:
-            index_mod.build_index(self.state.archive_root, self.state.fha_config)
-            invalidate_snapshot(self.state)
+        with self.state.lock, heavy_run_lock_or_busy(self.state.archive_root, 'fha serve') as busy:
+            if not busy:
+                index_mod.build_index(self.state.archive_root, self.state.fha_config)
+                invalidate_snapshot(self.state)
+        if busy:
+            self._send_json(200, _msg_payload(False, heavy_run_busy_text(busy)))
+            return
         self._send_json(200, _msg_payload(True, 'index rebuilt; pages will refresh.'))
 
     def _handle_find(self, query: dict) -> None:

@@ -5261,6 +5261,7 @@ def _add_photoindex_args(p: argparse.ArgumentParser) -> None:
         '--dry-run', action='store_true', dest='dry_run',
         help='Report the rematch/missing/new-file plan without changing the cache',
     )
+    add_no_wait_argument(reconcile_p, under_parent=True)
     reconcile_p.set_defaults(func=_cmd_reconcile)
 
     tag_p = deferred.add_parser('tag-person', help='Write a bare p-id keyword onto matched or explicit photos')

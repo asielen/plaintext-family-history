@@ -734,7 +734,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "24e85138208aa093b1c7bc5b53187e553c335da94b1ee2c467765f812376c3a5",
+      "sha256": "aa04edaac67d007f82752d98ea3e84c7baf0e8b289093f4958e5a58cda950bbe",
       "spec_version": "2.63",
       "src": "tools/_lib.py"
     },
@@ -937,7 +937,7 @@
     {
       "path": ".fha/tools/doctor.py",
       "category": "operating",
-      "sha256": "7733788457e79cda47aebb5d97afa99c13cfdf90b35f179da3158f608c6e038e",
+      "sha256": "7ad8fef33ba43caf93a79486b93a9120e55bc177bdc6fb698d42e4f34e781a9a",
       "spec_version": "2.63",
       "src": "tools/doctor.py"
     },
@@ -1035,14 +1035,14 @@
     {
       "path": ".fha/tools/photoindex.py",
       "category": "operating",
-      "sha256": "954e7fd5634fb6b062f053efa597b9d06bce5d081e342b3ffc8cbe9882bc67fd",
+      "sha256": "2b9907725846c9ff616257e6bed05fec62d602ee1f2af000be5c86c3495cf16b",
       "spec_version": "2.63",
       "src": "tools/photoindex.py"
     },
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
-      "sha256": "d14546ca72fd180649e95359a5347bbb1ba8b5aeec6f67610cbfe96a2ad3ef20",
+      "sha256": "1367b19adc9180657bdf922ddfda3eaebf7fc48dc64350fb62ed09b86631da68",
       "spec_version": "2.63",
       "src": "tools/places.py"
     },
@@ -1056,7 +1056,7 @@
     {
       "path": ".fha/tools/reconcile.py",
       "category": "operating",
-      "sha256": "11e2959c09cdcb0e25940ba0ad85f61bdff3051e99faa445c4b5e93c9276c088",
+      "sha256": "14bfed366b8b6af153edd49d6d14e570da62736995b99b8955dd0fa070a53e76",
       "spec_version": "2.63",
       "src": "tools/reconcile.py"
     },
@@ -1077,14 +1077,14 @@
     {
       "path": ".fha/tools/reorganize.py",
       "category": "operating",
-      "sha256": "d60cfefc0441535a9929e74f7e9dc4ab637af8dbc6f7be61f1aad490eb7122f3",
+      "sha256": "c9ff6bb6f73ade4435b5d0f924152c20b7530e5efeaa47e2df053a455a5898ef",
       "spec_version": "2.63",
       "src": "tools/reorganize.py"
     },
     {
       "path": ".fha/tools/report.py",
       "category": "operating",
-      "sha256": "8c45581bb36a8b9433e7d561dcb7b6a8587b1d46d5f9b831ec5eca9a093d3cf0",
+      "sha256": "185c4ce9c4974dd7846791ed0e77aabd867cdfa3f9969bc0aaefe4aed5c8c428",
       "spec_version": "2.63",
       "src": "tools/report.py"
     },
@@ -1294,7 +1294,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "4063cac08d85a9b00b0b0a343592879203fe00f8521d900dea072010fd6e5a81",
+      "sha256": "a7979725f48c664539164f6660da685659da24d92442abf3a034998f3b62b88c",
       "spec_version": "2.63",
       "src": "tools/serve.py"
     },
@@ -1893,7 +1893,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "2b449436e775f105c8f299de0fe6f79b767f8d61258f411fc5d090fd5c77a690",
+      "sha256": "c53f942a057503a15748c74cf9e80bede3a6ea7214b2d2c63d46999f7ee36af6",
       "spec_version": "2.63"
     },
     {
@@ -1960,7 +1960,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "d0c9f0b01dd75518b9f0b6e8a60da19bb777429ee106eac92cb1a6331cf38528",
+      "sha256": "9c78b975a5fd3420d8bd29c0449315a50efc8edbf02d2bda9a3e8b95ef57ddb8",
       "spec_version": "2.63",
       "src": "TOOLING.md"
     },

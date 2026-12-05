@@ -200,6 +200,7 @@ from _lib import (
     shell_quote,
     fha_launcher,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 import cooccur
 import index
@@ -2752,9 +2753,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         '--section', metavar='NAME', choices=sorted(_SECTION_KEYS),
         help='Print only this section (still refreshes and records the full snapshot)',
     )
+    add_no_wait_argument(p)
     p.set_defaults(func=_cmd_report)
 
 
+@heavy_command('fha report')
 def _cmd_report(args: argparse.Namespace) -> int:
     # resolve_root_arg carries the archive guard: a typo'd --root used to
     # mint a .cache and print a healthy-empty report with exit 0 (round-2
@@ -2792,6 +2795,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     parser.add_argument('--root', metavar='PATH')
     parser.add_argument('--full', action='store_true')
     parser.add_argument('--section', metavar='NAME', choices=sorted(_SECTION_KEYS))
+    add_no_wait_argument(parser)
     args = parser.parse_args(argv)
     return _cmd_report(args)
 

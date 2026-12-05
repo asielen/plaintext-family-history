@@ -119,6 +119,7 @@ from _lib import (
     SOURCE_FOLDER_MIN_FILES,
     source_documents_layout,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 # Orchestrator carve-out (TOOLING.md "a tool must never import another tool;
 # shared code lives in tools/_lib.py"). reconcile.py's own docstring already
@@ -1459,6 +1460,7 @@ _CLI_DESCRIPTION = (
 )
 
 
+@heavy_command('fha reorganize')
 def _cmd_reorganize(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha reorganize')
     if archive_root is None:
@@ -1544,6 +1546,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                    help='Only plan/apply the first N eligible files this run, whole '
                         'records only: a record whose own files would cross N is '
                         'skipped, never split (default: no cap)')
+    add_no_wait_argument(p)
     p.set_defaults(func=_cmd_reorganize)
 
 
@@ -1560,6 +1563,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     parser.add_argument('--batch-size', type=int, default=_DEFAULT_BATCH_SIZE, metavar='N')
     parser.add_argument('--group-threshold', type=int, default=_DEFAULT_GROUP_THRESHOLD, metavar='N')
     parser.add_argument('--limit', type=int, default=None, metavar='N')
+    add_no_wait_argument(parser)
     args = parser.parse_args(argv)
     return _cmd_reorganize(args)
 

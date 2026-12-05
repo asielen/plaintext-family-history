@@ -879,6 +879,7 @@ Re-match moved photos by name and SOURCE: keyword; flag the rest as missing
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--with-exif` | Read embedded SOURCE: keywords from untracked files to re-match missing paths (requires exiftool) |
 | `--dry-run` | Report the rematch/missing/new-file plan without changing the cache |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ### `fha photoindex tag-person`
 
@@ -978,6 +979,7 @@ you'll hear this narrated by asking "what should I work on?".
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--full` | Ignore the snapshot baseline (everything looks new) |
 | `--section` `NAME` | Print only this section (still refreshes and records the full snapshot) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha packet`
 
@@ -1039,6 +1041,7 @@ Check places/places.yaml + claims.place_id for registry hygiene
 | Argument | What it does |
 |---|---|
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ### `fha places candidates`
 
@@ -2504,6 +2507,7 @@ Re-tie moved files to their records. Rearrange the documents folder any way you 
 | `--root` `PATH` | Archive root |
 | `--dry-run` | Preview every re-tie without writing anything |
 | `--with-exif` | Photos: read the SOURCE: keyword inside photos the catalog does not cover, to find moved photos (needs exiftool; see fha photoindex reconcile) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha media`
 
@@ -2571,3 +2575,4 @@ fha lint tells you when this is worth running: W183 counts sources whose files s
 | `--batch-size` `N` | Files per batch before checking the records just changed (default 200) |
 | `--group-threshold` `N` | A source with N or more files of its own gets its own folder (default 2, the rule in SPEC 12.1; 0 or 1 gives every source its own folder) |
 | `--limit` `N` | Only plan/apply the first N eligible files this run, whole records only: a record whose own files would cross N is skipped, never split (default: no cap) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |

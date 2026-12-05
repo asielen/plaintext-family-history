@@ -44,6 +44,7 @@ renders the existing human text and `--json` payload from it (TOOLING §3).
 
 from __future__ import annotations
 
+import argparse
 import base64
 import binascii
 import bisect
@@ -3649,11 +3650,23 @@ HEAVY_RUN_UNREADABLE_GRACE_SECONDS = 60
 HEAVY_RUN_POLL_SECONDS = 2.0
 
 _HEAVY_RUN_DEPTH: dict[str, int] = {}
+# Lock files this process created and still holds, so a lock naming this
+# process's own number is told apart from one a killed earlier run left behind
+# under a number that has since come round to this process.
+_HEAVY_RUN_MINE: set[str] = set()
 _HEAVY_RUN_GUARD = threading.Lock()
 
 
 class HeavyRunBusy(Exception):
-    """Another process holds the heavy-run lock and the caller chose not to wait."""
+    """Another process holds the heavy-run lock and the caller chose not to wait.
+
+    `holder` is the plain description of that run ('`fha index` (process
+    4812), started today at 10:31'), for a caller that words its own message
+    (the workbench)."""
+
+    def __init__(self, message: str, holder: str = 'another fha command') -> None:
+        super().__init__(message)
+        self.holder = holder
 
 
 def pid_is_running(pid: object) -> bool:
@@ -3701,6 +3714,56 @@ def pid_is_running(pid: object) -> bool:
     except OSError:
         return False
     return True
+
+
+def process_start_time(pid: object) -> float | None:
+    """When the process with this number started (seconds since 1970), or None
+    when it is not running or this system cannot say.
+
+    Windows asks the kernel (GetProcessTimes); Linux reads /proc. Used to tell
+    a lock's real holder from a later program that was handed the same number
+    after the holder was killed."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    if os.name == 'nt':
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.GetProcessTimes.argtypes = (
+            (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4)
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+                return None
+            created = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+            # FILETIME counts 100-nanosecond steps from 1601-01-01.
+            return created / 1e7 - 11644473600
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        stat_text = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8', errors='replace')
+        boot_line = next(line for line in Path('/proc/stat').read_text().splitlines()
+                         if line.startswith('btime '))
+        # Fields after the ')' that closes the program name; starttime is the
+        # 22nd field overall, the 20th after it, in clock ticks since boot.
+        ticks = int(stat_text.rsplit(')', 1)[1].split()[19])
+        return int(boot_line.split()[1]) + ticks / os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, IndexError, StopIteration, AttributeError):
+        return None
+
+
+def _heavy_run_key(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
 
 
 def heavy_run_lock_path(archive_root: str | Path) -> Path:
@@ -3755,9 +3818,29 @@ def _heavy_run_stale_reason(path: Path, holder: dict | None) -> str | None:
         return None
     import socket
     who = _heavy_run_holder_text(holder)
+    leftover = f'Cleared a leftover lock from {who}, which is no longer running.'
     same_host = holder.get('host') in (None, socket.gethostname())
-    if same_host and not pid_is_running(holder.get('pid')):
-        return f'Cleared a leftover lock from {who}, which is no longer running.'
+    if same_host:
+        pid = holder.get('pid')
+        if pid == os.getpid():
+            # This process's own number: the lock is ours only if we made it.
+            with _HEAVY_RUN_GUARD:
+                ours = _heavy_run_key(path) in _HEAVY_RUN_MINE
+            return None if ours else leftover
+        if not pid_is_running(pid):
+            return leftover
+        # A process that started after the lock was written cannot have
+        # written it: the holder was killed and its number handed on.
+        began = process_start_time(pid)
+        written = holder.get('started_at')
+        if not isinstance(written, (int, float)):
+            try:
+                written = datetime.datetime.fromisoformat(
+                    str(holder.get('started', ''))).timestamp()
+            except (TypeError, ValueError):
+                written = None
+        if began is not None and written is not None and began > written + 2:
+            return leftover
     try:
         started = datetime.datetime.fromisoformat(str(holder.get('started', '')))
         age = (datetime.datetime.now() - started).total_seconds()
@@ -3775,11 +3858,14 @@ def _heavy_run_try_create(path: Path, command: str) -> bool | None:
         'pid': os.getpid(),
         'command': command,
         'started': datetime.datetime.now().isoformat(timespec='seconds'),
+        'started_at': time.time(),
         'host': socket.gethostname(),
     }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        with _HEAVY_RUN_GUARD:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            _HEAVY_RUN_MINE.add(_heavy_run_key(path))
     except FileExistsError:
         return False
     except PermissionError:
@@ -3797,6 +3883,8 @@ def _heavy_run_try_create(path: Path, command: str) -> bool | None:
 
 def _heavy_run_release(path: Path) -> None:
     """Remove the lock file if it is still this process's own."""
+    with _HEAVY_RUN_GUARD:
+        _HEAVY_RUN_MINE.discard(_heavy_run_key(path))
     _raw, holder = _heavy_run_read(path)
     if holder is not None and holder.get('pid') != os.getpid():
         return
@@ -3849,7 +3937,8 @@ def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
         if not wait:
             raise HeavyRunBusy(
                 f'{busy} Nothing was done. Run this again when it has finished, '
-                'or leave out --no-wait to have it wait its turn.')
+                'or leave out --no-wait to have it wait its turn.',
+                holder=_heavy_run_holder_text(holder))
         if not announced:
             print(f'{busy} Waiting for it to finish; this command starts on its '
                   'own when it does. Press Ctrl+C to stop waiting.',
@@ -3870,7 +3959,7 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     """
     out = sys.stderr if out is None else out
     path = heavy_run_lock_path(archive_root)
-    key = os.path.normcase(os.path.abspath(str(path)))
+    key = _heavy_run_key(path)
     with _HEAVY_RUN_GUARD:
         depth = _HEAVY_RUN_DEPTH.get(key, 0)
         if depth:
@@ -3885,7 +3974,15 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     # A run on an archive with no .cache/ yet (a refusal, a first build) must
     # not leave an empty .cache/ behind just for the lock.
     made_cache = not path.parent.exists()
-    locked = _heavy_run_acquire(path, command, wait, out)
+    try:
+        locked = _heavy_run_acquire(path, command, wait, out)
+    except BaseException:
+        # Ctrl+C landing just after the file was made: do not leave it.
+        with _HEAVY_RUN_GUARD:
+            made_it = key in _HEAVY_RUN_MINE
+        if made_it:
+            _heavy_run_release(path)
+        raise
     with _HEAVY_RUN_GUARD:
         _HEAVY_RUN_DEPTH[key] = _HEAVY_RUN_DEPTH.get(key, 0) + 1
     try:
@@ -3905,10 +4002,15 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
                     pass
 
 
-def add_no_wait_argument(parser: Any) -> None:
-    """The `--no-wait` flag every lock-guarded command offers."""
+def add_no_wait_argument(parser: Any, *, under_parent: bool = False) -> None:
+    """The `--no-wait` flag every lock-guarded command offers.
+
+    `under_parent=True` for a subcommand whose parent parser also takes the
+    flag (`fha photoindex reconcile`): leaving it off after the subcommand
+    word must not undo a `--no-wait` given before it."""
+    extra = {'default': argparse.SUPPRESS} if under_parent else {}
     parser.add_argument(
-        '--no-wait', action='store_true', dest='no_wait',
+        '--no-wait', action='store_true', dest='no_wait', **extra,
         help='If another long fha run is working on this archive, stop at once '
              'and say which one, instead of waiting for it to finish')
 
@@ -3941,11 +4043,38 @@ def heavy_command(command: str) -> Callable:
             except HeavyRunBusy as busy:
                 print(str(busy), file=sys.stderr, flush=True)
                 return EXIT_FAILURE
+            except KeyboardInterrupt:
+                print('Stopped waiting; nothing was done.', file=sys.stderr, flush=True)
+                return EXIT_FAILURE
             with contextlib.ExitStack() as stack:
                 stack.push(lock.__exit__)
                 return func(args, *more, **kw)
         return guarded
     return decorate
+
+
+@contextlib.contextmanager
+def heavy_run_lock_or_busy(archive_root: str | Path, command: str):
+    """Take the heavy-run lock without waiting, for a caller that must answer
+    at once (a workbench web request). Yields None with the lock held for the
+    block or, when another process holds it, that run's plain description
+    (HeavyRunBusy.holder) with nothing held, so the block skips its work and
+    says who is busy."""
+    lock = heavy_run_lock(archive_root, command, wait=False)
+    try:
+        lock.__enter__()
+    except HeavyRunBusy as busy:
+        yield busy.holder
+        return
+    with contextlib.ExitStack() as stack:
+        stack.push(lock.__exit__)
+        yield None
+
+
+def heavy_run_busy_text(holder: str) -> str:
+    """What the workbench shows when a long command holds the archive."""
+    return (f'Another fha command is working on this archive ({holder}); '
+            'try again when it finishes.')
 
 
 class FhaConfigError(Exception):

@@ -167,7 +167,9 @@ class StaleLockTests(_ArchiveCase):
             self._write_lock(pid=live.pid, command='fha index',
                              host=socket.gethostname(), started=old)
             out = io.StringIO()
-            with _lib.heavy_run_lock(self.root, 'fha lint', out=out):
+            # Where the system cannot say when a process started, age decides.
+            with mock.patch.object(_lib, 'process_start_time', return_value=None), \
+                    _lib.heavy_run_lock(self.root, 'fha lint', out=out):
                 pass
             self.assertIn('Cleared an old lock', out.getvalue())
         finally:
@@ -256,6 +258,7 @@ class ReentryAndReleaseTests(_ArchiveCase):
 class GuardedCommandsTests(_ArchiveCase):
     """Each long command waits for the lock, and --no-wait refuses at once."""
 
+    # Written the way a person types them: the flag after the last word.
     COMMANDS = (
         ['index'],
         ['lint'],
@@ -264,7 +267,20 @@ class GuardedCommandsTests(_ArchiveCase):
         ['photoindex', 'reconcile'],
         ['views', 'refresh'],
         ['normalize-links'],
+        ['report'],
+        ['reconcile'],
+        ['reorganize'],
+        ['places', 'lint'],
     )
+
+    def _refuses(self, parser, argv, holder) -> None:
+        args = parser.parse_args(argv)
+        err = io.StringIO()
+        with mock.patch('sys.stderr', err):
+            code = args.func(args)
+        self.assertEqual(code, _lib.EXIT_FAILURE)
+        self.assertIn('`fha index`', err.getvalue())
+        self.assertIn(f'process {holder.pid}', err.getvalue())
 
     def test_every_long_command_refuses_with_no_wait(self) -> None:
         import fha
@@ -273,16 +289,127 @@ class GuardedCommandsTests(_ArchiveCase):
         try:
             for words in self.COMMANDS:
                 with self.subTest(command=' '.join(words)):
-                    argv = words[:1] + ['--root', str(self.root), '--no-wait'] + words[1:]
-                    if words == ['views', 'refresh']:
-                        argv = ['views', 'refresh', '--root', str(self.root), '--no-wait']
-                    args = parser.parse_args(argv)
-                    err = io.StringIO()
-                    with mock.patch('sys.stderr', err):
-                        code = args.func(args)
-                    self.assertEqual(code, _lib.EXIT_FAILURE)
-                    self.assertIn('`fha index`', err.getvalue())
-                    self.assertIn(f'process {holder.pid}', err.getvalue())
+                    self._refuses(parser, words + ['--root', str(self.root), '--no-wait'], holder)
+            with self.subTest(command='photoindex --no-wait reconcile'):
+                self._refuses(parser, ['photoindex', '--root', str(self.root), '--no-wait',
+                                       'reconcile'], holder)
+        finally:
+            _finish(holder)
+
+    def test_ctrl_c_while_waiting_is_one_plain_line(self) -> None:
+        ran = []
+
+        @_lib.heavy_command('fha lint')
+        def command(args):
+            ran.append(True)
+            return 0
+
+        holder = _start_holder(self.root, 'fha index')
+        try:
+            err = io.StringIO()
+            with mock.patch('sys.stderr', err), \
+                    mock.patch.object(_lib.time, 'sleep', side_effect=KeyboardInterrupt):
+                code = command(argparse.Namespace(root=str(self.root)))
+            self.assertEqual(code, _lib.EXIT_FAILURE)
+            self.assertEqual(ran, [])
+            self.assertIn('Stopped waiting; nothing was done.', err.getvalue())
+            self.assertNotIn('Traceback', err.getvalue())
+            held = json.loads(self.lock.read_text(encoding='utf-8'))
+            self.assertEqual(held['pid'], holder.pid)     # the holder's, untouched
+        finally:
+            _finish(holder)
+        self.assertFalse(self.lock.exists())
+
+
+class ReusedNumberTests(_ArchiveCase):
+    """A run killed hard leaves its lock; its number may then belong to
+    another program, or to the next fha run itself."""
+
+    def test_lock_naming_this_very_process_is_left_over(self) -> None:
+        import socket
+        self._write_lock(pid=os.getpid(), command='fha index', host=socket.gethostname(),
+                         started='2026-12-04T09:00:00')
+        out = io.StringIO()
+        with _lib.heavy_run_lock(self.root, 'fha lint', wait=False, out=out):
+            held = json.loads(self.lock.read_text(encoding='utf-8'))
+            self.assertEqual(held['command'], 'fha lint')
+        self.assertIn('Cleared a leftover lock', out.getvalue())
+
+    def test_number_now_used_by_a_newer_program_is_left_over(self) -> None:
+        import datetime
+        import socket
+        live = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'],
+                                stdin=subprocess.PIPE)
+        try:
+            if _lib.process_start_time(live.pid) is None:
+                self.skipTest('this system cannot tell when a process started')
+            earlier = datetime.datetime.now() - datetime.timedelta(minutes=30)
+            self._write_lock(pid=live.pid, command='fha index', host=socket.gethostname(),
+                             started=earlier.isoformat(timespec='seconds'))
+            out = io.StringIO()
+            with _lib.heavy_run_lock(self.root, 'fha lint', wait=False, out=out):
+                pass
+            self.assertIn('Cleared a leftover lock', out.getvalue())
+        finally:
+            live.stdin.close()
+            live.wait(timeout=30)
+
+    def test_real_holder_is_not_mistaken_for_a_newer_program(self) -> None:
+        holder = _start_holder(self.root, 'fha index')
+        try:
+            with self.assertRaises(_lib.HeavyRunBusy):
+                with _lib.heavy_run_lock(self.root, 'fha lint', wait=False):
+                    pass
+        finally:
+            _finish(holder)
+
+
+class ServeTests(_ArchiveCase):
+    """The workbench never makes a web request wait minutes: when a long
+    command holds the archive, the page says so plainly instead."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        import serve
+        self.serve = serve
+        config = _lib.load_fha_yaml(self.root, strict=True)
+        self.state = serve.ServeState(self.root, config, 0)
+        self.holder = _start_holder(self.root, 'fha index')
+        self.addCleanup(_finish, self.holder)
+
+    def _assert_busy(self, result) -> None:
+        self.assertIsNotNone(result)
+        self.assertFalse(result.ok)
+        text = ' '.join(m.text for m in result.messages)
+        self.assertIn('`fha index`', text)
+        self.assertIn('try again when it finishes', text)
+
+    def test_page_rebuild_says_who_is_busy(self) -> None:
+        with mock.patch.object(self.serve.index_mod, 'build_index') as build:
+            result = self.serve.ensure_snapshot(self.state)
+        build.assert_not_called()
+        self._assert_busy(result)
+
+    def test_index_and_publish_buttons_say_who_is_busy(self) -> None:
+        with mock.patch.object(self.serve.index_mod, 'build_index') as build:
+            self._assert_busy(self.serve._verb_index(self.state, {}, False))
+        build.assert_not_called()
+        with mock.patch.object(self.state.site_mod, 'run_site') as run_site:
+            self._assert_busy(self.serve._verb_publish(self.state, {}, False))
+        run_site.assert_not_called()
+
+
+class DoctorTests(_ArchiveCase):
+    def test_doctor_skips_its_lint_pass_while_another_run_works(self) -> None:
+        import doctor
+        holder = _start_holder(self.root, 'fha index')
+        try:
+            out = io.StringIO()
+            with mock.patch('sys.stdout', out), mock.patch('sys.stderr', io.StringIO()), \
+                    mock.patch('lint.run_lint_silent') as silent:
+                doctor._standalone_main(['--root', str(self.root)])
+            silent.assert_not_called()
+            self.assertIn('`fha index`', out.getvalue())
         finally:
             _finish(holder)
 
