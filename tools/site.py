@@ -5034,6 +5034,31 @@ def _journey_when(date_edtf, date_min, date_max) -> tuple[int, int] | None:
     return (lo.year + hi.year + 1) // 2, lo.toordinal() + hi.toordinal()
 
 
+def _role_detail_words(value: str, claim_type: str, names: list[str]) -> str:
+    """A roles-panel row's detail from a claim's `value` (#606): the words
+    after a leading label the row already says, so "Thomas Hartley -
+    occupation: bookkeeper, Plains Junction Railroad" reads "Bookkeeper,
+    Plains Junction Railroad". Taken off, in order: the person's name
+    followed by a dash, colon or comma (one of `names`), then the claim's
+    type followed by a colon. A value that opens any other way (a sentence,
+    "Enlisted in Co. K in 1861") is returned as written."""
+    text = value.strip()
+    stripped = False
+    for name in sorted(names, key=len, reverse=True):
+        m = re.match(re.escape(name) + r'\s*[-\u2013\u2014:,]\s*', text, re.I)
+        if m and m.end() < len(text):
+            text = text[m.end():]
+            stripped = True
+            break
+    m = re.match(re.escape(claim_type) + r'\s*:\s*', text, re.I)
+    if m and m.end() < len(text):
+        text = text[m.end():]
+        stripped = True
+    if stripped and text:
+        text = text[0].upper() + text[1:]
+    return text
+
+
 def _journey_stops(entries) -> tuple[list[dict], list, list]:
     """One person's stops, from their records in the timeline's order, each
     with the pin it lands on (None for a place with no map position): the
@@ -9472,7 +9497,7 @@ class _SiteBuilder:
         """The optional sections the owner turned on for this person's page
         (SPEC §9 `page_sections:`, `_lib.read_page_sections`): known names
         only, in page order. A word the site does not know is left out
-        (lint W202 names it); an unreadable record turns nothing on."""
+        (lint W203 names it); an unreadable record turns nothing on."""
         row = self.person_meta.get(pid)
         if not row or not row['path']:
             return []
@@ -9525,10 +9550,26 @@ class _SiteBuilder:
         'member': ('Membership', 'membership'),
     }
 
+    def _person_name_forms(self, pid: str) -> list[str]:
+        """The ways a claim's wording may open with this person's name, for
+        `_role_detail_words`: the full name, and the first and last words of it
+        ("Thomas Hartley" for Thomas Edward Hartley)."""
+        name = str((self.person_meta.get(pid) or {})['name'] or '').strip() \
+            if pid in self.person_meta else ''
+        parts = name.split()
+        forms = [name] if name else []
+        if len(parts) > 2:
+            forms.append(f'{parts[0]} {parts[-1]}')
+        return forms
+
     def _person_roles(self, pid: str, page_dir: Path) -> list[dict]:
         """The roles panel beside Key facts (#606): what the person did, one
         row per kind and line of detail, oldest first, as [{'kind', 'icon',
         'years', 'detail' (Markup), 'source_html'}].
+
+        The detail is the claim's `value_org` when it names one, else its
+        `value` with a leading "Thomas Hartley - occupation:" taken off
+        (`_role_detail_words`); a value written as a sentence stays as written.
 
         Read from claim types the archive already has (SPEC §8.2, A.5):
         `education` is Education, `military` Military, `occupation`
@@ -9579,7 +9620,9 @@ class _SiteBuilder:
                 if pid not in claim_subjects(r['type'], pairs):
                     continue
                 key = r['type']
-                words = str(r['value'] or '')
+                words = (str(r['value_org'] or '').strip()
+                         or _role_detail_words(str(r['value'] or ''), r['type'],
+                                        self._person_name_forms(pid)))
             if self._claim_unworded(r['id']):
                 # Its wording may name the living person it also names.
                 words = str(r['value_org'] or '').strip()

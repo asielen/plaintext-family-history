@@ -125,7 +125,7 @@ class PageSectionsLintTests(unittest.TestCase):
             f'---\nid: {THOMAS}\naliases: [{THOMAS}, Thomas Hartley]\nname: Thomas Hartley\n'
             f'living: false\n{line}tier: curated\n---\n\n# Thomas Hartley\n', encoding='utf-8')
         findings, _registry = lint._run_lint_core(self.root, _lib.load_fha_yaml(self.root))
-        return [f for f in findings if f.code == 'W202']
+        return [f for f in findings if f.code == 'W203']
 
     def test_known_sections_are_quiet(self):
         self.assertEqual(self._codes('page_sections: map, roles\n'), [])
@@ -258,6 +258,33 @@ class RolesPanelTests(_Person):
         panel = _roles_panel(self.page())
         self.assertRegex(panel, r'<span class="role-kind"><svg.*?</svg>Occupation</span>')
         self.assertIn('Plains Junction Railroad', panel)
+
+
+class RoleDetailTests(unittest.TestCase):
+    """A role row says its kind and years itself, so its detail drops a
+    leading "Thomas Hartley - occupation:" and keeps a sentence as written."""
+
+    def words(self, value, ctype='occupation'):
+        return base.site._role_detail_words(value, ctype, ['Thomas Edward Hartley', 'Thomas Hartley'])
+
+    def test_the_name_and_type_label_come_off(self):
+        self.assertEqual(self.words('Thomas Hartley - occupation: bookkeeper, Plains Junction Railroad'),
+                         'Bookkeeper, Plains Junction Railroad')
+        self.assertEqual(self.words('Thomas Edward Hartley: farmer'), 'Farmer')
+        self.assertEqual(self.words('education: BA History', 'education'), 'BA History')
+
+    def test_a_sentence_stays_as_written(self):
+        for value in ('Enlisted in Co. K, 2nd Kansas Infantry', 'Thomas Hartley worked for the railroad',
+                      'bookkeeper, Plains Junction Railroad'):
+            self.assertEqual(self.words(value, 'military'), value)
+
+    def test_the_example_persons_rows(self):
+        page = (ROOT / 'example-archive' / 'generated' / 'site' / 'persons'
+                / 'p-de957bcda1.html').read_text(encoding='utf-8')
+        rows = [re.sub(r'<svg.*?</svg>|<sup.*?</sup>|<[^>]+>', '', li, flags=re.S).strip()
+                for li in re.findall(r'<li>(.*?)</li>', _roles_panel(page), re.S)]
+        self.assertEqual(rows, ['Occupation, 1880. Bookkeeper, Plains Junction Railroad',
+                                'Membership, 1882. Fairview Masonic Lodge No. 12'])
 
 
 class LifeMapTests(_Person):

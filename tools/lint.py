@@ -186,7 +186,7 @@ from _lib import (
     is_related_keyword, related_keyword_target,
     read_household,                 # W192: a census source's ## Household block (SPEC §14)
     newspaper_name,                 # W193: a source's `newspaper:` (SPEC §14)
-    read_page_sections, PAGE_SECTIONS,  # W202: a person's `page_sections:` (SPEC §9)
+    read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
     source_original_problem,        # W182: a source `original:` the tools cannot read
     source_documents_layout,        # W183, W184: SPEC §12.1's rule, the one reorganize moves by
@@ -440,7 +440,7 @@ configure_utf8_stdout()
 #    _check_site_photo_marks     - W194-W197: a photo marked for the family site with
 #                                  no home, an unused site album, a bad RELATED: code,
 #                                  a hand-picked photo RELATED: to a living person
-#    _check_page_sections        - W202: a person's page_sections: names a section
+#    _check_page_sections        - W203: a person's page_sections: names a section
 #                                  the site does not know, or is not a line or list
 #    _check_story_records        - W191-W193: a narrative (SPEC §17e) or a census
 #                                   ## Household block (§14) the tools cannot read,
@@ -5058,7 +5058,7 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # W191-W193: narratives, census households, summary and series lines
     _check_story_records(registry, findings)
 
-    # W202: a person's page_sections: (SPEC §9)
+    # W203: a person's page_sections: (SPEC §9)
     _check_page_sections(registry, findings)
 
     # W194-W197: photos marked for the family site (SPEC §20 rule 9, §21)
@@ -6301,10 +6301,10 @@ def _check_story_records(registry: Registry, findings: list[Finding]) -> None:
                                                 findings)
 
 
-# ── W202: the optional sections a person's page turns on (SPEC §9) ────────
+# ── W203: the optional sections a person's page turns on (SPEC §9) ────────
 
 def _check_page_sections(registry: Registry, findings: list[Finding]) -> None:
-    """W202: a person's `page_sections:` holds a word that is not a section
+    """W203: a person's `page_sections:` holds a word that is not a section
     the site knows (a misspelt `maps`), or is not one line or a list. The
     site ignores what it does not know, so the map or panel the owner asked
     for would simply not appear with nothing said. Report only."""
@@ -6315,12 +6315,12 @@ def _check_page_sections(registry: Registry, findings: list[Finding]) -> None:
         _on, unknown, malformed = read_page_sections(meta.get('page_sections'))
         path = (registry.person_profile_paths.get(pid) or [None])[0]
         if malformed:
-            findings.append(Finding('W', 'W202', path,
+            findings.append(Finding('W', 'W203', path,
                 f'Person {pid}: `page_sections:` should be the sections to show, on one line '
                 f'and separated by commas, like `page_sections: map, roles`. The sections '
                 f'are: {known}.'))
         for word in unknown:
-            findings.append(Finding('W', 'W202', path,
+            findings.append(Finding('W', 'W203', path,
                 f'Person {pid}: `page_sections:` names {word!r}, which is not a section a '
                 f'person page has, so the site leaves it out. The sections are: {known}. '
                 'Check the spelling.'))

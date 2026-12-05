@@ -13171,7 +13171,7 @@ def read_page_sections(value: object) -> tuple[list[str], list[str], bool]:
 
     The owner writes one comma-separated line (`page_sections: map, roles`)
     or a YAML list. `on` holds the known sections in `PAGE_SECTIONS` order,
-    `unknown` every other word as written (lint W202 names them; the site
+    `unknown` every other word as written (lint W203 names them; the site
     ignores them), and `malformed` is True for a value that is neither a
     line nor a list (a mapping, a number, a yes/no), which turns nothing on.
     Case and spaces around a word do not matter. Absent or empty: nothing on."""
