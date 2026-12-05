@@ -438,6 +438,10 @@ from _lib import (
     PlaceRestriction,
     SharedPlaceNames,
     place_restriction_words,
+    PLACE_KINDS,
+    place_kind_key,
+    place_kind_words,
+    place_kind_heading,
     restricted_places,
     PLACE_PAGE_PUBLISHED_SECTIONS,
     place_page_path,
@@ -6300,7 +6304,7 @@ class _SiteBuilder:
         ):
             self.source_meta[row['id']] = row
         for row in self.conn.execute(
-            'SELECT id, name, hierarchy, within, lat, lon, notes FROM places'
+            'SELECT id, name, hierarchy, within, lat, lon, notes, kind FROM places'
         ):
             self.place_meta[row['id']] = row
             self.place_names[row['id']] = row['name'] or ''
@@ -10203,7 +10207,7 @@ class _SiteBuilder:
             seen.add(lid)
             row = self.place_meta[lid]
             if row['hierarchy']:
-                return row['hierarchy']
+                return self._shared_hierarchy_text(row['hierarchy'])
             lid = row['within']
         return ''
 
@@ -10455,7 +10459,7 @@ class _SiteBuilder:
                                 kv[0]))
             places.append({
                 'id': lid, 'name': place_name(lid),
-                'label': meta['hierarchy'] or place_name(lid),
+                'label': self._shared_hierarchy_text(meta['hierarchy']) or place_name(lid),
                 'lat': meta['lat'], 'lon': meta['lon'],
                 'href': href(self.places_dir / _page_filename(lid)),
                 'events': pin['events'],
@@ -15188,7 +15192,10 @@ class _SiteBuilder:
                  if x.strip()]
         crumbs = [{'label': 'Places',
                    'href': _rel_href(self.out_dir / 'places.html', page_dir)}]
-        crumbs += [{'label': part, 'href': None} for part in reversed(parts[1:])]
+        # A hierarchy word that spells a place a shared build holds back is
+        # not printed (`_shared_hierarchy_parts`, as the Places tree does).
+        crumbs += [{'label': part, 'href': None}
+                   for part in self._shared_hierarchy_parts(list(reversed(parts[1:])))]
         for up in reversed(chain):
             # A place within a restricted one is restricted too, so a shared
             # build never reaches here with one; the check keeps it so.
@@ -15199,6 +15206,40 @@ class _SiteBuilder:
             crumbs.append({'label': self.place_meta[up]['name'] or fmt_id_display(up),
                            'href': href})
         return crumbs
+
+    def _place_where(self, lid: str) -> list[str]:
+        """The places above a place, nearest first, as its trail names them
+        (`_place_crumbs`): the registered places it sits `within:`, then the
+        parts of the outermost one's `hierarchy:` above it. A shared build
+        leaves out a place it holds back, as the trail does."""
+        chain: list[str] = []
+        seen = {lid}
+        up = self.place_meta[lid]['within']
+        while up:
+            up = normalize_id(str(up))
+            if up in seen or up not in self.place_meta:
+                break
+            seen.add(up)
+            chain.append(up)
+            up = self.place_meta[up]['within']
+        top = chain[-1] if chain else lid
+        parts = [x.strip() for x in str(self.place_meta[top]['hierarchy'] or '').split(',')
+                 if x.strip()]
+        names = [str(self.place_meta[u]['name'] or '') for u in chain
+                 if self.linked or self._public_place(u) == u]
+        above = list(reversed(self._shared_hierarchy_parts(list(reversed(parts[1:])))))
+        return [n for n in names if n] + above
+
+    def _place_kind_line(self, lid: str) -> str:
+        """What a place is, under its name on its page: its `kind:` word with
+        a capital, then the two places nearest above it ("Cemetery, Breton
+        County, Kansas"). Empty when the place has no kind. The word is
+        shown as written in the registry, on the list or not (lint W202 is
+        where an off-list word is named)."""
+        kind = str(self.place_meta[lid]['kind'] or '').strip()
+        if not kind:
+            return ''
+        return ', '.join([kind[:1].upper() + kind[1:]] + self._place_where(lid)[:2])
 
     def _place_page_prose(self, lid: str, name: object) -> dict:
         """What a relative reads about the place in the owner's own words:
@@ -15540,7 +15581,8 @@ class _SiteBuilder:
         name = row['name'] or fmt_id_display(lid)
         ctx = {
             'display_id': fmt_id_display(lid), 'name': name,
-            'cite_name': row['hierarchy'] or name,
+            'kind_line': self._place_kind_line(lid),
+            'cite_name': self._shared_hierarchy_text(row['hierarchy']) or name,
             'crumbs': self._place_crumbs(lid, page_dir),
             'summary_html': summary_html,
             'restricted_note': (place_restriction_words(
@@ -19883,6 +19925,41 @@ class _SiteBuilder:
             within = self.place_meta[w]['within']
         return None
 
+    def _shared_hierarchy_parts(self, largest_first: list[str]) -> list[str]:
+        """Hierarchy words, largest first, as a shared build may print them:
+        a part whose whole path (it and every part above it) is a place the
+        build holds back, with no page of its own at that path, is dropped
+        (SPEC §15: no private address on the shared site). Matched by path,
+        never by name alone, so a public town that shares a private
+        farmhouse's name keeps its words. The owner's own copies keep every
+        part."""
+        if self.linked:
+            return list(largest_first)
+
+        def fold(text: str) -> str:
+            return fold_accents(str(text)).lower().strip()
+
+        kept = []
+        for i in range(len(largest_first)):
+            prefix = tuple(fold(x) for x in largest_first[:i + 1])
+            at = self.shared_place_names.at_full_path().get(prefix, set())
+            if at and not (at & self.place_pages) and at & set(self.place_restrictions):
+                continue
+            kept.append(largest_first[i])
+        return kept
+
+    def _shared_hierarchy_text(self, hierarchy: object) -> str:
+        """A place's `hierarchy:` as a shared build may print it: its first
+        part (the place's own name) as written, then the parts above it that
+        `_shared_hierarchy_parts` keeps. "Family Cemetery, 214 N 5th St,
+        Fairview, …" reads "Family Cemetery, Fairview, …" when the house is
+        held back."""
+        parts = [x.strip() for x in str(hierarchy or '').split(',') if x.strip()]
+        if not parts:
+            return ''
+        above = list(reversed(self._shared_hierarchy_parts(list(reversed(parts[1:])))))
+        return ', '.join([parts[0]] + above)
+
     def _place_tree(self) -> list[dict]:
         """The Places index as a tree, largest place first: country, state,
         county, town, address.
@@ -19921,16 +19998,7 @@ class _SiteBuilder:
             # shared site). Matched by path, never by name alone: a public
             # town that shares a private farmhouse's name keeps its heading.
             largest_first = list(reversed(parts))
-            if not self.linked:
-                kept = []
-                for i in range(len(largest_first)):
-                    prefix = tuple(fold(x) for x in largest_first[:i + 1])
-                    at = self.shared_place_names.at_full_path().get(prefix, set())
-                    if at and not (at & self.place_pages) and at & set(self.place_restrictions):
-                        continue
-                    kept.append(largest_first[i])
-                largest_first = kept
-            text_path[lid] = tuple(largest_first)
+            text_path[lid] = tuple(self._shared_hierarchy_parts(largest_first))
 
         # Every place's full path, largest first, whether it hangs by
         # `within:` or by its text, so "Fairview, Kansas, USA" finds the
@@ -20034,8 +20102,52 @@ class _SiteBuilder:
         total = strip(tree)
         self._write_page(self.out_dir / 'places.html', 'places.html', {
             'root_prefix': '.', 'linked': self.linked, 'tree': tree,
+            'kind_groups': self._place_kind_groups(),
             'count_text': _index_count_text(total, total, ('place', 'places')),
             'has_map': self._map_data() is not None, 'nav_current': 'places'})
+
+    def _place_kind_groups(self) -> list[dict]:
+        """The Places index's second list: every place with a page under
+        what it is (SPEC §15 `kind:`), one group per kind in the order of
+        the list of place kinds (the built-in words, then the owner's
+        `place_kinds:`), then any other word written, A to Z, then "Other
+        places" for those with no kind. Each place shows the two places
+        nearest above it and the people and records its page lists, as the
+        tree counts them. Empty when no place on this build has a kind, so
+        an archive that has not given kinds sees the tree alone."""
+        entries = self._search_entries()
+        shown_people = {_href_id(e['href']) for e in entries['people']}
+        shown_sources = {_href_id(e['href']) for e in entries['sources']}
+        by_kind: dict[str, list[dict]] = {}
+        written: dict[str, str] = {}   # folded word -> the first spelling met, A to Z by place
+        for lid in sorted(self.place_pages,
+                          key=lambda x: (_index_plain(self.place_meta[x]['name'] or ''), x)):
+            text = str(self.place_meta[lid]['kind'] or '').strip()
+            kind = place_kind_key(text) or ''
+            written.setdefault(kind, text)
+            pids, sids = self._place_tally.get(lid, (set(), set()))
+            by_kind.setdefault(kind, []).append({
+                'name': str(self.place_meta[lid]['name'] or fmt_id_display(lid)),
+                'href': f'places/{_page_filename(lid)}',
+                'where': ', '.join(self._place_where(lid)[:2]),
+                'people': len(pids & shown_people), 'sources': len(sids & shown_sources)})
+        if not any(by_kind):
+            return []
+        words, _warning = place_kind_words(self.fha_config)
+        order = [w for w in words if w in by_kind]
+        order += sorted((k for k in by_kind if k and k not in words), key=_index_plain)
+        groups = []
+        for kind in order + ([''] if '' in by_kind else []):
+            places = sorted(by_kind[kind], key=lambda p: (_index_plain(p['name']), p['href']))
+            if not kind:
+                heading = 'Other places'
+            elif kind in words[:len(PLACE_KINDS)]:
+                heading = place_kind_heading(kind)
+            else:
+                # The owner's own word, as he wrote it ("CCC Camp").
+                heading = place_kind_heading(written[kind])
+            groups.append({'heading': heading, 'places': places})
+        return groups
 
     # - the statistics page (`site: statistics: true`) -
 
