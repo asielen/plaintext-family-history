@@ -3514,6 +3514,18 @@ class SetExternalIdTests(unittest.TestCase):
         self.assertEqual(meta['external_ids']['familysearch'], 'KWCD-4PQ')
         self.assertEqual(str(meta['external_ids']['geni']), '6000000012345')
 
+    def test_an_ancestry_person_is_taken_with_or_without_its_tree(self) -> None:
+        # SPEC A.7: `tree/person` (what capture stores) or the bare number.
+        self._set(key='ancestry', value='382013742308/192837465')
+        meta = person.safe_load_yaml(person.FRONT_RE.match(
+            self.curated.read_text(encoding='utf-8')).group(1))
+        self.assertEqual(str(meta['external_ids']['ancestry']), '382013742308/192837465')
+        # The same Ancestry person on someone else, written without its
+        # tree, is still the profile another person holds.
+        self._put_ext_block(self.other, 'external_ids:\n  ancestry: "192837465"\n')
+        result = self._set(key='ancestry', value='192837465', replace=True)
+        self.assertEqual(result.data['status'], 'refused')
+
     def _put_ext_block(self, path: Path, block: str) -> None:
         text = path.read_text(encoding='utf-8')
         path.write_text(text.replace('tier: curated\n', 'tier: curated\n' + block, 1)

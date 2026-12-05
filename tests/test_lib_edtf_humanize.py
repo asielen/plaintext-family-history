@@ -91,6 +91,13 @@ class HumanizeEdtfUnchangedBehaviorTests(unittest.TestCase):
         self.assertEqual(humanize_edtf('[..1900]'), 'before 1900')
         self.assertEqual(humanize_edtf('[1900..]'), 'after 1900')
 
+    def test_a_list_of_dates_reads_one_of_or_all_of(self):
+        # EDTF: [a,b] is one of the dates, {a,b} all of them.
+        self.assertEqual(humanize_edtf('[1870,1880]'), '1870 or 1880')
+        self.assertEqual(humanize_edtf('{1870,1880}'), '1870 and 1880')
+        self.assertEqual(humanize_edtf('{1870,1880,1890}'), '1870, 1880 and 1890')
+        self.assertEqual(humanize_edtf('[1870~,1880]'), 'about 1870 or 1880')
+
     def test_none_and_empty_are_undated(self):
         self.assertEqual(humanize_edtf(None), 'Undated')
         self.assertEqual(humanize_edtf(''), 'Undated')

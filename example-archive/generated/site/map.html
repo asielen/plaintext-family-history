@@ -39,12 +39,22 @@
 
 <article class="family-map">
   <h1>Family map</h1>
-  <p class="note">A pin marks each place where the family's records put someone, at the position recorded for that place. Click a pin to see who.</p>
+  <p class="note">A pin marks each place where the family's records put someone, at the position recorded for that place. Click a pin to see who. The lines follow each person's moves through their life, from one record's place to the next in date order.</p>
+  <p class="map-journey-picker" hidden><label for="fha-map-journey">Show one person's moves:</label>
+    <select id="fha-map-journey"><option value="">Everyone (faint lines)</option></select></p>
   <div class="map-layout">
     <div id="fha-map" class="map-canvas" role="region" aria-label="Map of the family's places" hidden></div>
     <div id="fha-map-panel" class="map-panel" aria-live="polite" hidden>
       <p class="note">Choose a pin to see the place and the people the records put there.</p>
     </div>
+  </div>
+  <div class="map-years" id="fha-map-years" hidden>
+    <label for="fha-map-year">Show the family's places and moves up to the year:</label>
+    <input type="range" id="fha-map-year" min="1850" max="1885" step="1" value="1885" aria-valuetext="Every year, up to 1885">
+    <output for="fha-map-year" id="fha-map-year-text" class="map-year-text">Every year, up to 1885</output>
+    <button type="button" id="fha-map-play" class="map-play">Play the years</button>
+    <button type="button" id="fha-map-all" class="map-all">Show all</button>
+    <p class="note">A place shows from the first year a line reaches it; places no line reaches show only with every year.</p>
   </div>
   <p><button type="button" id="fha-map-reset" class="map-reset" hidden>Reset the view</button></p>
 
@@ -52,12 +62,13 @@
   
   <h3>USA</h3>
   <ul class="index-list">
+    <li><a href="places/l-hs0wwyd15z.html">Easton</a>, <span class="note">Easton, Washington County, New York, USA</span> (1 event)</li>
     <li><a href="places/l-7c1a9f4e22.html">Fairview</a>, <span class="note">Fairview, Breton County, Kansas, USA</span> (11 events)</li>
     
   </ul>
   
 </article>
-<script type="application/json" id="fha-map-data">{"version": 1, "places": [{"id": "l-7c1a9f4e22", "name": "Fairview", "label": "Fairview, Breton County, Kansas, USA", "lat": 39.8, "lon": -95.6, "href": "places/l-7c1a9f4e22.html", "events": 11, "people": [{"name": "Thomas Edward Hartley", "href": "persons/p-de957bcda1.html"}, {"name": "James Robert Bradford", "href": "persons/p-2b3c4d5e6f.html"}, {"name": "Louisa May Denton", "href": "persons/p-nf819w33dy.html"}], "more_people": 0}], "journeys": [], "undated_total": 0, "unplaced_total": 0}</script>
+<script type="application/json" id="fha-map-data">{"version": 1, "places": [{"id": "l-hs0wwyd15z", "name": "Easton", "label": "Easton, Washington County, New York, USA", "lat": 43.03, "lon": -73.53, "href": "places/l-hs0wwyd15z.html", "events": 1, "people": [{"name": "Thomas Edward Hartley", "href": "persons/p-de957bcda1.html"}], "more_people": 0}, {"id": "l-7c1a9f4e22", "name": "Fairview", "label": "Fairview, Breton County, Kansas, USA", "lat": 39.8, "lon": -95.6, "href": "places/l-7c1a9f4e22.html", "events": 11, "people": [{"name": "Thomas Edward Hartley", "href": "persons/p-de957bcda1.html"}, {"name": "James Robert Bradford", "href": "persons/p-2b3c4d5e6f.html"}, {"name": "Louisa May Denton", "href": "persons/p-nf819w33dy.html"}], "more_people": 0}], "journeys": [{"name": "Thomas Edward Hartley", "href": "persons/p-de957bcda1.html", "life": "born 1840", "stops": [{"place": "l-hs0wwyd15z", "year_from": 1850, "year_to": 1850, "what": ["residence"]}, {"place": "l-7c1a9f4e22", "year_from": 1871, "year_to": 1885, "what": ["marriage", "residence", "occupation"]}], "undated": 0, "unplaced": 0}], "undated_total": 0, "unplaced_total": 0, "years": [1850, 1885]}</script>
 <script src="./vendor/d3.min.js"></script>
 <script src="./vendor/topojson-client.min.js"></script>
 <script src="./vendor/fha-world.js"></script>

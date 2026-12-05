@@ -811,6 +811,44 @@ class MergeArchiveTests(unittest.TestCase):
         third = self.root / 'people' / 'stubs' / 'reed__john_P-dddddddddd.md'
         self.assertEqual(third.read_text(encoding='utf-8'), THIRD_FILE)
 
+    def test_ids_that_differ_only_in_capitals_are_a_conflict(self) -> None:
+        # A site may tell AbC123 from abc123, so neither is dropped: the
+        # survivor keeps its own and the tombstone keeps the other (SPEC A.7).
+        text = SURVIVOR_FILE.replace('  wikitree: Hartley-1\n',
+                                     '  wikitree: Hartley-1\n  custom: AbC123\n')
+        self.survivor_path.write_text(text, encoding='utf-8')
+        merged = self.merged_path.read_text(encoding='utf-8').replace(
+            'ancestry: "1234"', 'ancestry: "1234"\n  custom: abc123')
+        self.merged_path.write_text(merged, encoding='utf-8')
+        result = run_merge(self.root)
+        self.assertEqual(result['status'], 'ok')
+        warnings = [m.text for m in result.messages if m.level == 'warning']
+        self.assertTrue([w for w in warnings if "'custom'" in w], warnings)
+        self.assertEqual(read_record(self.survivor_path)['meta']['external_ids']['custom'], 'AbC123')
+        self.assertEqual(read_record(self.tombstone_path)['meta']['external_ids'].get('custom'),
+                         'abc123')
+
+    def test_one_ancestry_person_written_two_ways_is_no_conflict(self) -> None:
+        # The survivor holds the bare Ancestry person number, the merged
+        # record the same person with its tree (SPEC A.7). One profile, so
+        # no conflict warning: the survivor gains the tree, which is what
+        # lets its page link to Ancestry, and the tombstone keeps nothing.
+        text = SURVIVOR_FILE.replace('  wikitree: Hartley-1\n',
+                                     '  wikitree: Hartley-1\n  ancestry: "1234"\n')
+        self.survivor_path.write_text(text, encoding='utf-8')
+        merged = self.merged_path.read_text(encoding='utf-8').replace(
+            'ancestry: "1234"', 'ancestry: "777/1234"')
+        self.merged_path.write_text(merged, encoding='utf-8')
+        result = run_merge(self.root)
+        self.assertEqual(result['status'], 'ok')
+        warnings = [m.text for m in result.messages if m.level == 'warning']
+        self.assertFalse([w for w in warnings if "'ancestry'" in w], warnings)
+        smeta = read_record(self.survivor_path)['meta']
+        self.assertEqual(smeta['external_ids'],
+                         {'wikitree': 'Hartley-1', 'ancestry': '777/1234'})
+        tomb = read_record(self.tombstone_path)['meta']
+        self.assertEqual(tomb.get('external_ids'), {'wikitree': 'Hartley-2'})
+
     def test_fold_onto_no_aliases_survivor_writes_its_own_id_first(self) -> None:
         # A survivor with no aliases: key gets one created by the fold. A
         # non-empty aliases: list must carry the record's own ID (lint W111),

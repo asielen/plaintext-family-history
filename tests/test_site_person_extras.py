@@ -1,0 +1,618 @@
+"""
+test_site_person_extras.py: the person page's optional map and roles panel,
+its Stories split and its "Elsewhere" links (#606; SPEC §9 `page_sections:`,
+SPEC A.7 `external_ids:`).
+
+What a relative sees: on the page of a person the owner turned them on for
+(`page_sections: map, roles`), a panel beside Key facts saying what the
+person did (Occupation, 1880. Bookkeeper, ...) and, under the timeline, a
+short map of the places in the life with the pins numbered in order. Each
+shows only when it has something in it. The Stories section labels "Written
+stories" and "Newspaper stories" only when the person has both. Under Key
+facts, links to the person's own page on WikiTree, FamilySearch, Find a
+Grave and Ancestry, when the record holds the ids.
+
+What must never reach the shared copy: a role from a restricted claim, a
+private record or a suggested claim; a map pin or name for a private place
+(it reads as the public town above it); a broken Ancestry link.
+
+Built from a synthetic .cache/index.sqlite, as tests/test_site.py does.
+Run: py -3.14 -m unittest tests.test_site_person_extras -v
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+import _lib  # noqa: E402
+import lint  # noqa: E402
+import test_site as base  # noqa: E402  (its fixture helpers)
+
+THOMAS = 'p-aaaaaaaaaa'
+SON = 'p-bbbbbbbbbb'
+FAIRVIEW = 'l-aaaaaaaaaa'
+EASTON = 'l-bbbbbbbbbb'
+HOUSE = 'l-cccccccccc'          # a private address inside Fairview
+REG = 's-1111111111'
+LODGE = 's-2222222222'
+SEALED = 's-3333333333'          # restricted source
+
+
+def _map_json(page: str) -> dict | None:
+    m = re.search(r'<script type="application/json" id="fha-person-map-data">(.*?)</script>',
+                  page, re.S)
+    return json.loads(m.group(1)) if m else None
+
+
+def _roles_panel(page: str) -> str:
+    m = re.search(r'<div class="roles-panel">.*?</div>', page, re.S)
+    return m.group(0) if m else ''
+
+
+class PageSectionsReaderTests(unittest.TestCase):
+    def test_a_line_and_a_list_read_alike(self):
+        self.assertEqual(_lib.read_page_sections('map, roles'), (['map', 'roles'], [], False))
+        self.assertEqual(_lib.read_page_sections(['Roles', ' map ']), (['map', 'roles'], [], False))
+        self.assertEqual(_lib.read_page_sections('roles'), (['roles'], [], False))
+
+    def test_nothing_is_on_without_the_line(self):
+        self.assertEqual(_lib.read_page_sections(None), ([], [], False))
+        self.assertEqual(_lib.read_page_sections(''), ([], [], False))
+
+    def test_unknown_words_are_kept_apart(self):
+        self.assertEqual(_lib.read_page_sections('maps, roles, timeline'),
+                         (['roles'], ['maps', 'timeline'], False))
+
+    def test_a_mapping_or_number_is_malformed(self):
+        self.assertEqual(_lib.read_page_sections({'map': True}), ([], [], True))
+        self.assertEqual(_lib.read_page_sections(3), ([], [], True))
+
+
+class ElsewhereLinkTests(unittest.TestCase):
+    def test_each_site(self):
+        links = _lib.external_profile_links({
+            'wikitree': 'Hartley-6084', 'familysearch': 'kwcd-4pq',
+            'findagrave': 900000001, 'ancestry': '382013742308/192837465'})
+        self.assertEqual([(l['label'], l['url']) for l in links], [
+            ('WikiTree', 'https://www.wikitree.com/wiki/Hartley-6084'),
+            ('FamilySearch', 'https://www.familysearch.org/tree/person/details/KWCD-4PQ'),
+            ('Find a Grave', 'https://www.findagrave.com/memorial/900000001'),
+            ('Ancestry', 'https://www.ancestry.com/family-tree/person/tree/382013742308'
+                         '/person/192837465/facts'),
+        ])
+
+    def test_a_bare_number_takes_its_tree_from_a_captured_page_first(self):
+        # Capture used to keep only the person number, often from a cousin's
+        # tree. The address it was captured from still names that tree, so
+        # it wins over the owner's own `site: ancestry_tree`.
+        links = _lib.external_profile_links({'ancestry': '43210'}, '55555',
+                                            known_trees={'43210': '98765'})
+        self.assertIn('/tree/98765/person/43210/', links[0]['url'])
+        self.assertEqual(_lib.ancestry_trees_in_text(
+            'url: https://www.ancestry.com/family-tree/person/tree/98765/person/43210/facts\n'),
+            {'43210': '98765'})
+
+    def test_a_bare_ancestry_number_needs_the_tree_setting(self):
+        self.assertEqual(_lib.external_profile_links({'ancestry': '192837465'}), [])
+        links = _lib.external_profile_links({'ancestry': '192837465'}, '55555')
+        self.assertEqual(links[0]['url'], 'https://www.ancestry.com/family-tree/person/tree/55555'
+                                          '/person/192837465/facts')
+        # The tree written on the id wins over the setting.
+        links = _lib.external_profile_links({'ancestry': '111/192837465'}, '55555')
+        self.assertIn('/tree/111/person/192837465/', links[0]['url'])
+
+    def test_an_id_of_the_wrong_shape_makes_no_link(self):
+        self.assertEqual(_lib.external_profile_links({
+            'wikitree': 'https://www.wikitree.com/wiki/Hartley-6084',
+            'ancestry': 'Hartley', 'findagrave': 'abc', 'geni': '6000'}, '55555'), [])
+
+    def test_other_sites_ids_compare_exactly(self):
+        # A site's ids may tell capitals apart; only FamilySearch's (always
+        # written in capitals) and Ancestry's numbers are known not to.
+        self.assertFalse(_lib.same_external_id('custom', 'AbC123', 'abc123'))
+        self.assertFalse(_lib.same_external_id('wikitree', 'Hartley-1', 'hartley-1'))
+        self.assertTrue(_lib.same_external_id('familysearch', 'kwcd-4pq', 'KWCD-4PQ'))
+        self.assertTrue(_lib.same_external_id('custom', ' AbC123 ', 'AbC123'))
+
+    def test_one_ancestry_person_written_two_ways_is_one_profile(self):
+        self.assertTrue(_lib.same_external_id('ancestry', '192837465', '111/192837465'))
+        self.assertFalse(_lib.same_external_id('ancestry', '111/192837465', '222/192837465'))
+        self.assertFalse(_lib.same_external_id('wikitree', 'Hartley-1', 'Hartley-2'))
+
+
+class PageSectionsLintTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / 'archive'
+        (self.root / 'people' / 'connections').mkdir(parents=True)
+        (self.root / 'fha.yaml').write_text('archive_name: Test\n', encoding='utf-8')
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _codes(self, line: str) -> list:
+        (self.root / 'people' / 'connections' / f'hartley__thomas_{THOMAS}.md').write_text(
+            f'---\nid: {THOMAS}\naliases: [{THOMAS}, Thomas Hartley]\nname: Thomas Hartley\n'
+            f'living: false\n{line}tier: curated\n---\n\n# Thomas Hartley\n', encoding='utf-8')
+        findings, _registry = lint._run_lint_core(self.root, _lib.load_fha_yaml(self.root))
+        return [f for f in findings if f.code == 'W203']
+
+    def test_known_sections_are_quiet(self):
+        self.assertEqual(self._codes('page_sections: map, roles\n'), [])
+        self.assertEqual(self._codes('page_sections: [roles]\n'), [])
+        self.assertEqual(self._codes(''), [])
+
+    def test_a_misspelt_section_is_named(self):
+        found = self._codes('page_sections: maps, roles\n')
+        self.assertEqual(len(found), 1)
+        self.assertIn("'maps'", found[0].message)
+        self.assertIn('map, roles', found[0].message)
+
+    def test_a_mapping_is_named(self):
+        found = self._codes('page_sections:\n  map: true\n')
+        self.assertEqual(len(found), 1)
+        self.assertIn('page_sections: map, roles', found[0].message)
+
+
+class _Person(base._Base):
+    """Thomas, who died, with his records; his son on one of them."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.archive_root / 'fha.yaml').write_text('roots: {}\nsite: {}\n', encoding='utf-8')
+        self.conn.execute('INSERT INTO places(id, name, hierarchy, lat, lon) VALUES (?,?,?,?,?)',
+                          (FAIRVIEW, 'Fairview', 'Fairview, Kansas, USA', 39.8, -95.6))
+        self.conn.execute('INSERT INTO places(id, name, hierarchy, lat, lon) VALUES (?,?,?,?,?)',
+                          (EASTON, 'Easton', 'Easton, New York, USA', 43.0, -73.5))
+        self.conn.execute(
+            'INSERT INTO places(id, name, within, lat, lon, restricted) VALUES (?,?,?,?,?,?)',
+            (HOUSE, '9 Hidden Lane', FAIRVIEW, 39.81, -95.61, 'true'))
+        self._seed_source(REG, 'Town register', people=(THOMAS,))
+        self._seed_source(LODGE, 'Lodge roster', source_type='other', people=(THOMAS,))
+        self._seed_source(SEALED, 'Sealed papers', source_type='other', restricted=1,
+                          people=(THOMAS,))
+
+    def thomas(self, sections: str | None = None, extra: str = '') -> None:
+        line = f'page_sections: {sections}\n' if sections is not None else ''
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley',
+                          frontmatter_extra=f'living: false\n{line}{extra}'.rstrip('\n'))
+
+    def at(self, cid, sid, ctype, value, date, place, **kw):
+        self._seed_claim(cid, sid, ctype, value, persons=(THOMAS,), date_edtf=date, **kw)
+        self.conn.execute('UPDATE claims SET place_id = ?, date_max = ? WHERE id = ?',
+                          (place, f'{date[-4:]}-12-31', cid))
+
+    def page(self) -> str:
+        return self._read(f'persons/{THOMAS}.html')
+
+
+class RolesPanelTests(_Person):
+    def seed_roles(self) -> None:
+        self._seed_claim('c-1000000001', REG, 'occupation', 'bookkeeper, Plains Junction Railroad',
+                         persons=(THOMAS,), date_edtf='1874')
+        self._seed_claim('c-1000000002', REG, 'occupation', 'Bookkeeper, Plains Junction Railroad',
+                         persons=(THOMAS,), date_edtf='1880')
+        self._seed_claim('c-1000000003', LODGE, 'relationship', 'Member, Fairview Lodge No. 12',
+                         persons=(THOMAS,), date_edtf='1882', subtype='member-of',
+                         roles={THOMAS: 'member'})
+        self.conn.execute("UPDATE claims SET value_org = 'Fairview Lodge No. 12' "
+                          "WHERE id = 'c-1000000003'")
+        self._seed_claim('c-1000000004', REG, 'military', 'Private, Co. K, 2nd Kansas Infantry',
+                         persons=(THOMAS,), date_edtf='1861/1864')
+        self._seed_claim('c-1000000005', REG, 'education', 'Fairview Academy',
+                         persons=(THOMAS,), date_edtf='1855')
+
+    def test_the_panel_lists_each_kind_in_life_order(self):
+        self.thomas('map, roles')
+        self.seed_roles()
+        self._run()
+        panel = _roles_panel(self.page())
+        kinds = re.findall(r"<span class=\"role-kind\">(?:<svg.*?</svg>)?([^<]+)</span>", panel, re.S)
+        self.assertEqual(kinds, ['Education', 'Military', 'Occupation', 'Membership'])
+        # Two records of one job are one row, from the first year to the last.
+        self.assertIn('1874 to 1880', panel)
+        self.assertEqual(panel.count('Plains Junction Railroad'), 1)
+        # The lodge reads as the organization, its value_org.
+        self.assertIn('<span class="role-detail">Fairview Lodge No. 12</span>', panel)
+        self.assertIn('1861 to 1864', panel)
+        self.assertIn('icon-education', panel)
+        self.assertIn('class="fn-ref"', panel)
+
+    def test_off_without_page_sections(self):
+        self.thomas()
+        self.seed_roles()
+        self._run()
+        self.assertNotIn('roles-panel', self.page())
+
+    def test_turned_on_with_no_role_shows_no_panel(self):
+        self.thomas('roles')
+        self._run()
+        self.assertNotIn('roles-panel', self.page())
+
+    def test_a_restricted_claim_or_record_never_makes_a_role(self):
+        self.thomas('roles')
+        self._seed_claim('c-1000000006', REG, 'occupation', 'smuggler', persons=(THOMAS,),
+                         date_edtf='1870')
+        self._seed_claim('c-1000000007', SEALED, 'military', 'deserter', persons=(THOMAS,),
+                         date_edtf='1863')
+        self._seed_claim('c-1000000008', REG, 'occupation', 'clerk', persons=(THOMAS,),
+                         date_edtf='1872', status='suggested')
+        # The claim marked restricted on its record (SPEC §19).
+        rec = self.archive_root / 'sources' / 'census' / f'src_{REG}.md'
+        rec.write_text(rec.read_text(encoding='utf-8')
+                       + '```yaml\n- id: c-1000000006\n  type: occupation\n  value: smuggler\n'
+                         '  status: accepted\n  restricted: true\n```\n', encoding='utf-8')
+        self._run()
+        page = self.page()
+        for hidden in ('smuggler', 'deserter', 'clerk', 'roles-panel'):
+            self.assertNotIn(hidden, page)
+
+    def test_a_sons_job_on_his_fathers_record_is_not_the_fathers(self):
+        self.thomas('roles')
+        self._seed_person(SON, 'Calvin Hartley', surname='Hartley')
+        self._seed_claim('c-1000000009', REG, 'occupation', 'telegraph operator',
+                         persons=(THOMAS, SON), date_edtf='1890',
+                         roles={SON: 'subject', THOMAS: 'parent'})
+        self._run()
+        self.assertNotIn('telegraph operator', _roles_panel(self.page()))
+        self.assertNotIn('roles-panel', self.page())
+
+    def test_a_loose_date_keeps_its_words(self):
+        # A role is never given a sharper year than its record: "before
+        # 1920" is not 1920, and the 1880s are not 1880.
+        self.thomas('roles')
+        cases = (('[..1920]', 'farmer', 'before 1920'), ('188X', 'miner', '1880s'),
+                 ('1880~', 'teamster', 'about 1880'), ('[1870,1880]', 'cooper', '1870 or 1880'),
+                 ('1861/1864', 'clerk', '1861 to 1864'), ('1920/..', 'grocer', 'after 1920'))
+        for n, (date, job, _words) in enumerate(cases):
+            lo, hi = _lib.edtf_bounds(date)
+            self._seed_claim(f'c-30000000{n:02d}', REG, 'occupation', job, persons=(THOMAS,),
+                             date_edtf=date, date_min=lo)
+            self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (hi, f'c-30000000{n:02d}'))
+        self._run()
+        panel = _roles_panel(self.page())
+        for date, job, words in cases:
+            with self.subTest(date):
+                self.assertRegex(panel, r'<span class="role-years">' + re.escape(words)
+                                 + r'</span>\. <span class="role-detail">' + job + '</span>')
+
+    def _span(self, *dates: str) -> str:
+        self.thomas('roles')
+        for n, date in enumerate(dates):
+            lo, hi = _lib.edtf_bounds(date)
+            cid = f'c-32000000{n:02d}'
+            self._seed_claim(cid, REG, 'occupation', 'farmer', persons=(THOMAS,),
+                             date_edtf=date, date_min=lo)
+            self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (hi, cid))
+        self._run()
+        m = re.search(r'<span class="role-years">([^<]*)</span>', _roles_panel(self.page()))
+        return m.group(1) if m else ''
+
+    def test_a_list_date_does_not_hide_the_other_years(self):
+        # "1870 or 1880" has no first or last day the index can give, so a
+        # dated record beside it sets the row's ends.
+        self.assertEqual(self._span('[1870,1880]', '1890'), '1890')
+
+    def test_list_dates_alone_keep_their_words(self):
+        self.assertEqual(self._span('[1870,1880]'), '1870 or 1880')
+
+    def test_a_sure_date_wins_over_the_same_date_unconfirmed(self):
+        self.assertEqual(self._span('1880', '1880?'), '1880')
+
+    def test_an_open_end_before_keeps_its_words(self):
+        self.assertEqual(self._span('1880', '[..1920]'), '1880 to before 1920')
+
+    def test_an_open_end_after_keeps_its_words(self):
+        self.assertEqual(self._span('1880', '1920/..'), '1880 to after 1920')
+
+    def test_a_month_inside_its_year_is_that_year(self):
+        self.assertEqual(self._span('1880-06', '1880'), '1880')
+
+    def test_two_records_of_one_role_span_their_own_words(self):
+        self.thomas('roles')
+        for cid, date in (('c-3100000001', '1874'), ('c-3100000002', '1880~')):
+            lo, hi = _lib.edtf_bounds(date)
+            self._seed_claim(cid, REG, 'occupation', 'bookkeeper', persons=(THOMAS,),
+                             date_edtf=date, date_min=lo)
+            self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (hi, cid))
+        self._run()
+        self.assertIn('<span class="role-years">1874 to about 1880</span>',
+                      _roles_panel(self.page()))
+
+    def test_an_employee_tie_is_an_occupation(self):
+        self.thomas('roles')
+        self._seed_claim('c-1000000010', REG, 'relationship', 'Worked for the railroad',
+                         persons=(THOMAS,), date_edtf='1870', subtype='employee',
+                         roles={THOMAS: 'employee'})
+        self.conn.execute("UPDATE claims SET value_org = 'Plains Junction Railroad' "
+                          "WHERE id = 'c-1000000010'")
+        self._run()
+        panel = _roles_panel(self.page())
+        self.assertRegex(panel, r'<span class="role-kind"><svg.*?</svg>Occupation</span>')
+        self.assertIn('Plains Junction Railroad', panel)
+
+
+class RoleDetailTests(unittest.TestCase):
+    """A role row says its kind and years itself, so its detail drops a
+    leading "Thomas Hartley - occupation:" and keeps a sentence as written."""
+
+    def words(self, value, ctype='occupation'):
+        return base.site._role_detail_words(value, ctype, ['Thomas Edward Hartley', 'Thomas Hartley'])
+
+    def test_the_name_and_type_label_come_off(self):
+        self.assertEqual(self.words('Thomas Hartley - occupation: bookkeeper, Plains Junction Railroad'),
+                         'Bookkeeper, Plains Junction Railroad')
+        self.assertEqual(self.words('Thomas Edward Hartley: farmer'), 'Farmer')
+        self.assertEqual(self.words('education: BA History', 'education'), 'BA History')
+
+    def test_a_sentence_stays_as_written(self):
+        for value in ('Enlisted in Co. K, 2nd Kansas Infantry', 'Thomas Hartley worked for the railroad',
+                      'bookkeeper, Plains Junction Railroad'):
+            self.assertEqual(self.words(value, 'military'), value)
+
+    def test_the_example_persons_rows(self):
+        page = (ROOT / 'example-archive' / 'generated' / 'site' / 'persons'
+                / 'p-de957bcda1.html').read_text(encoding='utf-8')
+        rows = [re.sub(r'<svg.*?</svg>|<sup.*?</sup>|<[^>]+>', '', li, flags=re.S).strip()
+                for li in re.findall(r'<li>(.*?)</li>', _roles_panel(page), re.S)]
+        self.assertEqual(rows, ['Occupation, June 1880. Bookkeeper, Plains Junction Railroad',
+                                'Membership, 1882. Fairview Masonic Lodge No. 12'])
+
+
+class LifeMapTests(_Person):
+    def seed_places(self) -> None:
+        self.at('c-2000000001', REG, 'residence', 'Lived in Easton', '1850', EASTON)
+        self.at('c-2000000002', REG, 'residence', 'Lived in Fairview', '1880', FAIRVIEW)
+        self.at('c-2000000003', REG, 'residence', 'Lived at the house', '1890', HOUSE)
+
+    def test_two_places_make_a_numbered_map(self):
+        self.thomas('map')
+        self.seed_places()
+        self._run()
+        page = self.page()
+        data = _map_json(page)
+        self.assertIsNotNone(data)
+        self.assertEqual([p['id'] for p in data['places']], [EASTON, FAIRVIEW])
+        self.assertEqual([s['place'] for s in data['stops']], [EASTON, FAIRVIEW])
+        self.assertEqual(data['stops'][1]['year_to'], 1890)
+        self.assertIn('vendor/fha-map.js', page)
+        self.assertIn('<ol class="person-map-stops">', page)
+        # Directly under the timeline, before the life story and stories.
+        self.assertLess(page.index('id="timeline"'), page.index('id="fha-person-map"'))
+
+    def test_the_map_never_shows_a_private_place(self):
+        self.thomas('map')
+        self.seed_places()
+        self._run()
+        page = self.page()
+        self.assertNotIn('Hidden Lane', page)
+        self.assertNotIn(HOUSE, json.dumps(_map_json(page)))
+        # The owner's own preview shows the house as its own pin.
+        self._run(linked=True)
+        data = _map_json(self.page())
+        self.assertIn(HOUSE, [p['id'] for p in data['places']])
+
+    def test_off_without_page_sections(self):
+        self.thomas('roles')
+        self.seed_places()
+        self._run()
+        self.assertIsNone(_map_json(self.page()))
+        self.assertNotIn('fha-map.js', self.page())
+
+    def test_one_place_is_not_a_map(self):
+        self.thomas('map')
+        self.at('c-2000000002', REG, 'residence', 'Lived in Fairview', '1880', FAIRVIEW)
+        # The private house is Fairview on the shared copy: still one place.
+        self.at('c-2000000003', REG, 'residence', 'Lived at the house', '1890', HOUSE)
+        self._run()
+        self.assertIsNone(_map_json(self.page()))
+
+    def test_a_suggested_record_places_no_pin(self):
+        self.thomas('map')
+        self.at('c-2000000002', REG, 'residence', 'Lived in Fairview', '1880', FAIRVIEW)
+        self.at('c-2000000001', REG, 'residence', 'Lived in Easton', '1850', EASTON,
+                status='suggested')
+        self._run()
+        self.assertIsNone(_map_json(self.page()))
+
+
+class StoriesSplitTests(_Person):
+    def story(self) -> None:
+        folder = self.archive_root / 'notes' / 'narratives'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'west.md').write_text(
+            f'---\ntitle: Going west\nsummary: The move to Kansas.\ndate: 1870/1875\n'
+            f'share: true\npeople:\n  - "[[{THOMAS}]]"\n---\n\n# Going west\n\nWords.\n',
+            encoding='utf-8')
+
+    def clipping(self) -> None:
+        self._seed_source('s-4444444444', 'Hunters return', source_type='newspaper',
+                          people=(THOMAS,))
+
+    def stories_section(self) -> str:
+        page = self.page()
+        start = page.find('<h2 id="stories">')
+        if start == -1:
+            return ''
+        return page[start:page.find('<h2', start + 10)]
+
+    def test_both_kinds_are_labelled(self):
+        self.thomas()
+        self.story()
+        self.clipping()
+        self._run()
+        section = self.stories_section()
+        self.assertIn('Written stories', section)
+        self.assertIn('Newspaper stories', section)
+        self.assertIn('class="story-card"', section)
+        self.assertIn('Hunters return', section)
+        self.assertLess(section.index('Going west'), section.index('Hunters return'))
+
+    def test_written_stories_alone_have_no_sub_heading(self):
+        self.thomas()
+        self.story()
+        self._run()
+        section = self.stories_section()
+        self.assertIn('Going west', section)
+        self.assertNotIn('Written stories', section)
+        self.assertNotIn('Newspaper stories', section)
+
+    def test_newspaper_stories_alone_have_no_sub_heading(self):
+        self.thomas()
+        self.clipping()
+        self._run()
+        section = self.stories_section()
+        self.assertIn('Hunters return', section)
+        self.assertNotIn('Written stories', section)
+        self.assertNotIn('Newspaper stories', section)
+
+    def test_no_stories_no_section(self):
+        self.thomas()
+        self._run()
+        self.assertEqual(self.stories_section(), '')
+
+    def test_a_clipping_about_someone_else_is_not_listed(self):
+        self.thomas()
+        self._seed_person(SON, 'Calvin Hartley', surname='Hartley')
+        self._seed_source('s-5555555555', 'Calvin wins a prize', source_type='newspaper',
+                          people=(SON,))
+        self._run()
+        self.assertNotIn('Calvin wins a prize', self.page())
+
+
+class ElsewhereTests(_Person):
+    def ids(self, **ids) -> None:
+        for system, value in ids.items():
+            self.conn.execute('INSERT INTO person_external(person_id, system, ext_id) '
+                              'VALUES (?,?,?)', (THOMAS, system, value))
+
+    def elsewhere(self) -> str:
+        m = re.search(r'<p class="elsewhere">.*?</p>', self.page(), re.S)
+        return m.group(0) if m else ''
+
+    def test_links_for_each_site(self):
+        self.thomas()
+        self.ids(wikitree='Hartley-6084', familysearch='KWCD-4PQ', findagrave='900000001',
+                 ancestry='382013742308/192837465')
+        self._run()
+        line = self.elsewhere()
+        for url in ('https://www.wikitree.com/wiki/Hartley-6084',
+                    'https://www.familysearch.org/tree/person/details/KWCD-4PQ',
+                    'https://www.findagrave.com/memorial/900000001',
+                    'https://www.ancestry.com/family-tree/person/tree/382013742308/person/'
+                    '192837465/facts'):
+            self.assertIn(url, line)
+        # Under Key facts, before the timeline.
+        self.assertLess(self.page().index('class="elsewhere"'), self.page().index('id="timeline"'))
+
+    def test_a_bare_ancestry_number_uses_the_tree_setting(self):
+        self.thomas()
+        self.ids(ancestry='192837465')
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nsite:\n  ancestry_tree: "55555"\n', encoding='utf-8')
+        self._run()
+        self.assertIn('https://www.ancestry.com/family-tree/person/tree/55555/person/192837465/facts',
+                      self.elsewhere())
+
+    def test_a_bare_number_from_a_cousins_tree_links_that_tree(self):
+        self.thomas()
+        self.ids(ancestry='43210')
+        self._seed_source('s-6666666666', 'Thomas in a cousin\'s tree', source_type='other',
+                          frontmatter=('---\nid: s-6666666666\ntitle: Thomas in a cousin\'s tree\n'
+                                       'source_type: other\nexternal_links:\n  - url: https://www.'
+                                       'ancestry.com/family-tree/person/tree/98765/person/43210/facts\n'
+                                       '---\n\n## Claims\n'))
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nsite:\n  ancestry_tree: "55555"\n', encoding='utf-8')
+        self._run()
+        self.assertIn('https://www.ancestry.com/family-tree/person/tree/98765/person/43210/facts',
+                      self.elsewhere())
+        self.assertNotIn('/tree/55555/', self.page())
+
+    def _cousin_page(self, frontmatter_extra: str = '', body: str = '') -> None:
+        self._seed_source('s-6666666666', 'Thomas in a cousin\'s tree', source_type='other',
+                          frontmatter=('---\nid: s-6666666666\ntitle: Thomas in a cousin\'s tree\n'
+                                       f'source_type: other\n{frontmatter_extra}---\n\n## Claims\n\n'
+                                       f'## Notes\n{body}\n'))
+
+    _URL = 'https://www.ancestry.com/family-tree/person/tree/98765/person/43210/facts'
+
+    def _private_tree_case(self, extra: str, body: str, restricted: bool) -> None:
+        # The tree of a page captured into a restricted record, or written
+        # inside a private fence, stays home: the shared site falls back to
+        # the owner's own tree setting. The owner's preview still uses it.
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nsite:\n  ancestry_tree: "55555"\n', encoding='utf-8')
+        self.thomas()
+        self.ids(ancestry='43210')
+        self._cousin_page(extra, body)
+        if restricted:
+            self.conn.execute("UPDATE sources SET restricted = 1 WHERE id = 's-6666666666'")
+        self._run()
+        self.assertNotIn('98765', self.page())
+        self.assertIn('/tree/55555/person/43210/', self.elsewhere())
+        self._run(linked=True)
+        self.assertIn('/tree/98765/person/43210/', self.elsewhere())
+
+    def test_a_restricted_record_never_lends_its_tree_to_the_shared_site(self):
+        self._private_tree_case(
+            f'restricted: true\nexternal_links:\n  - url: {self._URL}\n', '', True)
+
+    def test_a_restricted_claims_notes_never_lend_their_tree(self):
+        # The address is only in the notes of a claim marked restricted, on
+        # a record the shared site publishes.
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nsite:\n  ancestry_tree: "55555"\n', encoding='utf-8')
+        self.thomas()
+        self.ids(ancestry='43210')
+        self._seed_source('s-6666666666', 'Captured tree page', source_type='other',
+                          frontmatter=('---\nid: s-6666666666\ntitle: Captured tree page\n'
+                                       'source_type: other\n---\n\n## Claims\n\n```yaml\n'
+                                       '- id: c-7000000001\n  type: event\n  value: x\n'
+                                       '  status: accepted\n  restricted: true\n'
+                                       f'  notes: found on {self._URL}\n```\n'))
+        self._run()
+        self.assertNotIn('98765', self.page())
+        self.assertIn('/tree/55555/person/43210/', self.elsewhere())
+
+    def test_a_private_fence_never_lends_its_tree_to_the_shared_site(self):
+        self._private_tree_case(
+            '', f'<!-- private -->\nFound him at {self._URL}\n<!-- /private -->', False)
+
+    def test_a_bare_ancestry_number_with_no_tree_makes_no_link(self):
+        self.thomas()
+        self.ids(ancestry='192837465')
+        self._run()
+        self.assertEqual(self.elsewhere(), '')
+        self.assertNotIn('ancestry.com', self.page())
+
+    def test_a_tree_setting_that_is_not_a_number_warns(self):
+        self.thomas()
+        self.ids(ancestry='192837465')
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nsite:\n  ancestry_tree: my tree\n', encoding='utf-8')
+        result = self._run()
+        self.assertNotIn('ancestry.com', self.page())
+        self.assertTrue(any('ancestry_tree' in m for m in result['messages']),
+                        result['messages'])
+
+    def test_a_living_person_has_no_page_and_no_links(self):
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley', living='true')
+        self.ids(wikitree='Hartley-6084')
+        self._run()
+        self.assertFalse((self.out_dir / 'persons' / f'{THOMAS}.html').exists())
+        for html_file in self.out_dir.rglob('*.html'):
+            self.assertNotIn('Hartley-6084', html_file.read_text(encoding='utf-8'), html_file)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -44,6 +44,7 @@ _spec.loader.exec_module(site)
 FAIRVIEW = 'l-7c1a9f4e22'
 MARKED = 'l-t5dgrd3rxj'       # 214 N 5th St, restricted: true, Thomas lived there
 LIVING_ONLY = 'l-n97978c2y1'  # 88 Elm St, no marker, only living people recorded
+EASTON = 'l-hs0wwyd15z'       # Easton, New York, where the 1850 census found Thomas
 THOMAS = 'p-de957bcda1'
 MARKED_COORDS = ('39.812', '-95.604', '-95.605')
 LIVING_COORDS = ('39.795', '-95.591')
@@ -121,7 +122,7 @@ class SharedBuildTests(unittest.TestCase):
         page = (self.out / 'map.html').read_text(encoding='utf-8')
         data = json.loads(re.search(
             r'<script type="application/json" id="fha-map-data">(.*?)</script>', page, re.S).group(1))
-        self.assertEqual([p['id'] for p in data['places']], [FAIRVIEW])
+        self.assertEqual(sorted(p['id'] for p in data['places']), sorted([EASTON, FAIRVIEW]))
         self.assertEqual([p['id'] for p in data.get('unmapped', [])], [])
 
     def test_the_deceased_residents_claim_keeps_its_words_and_names_the_town(self):
@@ -365,7 +366,8 @@ class IndexColumnTests(unittest.TestCase):
                 got = dict(conn.execute('SELECT id, restricted FROM places'))
             finally:
                 conn.close()
-        self.assertEqual(got, {FAIRVIEW: None, MARKED: 'true', LIVING_ONLY: 'false'})
+        self.assertEqual(got, {FAIRVIEW: None, MARKED: 'true', LIVING_ONLY: 'false',
+                               EASTON: None})
 
 
 if __name__ == '__main__':

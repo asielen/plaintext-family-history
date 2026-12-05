@@ -39,6 +39,13 @@
  * with its year written beside it, so the keyboard and a screen reader
  * can use it.
  *
+ * A person's page: the map under the timeline (page_sections: map) is the
+ * same outline in a wide, short frame, fitted to the places in one life,
+ * each pin numbered in the order the records put the person there and the
+ * moves drawn as one line (personMap). It has no pan or zoom, so the page
+ * scrolls past it; each pin opens its place page when there is one. The
+ * numbered list under it on the page says the same in words.
+ *
  * Text from the data goes in as text nodes and attributes, never as HTML.
  * Also loadable from node (module.exports), so the build's tests can check
  * the projection maths against the real D3. */
@@ -57,6 +64,7 @@
   var FAINT_MAX = 200;     // journeys past which no faint lines are drawn
   var FAINT_WIDTH = 1.5;   // px on screen, a faint journey line
   var FOCUS_WIDTH = 3;     // px on screen, the followed journey's line
+  var PERSON_H = 320;      // the person page's map: as wide as the family map, this tall
 
   /* The pins' extent in degrees, or null when there are none. */
   function bounds(places) {
@@ -388,12 +396,14 @@
    * pins its photos on (window.FhaMap). Returns {svg, layer, pins,
    * projection, path}: `layer` holds the land and borders, `pins` is an
    * empty group above them. Pan and zoom are the caller's. */
-  function worldView(d3, topojson, world, places, box) {
-    var projection = makeProjection(d3, places, VIEW_W, VIEW_H);
+  function worldView(d3, topojson, world, places, box, w, h) {
+    w = w || VIEW_W;
+    h = h || VIEW_H;
+    var projection = makeProjection(d3, places, w, h);
     var path = d3.geoPath(projection);
     var svg = d3.select(box).append('svg')
       .attr('class', 'map-svg')
-      .attr('viewBox', '0 0 ' + VIEW_W + ' ' + VIEW_H)
+      .attr('viewBox', '0 0 ' + w + ' ' + h)
       .attr('preserveAspectRatio', 'xMidYMid meet');
     var layer = svg.append('g');
     layer.append('path').attr('class', 'map-land')
@@ -578,6 +588,52 @@
     }
   }
 
+  /* The map on a person's page: their places as numbered pins joined by
+   * one line in life order. `data` is {places: [{id, name, lat, lon,
+   * href}], stops: [{place, year_from, year_to}]}, written by fha site. */
+  function personMap(d3, topojson, world, data, box) {
+    var byId = {};
+    data.places.forEach(function (p) { byId[p.id] = p; });
+    var view = worldView(d3, topojson, world, data.places, box, VIEW_W, PERSON_H);
+    var projection = view.projection;
+    var path = view.path;
+    view.svg.append('defs').append('marker')
+      .attr('id', 'fha-person-map-arrow')
+      .attr('viewBox', '0 0 10 10')
+      .attr('refX', 5).attr('refY', 5)
+      .attr('markerWidth', 4).attr('markerHeight', 4)
+      .attr('orient', 'auto')
+      .append('path').attr('class', 'map-arrow').attr('d', 'M0,0L10,5L0,10z');
+    var line = view.layer.append('g').attr('class', 'map-journey-focus');
+    journeySegments({stops: data.stops}, byId).forEach(function (s) {
+      var mid = d3.geoInterpolate(s.from, s.to)(0.5);
+      line.append('path').attr('class', 'map-journey is-followed')
+        .attr('stroke-width', FOCUS_WIDTH).attr('marker-end', 'url(#fha-person-map-arrow)')
+        .attr('d', path({type: 'LineString', coordinates: [s.from, mid]}));
+      line.append('path').attr('class', 'map-journey is-followed')
+        .attr('stroke-width', FOCUS_WIDTH)
+        .attr('d', path({type: 'LineString', coordinates: [mid, s.to]}));
+    });
+    view.svg.classed('map-few', true);
+    stopNumbers({stops: data.stops}).forEach(function (n) {
+      var p = byId[n.place];
+      if (!p) return;
+      var xy = projection([p.lon, p.lat]);
+      var holder = view.pins;
+      if (p.href) {
+        holder = view.pins.append('a').attr('href', p.href);
+      }
+      var g = holder.append('g').attr('class', 'map-pin')
+        .attr('transform', 'translate(' + xy[0] + ',' + xy[1] + ')');
+      g.append('title').text(n.label + '. ' + p.name);
+      g.append('circle').attr('r', pinRadius(1));
+      g.append('text').attr('class', 'map-stop-number')
+        .attr('y', -(pinRadius(1) + 4)).text(n.label);
+      g.append('text').attr('class', 'map-label')
+        .attr('x', pinRadius(1) + 3).attr('dy', '0.35em').text(p.name);
+    });
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {bounds: bounds, projectionKind: projectionKind, fitTarget: fitTarget,
                       makeProjection: makeProjection, pinRadius: pinRadius,
@@ -591,6 +647,23 @@
 
   // A photo gallery's Map view draws on the same outline (fha-gallery.js).
   window.FhaMap = {worldView: worldView, pinRadius: pinRadius, LABEL_ALL: LABEL_ALL};
+
+  // The map under the timeline on a person's page.
+  document.addEventListener('DOMContentLoaded', function () {
+    var box = document.getElementById('fha-person-map');
+    var source = document.getElementById('fha-person-map-data');
+    if (!box || !source) return;
+    if (!window.d3 || !window.topojson || !window.FHA_WORLD) return;
+    var data;
+    try {
+      data = JSON.parse(source.textContent);
+    } catch (e) {
+      return;
+    }
+    if (!data || !data.places || data.places.length < 2 || !data.stops) return;
+    box.hidden = false;
+    personMap(window.d3, window.topojson, window.FHA_WORLD, data, box);
+  });
 
   document.addEventListener('DOMContentLoaded', function () {
     var box = document.getElementById('fha-map');

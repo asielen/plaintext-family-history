@@ -345,8 +345,9 @@ class SiteKindTests(unittest.TestCase):
         section = m.group(0)
         headings = [self._text(h) for h in re.findall(r'<h3>(.*?)</h3>', section, re.S)]
         # An owner's own word heads its group as written, after the list's words.
+        # Easton (registered for the person page's map) has no kind either.
         self.assertEqual(headings, ['Cemeteries 2', 'Churches 1', 'CCC Camp 1',
-                                    'Other places 1'])
+                                    'Other places 2'])
         groups = re.findall(r'<h3>.*?</h3>\s*<ul class="place-kind-list">(.*?)</ul>',
                             section, re.S)
         self.assertIn('Fairview Cemetery', groups[0])
@@ -355,6 +356,7 @@ class SiteKindTests(unittest.TestCase):
         self.assertIn('Grace Church', groups[1])
         self.assertIn('Breton River Camp', groups[2])
         self.assertIn('>Fairview<', groups[3])
+        self.assertIn('Easton', groups[3])
 
     def test_a_private_address_in_a_hierarchy_is_never_named(self) -> None:
         # SPEC §15: a shared build never names a restricted place, even as
