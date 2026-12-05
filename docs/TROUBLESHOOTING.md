@@ -166,7 +166,7 @@ python -m pip install -r .fha/tools/requirements.txt
 
 **What happened.** `fha install` is the first-time setup: it copies the tools, the rule documents and the manual into a new archive folder and stamps it. Run a second time on the same folder, it stops ("already has the plaintext tools installed") so it can't overwrite an archive you've been working in.
 
-**Fix.** To start fresh, run `fha install` from your copy of the project and name a folder that doesn't exist yet; it creates it. To get the newest tools into an archive you already have, use `fha update-tools` instead (next section). If `install` says Python is too old, install Python 3.10 or later from python.org. If it warns that exiftool is missing, install still finishes, and the photo features work once you add exiftool from exiftool.org. Install works from an unzipped download too, with no GitHub account; use `--repo` to name the folder that contains `manifest.json`.
+**Fix.** To start fresh, run `fha install` from your copy of the project and name a folder that doesn't exist yet; it creates it. To get the newest tools into an archive you already have, use `fha update-tools` instead (next section). If `install` says Python is too old, install Python 3.14 or later from python.org. If it warns that exiftool is missing, install still finishes, and the photo features work once you add exiftool from exiftool.org. Install works from an unzipped download too, with no GitHub account; use `--repo` to name the folder that contains `manifest.json`.
 
 ---
 

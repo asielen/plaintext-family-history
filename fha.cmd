@@ -20,19 +20,27 @@ if not defined FHA_ENTRY if exist "%~dp0tools\fha.py" (
 )
 if not defined FHA_ENTRY goto :no_tools
 
-rem 2. Pick an interpreter. The tool suite is written in Python 3.10+ syntax, so
-rem an older one dies with a raw SyntaxError while parsing, and a machine with no
+rem 2. Pick an interpreter. The tool suite is written and tested for Python 3.14,
+rem so an older one can die with a raw error mid-command, and a machine with no
 rem `py` launcher at all gets a bare "not recognized" - neither of which tells a
 rem non-technical owner what to do. Probe the real version before handing over,
 rem and try `python` too: plenty of Windows installs have one without the other.
+rem `py -3.14` comes first so a machine whose default `py -3` is an older Python
+rem still finds an installed 3.14.
 rem Written with goto labels rather than parenthesised if-blocks on purpose:
 rem inside a block cmd expands %VAR% when it PARSES the block, so a variable set
 rem and then read in the same block reads its old value. Labels sidestep it.
-py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
+py -3.14 -c "import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)" >nul 2>&1
+if not errorlevel 1 goto :run_py314
+py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)" >nul 2>&1
 if not errorlevel 1 goto :run_py
-python -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)" >nul 2>&1
 if not errorlevel 1 goto :run_python
 goto :no_python
+
+:run_py314
+py -3.14 "%FHA_ENTRY%" %*
+exit /b %errorlevel%
 
 :run_py
 py -3 "%FHA_ENTRY%" %*
@@ -67,7 +75,7 @@ echo      docs\UPDATING.md in this folder. 1>&2
 exit /b 3
 
 :no_python
-echo fha: Python 3.10 or later is required, and neither `py -3` nor `python` on 1>&2
+echo fha: Python 3.14 or later is required, and neither `py -3` nor `python` on 1>&2
 echo      your PATH is new enough (or neither is installed). 1>&2
 echo. 1>&2
 echo      Download it from https://www.python.org/downloads/ and tick 1>&2

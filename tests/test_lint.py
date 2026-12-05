@@ -2484,12 +2484,12 @@ def _scandir_denying(unreadable: Path):
     mode bits, and Windows has no equivalent.
 
     What this deliberately does NOT rely on: that pathlib's `rglob` reaches the
-    disk the same way. It does on 3.11/3.12/3.14, but NOT on the 3.10 floor
+    disk the same way. It does on 3.11/3.12/3.14, but NOT on 3.10
     (pathlib routes through an accessor object that bound `os.scandir` at
     import time, so a later patch is invisible) and not on 3.13. So the
     injection does not reproduce the pre-fix `rglob` behaviour on every version
     we support - a regression back to `rglob` is still caught everywhere, but
-    on the floor it is caught by the warning going missing rather than by the
+    on 3.10 it is caught by the warning going missing rather than by the
     folder reading as empty.
     """
     real_scandir = os.scandir
@@ -2553,7 +2553,7 @@ class UnreadableRecordFolderTests(unittest.TestCase):
         #
         # W123 is asserted BY CODE, not by a warning count, and the difference
         # is the whole test. `n_warnings >= 1` passed against the unfixed lint
-        # on Python 3.10 - the floor, and a CI leg - for a reason that has
+        # on Python 3.10 (then a CI leg) for a reason that has
         # nothing to do with this guarantee: pre-fix lint reached records
         # through `rglob`, which on 3.10 does not observe a patched
         # `os.scandir` (pathlib binds it at import time there). So the denied

@@ -46,7 +46,7 @@ committed, so a PR that changes a tool but forgets to regenerate fails CI.
 
 `fha install <archive-path> [--repo PATH]`  (run from a public-repo clone)
 -------------------------------------------------------------------------
-Preflight (Python ≥ 3.10; exiftool on PATH - a friendly heads-up, never a hard
+Preflight (Python ≥ 3.14; exiftool on PATH - a friendly heads-up, never a hard
 stop), then copy every manifest file into the archive and stamp
 `.plaintext-version` (the manifest version + the per-file checksums received).
 Works from a git clone OR an unzipped download (`--repo` only needs a directory
@@ -1962,7 +1962,7 @@ def _preflight() -> tuple[bool, list[str]]:
     """Check first-day prerequisites; return (python_ok, advisory_messages).
 
     Plain, friendly guidance - never a traceback or a bare "not found":
-      - Python < 3.10 → a hard stop (python_ok=False) with a download pointer.
+      - Python < 3.14 → a hard stop (python_ok=False) with a download pointer.
       - exiftool missing → an advisory message; install proceeds (photo features
         simply wait until it is installed). TOOLING §13c.
       - PyYAML missing → an advisory message; install proceeds (`install`/
@@ -1973,11 +1973,11 @@ def _preflight() -> tuple[bool, list[str]]:
         rather than silently treat "can't check" as "nothing configured").
     """
     messages: list[str] = []
-    python_ok = sys.version_info >= (3, 10)
+    python_ok = sys.version_info >= (3, 14)
     if not python_ok:
         have = f'{sys.version_info[0]}.{sys.version_info[1]}'
         messages.append(
-            f"Python 3.10 or later is required. You have {have}. "
+            f"Python 3.14 or later is required. You have {have}. "
             f"Download the latest at python.org."
         )
     if shutil.which('exiftool') is None:
