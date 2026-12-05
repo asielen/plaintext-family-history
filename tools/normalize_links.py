@@ -596,6 +596,10 @@ def run_normalize_links(
     mode = link_mode(fha_config)
     stems_on = obsidian or mode == 'obsidian'
     stem_links = LinkWriter(archive_root, 'obsidian') if stems_on else None
+    if stem_links is not None:
+        # One read of every source's claims for the whole run, not a walk of
+        # sources/ per record file (#658: 20 minutes on a large archive).
+        stem_links.keep_claim_table()
     undecodable: list[Path] = []
     on_decode_error = undecodable_file_recorder(undecodable)
     records = _scan_records(archive_root, on_decode_error=on_decode_error)
@@ -673,6 +677,8 @@ def run_normalize_links(
             # record's own line endings verbatim.
             write_text_exact_atomic(path, new_text)
             result.note_changed(path)
+            if stem_links is not None:
+                stem_links.note_written(path)
 
     result.data['files_changed'] = files_changed
     result.data['edits'] = total_edits
