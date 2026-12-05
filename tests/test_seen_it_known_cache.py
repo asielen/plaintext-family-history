@@ -566,18 +566,24 @@ class Freshness(_KnownCacheCase):
 
     def _inside_window_then_same_size_edit(self, path, old, new):
         """Write `path` half a second ago, scan, then make a same-size edit
-        carrying the very same mtime_ns and scan again."""
+        carrying the very same mtime_ns and scan again.
+
+        The window is widened from its 2 seconds for the test: on a busy
+        machine the first scan (and the full read it is compared with) can
+        start more than 1.5 seconds after the write, which put the file
+        outside the window and tested nothing."""
         text = path.read_text(encoding='utf-8')
         self.assertEqual(len(old), len(new))
-        stamp = time.time() - 0.5
-        _write(path, text)
-        _stamp(path, stamp)
-        mtime_ns = path.stat().st_mtime_ns
-        self.assert_same_as_old()
-        _write(path, text.replace(old, new))
-        os.utime(path, ns=(mtime_ns, mtime_ns))
-        self.assertEqual(path.stat().st_mtime_ns, mtime_ns)
-        return self.assert_same_as_old()
+        with mock.patch.object(host, 'KNOWN_FILES_SETTLE_SECONDS', 60.0):
+            stamp = time.time() - 0.5
+            _write(path, text)
+            _stamp(path, stamp)
+            mtime_ns = path.stat().st_mtime_ns
+            self.assert_same_as_old()
+            _write(path, text.replace(old, new))
+            os.utime(path, ns=(mtime_ns, mtime_ns))
+            self.assertEqual(path.stat().st_mtime_ns, mtime_ns)
+            return self.assert_same_as_old()
 
     def test_settle_window_source_record(self):
         after = self._inside_window_then_same_size_edit(self.records[9], 'records/1009', 'records/7009')

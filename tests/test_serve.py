@@ -2346,12 +2346,19 @@ class KeepAliveHygieneTests(_ServeCase):
             conn.close()
 
     def test_over_cap_post_gets_413_with_connection_close(self):
-        big = b'x' * (64 * 1024 + 1)
+        # The server refuses on the declared length alone, so only the headers
+        # are sent. Sending the body as well raced the refusal: on a busy
+        # Windows machine the server closed the socket mid-upload and the
+        # client failed with ConnectionAbortedError before reading the 413.
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
         try:
-            headers = {'Host': f'127.0.0.1:{self.port}', 'Content-Type': 'application/json',
-                      'X-FHA-CSRF': self.state.csrf_token}
-            conn.request('POST', '/api/reindex', body=big, headers=headers)
+            conn.putrequest('POST', '/api/reindex', skip_host=True)
+            for name, value in (('Host', f'127.0.0.1:{self.port}'),
+                                ('Content-Type', 'application/json'),
+                                ('X-FHA-CSRF', self.state.csrf_token),
+                                ('Content-Length', str(64 * 1024 + 1))):
+                conn.putheader(name, value)
+            conn.endheaders()
             r = conn.getresponse()
             self.assertEqual(r.status, 413)
             self.assertEqual((r.getheader('Connection') or '').lower(), 'close')
