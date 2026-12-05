@@ -268,6 +268,7 @@ from _lib import (
     merge_survivor,
     write_text_exact_atomic,  # atomic record writer: temp file + fsync + os.replace,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 
 def _views_result(
@@ -6716,6 +6717,7 @@ def run_refresh(archive_root: Path, fmt: str = 'md') -> Result:
         conn.close()
 
 
+@heavy_command('fha views refresh')
 def _cmd_refresh(args: argparse.Namespace) -> int:
     """argparse → run_refresh bridge; returns the process exit code."""
     archive_root = resolve_root_arg(args)
@@ -9408,6 +9410,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
                     help='md (default): companion .md files as always. html: standalone '
                          'pages under generated/views/. both: write the two sets in one pass.')
     rf.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
+    add_no_wait_argument(rf)
     rf.set_defaults(func=_cmd_refresh)
 
     # Store a back-reference so _cmd_views_help can print the right help text
@@ -9480,6 +9483,7 @@ def register_standalone(subs: argparse._SubParsersAction) -> None:
     rf = subs.add_parser('refresh', help='Regenerate all content views for every curated person.')
     rf.add_argument('--format', choices=['md', 'html', 'both'], default='md', dest='format')
     rf.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
+    add_no_wait_argument(rf)
     rf.set_defaults(func=_cmd_refresh)
 
     fs = subs.add_parser('family-sheet', help='Print a family group sheet: a couple, their parents and children, each fact with its source.')

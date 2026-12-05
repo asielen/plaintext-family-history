@@ -49,10 +49,12 @@ import binascii
 import bisect
 import calendar
 import codecs
+import contextlib
 import dataclasses
 import datetime
 import difflib
 import fnmatch
+import functools
 import hashlib
 import heapq
 import html
@@ -70,6 +72,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.parse
@@ -3618,6 +3621,331 @@ def resolve_root_arg(args: Any, command: str | None = None) -> Path | None:
         print(f'ERROR: {archive_root_missing_message()}', file=sys.stderr)
         return None
     return detected
+
+
+# ── Heavy-run lock (.cache/heavy-run.lock) ────────────────────────────────────
+#
+# Two sessions that start a full rebuild at once (an agent's close-out and the
+# human's own `fha lint`, say) used to run side by side over the same files and
+# the same .cache/index.sqlite, each slowing the other to a crawl. A command
+# that reads or rewrites the whole archive for a long time takes this lock at
+# its entry; a second one says plainly who holds it and waits its turn (or,
+# with --no-wait, stops at once with the same words).
+#
+# To guard another command: decorate its `_cmd_*`/`_run_*` entry function with
+# `@heavy_command('fha <name>')` and give its parser `add_no_wait_argument(p)`.
+# The lock is re-entrant within one process, so a guarded command that calls
+# another guarded one (or an in-process wrapper running several) never waits
+# on itself. Standard library only; works on Windows and Linux.
+
+HEAVY_RUN_LOCK_NAME = 'heavy-run.lock'
+# A lock older than this is cleared even when its process number looks alive:
+# the process that wrote it has long gone and the number was reused (Windows
+# reuses them quickly). No heavy run takes a day.
+HEAVY_RUN_STALE_SECONDS = 24 * 60 * 60
+# A lock file that cannot be read (empty, cut short) is a writer caught between
+# creating and filling it, unless it has sat like that for this long.
+HEAVY_RUN_UNREADABLE_GRACE_SECONDS = 60
+HEAVY_RUN_POLL_SECONDS = 2.0
+
+_HEAVY_RUN_DEPTH: dict[str, int] = {}
+_HEAVY_RUN_GUARD = threading.Lock()
+
+
+class HeavyRunBusy(Exception):
+    """Another process holds the heavy-run lock and the caller chose not to wait."""
+
+
+def pid_is_running(pid: object) -> bool:
+    """True when a process with this number is running on this computer.
+
+    Side-effect free on both systems: on Windows `os.kill(pid, 0)` would END
+    the process (it maps to TerminateProcess), so Windows asks the kernel
+    through ctypes instead. A process we may not inspect still counts as
+    running.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if os.name == 'nt':
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        process_query_limited_information = 0x1000
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            # 5 = access denied: the process exists but belongs to someone else.
+            return ctypes.get_last_error() == 5
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259          # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def heavy_run_lock_path(archive_root: str | Path) -> Path:
+    """Where the heavy-run lock lives: inside the archive's gitignored .cache/."""
+    return Path(archive_root) / '.cache' / HEAVY_RUN_LOCK_NAME
+
+
+def _heavy_run_read(path: Path) -> tuple[bytes | None, dict | None]:
+    """(raw bytes, parsed holder) of the lock file; (None, None) when it is gone."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None, None
+    except OSError:
+        return b'', None
+    try:
+        holder = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        return raw, None
+    return raw, holder if isinstance(holder, dict) else None
+
+
+def _heavy_run_started_text(started: object) -> str:
+    """'today at 10:31' / 'on 2026-12-03 at 22:05' from a stored ISO time."""
+    try:
+        when = datetime.datetime.fromisoformat(str(started))
+    except (TypeError, ValueError):
+        return 'at an unknown time'
+    if when.date() == datetime.date.today():
+        return f'today at {when:%H:%M}'
+    return f'on {when:%Y-%m-%d} at {when:%H:%M}'
+
+
+def _heavy_run_holder_text(holder: dict | None) -> str:
+    """'`fha index` (process 1234), started today at 10:31'."""
+    if not holder:
+        return 'another fha command'
+    command = holder.get('command') or 'an fha command'
+    return (f'`{command}` (process {holder.get("pid", "?")}), started '
+            f'{_heavy_run_started_text(holder.get("started", ""))}')
+
+
+def _heavy_run_stale_reason(path: Path, holder: dict | None) -> str | None:
+    """The one-line note for a lock left over from a run that has ended, or None."""
+    if holder is None:
+        try:
+            age = time.time() - path.stat().st_mtime
+        except OSError:
+            return None
+        if age > HEAVY_RUN_UNREADABLE_GRACE_SECONDS:
+            return 'Cleared a damaged lock file left behind by an earlier fha command.'
+        return None
+    import socket
+    who = _heavy_run_holder_text(holder)
+    same_host = holder.get('host') in (None, socket.gethostname())
+    if same_host and not pid_is_running(holder.get('pid')):
+        return f'Cleared a leftover lock from {who}, which is no longer running.'
+    try:
+        started = datetime.datetime.fromisoformat(str(holder.get('started', '')))
+        age = (datetime.datetime.now() - started).total_seconds()
+    except (TypeError, ValueError):
+        age = 0
+    if age > HEAVY_RUN_STALE_SECONDS:
+        return f'Cleared an old lock from {who}; no run takes that long, so it was left over.'
+    return None
+
+
+def _heavy_run_try_create(path: Path, command: str) -> bool | None:
+    """Create the lock file: True = ours, False = held by someone, None = cannot lock here."""
+    import socket
+    info = {
+        'pid': os.getpid(),
+        'command': command,
+        'started': datetime.datetime.now().isoformat(timespec='seconds'),
+        'host': socket.gethostname(),
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return False
+    except PermissionError:
+        # Windows refuses to create a file whose delete is still pending (the
+        # holder is just letting go); a read-only folder refuses for good.
+        if path.exists() or os.access(str(path.parent), os.W_OK):
+            return False
+        return None
+    except OSError:
+        return None
+    with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(json.dumps(info) + '\n')
+    return True
+
+
+def _heavy_run_release(path: Path) -> None:
+    """Remove the lock file if it is still this process's own."""
+    _raw, holder = _heavy_run_read(path)
+    if holder is not None and holder.get('pid') != os.getpid():
+        return
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
+    """Take the lock, waiting while another live run holds it.
+
+    Returns False when .cache/ cannot hold a lock at all (a read-only folder),
+    so the command runs as it always did rather than not at all.
+    """
+    announced = False
+    vanished = 0
+    while True:
+        created = _heavy_run_try_create(path, command)
+        if created:
+            return True
+        if created is None:
+            return False
+        raw, holder = _heavy_run_read(path)
+        if raw is None:
+            # Let go between our two looks: try again, briefly, a bounded
+            # number of times (a file that can be neither made nor read).
+            vanished += 1
+            if vanished > 50:
+                return False
+            time.sleep(0.1)
+            continue
+        vanished = 0
+        reason = _heavy_run_stale_reason(path, holder)
+        if reason:
+            # Clear it only if it is still the very file just judged.
+            again, _holder = _heavy_run_read(path)
+            if again == raw:
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    reason = None
+            if reason:
+                print(reason, file=out, flush=True)
+                continue
+        busy = ('Another fha command is already working on this archive: '
+                f'{_heavy_run_holder_text(holder)}.')
+        if not wait:
+            raise HeavyRunBusy(
+                f'{busy} Nothing was done. Run this again when it has finished, '
+                'or leave out --no-wait to have it wait its turn.')
+        if not announced:
+            print(f'{busy} Waiting for it to finish; this command starts on its '
+                  'own when it does. Press Ctrl+C to stop waiting.',
+                  file=out, flush=True)
+            announced = True
+        time.sleep(HEAVY_RUN_POLL_SECONDS)
+
+
+@contextlib.contextmanager
+def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
+                   out=None):
+    """Hold the archive's heavy-run lock for the body of a `with` block.
+
+    Re-entrant within one process: an inner `with` (a guarded command calling
+    another) passes straight through. Released on return, on an error and on
+    Ctrl+C. Raises HeavyRunBusy when `wait` is False and another live process
+    holds it. A lock whose process has ended is cleared with a one-line note.
+    """
+    out = sys.stderr if out is None else out
+    path = heavy_run_lock_path(archive_root)
+    key = os.path.normcase(os.path.abspath(str(path)))
+    with _HEAVY_RUN_GUARD:
+        depth = _HEAVY_RUN_DEPTH.get(key, 0)
+        if depth:
+            _HEAVY_RUN_DEPTH[key] = depth + 1
+    if depth:
+        try:
+            yield
+        finally:
+            with _HEAVY_RUN_GUARD:
+                _HEAVY_RUN_DEPTH[key] -= 1
+        return
+    # A run on an archive with no .cache/ yet (a refusal, a first build) must
+    # not leave an empty .cache/ behind just for the lock.
+    made_cache = not path.parent.exists()
+    locked = _heavy_run_acquire(path, command, wait, out)
+    with _HEAVY_RUN_GUARD:
+        _HEAVY_RUN_DEPTH[key] = _HEAVY_RUN_DEPTH.get(key, 0) + 1
+    try:
+        yield
+    finally:
+        with _HEAVY_RUN_GUARD:
+            _HEAVY_RUN_DEPTH[key] -= 1
+            last = _HEAVY_RUN_DEPTH[key] <= 0
+            if last:
+                _HEAVY_RUN_DEPTH.pop(key, None)
+        if last and locked:
+            _heavy_run_release(path)
+            if made_cache:
+                try:
+                    path.parent.rmdir()       # only if still empty
+                except OSError:
+                    pass
+
+
+def add_no_wait_argument(parser: Any) -> None:
+    """The `--no-wait` flag every lock-guarded command offers."""
+    parser.add_argument(
+        '--no-wait', action='store_true', dest='no_wait',
+        help='If another long fha run is working on this archive, stop at once '
+             'and say which one, instead of waiting for it to finish')
+
+
+def _heavy_run_root(args: Any) -> Path | None:
+    """The archive a command will run on, found quietly (the command prints any
+    refusal itself); None when there is no archive, so nothing is locked."""
+    root = getattr(args, 'root', None) or getattr(args, 'views_root', None)
+    if root:
+        candidate = Path(root).resolve()
+        return candidate if (candidate / 'fha.yaml').is_file() else None
+    return find_archive_root()
+
+
+def heavy_command(command: str) -> Callable:
+    """Decorate a command entry `func(args) -> int` that reads or rebuilds the
+    whole archive so it runs under `heavy_run_lock`, waiting its turn unless
+    `args.no_wait` is set; then a busy lock prints who holds it and the command
+    returns EXIT_FAILURE without doing anything."""
+    def decorate(func: Callable) -> Callable:
+        @functools.wraps(func)
+        def guarded(args: Any, *more: Any, **kw: Any) -> Any:
+            archive_root = _heavy_run_root(args)
+            if archive_root is None:
+                return func(args, *more, **kw)
+            try:
+                lock = heavy_run_lock(archive_root, command,
+                                      wait=not getattr(args, 'no_wait', False))
+                lock.__enter__()
+            except HeavyRunBusy as busy:
+                print(str(busy), file=sys.stderr, flush=True)
+                return EXIT_FAILURE
+            with contextlib.ExitStack() as stack:
+                stack.push(lock.__exit__)
+                return func(args, *more, **kw)
+        return guarded
+    return decorate
 
 
 class FhaConfigError(Exception):

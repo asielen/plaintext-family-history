@@ -124,6 +124,7 @@ from _lib import (
     write_path_manifest,
     safe_load_yaml,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 import yaml  # noqa: F401 - a missing PyYAML fails here, where fha.py explains it
 
@@ -2951,6 +2952,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     p.add_argument('-v', '--verbose', action='store_true',
                    help='Show progress (full rebuilds only; ignored with --source)')
+    add_no_wait_argument(p)
     p.set_defaults(func=_run_index)
 
 
@@ -2960,6 +2962,7 @@ def _say_reading_pages(count: int) -> None:
           'this takes a moment once.', flush=True)
 
 
+@heavy_command('fha index')
 def _run_index(args: argparse.Namespace) -> int:
     """argparse → build_index / upsert_source bridge; returns the exit code.
 
@@ -3058,6 +3061,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     parser.add_argument('--root', metavar='PATH')
     parser.add_argument('--source', metavar='s-id')
     parser.add_argument('-v', '--verbose', action='store_true')
+    add_no_wait_argument(parser)
     args = parser.parse_args(argv)
     return _run_index(args)
 

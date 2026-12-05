@@ -120,6 +120,7 @@ The index is a disposable cache, always rebuildable from your files.
 | `--root` `PATH` | Archive root |
 | `--source` `s-id` | Upsert only this source (incremental mode) |
 | `-v`, `--verbose` | Show progress (full rebuilds only; ignored with --source) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha lint`
 
@@ -162,6 +163,7 @@ Exit: 0 clean, 1 warnings, 2 errors, 3 tool failure.
 | `--fix-duplicates` | Remove each relationships: entry W160 names, one that cites no evidence beside an entry for the same person that does; an entry holding a note, another line or a comment is left for you to remove by hand (with --dry-run to preview) |
 | `--fix-surnames` | Write the surname: line each W138 file name implies, so the record keeps the surname its file name was sorted under (with --dry-run to preview) |
 | `--fix-aliases` | Bring each W111 record's aliases: into step: its own ID, and for a person their name and other public names (variants, nicknames, birth and married names), so typing [[ in Obsidian finds them by name (with --dry-run to preview) |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha stubs`
 
@@ -522,6 +524,7 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 |---|---|
 | `--format` `{md,html,both}` | md (default): companion .md files as always. html: standalone pages under generated/views/. both: write the two sets in one pass. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha doctor`
 
@@ -816,6 +819,7 @@ Photos are never renamed; identity lives in the embedded metadata.
 |---|---|
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--full` | Rescan every file via exiftool, bypassing the incremental mtime/size check |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ### `fha photoindex find`
 
@@ -2327,6 +2331,7 @@ Living people and restricted material are redacted by default.
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
 | `--dry-run` | Report how many pages would be built and what a rebuild would first remove from the output folder, without writing anything. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha serve`
 
@@ -2452,6 +2457,7 @@ ID form.
 | `--dry-run` | Preview without writing (already the default; accepted so the always-preview habit works here too) |
 | `--quiet` | Suppress the per-file diff (show only the summary) |
 | `--obsidian` | Point each person, source, claim and place link at the record's file (Obsidian link mode); already on when fha.yaml says links: obsidian |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha backup`
 

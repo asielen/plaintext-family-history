@@ -559,6 +559,7 @@ from _lib import (
     strip_unaccepted_drafts,
     unreadable_dir_recorder,
     walk_files,)
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 configure_utf8_stdout()
 
@@ -21274,6 +21275,7 @@ def _display_path(p: Path, archive_root: Path) -> str:
         return str(p)
 
 
+@heavy_command('fha site')
 def _cmd_site(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
@@ -21370,6 +21372,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_site_args(p)
+    add_no_wait_argument(p)
     p.set_defaults(func=_cmd_site)
     return p
 
@@ -21380,6 +21383,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_site_args(parser)
+    add_no_wait_argument(parser)
     parser.set_defaults(func=_cmd_site)
     args = parser.parse_args(argv)
     return args.func(args)
