@@ -49,20 +49,20 @@ else
   exit 3
 fi
 
-# The tool suite is written in Python 3.10+ syntax, so an older interpreter dies
-# with a raw SyntaxError while parsing - not the friendly guidance below. Probe
+# The tool suite is written and tested for Python 3.14, so an older interpreter
+# can die with a raw error mid-command - not the friendly guidance below. Probe
 # the actual version of each candidate rather than trusting the name: plenty of
-# systems ship a python3 that is 3.8 or 3.9.
+# systems ship a python3 that is older.
 py=''
 for candidate in python3 python; do
   if command -v "$candidate" >/dev/null 2>&1 \
-     && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+     && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)' 2>/dev/null; then
     py=$candidate
     break
   fi
 done
 if [ -z "$py" ]; then
-  echo "fha: Python 3.10 or later is required, and neither python3 nor python on" >&2
+  echo "fha: Python 3.14 or later is required, and neither python3 nor python on" >&2
   echo "     your PATH is new enough (or neither is installed)." >&2
   echo "     Install it from python.org (Mac: \`brew install python\`), then re-run." >&2
   exit 3

@@ -30,7 +30,7 @@ The tools run on Python, which is free and is the only program you install. (A f
 python --version
 ```
 
-A line like `Python 3.12.1` (3.10 or newer) means it worked. On a Mac you may need to type `python3` instead of `python`; if so, use `python3` everywhere below.
+A line like `Python 3.14.2` (3.14 or newer) means it worked. On a Mac you may need to type `python3` instead of `python`; if so, use `python3` everywhere below.
 
 ---
 

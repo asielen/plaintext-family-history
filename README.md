@@ -14,7 +14,7 @@ Plaintext is that filing cabinet, built to last for generations. Your records ar
 
 You need three things on your computer:
 
-- **Python 3.10 or newer** from [python.org](https://www.python.org/downloads/). On Windows, tick "Add Python to PATH" in the installer.
+- **Python 3.14 or newer** from [python.org](https://www.python.org/downloads/). On Windows, tick "Add Python to PATH" in the installer.
 - **This repo**, either cloned with git or downloaded as a zip (green "Code" button, then "Download ZIP"). If you take the zip, [`docs/SETUP_FROM_ZIP.md`](docs/SETUP_FROM_ZIP.md) covers the few differences.
 - **An AI coding assistant**, which runs the archive with you: [Claude Code](https://www.anthropic.com/claude-code) or OpenAI's [Codex](https://developers.openai.com/codex). Both read the project's rules and skills on their own. Any assistant that reads `AGENTS.md` and can run commands will work; the docs assume Claude Code.
 

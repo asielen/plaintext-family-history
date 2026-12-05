@@ -49,7 +49,7 @@ Python is the program the `fha` tools run on. It's free.
 python --version
 ```
 
-You should see something like `Python 3.12.1` (any 3.10 or newer is fine). If you see `command not found` or `not recognized`, Python isn't on your PATH. On Windows, run the installer again and tick that box. On a Mac, try `python3 --version` instead.
+You should see something like `Python 3.14.2` (any 3.14 or newer is fine). If you see `command not found` or `not recognized`, Python isn't on your PATH. On Windows, run the installer again and tick that box. On a Mac, try `python3 --version` instead.
 
 > Throughout this guide, where you see `python`, type `python3` if that's the one your Mac answers to.
 

@@ -1287,7 +1287,7 @@
     {
       "path": ".fha/tools/scaffold.py",
       "category": "operating",
-      "sha256": "21398cfebb4d554615ce63667ee42d02b82b941f1949abf71c9c9091a901bac7",
+      "sha256": "c6592d0e438992f1090ecb3c17e99d447772464020fbdbd5d9ed7278ddb23509",
       "spec_version": "2.65",
       "src": "tools/scaffold.py"
     },
@@ -1936,7 +1936,7 @@
     {
       "path": "docs/GETTING_STARTED.md",
       "category": "operating",
-      "sha256": "cad6e05f273208d84193d58f646bc14a9e4fc0230d656617c3f45c58eeef97c9",
+      "sha256": "4f9a13d5ab49199fc31ab40905f82a90c64a02e7d4901bca581af9541dd60838",
       "spec_version": "2.65"
     },
     {
@@ -1954,7 +1954,7 @@
     {
       "path": "docs/SETUP_FROM_ZIP.md",
       "category": "operating",
-      "sha256": "261552eafa50f2ff0adf36858540b0e2dfcb62837911fde0c9ebb75ff3d58228",
+      "sha256": "ac1449ab49e50260581bfdc6fc2ee2e2418a6f6e34e27cad64b3e8357bbc9c76",
       "spec_version": "2.65"
     },
     {
@@ -1967,14 +1967,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "f8f6833ff541730e1f9cfa5b3fda8ab279453ab53bfc3eb5cd3eb15ed31660f3",
+      "sha256": "cc83ba1b7d231768f77a5d1552d9789da9ff38a1533d2d2bc508cc6469bb9542",
       "spec_version": "2.65",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "6219f5f4a5caef3793e1515581f2d700db0f58a63b89af44b08eb39fde10ffbf",
+      "sha256": "74aa32834b6ada5ab41a4ea810c9f588c0fbc0627e7db6b641d8f23df88bbf73",
       "spec_version": "2.65"
     },
     {
@@ -1999,13 +1999,13 @@
     {
       "path": "fha",
       "category": "operating",
-      "sha256": "6089698ee161c8de2cc983ab573f9b6df4335b2340d16d8accff9ed9529786ec",
+      "sha256": "2fe4e48e048d36ea40750c13c5b9407caa89f78e94a165cdb913a606d41868dc",
       "spec_version": "2.65"
     },
     {
       "path": "fha.cmd",
       "category": "operating",
-      "sha256": "3a09280ad6174cc2a2cd91ad9bc6f477b68b295fda8f17dc82a2cbbb720400de",
+      "sha256": "7862abd77797e8c9de56c1055d9d717dc9a00a3203b9ad3ce53f72f4c850dea0",
       "spec_version": "2.65"
     },
     {
@@ -2109,7 +2109,7 @@
     {
       "path": "serve.cmd",
       "category": "operating",
-      "sha256": "3b4b4f4f3f41f345a6d3495f37f17f7840d001016ef6af5c215c20915efe81ba",
+      "sha256": "846995d5a711041411700b75b724aed90b2e147ebba24878341f2fc6c6856fac",
       "spec_version": "2.65"
     },
     {
