@@ -358,5 +358,39 @@ class ReviewRoundTests(_ArchiveCase):
                          [THOMAS, THOMAS, 'p-cd795c61e0'])
 
 
+class ReviewRoundTwoTests(_ArchiveCase):
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.make_archive()
+
+    def test_html_preview_matches_the_run_with_no_generated_views_folder(self):
+        self.assertFalse((self.root / 'generated' / 'views').exists())
+        for fmt in ('html', 'both'):
+            with self.subTest(fmt=fmt):
+                preview, _, err = _run(views.run_refresh, self.root, fmt=fmt,
+                                       around=[THOMAS], degrees=0, dry_run=True)
+                self.assertNotIn('no longer exists', err)
+                self.assertFalse((self.root / 'generated' / 'views').exists())
+                live_root = self.make_archive(f'live-{fmt}')
+                live, _, err = _run(views.run_refresh, live_root, fmt=fmt,
+                                    around=[THOMAS], degrees=0)
+                self.assertEqual(preview.exit_code, live.exit_code, err)
+                self.assertEqual(preview.exit_code, EXIT_CLEAN)
+
+    def test_a_half_finished_merge_is_its_own_person(self):
+        # merged_into: with no status: merged is not a merge yet (lint W140):
+        # the index keeps the record's claims on it, so --around does too.
+        (self.root / 'people' / 'stubs' / 'half__merge_p-aaaaaaaaa3.md').write_text(
+            '---\nid: p-aaaaaaaaa3\nname: Half Merge\nmerged_into: '
+            f'{THOMAS}\ntier: stub\n---\n\n# Half Merge\n', encoding='utf-8')
+        _run(index_mod.build_index, self.root, load_fha_yaml(self.root))
+        result, out, err = _run(views.run_refresh, self.root, around=['p-aaaaaaaaa3'],
+                                degrees=0, dry_run=True)
+        self.assertEqual(result.exit_code, EXIT_CLEAN, err)
+        self.assertEqual(result.data['people'], ['p-aaaaaaaaa3'])
+        self.assertIn('W140', out)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -626,17 +626,21 @@ def _warn_hand_edited_regions(archive_root: Path, path: Path, old: str, new: str
 # generators as the live run, so it meets the same hand-written file in the
 # way, missing folder or hand-edited region, and says so the same way; only
 # the writes are left out. Set by `_previewing()`.
-_PREVIEW = {'on': False}
+# `made` holds the folders the live run would create (generated/views/), so
+# the preview counts them as there.
+_PREVIEW: dict = {'on': False, 'made': set()}
 
 
 @contextlib.contextmanager
 def _previewing():
     """Run the per-person generators without writing anything."""
     _PREVIEW['on'] = True
+    _PREVIEW['made'] = set()
     try:
         yield
     finally:
         _PREVIEW['on'] = False
+        _PREVIEW['made'] = set()
 
 
 def _write_view_file(out_path: Path, content: str, links: LinkWriter | None = None) -> Path:
@@ -663,7 +667,7 @@ def _write_view_file(out_path: Path, content: str, links: LinkWriter | None = No
                 existing = ''
             if not is_generated_text(existing, prefix=_GEN_MARKER):
                 raise GeneratedFileRefused(out_path)
-        elif not out_path.parent.is_dir():
+        elif not out_path.parent.is_dir() and out_path.parent not in _PREVIEW['made']:
             raise GeneratedFileParentMissing(out_path)
         return out_path
     return write_generated_file(out_path, content, _GEN_MARKER)
@@ -925,7 +929,9 @@ def _html_out_path(archive_root: Path, md_out_path: Path) -> Path:
     artifacts; the HTML is a rendering).
     """
     out_dir = archive_root / 'generated' / 'views'
-    if not _PREVIEW['on']:
+    if _PREVIEW['on']:
+        _PREVIEW['made'].add(out_dir)     # the live run makes it here
+    else:
         out_dir.mkdir(parents=True, exist_ok=True)
     return _existing_spelling(out_dir / f'{md_out_path.stem}.html')
 
@@ -6938,12 +6944,14 @@ def _refresh_around(archive_root: Path, seeds_raw: list[str], degrees: int,
                 return _views_result(EXIT_FAILURE)
             # A record merged into one that was itself merged later (A into B,
             # B into C) speaks through C: follow the whole chain.
+            # A `merged_into:` with no `status: merged` is a merge left half
+            # done (lint W140): the index keeps the record's claims on it, so
+            # it is refreshed as its own person, as a full refresh does.
             survivor = survivors.get(pid, '')
             if (row['merged_into'] or '').strip() and not survivor:
-                print(f'ERROR: {raw} was merged into a record the index does not have. '
-                      'Run `fha index`, then try again with the surviving p-id.',
-                      file=sys.stderr)
-                return _views_result(EXIT_FAILURE)
+                print(f'{fmt_id_display(pid)} has merged_into: but is not marked merged '
+                      '(`fha lint` W140 says how to finish or undo it); refreshing it '
+                      'as its own person.')
             if survivor:
                 print(f'{fmt_id_display(pid)} was merged into {fmt_id_display(survivor)}; '
                       f'refreshing around {fmt_id_display(survivor)}.')
