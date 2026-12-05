@@ -80,13 +80,20 @@ def split(files, durations, shards):
 
 
 def durations_from_junit(paths):
-    """Seconds per test file, summed from pytest junit XML reports.
+    """Seconds per test file, from pytest junit XML reports.
 
     pytest writes each test's `classname` as the dotted module path plus the
     class (tests.test_site.SiteTests), and its time includes setup, so a
     class's setUpClass counts toward the file that owns it.
+
+    A file's time is summed within one report and averaged over the reports
+    that hold it, so passing the reports of several CI runs gives the mean
+    run. One run's times are noisy: a test that starts subprocesses slows
+    down when its shard's other workers are busy too, by half again on a bad
+    run.
     """
     totals = {}
+    seen_in = {}
     for path in paths:
         root = ET.parse(path).getroot()
         for case in root.iter('testcase'):
@@ -97,7 +104,9 @@ def durations_from_junit(paths):
                 continue
             name = module + '.py'
             totals[name] = totals.get(name, 0.0) + float(case.get('time') or 0)
-    return {name: round(secs, 1) for name, secs in sorted(totals.items())}
+            seen_in.setdefault(name, set()).add(str(path))
+    return {name: round(secs / len(seen_in[name]), 1)
+            for name, secs in sorted(totals.items())}
 
 
 def main(argv=None):

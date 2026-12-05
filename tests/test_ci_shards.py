@@ -104,6 +104,16 @@ class ShardSplitTests(unittest.TestCase):
             got = ci_shards.durations_from_junit([path])
         self.assertEqual(got, {'test_a.py': 3.5, 'test_b.py': 0.5})
 
+    def test_durations_from_junit_averages_over_runs(self):
+        import tempfile
+        run = '<testsuite><testcase classname="tests.test_a.T" name="t" time="{}"/></testsuite>'
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / 'one.xml', Path(tmp) / 'two.xml'
+            first.write_text(run.format('2.0'), encoding='utf-8')
+            second.write_text(run.format('4.0'), encoding='utf-8')
+            got = ci_shards.durations_from_junit([first, second])
+        self.assertEqual(got, {'test_a.py': 3.0})
+
 
 if __name__ == '__main__':
     unittest.main()
