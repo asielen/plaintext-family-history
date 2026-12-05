@@ -79,7 +79,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
 
 5. **Verify.**
    ```
-   fha index
+   fha index --changed                   # `fha confirm merge` updated the index itself; this picks up a split's hand edits
    fha views timeline <p-survivor>       # the relink moved a whole life onto the survivor, so
    fha views sources-index <p-survivor>  # regenerate its views; they key on person_id (sources-index
    fha views draft-queue <p-survivor>    # refreshes the survivor's own ## Sources section in place),

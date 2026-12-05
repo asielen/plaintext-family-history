@@ -166,7 +166,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 
 ### Stage C: hand off to the gate
 
-9. **Hand off to `review-claims`** for this source. That skill walks each drafted claim with the human, captures accept/dispute/edit, and does the close-out: a full `fha index` (intake usually minted new person stubs), `fha xref`, a timeline/sources-index/draft-queue refresh for the people touched, and `fha lint`. Don't duplicate that work here. The one exception is step 5's registry write, if it fired: `fha confirm place` changes the query surface the rest of Stage B reads, so its `fha index` and `fha places lint` already ran there. The full `fha lint` still belongs to the close-out.
+9. **Hand off to `review-claims`** for this source. That skill walks each drafted claim with the human, captures accept/dispute/edit, and does the close-out: an `fha index --changed` for the claims drafted straight into the record (each `fha` write keeps the index fresh itself), `fha xref`, a timeline/sources-index/draft-queue refresh for the people touched, and `fha lint`. Don't duplicate that work here. The one exception is step 5's registry write, if it fired: `fha confirm place` changes the query surface the rest of Stage B reads, so its `fha index` and `fha places lint` already ran there. The full `fha lint` still belongs to the close-out.
 
 ## Guardrails
 

@@ -238,7 +238,7 @@ True acoustic diarization (`pyannote.audio`) is the only route to speaker identi
 13. **Close out.** Only when you are not handing off to a skill that owns the close-out:
 
     ```
-    fha index
+    fha index --changed      # the fha commands kept the index fresh; this picks up anything written by hand
     fha lint
     ```
 

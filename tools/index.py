@@ -4001,6 +4001,10 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
 A place, fha.yaml or a tools update still needs a full rebuild; a targeted
 update does one instead when it meets one, and says why.
 
+The commands that edit records (fha claim, person, confirm, source, event,
+process, stubs) update the index themselves as they write. Run
+`fha index --changed` after editing a record by hand.
+
 The index is a disposable cache, always rebuildable from your files."""
 
 

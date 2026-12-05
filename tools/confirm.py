@@ -103,7 +103,9 @@ text edits (not a YAML round-trip) so sibling claims, key order, and hand commen
 survive - the same discipline as `fha claim` and `fha places geocode`. The `.md`
 files are archive truth, so claims/sources are located by scanning `sources/`
 directly; the write works even when `.cache/index.sqlite` is stale or absent.
-After a write that changes the query surface, re-run `fha index`.
+After a write the command line brings the index up to date itself
+(`_lib.index_after_write`, #658); a write to places/places.yaml still ends with
+the reminder to run `fha index`, since only a full rebuild reads places.
 
 CODE MAP
 --------
@@ -176,6 +178,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    index_after_write,
     claim_status as read_claim_status,
     event_files,
     LIVING_VALUES,
@@ -4294,11 +4297,18 @@ def _emit(result: Result) -> int:
     return result.exit_code
 
 
+def _emit_write(command: str, args: argparse.Namespace, archive_root, result: Result) -> int:
+    """Render a write verb's Result after the index catches up with what it
+    wrote (#658 write-through, `_lib.index_after_write`)."""
+    return _emit(index_after_write(result, archive_root, command=command,
+                                   dry_run=bool(getattr(args, 'dry_run', False))))
+
+
 def _cmd_xref(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_confirm_xref(
+    return _emit_write('fha confirm xref', args, archive_root, run_confirm_xref(
         archive_root, claim_a=args.claim_a, claim_b=args.claim_b,
         relation=args.relation, dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -4307,7 +4317,7 @@ def _cmd_cooccur(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_confirm_cooccur(
+    return _emit_write('fha confirm cooccur', args, archive_root, run_confirm_cooccur(
         archive_root, person_a=args.person_a, person_b=args.person_b,
         source_id=args.source, subtype=args.subtype,
         accept=bool(getattr(args, 'accept', False)),
@@ -4319,7 +4329,7 @@ def _cmd_dismiss(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_dismiss(
+    return _emit_write('fha confirm dismiss', args, archive_root, run_dismiss(
         archive_root, person_a=args.person_a, person_b=args.person_b,
         not_same_person=bool(getattr(args, 'not_same_person', False)),
         dry_run=bool(getattr(args, 'dry_run', False))))
@@ -4340,7 +4350,7 @@ def _cmd_undismiss(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
     if getattr(args, 'list', False):
         return _emit(run_list_dismissed(archive_root))
-    return _emit(run_undismiss(
+    return _emit_write('fha confirm undismiss', args, archive_root, run_undismiss(
         archive_root, person_a=args.person_a, person_b=args.person_b,
         not_same_person=bool(getattr(args, 'not_same_person', False)),
         dry_run=bool(getattr(args, 'dry_run', False))))
@@ -4350,7 +4360,7 @@ def _cmd_place(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_confirm_place(
+    return _emit_write('fha confirm place', args, archive_root, run_confirm_place(
         archive_root, claim_ids=args.claim_ids, name=getattr(args, 'name', None),
         hierarchy=getattr(args, 'hierarchy', None), into=getattr(args, 'into', None),
         dry_run=bool(getattr(args, 'dry_run', False))))
@@ -4360,7 +4370,7 @@ def _cmd_event(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_confirm_event(
+    return _emit_write('fha confirm event', args, archive_root, run_confirm_event(
         archive_root, candidate=args.candidate, title=args.title, kind=args.kind,
         subjects=args.subjects, date=args.date, place=args.place,
         dismiss=bool(args.dismiss), undismiss=bool(args.undismiss),
@@ -4374,7 +4384,7 @@ def _cmd_discovery(args: argparse.Namespace) -> int:
     refs = []
     if getattr(args, 'refs', None):
         refs = [r.strip() for r in args.refs.split(',') if r.strip()]
-    return _emit(run_add_discovery(
+    return _emit_write('fha confirm discovery', args, archive_root, run_add_discovery(
         archive_root, text=args.text, refs=refs,
         dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -4383,7 +4393,7 @@ def _cmd_search(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_confirm_search(
+    return _emit_write('fha confirm search', args, archive_root, run_confirm_search(
         archive_root, args.person_id, repository=args.repository or '', result=args.result or '',
         collection=args.collection or '', terms=args.terms or '', source_id=args.source,
         note=args.note or '', years=args.years or '', date=args.date,
@@ -4394,7 +4404,7 @@ def _cmd_draft(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_accept_draft(
+    return _emit_write('fha confirm draft', args, archive_root, run_accept_draft(
         archive_root, person_id=args.person_id,
         dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -4403,7 +4413,7 @@ def _cmd_merge(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_confirm_merge(
+    return _emit_write('fha confirm merge', args, archive_root, run_confirm_merge(
         archive_root, person_merged=args.person_merged, into=args.into,
         reason=args.reason, dry_run=bool(getattr(args, 'dry_run', False))))
 

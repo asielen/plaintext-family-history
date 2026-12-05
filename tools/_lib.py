@@ -655,6 +655,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    finding_to_message        - fold a lint Finding into a Result Message
 #    result_fail               - the shared refusal/not-found Result builder every
 #                                 write-back engine delegates to (confirm/claim/person/source)
+#    index_after_write         - a write command's index catch-up, folded into its Result
+#    write_through_index       - the same catch-up for a command that prints as it goes
 #    load_site_module          - import tools/site.py under the private `fha_site`
 #                                 name (shared by the fha + serve front doors)
 #
@@ -6282,7 +6284,9 @@ def write_new_event(
                f'{_count(len(source_ids), "source", "sources")} and '
                f'{_count(len(claim_ids), "claim", "claims")}.', path=path)
     result.add('info', 'Tell its story with `fha event edit '
-               f'{eid} --section story --text "..."`, then run `fha index`.',
+               f'{eid} --section story --text "..."`.',
+               next_step=f'fha event edit {eid}')
+    result.add('info', 'Run `fha index` so the event shows in `fha find` and the views.',
                next_step='fha index')
     return result
 
@@ -33026,6 +33030,171 @@ def result_fail(
     result.exit_code = exit_code
     result.data['status'] = status
     result.add(level, message, next_step=next_step)
+    return result
+
+
+# ── Write-through indexing (#658, TOOLING §2) ────────────────────────────────
+#
+# After `fha claim`, `fha person …`, `fha source …` and the other commands
+# that edit records, the index catches up in the same run, so an agent can go
+# straight on to `fha views` or `fha find` without a "run fha index" detour.
+# The write has already landed when this runs, so nothing here may fail it or
+# make it wait: a missing or older index, a change only a full rebuild reads
+# (places, fha.yaml) and any error all leave the index stale with today's
+# "run `fha index`" reminder, and a busy archive leaves it stale with one line
+# saying how it catches up.
+
+WRITE_THROUGH_BUSY_TEXT = (
+    'The index catches up when you run `fha index --changed` (another fha '
+    'command is working on this archive).')
+WRITE_THROUGH_DONE_TEXT = 'The search index is up to date with this change.'
+
+# The record folders a targeted update reads; a write anywhere else (a photo,
+# a document file, the inbox, .cache) leaves the index as it was.
+_WRITE_THROUGH_DIRS = ('people', 'sources', 'notes', 'events')
+
+
+def _write_through_rel(path: str | Path, archive_root: Path) -> str | None:
+    """`path` relative to the archive with forward slashes, or None outside it."""
+    p = Path(path)
+    if not p.is_absolute():
+        p = archive_root / p
+    try:
+        return p.resolve().relative_to(archive_root.resolve()).as_posix()
+    except (ValueError, OSError):
+        return None
+
+
+def _write_through_old_paths(db_path: Path, archive_root: Path,
+                             records: list[str]) -> list[str]:
+    """Where the index still files the records just written, when that file
+    is gone: a rename or a promote moves a person file, and the old path's
+    rows must be forgotten in the same update. Looked up by the id in each
+    written file's name, from the index itself, so no folder is walked."""
+    tables = {'P': ('SELECT path FROM persons WHERE id=? UNION '
+                    'SELECT path FROM person_files WHERE person_id=? AND generated=0'),
+              'S': 'SELECT path FROM sources WHERE id=? UNION SELECT path FROM sources WHERE id=?',
+              'E': 'SELECT path FROM events WHERE id=? UNION SELECT path FROM events WHERE id=?'}
+    old: list[str] = []
+    conn = sqlite3.connect(str(db_path))
+    try:
+        for rel in records:
+            parsed = parse_filename(archive_root / rel)
+            sql = tables.get((parsed or {}).get('id_type'))
+            if not sql or not parsed.get('id_str'):
+                continue
+            rid = normalize_id(parsed['id_str'])
+            for (stored,) in conn.execute(sql, (rid, rid)):
+                stored = str(stored).replace('\\', '/')
+                if (stored not in records and stored not in old
+                        and not (archive_root / stored).exists()):
+                    old.append(stored)
+    finally:
+        conn.close()
+    return old
+
+
+def write_through_index(archive_root: str | Path, command: str,
+                        written=()) -> tuple[str, str | None, list[Message]]:
+    """Bring the index up to date after a write command, without waiting.
+
+    `written` is what the command wrote (Result.changed): those record files
+    are re-read, with the old path of any one that moved. None is for a
+    command that does not keep that list (`fha process`, `fha stubs`): the
+    path manifest then finds what changed, as `fha index --changed` does,
+    which costs a walk of the record folders (seconds on a large archive).
+    Returns (status, line to show or None, index warnings):
+      'updated'  the index has read what was written;
+      'busy'     another heavy run holds the archive; the line says how the
+                 index catches up;
+      'skipped'  nothing to do here: no record file was written, there is no
+                 index yet, it is from older tools, or the change needs a
+                 full rebuild (places, fha.yaml). The caller's own reminder
+                 to run `fha index` stands;
+      'unchanged' no record file had changed (`written=None` only);
+      'failed'   the update raised; the reminder stands.
+    Never starts a full rebuild and never raises."""
+    archive_root = Path(archive_root)
+    try:
+        rels = {r for r in (_write_through_rel(p, archive_root) for p in written or ())
+                if r}
+        records = sorted(r for r in rels if r.lower().endswith('.md')
+                         and r.split('/')[0] in _WRITE_THROUGH_DIRS and '/' in r)
+        needs_full = any(r == 'fha.yaml' or r.split('/')[0] == 'places' for r in rels)
+        if (written is not None and not records) or needs_full:
+            # A place or a settings change reaches every record, and a full
+            # rebuild takes minutes on a large archive: that waits for the
+            # owner's own `fha index`.
+            return 'skipped', None, []
+        db_path = archive_root / '.cache' / 'index.sqlite'
+        status, _detail = sqlite_cache_schema_status(
+            db_path, INDEX_SCHEMA_VERSION, ('persons', 'sources', 'claims'))
+        if status != 'fresh':
+            return 'skipped', None, []
+        with heavy_run_lock_or_busy(archive_root, command) as holder:
+            if holder:
+                return 'busy', WRITE_THROUGH_BUSY_TEXT, []
+            import index as _index_tool   # tools/index.py; imported late, it imports this module
+            if written is None:
+                outcome = _index_tool.update_index(
+                    archive_root, load_fha_yaml(archive_root), changed=True,
+                    allow_full_rebuild=False)
+            else:
+                outcome = _index_tool.update_index(
+                    archive_root, load_fha_yaml(archive_root),
+                    paths=records + _write_through_old_paths(db_path, archive_root, records),
+                    allow_full_rebuild=False)
+    except Exception:  # noqa: BLE001 - the write already landed; never fail it here
+        return 'failed', None, []
+    data = outcome.data
+    if (data.get('fallback') or data.get('unknown_ids')
+            or outcome.exit_code == EXIT_FAILURE):
+        return 'skipped', None, []
+    if data.get('nothing'):
+        return 'unchanged', None, []
+    return 'updated', WRITE_THROUGH_DONE_TEXT, list(outcome.messages)
+
+
+def print_index_after_write(archive_root: str | Path, command: str, *,
+                            written=None, reminder: str | None = None) -> str:
+    """`write_through_index` for a command that prints as it goes
+    (`fha process`): prints the line to show, or `reminder` when the index
+    could not catch up, and returns the status."""
+    status, line, warnings = write_through_index(archive_root, command, written)
+    for msg in warnings:
+        print(f'WARNING: {msg.text}', file=sys.stderr)
+    if line:
+        print(line)
+    elif reminder:
+        print(reminder)
+    return status
+
+
+def _is_index_reminder(msg: Message) -> bool:
+    return msg.level == 'info' and msg.next_step == 'fha index'
+
+
+def index_after_write(result: Result, archive_root: str | Path | None, *,
+                      command: str, dry_run: bool = False) -> Result:
+    """Fold write-through indexing into a write command's Result (the `_cmd_*`
+    layer calls this between the engine and the renderer).
+
+    Updated: the engine's "run `fha index`" reminders (info lines whose
+    next_step is 'fha index') are dropped and one line says the index is up
+    to date. Busy: those reminders give way to WRITE_THROUGH_BUSY_TEXT.
+    Otherwise the Result is returned as it was. A dry run wrote nothing, so
+    it updates nothing. The exit code never changes."""
+    if dry_run or archive_root is None or not result.changed:
+        return result
+    status, line, warnings = write_through_index(archive_root, command, result.changed)
+    if status == 'updated':
+        result.messages = [m for m in result.messages if not _is_index_reminder(m)]
+        result.messages.extend(warnings)
+        result.add('info', line)
+    elif status == 'busy':
+        result.messages = [m for m in result.messages if not _is_index_reminder(m)]
+        result.add('info', line, next_step='fha index --changed')
+    result.data['index'] = status
     return result
 
 

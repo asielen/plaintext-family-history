@@ -10,7 +10,7 @@ Nothing here is a disaster. Your archive is plain files, you have backups, and m
 
 ## Search or the timeline looks wrong, stale or incomplete
 
-**What happened.** Search, trees and reports read from an *index*, a copy the tools build from your files. If you edited records by hand or added a lot at once, the index can fall behind.
+**What happened.** Search, trees and reports read from an *index*, a copy the tools build from your files. The tools' own changes keep it up to date as they are made; if you edited records by hand, or another fha command was busy at the time, the index can fall behind.
 
 **Fix.** Ask: *"Rebuild the index."* (Or run `fha index`.) The index is rebuilt from your files, so nothing is lost and you can do it as often as you like. `fha doctor` tells you when the index is out of date.
 
@@ -37,7 +37,7 @@ fha process refile s-xxxxxxxxxx --to photos --dest 1880s --dry-run
 fha process refile s-xxxxxxxxxx --to photos --dest 1880s
 ```
 
-`--dest` names the folder in your photo library where it belongs; that choice is always yours. Going the other way (`--to documents`), it asks first, because your photo program (Lightroom, say) will show the photo as missing afterward. Remove it from the catalog yourself; the tools never touch the catalog. Either way the file is renamed the way its new place expects, the source record is updated, and a dated note records the move. Afterward, run `fha index` and `fha photoindex`.
+`--dest` names the folder in your photo library where it belongs; that choice is always yours. Going the other way (`--to documents`), it asks first, because your photo program (Lightroom, say) will show the photo as missing afterward. Remove it from the catalog yourself; the tools never touch the catalog. Either way the file is renamed the way its new place expects, the source record is updated, and a dated note records the move. Afterward, run `fha photoindex`.
 
 Moving files around within the documents or photos folder is a different thing: do that freely and see [I reorganized my documents or photos folder](#i-reorganized-my-documents-or-photos-folder).
 
@@ -87,7 +87,7 @@ Moving files around within the documents or photos folder is a different thing: 
 
 **What happened.** One record became two sources: an index entry and the document it indexes, the same record saved from two websites, or a better scan processed on its own before anyone noticed.
 
-**Fix.** Tell the assistant: *"These two sources are the same record, merge them,"* and say which one to keep. It runs `fha source merge <keep> <other> --dry-run` first and shows you what will move, then merges on your yes. The other source's files join the kept one (documents are renamed for it; photos keep their names and only the hidden source tag inside them changes), its facts and notes move over, and its record file is removed. Its old ID still finds the kept source, so nothing that linked to it breaks, and the kept record notes what was merged and when. If the two sources' accepted facts are about different people, the merge is refused: check that they really are the same record. Afterwards run `fha index`.
+**Fix.** Tell the assistant: *"These two sources are the same record, merge them,"* and say which one to keep. It runs `fha source merge <keep> <other> --dry-run` first and shows you what will move, then merges on your yes. The other source's files join the kept one (documents are renamed for it; photos keep their names and only the hidden source tag inside them changes), its facts and notes move over, and its record file is removed. Its old ID still finds the kept source, so nothing that linked to it breaks, and the kept record notes what was merged and when. If the two sources' accepted facts are about different people, the merge is refused: check that they really are the same record.
 
 ---
 
