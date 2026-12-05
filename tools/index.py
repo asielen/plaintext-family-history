@@ -3144,16 +3144,20 @@ class _FilesById:
 def _files_declaring(archive_root: Path, top: str, ids,
                      skip=frozenset()) -> dict[Path, set[str]]:
     """{file: the ids it may declare} for the `.md` files under `top` whose
-    text has an `id:` line naming one of `ids` (a record's own id, or a claim
+    text has an `id` key naming one of `ids` (a record's own id, or a claim
     or working-answer id in a list), or whose file name carries one. Callers
     confirm each hit by reading the file; a link to an id elsewhere in the
-    text is not a hit. `skip` holds forward-slash paths to leave out."""
+    text is not a hit. `skip` holds forward-slash paths to leave out.
+
+    The key is matched in every way YAML writes it, not only at the start of
+    a line: `id : …`, `"id": …` and a claim pasted as a flow mapping
+    (`- {id: c-…, value: …}`) all count. A wider net only costs a parse."""
     wanted = sorted({normalize_id(str(i)) for i in ids if i})
     found: dict[Path, set[str]] = {}
     if not wanted:
         return found
     pattern = re.compile(
-        rb'(?m)^[ \t-]*id:[ \t]*["\']?('
+        rb'(?<![\w-])["\']?id["\']?[ \t]*:[ \t]*["\']?('
         + b'|'.join(re.escape(w.encode('ascii', 'ignore')) for w in wanted)
         + rb')\b')
     for path in walk_files(archive_root / top, suffix='.md'):
@@ -3437,44 +3441,70 @@ def _check_shared_person_ids(conn: sqlite3.Connection, root: Path, rels) -> None
                 else f'two {kind} files share the id {pid}')
 
 
-def _check_shared_source_ids(conn: sqlite3.Connection, root: Path, rels) -> None:
-    """Raise `_FullRebuildNeeded` when a source file about to be re-read
-    shares its id, or one of its claim ids, with a source file it was not
-    handed (a record copied as the start of a new one, a claim pasted into
-    a second source). Old ids come from the index, new ones from the file."""
-    sids: set[str] = set()
-    cids: set[str] = set()
-    for rel in rels:
-        for (sid,) in conn.execute('SELECT id FROM sources WHERE path=?', (_native(rel),)):
-            sids.add(sid)
-            cids |= {r[0] for r in conn.execute(
-                'SELECT id FROM claims WHERE source_id=?', (sid,))}
-        path = root / rel
-        rec = _read_or_none(path) if path.is_file() else None
-        if rec is None or rec.get('undecodable'):
-            continue
-        sid = normalize_id(str(rec['meta'].get('id', '')))
-        if sid.startswith('s-'):
-            sids.add(sid)
-            cids |= {normalize_id(str(c.get('id', ''))) for c in rec['claims']
-                     if isinstance(c, dict)}
-    cids = {c for c in cids if c.startswith('c-')}
-    if not sids and not cids:
-        return
-    for path in _files_declaring(root, 'sources', sids | cids, set(rels)):
-        rec = _read_or_none(path)
-        if rec is None or rec.get('undecodable'):
-            continue
-        sid = normalize_id(str(rec['meta'].get('id', '')))
-        if sid in sids:
-            raise _FullRebuildNeeded(f'two source records share the id {sid}')
-        if not sid.startswith('s-'):
-            continue   # no id: its claims are never indexed
-        shared = cids & {normalize_id(str(c.get('id', ''))) for c in rec['claims']
-                         if isinstance(c, dict)}
-        if shared:
-            raise _FullRebuildNeeded(
-                f'two source records hold the claim id {sorted(shared)[0]}')
+def _source_file_ids(path: Path) -> tuple[str, set[str]]:
+    """(source id, claim ids) a source file declares on disk now, ('', set())
+    when it declares none (no file, unreadable, no s- id)."""
+    rec = _read_or_none(path) if path.is_file() else None
+    if rec is None or rec.get('undecodable'):
+        return '', set()
+    sid = normalize_id(str(rec['meta'].get('id', '')))
+    if not sid.startswith('s-'):
+        return '', set()   # no id: its claims are never indexed
+    cids = {normalize_id(str(c.get('id', ''))) for c in rec['claims'] if isinstance(c, dict)}
+    return sid, {c for c in cids if c.startswith('c-')}
+
+
+def _check_shared_source_ids(conn: sqlite3.Connection, root: Path, rels) -> dict[str, str]:
+    """Check the source files about to be re-read against every other source
+    file, before anything is forgotten. Returns {other file: why} for the
+    files that now hold an id the index still files under one of `rels`
+    (a claim moved from one source to another): they are re-read too.
+
+    Raises `_FullRebuildNeeded` when one of `rels` still declares an id that
+    another file also declares (a record copied as the start of a new one, a
+    claim pasted into a second source): the index keeps one row per id, so
+    forgetting one copy would take the other's rows. Only what a file
+    declares on disk now can be shared; an id the index records for it that
+    it no longer declares has moved, and its new holder is re-read."""
+    rels = list(rels)
+    extra: dict[str, str] = {}
+    while True:
+        now_sids: set[str] = set()
+        now_cids: set[str] = set()
+        old_sids: set[str] = set()
+        old_cids: set[str] = set()
+        for rel in rels:
+            for (sid,) in conn.execute('SELECT id FROM sources WHERE path=?', (_native(rel),)):
+                old_sids.add(sid)
+                old_cids |= {r[0] for r in conn.execute(
+                    'SELECT id FROM claims WHERE source_id=?', (sid,))}
+            sid, cids = _source_file_ids(root / rel)
+            if sid:
+                now_sids.add(sid)
+                now_cids |= cids
+        gone_sids, gone_cids = old_sids - now_sids, old_cids - now_cids
+        wanted = now_sids | now_cids | gone_sids | gone_cids
+        if not wanted:
+            return extra
+        added = False
+        for path in sorted(_files_declaring(root, 'sources', wanted, set(rels))):
+            sid, cids = _source_file_ids(path)
+            if not sid:
+                continue
+            if sid in now_sids:
+                raise _FullRebuildNeeded(f'two source records share the id {sid}')
+            shared = cids & now_cids
+            if shared:
+                raise _FullRebuildNeeded(
+                    f'two source records hold the claim id {sorted(shared)[0]}')
+            moved = sorted(({sid} & gone_sids) | (cids & gone_cids))
+            if moved:
+                rel = _posix(path.relative_to(root))
+                extra[rel] = f'it now holds {moved[0]}, which moved here'
+                rels.append(rel)
+                added = True
+        if not added:
+            return extra
 
 
 def _working_answer_ids(path: Path, whole_file: bool) -> set[str]:
@@ -3498,43 +3528,60 @@ def _working_answer_ids(path: Path, whole_file: bool) -> set[str]:
 
 
 def _check_shared_working_answer_ids(conn: sqlite3.Connection, root: Path,
-                                     person_rels, notes_touched: bool) -> None:
-    """Raise `_FullRebuildNeeded` when a working answer about to be re-read
-    has an h- id that another file also uses (a question copied from a
-    research file into notes/questions.md): the index keeps one row per id."""
+                                     person_rels, notes_touched: bool) -> dict[str, str]:
+    """Check the working answers about to be re-read against every other
+    file that holds questions, before anything is forgotten. Returns {other
+    file: why} for files that now hold an h- id the index still files under
+    one of these (a question moved from a research file into
+    notes/questions.md, or back): they are re-read too.
+
+    Raises `_FullRebuildNeeded` when an h- id one of these files declares
+    now is also declared by another file (a question copied rather than
+    moved): the index keeps one row per id."""
     questions = 'notes/questions.md'
-    mine: dict[str, set[str]] = {}
     holders = list(person_rels) + ([questions] if notes_touched else [])
-    for rel in holders:
-        ids = {r[0] for r in conn.execute('SELECT id FROM hypotheses WHERE path IN (?,?)',
-                                          (_native(rel), rel))}
-        path = root / rel
-        if path.is_file():
-            ids |= _working_answer_ids(path, whole_file=(rel == questions))
-        for hid in ids:
-            mine.setdefault(hid, set()).add(rel)
-    if not mine:
-        return
-    for hid, rels in mine.items():
-        if len(rels) > 1:
-            raise _FullRebuildNeeded(f'two questions share the working-answer id {hid}')
-    others = [_posix(r[0]) for r in conn.execute(
-        "SELECT path FROM person_files WHERE kind = 'research'")]
-    others = [r for r in others if r not in holders]
-    if not notes_touched:
-        others.append(questions)
-    for rel in others:
-        path = root / rel
-        try:
-            blob = path.read_bytes().lower()
-        except OSError:
-            continue
-        if not any(hid.encode('ascii', 'ignore') in blob for hid in mine):
-            continue
-        shared = set(mine) & _working_answer_ids(path, whole_file=(rel == questions))
-        if shared:
-            raise _FullRebuildNeeded(
-                f'two questions share the working-answer id {sorted(shared)[0]}')
+    extra: dict[str, str] = {}
+    while True:
+        now: dict[str, set[str]] = {}
+        old: set[str] = set()
+        for rel in holders:
+            old |= {r[0] for r in conn.execute('SELECT id FROM hypotheses WHERE path IN (?,?)',
+                                               (_native(rel), rel))}
+            path = root / rel
+            if path.is_file():
+                for hid in _working_answer_ids(path, whole_file=(rel == questions)):
+                    now.setdefault(hid, set()).add(rel)
+        for hid, rels in now.items():
+            if len(rels) > 1:
+                raise _FullRebuildNeeded(f'two questions share the working-answer id {hid}')
+        gone = old - set(now)
+        wanted = set(now) | gone
+        if not wanted:
+            return extra
+        others = [_posix(r[0]) for r in conn.execute(
+            "SELECT path FROM person_files WHERE kind = 'research'")]
+        others = [r for r in dict.fromkeys(others + [questions]) if r not in holders]
+        added = False
+        for rel in others:
+            path = root / rel
+            try:
+                blob = path.read_bytes().lower()
+            except OSError:
+                continue
+            if not any(hid.encode('ascii', 'ignore') in blob for hid in wanted):
+                continue
+            ids = _working_answer_ids(path, whole_file=(rel == questions))
+            shared = set(now) & ids
+            if shared:
+                raise _FullRebuildNeeded(
+                    f'two questions share the working-answer id {sorted(shared)[0]}')
+            moved = sorted(gone & ids)
+            if moved:
+                extra[rel] = f'it now holds {moved[0]}, which moved here'
+                holders.append(rel)
+                added = True
+        if not added:
+            return extra
 
 
 def _apply_targeted(
@@ -3560,8 +3607,14 @@ def _apply_targeted(
 
     # A file sharing an id with one it was not handed would lose rows to
     # the forget below; only a full rebuild can settle which copy wins.
+    # A file that now holds an id moved out of one of these is re-read too.
+    moved_in = _check_shared_working_answer_ids(
+        conn, root, by_kind['person'], bool(by_kind['note']))
+    for rel, why in moved_in.items():
+        by_kind[_targeted_kind(rel)[0]].append(rel)
+        reread[rel] = why
+        manifest[rel] = _mtime_or_none(root / rel)
     _check_shared_person_ids(conn, root, by_kind['person'])
-    _check_shared_working_answer_ids(conn, root, by_kind['person'], bool(by_kind['note']))
 
     old_pl = _alias_map_without_claims(conn, ('P', 'L'))
     old_links = _alias_map_without_claims(conn)
@@ -3616,7 +3669,10 @@ def _apply_targeted(
         reread[rel] = f'it mentions "{key}", which now means a different record (or none)'
         manifest[rel] = _mtime_or_none(path)
         referrers.append(rel)
-    _check_shared_source_ids(conn, root, by_kind['source'] + referrers)
+    for rel, why in _check_shared_source_ids(conn, root, by_kind['source'] + referrers).items():
+        reread[rel] = why
+        manifest[rel] = _mtime_or_none(root / rel)
+        referrers.append(rel)
     for rel in by_kind['source'] + referrers:
         _forget_source_file(conn, _native(rel), fts_rowids, transcript_sids)
         citation_paths.add(rel)

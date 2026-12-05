@@ -128,6 +128,10 @@ A cousin of the same name.
 """
 
 
+def _posix_rel(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
 def _edit(path: Path, old: str, new: str) -> None:
     text = path.read_text(encoding='utf-8')
     assert old in text, f'{old!r} not in {path}'
@@ -546,6 +550,71 @@ class TargetedIndexTests(unittest.TestCase):
         (self.root / MARGARET_FILE).unlink()
         self.update(MARGARET)
         self.assert_relationships_match()
+
+    def _move_roster_claim_to_bible(self) -> Path:
+        bible = self.root / 'sources/other/castle-family-bible-register_s-7xzcj5506r.md'
+        roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
+        start = roster.index('- value: Member,')
+        block = roster[start:roster.index('\n- value:', start + 5) + 1]
+        (self.root / ROSTER_FILE).write_bytes(roster.replace(block, '').encode('utf-8'))
+        text = bible.read_text(encoding='utf-8')
+        at = text.index('```yaml\n') + len('```yaml\n')
+        bible.write_bytes((text[:at] + block + '\n' + text[at:]).encode('utf-8'))
+        return bible
+
+    def test_a_claim_refiled_to_another_source_is_followed(self) -> None:
+        # A claim cut from the lodge roster and pasted into the family Bible
+        # is a move, not a copy: both sources are re-read, no full rebuild.
+        for ids in (['c-4q2p9k3n7m'], ['s-3m7k9n2p4q']):
+            with self.subTest(ids=ids):
+                self.tearDown()
+                self.setUp()
+                bible = self._move_roster_claim_to_bible()
+                result = self.update(*ids)
+                rel = _posix_rel(bible, self.root)
+                self.assertEqual(result.data['reread'][rel],
+                                 'it now holds c-4q2p9k3n7m, which moved here')
+                self.assert_equivalent()
+
+    def test_a_question_moved_into_the_questions_file_is_followed(self) -> None:
+        research = self.root / THOMAS_FILE.replace('_p-de957bcda1', '_research_p-de957bcda1')
+        text = research.read_text(encoding='utf-8')
+        start = text.index('## Q: When did the Hartleys settle in Fairview?')
+        end = text.find('\n## ', start + 5)
+        block = text[start:] if end == -1 else text[start:end + 1]
+        research.write_bytes(text.replace(block, '').encode('utf-8'))
+        q = self.root / 'notes/questions.md'
+        q.write_bytes((q.read_text(encoding='utf-8') + '\n' + block).encode('utf-8'))
+        result = self.update(THOMAS)
+        self.assertEqual(result.data['reread']['notes/questions.md'],
+                         'it now holds h-3f2a8c1d04, which moved here')
+        self.assert_equivalent()
+
+    def test_a_copied_id_in_other_yaml_forms_falls_back(self) -> None:
+        # `id : s-…`, `"id": …` and a claim pasted as a flow mapping are the
+        # same id to YAML, so the copy must be found in each form.
+        roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
+        cases = {
+            'spaced key': ('sources/other/lodge copy.md', roster.replace(
+                'id: s-3m7k9n2p4q', 'id : s-3m7k9n2p4q', 1).replace('c-4q2p9k3n7m', 'c-4q2p9k3n7x').replace('c-4dx3aydmwk', 'c-4dx3aydmwx')
+                .replace('c-bfsjthr6sy', 'c-bfsjthr6sx'), 'share the id s-3m7k9n2p4q'),
+            'flow mapping': ('sources/aaa/lodge-note_s-9w8v7t6s5x.md', (
+                '---\nid: s-9w8v7t6s5x\ntitle: Lodge note\nsource_type: other\n---\n\n'
+                '## Claims\n```yaml\n- {"id": c-4q2p9k3n7m, value: Member, type: relationship,'
+                ' persons: [p-ajnng40q36], status: accepted, date: 1882}\n```\n'),
+                'hold the claim id c-4q2p9k3n7m'),
+        }
+        for label, (rel, text, reason) in cases.items():
+            with self.subTest(label):
+                self.tearDown()
+                self.setUp()
+                (self.root / rel).parent.mkdir(exist_ok=True)
+                (self.root / rel).write_bytes(text.encode('utf-8'))
+                index.build_index(self.root, self.config)
+                _edit(self.root / ROSTER_FILE, 'created: 2026-06-29',
+                      'created: 2026-06-29\n# again')
+                self.assert_falls_back(
+                    index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']), reason)
 
     def test_a_corrected_transcript_is_read_by_its_source_id(self) -> None:
         transcript = (self.root / 'documents/census/'
