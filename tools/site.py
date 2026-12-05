@@ -405,6 +405,7 @@ from _lib import (
     read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
     external_profile_links,    # SPEC A.7: the "Elsewhere" links
     ancestry_trees_in_text,    # the tree a bare Ancestry id was captured from
+    _find_claims_block,        # left out of that search on a shared build
     site_photo_settings, is_publish_keyword, related_keyword_target, album_keyword_name,
     album_name_key,
     anchor_seconds,
@@ -5046,10 +5047,31 @@ def _role_years_words(dates: list[tuple[str, str, str]]) -> str:
     ("1920/..") keeps its "after" or "before". '' when nothing is dated."""
     if not dates:
         return ''
+    # A sure date wins over the same date unconfirmed or approximate: with
+    # 1880 and 1880? the row reads 1880.
+    sure = {d[2] for d in dates}
+    dates = [d for d in dates
+             if re.sub(r'[?~%]', '', d[2]) == d[2] or re.sub(r'[?~%]', '', d[2]) not in sure]
     if len({d[2] for d in dates}) == 1:
         return _humanize_edtf(dates[0][2])
-    first = min(dates, key=lambda d: (d[0], d[1]))[2]
-    last = max(dates, key=lambda d: (d[1], d[0]))[2]
+    # A date's first and last possible day, None where the index has none
+    # (a list of dates, "1870 or 1880", reads 0001 to 9999; "before 1920"
+    # has no first day). A record with neither cannot set either end while
+    # a record with one can.
+    def day(value: str, unknown: str) -> str | None:
+        return None if not value or value == unknown else value
+
+    def start(d):
+        return day(d[0], '0001-01-01') or day(d[1], '9999-12-31')
+
+    def end(d):
+        return day(d[1], '9999-12-31') or day(d[0], '0001-01-01')
+    bounded = [d for d in dates if start(d) is not None]
+    if not bounded:
+        words = list(dict.fromkeys(_humanize_edtf(d[2]) for d in dates))
+        return ', '.join(words)
+    first = min(bounded, key=lambda d: (start(d), end(d)))[2]
+    last = max(bounded, key=lambda d: (end(d), start(d)))[2]
 
     def side(date: str, index: int) -> str:
         # The start (0) or end (1) of a span of years, kept whole otherwise.
@@ -9577,6 +9599,13 @@ class _SiteBuilder:
                     continue
                 if not self.linked:
                     text = apply_private_fence(text, drop=True)
+                    # Claims' notes are never published, and a restricted or
+                    # withheld claim's least of all: the claims block is
+                    # left out whole.
+                    lines = text.split('\n')
+                    block = _find_claims_block(lines)
+                    if block is not None:
+                        text = '\n'.join(lines[:block[0]] + lines[block[1] + 1:])
                 for person, tree in ancestry_trees_in_text(text).items():
                     found.setdefault(person, tree)
             self._ancestry_trees = found

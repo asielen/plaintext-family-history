@@ -271,7 +271,7 @@ class RolesPanelTests(_Person):
         # 1920" is not 1920, and the 1880s are not 1880.
         self.thomas('roles')
         cases = (('[..1920]', 'farmer', 'before 1920'), ('188X', 'miner', '1880s'),
-                 ('1880~', 'teamster', 'about 1880'), ('{1870,1880}', 'cooper', '1870 or 1880'),
+                 ('1880~', 'teamster', 'about 1880'), ('[1870,1880]', 'cooper', '1870 or 1880'),
                  ('1861/1864', 'clerk', '1861 to 1864'), ('1920/..', 'grocer', 'after 1920'))
         for n, (date, job, _words) in enumerate(cases):
             lo, hi = _lib.edtf_bounds(date)
@@ -284,6 +284,38 @@ class RolesPanelTests(_Person):
             with self.subTest(date):
                 self.assertRegex(panel, r'<span class="role-years">' + re.escape(words)
                                  + r'</span>\. <span class="role-detail">' + job + '</span>')
+
+    def _span(self, *dates: str) -> str:
+        self.thomas('roles')
+        for n, date in enumerate(dates):
+            lo, hi = _lib.edtf_bounds(date)
+            cid = f'c-32000000{n:02d}'
+            self._seed_claim(cid, REG, 'occupation', 'farmer', persons=(THOMAS,),
+                             date_edtf=date, date_min=lo)
+            self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (hi, cid))
+        self._run()
+        m = re.search(r'<span class="role-years">([^<]*)</span>', _roles_panel(self.page()))
+        return m.group(1) if m else ''
+
+    def test_a_list_date_does_not_hide_the_other_years(self):
+        # "1870 or 1880" has no first or last day the index can give, so a
+        # dated record beside it sets the row's ends.
+        self.assertEqual(self._span('[1870,1880]', '1890'), '1890')
+
+    def test_list_dates_alone_keep_their_words(self):
+        self.assertEqual(self._span('[1870,1880]'), '1870 or 1880')
+
+    def test_a_sure_date_wins_over_the_same_date_unconfirmed(self):
+        self.assertEqual(self._span('1880', '1880?'), '1880')
+
+    def test_an_open_end_before_keeps_its_words(self):
+        self.assertEqual(self._span('1880', '[..1920]'), '1880 to before 1920')
+
+    def test_an_open_end_after_keeps_its_words(self):
+        self.assertEqual(self._span('1880', '1920/..'), '1880 to after 1920')
+
+    def test_a_month_inside_its_year_is_that_year(self):
+        self.assertEqual(self._span('1880-06', '1880'), '1880')
 
     def test_two_records_of_one_role_span_their_own_words(self):
         self.thomas('roles')
@@ -534,6 +566,23 @@ class ElsewhereTests(_Person):
     def test_a_restricted_record_never_lends_its_tree_to_the_shared_site(self):
         self._private_tree_case(
             f'restricted: true\nexternal_links:\n  - url: {self._URL}\n', '', True)
+
+    def test_a_restricted_claims_notes_never_lend_their_tree(self):
+        # The address is only in the notes of a claim marked restricted, on
+        # a record the shared site publishes.
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nsite:\n  ancestry_tree: "55555"\n', encoding='utf-8')
+        self.thomas()
+        self.ids(ancestry='43210')
+        self._seed_source('s-6666666666', 'Captured tree page', source_type='other',
+                          frontmatter=('---\nid: s-6666666666\ntitle: Captured tree page\n'
+                                       'source_type: other\n---\n\n## Claims\n\n```yaml\n'
+                                       '- id: c-7000000001\n  type: event\n  value: x\n'
+                                       '  status: accepted\n  restricted: true\n'
+                                       f'  notes: found on {self._URL}\n```\n'))
+        self._run()
+        self.assertNotIn('98765', self.page())
+        self.assertIn('/tree/55555/person/43210/', self.elsewhere())
 
     def test_a_private_fence_never_lends_its_tree_to_the_shared_site(self):
         self._private_tree_case(

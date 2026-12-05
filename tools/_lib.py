@@ -11035,12 +11035,14 @@ def humanize_edtf(edtf: str | None) -> str:
     if not raw:
         return 'Undated'
 
-    # A list of dates the record leaves open ('[1870,1880]', '{1870,1880}'):
-    # "1870 or 1880", never the first one alone.
+    # A list of dates, never shown as its first one alone: in EDTF '[a,b]'
+    # is one of them ("1870 or 1880") and '{a,b}' all of them ("1870 and
+    # 1880").
     if (raw[:1], raw[-1:]) in (('[', ']'), ('{', '}')) and ',' in raw and '..' not in raw:
         parts = [_humanize_edtf_bound(x.strip()) for x in raw[1:-1].split(',') if x.strip()]
         if parts:
-            return parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' or ' + parts[-1]
+            word = ' or ' if raw[0] == '[' else ' and '
+            return parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + word + parts[-1]
 
     if '/' in raw:
         start, end = (part.strip() for part in raw.split('/', 1))
