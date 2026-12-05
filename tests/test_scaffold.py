@@ -300,7 +300,7 @@ class ManifestSyncTest(unittest.TestCase):
         # archive predating the launchers) by checking the same two things itself.
         serve = (ROOT / 'serve.cmd').read_text(encoding='utf-8')
         self.assertIn('fha.cmd', serve, 'should hand over to the hardened shim')
-        self.assertIn('version_info >= (3, 10)', serve,
+        self.assertIn('version_info >= (3, 14)', serve,
                       'a standalone fallback must still check the Python version')
         self.assertIn(':no_tools', serve,
                       'a missing toolset must produce guidance, not a raw error')
@@ -327,11 +327,11 @@ class ManifestSyncTest(unittest.TestCase):
         if os.name != 'nt':
             self.assertTrue(os.access(posix, os.X_OK),
                             'the POSIX launcher must be executable')
-        # The tool suite is 3.10+ syntax, so a python3 that is 3.8/3.9 must be
+        # The tool suite is tested on 3.14 only, so an older python3 must be
         # REJECTED rather than handed the code - otherwise the user gets a raw
         # SyntaxError instead of the launcher's install guidance. Both candidates
         # are probed for the real version, not trusted by name.
-        self.assertEqual(text.count('version_info >= (3, 10)'), 1)
+        self.assertEqual(text.count('version_info >= (3, 14)'), 1)
         self.assertIn('for candidate in python3 python', text)
         # The missing-tools message must name a command that can actually run:
         # `fha update-tools` alone loops back here, and update-tools needs both
@@ -343,7 +343,7 @@ class ManifestSyncTest(unittest.TestCase):
     @unittest.skipIf(os.name == 'nt', 'POSIX launcher; /bin/sh not available')
     def test_posix_launcher_rejects_old_python_and_guides(self):
         # Behavioural, not just textual: stand up a fake `python3` that reports
-        # older than 3.10 and confirm the launcher refuses it with guidance.
+        # older than 3.14 and confirm the launcher refuses it with guidance.
         with tempfile.TemporaryDirectory() as td:
             box = Path(td)
             shutil.copy2(ROOT / 'fha', box / 'fha')
@@ -361,7 +361,7 @@ class ManifestSyncTest(unittest.TestCase):
                 [str(box / 'fha'), 'lint'], capture_output=True, text=True,
                 env={**os.environ, 'PATH': str(fakebin)})
             self.assertEqual(proc.returncode, EXIT_FAILURE)
-            self.assertIn('3.10', proc.stderr)
+            self.assertIn('3.14', proc.stderr)
             self.assertNotIn('SHOULD-NOT-RUN', proc.stdout)
 
     @unittest.skipIf(os.name == 'nt', 'POSIX launcher; /bin/sh not available')
@@ -381,11 +381,15 @@ class ManifestSyncTest(unittest.TestCase):
 
     def test_windows_launcher_validates_python(self):
         # A machine with no `py` launcher, or one whose `py -3` is older than
-        # 3.10, otherwise gets a bare "not recognized" or a raw SyntaxError -
+        # 3.14, otherwise gets a bare "not recognized" or a raw SyntaxError -
         # neither of which tells a non-technical owner what to do. The POSIX
         # launcher already guides them; Windows must match.
         text = (ROOT / 'fha.cmd').read_text(encoding='utf-8')
-        self.assertEqual(text.count('sys.version_info >= (3, 10)'), 2)  # py, python
+        # py -3.14 first (an older default `py -3` must not hide an installed
+        # 3.14), then py -3, then python.
+        self.assertEqual(text.count('sys.version_info >= (3, 14)'), 3)
+        self.assertNotIn('(3, 10)', text)
+        self.assertLess(text.index('py -3.14 -c'), text.index('py -3 -c'))
         self.assertIn('python.org/downloads', text)
         self.assertIn(':no_python', text)
         # cmd expands %VAR% when it PARSES a parenthesised block, so a variable
@@ -907,7 +911,7 @@ class InstallTest(unittest.TestCase):
         self.assertIn('manifest.json', str(ctx.exception))
 
     def test_python_too_old_is_a_hard_stop(self):
-        with mock.patch.object(scaffold.sys, 'version_info', (3, 9, 0)):
+        with mock.patch.object(scaffold.sys, 'version_info', (3, 13, 9)):
             rc = scaffold._cmd_install(argparse.Namespace(
                 archive_path=str(self.archive), repo=str(self.repo), dry_run=False))
         self.assertEqual(rc, EXIT_FAILURE)
@@ -3936,12 +3940,12 @@ def _scandir_denying(unreadable: Path):
     mode bits, and Windows has no equivalent.
 
     What this deliberately does NOT rely on: that pathlib's `rglob` reaches the
-    disk the same way. It does on 3.11/3.12/3.14, but NOT on the 3.10 floor
+    disk the same way. It does on 3.11/3.12/3.14, but NOT on 3.10
     (pathlib routes through an accessor object that bound `os.scandir` at
     import time, so a later patch is invisible) and not on 3.13. So the
     injection does not reproduce the pre-fix `rglob` behaviour on every version
     we support - a regression back to `rglob` is still caught everywhere, but
-    on the floor it is caught by the warning going missing rather than by the
+    on 3.10 it is caught by the warning going missing rather than by the
     folder reading as empty.
     """
     real_scandir = os.scandir

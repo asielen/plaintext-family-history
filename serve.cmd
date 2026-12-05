@@ -39,11 +39,19 @@ if not defined FHA_ENTRY if exist "%~dp0tools\fha.py" (
 )
 if not defined FHA_ENTRY goto :no_tools
 
-py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
+py -3.14 -c "import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)" >nul 2>&1
+if not errorlevel 1 goto :run_py314
+py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)" >nul 2>&1
 if not errorlevel 1 goto :run_py
-python -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)" >nul 2>&1
 if not errorlevel 1 goto :run_python
 goto :no_python
+
+:run_py314
+py -3.14 "%FHA_ENTRY%" serve %*
+set "FHA_RC=%errorlevel%"
+if not "%FHA_RC%"=="0" goto :trouble
+exit /b 0
 
 :run_py
 py -3 "%FHA_ENTRY%" serve %*
@@ -77,7 +85,7 @@ pause
 exit /b 3
 
 :no_python
-echo fha serve: Python 3.10 or later is required, and neither `py -3` nor 1>&2
+echo fha serve: Python 3.14 or later is required, and neither `py -3` nor 1>&2
 echo            `python` on your PATH is new enough (or neither is installed). 1>&2
 echo. 1>&2
 echo            Download it from https://www.python.org/downloads/ and tick 1>&2
