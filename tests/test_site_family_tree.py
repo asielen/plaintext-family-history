@@ -658,6 +658,19 @@ class TwoMarriagesTests(_Base):
         self.assertIn('Her other children', hour)
         self.assertNotRegex(page, r'Joan Lindqvist</a> with <a[^>]*>Harold Lindqvist')
 
+    def test_a_grandchild_names_the_marriage_by_birth_not_a_stepfather(self):
+        # Susan's later husband Abe (an id that sorts before Glenn's) is
+        # recorded as Cody's stepfather. Cody still came from her marriage
+        # to Glenn, and Descendants says so.
+        self._family()
+        self._seed_person('p-4050000000', 'Abe Ames', surname='Ames')
+        self._spouses(self.SUSAN, 'p-4050000000', '1950-01-01')
+        self._retie(self.CODY, 'p-4050000000', ('c-a1aaaaaaaa', 'step', 0))
+        self._run(linked=False)
+        desc = self._view(self._tree(self.IDA), 'descendants')
+        self.assertIn('Cody Avery<small>with Glenn</small>', desc)
+        self.assertNotIn('with Abe', desc)
+
     def _arthurs_first_family(self):
         # Arthur had a first wife, Rose, and a son with her before Ida.
         self._seed_person('p-1400000000', 'Rose Hale', surname='Hale', sex='F')
@@ -809,6 +822,30 @@ class FullFamilyChartTests(_Base):
         self.assertRegex(chart, r'ftree-step ftree-stepfam[^>]*>Harold Lindqvist'
                                 r'<small>also married</small>')
         self.assertIn('the person the family chart starts from', chart)
+
+    def test_a_living_wife_on_the_line_is_one_box_and_no_step_family(self):
+        # The common case: Arthur (dead) is Alex's grandfather; Alex's
+        # father James (dead) married only Karen, who is living. On
+        # Arthur's page the line shows Karen once, as James's partner, and
+        # there is no step-family to switch.
+        self._seed_person('p-aaaaaaaaaa', 'Alex Bradford', surname='Bradford')
+        self._seed_person('p-bbbbbbbbbb', 'James Bradford', surname='Bradford')
+        self._seed_person('p-cccccccccc', 'Karen Holt', surname='Holt', sex='F', living='true')
+        self._seed_person('p-dddddddddd', 'Arthur Bradford', surname='Bradford')
+        self._parent('p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self._parent('p-aaaaaaaaaa', 'p-cccccccccc')
+        self._parent('p-bbbbbbbbbb', 'p-dddddddddd')
+        self._spouses('p-bbbbbbbbbb', 'p-cccccccccc', '1950-01-01')
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nroot_person: p-aaaaaaaaaa\nsite:\n  home_person: p-aaaaaaaaaa\n',
+            encoding='utf-8')
+        self._run(linked=False)
+        page = self._read('persons/p-dddddddddd.html')
+        chart = self._chart('p-dddddddddd')
+        self.assertEqual(chart.count('ftree-private'), 1)
+        self.assertNotIn('also married', chart)
+        self.assertNotIn('ftree-stepswitch', page)
+        self.assertNotIn('Karen Holt', page)
 
     def test_no_chart_view_for_someone_off_the_line(self):
         self._line()

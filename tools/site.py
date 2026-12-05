@@ -12609,6 +12609,11 @@ class _SiteBuilder:
         if not nums:
             return None
         n = nums[0]
+        # The home person and their ancestors by birth, through the ties this
+        # build may draw (`_family_kin`): a partner on the line is one of
+        # them, Private or not.
+        self._family_filters()
+        line_ids = set(self._family_kin.ancestors(home))
 
         def slot(k: int, *, me: bool = False) -> dict | None:
             box = node(ahnen.get(k), me=me)
@@ -12639,7 +12644,12 @@ class _SiteBuilder:
                     wings = self._build_family_wings(entry['pid'], self.persons_dir,
                                                      private_cards=True)
                     for s in wings['spouses']:
-                        if s.get('id') == partner or s.get('hypothesis'):
+                        # The partner on the line is drawn already. A Private
+                        # card carries no id, so they are known here by being
+                        # one of the home person's own ancestors (an id used
+                        # only to leave them out, never written to the page).
+                        if (s.get('id') == partner or s.get('id') in line_ids
+                                or s.get('hypothesis')):
                             continue
                         b = node(s, step=True)
                         if b is not None:
@@ -12715,7 +12725,11 @@ class _SiteBuilder:
             if kb is None:
                 continue
             if len(spouses) > 1:
-                withs = [named[c] for c in k.get('co_parents', []) if c in named]
+                # Only a parent by birth names the marriage the grandchild came
+                # from; a stepfather married to the child later never does.
+                natures = self._shown_parent_natures(k['id'])
+                withs = [named[c] for c in k.get('co_parents', [])
+                         if c in named and c in natures and natures[c] is None]
                 if withs:
                     kb = dict(kb, sub=f'with {withs[0]}')
             entry['kids'].append(kb)
