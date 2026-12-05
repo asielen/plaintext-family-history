@@ -11035,6 +11035,13 @@ def humanize_edtf(edtf: str | None) -> str:
     if not raw:
         return 'Undated'
 
+    # A list of dates the record leaves open ('[1870,1880]', '{1870,1880}'):
+    # "1870 or 1880", never the first one alone.
+    if (raw[:1], raw[-1:]) in (('[', ']'), ('{', '}')) and ',' in raw and '..' not in raw:
+        parts = [_humanize_edtf_bound(x.strip()) for x in raw[1:-1].split(',') if x.strip()]
+        if parts:
+            return parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' or ' + parts[-1]
+
     if '/' in raw:
         start, end = (part.strip() for part in raw.split('/', 1))
         start_label = _humanize_edtf_bound(start) if start and start != '..' else None
@@ -13248,13 +13255,31 @@ _ANCESTRY_PERSON_URL = ('https://www.ancestry.com/family-tree/person/tree/{tree}
                         '/person/{person}/facts')
 
 
-def external_profile_links(ext: dict | None, ancestry_tree: str | None = None) -> list[dict]:
+# An Ancestry tree person's page address: its tree and person numbers.
+ANCESTRY_PERSON_URL_RE = re.compile(
+    r'ancestry\.[a-z.]+/family-tree/person/tree/(\d+)/person/(\d+)', re.I)
+
+
+def ancestry_trees_in_text(text: str) -> dict[str, str]:
+    """{person number: tree number} for each Ancestry person page address
+    in `text` (a captured source's `external_links:` or notes), the first
+    tree for a number written twice."""
+    found: dict[str, str] = {}
+    for m in ANCESTRY_PERSON_URL_RE.finditer(text or ''):
+        found.setdefault(m.group(2), m.group(1))
+    return found
+
+
+def external_profile_links(ext: dict | None, ancestry_tree: str | None = None,
+                           known_trees: dict[str, str] | None = None) -> list[dict]:
     """The "Elsewhere" links for a person (SPEC A.7): [{'site', 'label',
     'url'}] for each of WikiTree, FamilySearch, Find a Grave and Ancestry
     the record's `external_ids:` names with a usable id. Site keys match
     without case. An Ancestry person needs its tree: from the value
-    (`tree/person`), else `ancestry_tree` (fha.yaml `site: ancestry_tree:`);
-    with neither there is no Ancestry link."""
+    (`tree/person`), else from an Ancestry address naming that person
+    number in the archive's records (`known_trees`, {person: tree}: the
+    page it was captured from, often a cousin's tree), else `ancestry_tree`
+    (fha.yaml `site: ancestry_tree:`); with none there is no Ancestry link."""
     if not isinstance(ext, dict):
         return []
     ids = {str(k).strip().lower(): str(v).strip() for k, v in ext.items()
@@ -13268,7 +13293,8 @@ def external_profile_links(ext: dict | None, ancestry_tree: str | None = None) -
             out.append({'site': key, 'label': label, 'url': url.format(id=value)})
     parts = ancestry_id_parts(ids.get('ancestry'))
     if parts is not None:
-        tree = parts[0] or (str(ancestry_tree).strip() if ancestry_tree else '')
+        tree = (parts[0] or (known_trees or {}).get(parts[1])
+                or (str(ancestry_tree).strip() if ancestry_tree else ''))
         if tree and tree.isdigit():
             out.append({'site': 'ancestry', 'label': 'Ancestry',
                         'url': _ANCESTRY_PERSON_URL.format(tree=tree, person=parts[1])})

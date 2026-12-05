@@ -404,6 +404,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _lib import (
     read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
     external_profile_links,    # SPEC A.7: the "Elsewhere" links
+    ancestry_trees_in_text,    # the tree a bare Ancestry id was captured from
     site_photo_settings, is_publish_keyword, related_keyword_target, album_keyword_name,
     album_name_key,
     anchor_seconds,
@@ -5034,6 +5035,33 @@ def _journey_when(date_edtf, date_min, date_max) -> tuple[int, int] | None:
     return (lo.year + hi.year + 1) // 2, lo.toordinal() + hi.toordinal()
 
 
+def _role_years_words(dates: list[tuple[str, str, str]]) -> str:
+    """When a roles-panel row's records date it, in the timeline's words
+    (`_humanize_edtf`), so a loose date stays loose: "before 1920", "1880s",
+    "about 1880", "1870 or 1880". `dates` is [(date_min, date_max, EDTF)]
+    for each record of the row. One record, or several with one date, read
+    as that date; otherwise the row runs from the start of the earliest
+    record (by its first possible day) to the end of the latest (by its
+    last), each end in its own words ("1874 to about 1880"). An open end
+    ("1920/..") keeps its "after" or "before". '' when nothing is dated."""
+    if not dates:
+        return ''
+    if len({d[2] for d in dates}) == 1:
+        return _humanize_edtf(dates[0][2])
+    first = min(dates, key=lambda d: (d[0], d[1]))[2]
+    last = max(dates, key=lambda d: (d[1], d[0]))[2]
+
+    def side(date: str, index: int) -> str:
+        # The start (0) or end (1) of a span of years, kept whole otherwise.
+        if '/' in date:
+            part = date.split('/', 1)[index].strip()
+            if part and part != '..':
+                return part
+        return date
+    lo, hi = _humanize_edtf(side(first, 0)), _humanize_edtf(side(last, 1))
+    return lo if lo == hi else f'{lo} to {hi}'
+
+
 def _role_detail_words(value: str, claim_type: str, names: list[str]) -> str:
     """A roles-panel row's detail from a claim's `value` (#606): the words
     after a leading label the row already says, so "Thomas Hartley -
@@ -5929,6 +5957,7 @@ class _SiteBuilder:
         self.featured_min_words, featured_warning = _featured_min_words(site_cfg)
         # The tree a bare Ancestry person number is in, for "Elsewhere".
         self.ancestry_tree, ancestry_warning = _ancestry_tree_setting(site_cfg)
+        self._ancestry_trees: dict[str, str] | None = None
         self._switch_warnings = [w for w in (ring_warning, calendar_warning, search_warning,
                                              surname_warning, statistics_warning, whats_new_warning,
                                              questions_warning, contact_warning,
@@ -9519,7 +9548,32 @@ class _SiteBuilder:
         never reach a shared page."""
         ext = {str(r['system']): r['ext_id'] for r in self.conn.execute(
             'SELECT system, ext_id FROM person_external WHERE person_id = ?', (pid,))}
-        return external_profile_links(ext, self.ancestry_tree)
+        if not ext:
+            return []
+        return external_profile_links(ext, self.ancestry_tree,
+                                      known_trees=self._ancestry_url_trees())
+
+    def _ancestry_url_trees(self) -> dict[str, str]:
+        """{Ancestry person number: tree number} from every Ancestry person
+        address a source record holds (its `external_links:`, its notes), so
+        a bare person number links the tree it was captured from before the
+        owner's own `site: ancestry_tree` (SPEC A.7). Read from the records
+        once a build."""
+        if self._ancestry_trees is None:
+            found: dict[str, str] = {}
+            for sid in sorted(self.source_meta):
+                path = self.source_meta[sid]['path']
+                if not path:
+                    continue
+                try:
+                    text = (self.archive_root / path).read_text(encoding='utf-8',
+                                                               errors='replace')
+                except OSError:
+                    continue
+                for person, tree in ancestry_trees_in_text(text).items():
+                    found.setdefault(person, tree)
+            self._ancestry_trees = found
+        return self._ancestry_trees
 
     def _person_newspapers(self, pid: str, page_dir: Path) -> list[dict]:
         """The newspaper clippings about this person, for the Stories section
@@ -9589,7 +9643,8 @@ class _SiteBuilder:
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.subtype, c.value, c.value_org, c.date_edtf, "
-            "c.date_min, c.source_id FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            "c.date_min, c.date_max, c.source_id FROM claim_persons cp JOIN claims c "
+            "ON cp.claim_id = c.id "
             "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
             "AND (c.type IN ('education', 'military', 'occupation') "
             "     OR (c.type = 'relationship' AND LOWER(TRIM(COALESCE(c.subtype, ''))) "
@@ -9631,9 +9686,12 @@ class _SiteBuilder:
             years = self._claim_years(r['date_edtf'], r['date_min'])
             group = groups.setdefault((key, ' '.join(words.lower().split())), {
                 'kind': kind, 'icon': icon_name, 'words': words, 'years': [],
-                'sources': [], 'first': len(groups)})
+                'dates': [], 'sources': [], 'first': len(groups)})
             if years:
                 group['years'].extend(years)
+            if r['date_edtf']:
+                group['dates'].append((str(r['date_min'] or ''), str(r['date_max'] or ''),
+                                       str(r['date_edtf'])))
             if r['source_id'] and r['source_id'] not in group['sources']:
                 group['sources'].append(r['source_id'])
 
@@ -9646,7 +9704,7 @@ class _SiteBuilder:
             hi = max(g['years']) if g['years'] else None
             out.append({
                 'kind': g['kind'], 'icon': g['icon'],
-                'years': '' if lo is None else (str(lo) if lo == hi else f'{lo} to {hi}'),
+                'years': _role_years_words(g['dates']),
                 'detail': self._markup(_inline_html(g['words'], render)) if g['words'] else '',
                 'source_html': self._markup(' '.join(
                     self._source_link(sid, page_dir) for sid in g['sources'])),

@@ -90,6 +90,17 @@ class ElsewhereLinkTests(unittest.TestCase):
                          '/person/192837465/facts'),
         ])
 
+    def test_a_bare_number_takes_its_tree_from_a_captured_page_first(self):
+        # Capture used to keep only the person number, often from a cousin's
+        # tree. The address it was captured from still names that tree, so
+        # it wins over the owner's own `site: ancestry_tree`.
+        links = _lib.external_profile_links({'ancestry': '43210'}, '55555',
+                                            known_trees={'43210': '98765'})
+        self.assertIn('/tree/98765/person/43210/', links[0]['url'])
+        self.assertEqual(_lib.ancestry_trees_in_text(
+            'url: https://www.ancestry.com/family-tree/person/tree/98765/person/43210/facts\n'),
+            {'43210': '98765'})
+
     def test_a_bare_ancestry_number_needs_the_tree_setting(self):
         self.assertEqual(_lib.external_profile_links({'ancestry': '192837465'}), [])
         links = _lib.external_profile_links({'ancestry': '192837465'}, '55555')
@@ -247,6 +258,36 @@ class RolesPanelTests(_Person):
         self.assertNotIn('telegraph operator', _roles_panel(self.page()))
         self.assertNotIn('roles-panel', self.page())
 
+    def test_a_loose_date_keeps_its_words(self):
+        # A role is never given a sharper year than its record: "before
+        # 1920" is not 1920, and the 1880s are not 1880.
+        self.thomas('roles')
+        cases = (('[..1920]', 'farmer', 'before 1920'), ('188X', 'miner', '1880s'),
+                 ('1880~', 'teamster', 'about 1880'), ('{1870,1880}', 'cooper', '1870 or 1880'),
+                 ('1861/1864', 'clerk', '1861 to 1864'), ('1920/..', 'grocer', 'after 1920'))
+        for n, (date, job, _words) in enumerate(cases):
+            lo, hi = _lib.edtf_bounds(date)
+            self._seed_claim(f'c-30000000{n:02d}', REG, 'occupation', job, persons=(THOMAS,),
+                             date_edtf=date, date_min=lo)
+            self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (hi, f'c-30000000{n:02d}'))
+        self._run()
+        panel = _roles_panel(self.page())
+        for date, job, words in cases:
+            with self.subTest(date):
+                self.assertRegex(panel, r'<span class="role-years">' + re.escape(words)
+                                 + r'</span>\. <span class="role-detail">' + job + '</span>')
+
+    def test_two_records_of_one_role_span_their_own_words(self):
+        self.thomas('roles')
+        for cid, date in (('c-3100000001', '1874'), ('c-3100000002', '1880~')):
+            lo, hi = _lib.edtf_bounds(date)
+            self._seed_claim(cid, REG, 'occupation', 'bookkeeper', persons=(THOMAS,),
+                             date_edtf=date, date_min=lo)
+            self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (hi, cid))
+        self._run()
+        self.assertIn('<span class="role-years">1874 to about 1880</span>',
+                      _roles_panel(self.page()))
+
     def test_an_employee_tie_is_an_occupation(self):
         self.thomas('roles')
         self._seed_claim('c-1000000010', REG, 'relationship', 'Worked for the railroad',
@@ -283,7 +324,7 @@ class RoleDetailTests(unittest.TestCase):
                 / 'p-de957bcda1.html').read_text(encoding='utf-8')
         rows = [re.sub(r'<svg.*?</svg>|<sup.*?</sup>|<[^>]+>', '', li, flags=re.S).strip()
                 for li in re.findall(r'<li>(.*?)</li>', _roles_panel(page), re.S)]
-        self.assertEqual(rows, ['Occupation, 1880. Bookkeeper, Plains Junction Railroad',
+        self.assertEqual(rows, ['Occupation, June 1880. Bookkeeper, Plains Junction Railroad',
                                 'Membership, 1882. Fairview Masonic Lodge No. 12'])
 
 
@@ -441,6 +482,21 @@ class ElsewhereTests(_Person):
         self._run()
         self.assertIn('https://www.ancestry.com/family-tree/person/tree/55555/person/192837465/facts',
                       self.elsewhere())
+
+    def test_a_bare_number_from_a_cousins_tree_links_that_tree(self):
+        self.thomas()
+        self.ids(ancestry='43210')
+        self._seed_source('s-6666666666', 'Thomas in a cousin\'s tree', source_type='other',
+                          frontmatter=('---\nid: s-6666666666\ntitle: Thomas in a cousin\'s tree\n'
+                                       'source_type: other\nexternal_links:\n  - url: https://www.'
+                                       'ancestry.com/family-tree/person/tree/98765/person/43210/facts\n'
+                                       '---\n\n## Claims\n'))
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nsite:\n  ancestry_tree: "55555"\n', encoding='utf-8')
+        self._run()
+        self.assertIn('https://www.ancestry.com/family-tree/person/tree/98765/person/43210/facts',
+                      self.elsewhere())
+        self.assertNotIn('/tree/55555/', self.page())
 
     def test_a_bare_ancestry_number_with_no_tree_makes_no_link(self):
         self.thomas()
