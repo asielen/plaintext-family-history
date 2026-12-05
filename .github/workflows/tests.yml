@@ -49,11 +49,11 @@ jobs:
       # while a big file's classes still spread across workers.
       # --durations=15 keeps the slowest tests visible in every log.
       - name: Run this shard's tests
-        run: >-
-          python -m pytest
-          $(python tests/ci_shards.py --shard ${{ matrix.shard }} --of ${{ strategy.job-total }})
-          -q -n auto --dist loadscope --durations=15
-          --junitxml=junit-shard-${{ matrix.shard }}.xml
+        # The file list is taken on its own line so a failing ci_shards.py
+        # stops the step (bash -e) instead of handing pytest no paths.
+        run: |
+          files=$(python tests/ci_shards.py --shard ${{ matrix.shard }} --of ${{ strategy.job-total }})
+          python -m pytest $files -q -n auto --dist loadscope --durations=15 --junitxml=junit-shard-${{ matrix.shard }}.xml
       # The per-test times, for refreshing tests/ci_durations.json with
       # `python tests/ci_shards.py --update junit-shard-*.xml`.
       - name: Keep the test times
