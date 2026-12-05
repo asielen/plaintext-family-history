@@ -24,7 +24,9 @@ jobs:
       matrix:
         # The shard count is the length of this list; tests/ci_shards.py
         # reads it as strategy.job-total and tests/test_ci_shards.py checks
-        # that the shards together hold every test file once.
+        # that the shards together hold every test file once. At five, the
+        # slowest shard is the one holding test_site.py alone, so a sixth
+        # shard would add runner time without finishing sooner.
         shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
