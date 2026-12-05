@@ -53,6 +53,7 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -133,6 +134,7 @@ from _lib import (
     write_path_manifest,
     safe_load_yaml,
     _is_generated_companion,
+    GENERATED_COMPANION_KINDS,
     _indexed_record_file,
     delete_notes_fts_path,
     event_files,
@@ -2472,7 +2474,8 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
 
 # ── Full build ────────────────────────────────────────────────────────────────
 
-def build_index(archive_root: Path, fha_config: dict, verbose: bool = False) -> Result:
+def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
+                *, cache_dir: Path | None = None) -> Result:
     """Rebuild the index from scratch; return a Result summarizing the build.
 
     The `verbose` progress lines stay inline (they narrate each build step as it
@@ -2482,7 +2485,11 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False) -> 
     from the incremental `upsert_source` path.  An in-process caller (e.g.
     `fha report`'s refresh) can read what was built without parsing the logs.
     """
-    cache_dir = archive_root / '.cache'
+    # `cache_dir` builds somewhere else: a dry run's preview of a full
+    # rebuild, which writes nothing under the archive (no manifest, no
+    # roots stamp) and is thrown away by its caller.
+    preview = cache_dir is not None
+    cache_dir = Path(cache_dir) if preview else archive_root / '.cache'
     db_path = cache_dir / 'index.sqlite'
 
     status, _detail = sqlite_cache_schema_status(
@@ -2634,14 +2641,16 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False) -> 
     # the manifest records, so no special-casing is needed here for that case
     # - it self-heals the same way the watermark does, on the next full
     # rebuild that can see the folder.
-    write_path_manifest(index_manifest_path(archive_root), record_path_manifest(archive_root))
+    if not preview:
+        write_path_manifest(index_manifest_path(archive_root),
+                            record_path_manifest(archive_root))
 
     # `fha index` is the one command every workflow runs right after editing
     # fha.yaml, so it is the earliest place a roots: change that orphaned
     # filed assets can be caught (#36) - before the next lint's wall of E011.
     roots_warnings = [
         format_roots_orphan_warning(item, archive_root)
-        for item in roots_change_orphans(archive_root, fha_config)
+        for item in roots_change_orphans(archive_root, fha_config, record=not preview)
     ]
 
     # A folder that would not list is the one warning here that means the
@@ -3119,33 +3128,109 @@ class _FilesById:
         return self._by_top[top].get(rid, [])
 
 
+def _files_declaring(archive_root: Path, top: str, ids,
+                     skip=frozenset()) -> dict[Path, set[str]]:
+    """{file: the ids it may declare} for the `.md` files under `top` whose
+    text has an `id:` line naming one of `ids` (a record's own id, or a claim
+    or working-answer id in a list), or whose file name carries one. Callers
+    confirm each hit by reading the file; a link to an id elsewhere in the
+    text is not a hit. `skip` holds forward-slash paths to leave out."""
+    wanted = sorted({normalize_id(str(i)) for i in ids if i})
+    found: dict[Path, set[str]] = {}
+    if not wanted:
+        return found
+    pattern = re.compile(
+        rb'(?m)^[ \t-]*id:[ \t]*["\']?('
+        + b'|'.join(re.escape(w.encode('ascii', 'ignore')) for w in wanted)
+        + rb')\b')
+    for path in walk_files(archive_root / top, suffix='.md'):
+        rel = _posix(path.relative_to(archive_root))
+        if rel in skip:
+            continue
+        hits: set[str] = set()
+        parsed = parse_filename(path)
+        if parsed and normalize_id(parsed.get('id_str') or '') in wanted:
+            hits.add(normalize_id(parsed['id_str']))
+        try:
+            blob = path.read_bytes().lower()
+        except OSError:
+            blob = b''
+        hits |= {m.group(1).decode('ascii') for m in pattern.finditer(blob)}
+        if hits:
+            found[path] = hits
+    return found
+
+
+def _person_file_identity(path: Path, rec: dict | None = None) -> tuple[str, str] | None:
+    """(person id, file kind) for a person file, read the way `_index_person`
+    reads it, or None when it names nobody."""
+    if rec is None:
+        rec = read_record(path)
+    parsed = parse_filename(path)
+    if rec.get('undecodable'):
+        if parsed and parsed['id_type'] == 'P' and not parsed.get('is_companion'):
+            return normalize_id(parsed['id_str']), 'profile'
+        return None
+    meta = rec['meta']
+    pid = normalize_id(str(meta.get('id', '')))
+    if not is_valid_id(pid) or id_type_of(pid) != 'P':
+        pid = parsed['id_str'] if parsed and parsed['id_type'] == 'P' else ''
+    if not pid:
+        return None
+    return normalize_id(pid), person_file_kind(path, meta)
+
+
+def _record_declares(path: Path, top: str, rid: str) -> bool:
+    """Whether a file `_files_declaring` found is really record `rid`."""
+    try:
+        rec = read_record(path)
+    except Exception:
+        return False
+    if top == 'people':
+        ident = _person_file_identity(path, rec)
+        return bool(ident and ident[0] == rid
+                    and ident[1] not in GENERATED_COMPANION_KINDS)
+    return normalize_id(str(rec['meta'].get('id', ''))) == rid
+
+
 def _work_for_ids(
     conn: sqlite3.Connection, archive_root: Path, ids,
 ) -> tuple[dict[str, str], str | None, list[str]]:
     """The files to re-read for the ids named: ({path: why}, full-rebuild
     reason or None, ids that name no record). A path the index knows but the
-    disk no longer has is in the result too: re-reading it forgets it."""
+    disk no longer has is in the result too: re-reading it forgets it. When
+    no file carries the id in its name, the record folder is searched for a
+    file whose `id:` line names it (a hand-named or renamed file). Every id
+    is looked at, so an unknown one is reported even beside a place id."""
     work: dict[str, str] = {}
     unknown: list[str] = []
+    reason: str | None = None
     files = _FilesById(archive_root)
-
-    def add(rel, why: str) -> None:
-        work.setdefault(_posix(rel), why)
 
     def rel_of(path: Path) -> str:
         return _posix(path.relative_to(archive_root))
 
-    def add_source(sid: str, why: str) -> bool:
-        hits = [rel_of(p) for p in files.named('sources', sid)]
-        hits += [_posix(r[0]) for r in conn.execute(
-            'SELECT path FROM sources WHERE id=?', (sid,))]
-        if not hits:
-            found = _find_source_file(archive_root, sid)   # a hand-named file
-            if found is not None:
-                hits.append(rel_of(found))
-        for rel in hits:
-            add(rel, why)
-        return bool(hits)
+    def gather(top: str, rid: str, stored: list[str], why: str,
+               keep=lambda p: True) -> bool:
+        on_disk = [rel_of(p) for p in files.named(top, rid) if keep(p)]
+        if not on_disk:
+            on_disk = [rel_of(p) for p, hits in
+                       _files_declaring(archive_root, top, [rid]).items()
+                       if rid in hits and _record_declares(p, top, rid)]
+        for rel in on_disk:
+            work.setdefault(rel, why)
+        for rel in stored:
+            if (archive_root / rel).exists():
+                work.setdefault(rel, why)
+            elif on_disk:
+                work.setdefault(rel, f'{why}; the file moved from here')
+            else:
+                work.setdefault(rel, f'{why}; no file has that id any more, '
+                                     'so it comes out of the index')
+        return bool(on_disk or stored)
+
+    def stored_paths(sql: str, rid: str) -> list[str]:
+        return list(dict.fromkeys(_posix(r[0]) for r in conn.execute(sql, (rid,))))
 
     for raw in ids:
         rid = normalize_id(str(raw))
@@ -3155,43 +3240,41 @@ def _work_for_ids(
             continue
         why = f'you named {rid}'
         if kind == 'L':
-            return {}, (f'you named the place {rid}, and a place is only read '
-                        'by a full rebuild for now'), []
+            reason = reason or (f'you named the place {rid}, and a place is only '
+                                'read by a full rebuild for now')
+            continue
         if kind == 'P':
-            hits = [rel_of(p) for p in files.named('people', rid)
-                    if not _is_generated_companion(p, archive_root)]
-            hits += [_posix(r[0]) for r in conn.execute(
-                'SELECT path FROM person_files WHERE person_id=? AND generated=0', (rid,))]
-            hits += [_posix(r[0]) for r in conn.execute(
-                'SELECT path FROM persons WHERE id=?', (rid,))]
-            for rel in hits:
-                add(rel, why)
-            found = bool(hits)
+            stored = stored_paths(
+                'SELECT path FROM person_files WHERE person_id=? AND generated=0', rid)
+            stored += [r for r in stored_paths('SELECT path FROM persons WHERE id=?', rid)
+                       if r not in stored]
+            found = gather('people', rid, stored, why,
+                           keep=lambda p: not _is_generated_companion(p, archive_root))
         elif kind == 'S':
-            found = add_source(rid, why)
+            found = gather('sources', rid,
+                           stored_paths('SELECT path FROM sources WHERE id=?', rid), why)
         elif kind == 'C':
-            sids = [r[0] for r in conn.execute(
-                'SELECT DISTINCT source_id FROM claims WHERE id=?', (rid,))]
+            holds = f'it holds {rid}, which you named'
             found = False
-            for sid in sids:
-                found = add_source(normalize_id(str(sid)), f'it holds {rid}, which you named') or found
+            for (sid,) in conn.execute(
+                    'SELECT DISTINCT source_id FROM claims WHERE id=?', (rid,)).fetchall():
+                sid = normalize_id(str(sid))
+                found = gather('sources', sid, stored_paths(
+                    'SELECT path FROM sources WHERE id=?', sid), holds) or found
             if not found:
                 located = locate_claim_records(archive_root, [rid])
                 if rid in located:
-                    add(rel_of(located[rid][0]), f'it holds {rid}, which you named')
+                    work.setdefault(rel_of(located[rid][0]), holds)
                     found = True
         elif kind == 'E':
-            hits = [rel_of(p) for p in files.named('events', rid)]
-            hits += [_posix(r[0]) for r in conn.execute(
-                'SELECT path FROM events WHERE id=?', (rid,))]
-            for rel in hits:
-                add(rel, why)
-            found = bool(hits)
+            found = gather('events', rid,
+                           stored_paths('SELECT path FROM events WHERE id=?', rid), why)
         else:
-            return {}, f'you named {rid}, a kind of record only a full rebuild reads', []
+            reason = reason or f'you named {rid}, a kind of record only a full rebuild reads'
+            continue
         if not found:
             unknown.append(str(raw))
-    return work, None, unknown
+    return work, reason, unknown
 
 
 def _work_for_changes(
@@ -3308,6 +3391,139 @@ def _mtime_or_none(path: Path) -> float | None:
         return None
 
 
+def _read_or_none(path: Path) -> dict | None:
+    try:
+        return read_record(path)
+    except Exception:
+        return None
+
+
+def _check_shared_person_ids(conn: sqlite3.Connection, root: Path, rels) -> None:
+    """Raise `_FullRebuildNeeded` when a person file about to be re-read
+    shares its id (and kind) with a file it was not handed. The index keeps
+    one row per id, so forgetting one copy would take the other's rows too;
+    only a full rebuild settles which copy the index keeps."""
+    pairs: set[tuple[str, str]] = set()
+    for rel in rels:
+        pairs |= {(normalize_id(pid), kind) for pid, kind in conn.execute(
+            'SELECT person_id, kind FROM person_files WHERE path=?', (_native(rel),))}
+        path = root / rel
+        rec = _read_or_none(path) if path.is_file() else None
+        ident = _person_file_identity(path, rec) if rec is not None else None
+        if ident:
+            pairs.add(ident)
+    if not pairs:
+        return
+    for path in _files_declaring(root, 'people', {pid for pid, _k in pairs}, set(rels)):
+        rec = _read_or_none(path)
+        ident = _person_file_identity(path, rec) if rec is not None else None
+        if ident in pairs:
+            pid, kind = ident
+            raise _FullRebuildNeeded(
+                f'two person records share the id {pid}' if kind == 'profile'
+                else f'two {kind} files share the id {pid}')
+
+
+def _check_shared_source_ids(conn: sqlite3.Connection, root: Path, rels) -> None:
+    """Raise `_FullRebuildNeeded` when a source file about to be re-read
+    shares its id, or one of its claim ids, with a source file it was not
+    handed (a record copied as the start of a new one, a claim pasted into
+    a second source). Old ids come from the index, new ones from the file."""
+    sids: set[str] = set()
+    cids: set[str] = set()
+    for rel in rels:
+        for (sid,) in conn.execute('SELECT id FROM sources WHERE path=?', (_native(rel),)):
+            sids.add(sid)
+            cids |= {r[0] for r in conn.execute(
+                'SELECT id FROM claims WHERE source_id=?', (sid,))}
+        path = root / rel
+        rec = _read_or_none(path) if path.is_file() else None
+        if rec is None or rec.get('undecodable'):
+            continue
+        sid = normalize_id(str(rec['meta'].get('id', '')))
+        if sid.startswith('s-'):
+            sids.add(sid)
+            cids |= {normalize_id(str(c.get('id', ''))) for c in rec['claims']
+                     if isinstance(c, dict)}
+    cids = {c for c in cids if c.startswith('c-')}
+    if not sids and not cids:
+        return
+    for path in _files_declaring(root, 'sources', sids | cids, set(rels)):
+        rec = _read_or_none(path)
+        if rec is None or rec.get('undecodable'):
+            continue
+        sid = normalize_id(str(rec['meta'].get('id', '')))
+        if sid in sids:
+            raise _FullRebuildNeeded(f'two source records share the id {sid}')
+        if not sid.startswith('s-'):
+            continue   # no id: its claims are never indexed
+        shared = cids & {normalize_id(str(c.get('id', ''))) for c in rec['claims']
+                         if isinstance(c, dict)}
+        if shared:
+            raise _FullRebuildNeeded(
+                f'two source records hold the claim id {sorted(shared)[0]}')
+
+
+def _working_answer_ids(path: Path, whole_file: bool) -> set[str]:
+    """The h- ids of the working answers in a research file or the
+    questions file, read as the index reads them."""
+    if whole_file:
+        try:
+            text = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            return set()
+    else:
+        rec = _read_or_none(path)
+        if rec is None or rec.get('undecodable'):
+            return set()
+        ident = _person_file_identity(path, rec)
+        if not ident or ident[1] != 'research':
+            return set()
+        text = rec['body']
+    return {normalize_id(info.get('id') or '')
+            for info in parse_question_blocks(text).values() if info.get('id')}
+
+
+def _check_shared_working_answer_ids(conn: sqlite3.Connection, root: Path,
+                                     person_rels, notes_touched: bool) -> None:
+    """Raise `_FullRebuildNeeded` when a working answer about to be re-read
+    has an h- id that another file also uses (a question copied from a
+    research file into notes/questions.md): the index keeps one row per id."""
+    questions = 'notes/questions.md'
+    mine: dict[str, set[str]] = {}
+    holders = list(person_rels) + ([questions] if notes_touched else [])
+    for rel in holders:
+        ids = {r[0] for r in conn.execute('SELECT id FROM hypotheses WHERE path IN (?,?)',
+                                          (_native(rel), rel))}
+        path = root / rel
+        if path.is_file():
+            ids |= _working_answer_ids(path, whole_file=(rel == questions))
+        for hid in ids:
+            mine.setdefault(hid, set()).add(rel)
+    if not mine:
+        return
+    for hid, rels in mine.items():
+        if len(rels) > 1:
+            raise _FullRebuildNeeded(f'two questions share the working-answer id {hid}')
+    others = [_posix(r[0]) for r in conn.execute(
+        "SELECT path FROM person_files WHERE kind = 'research'")]
+    others = [r for r in others if r not in holders]
+    if not notes_touched:
+        others.append(questions)
+    for rel in others:
+        path = root / rel
+        try:
+            blob = path.read_bytes().lower()
+        except OSError:
+            continue
+        if not any(hid.encode('ascii', 'ignore') in blob for hid in mine):
+            continue
+        shared = set(mine) & _working_answer_ids(path, whole_file=(rel == questions))
+        if shared:
+            raise _FullRebuildNeeded(
+                f'two questions share the working-answer id {sorted(shared)[0]}')
+
+
 def _apply_targeted(
     conn: sqlite3.Connection, archive_root: Path, fha_config: dict,
     work: dict[str, str], stored_manifest: dict[str, float] | None,
@@ -3328,6 +3544,11 @@ def _apply_targeted(
     # then leaves the file newer than the manifest says, so it reads stale.
     manifest: dict[str, float | None] = {rel: _mtime_or_none(root / rel) for rel in work}
     citation_paths: set[str] = set()
+
+    # A file sharing an id with one it was not handed would lose rows to
+    # the forget below; only a full rebuild can settle which copy wins.
+    _check_shared_person_ids(conn, root, by_kind['person'])
+    _check_shared_working_answer_ids(conn, root, by_kind['person'], bool(by_kind['note']))
 
     old_pl = _alias_map_without_claims(conn, ('P', 'L'))
     old_links = _alias_map_without_claims(conn)
@@ -3364,9 +3585,6 @@ def _apply_targeted(
     # id whose meaning the people above changed (a rename, a new namesake, an
     # alias, a merge, a deletion).
     transcript_sids: list[str] = []
-    for rel in by_kind['source']:
-        _forget_source_file(conn, _native(rel), fts_rowids, transcript_sids)
-        citation_paths.add(rel)
     new_pl = _alias_map_without_claims(conn, ('P', 'L'))
     new_survivors = _merge_survivors(conn)
     moved = {p for p in old_survivors.keys() | new_survivors.keys()
@@ -3385,6 +3603,8 @@ def _apply_targeted(
         reread[rel] = f'it mentions "{key}", which now means a different record (or none)'
         manifest[rel] = _mtime_or_none(path)
         referrers.append(rel)
+    _check_shared_source_ids(conn, root, by_kind['source'] + referrers)
+    for rel in by_kind['source'] + referrers:
         _forget_source_file(conn, _native(rel), fts_rowids, transcript_sids)
         citation_paths.add(rel)
     for start in range(0, len(transcript_sids), 500):
@@ -3503,9 +3723,17 @@ def update_index(
 
     def full(reason: str) -> Result:
         data['fallback'] = reason
-        if dry_run or not allow_full_rebuild:
+        if not allow_full_rebuild:
             data['mode'] = 'none'
             return Result(exit_code=EXIT_CLEAN, data=data)
+        if dry_run:
+            # A preview answers with the exit the live run would give, so
+            # the rebuild runs into a folder that is thrown away afterwards.
+            data['mode'] = 'full'
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                preview = build_index(archive_root, fha_config, cache_dir=Path(tmp))
+            return Result(exit_code=preview.exit_code, data=data,
+                          messages=preview.messages)
         result = build_index(archive_root, fha_config)
         result.data['fallback'] = reason
         result.data['dry_run'] = False
@@ -3529,11 +3757,21 @@ def update_index(
         stored = read_path_manifest(index_manifest_path(archive_root))
         if not row or row[0] != tools_fingerprint():
             reason = 'the tools have changed since the index was last rebuilt'
+        elif stored is None:
+            reason = 'there is no record of which files the index last read'
+        elif 'fha.yaml' not in stored and (archive_root / 'fha.yaml').exists():
+            # Only a full rebuild writes the whole list; one patched together
+            # by single-record updates would call every other file new.
+            reason = 'the record of which files the index last read is incomplete'
+        if ids:
+            # Every id is checked, so a mistyped one is reported even when
+            # something else means a full rebuild.
+            found, id_reason, unknown = _work_for_ids(conn, archive_root, ids)
+            reason = reason or id_reason
+            for rel, why in found.items():
+                work.setdefault(rel, why)
         if reason is None and changed:
             found, reason = _work_for_changes(archive_root, stored)
-            work.update(found)
-        if reason is None and ids:
-            found, reason, unknown = _work_for_ids(conn, archive_root, ids)
             for rel, why in found.items():
                 work.setdefault(rel, why)
     finally:
@@ -3566,7 +3804,9 @@ def update_index(
 
     parse_warnings: list[tuple[str, str, str]] = []
     undecodable: list[Path] = []
-    conn = _get_db(archive_root / '.cache')
+    # A preview opens the file as it is: `_get_db` would first run the
+    # schema script, a write the rollback below cannot undo.
+    conn = sqlite3.connect(str(db_path)) if dry_run else _get_db(archive_root / '.cache')
     try:
         conn.execute('BEGIN IMMEDIATE')
         try:
@@ -3709,7 +3949,8 @@ def _run_index(args: argparse.Namespace) -> int:
         print(f'ERROR: {e}', file=sys.stderr)
         return EXIT_FAILURE
 
-    if getattr(args, 'ids', None) or getattr(args, 'changed', False):
+    if (getattr(args, 'ids', None) or getattr(args, 'changed', False)
+            or (getattr(args, 'source', None) and getattr(args, 'dry_run', False))):
         return _run_targeted(args, archive_root, fha_config)
     if getattr(args, 'dry_run', False):
         print('A plain `fha index` rebuilds everything, so there is nothing to '
@@ -3804,12 +4045,15 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
         if dry_run:
             print(f'This needs a full rebuild, because {reason}. Nothing was '
                   'changed; run `fha index` to rebuild everything.')
-            return EXIT_CLEAN
+            return result.exit_code
         print(f'Rebuilt the whole index, because {reason}.')
         warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
         return result.exit_code
     if data.get('nothing'):
-        print('Nothing has changed since the last update; the index is up to date.')
+        print('No record file has changed since the last update. Files outside the '
+              'record folders are not watched: after correcting a transcript or adding '
+              'or removing a document file, run `fha index s-<id>` for its source; '
+              'for anything else, run a full `fha index`.')
         return result.exit_code
     reread = data['reread']
     links = data['links_rechecked']
