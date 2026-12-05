@@ -308,6 +308,18 @@ class ServeState:
         # ever consulted, so None here never needs its own special case.
         self._snapshot_manifest: dict[str, float] | None = None
         self._manifest_memo: tuple[float, dict] | None = None
+        # Whether this session has built the pages on disk. Kept apart from
+        # the `.built` marker, which every save deletes to force a rebuild:
+        # while another long command holds the archive, the pages this
+        # session built are still the ones to show (with a note).
+        self.pages_built_this_session = False
+        # Reindex work a save could not do because another long command held
+        # the archive: (policy, the save's source_id and person flags). That
+        # command may already have read the saved file, and then its index
+        # looks fresh without the change, so this list, not the index's own
+        # freshness check, is what makes sure it is done. Consumed by
+        # `ensure_snapshot` once the lock is free, before the next rebuild.
+        self.pending_reindex: list[tuple[str, dict]] = []
         # Guards the native file-picker dialog (/api/pickfile): one at a time,
         # never under the mutation `lock` - a dialog can sit open for minutes
         # and must not block writes or page renders while it does.
@@ -587,7 +599,7 @@ def ensure_snapshot(state: ServeState) -> Result | None:
     page would 404 against an empty snapshot dir until the process restarts.
     Callers apply the same `status != 'working-copy'` check to the returned
     Result before trusting it to serve, for the identical reason."""
-    if not snapshot_is_stale(state):
+    if not snapshot_is_stale(state) and not state.pending_reindex:
         return None
     # A page request never waits minutes on a long command run elsewhere
     # (`fha index` in a terminal): it says who is busy instead.
@@ -597,6 +609,7 @@ def ensure_snapshot(state: ServeState) -> Result | None:
             result = _heavy_busy_result(busy)
             result.data.update({'status': 'busy', 'holder': busy})
             return result
+        _catch_up_pending_reindex(state)
         if not snapshot_is_stale(state):
             return None   # another thread rebuilt while we waited
         # A record edited outside serve (a text editor save, a git checkout)
@@ -631,6 +644,7 @@ def ensure_snapshot(state: ServeState) -> Result | None:
             # First line: the building session's token (see snapshot_is_stale);
             # second: a human-readable build time for anyone poking at .cache.
             state.marker.write_text(f'{state.csrf_token}\n{time.time()}\n', encoding='utf-8')
+            state.pages_built_this_session = True
             # #48: capture what this rebuild actually saw, so the NEXT
             # staleness check can catch a deletion (see snapshot_is_stale /
             # _snapshot_input_manifest). In-memory only - serve's snapshot is
@@ -639,6 +653,24 @@ def ensure_snapshot(state: ServeState) -> Result | None:
             # rebuilt from scratch every process start regardless.
             state._snapshot_manifest = _snapshot_input_manifest(state)
         return result
+
+
+def _catch_up_pending_reindex(state: ServeState) -> None:
+    """Do the reindex work saves had to skip while another long command held
+    the archive (`state.pending_reindex`). Caller holds both locks.
+
+    One full rebuild when any skipped save needed one; otherwise one upsert
+    per source those saves named. Cleared only once it has run, so a failure
+    here is tried again on the next page load."""
+    pending = list(state.pending_reindex)
+    if not pending:
+        return
+    if all(policy == 'source' for policy, _data in pending):
+        for _policy, data in pending:
+            _reindex_after_locked(state, 'source', data)
+    else:
+        index_mod.build_index(state.archive_root, state.fha_config)
+    state.pending_reindex = []
 
 
 def _heavy_busy_result(holder: str) -> Result:
@@ -683,12 +715,13 @@ def _snapshot_is_this_sessions(state: ServeState) -> bool:
     """True when the pages on disk were built by this serve session, so they
     are fit to serve as they are while a rebuild waits. Pages an earlier
     session left carry that session's security token (see
-    `snapshot_is_stale`), and every Apply on them would be refused."""
-    try:
-        first = state.marker.read_text(encoding='utf-8').splitlines()[0].strip()
-    except (OSError, IndexError):
-        return False
-    return first == state.csrf_token and (state.snapshot_dir / 'index.html').is_file()
+    `snapshot_is_stale`), and every Apply on them would be refused.
+
+    Read from `state.pages_built_this_session`, never from the `.built`
+    marker: every save deletes the marker to force a rebuild, and a save
+    made while another command works must not hide the pages."""
+    return (state.pages_built_this_session
+            and (state.snapshot_dir / 'index.html').is_file())
 
 
 def _busy_page_note(holder: str) -> bytes:
@@ -2151,16 +2184,21 @@ def _reindex_after(state: ServeState, verb: str, result: Result) -> None:
         return
     with heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
         if busy:
-            # The write itself is saved; the next page load rebuilds the
-            # stale index once the other command has finished.
+            # The write itself is saved. Remember the reindex it still needs:
+            # the other command may already have read this file, and then its
+            # index looks fresh without the change (`state.pending_reindex`).
+            state.pending_reindex.append((policy, {
+                key: result.get(key)
+                for key in ('source_id', 'marked_not_living', 'relationships_updated')}))
             result.add('info', f'Saved. The search index catches up once the other '
                                f'fha command working on this archive finishes ({busy}).')
             return
         _reindex_after_locked(state, policy, result)
 
 
-def _reindex_after_locked(state: ServeState, policy: str, result: Result) -> None:
-    """`_reindex_after`'s work, run with the heavy-run lock held."""
+def _reindex_after_locked(state: ServeState, policy: str, result) -> None:
+    """`_reindex_after`'s work, run with the heavy-run lock held. `result` is
+    the save's Result, or the plain dict `pending_reindex` kept of it."""
     # Accepting a death can also mark the person as no longer living (#246),
     # and accepting or rejecting a relationship claim can change a person's
     # relationships: list: a person record changed, which a one-source upsert
@@ -2812,16 +2850,20 @@ class _Handler(BaseHTTPRequestHandler):
             # Static snapshot file.
             rebuild = ensure_snapshot(self.state)
             busy = _snapshot_busy(rebuild)
-            if busy and not _snapshot_is_this_sessions(self.state):
-                self._reject(503, f'Another fha command is working on this archive ({busy}). '
-                                  'The workbench pages are built once it is done: reload '
-                                  'this page when it finishes.')
-                return
             if _snapshot_rebuild_failed(rebuild) and not busy:
                 self._reject(503, f'fha serve could not refresh its view: '
                                   f'{_snapshot_failure_message(rebuild)}')
                 return
             resolved = _resolve_snapshot_request(self.state, path)
+            # Only a page carries a session's security token. Style sheets,
+            # scripts and pictures are served as they are, whoever built
+            # them: /review and /inbox are drawn live and need them.
+            is_page = resolved is None or resolved.suffix.lower() in ('.html', '.htm')
+            if busy and is_page and not _snapshot_is_this_sessions(self.state):
+                self._reject(503, f'Another fha command is working on this archive ({busy}). '
+                                  'The workbench pages are built once it is done: reload '
+                                  'this page when it finishes.')
+                return
             if resolved is None:
                 self._not_found()
                 return

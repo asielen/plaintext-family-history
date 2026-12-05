@@ -432,6 +432,7 @@ class ServeTests(_ArchiveCase):
         (site / 'assets' / 'styles.css').write_bytes(css)
         # Built by this session, then a record changed: wants a rebuild.
         self.state.marker.write_text(f'{self.state.csrf_token}\n0\n', encoding='utf-8')
+        self.state.pages_built_this_session = True       # as a real build sets it
         past = time.time() - 600
         os.utime(self.state.marker, (past, past))
         (self.root / 'notes').mkdir(exist_ok=True)
@@ -442,10 +443,24 @@ class ServeTests(_ArchiveCase):
         # Their buttons carry that session's security token and would fail.
         self._old_snapshot()
         self.state.marker.write_text('an-earlier-session\n0\n', encoding='utf-8')
+        self.state.pages_built_this_session = False      # this session built none
         port = self._http()
         status, body = self._get(port, '/')
         self.assertEqual(status, 503)
         self.assertIn('reload this page when it finishes', body.decode('utf-8'))
+
+    def test_a_new_session_still_gets_style_sheets_and_scripts(self) -> None:
+        # /review and /inbox are drawn live with this session's token; they
+        # need the snapshot's style sheets and scripts, which carry no token.
+        css = self._old_snapshot()
+        js = b'console.log("workbench");\n'
+        (self.state.snapshot_dir / 'assets' / 'workbench.js').write_bytes(js)
+        self.state.pages_built_this_session = False      # a session just started
+        port = self._http()
+        self.assertEqual(self._get(port, '/assets/styles.css'), (200, css))
+        self.assertEqual(self._get(port, '/assets/workbench.js'), (200, js))
+        self.assertEqual(self._get(port, '/')[0], 503)
+        self.assertEqual(self._get(port, '/index.html')[0], 503)
 
     def test_existing_pages_keep_being_served_with_a_note(self) -> None:
         css = self._old_snapshot()
@@ -489,6 +504,77 @@ class ServeTests(_ArchiveCase):
         build.assert_not_called()
         self.assertIn('`fha index`', out.getvalue())
         self.assertIn('ready once it finishes', out.getvalue())
+
+
+class ServeSaveWhileBusyTests(_ArchiveCase):
+    """A change saved in the workbench while a long command works elsewhere."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        import serve
+        self.serve = serve
+        config = _lib.load_fha_yaml(self.root, strict=True)
+        self.state = serve.ServeState(self.root, config, 0)
+
+    def _build_pages(self) -> None:
+        """A real ensure_snapshot rebuild, with the site build itself stubbed."""
+        site = self.state.snapshot_dir
+
+        def run_site(*a, **kw):
+            site.mkdir(parents=True, exist_ok=True)
+            (site / 'index.html').write_text(
+                '<html><body><p>the family</p></body></html>', encoding='utf-8')
+            return self.serve.Result(ok=True, exit_code=0, data={'status': 'ok'})
+
+        with mock.patch.object(self.serve.index_mod, 'build_index'), \
+                mock.patch.object(self.state.site_mod, 'run_site', run_site):
+            self.assertIsNotNone(self.serve.ensure_snapshot(self.state))
+
+    def test_pages_this_session_built_still_show_after_a_save(self) -> None:
+        self._build_pages()
+        self.serve.invalidate_snapshot(self.state)     # what every save does
+        holder = _start_holder(self.root, 'fha index')
+        self.addCleanup(_finish, holder)
+        cases = ServeTests('test_existing_pages_keep_being_served_with_a_note')
+        cases.state, cases.serve = self.state, self.serve
+        cases.addCleanup = self.addCleanup
+        port = cases._http()
+        status, body = cases._get(port, '/')
+        self.assertEqual(status, 200, body[:300])
+        self.assertIn('may be out of date', body.decode('utf-8'))
+
+    def test_a_save_skipped_while_busy_is_indexed_once_free(self) -> None:
+        sid = 's-2b3c4d5e6f'
+        holder = _start_holder(self.root, 'fha index')
+        try:
+            result = self.serve.Result(ok=True, exit_code=0, data={'source_id': sid})
+            with mock.patch.object(self.serve.index_mod, 'upsert_source') as upsert, \
+                    mock.patch.object(self.serve.index_mod, 'build_index') as build:
+                self.serve._reindex_after(self.state, 'source.note', result)
+            upsert.assert_not_called()
+            build.assert_not_called()
+            self.serve.invalidate_snapshot(self.state)
+        finally:
+            _finish(holder)
+
+        # The other run has finished, and its index looks fresh: it read the
+        # note's file after the save. The save must still be indexed.
+        class _Conn:
+            def close(self):
+                pass
+
+        with mock.patch.object(self.serve, 'open_index_db', return_value=_Conn()), \
+                mock.patch.object(self.serve.index_mod, 'upsert_source',
+                                  return_value='indexed') as upsert, \
+                mock.patch.object(self.serve.index_mod, 'build_index') as build, \
+                mock.patch.object(self.state.site_mod, 'run_site', return_value=self.serve.Result(
+                    ok=True, exit_code=0, data={'status': 'ok'})), \
+                mock.patch.object(self.serve, '_counts', return_value=(0, 0)):
+            self.serve.ensure_snapshot(self.state)
+        upsert.assert_called_once()
+        self.assertEqual(str(upsert.call_args[0][2]).lower(), sid)
+        build.assert_not_called()
+        self.assertEqual(self.state.pending_reindex, [])
 
 
 class ServeStartCtrlCTests(_ArchiveCase):
