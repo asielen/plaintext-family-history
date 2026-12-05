@@ -142,7 +142,8 @@ class MoreFollowsTheSourcesRootTests(InboxFilingTestCase):
         rc, out, err = self._run(str(primary), '--more', str(page), 'page-2', '--dry-run')
 
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertIn('into lib-docs/', out.replace(str(self.tmp) + '/', ''))
+        # The preview prints paths with forward slashes on every platform.
+        self.assertIn('into lib-docs/', out.replace(self.tmp.as_posix() + '/', ''))
         self.assertNotIn('lib-photos', out)
         self.assertEqual(self._snapshot(self.tmp), before)
 

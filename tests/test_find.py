@@ -2308,6 +2308,32 @@ class UncheckedTranscriptHitTests(unittest.TestCase):
                             {'roots': {'documents': str(outside)}}, self.conn)
         self.assertTrue(self._marked(buf.getvalue(), str(on_disk)))
 
+    def test_a_transcript_both_passes_find_is_listed_once(self) -> None:
+        # A whole word is matched by the full-text pass AND the regex pass.
+        # The index names the transcript 'documents/charts/…'; the regex pass
+        # walks the disk. Each must recognise the other's name for the file,
+        # or one transcript is listed twice: on Windows (backslashes) for a
+        # documents folder inside the archive, and everywhere for one on
+        # another drive (an absolute path).
+        name = Path(self.paths['drafted']).name
+        body = '[Page 1]\nHartlee kept the west field.\n'
+        inside = self.archive_root / self.paths['drafted']
+        inside.parent.mkdir(parents=True, exist_ok=True)
+        inside.write_text(body, encoding='utf-8')
+        _, out = self._search('Hartlee')
+        self.assertEqual(out.count(name), 1, out)
+        self.assertIn('Found 6 result(s)', out)
+
+        outside = Path(self._tmp.name + '-docs-once')
+        (outside / 'charts').mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, outside, True)
+        (outside / 'charts' / name).write_text(body, encoding='utf-8')
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            find._find_text('Hartlee', self.archive_root,
+                            {'roots': {'documents': str(outside)}}, self.conn)
+        self.assertEqual(buf.getvalue().count(name), 1, buf.getvalue())
+
 
 class JsonCoverageNoteTests(unittest.TestCase):
     """`fha find --json` says what it could not read - on stderr, never stdout.
