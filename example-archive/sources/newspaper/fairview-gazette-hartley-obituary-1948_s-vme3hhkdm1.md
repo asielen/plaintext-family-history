@@ -112,7 +112,7 @@ created: 2026-12-03
   information: secondary
   evidence: direct
 
-- value: Louisa May Denton raised her stepson Warren Calvin Hartley as her own
+- value: "Louisa May Denton raised her stepson Warren, the son of [[p-fa7541e871|Calvin Hartley]], as her own"
   id: c-5ae46e4yv6
   type: relationship
   persons:
