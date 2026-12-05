@@ -284,6 +284,13 @@ class DocumentKeywordTests(_Base):
         store = self._install_store()
         scan = self.archive / 'documents' / 'census' / 'will.pdf'
         scan.write_bytes(b'x')
+        # A private temp folder: under a parallel run, other tests' undo
+        # copies in the shared system temp would show up here.
+        private_tmp = _tempfile.TemporaryDirectory()
+        self.addCleanup(private_tmp.cleanup)
+        real_tempdir = _tempfile.tempdir
+        _tempfile.tempdir = private_tmp.name
+        self.addCleanup(setattr, _tempfile, 'tempdir', real_tempdir)
         before = set(Path(_tempfile.gettempdir()).glob('fha-undo-*'))
         real_mkdir = Path.mkdir
 

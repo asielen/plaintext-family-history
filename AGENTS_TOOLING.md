@@ -102,6 +102,7 @@ How work on this repo is organised, so several agents (or people) can work at on
 **Running tests.**
 
 - Run test modules one at a time (`python -m unittest tests.test_X`); whole-suite discovery is unreliable here. Run long suites (serve, subprocess) in the background.
+- For the whole suite, run it in parallel: `py -3.14 -m pytest tests -q -n auto --dist loadfile` (needs `pytest-xdist`; tools/README.md §Tests). CI runs it the same way, so a new test must not write to a shared path or a fixed port.
 - Before calling a failure pre-existing, reproduce it on a clean worktree of the default branch.
 - After a batch of merges, rerun the full suite on the default branch itself.
 - Take the next free lint code and the `example-archive` warning baseline from the live tree, not from notes.
