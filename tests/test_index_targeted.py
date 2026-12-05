@@ -1,0 +1,593 @@
+"""
+Targeted index updates (#658): `fha index <id>`, `fha index --changed`.
+
+After filing a few records the index catches up in seconds instead of a full
+rebuild. Every test here edits a copy of example-archive, runs the targeted
+update, and checks with `index_equivalence.assert_matches_full_rebuild` that
+every table holds exactly what a full rebuild writes, and that the index
+counts as fresh afterwards.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import index  # noqa: E402
+from _lib import EXIT_FAILURE, index_manifest_path, load_fha_yaml  # noqa: E402
+from index_equivalence import (  # noqa: E402
+    assert_matches_full_rebuild, index_is_fresh, index_table_rows,
+)
+
+THOMAS = 'p-de957bcda1'
+MARGARET = 'p-cd795c61e0'
+CODY = 'p-2bwevp9s1c'
+GLENN = 'p-2d08y5p5y1'
+THOMAS_FILE = ('people/040 Thomas Edward Hartley [Calvin + Ethel + Frances]/'
+               'hartley__thomas_edward_p-de957bcda1.md')
+MARGARET_FILE = 'people/stubs/cole__margaret_a_p-cd795c61e0.md'
+CODY_FILE = 'people/stubs/avery__cody_p-2bwevp9s1c.md'
+ROSTER_FILE = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
+LETTER_FILE = 'sources/other/cole-letter_s-9w8v7t6s5r.md'
+LETTER_NOTE = 'notes/narratives/cole-letter-reading.md'
+
+# A source that names people the way a hand-filer does: by name, not id.
+_LETTER = """---
+id: s-9w8v7t6s5r
+aliases: [s-9w8v7t6s5r, cole-letter-1890]
+title: Letter from Margaret to her sister, 1890
+source_type: other
+source_date: '1890'
+people:
+  - "[[Margaret A. Cole]]"
+  - "[[T. E. Hartley]]"
+created: 2026-12-04
+---
+
+## Claims
+```yaml
+- value: Margaret writes from Fairview
+  id: c-9w8v7t6s5a
+  type: residence
+  persons: ["[[Margaret A. Cole]]"]
+  place: "[[Fairview]]"
+  date: 1890
+  status: accepted
+  reviewed: 2026-12-04
+  confidence: high
+- value: Thomas and Margaret are married
+  id: c-9w8v7t6s5b
+  type: marriage
+  persons: ["[[T. E. Hartley]]", "[[Margaret Hartley]]"]
+  roles:
+    spouse: ["[[T. E. Hartley]]", "[[Margaret Hartley]]"]
+  status: accepted
+  reviewed: 2026-12-04
+  confidence: medium
+```
+
+## Notes
+Written by [[Margaret A. Cole]] to her sister; mentions [[Cody Avery]].
+"""
+
+# A note that links by name, by file stem and by claim id.
+_NOTE = """# Reading the Cole letter
+
+[[Margaret A. Cole]] wrote it; see [[cole-letter-1890]] and [[c-9w8v7t6s5a]].
+Her husband signs as [[T. E. Hartley]]. Family called her [[Peggy Hartley]].
+A second letter is [[cole-letter-1891]], claim [[c-9w8v7t6s5k]].
+"""
+
+# A second source, added during a test.
+_LETTER_2 = """---
+id: s-9w8v7t6s5m
+aliases: [s-9w8v7t6s5m, cole-letter-1891]
+title: Second letter from Margaret, 1891
+source_type: other
+source_date: '1891'
+people: ["[[Margaret A. Cole]]"]
+created: 2026-12-04
+---
+
+## Claims
+```yaml
+- value: Margaret still in Fairview
+  id: c-9w8v7t6s5k
+  type: residence
+  persons: ["[[Margaret A. Cole]]", "[[p-2bwevp9s1c]]"]
+  date: 1891
+  status: accepted
+  reviewed: 2026-12-04
+  confidence: high
+```
+"""
+
+_NAMESAKE = """---
+id: p-9w8v7t6s5c
+aliases: [p-9w8v7t6s5c, Margaret A. Cole]
+name: Margaret A. Cole
+sex: F
+living: false
+tier: stub
+created: 2026-12-04
+---
+
+# Margaret A. Cole
+
+A cousin of the same name.
+"""
+
+
+def _posix_rel(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _edit(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding='utf-8')
+    assert old in text, f'{old!r} not in {path}'
+    path.write_bytes(text.replace(old, new).encode('utf-8'))
+
+
+class TargetedIndexTests(unittest.TestCase):
+    """Each test: edit a copy of example-archive, update the index for just
+    those records, and compare every table with a full rebuild."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp_class = tempfile.TemporaryDirectory()
+        cls.template = Path(cls._tmp_class.name) / 'archive'
+        shutil.copytree(REPO / 'example-archive', cls.template,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        (cls.template / LETTER_FILE).write_bytes(_LETTER.encode('utf-8'))
+        (cls.template / LETTER_NOTE).parent.mkdir(parents=True, exist_ok=True)
+        (cls.template / LETTER_NOTE).write_bytes(_NOTE.encode('utf-8'))
+        index.build_index(cls.template, load_fha_yaml(cls.template))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp_class.cleanup()
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / 'archive'
+        shutil.copytree(self.template, self.root)
+        self.config = load_fha_yaml(self.root)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def update(self, *ids, **kw):
+        result = index.update_index(self.root, self.config, ids=list(ids), **kw)
+        self.assertIsNone(result.data.get('fallback'), result.data.get('fallback'))
+        return result
+
+    def assert_equivalent(self) -> None:
+        assert_matches_full_rebuild(self, self.root, self.config)
+
+    # ── The edits the targeted update must handle ────────────────────────────
+
+    def test_person_date_and_body_edit(self) -> None:
+        path = self.root / THOMAS_FILE
+        _edit(path, 'living: false\n', "living: false\nbirth: '1851'\n")
+        text = path.read_text(encoding='utf-8')
+        path.write_bytes((text + '\nHe kept the railroad ledgers.\n').encode('utf-8'))
+        result = self.update(THOMAS)
+        self.assertIn(THOMAS_FILE, result.data['reread'])
+        # Nothing about his names changed, so nothing else is re-read.
+        self.assertEqual(
+            [r for r in result.data['reread'] if not r.startswith('people/040 ')], [])
+        self.assert_equivalent()
+
+    def test_person_rename_rereads_sources_that_use_the_old_name(self) -> None:
+        _edit(self.root / MARGARET_FILE, 'Margaret A. Cole', 'Margaret Anne Cole')
+        result = self.update(MARGARET)
+        self.assertIn(LETTER_FILE, result.data['reread'])
+        self.assertIn('it mentions', result.data['reread'][LETTER_FILE])
+        self.assertIn(LETTER_NOTE, result.data['links_rechecked'])
+        self.assert_equivalent()
+
+    def test_alias_added_and_removed(self) -> None:
+        _edit(self.root / MARGARET_FILE, 'Margaret Hartley]', 'Margaret Hartley, Peggy Hartley]')
+        _edit(self.root / THOMAS_FILE, ', T. E. Hartley]', ']')
+        _edit(self.root / THOMAS_FILE, 'name_variants: [T. E. Hartley]\n', '')
+        result = self.update(MARGARET, THOMAS)
+        self.assertIn(LETTER_FILE, result.data['reread'])
+        self.assert_equivalent()
+
+    def test_new_person_sharing_an_existing_name(self) -> None:
+        (self.root / 'people/stubs/cole__margaret_a_p-9w8v7t6s5c.md').write_bytes(
+            _NAMESAKE.encode('utf-8'))
+        result = self.update('p-9w8v7t6s5c')
+        # "[[Margaret A. Cole]]" now names two people, so the letter loses it.
+        self.assertIn(LETTER_FILE, result.data['reread'])
+        self.assert_equivalent()
+
+    def test_merge_pointer(self) -> None:
+        _edit(self.root / CODY_FILE, 'living: false\n',
+              f'living: false\nstatus: merged\nmerged_into: {GLENN}\n')
+        result = self.update(CODY)
+        self.assertIn('sources/other/castle-family-bible-register_s-7xzcj5506r.md',
+                      result.data['reread'])
+        self.assert_equivalent()
+
+    def test_deleted_person(self) -> None:
+        (self.root / CODY_FILE).unlink()
+        result = self.update(CODY)
+        self.assertEqual(result.data['reread'][CODY_FILE],
+                         f'you named {CODY}; no file has that id any more, '
+                         'so it comes out of the index')
+        self.assert_equivalent()
+
+    def test_deleted_source(self) -> None:
+        (self.root / LETTER_FILE).unlink()
+        result = self.update('s-9w8v7t6s5r')
+        self.assertIn(LETTER_NOTE, result.data['links_rechecked'])
+        self.assert_equivalent()
+
+    def test_new_source(self) -> None:
+        (self.root / 'sources/other/cole-letter-2_s-9w8v7t6s5m.md').write_bytes(
+            _LETTER_2.encode('utf-8'))
+        self.update('s-9w8v7t6s5m')
+        self.assert_equivalent()
+
+    def test_claim_edited_updates_its_source(self) -> None:
+        _edit(self.root / ROSTER_FILE,
+              'associate: [p-de957bcda1, p-ajnng40q36]\n  status: accepted',
+              'associate: [p-de957bcda1, p-ajnng40q36]\n  status: suggested')
+        result = self.update('c-bfsjthr6sy')
+        self.assertIn(ROSTER_FILE, result.data['reread'])
+        self.assert_equivalent()
+
+    def test_hand_edits_picked_up_by_changed(self) -> None:
+        _edit(self.root / ROSTER_FILE, '## Notes\n', '## Notes\nSee [[Margaret A. Cole]].\n')
+        _edit(self.root / 'notes/questions.md', '## Q:', '## Q: Where was Cody born?\n\n## Q:', )
+        (self.root / CODY_FILE).unlink()
+        (self.root / 'people/stubs/cole__margaret_a_p-9w8v7t6s5c.md').write_bytes(
+            _NAMESAKE.encode('utf-8'))
+        _edit(self.root / 'events/hartley-cole-wedding_e-5h4rq3mh5j.md',
+              'title:', 'aliases_note: edited\ntitle:')
+        result = self.update(changed=True)
+        reread = result.data['reread']
+        self.assertEqual(reread[CODY_FILE], 'deleted since the last update')
+        self.assertEqual(reread[ROSTER_FILE], 'edited since the last update')
+        self.assertIn('notes/questions.md', reread)
+        self.assert_equivalent()
+
+    def test_place_edit_falls_back_to_a_full_rebuild(self) -> None:
+        _edit(self.root / 'places/places.yaml', 'alt_names: [Fairview City]',
+              'alt_names: [Fairview City, Fair View]')
+        result = index.update_index(self.root, self.config, changed=True)
+        self.assertIn('places.yaml', result.data['fallback'])
+        self.assertEqual(result.data['mode'], 'full')
+        self.assert_equivalent()
+        result = index.update_index(self.root, self.config, ids=['l-7c1a9f4e22'])
+        self.assertIn('place', result.data['fallback'])
+
+    # ── Freshness, dry runs and refusals ─────────────────────────────────────
+
+    def test_a_file_not_covered_stays_stale(self) -> None:
+        _edit(self.root / ROSTER_FILE, '## Notes\n', '## Notes\nEdited.\n')
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: F\n# edited')
+        self.update(MARGARET)
+        self.assertFalse(index_is_fresh(self.root))
+        self.update(changed=True)
+        self.assertTrue(index_is_fresh(self.root))
+
+    def test_dry_run_lists_and_changes_nothing(self) -> None:
+        _edit(self.root / MARGARET_FILE, 'Margaret A. Cole', 'Margaret Anne Cole')
+        db = self.root / '.cache' / 'index.sqlite'
+        before = index_table_rows(db)
+        manifest_before = index_manifest_path(self.root).read_bytes()
+        result = self.update(changed=True, dry_run=True)
+        self.assertIn(MARGARET_FILE, result.data['reread'])
+        self.assertIn(LETTER_FILE, result.data['reread'])
+        self.assertEqual(index_table_rows(db), before)
+        self.assertEqual(index_manifest_path(self.root).read_bytes(), manifest_before)
+        self.assertFalse(index_is_fresh(self.root))
+
+    def test_nothing_changed(self) -> None:
+        result = self.update(changed=True)
+        self.assertTrue(result.data.get('nothing'))
+
+    def test_unknown_id_changes_nothing(self) -> None:
+        result = index.update_index(self.root, self.config, ids=['p-zzzzzzzzzz', 'nonsense'])
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertEqual(result.data['unknown_ids'], ['p-zzzzzzzzzz', 'nonsense'])
+
+    def test_new_tools_fall_back_to_a_full_rebuild(self) -> None:
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        with conn:
+            conn.execute("UPDATE meta SET value='older' WHERE key='tools_fingerprint'")
+        conn.close()
+        result = index.update_index(self.root, self.config, ids=[THOMAS])
+        self.assertIn('tools have changed', result.data['fallback'])
+        self.assertEqual(result.data['mode'], 'full')
+
+    def test_two_records_with_one_id_fall_back(self) -> None:
+        shutil.copy(self.root / CODY_FILE, self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md')
+        result = index.update_index(self.root, self.config, changed=True)
+        self.assertIn('share the id', result.data['fallback'])
+
+    def test_paths_a_command_wrote(self) -> None:
+        # The call a write command makes: the files it just wrote, a
+        # generated companion among them, which the manifest does not watch.
+        profile = self.root / THOMAS_FILE
+        _edit(profile, 'sex: M', 'sex: M\n# checked')
+        companion = profile.with_name('hartley__thomas_edward_view_timeline_p-de957bcda1.md')
+        result = index.update_index(self.root, self.config, paths=[profile, companion])
+        self.assertIsNone(result.data['fallback'])
+        self.assertEqual(result.data['reread'][THOMAS_FILE], 'written by this command')
+        self.assert_equivalent()
+
+    def test_upsert_person(self) -> None:
+        _edit(self.root / THOMAS_FILE, 'sex: M', 'sex: M\n# checked')
+        self.assertEqual(index.upsert_person(self.root, self.config, THOMAS), 'indexed')
+        self.assertEqual(index.upsert_person(self.root, self.config, 's-9w8v7t6s5r'),
+                         'invalid_id')
+        self.assertEqual(index.upsert_person(self.root, self.config, 'p-zzzzzzzzzz'),
+                         'not_found')
+        self.assert_equivalent()
+
+    def test_cli_dry_run_says_what_and_why(self) -> None:
+        _edit(self.root / MARGARET_FILE, 'Margaret A. Cole', 'Margaret Anne Cole')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = index._standalone_main(
+                ['--root', str(self.root), MARGARET, '--dry-run'])
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn('Would re-read:', text)
+        self.assertIn(f'{MARGARET_FILE}: you named {MARGARET}', text)
+        self.assertIn('Nothing was changed.', text)
+
+    def test_cli_says_when_it_rebuilds_everything(self) -> None:
+        _edit(self.root / 'fha.yaml', '# fha.yaml', '# fha.yaml (edited)')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            index._standalone_main(['--root', str(self.root), '--changed'])
+        self.assertIn('Rebuilt the whole index, because the settings file fha.yaml changed',
+                      out.getvalue())
+
+    def cli(self, *args) -> tuple[int, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = index._standalone_main(['--root', str(self.root), *args])
+        return code, out.getvalue() + err.getvalue()
+
+    # ── Review round (#663) ──────────────────────────────────────────────────
+
+    def assert_falls_back(self, result, reason: str) -> None:
+        self.assertIsNotNone(result.data['fallback'], 'expected a full rebuild')
+        self.assertIn(reason, result.data['fallback'])
+        self.assert_equivalent()
+
+    def test_dry_run_leaves_the_index_file_untouched(self) -> None:
+        # A preview must not touch the file `photoindex` and the freshness
+        # checks read the time of.
+        _edit(self.root / MARGARET_FILE, 'Margaret A. Cole', 'Margaret Anne Cole')
+        db = self.root / '.cache' / 'index.sqlite'
+        before = (db.read_bytes(), db.stat().st_mtime_ns)
+        self.update(MARGARET, dry_run=True)
+        self.assertEqual((db.read_bytes(), db.stat().st_mtime_ns), before)
+
+    def test_a_copied_source_keeping_its_id_falls_back(self) -> None:
+        # A source record copied by hand as the start of a new one, its id
+        # left in place: the index holds one of the two, and only a full
+        # rebuild settles which, so the copy's edit must not take the
+        # other's claims with it.
+        roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
+        copy = self.root / 'sources/other/lodge-roster-1883-copy.md'
+        copy.write_bytes(roster.replace('c-4q2p9k3n7m', 'c-4q2p9k3n7x')
+                         .replace('c-4dx3aydmwk', 'c-4dx3aydmwx')
+                         .replace('c-bfsjthr6sy', 'c-bfsjthr6sx').encode('utf-8'))
+        index.build_index(self.root, self.config)
+        _edit(copy, 'created: 2026-06-29', 'created: 2026-06-29\n# edited')
+        self.assert_falls_back(index.update_index(self.root, self.config, changed=True),
+                               'two source records share the id s-3m7k9n2p4q')
+
+    def test_a_copied_person_keeping_its_id_falls_back(self) -> None:
+        text = (self.root / CODY_FILE).read_text(encoding='utf-8')
+        (self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md').write_bytes(
+            text.replace('Cody', 'Codie').encode('utf-8'))
+        index.build_index(self.root, self.config)
+        _edit(self.root / CODY_FILE, 'living: false', 'living: false\n# checked')
+        self.assert_falls_back(index.update_index(self.root, self.config, changed=True),
+                               'two person records share the id p-2bwevp9s1c')
+
+    def test_a_claim_id_in_two_sources_falls_back(self) -> None:
+        roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
+        block = roster[roster.index('- value: Member,'):roster.index('\n- value: Charley')]
+        (self.root / 'sources/aaa').mkdir()
+        (self.root / 'sources/aaa/lodge-copy_s-9w8v7t6s5x.md').write_bytes((
+            "---\nid: s-9w8v7t6s5x\ntitle: Lodge note copied from the roster\n"
+            "source_type: other\n---\n\n## Claims\n```yaml\n" + block + "\n```\n"
+        ).encode('utf-8'))
+        index.build_index(self.root, self.config)
+        _edit(self.root / ROSTER_FILE, 'created: 2026-06-29', 'created: 2026-06-29\n# again')
+        self.assert_falls_back(index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']),
+                               'two source records hold the claim id c-4q2p9k3n7m')
+
+    def test_a_working_answer_id_in_two_files_falls_back(self) -> None:
+        q = self.root / 'notes/questions.md'
+        q.write_bytes((q.read_text(encoding='utf-8') + (
+            '\n## Q: When did the Hartleys settle in Fairview? (shared copy)\n'
+            '- origin: human\n- status: open\n- refs: [p-cd795c61e0]\n'
+            '- id: h-3f2a8c1d04\n- guess: by 1870\n- basis: copied\n'
+            '- verify: the 1870 census\n')).encode('utf-8'))
+        index.build_index(self.root, self.config)
+        research = self.root / THOMAS_FILE.replace('_p-de957bcda1', '_research_p-de957bcda1')
+        text = research.read_text(encoding='utf-8')
+        research.write_bytes((text + '\nChecked again.\n').encode('utf-8'))
+        self.assert_falls_back(index.update_index(self.root, self.config, changed=True),
+                               'working-answer id h-3f2a8c1d04')
+
+    def test_a_source_renamed_without_its_id_is_found_by_its_id_line(self) -> None:
+        (self.root / ROSTER_FILE).rename(self.root / 'sources/other/lodge roster.md')
+        result = self.update('s-3m7k9n2p4q')
+        self.assertIn('sources/other/lodge roster.md', result.data['reread'])
+        self.assertIn('moved', result.data['reread'][ROSTER_FILE])
+        self.assert_equivalent()
+
+    def test_a_person_and_an_event_renamed_without_their_ids(self) -> None:
+        (self.root / CODY_FILE).rename(self.root / 'people/stubs/cody.md')
+        wedding = self.root / 'events/hartley-cole-wedding_e-5h4rq3mh5j.md'
+        wedding.rename(self.root / 'events/the wedding.md')
+        result = self.update(CODY, 'e-5h4rq3mh5j')
+        self.assertIn('people/stubs/cody.md', result.data['reread'])
+        self.assert_equivalent()
+
+    def test_a_dry_run_of_a_full_rebuild_previews_its_exit(self) -> None:
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: [F')
+        _edit(self.root / 'fha.yaml', '# fha.yaml', '# fha.yaml (edited)')
+        db = self.root / '.cache' / 'index.sqlite'
+        before = db.read_bytes()
+        dry, dry_text = self.cli('--changed', '--dry-run')
+        self.assertEqual(db.read_bytes(), before)
+        self.assertIn('Nothing was changed', dry_text)
+        live, _text = self.cli('--changed')
+        self.assertEqual((dry, live), (1, 1))
+
+    def test_an_unknown_id_is_reported_beside_a_place_id(self) -> None:
+        code, text = self.cli(MARGARET, 'l-7c1a9f4e22', 'p-zzzzzzzzzz', '--dry-run')
+        self.assertEqual(code, EXIT_FAILURE)
+        self.assertIn('No record has the id p-zzzzzzzzzz', text)
+        result = index.update_index(self.root, self.config,
+                                    ids=['l-7c1a9f4e22', 'p-zzzzzzzzzz'])
+        self.assertEqual(result.data['unknown_ids'], ['p-zzzzzzzzzz'])
+
+    def test_source_flag_with_dry_run_previews(self) -> None:
+        code, text = self.cli('--source', 's-3m7k9n2p4q', '--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn(f'{ROSTER_FILE}: you named s-3m7k9n2p4q', text)
+
+    def test_an_unknown_id_builds_nothing_without_a_usable_index(self) -> None:
+        # With no index, or one from older tools, a mistyped id must still
+        # be reported before the full rebuild those cases otherwise take.
+        cache = self.root / '.cache'
+        db = cache / 'index.sqlite'
+        conn = sqlite3.connect(str(db))
+        with conn:
+            conn.execute("UPDATE meta SET value='1' WHERE key='schema_version'")
+        conn.close()
+        old = db.read_bytes()
+        code, text = self.cli('p-zzzzzzzzzz')
+        self.assertEqual(code, EXIT_FAILURE)
+        self.assertIn('No record has the id p-zzzzzzzzzz', text)
+        self.assertEqual(db.read_bytes(), old)
+
+        shutil.rmtree(cache)
+        code, text = self.cli(MARGARET, 'p-zzzzzzzzzz', 'c-zzzzzzzzzz')
+        self.assertEqual(code, EXIT_FAILURE)
+        self.assertIn('p-zzzzzzzzzz, c-zzzzzzzzzz', text)
+        self.assertFalse(db.exists())
+
+        # A real id, a claim id and a renamed file are found on disk, and
+        # the full rebuild goes ahead.
+        (self.root / CODY_FILE).rename(self.root / 'people/stubs/cody.md')
+        result = index.update_index(self.root, self.config,
+                                    ids=[MARGARET, CODY, 'c-4q2p9k3n7m', 'l-7c1a9f4e22'])
+        self.assertEqual(result.data['fallback'], 'there is no index yet')
+        self.assertTrue(db.exists())
+
+    def test_a_missing_or_partial_manifest_says_so(self) -> None:
+        index_manifest_path(self.root).unlink()
+        result = index.update_index(self.root, self.config, ids=[MARGARET])
+        self.assertIn('no record of which files', result.data['fallback'])
+        index_manifest_path(self.root).unlink()
+        # The older one-source update patches together a partial list.
+        self.assertEqual(index.upsert_source(self.root, self.config, 's-3m7k9n2p4q'), 'indexed')
+        result = index.update_index(self.root, self.config, changed=True)
+        self.assertIn('is incomplete', result.data['fallback'])
+        self.assert_equivalent()
+
+    def test_nothing_changed_says_what_is_not_watched(self) -> None:
+        code, text = self.cli('--changed')
+        self.assertEqual(code, 0)
+        self.assertIn('No record file has changed since the last update', text)
+        self.assertIn('fha index s-<id>', text)
+
+    def _move_roster_claim_to_bible(self) -> Path:
+        bible = self.root / 'sources/other/castle-family-bible-register_s-7xzcj5506r.md'
+        roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
+        start = roster.index('- value: Member,')
+        block = roster[start:roster.index('\n- value:', start + 5) + 1]
+        (self.root / ROSTER_FILE).write_bytes(roster.replace(block, '').encode('utf-8'))
+        text = bible.read_text(encoding='utf-8')
+        at = text.index('```yaml\n') + len('```yaml\n')
+        bible.write_bytes((text[:at] + block + '\n' + text[at:]).encode('utf-8'))
+        return bible
+
+    def test_a_claim_refiled_to_another_source_is_followed(self) -> None:
+        # A claim cut from the lodge roster and pasted into the family Bible
+        # is a move, not a copy: both sources are re-read, no full rebuild.
+        for ids in (['c-4q2p9k3n7m'], ['s-3m7k9n2p4q']):
+            with self.subTest(ids=ids):
+                self.tearDown()
+                self.setUp()
+                bible = self._move_roster_claim_to_bible()
+                result = self.update(*ids)
+                rel = _posix_rel(bible, self.root)
+                self.assertEqual(result.data['reread'][rel],
+                                 'it now holds c-4q2p9k3n7m, which moved here')
+                self.assert_equivalent()
+
+    def test_a_question_moved_into_the_questions_file_is_followed(self) -> None:
+        research = self.root / THOMAS_FILE.replace('_p-de957bcda1', '_research_p-de957bcda1')
+        text = research.read_text(encoding='utf-8')
+        start = text.index('## Q: When did the Hartleys settle in Fairview?')
+        end = text.find('\n## ', start + 5)
+        block = text[start:] if end == -1 else text[start:end + 1]
+        research.write_bytes(text.replace(block, '').encode('utf-8'))
+        q = self.root / 'notes/questions.md'
+        q.write_bytes((q.read_text(encoding='utf-8') + '\n' + block).encode('utf-8'))
+        result = self.update(THOMAS)
+        self.assertEqual(result.data['reread']['notes/questions.md'],
+                         'it now holds h-3f2a8c1d04, which moved here')
+        self.assert_equivalent()
+
+    def test_a_copied_id_in_other_yaml_forms_falls_back(self) -> None:
+        # `id : s-…`, `"id": …` and a claim pasted as a flow mapping are the
+        # same id to YAML, so the copy must be found in each form.
+        roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
+        cases = {
+            'spaced key': ('sources/other/lodge copy.md', roster.replace(
+                'id: s-3m7k9n2p4q', 'id : s-3m7k9n2p4q', 1).replace('c-4q2p9k3n7m', 'c-4q2p9k3n7x').replace('c-4dx3aydmwk', 'c-4dx3aydmwx')
+                .replace('c-bfsjthr6sy', 'c-bfsjthr6sx'), 'share the id s-3m7k9n2p4q'),
+            'flow mapping': ('sources/aaa/lodge-note_s-9w8v7t6s5x.md', (
+                '---\nid: s-9w8v7t6s5x\ntitle: Lodge note\nsource_type: other\n---\n\n'
+                '## Claims\n```yaml\n- {"id": c-4q2p9k3n7m, value: Member, type: relationship,'
+                ' persons: [p-ajnng40q36], status: accepted, date: 1882}\n```\n'),
+                'hold the claim id c-4q2p9k3n7m'),
+        }
+        for label, (rel, text, reason) in cases.items():
+            with self.subTest(label):
+                self.tearDown()
+                self.setUp()
+                (self.root / rel).parent.mkdir(exist_ok=True)
+                (self.root / rel).write_bytes(text.encode('utf-8'))
+                index.build_index(self.root, self.config)
+                _edit(self.root / ROSTER_FILE, 'created: 2026-06-29',
+                      'created: 2026-06-29\n# again')
+                self.assert_falls_back(
+                    index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']), reason)
+
+    def test_a_corrected_transcript_is_read_by_its_source_id(self) -> None:
+        transcript = (self.root / 'documents/census/'
+                      '1880-census-fairview-hartley-household_s-4f5f215e60.txt')
+        transcript.write_bytes(transcript.read_bytes() + b'\nCorrected: a boarder.\n')
+        self.update('s-4f5f215e60')
+        self.assert_equivalent()
+
+
+if __name__ == '__main__':
+    unittest.main()
