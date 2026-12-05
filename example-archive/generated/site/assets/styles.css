@@ -932,6 +932,23 @@ a.fha-name:hover { color: var(--accent); }
 @media (max-width: 48rem) { .person-facts { grid-template-columns: minmax(0, 1fr); } }
 .family-sentences .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
 .family-sentences p:not(.facts-head) { margin: var(--space-2) 0; }
+/* The roles panel (page_sections: roles) under the family sentences, on
+   the same thick rule: one line per role, its icon, kind and years first. */
+.roles-panel .facts-head { border-bottom: var(--rule-heavy); padding-bottom: var(--space-2); }
+.roles-list { list-style: none; padding: 0; margin: 0; }
+.roles-list li { margin: var(--space-2) 0; }
+.role-kind .icon { margin-right: 0.35em; }
+.role-kind { font-weight: 700; }
+/* "Elsewhere": the person's own pages on other sites, under Key facts. */
+.elsewhere { font-size: var(--text-sm); margin: var(--space-3) 0; }
+.elsewhere-head { font-weight: 700; }
+/* The map under the timeline (page_sections: map): the family map's
+   outline in a short frame, its pins numbered in life order, with the same
+   places as a numbered list under it. */
+.person-map { margin: var(--space-4) 0; }
+.person-map h3 { margin-top: 0; }
+.person-map .map-svg { max-height: 320px; cursor: default; }
+.person-map-stops { padding-left: var(--space-5); margin: var(--space-2) 0 0; }
 
 /* The Family section's family tree: boxes in rows, up to four views chosen
    by a no-script switch (the radios and the Step-family box sit before
