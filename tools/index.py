@@ -2258,6 +2258,10 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
     son's marriage ended on the day his father died.
     """
     conn.execute('DELETE FROM relationships')
+    # The death branch below closes a marriage by either partner's id; the
+    # table's own unique index covers person_id, this one other_id.
+    conn.execute('CREATE INDEX IF NOT EXISTS _idx_relationships_spouse_lookup '
+                 'ON relationships(other_id, rel)')
 
     # Negated claims record a researched negative - "these two did NOT marry",
     # "no death record found" (SPEC §8.6). They are accepted findings, but they
@@ -2464,12 +2468,21 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
             # closing a living relative's marriage.
             subjects = vital_subjects('death', all_persons)
             for deceased_id in (pids if subjects is None else subjects):
-                conn.execute(
-                    '''UPDATE relationships SET date_end = ?
-                       WHERE rel = 'spouse' AND (person_id = ? OR other_id = ?)
-                         AND (date_end IS NULL OR date_end > ?)''',
-                    (dmin, deceased_id, deceased_id, dmin),
-                )
+                # Two statements, each on an index, where one `person_id = ?
+                # OR other_id = ?` read the whole table once per death claim:
+                # about 2,000 deaths made that most of a targeted update.
+                # A row matching both halves is set once, then left alone.
+                for column in ('person_id', 'other_id'):
+                    conn.execute(
+                        f'''UPDATE relationships SET date_end = ?
+                            WHERE {column} = ? AND rel = 'spouse'
+                              AND (date_end IS NULL OR date_end > ?)''',
+                        (dmin, deceased_id, dmin),
+                    )
+    # Built for the death lookups above only, and dropped again so that no
+    # reader's query plan, and so no row order on a page, changes (see the
+    # note on lookup indexes in _DDL).
+    conn.execute('DROP INDEX IF EXISTS _idx_relationships_spouse_lookup')
 
 
 # ── Full build ────────────────────────────────────────────────────────────────
