@@ -115,5 +115,17 @@ class ShardSplitTests(unittest.TestCase):
         self.assertEqual(got, {'test_a.py': 3.0})
 
 
+    def test_durations_from_junit_expands_a_wildcard_itself(self):
+        # PowerShell passes `junit-shard-*.xml` through unexpanded.
+        import tempfile
+        run = '<testsuite><testcase classname="tests.test_a.T" name="t" time="{}"/></testsuite>'
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'junit-shard-1.xml').write_text(run.format('2.0'), encoding='utf-8')
+            (Path(tmp) / 'junit-shard-2.xml').write_text(run.format('4.0'), encoding='utf-8')
+            got = ci_shards.durations_from_junit([str(Path(tmp) / 'junit-shard-*.xml')])
+            self.assertEqual(got, {'test_a.py': 3.0})
+            with self.assertRaises(SystemExit):
+                ci_shards.durations_from_junit([str(Path(tmp) / 'nothing-*.xml')])
+
 if __name__ == '__main__':
     unittest.main()

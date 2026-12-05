@@ -28,6 +28,7 @@ uploads (download them from the run's summary page).
 """
 
 import argparse
+import glob
 import json
 import statistics
 import sys
@@ -94,7 +95,7 @@ def durations_from_junit(paths):
     """
     totals = {}
     seen_in = {}
-    for path in paths:
+    for path in _expand_reports(paths):
         root = ET.parse(path).getroot()
         for case in root.iter('testcase'):
             parts = case.get('classname', '').split('.')
@@ -107,6 +108,26 @@ def durations_from_junit(paths):
             seen_in.setdefault(name, set()).add(str(path))
     return {name: round(secs / len(seen_in[name]), 1)
             for name, secs in sorted(totals.items())}
+
+
+def _expand_reports(paths):
+    """The report files named, with any wildcard expanded here.
+
+    PowerShell hands `junit-shard-*.xml` to a program as it is typed, so the
+    documented refresh command must expand the pattern itself or a Windows
+    maintainer gets "file not found" for reports that are right there.
+    """
+    out = []
+    for path in paths:
+        text = str(path)
+        if not Path(text).exists() and glob.has_magic(text):
+            matches = sorted(glob.glob(text))
+            if not matches:
+                raise SystemExit(f'ci_shards: no report matches {text}')
+            out.extend(matches)
+        else:
+            out.append(text)
+    return out
 
 
 def main(argv=None):
