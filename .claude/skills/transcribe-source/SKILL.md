@@ -129,7 +129,7 @@ fha process <the primary> --more <documents/…/{stem}.md> transcript
 # primary is a photo: write {stem}.md into the inbox instead
 fha process <the photo> --more <inbox/{stem}.md> transcript --dry-run
 fha process <the photo> --more <inbox/{stem}.md> transcript
-fha index                    # the words become searchable once the index has read them
+# fha process brings the index up to date itself, so the words are searchable at once
 ```
 
 `{stem}.md` becomes `{stem}-transcript_{S-id}.md`. The rule behind it: a documents-root attachment is named `{source slug}[-{copy}]-{role}_{S-id}`, and a file whose name already starts with the source's slug keeps that name with the role added, without doubling it (`{stem}-transcript.md` also files as `{stem}-transcript_{S-id}.md`). A file named anything else (`notes.md`, `page3.md`) takes the source's slug instead, so the topic in its name is lost; use the shared stem. A file that **already carries a different s-id** is refused outright ("already carries a different S-id"), and a second transcript is refused until you give it a copy letter (`transcript:b`). If the resulting filename looks wrong, **say so and stop**: a documents-root file is renamed exactly once, by `fha process`, and neither the file nor its `files:` entry is ever hand-edited afterwards.
@@ -242,7 +242,7 @@ One real archive held about 40 image-only sources carrying over a hundred accept
 ## Done when
 
 - Transcribing an image-only source in a session on `example-archive` produces a `role: transcript` companion attached by `fha process --more`, `[Page N]`-labeled in the original's pagination, ending in a single `<!-- AI-DRAFT … -->` marker, with the pass recorded as an `ai_passes:` entry.
-- After `fha index`, `fha find --text "<a phrase only in the images>"` returns the source (the phrase was unfindable before), and `fha lint` reports no W124 for it.
+- After the attach, `fha find --text "<a phrase only in the images>"` returns the source (the phrase was unfindable before), and `fha lint` reports no W124 for it.
 - A PDF carrying its own text layer is handled by `fha source extract` with no model reading, and its dump carries **no** AI marker.
 - Every contradiction between the transcript and an existing claim is an open `## Q:` block in `notes/questions.md`, and **no claim's value, status or anchor was changed**.
 - A backfill run works in confirmed batches of five sources or fewer, takes its worklist from `fha lint` each time rather than from session memory, and reports contradictions first.

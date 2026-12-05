@@ -2559,6 +2559,14 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # one build, and the human should read its name once.
     on_decode_error = undecodable_file_recorder(undecodable_files)
 
+    # The file list and times are taken BEFORE any record is read, as a
+    # targeted update takes them (`_apply_targeted`): a record written while
+    # this build runs (another session's `fha claim`, a hand edit) then reads
+    # as changed afterwards, so the index counts as stale and `fha index
+    # --changed` picks it up. Taken after the read, its new time would be
+    # stamped in beside the old content and the index would look fresh.
+    manifest_before_read = None if preview else record_path_manifest(archive_root)
+
     try:
         with conn:
             # Places. Coord-shape warnings are collected (not printed) so they
@@ -2655,17 +2663,16 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # DELETION (of a source/person/notes record) is detectable even though
     # nothing else's mtime moves when a file disappears - see _lib.py's
     # "Freshness manifests" section. A full write, not an incremental patch:
-    # this build already paid for a complete fresh listing (record_
-    # path_manifest walks the same sources/people/notes tree the build just
-    # walked), so there is nothing from the old manifest worth preserving.
+    # the listing taken before the read (above) covers the same
+    # sources/people/notes tree the build walked, so there is nothing from
+    # the old manifest worth preserving.
     # An unreadable folder during THIS build already holds the index stale
     # via newest_record_mtime's own 'now' fail-closed rule regardless of what
     # the manifest records, so no special-casing is needed here for that case
     # - it self-heals the same way the watermark does, on the next full
     # rebuild that can see the folder.
     if not preview:
-        write_path_manifest(index_manifest_path(archive_root),
-                            record_path_manifest(archive_root))
+        write_path_manifest(index_manifest_path(archive_root), manifest_before_read)
 
     # `fha index` is the one command every workflow runs right after editing
     # fha.yaml, so it is the earliest place a roots: change that orphaned
@@ -4004,6 +4011,10 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
 
 A place, fha.yaml or a tools update still needs a full rebuild; a targeted
 update does one instead when it meets one, and says why.
+
+The commands that edit records (fha claim, person, confirm, source, event,
+process, stubs) update the index themselves as they write. Run
+`fha index --changed` after editing a record by hand.
 
 The index is a disposable cache, always rebuildable from your files."""
 

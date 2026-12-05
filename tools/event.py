@@ -46,6 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (  # noqa: E402
+    index_after_write,
     EXIT_FAILURE,
     EXIT_WARNINGS,
     Result,
@@ -295,6 +296,13 @@ def _emit(result: Result) -> int:
     return result.exit_code
 
 
+def _emit_write(command: str, args: argparse.Namespace, archive_root, result: Result) -> int:
+    """Render a write verb's Result after the index catches up with what it
+    wrote (#658 write-through, `_lib.index_after_write`)."""
+    return _emit(index_after_write(result, archive_root, command=command,
+                                   dry_run=bool(getattr(args, 'dry_run', False))))
+
+
 def _root(args: argparse.Namespace, verb: str) -> Path | None:
     return resolve_root_arg(args, command=f'fha event {verb}')
 
@@ -303,7 +311,7 @@ def _cmd_new(args: argparse.Namespace) -> int:
     root = _root(args, 'new')
     if root is None:
         return EXIT_FAILURE
-    return _emit(run_event_new(
+    return _emit_write('fha event new', args, root, run_event_new(
         root, title=args.title, kind=args.kind, subjects=args.subjects, date=args.date,
         place=args.place, claims=args.claim or (), sources=args.source or (),
         people=args.person or (), dry_run=bool(args.dry_run)))
@@ -314,33 +322,35 @@ def _cmd_members(args: argparse.Namespace) -> int:
     if root is None:
         return EXIT_FAILURE
     run = run_event_add if args.event_command == 'add' else run_event_remove
-    return _emit(run(root, args.event_id, claims=args.claim or (), sources=args.source or (),
-                     people=args.person or (), dry_run=bool(args.dry_run)))
+    return _emit_write(f'fha event {args.event_command}', args, root, run(
+        root, args.event_id, claims=args.claim or (), sources=args.source or (),
+        people=args.person or (), dry_run=bool(args.dry_run)))
 
 
 def _cmd_edit(args: argparse.Namespace) -> int:
     root = _root(args, 'edit')
     if root is None:
         return EXIT_FAILURE
-    return _emit(run_event_edit(root, args.event_id, args.section.lower(), text=args.text,
-                                file_path=args.file, append=bool(args.append),
-                                dry_run=bool(args.dry_run)))
+    return _emit_write('fha event edit', args, root, run_event_edit(
+        root, args.event_id, args.section.lower(), text=args.text,
+        file_path=args.file, append=bool(args.append), dry_run=bool(args.dry_run)))
 
 
 def _cmd_note(args: argparse.Namespace) -> int:
     root = _root(args, 'note')
     if root is None:
         return EXIT_FAILURE
-    return _emit(run_event_note(root, args.event_id, args.section.lower(), args.text,
-                                dry_run=bool(args.dry_run)))
+    return _emit_write('fha event note', args, root, run_event_note(
+        root, args.event_id, args.section.lower(), args.text, dry_run=bool(args.dry_run)))
 
 
 def _cmd_edit_note(args: argparse.Namespace) -> int:
     root = _root(args, 'edit-note')
     if root is None:
         return EXIT_FAILURE
-    return _emit(run_event_edit_note(root, args.event_id, args.section.lower(),
-                                     args.old_text, args.text, dry_run=bool(args.dry_run)))
+    return _emit_write('fha event edit-note', args, root, run_event_edit_note(
+        root, args.event_id, args.section.lower(), args.old_text, args.text,
+        dry_run=bool(args.dry_run)))
 
 
 _CLI_DESCRIPTION = """\

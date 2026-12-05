@@ -71,9 +71,8 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 
 6. **Offer the hand-off, then close out.** Report the result plainly ("I pulled four facts and two stories out of the interview, and the transcript itself is untouched. The four facts are ready for you to check whenever you like.") and offer to hand off to `review-claims` right away. If the human takes the hand-off, **stop here**: review-claims' close-out (reindex, xref, view refresh, lint) covers this source, and running it twice in a row repeats work. Only when the session ends *without* an immediate review do you close out yourself:
    ```
-   fha index                     # full rebuild: this pass may have minted new person stubs, and
-                                 # `fha index --source <s-id>` reindexes only the source's claims, not
-                                 # new person records or their aliases
+   fha index --changed           # the claims were drafted straight into the source file, and any
+                                 # stubs minted with it; `--changed` re-reads every record edited
    fha lint
    ```
 

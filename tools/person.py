@@ -262,6 +262,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import yaml
 
 from _lib import (
+    index_after_write,
     relationship_nature_word,
     same_external_id,     # an Ancestry bare number and tree/number are one profile
     parse_questions,      # question entries, to check a --working-answer h-id exists
@@ -571,12 +572,16 @@ def run_set_profile_photo(
     # no instruction; `fha site` does not - it opens the index strictly and
     # stops on "index is stale" - so its half of this line has to name the
     # rebuild first. The portrait itself is read from the record either way.
+    # The index line stands alone: the command line drops it once the index
+    # has caught up with this write (`index_after_write`).
     result.add('info',
-               'Next: reload the workbench to see it on the page and in the tree '
-               '(it refreshes the index itself). To rebuild the shared site '
-               'instead, run `fha index` first, then `fha site` - a site build '
+               'Before rebuilding the shared site, run `fha index`: a site build '
                'stops rather than publish from an out-of-date index.',
                next_step='fha index')
+    result.add('info',
+               'Next: reload the workbench to see it on the page and in the tree '
+               '(it refreshes the index itself), or run `fha site` to rebuild the '
+               'shared site.')
     return result
 
 
@@ -790,19 +795,21 @@ def run_set_sex(
     # .cache/index.sqlite), and this write has just made that index stale - so
     # a bracket check run first reports the OLD placement, and --realign
     # refuses outright rather than renaming folders from stale data. Reindexing
-    # is the first step, not an afterthought.
+    # is the first step, not an afterthought. On the command line the index
+    # usually catches up in the same run (`index_after_write`), which drops
+    # the reindex line; the brackets line must read right either way.
     result.add('info',
-               'Sex decides Ahnentafel placement (father/even vs mother/odd slot). '
+               'Sex decides Ahnentafel placement (father/even vs mother/odd slot).')
+    result.add('info',
                'Next: run `fha index` so the folder numbering is worked out from '
                'the corrected record.',
                next_step='fha index')
     result.add('info',
-               'Then, if this person is a direct-line ancestor, run '
+               'If this person is a direct-line ancestor, run '
                '`fha views brackets` to check the folder numbering - '
                '`fha views brackets --realign` previews and applies any shift. '
-               'Run them in that order: brackets reads the index, so before the '
-               'rebuild it still shows the old placement and --realign will not '
-               'run at all.',
+               'Brackets reads the index, so while the index is out of date it '
+               'still shows the old placement and --realign will not run at all.',
                next_step='fha views brackets')
     return result
 
@@ -1636,9 +1643,13 @@ def run_new_from_file(
         result.note_changed(target)
         result.add('info', f"Created {fmt_id_display(pid)} ({r['name']}) - "
                            f'people/stubs/{target.name}.', path=target)
-    result.add('info', f'Next: `fha index`, then `fha person relate <p-id> '
-                       '--parent|--child|--sibling|--spouse <p-id2>` to tie them to family.',
+    # Two lines, so the command line can drop the first once the index has
+    # caught up with these records itself (`index_after_write`).
+    result.add('info', 'Next: run `fha index` so the new people are in the index.',
                next_step='fha index')
+    result.add('info', 'To tie each one to family, run `fha person relate <p-id> '
+                       '--parent|--child|--sibling|--spouse <p-id2>`.',
+               next_step='fha person relate')
     return result
 
 
@@ -4017,6 +4028,13 @@ def _emit(result: Result) -> int:
     return result.exit_code
 
 
+def _emit_write(command: str, args: argparse.Namespace, archive_root, result: Result) -> int:
+    """Render a write verb's Result after the index catches up with what it
+    wrote (#658 write-through, `_lib.index_after_write`)."""
+    return _emit(index_after_write(result, archive_root, command=command,
+                                   dry_run=bool(getattr(args, 'dry_run', False))))
+
+
 def _cmd_new(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person new')
     if archive_root is None:
@@ -4032,14 +4050,14 @@ def _cmd_new(args: argparse.Namespace) -> int:
                   "file's columns (name, sex, surname, separated by tabs) instead of "
                   f'{" ".join(per_person) or "a NAME"}.', file=sys.stderr)
             return EXIT_ERRORS
-        return _emit(run_new_from_file(
+        return _emit_write('fha person new', args, archive_root, run_new_from_file(
             archive_root, from_file, force=bool(getattr(args, 'force', False)),
             dry_run=bool(getattr(args, 'dry_run', False))))
     if not args.name:
         print('ERROR: a name is required - e.g. `fha person new "Jane Doe"`, or '
               '`fha person new --from-file people.tsv` for a list.', file=sys.stderr)
         return EXIT_ERRORS
-    return _emit(run_new(
+    return _emit_write('fha person new', args, archive_root, run_new(
         archive_root, name=args.name, sex=args.sex, gender=args.gender,
         birth=args.birth, death=args.death,
         birth_place=getattr(args, 'birth_place', None),
@@ -4053,7 +4071,7 @@ def _cmd_set_living(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person set-living')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_set_living(
+    return _emit_write('fha person set-living', args, archive_root, run_set_living(
         archive_root, person_id=args.person_id, value=args.value,
         dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -4062,7 +4080,7 @@ def _cmd_set_profile_photo(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person set-profile-photo')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_set_profile_photo(
+    return _emit_write('fha person set-profile-photo', args, archive_root, run_set_profile_photo(
         archive_root, person_id=args.person_id, value=args.value,
         dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -4071,7 +4089,7 @@ def _cmd_set_sex(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person set-sex')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_set_sex(
+    return _emit_write('fha person set-sex', args, archive_root, run_set_sex(
         archive_root, person_id=args.person_id, value=args.value,
         dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -4080,7 +4098,7 @@ def _cmd_set_external_id(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person set-external-id')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_set_external_id(
+    return _emit_write('fha person set-external-id', args, archive_root, run_set_external_id(
         archive_root, person_id=args.person_id, key=args.key, value=args.value,
         replace=bool(getattr(args, 'replace', False)),
         dry_run=bool(getattr(args, 'dry_run', False))))
@@ -4090,7 +4108,7 @@ def _cmd_promote(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person promote')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_promote(
+    return _emit_write('fha person promote', args, archive_root, run_promote(
         archive_root, person_id=args.person_id,
         into=getattr(args, 'into', None),
         dry_run=bool(getattr(args, 'dry_run', False))))
@@ -4100,7 +4118,7 @@ def _cmd_rename(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person rename')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_rename(
+    return _emit_write('fha person rename', args, archive_root, run_rename(
         archive_root, person_id=args.person_id, new_name=args.new_name,
         keep_variant=bool(getattr(args, 'keep_variant', False)),
         surname=getattr(args, 'surname', None),
@@ -4124,7 +4142,7 @@ def _cmd_relate(args: argparse.Namespace) -> int:
         print('ERROR: pick exactly one of --parent, --child, --sibling, --spouse.',
               file=sys.stderr)
         return EXIT_FAILURE
-    return _emit(run_relate(
+    return _emit_write('fha person relate', args, archive_root, run_relate(
         archive_root, person_id=args.person_id, relation_type=relation_type,
         target_id=target_id, subtype=args.subtype, reciprocal=bool(args.reciprocal),
         dry_run=bool(getattr(args, 'dry_run', False)),
@@ -4135,7 +4153,7 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person estimate')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_estimate(
+    return _emit_write('fha person estimate', args, archive_root, run_estimate(
         archive_root, person_id=args.person_id, birth=args.birth, death=args.death,
         birth_place=getattr(args, 'birth_place', None),
         death_place=getattr(args, 'death_place', None),
@@ -4146,7 +4164,7 @@ def _cmd_edit(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person edit')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_edit(
+    return _emit_write('fha person edit', args, archive_root, run_edit(
         archive_root, person_id=args.person_id, section=args.section,
         text=args.text, file_path=args.file, append=bool(args.append),
         dry_run=bool(getattr(args, 'dry_run', False))))
@@ -4156,7 +4174,7 @@ def _cmd_note(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person note')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_note(
+    return _emit_write('fha person note', args, archive_root, run_note(
         archive_root, person_id=args.person_id, section=args.section,
         text=args.text, dry_run=bool(getattr(args, 'dry_run', False))))
 
@@ -4165,7 +4183,7 @@ def _cmd_edit_note(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person edit-note')
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit(run_edit_note(
+    return _emit_write('fha person edit-note', args, archive_root, run_edit_note(
         archive_root, person_id=args.person_id, section=args.section,
         old_text=args.old_text, text=args.text,
         dry_run=bool(getattr(args, 'dry_run', False))))
@@ -4342,10 +4360,11 @@ def _add_set_sex_arguments(sub: argparse._SubParsersAction) -> None:
         help="Set or correct a person's sex: (M | F | intersex | unknown).",
         description='Set a person\'s sex: field. The numbered family-tree folders '
                     '(Ahnentafel numbering) read it to place a parent in the father or mother slot. '
-                    'A change ends with the reminder to run `fha index`, then '
-                    '`fha views brackets` (`--realign` applies any folder-number '
-                    'shift). brackets reads the placement out of the index, so '
-                    'the rebuild comes first.',
+                    'A change ends with the reminder to run `fha views brackets` '
+                    '(`--realign` applies any folder-number shift). brackets reads '
+                    'the placement out of the index, which this command brings up '
+                    'to date itself when it can; when it cannot, it says to run '
+                    '`fha index` first.',
     )
     sp.add_argument('person_id', metavar='p-id',
                     help='The person to update (e.g. p-2b3c4d5e6f).')

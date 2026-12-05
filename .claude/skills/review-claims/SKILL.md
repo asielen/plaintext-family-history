@@ -90,13 +90,8 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    - a claim that names several people without giving each a part: ask who the event is about and what the others were, write the `roles:` map (`deceased:` / `child:` / `spouse:` plus `parent:`, `informant:`, `witness:` …) by hand, then accept again. If he wants a death accepted but the person kept out of exports anyway, accept with `--keep-living` (re-accepting that claim later never changes the flag). If he moves a death he accepted earlier to rejected/disputed, or parks it, `fha claim` warns that the person is still marked as no longer living; the flag is never put back on its own. Ask him ("Should Ada go back to unknown, so she's kept out of exports again?") and only on his yes run `fha person set-living <p-id> unknown`.
 
    If a **relationship, marriage or birth claim was accepted**, the accept itself wrote the matching `relationships:` entry on each person it connects whose record already keeps that list, and `fha claim` prints one line per record ("Thomas Hartley's record now lists Margaret Cole as a parent"). Rejecting, disputing or superseding one, or parking an accepted one at suggested, takes the claim back out of those entries, and never deletes an entry. When `fha claim` says a record "still lists" someone "with no evidence now", tell him, and remove that entry only on his say-so. **Report those lines plainly and never hand-edit `relationships:` for them.** A record with no `relationships:` list is left alone on purpose. If `fha claim` warns that a record could not be edited safely, show him the entry it names and add it only on his yes; `fha lint --fix-applied --dry-run` then `fha lint --fix-applied` writes any entry still missing.
+   Each `fha claim` write brings the index up to date itself and says so ("The search index is up to date with this change."). Reindex only when a write said otherwise: after "the index catches up when you run `fha index --changed`" (another fha command was busy), run `fha index --changed`; after a "run `fha index`" reminder (no index yet, or a place was registered), run `fha index`. Do the same if you or he edited a record by hand this session.
    ```
-   fha index                      # full rebuild: if this pass minted new people/places (a
-                                  # process-source / mine-transcript hand-off usually does), `--source`
-                                  # reindexes only the source's claims, NOT new person/place records or
-                                  # their aliases, so xref / find --related would run on stale person
-                                  # data. Reserve `fha index --source <s-id>` for a status-only pass
-                                  # that created no people or places.
    fha xref                       # surface new corroboration / contradiction across sources
    ```
    If `fha xref` proposes a link, present it plainly ("This now agrees with the 1871 marriage notice. Want to record that they back each other up?") and act on his pick.
@@ -106,10 +101,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    fha confirm xref <c-a> <c-b> --as corroborates --dry-run   # preview first (writes both sources)
    fha confirm xref <c-a> <c-b> --as corroborates             # or: --as contradicts
    ```
-   A `--as contradicts` confirm automatically spawns the open question that keeps lint **E009** satisfied ("a `contradicts:` link with no open question"), so you don't hand-write that question. When he wants help deciding which of the two is right, hand off to `weigh-evidence`. If you confirmed **any** xref link, **reindex again** before the view refresh below. `fha confirm xref` writes the `corroborates:`/`contradicts:` links into both sources but does not reindex, so `claim_links` (read by `fha find --related`, xref dedup, and the report's corroboration/discovery sections) would otherwise stay stale for the rest of the session:
-   ```
-   fha index
-   ```
+   A `--as contradicts` confirm automatically spawns the open question that keeps lint **E009** satisfied ("a `contradicts:` link with no open question"), so you don't hand-write that question. When he wants help deciding which of the two is right, hand off to `weigh-evidence`. `fha confirm xref` brings the index up to date with both sources itself, under the same rule as `fha claim` above.
 
 6. **Refresh the touched people's views quietly, without asking.** The session changed what the generated views show: an accepted claim leaves the timeline's "unreviewed" tail and joins the draft-queue's writing backlog. Name **every** person in a claim decided this session, curated or still a stub, in one run:
    ```
@@ -143,7 +135,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
      If he says it was not one event, `fha confirm event <key> --dismiss --dry-run`, then apply, and the report stops offering it.
    - **Neither**, but the claims clearly fit one happening → the same offer and the same question, written with `fha event new --title … --kind … --subjects … --claim c-a --claim c-b --dry-run`, then without `--dry-run`.
 
-   **Never guess `subjects:`.** Whose event it is decides whether a shared site may show it at all (SPEC §21a), so it comes from his answer and nothing else. This write lands after the done-gate, so a yes reopens the close-out: `fha index`, then `fha lint` again (it checks the event's date and place against its claims). An event holds no fact of its own, so a "no" loses nothing: the claims stay as they are.
+   **Never guess `subjects:`.** Whose event it is decides whether a shared site may show it at all (SPEC §21a), so it comes from his answer and nothing else. This write lands after the done-gate, so a yes reopens the close-out: `fha lint` again (the event write brings the index up to date itself) (it checks the event's date and place against its claims). An event holds no fact of its own, so a "no" loses nothing: the claims stay as they are.
 
    **Places.** A review pass that just accepted a batch of claims is when a place-text cluster crosses its threshold, so check for it here instead of leaving it for a session that may never come back to it. It reads the index step 5 just rebuilt, and it counts exactly the statuses this pass just moved: the detector groups `accepted` claims only, so what he accepted a moment ago is in the list and anything still `suggested` is not.
    ```
@@ -197,12 +189,12 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
 
 ## Done when
 
-- Walking a source's suggested claims in a session on `example-archive` produces **one stated human decision per claim** and the matching writes: **one `fha claim` write per individual decision, one batch `fha claim c-a c-b … --status X` write per grouped same-status decision** (field edits always one call per claim), a reindex (full `fha index` when the pass minted new people, else `--source`), an `fha xref` pass, one `fha views refresh --around <p-id> …` run naming every person touched (curated or stub), and a final `fha lint`.
+- Walking a source's suggested claims in a session on `example-archive` produces **one stated human decision per claim** and the matching writes: **one `fha claim` write per individual decision, one batch `fha claim c-a c-b … --status X` write per grouped same-status decision** (field edits always one call per claim), an index each write kept up to date itself (a separate `fha index --changed` or `fha index` only where a write's own message asked for one), an `fha xref` pass, one `fha views refresh --around <p-id> …` run naming every person touched (curated or stub), and a final `fha lint`.
 - **Every claim presented carried its source link** (the anchored file path first, the `[[s-id]]` token in parentheses) in whichever review style the session used.
 - **No** claim reaches `accepted` without an explicit human decision in the transcript; every accepted claim carries a `reviewed:` date (post-run `fha lint` shows no **E006**).
 - A contradiction surfaced by xref ends in `fha confirm xref … --as contradicts`, leaving the archive **E009**-clean.
 - A parked claim stays `suggested` with a `reviewed:` date; no claim is written at any other "pending" status.
 - The park offer (a SPEC §17b `## Q:` entry, with `id`/`guess`/`basis`/`verify` when he voiced a guess), the promotion nudge (`fha person promote` + `write-biography` hand-off), and the place nudge (`fha confirm place`, when the largest `fha places candidates` cluster holding a claim decided on this session is at or over 10 claims, and its town has been looked up first) fired **only on explicit yeses**; without one, nothing was written or run.
-- An event nudge fired only when accepted claims of this session fit one happening, asked him whose event it is before any write, and wrote through `fha event` or `fha confirm event` on his yes alone, followed by `fha index` and `fha lint`.
+- An event nudge fired only when accepted claims of this session fit one happening, asked him whose event it is before any write, and wrote through `fha event` or `fha confirm event` on his yes alone (each brings the index up to date itself), followed by `fha lint`.
 - A place nudge that *did* fire ends on a reopened close-out: `fha index`, `fha places lint` adding no new finding, and `fha lint` re-run over the registry and the relinked claims.
 - `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).

@@ -123,6 +123,10 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
 A place, fha.yaml or a tools update still needs a full rebuild; a targeted
 update does one instead when it meets one, and says why.
 
+The commands that edit records (fha claim, person, confirm, source, event,
+process, stubs) update the index themselves as they write. Run
+`fha index --changed` after editing a record by hand.
+
 The index is a disposable cache, always rebuildable from your files.
 ```
 
@@ -1846,7 +1850,7 @@ Set a person's profile_photo: field (a filename, path, or s-id), resolved lenien
 Set or correct a person's sex: (M \| F \| intersex \| unknown).
 
 ```text
-Set a person's sex: field. The numbered family-tree folders (Ahnentafel numbering) read it to place a parent in the father or mother slot. A change ends with the reminder to run `fha index`, then `fha views brackets` (`--realign` applies any folder-number shift). brackets reads the placement out of the index, so the rebuild comes first.
+Set a person's sex: field. The numbered family-tree folders (Ahnentafel numbering) read it to place a parent in the father or mother slot. A change ends with the reminder to run `fha views brackets` (`--realign` applies any folder-number shift). brackets reads the placement out of the index, which this command brings up to date itself when it can; when it cannot, it says to run `fha index` first.
 ```
 
 | Argument | What it does |
@@ -2222,7 +2226,7 @@ record's aliases:, so every old link still finds it, and a merged_from:
 entry lists what moved.
 
 Refused, with nothing written, when the two records' accepted claims are
-about different people. Preview first with --dry-run, then run `fha index`.
+about different people. Preview first with --dry-run.
 ```
 
 | Argument | What it does |
