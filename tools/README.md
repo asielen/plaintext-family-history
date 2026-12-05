@@ -69,10 +69,10 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 
 From the repo root: `py -3.14 -m pytest tests -q`. Each tool has a `tests/test_<tool>.py`; `example-archive/` is the shared fixture.
 
-The whole suite takes about fifteen minutes one test at a time. To run it on every CPU core instead, install `pytest-xdist` once (`py -3.14 -m pip install pytest-xdist`) and add `-n auto --dist loadfile`:
+One test at a time, the whole suite takes about an hour on a Windows machine. Spread over every CPU core it takes about ten minutes: install `pytest-xdist` once (`py -3.14 -m pip install pytest-xdist`) and add `-n auto --dist loadscope`:
 
 ```
-py -3.14 -m pytest tests -q -n auto --dist loadfile
+py -3.14 -m pytest tests -q -n auto --dist loadscope
 ```
 
-`--dist loadfile` keeps each test file on one worker, so a file's shared setup is built once. CI runs the suite this way. A test that writes to a fixed path (the system temp folder, a fixed port, a file in the repo) can collide with another worker, so give each test its own temp folder or port 0.
+`--dist loadscope` keeps each test class on one worker, so a class's shared setup (`setUpClass`) is built once. CI runs the suite this way. A test that writes to a fixed path (the system temp folder, a fixed port, a file in the repo) can collide with another worker, so give each test its own temp folder or port 0.

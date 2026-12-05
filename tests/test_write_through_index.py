@@ -87,8 +87,12 @@ def _built_archive() -> Path:
 
 
 def tearDownModule() -> None:  # noqa: N802 - unittest hook
+    # Forget the copy as well as deleting it: a parallel run can tear this
+    # module down and later hand the same worker more of its tests.
+    global _BUILT, _BUILT_TMP
     if _BUILT_TMP is not None:
         _BUILT_TMP.cleanup()
+    _BUILT = _BUILT_TMP = None
 
 
 class _ArchiveCase(unittest.TestCase):

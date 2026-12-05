@@ -34,8 +34,9 @@ jobs:
       # exiftool and node are deliberately absent: the suite degrades the
       # photo/exif paths gracefully and the browser-companion JS tests are
       # hand-run (documented in browser-companion/README.md).
-      # -n auto runs one worker per CPU. --dist loadfile keeps each test
-      # file on one worker, so a file's setUpClass fixtures are built once.
+      # -n auto runs one worker per CPU. --dist loadscope keeps each test
+      # class on one worker, so a class's setUpClass fixture is built once,
+      # while a big file's classes still spread across workers.
       # --durations=25 keeps the slowest tests visible in every log.
       - name: Run the suite
-        run: python -m pytest tests/ -q -n auto --dist loadfile --durations=25
+        run: python -m pytest tests/ -q -n auto --dist loadscope --durations=25
