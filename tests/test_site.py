@@ -1387,25 +1387,49 @@ class PersonPageTests(_Base):
         self.assertNotIn('C-4kx9m2p7qr', html)
 
     def _legend(self, html):
-        """The date-notation legend paragraph on a built page, tag to tag.
+        """The date-notation legend paragraph on dates.html, tag to tag.
 
         Sliced exactly, rather than by a fixed character window, so a longer
         legend cannot quietly push a notation out of what the assertions can
-        see - and so an assertion can never pass on text that belongs to some
-        other part of the footer.
+        see.
         """
         self.assertIn('<p class="date-notation-note">', html)
         start = html.index('<p class="date-notation-note">')
-        # Exactly one legend per page: it lives in base.html's shared footer.
         self.assertNotIn('<p class="date-notation-note">', html[start + 1:])
         return html[start:html.index('</p>', start)]
 
-    def test_date_notation_legend_reachable_from_person_page(self):
+    def _date_link_target(self, relpath):
+        """The page a built page's "How to read the dates" line opens,
+        resolved from that page's own folder the way a browser opening the
+        site from a folder would. Exactly one such line per page."""
+        import re
+        html = self._read(relpath)
+        links = re.findall(r'<p class="date-notation-link"><a href="([^"]+)">How to read the dates</a></p>', html)
+        self.assertEqual(len(links), 1, relpath)
+        page = (self.out_dir / relpath).parent / links[0]
+        self.assertTrue(page.resolve().is_file(), f'{relpath} links to a missing {links[0]}')
+        return page.resolve()
+
+    def test_ordinary_pages_link_the_date_notation_instead_of_repeating_it(self):
+        # #489: the full paragraph used to fill the foot of every page. Each
+        # page now carries one short line that opens the explanation, and the
+        # link works from every folder depth.
+        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_claim('c-1111111111', 's-1111111111', 'death', 'Died',
+                         status='accepted', date_edtf='1891~', persons=('p-aaaaaaaaaa',))
+        self._run()
+        dates = (self.out_dir / 'dates.html').resolve()
+        for rel in ('index.html', 'persons/p-aaaaaaaaaa.html', 'sources/s-1111111111.html'):
+            html = self._read(rel)
+            self.assertNotIn('date-notation-note', html, rel)
+            self.assertNotIn('how certain they are', html, rel)
+            self.assertEqual(self._date_link_target(rel), dates, rel)
+        self.assertIn('id="how-to-read-the-dates"', self._read('dates.html'))
+
+    def test_date_notation_legend_on_its_own_page_explains_the_marks(self):
         # #131: a person page that actually shows the shorthand (~ / X / /)
-        # must sit on a page that also explains it - the legend lives in the
-        # shared footer (base.html), so every page that extends it carries
-        # the explanation regardless of which notation that particular page
-        # happens to use.
+        # links to a page that explains it.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
         self._seed_claim('c-1111111111', 's-1111111111', 'death', 'Died',
@@ -1413,7 +1437,8 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('1891~', html)          # the notation really is on this page, as written
-        legend = self._legend(html)
+        self._date_link_target('persons/p-aaaaaaaaaa.html')
+        legend = self._legend(self._read('dates.html'))
         self.assertIn('~', legend)
         self.assertIn('193X', legend)         # the decade form, shown by example
         self.assertIn('decade', legend)
@@ -1439,25 +1464,32 @@ class PersonPageTests(_Base):
                              status='accepted', date_edtf=edtf, persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        legend = self._legend(html)
+        legend = self._legend(self._read('dates.html'))
         for edtf, mark in (('1850~', '~'), ('1850?', '?'), ('185X', 'X'),
-                           ('[..1920]', '[..'), ('1871-02/1871-03', '/')):
+                           ('[..1920]', '[..'), ('[1920..]', '..]'),
+                           ('1871-02/1871-03', '/')):
             # The page shows the stored form as written ...
-            self.assertIn(edtf, html, f'{edtf} is not rendered on the page')
+            if edtf != '[1920..]':
+                self.assertIn(edtf, html, f'{edtf} is not rendered on the page')
             # ... so the legend has to account for its mark.
             self.assertIn(mark, legend, f'the legend never explains {mark!r} ({edtf})')
         # The two hedges mean different things (SPEC 11 lists Circa and
         # Uncertain as separate rows); the legend must not collapse them.
         self.assertIn('confirmed', legend)
         self.assertIn('before', legend)
+        self.assertIn('after', legend)
 
-    def test_date_notation_legend_also_reaches_source_and_home_pages(self):
-        # The legend is shared footer markup (base.html), not a person-page
-        # special case - it travels to every page that extends base.html.
+    def test_date_notation_link_reaches_source_home_and_workbench_pages(self):
+        # The link is shared footer markup (base.html), so it travels to every
+        # page that extends base.html, the workbench's included.
         self._seed_source('s-1111111111', 'A Source')
         self._run(linked=True)
-        self._legend(self._read('sources/s-1111111111.html'))
-        self._legend(self._read('index.html'))
+        self._date_link_target('sources/s-1111111111.html')
+        self._date_link_target('index.html')
+        # The explanation page does not link to itself.
+        self.assertNotIn('date-notation-link', self._read('dates.html'))
+        self._run(workbench=True)
+        self._date_link_target('sources/s-1111111111.html')
 
     def test_alt_names_and_tags_in_header(self):
         self._seed_person(

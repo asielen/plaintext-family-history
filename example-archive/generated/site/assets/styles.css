@@ -776,6 +776,9 @@ table.claims th, table.claims td { border: none; border-bottom: 1px solid var(--
 table.claims thead th { background: none; border-bottom: 1px solid var(--rule);
                font-family: var(--font-sans); font-weight: 700; font-size: var(--text-sm);
                color: var(--ink); vertical-align: bottom; }
+/* A date never breaks mid-date ("1955-" over "03-15"): its column keeps
+   the whole date on one line and the long text columns take the slack. */
+table.claims .date-cell { white-space: nowrap; }
 /* On a phone a wide table scrolls sideways inside its own box. */
 @media (max-width: 40rem) { table.claims { display: block; overflow-x: auto; } }
 
