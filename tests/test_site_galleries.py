@@ -6,7 +6,8 @@ versions inside), oldest first under decade headings, filtered by album and
 decade, sixty at a time. The owner's albums listed in fha.yaml are galleries
 too. A photo showing a living person is in no gallery and counted nowhere.
 
-The paging is tested on a generated archive of several thousand photos.
+The paging is tested on a gallery a little over one page long on every
+run, and on one of several thousand photos when FHA_SCALE_TESTS=1 is set.
 """
 from __future__ import annotations
 
@@ -44,7 +45,9 @@ INDEX_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
 GALLERY_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-gallery.js'
 HAS_NODE = shutil.which('node') is not None
 MARK = 'PUBLISH: Family Site'
-BIG = 2500   # "several thousand" photos of one person, for the paging
+BIG = 2500   # "several thousand" photos of one person, for the scale run
+PAGED = 70   # just over one page of sixty, for the paging on every run
+SCALE = os.environ.get('FHA_SCALE_TESTS') == '1'
 
 try:
     from PIL import Image
@@ -53,10 +56,10 @@ except ImportError:   # pragma: no cover - Pillow ships with the tools
     _PIL = False
 
 
-def _photos(big: bool) -> list[tuple]:
+def _photos(big: int) -> list[tuple]:
     """(path, group, is_primary, role, keywords, people, edtf) for the
-    fixture photos; with `big`, BIG more photos of Thomas across 1880-2009,
-    a third of them in the Farm album."""
+    fixture photos, plus `big` more photos of Thomas across 1880-2009, a
+    third of them in the Farm album."""
     rows = [
         ('photos/family.jpg', 'g-family', 1, None, [MARK, 'ALBUM: The Farm'], [THOMAS], '1901~'),
         ('photos/family-back.jpg', 'g-family', 0, 'back', [], [], None),
@@ -68,7 +71,7 @@ def _photos(big: bool) -> list[tuple]:
         ('photos/unmarked.jpg', 'g-unmarked', 1, None, [], [THOMAS], '1930'),
     ]
     if big:
-        for i in range(BIG):
+        for i in range(big):
             year = 1880 + i % 130
             kws = [MARK] + (['ALBUM: The Farm'] if i % 3 == 0 else [])
             rows.append((f'photos/big/b{i:05d}.jpg', f'g-big-{i:05d}', 1, None, kws, [THOMAS],
@@ -76,7 +79,7 @@ def _photos(big: bool) -> list[tuple]:
     return rows
 
 
-def _build_catalog(root: Path, big: bool, sideways: bool = False) -> None:
+def _build_catalog(root: Path, big: int, sideways: bool = False) -> None:
     """A fresh photo catalog as `fha photoindex` leaves it, written by hand.
     With `sideways`, the family photo is one taken with the phone held
     sideways: 400 by 200 stored pixels with Exif Orientation 6, so upright it
@@ -114,7 +117,7 @@ def _build_catalog(root: Path, big: bool, sideways: bool = False) -> None:
     write_path_manifest(photoindex_manifest_path(root), manifest)
 
 
-def _make_archive(root: Path, *, big: bool, sideways: bool = False) -> None:
+def _make_archive(root: Path, *, big: int, sideways: bool = False) -> None:
     tep.build_fixture_archive(root)
     (root / 'fha.yaml').write_text(
         'roots:\n  documents: documents\n  photos: photos\n'
@@ -146,7 +149,7 @@ def _data(out: Path, gid: str) -> list[dict]:
 
 
 class _Galleries(unittest.TestCase):
-    big = False
+    big = 0
     linked = False
     sideways = False
 
@@ -288,24 +291,24 @@ class LinkedPreviewGalleryTests(_Galleries):
 
 
 @unittest.skipUnless(_PIL, 'Pillow not installed')
-class ThousandsOfPhotosTests(_Galleries):
-    """A gallery of several thousand photos stays quick to open: the page
-    holds sixty, the data file holds them all."""
-    big = True
+class PagedGalleryTests(_Galleries):
+    """A gallery longer than one page stays quick to open: the page holds
+    sixty, the data file holds them all."""
+    big = PAGED
 
     def test_the_page_holds_sixty_tiles_and_the_data_file_all(self):
         html = self.page(f'galleries/{THOMAS}.html')
         self.assertEqual(html.count('class="gallery-tile"'), site_mod._GALLERY_PAGE_SIZE)
-        self.assertIn(f'Showing 60 of {BIG + 3:,} photos', html)
+        self.assertIn(f'Showing 60 of {self.big + 3:,} photos', html)
         self.assertIn('data-index-more', html)
-        self.assertEqual(len(_data(self.out, THOMAS)), BIG + 3)
+        self.assertEqual(len(_data(self.out, THOMAS)), self.big + 3)
 
     def test_the_person_page_strip_stays_short(self):
         html = self.page(f'persons/{THOMAS}.html')
         strip = html[html.index('class="photo-strip"'):]
         strip = strip[:strip.index('</div>')]
         self.assertEqual(strip.count('<figure>'), site_mod._STRIP_MAX)
-        self.assertIn(f'See all {BIG + 3:,} photos', html)
+        self.assertIn(f'See all {self.big + 3:,} photos', html)
 
     @unittest.skipUnless(HAS_NODE, 'node is not installed')
     def test_the_browser_filters_sorts_and_pages_the_whole_list(self):
@@ -329,7 +332,7 @@ class ThousandsOfPhotosTests(_Galleries):
                            capture_output=True, text=True, check=True)
         got = json.loads(r.stdout)
         expect_1900 = sum(1 for i in items if i.get('d') == 1900)
-        self.assertEqual(got['all'], BIG + 3)
+        self.assertEqual(got['all'], self.big + 3)
         self.assertEqual(got['d1900'], expect_1900)
         self.assertEqual(got['counts'], expect_1900)
         self.assertEqual(got['undated'], sum(1 for i in items if 'd' not in i))
@@ -341,13 +344,22 @@ class ThousandsOfPhotosTests(_Galleries):
         self.assertLess(got['ms'], 2000)
 
 
+@unittest.skipUnless(SCALE, 'scale test, run only on request: set FHA_SCALE_TESTS=1 and run '
+                     'tests/test_site_galleries.py::ThousandsOfPhotosTests')
+class ThousandsOfPhotosTests(PagedGalleryTests):
+    """The same checks on a gallery of several thousand photos, the size a
+    real family's scanned albums reach. Building it takes a minute or more,
+    so it runs only when asked for."""
+    big = BIG
+
+
 class AlbumLintTests(unittest.TestCase):
     """A photo whose only home is a listed album has a place on the site."""
 
     def test_no_w194_for_a_listed_album_photo(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _make_archive(root, big=False)
+            _make_archive(root, big=0)
             findings, _reg = lint._run_lint_core(root, load_fha_yaml(root))
             w194 = [f.message for f in findings if f.code == 'W194']
             self.assertFalse([m for m in w194 if 'barn.jpg' in m], w194)

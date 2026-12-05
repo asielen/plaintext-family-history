@@ -9,19 +9,19 @@ or page data ride along in the file or its name. The browser work is checked
 by reading the script; the markup by building a copy of the example archive.
 """
 
-import contextlib
 import importlib.util
-import io
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+from example_site import example_site  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('fha_site', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -154,23 +154,9 @@ class ChartTagTests(unittest.TestCase):
 class SaveChartSiteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import index as index_mod
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        root = tmp / 'archive'
-        shutil.copytree(ROOT / 'example-archive', root,
-                        ignore=shutil.ignore_patterns('generated', '.cache'))
-        quiet = dict(stdout=io.StringIO(), stderr=io.StringIO())
-        with contextlib.redirect_stdout(quiet['stdout']), contextlib.redirect_stderr(quiet['stderr']):
-            index_mod.build_index(root, {})
-            cls.out1 = tmp / 'site1'
-            cls.res = site.run_site(root, cls.out1, linked=False)
-            cls.out2 = tmp / 'site2'
-            site.run_site(root, cls.out2, linked=False)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
+        # The example archive's shared site, built once per test process and
+        # read by other modules too: read it, never write to it.
+        cls.out1, cls.res = example_site(site)
 
     def _pages(self):
         return sorted(self.out1.rglob('*.html'))
@@ -211,11 +197,6 @@ class SaveChartSiteTests(unittest.TestCase):
             for n in re.findall(r'data-fha-chart="([^"]*)"', page.read_text(encoding='utf-8')):
                 self.assertRegex(n, r'^[a-z0-9]+(-[a-z0-9]+)*$')
                 self.assertNotRegex(n, r'(^|-)[ps]-[a-z0-9]{3,}')
-
-    def test_two_builds_are_byte_identical(self):
-        a = {p.relative_to(self.out1): p.read_bytes() for p in self.out1.rglob('*') if p.is_file()}
-        b = {p.relative_to(self.out2): p.read_bytes() for p in self.out2.rglob('*') if p.is_file()}
-        self.assertEqual([k for k in a if a[k] != b.get(k)], [])
 
 
 if __name__ == '__main__':

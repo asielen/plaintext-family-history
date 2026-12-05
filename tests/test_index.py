@@ -1829,99 +1829,38 @@ class IndexSchemaVersionV8BumpTests(unittest.TestCase):
         self.assertEqual(version[0], str(index.INDEX_SCHEMA_VERSION))
 
 
-class IndexSchemaVersionV9BumpTests(unittest.TestCase):
-    """#266: `claim_persons.role` now holds every role a person carries, so
-    the mother listed as `informant:` before `parent:` gets her parent edge.
-    A v8 cache's `relationships` rows were derived from the first role only,
-    and updating the tools touches no record file, so only the schema bump
-    makes every index-reading tool refuse that cache until `fha index` runs."""
+class IndexSchemaVersionOldStampTests(unittest.TestCase):
+    """Each of these schema bumps changed which rows `fha index` writes, and
+    updating the tools touches no record file, so only the bump makes every
+    index-reading tool refuse an older cache until `fha index` runs:
 
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name)
-        (self.root / '.cache').mkdir(parents=True)
-        self.db_path = self.root / '.cache' / 'index.sqlite'
-        conn = sqlite3.connect(str(self.db_path))
-        conn.executescript(_V7_SCHEMA_STAMP_SQL.replace("'7'", "'8'")
-                           .replace('user_version=7', 'user_version=8'))
-        conn.commit()
-        conn.close()
+    - 8 -> 9 (#266): `claim_persons.role` holds every role a person carries,
+      so the mother listed as `informant:` before `parent:` gets her parent
+      edge. A v8 cache's `relationships` came from the first role only.
+    - 10 -> 11: a claim written `mother:` or `wife:` derives a family-tree
+      edge. A v10 cache's `relationships` were built before that.
+    - 11 -> 12 (SPEC §9, #304): a claim naming a merged person is written
+      under the survivor. A v11 cache keeps those rows under the tombstone,
+      off the survivor's timeline and tree.
 
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
+    A cache stamped with each of those versions must read as old."""
 
-    def test_v8_stamped_cache_reads_as_old_schema(self) -> None:
-        status, _detail = sqlite_cache_schema_status(
-            self.db_path, index.INDEX_SCHEMA_VERSION,
-            ('persons', 'sources', 'claims'))
-        self.assertEqual(status, 'old-schema')
-
-    def test_open_index_db_refuses_the_stale_v8_cache(self) -> None:
-        self.assertIsNone(open_index_db(
-            self.root, ('persons', 'sources', 'claims'), strict=True))
-
-
-class IndexSchemaVersionV11BumpTests(unittest.TestCase):
-    """A claim written `mother:` or `wife:` now derives a family-tree edge.
-    A v10 cache's `relationships` rows were built before that, and updating
-    the tools touches no record file, so only the schema bump makes every
-    index-reading tool refuse that cache until `fha index` runs."""
-
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name)
-        (self.root / '.cache').mkdir(parents=True)
-        self.db_path = self.root / '.cache' / 'index.sqlite'
-        conn = sqlite3.connect(str(self.db_path))
-        conn.executescript(_V7_SCHEMA_STAMP_SQL.replace("'7'", "'10'")
-                           .replace('user_version=7', 'user_version=10'))
-        conn.commit()
-        conn.close()
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
-
-    def test_v10_stamped_cache_reads_as_old_schema(self) -> None:
-        status, _detail = sqlite_cache_schema_status(
-            self.db_path, index.INDEX_SCHEMA_VERSION,
-            ('persons', 'sources', 'claims'))
-        self.assertEqual(status, 'old-schema')
-
-    def test_open_index_db_refuses_the_stale_v10_cache(self) -> None:
-        self.assertIsNone(open_index_db(
-            self.root, ('persons', 'sources', 'claims'), strict=True))
-
-
-class IndexSchemaVersionV12BumpTests(unittest.TestCase):
-    """A claim naming a merged person is now written under the survivor
-    (SPEC §9, #304). A v11 cache keeps those rows under the tombstone - off
-    the survivor's timeline and tree - and updating the tools touches no
-    record file, so only the schema bump makes every index-reading tool
-    refuse that cache until `fha index` runs."""
-
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name)
-        (self.root / '.cache').mkdir(parents=True)
-        self.db_path = self.root / '.cache' / 'index.sqlite'
-        conn = sqlite3.connect(str(self.db_path))
-        conn.executescript(_V7_SCHEMA_STAMP_SQL.replace("'7'", "'11'")
-                           .replace('user_version=7', 'user_version=11'))
-        conn.commit()
-        conn.close()
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
-
-    def test_v11_stamped_cache_reads_as_old_schema(self) -> None:
-        status, _detail = sqlite_cache_schema_status(
-            self.db_path, index.INDEX_SCHEMA_VERSION,
-            ('persons', 'sources', 'claims'))
-        self.assertEqual(status, 'old-schema')
-
-    def test_open_index_db_refuses_the_stale_v11_cache(self) -> None:
-        self.assertIsNone(open_index_db(
-            self.root, ('persons', 'sources', 'claims'), strict=True))
+    def test_each_old_stamp_is_refused(self) -> None:
+        for version in (8, 10, 11):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / '.cache').mkdir(parents=True)
+                db_path = root / '.cache' / 'index.sqlite'
+                conn = sqlite3.connect(str(db_path))
+                conn.executescript(_V7_SCHEMA_STAMP_SQL.replace("'7'", f"'{version}'")
+                                   .replace('user_version=7', f'user_version={version}'))
+                conn.commit()
+                conn.close()
+                status, _detail = sqlite_cache_schema_status(
+                    db_path, index.INDEX_SCHEMA_VERSION, ('persons', 'sources', 'claims'))
+                self.assertEqual(status, 'old-schema')
+                self.assertIsNone(open_index_db(
+                    root, ('persons', 'sources', 'claims'), strict=True))
 
 
 # ── Lookup indexes ────────────────────────────────────────────────────────────

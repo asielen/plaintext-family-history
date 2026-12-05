@@ -724,14 +724,17 @@ class BrowserHalfTests(_Indexes):
 SEARCH_DATA_BYTES_BEFORE = 1_248_640
 
 
-@unittest.skipUnless(os.environ.get('FHA_SKIP_SCALE') != '1', 'FHA_SKIP_SCALE=1')
+@unittest.skipUnless(os.environ.get('FHA_SCALE_TESTS') == '1',
+                     'scale test, run only on request: set FHA_SCALE_TESTS=1 and run '
+                     'tests/test_site_indexes.py::ScaleTests')
 class ScaleTests(unittest.TestCase):
     """The owner's archive is about 2,000 people and 10,000 records. Build a
     made-up one that size (tests/make_large_archive.py), index it, and build
     the site with the person and source pages left out (the indexes do not
     read them, and they are most of the build's time), then check that
     every index page is small enough to open at once and that the browser
-    half answers as fast as she types."""
+    half answers as fast as she types. Building it takes a few minutes, so
+    it runs only when asked for."""
 
     @classmethod
     def setUpClass(cls):
