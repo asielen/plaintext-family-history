@@ -154,6 +154,8 @@ CODE MAP
     _site_contact_email        - fha.yaml `site: contact_email`: the address behind
                                  each person page's "Tell me what you know" link
     _featured_min_words        - fha.yaml `site: featured_article_min_words`
+    _ancestry_tree_setting     - fha.yaml `site: ancestry_tree`: the tree a bare
+                                 Ancestry person number is in (SPEC A.7)
     _word_count, _opening_lines - a transcription's words; its first few as one line
     _PicturePool               - the worker processes: start lazily, fall back to
                                  in-process if they cannot run, stop on Ctrl+C
@@ -400,6 +402,8 @@ from urllib.parse import quote as _urlquote
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
+    external_profile_links,    # SPEC A.7: the "Elsewhere" links
     site_photo_settings, is_publish_keyword, related_keyword_target, album_keyword_name,
     album_name_key,
     anchor_seconds,
@@ -2972,6 +2976,25 @@ def _featured_min_words(site_cfg: dict) -> tuple[int, str | None]:
     return value, None
 
 
+def _ancestry_tree_setting(site_cfg: dict) -> tuple[str | None, str | None]:
+    """fha.yaml `site: ancestry_tree`: the Ancestry tree a person's bare
+    `external_ids: ancestry:` number belongs to (SPEC A.7), so the person
+    page can link to them there. Only a tree number (all digits) is used;
+    anything else warns and leaves those people with no Ancestry link.
+
+    Returns (tree or None, warning or None)."""
+    raw = site_cfg.get('ancestry_tree')
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None, None
+    text = str(raw).strip()
+    if isinstance(raw, bool) or not text.isascii() or not text.isdigit():
+        return None, (f'WARNING: fha.yaml site.ancestry_tree {raw!r} is not an Ancestry tree '
+                      'number, so a person whose Ancestry id has no tree gets no Ancestry link. '
+                      'Copy the number after /tree/ in the address of your tree on Ancestry, '
+                      'like  ancestry_tree: 382013742308')
+    return text, None
+
+
 # A link, or a picture placed with `![[…]]`, in a one-line text (`_plain_line`).
 _LINE_LINK_RE = re.compile(r'(!?)' + WIKILINK_RE.pattern)
 
@@ -5011,6 +5034,40 @@ def _journey_when(date_edtf, date_min, date_max) -> tuple[int, int] | None:
     return (lo.year + hi.year + 1) // 2, lo.toordinal() + hi.toordinal()
 
 
+def _journey_stops(entries) -> tuple[list[dict], list, list]:
+    """One person's stops, from their records in the timeline's order, each
+    with the pin it lands on (None for a place with no map position): the
+    family map's journeys and the person page's map read them alike.
+    Records are ordered by `_journey_when` (the middle of the date), equal
+    dates keeping the timeline's order, and records in a row at one pin are
+    one stop from its first year to its last.
+
+    Returns (stops [{'place', 'year_from', 'year_to', 'what'}], the ids of
+    the records with no usable date, the ids of those with no pin)."""
+    dated = []
+    undated: list = []
+    unplaced: list = []
+    for c, lid in entries:
+        if lid is None:
+            unplaced.append(c['id'])
+            continue
+        when = _journey_when(c['date_edtf'], c['date_min'], c['date_max'])
+        if when is None:
+            undated.append(c['id'])
+            continue
+        dated.append((when, lid, c['type']))
+    dated.sort(key=lambda d: d[0])   # stable: equal dates keep the timeline's order
+    stops: list[dict] = []
+    for (year, _key), lid, ctype in dated:
+        if stops and stops[-1]['place'] == lid:
+            stops[-1]['year_to'] = year
+            if ctype not in stops[-1]['what']:
+                stops[-1]['what'].append(ctype)
+            continue
+        stops.append({'place': lid, 'year_from': year, 'year_to': year, 'what': [ctype]})
+    return stops, undated, unplaced
+
+
 def _journey_years(journeys: list[dict]) -> list[int] | None:
     """The family map's year slider runs from the first year on any line to
     the last, so a cousin can step through where the family had got to by
@@ -5845,10 +5902,12 @@ class _SiteBuilder:
         # The home page's featured newspaper article: only an article whose
         # transcription runs to this many words qualifies (TOOLING §12, "Home").
         self.featured_min_words, featured_warning = _featured_min_words(site_cfg)
+        # The tree a bare Ancestry person number is in, for "Elsewhere".
+        self.ancestry_tree, ancestry_warning = _ancestry_tree_setting(site_cfg)
         self._switch_warnings = [w for w in (ring_warning, calendar_warning, search_warning,
                                              surname_warning, statistics_warning, whats_new_warning,
                                              questions_warning, contact_warning,
-                                             featured_warning) if w]
+                                             featured_warning, ancestry_warning) if w]
         # `_source_texts` per source, read once: the source page and the home
         # page's featured article both ask, and a damaged marker warns once.
         self._source_texts_cache: dict[str, tuple[dict | None, dict | None]] = {}
@@ -9245,6 +9304,12 @@ class _SiteBuilder:
             summary_line, lambda tok, disp=None: self.render_token(tok, page_dir, disp)))
             if summary_line else None)
         summary = self._person_summary(pid, page_dir)
+        # The optional sections the owner turned on for this person (SPEC §9
+        # `page_sections:`); each shows only when it also has something in it.
+        sections = self._person_page_sections(pid)
+        # The roles panel sits beside Key facts, so its sources are numbered
+        # next.
+        roles = self._person_roles(pid, page_dir) if 'roles' in sections else []
         (biography_html, stories_html, research_html, biography_raw,
          stories_entries, research_entries) = self._person_prose(row, page_dir)
         timeline = self._person_timeline(pid, page_dir, {r['audio_id'] for r in recordings})
@@ -9324,9 +9389,21 @@ class _SiteBuilder:
             'biography_html': self._markup(biography_html) if biography_html else None,
             'stories_html': self._markup(stories_html) if stories_html else None,
             # The owner's written stories that mention this person (SPEC §17e),
-            # only those this build gives a page (`_story_views`).
-            'written_stories': self._story_links(
-                self._stories_mentioning('people', pid), page_dir),
+            # only those this build gives a page (`_story_views`), with their
+            # years for the cards.
+            'written_stories': [
+                dict(link, years=_story_years(self._story_views()[slug]['date']))
+                for slug, link in zip(self._stories_mentioning('people', pid),
+                                      self._story_links(self._stories_mentioning('people', pid),
+                                                        page_dir))],
+            # The newspaper clippings about this person (#606, "Stories").
+            'newspaper_stories': self._person_newspapers(pid, page_dir),
+            # The roles panel beside Key facts and the map under the
+            # timeline, when turned on and with something to show.
+            'roles': roles,
+            'life_map': self._person_map(pid, page_dir) if 'map' in sections else None,
+            # The person's own pages on other sites (SPEC A.7).
+            'elsewhere': self._person_elsewhere(pid),
             'research_html': self._markup(research_html) if research_html else None,
             # Workbench-only per-entry views of the same two append-logs:
             # one edit button per entry (empty lists in standalone builds).
@@ -9390,6 +9467,214 @@ class _SiteBuilder:
         self._write_page(self.persons_dir / _page_filename(pid), 'person.html',
                          {'person': ctx, 'root_prefix': '..'})
         self._footnotes = None        # footnotes are strictly person-page-scoped
+
+    def _person_page_sections(self, pid: str) -> list[str]:
+        """The optional sections the owner turned on for this person's page
+        (SPEC §9 `page_sections:`, `_lib.read_page_sections`): known names
+        only, in page order. A word the site does not know is left out
+        (lint W202 names it); an unreadable record turns nothing on."""
+        row = self.person_meta.get(pid)
+        if not row or not row['path']:
+            return []
+        try:
+            rec = read_record(self.archive_root / row['path'],
+                              on_decode_error=_ignore_decode_error)
+        except Exception:      # noqa: BLE001 - the header reader already warns
+            return []
+        on, _unknown, _malformed = read_page_sections(
+            (rec.get('meta') or {}).get('page_sections'))
+        return on
+
+    def _person_elsewhere(self, pid: str) -> list[dict]:
+        """The person's own pages on WikiTree, FamilySearch, Find a Grave and
+        Ancestry (SPEC A.7 `external_ids:`, `_lib.external_profile_links`),
+        as [{'site', 'label', 'url'}]. An Ancestry number with no tree uses
+        `site: ancestry_tree`; with neither there is no Ancestry link. Only
+        a person with a page is asked, so a living or private person's ids
+        never reach a shared page."""
+        ext = {str(r['system']): r['ext_id'] for r in self.conn.execute(
+            'SELECT system, ext_id FROM person_external WHERE person_id = ?', (pid,))}
+        return external_profile_links(ext, self.ancestry_tree)
+
+    def _person_newspapers(self, pid: str, page_dir: Path) -> list[dict]:
+        """The newspaper clippings about this person, for the Stories section
+        (#606): every record in `_public_newspapers` (the Stories page's own
+        list, under its shared gates) that a claim the page counts or the
+        record's `people:` ties to the person, oldest first, as the Stories
+        page lists them ([{'title', 'href', 'date', 'paper'}])."""
+        papers = set(self._public_newspapers())
+        if not papers:
+            return []
+        status_filter = '' if self.linked else "AND c.status = 'accepted'"
+        about = {normalize_id(str(r[0])) for r in self.conn.execute(
+            'SELECT DISTINCT c.source_id FROM claim_persons cp JOIN claims c '
+            f'ON cp.claim_id = c.id WHERE cp.person_id = ? {status_filter} '
+            'UNION SELECT DISTINCT source_id FROM source_people WHERE person_id = ?',
+            (pid, pid)) if r[0]}
+        return [a for a in self._newspaper_stories(page_dir)
+                if normalize_id(a['sid']) in about and normalize_id(a['sid']) in papers]
+
+    # The role kinds of the roles panel (#606, #614 row 4), from claim types
+    # the archive already has (SPEC §8.2). "Office held" and "Residence in an
+    # institution" have no claim type behind them, so the panel never shows
+    # them.
+    _ROLE_KINDS = {
+        'education': ('Education', 'education'),
+        'military': ('Military', 'military'),
+        'occupation': ('Occupation', 'work'),
+        'member': ('Membership', 'membership'),
+    }
+
+    def _person_roles(self, pid: str, page_dir: Path) -> list[dict]:
+        """The roles panel beside Key facts (#606): what the person did, one
+        row per kind and line of detail, oldest first, as [{'kind', 'icon',
+        'years', 'detail' (Markup), 'source_html'}].
+
+        Read from claim types the archive already has (SPEC §8.2, A.5):
+        `education` is Education, `military` Military, `occupation`
+        Occupation; a `relationship` claim of nature `member-of` on which
+        the person is the `member` is Membership, and one of nature
+        `employer` or `employee` on which they are the `employee` is
+        Occupation, its organization (`value_org`) as the detail when it
+        names one. Only accepted claims count, in every build, and only
+        ones about the person (`_lib.claim_subjects`: never a son's job on
+        his father's record). A shared build applies the timeline's
+        filters: no restricted claim, nothing from a restricted, DNA,
+        by-request or unpublishable source, nothing withheld for a living
+        person's sake; a record shown without its wording (it names a
+        living godparent) gives only its organization, or no detail. Two
+        records with the same kind and detail are one row, its years from
+        the first to the last."""
+        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.type, c.subtype, c.value, c.value_org, c.date_edtf, "
+            "c.date_min, c.source_id FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+            "AND (c.type IN ('education', 'military', 'occupation') "
+            "     OR (c.type = 'relationship' AND LOWER(TRIM(COALESCE(c.subtype, ''))) "
+            "         IN ('member-of', 'employer', 'employee'))) "
+            f"{living_filter} ORDER BY {claim_date_order_sql('c')}", (pid,)).fetchall()
+        groups: dict[tuple, dict] = {}
+        for r in rows:
+            cid = normalize_id(str(r['id']))
+            if not self.linked and (cid in self.restricted_claims
+                                    or self._source_hard_restricted(r['source_id'])):
+                continue
+            pairs = claim_role_pairs(
+                (x['person_id'], x['role']) for x in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (r['id'],)))
+            mine = {role for person, role in pairs if person == pid and role}
+            if r['type'] == 'relationship':
+                nature = str(r['subtype'] or '').strip().lower()
+                named = {person for person, _role in pairs}
+                if nature == 'member-of' and ('member' in mine or (not mine and named == {pid})):
+                    key = 'member'
+                elif nature in ('employer', 'employee') and 'employee' in mine:
+                    key = 'occupation'
+                else:
+                    continue
+                words = str(r['value_org'] or '').strip() or str(r['value'] or '')
+            else:
+                if pid not in claim_subjects(r['type'], pairs):
+                    continue
+                key = r['type']
+                words = str(r['value'] or '')
+            if self._claim_unworded(r['id']):
+                # Its wording may name the living person it also names.
+                words = str(r['value_org'] or '').strip()
+            words = _scrub_internal_encoding(words).strip()
+            kind, icon_name = self._ROLE_KINDS[key]
+            years = self._claim_years(r['date_edtf'], r['date_min'])
+            group = groups.setdefault((key, ' '.join(words.lower().split())), {
+                'kind': kind, 'icon': icon_name, 'words': words, 'years': [],
+                'sources': [], 'first': len(groups)})
+            if years:
+                group['years'].extend(years)
+            if r['source_id'] and r['source_id'] not in group['sources']:
+                group['sources'].append(r['source_id'])
+
+        def render(tok, disp=None):
+            return self.render_token(tok, page_dir, disp)
+
+        out = []
+        for g in groups.values():
+            lo = min(g['years']) if g['years'] else None
+            hi = max(g['years']) if g['years'] else None
+            out.append({
+                'kind': g['kind'], 'icon': g['icon'],
+                'years': '' if lo is None else (str(lo) if lo == hi else f'{lo} to {hi}'),
+                'detail': self._markup(_inline_html(g['words'], render)) if g['words'] else '',
+                'source_html': self._markup(' '.join(
+                    self._source_link(sid, page_dir) for sid in g['sources'])),
+                'sort': (lo is None, lo or 0, g['first']),
+            })
+        out.sort(key=lambda row: row['sort'])
+        for row in out:
+            del row['sort']
+        return out
+
+    def _person_map(self, pid: str, page_dir: Path) -> dict | None:
+        """The map under the person's timeline (#606): a pin at each place
+        their records put them, numbered in life order, joined by a line.
+        None unless at least two places have a pin.
+
+        The records are the family map's for this one person (`_map_data`):
+        accepted claims at a registered place that are about them
+        (`_lib.claim_subjects`), with the shared build's filters (no
+        restricted claim, no hard-restricted source, nothing withheld for a
+        living person's sake). A place's position is its own or the first
+        one up its `within:` chain, and on a shared build a restricted place
+        is its nearest public parent (`_place_coords`), so the map never
+        shows a place the page may not name. Stops come in date order as
+        the family map's journeys do (`_journey_stops`); records with no
+        date, or at a place with no position, are not drawn.
+
+        Returns {'json' (Markup), 'stops': [{'n', 'html', 'years'}]}."""
+        hidden_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.type, c.place_id, c.source_id, c.date_edtf, c.date_min, "
+            "c.date_max FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            "WHERE cp.person_id = ? AND c.place_id IS NOT NULL AND c.place_id != '' "
+            "AND COALESCE(c.negated, 0) = 0 AND c.status = 'accepted' "
+            f"{hidden_filter} ORDER BY {claim_date_order_sql('c')}", (pid,)).fetchall()
+        entries = []
+        for c in rows:
+            if c['place_id'] not in self.place_meta:
+                continue
+            if not self.linked and (self._source_hard_restricted(c['source_id'])
+                                    or normalize_id(str(c['id'])) in self.restricted_claims):
+                continue
+            pairs = claim_role_pairs(
+                (r['person_id'], r['role']) for r in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (c['id'],)))
+            if pid not in claim_subjects(c['type'], pairs):
+                continue
+            coords = self._place_coords(c['place_id'])
+            entries.append((c, coords[2] if coords else None))
+        stops, _undated, _unplaced = _journey_stops(entries)
+        pins = list(dict.fromkeys(stop['place'] for stop in stops))
+        if len(pins) < 2:
+            return None
+        places = []
+        for lid in pins:
+            meta = self.place_meta[lid]
+            name = self.place_names.get(lid) or fmt_id_display(lid)
+            places.append({
+                'id': lid, 'name': name, 'label': meta['hierarchy'] or name,
+                'lat': meta['lat'], 'lon': meta['lon'],
+                'href': (_rel_href(self.places_dir / _page_filename(lid), page_dir)
+                         if lid in self.place_pages else ''),
+            })
+        listed = []
+        for n, stop in enumerate(stops, 1):
+            lid = stop['place']
+            listed.append({'n': n, 'html': self._place_html(None, lid, page_dir),
+                           'years': (str(stop['year_from']) if stop['year_from'] == stop['year_to']
+                                     else f'{stop["year_from"]} to {stop["year_to"]}')})
+        payload = {'version': 1, 'places': places, 'stops': stops}
+        return {'json': self._markup(_json_for_script(payload)), 'stops': listed}
 
     def _person_recordings(self, pid: str, page_dir: Path) -> list[dict]:
         """So the family can hear Grandpa on his own page: a player for each
@@ -10504,29 +10789,10 @@ class _SiteBuilder:
         undated_ids: set = set()
         unplaced_ids: set = set()
         for pid, entries in lives.items():
-            dated = []
-            undated = unplaced = 0
-            for c, lid in entries:
-                if lid is None:
-                    unplaced += 1
-                    unplaced_ids.add(c['id'])
-                    continue
-                when = _journey_when(c['date_edtf'], c['date_min'], c['date_max'])
-                if when is None:
-                    undated += 1
-                    undated_ids.add(c['id'])
-                    continue
-                dated.append((when, lid, c['type']))
-            dated.sort(key=lambda d: d[0])   # stable: equal dates keep the timeline's order
-            stops: list[dict] = []
-            for (year, _key), lid, ctype in dated:
-                if stops and stops[-1]['place'] == lid:
-                    stops[-1]['year_to'] = year
-                    if ctype not in stops[-1]['what']:
-                        stops[-1]['what'].append(ctype)
-                    continue
-                stops.append({'place': lid, 'year_from': year, 'year_to': year,
-                              'what': [ctype]})
+            stops, undated_rows, unplaced_rows = _journey_stops(entries)
+            undated, unplaced = len(undated_rows), len(unplaced_rows)
+            undated_ids.update(undated_rows)
+            unplaced_ids.update(unplaced_rows)
             if len(stops) < 2:
                 continue
             name = self.person_meta[pid]['name'] or fmt_id_display(pid)
@@ -18600,7 +18866,7 @@ class _SiteBuilder:
             out.append({'title': self._plain_line(row['title']) or fmt_id_display(sid),
                         'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
                         'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
-                        'paper': self._paper_or_holder(sid),
+                        'paper': self._paper_or_holder(sid), 'sid': sid,
                         'sort': (str(row['date_min'] or '9999'), sid)})
         out.sort(key=lambda a: a['sort'])
         for a in out:

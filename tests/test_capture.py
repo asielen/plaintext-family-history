@@ -1268,7 +1268,7 @@ class CaptureTestCase(unittest.TestCase):
         self.assertEqual(ids(['https://www.familysearch.org/tree/person/details/kwcb-x7m']),
                          {'familysearch': 'KWCB-X7M'})
         self.assertEqual(ids(['https://www.ancestry.com/family-tree/person/tree/111/person/382013742308/facts']),
-                         {'ancestry': '382013742308'})
+                         {'ancestry': '111/382013742308'})
         for url in ('https://www.ancestry.com/search/collections/90002/records/2000001',
                     'https://www.familysearch.org/ark:/61903/1:1:AAAA-111',
                     'https://www.findagrave.com/cemetery/55/fairview',
@@ -1278,6 +1278,18 @@ class CaptureTestCase(unittest.TestCase):
         self._capture(_sample('ancestry-record-death-index'),
                       url='https://www.ancestry.com/search/collections/90002/records/2000001')
         self.assertNotIn('external_ids', read_record(self._only_stub())['meta'])
+
+    def test_an_ancestry_tree_person_is_stored_with_its_tree(self) -> None:
+        # An Ancestry person page can only be opened again with its tree, so
+        # the stub keeps both as `ancestry: "<tree>/<person>"` (SPEC A.7) and
+        # the person page can link straight back to it.
+        stub_lines = capture._external_ids_lines(capture.RecipeResult(
+            external_links=[{'url': 'https://www.ancestry.co.uk/family-tree/person/tree/'
+                                    '98765/person/43210/facts'}]))
+        self.assertEqual(stub_lines, ['external_ids:', '  ancestry: 98765/43210'])
+        import yaml
+        meta = yaml.safe_load('\n'.join(stub_lines))
+        self.assertEqual(meta['external_ids']['ancestry'], '98765/43210')
 
     # ── helpers ──────────────────────────────────────────────────────────────
 

@@ -27,3 +27,7 @@
   name: 88 Elm St
   within: l-7c1a9f4e22
   coords: [39.7951, -95.5912]
+- id: l-hs0wwyd15z
+  name: Easton
+  hierarchy: Easton, Washington County, New York, USA
+  coords: [43.03, -73.53]

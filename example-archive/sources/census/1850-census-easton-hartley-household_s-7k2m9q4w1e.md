@@ -38,6 +38,7 @@ created: 2026-07-02
     - "[[p-d00c678c1a|Chastina Augusta Reed]]"
     - "[[p-de957bcda1|Thomas Edward Hartley]]"
   date: 1850-08-14
+  place: l-hs0wwyd15z
   status: accepted
   reviewed: 2026-07-02
   reviewed_by: human

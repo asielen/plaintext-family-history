@@ -177,6 +177,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     claim_status as read_claim_status,
+    ancestry_id_parts,
+    same_external_id,
     event_files,
     LIVING_VALUES,
     link_list_lines,
@@ -3018,6 +3020,50 @@ def _fold_external_ids(text: str, pairs: list[tuple[str, object]]) -> str:
     return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
 
 
+def _replace_external_ids(text: str, pairs: list[tuple[str, object]]) -> str:
+    """Set the value of external-id keys the survivor already has (an Ancestry
+    number the merged record gave with its tree). Works on a block mapping or
+    an inline flow mapping, keeping any comment on the line."""
+    if not pairs:
+        return text
+    lines = text.splitlines()
+    fm = frontmatter_fence_span(lines)
+    if fm is None:
+        raise _EditRefused('the record has no frontmatter to edit')
+    span = _fm_key_span(lines, fm[0], fm[1], 'external_ids')
+    if span is None:
+        raise _EditRefused('the external_ids: key to update is missing')
+    key_line, end = span
+    m = re.match(r'^(external_ids\s*:\s*)(.*)$', lines[key_line])
+    value, comment = _split_inline_comment(m.group(2))
+    stripped = value.strip()
+    wanted = {str(k): v for k, v in pairs}
+    if stripped.startswith('{') and stripped.endswith('}'):
+        inner = stripped[1:-1].strip()
+        items = _split_flow_items(inner) if inner else []
+        out = []
+        for it in items:
+            k = _unquote(it.split(':', 1)[0].strip())
+            out.append(f'{k}: {_render_scalar(wanted[k])}' if k in wanted else it)
+        suffix = f'  {comment}' if comment else ''
+        lines[key_line] = m.group(1) + '{' + ', '.join(out) + '}' + suffix
+    elif not stripped:
+        for j in range(key_line + 1, end):
+            mk = re.match(r'^(\s+)([^\s#][^:]*?)\s*:\s*(.*)$', lines[j])
+            if not mk or _unquote(mk.group(2).strip()) not in wanted:
+                continue
+            k = _unquote(mk.group(2).strip())
+            _old, line_comment = _split_inline_comment(mk.group(3))
+            tail = f'  {line_comment}' if line_comment else ''
+            lines[j] = f'{mk.group(1)}{mk.group(2)}: {_render_scalar(wanted[k])}{tail}'
+    else:
+        raise _EditRefused(
+            'the external_ids: value is not a mapping this tool can extend; '
+            'add the folded ids by hand'
+        )
+    return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
+
+
 def _render_relationship_entry(entry: dict, item_indent: str) -> list[str]:
     """Render one folded `relationships:` entry as block-list YAML lines.
 
@@ -3735,6 +3781,7 @@ def run_confirm_merge(
     merged_ext = merged_ext if isinstance(merged_ext, dict) else {}
     survivor_ext = survivor_ext if isinstance(survivor_ext, dict) else {}
     fold_ext_pairs: list[tuple[str, object]] = []
+    upgrade_ext_pairs: list[tuple[str, object]] = []
     conflict_keys: set[str] = set()
     strip_ext_keys: set[str] = set()
     for key, value in merged_ext.items():
@@ -3745,6 +3792,17 @@ def run_confirm_merge(
             folded['external_ids'] += 1
         elif str(survivor_ext.get(key_s)).strip() == str(value).strip():
             strip_ext_keys.add(key_s)
+        elif same_external_id(key_s, survivor_ext.get(key_s), value):
+            # One Ancestry person written two ways (SPEC A.7): a bare number
+            # and `tree/number`. The survivor keeps the form that names the
+            # tree, since only that one opens the person's page there.
+            strip_ext_keys.add(key_s)
+            survivor_parts = ancestry_id_parts(survivor_ext.get(key_s))
+            merged_parts = ancestry_id_parts(value)
+            if (survivor_parts and merged_parts and survivor_parts[0] is None
+                    and merged_parts[0] is not None):
+                upgrade_ext_pairs.append((key_s, value))
+                folded['external_ids'] += 1
         else:
             conflict_keys.add(key_s)
             folded['external_id_conflicts'] += 1
@@ -3835,6 +3893,7 @@ def run_confirm_merge(
         # mirror was kept, so the merged names show up in Obsidian's [[ list.
         survivor_text, _, _ = sync_person_aliases(survivor_text)
         survivor_text = _fold_external_ids(survivor_text, fold_ext_pairs)
+        survivor_text = _replace_external_ids(survivor_text, upgrade_ext_pairs)
         survivor_text = _fold_relationship_entries(survivor_text, fold_rel_entries)
         survivor_text, _merged = collapse_relationship_entries(
             survivor_text,

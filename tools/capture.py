@@ -529,7 +529,9 @@ _SITE_PERSON_ID_RES = (
     ('wikitree', re.compile(r'wikitree\.com/wiki/(?:Profile:)?([A-Za-z][^/?#\s:]*-\d+)\b', re.I)),
     ('familysearch', re.compile(
         r'familysearch\.org/(?:[a-z]{2}/)?tree/person/(?:[a-z]+/)?([A-Z0-9]{4}-[A-Z0-9]{2,4})\b', re.I)),
-    ('ancestry', re.compile(r'ancestry\.[a-z.]+/family-tree/person/tree/\d+/person/(\d+)', re.I)),
+    # An Ancestry person is only findable with its tree, so both go in:
+    # `ancestry: "<tree>/<person>"`.
+    ('ancestry', re.compile(r'ancestry\.[a-z.]+/family-tree/person/tree/(\d+)/person/(\d+)', re.I)),
 )
 
 
@@ -547,7 +549,10 @@ def site_person_ids(links) -> dict[str, str]:
         for site, rx in _SITE_PERSON_ID_RES:
             m = rx.search(str(url or ''))
             if m and site not in found:
-                found[site] = m.group(1).upper() if site == 'familysearch' else m.group(1)
+                if site == 'ancestry':
+                    found[site] = f'{m.group(1)}/{m.group(2)}'
+                else:
+                    found[site] = m.group(1).upper() if site == 'familysearch' else m.group(1)
     return found
 
 

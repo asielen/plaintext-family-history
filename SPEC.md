@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.63, 2026-12-04**
+**Version 2.64, 2026-12-04**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -319,6 +319,8 @@ tags: [brick-wall]               # optional; the owner's own labels for finding 
                                  #   (research status, a project) - never facts; shown on the site
 summary: Railroad bookkeeper who raised three children in Fairview.   # optional; who this person
                                  #   was, in one sentence of the owner's words; reads as story (below)
+page_sections: map, roles        # optional; extra parts of THIS person's site page the owner
+                                 #   turns on (below); one line separated by commas, or a list
 restricted: false                # optional; keeps this person out of public output, and out of packets
                                  #   unless --include-restricted. A type (restricted: by-request) is
                                  #   a no-override exclusion honored by every export path (§19);
@@ -346,6 +348,8 @@ The person record is identity, flags, and prose; sourced facts live with evidenc
 **Provisional vital estimates.** The record may carry optional **provisional** `birth:` / `death:` estimates: the unsourced date the researcher knows before finding the record, which most genealogists expect to record as a core data point. They are assertions of current knowledge, not sourced facts, and recording what is known before it can be proved is a legitimate starting state, not an error. Like any fact they want a source: add a `birth`/`death` claim tagged to the person, and that sourced claim supersedes the frontmatter estimate. When run, the linter matches the provisional `birth:`/`death:` values against sourced birth/death claims to keep them aligned, and lists any still needing a source.
 
 **The summary line.** `summary:` is one sentence saying who the person was ("Railroad bookkeeper who raised three children in Fairview"), in the owner's words. It reads as story, never as fact (§18): it carries no citation, and no tool reads a fact out of it. It always holds the owner's own text: an AI may talk about who the person was, but the line stored is one the owner writes himself, so the field never holds AI-drafted text (§6). No tool writes it, and a shared build never makes one up. The site shows it under the person's name; a living, unknown or restricted person's summary never appears in public output (§21). It is not the generated summary lines under a profile's H1 (§16), which are facts with citations. A place's summary is the first paragraph of its page's `## Description` (§15), and an event's is its own `summary:` line (§15a), never cut from its story, each read after `AI-DRAFT` spans and private fences are dropped (§16c). A person, place or event with none shows none.
+
+**Optional page sections.** `page_sections:` turns on parts of this one person's site page (in every build of the site) that most pages do without, because most people's records hold too little to fill them: `map`, under the timeline, a map of the registered places of the accepted claims about them that the page shows, each at its coordinates (or those of the first place it is `within:` that has some), numbered in date order, with undated claims left off; and `roles`, a panel beside the key facts of what they did, from their `education`, `military` and `occupation` claims and their `relationship` claims of subtype `member-of`, `employer` or `employee` on which they are the member or the employee. It is written as one line with the names separated by commas (`page_sections: map, roles`) or as a list, in upper or lower case. A part shows only when it is turned on and has something in it: a role from an accepted claim the page may show, or at least two different places with coordinates on the map. Neither part shows anything the rest of the page could not: on the shared site a restricted place (§15) is pinned as the nearest place above it that is not restricted, and left off when there is none, and no role comes from a restricted claim or record (§19). There is no archive-wide setting: each person's line is the owner's choice for that person. A name the tools do not know is reported and changes nothing on the page; new names join the list here, the way a claim type joins §8.2.
 
 A person's `name` and each public value of their other-name fields (`name_variants`, `name_at_birth`, `married_name`, `also_known_as`) are mirrored into `aliases:`, after the ID, so a `[[Thomas Edward Hartley]]` link resolves to that person in the tools without the unique ID, and an editor that reads `aliases:` (Obsidian) suggests the record when the name, a nickname, a birth name or a married name is typed after `[[`. Every tool that writes a name keeps the mirror in step; the linter reports a record whose mirror is behind (TOOLING §3). People can share a name, though: if two `John Smith`s exist, the linter flags an **alias clash**, and the clashing name is pinned to its ID (`[[p-…|John Smith]]`). The link keeps both the stable unique ID and an easy-to-read name. An entry in any of those fields may be written as a `{value:, restricted: true}` mapping rather than a bare string when the name should stay private: a prior name someone no longer uses, for instance. It still resolves internally (so existing links keep working) and is redacted on export (§18, §19). It is never mirrored into `aliases:`, where it would sit as plain text with nothing marking it private, and a public entry with the same text is not mirrored either; the tools take a restricted name out of `aliases:` when they find it there. It is the general `restricted` marker (§19) applied to a name, not a separate mechanism.
 
@@ -585,6 +589,9 @@ site:                         # `fha site` presentation
                               #   when dead, else their nearest ancestor who has died)
   featured_article_min_words: 150   # how long a newspaper transcription must be for the homepage
                               #   to feature it (default 150)
+  ancestry_tree: "382013742308"   # the owner's Ancestry tree number: a person whose
+                              #   external_ids ancestry: is a person number alone is linked
+                              #   there (A.7); without it such a person gets no Ancestry link
   picture_workers: auto       # web pictures made at once while building (auto, or a whole number)
   completeness_rings: false   # no effect on the shared site; the workbench shows the ring (TOOLING §12)
   calendar: false             # "This month in the family" on the homepage (TOOLING §12; default off)
@@ -1462,13 +1469,17 @@ original:                        # optional: this source is an index entry, abst
 
 A person may carry `gender:` beside `sex:` (§9): identity, free text with suggested values; omit unless there is something to record. Its one use is pronouns in drafted prose: a biography takes them from `gender` when present, else from `sex`, and leaves them neutral when neither says.
 
-External profile IDs (WikiTree, Ancestry, FamilySearch) are fields on the person: the person's own page on that site. Web capture writes the id it already knows from the page it captured, and on a merge they fold into the survivor (§9).
+External profile IDs are fields on the person: the person's own page on that site. The keys the tools know are `wikitree` (the profile name, `Hartley-6084`), `familysearch` (the tree person id, `KWCD-4PQ`), `findagrave` (the memorial number, `"900000001"`) and `ancestry` (below); any other key is kept as written. Web capture writes the id it already knows from the page it captured, and on a merge they fold into the survivor (§9): two different values under one key are reported for the owner to choose, the survivor keeps its own until then, and the other stays on the tombstone. The family site links the person's page on each of the four known sites whose value has the form given here, under the person's key facts.
+
+An Ancestry person lives inside one family tree, and its page can only be opened with both numbers, so the value is `"<tree>/<person>"`, which is what capture writes. A person number alone is also valid: it is read as a person in the tree `site: ancestry_tree:` names (§12.4), and with no such setting it makes no link. A person from any other tree is written with its tree number. The two forms of the same person number are the same profile (Ancestry numbers a person once across all its trees), so a merge keeps the one that names the tree and reports no conflict.
 
 ```yaml
 gender: man                      # optional; identity, free text with suggested values
 external_ids:                    # optional
   wikitree: Hartley-6084
-  ancestry: "382013742308"
+  familysearch: KWCD-4PQ
+  findagrave: "900000001"
+  ancestry: "382013742308/192837465"   # tree/person; a person number alone also works (§12.4)
 ```
 
 ### A.8 DNA test fields

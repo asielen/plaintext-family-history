@@ -13161,6 +13161,120 @@ def newspaper_name(value: object) -> str | None:
     return text
 
 
+# The optional sections a person's own page can turn on (SPEC §9
+# `page_sections:`), in the order the page shows them.
+PAGE_SECTIONS = ('map', 'roles')
+
+
+def read_page_sections(value: object) -> tuple[list[str], list[str], bool]:
+    """A person's `page_sections:` (SPEC §9) as (on, unknown, malformed).
+
+    The owner writes one comma-separated line (`page_sections: map, roles`)
+    or a YAML list. `on` holds the known sections in `PAGE_SECTIONS` order,
+    `unknown` every other word as written (lint W202 names them; the site
+    ignores them), and `malformed` is True for a value that is neither a
+    line nor a list (a mapping, a number, a yes/no), which turns nothing on.
+    Case and spaces around a word do not matter. Absent or empty: nothing on."""
+    if value is None:
+        return [], [], False
+    if isinstance(value, (dict, bool, int, float)):
+        return [], [], True
+    if isinstance(value, (list, tuple)):
+        words = []
+        for item in value:
+            if isinstance(item, (dict, list, tuple, bool)) or item is None:
+                return [], [], True
+            words.extend(str(item).split(','))
+    else:
+        words = str(value).split(',')
+    on: set[str] = set()
+    unknown: list[str] = []
+    for word in words:
+        word = word.strip()
+        if not word:
+            continue
+        key = word.lower()
+        if key in PAGE_SECTIONS:
+            on.add(key)
+        elif word not in unknown:
+            unknown.append(word)
+    return [s for s in PAGE_SECTIONS if s in on], unknown, False
+
+
+# An Ancestry tree person (SPEC A.7 `external_ids: ancestry:`): the tree and
+# the person as `"<tree>/<person>"`, or the person's number alone, which needs
+# the tree from fha.yaml `site: ancestry_tree:` to make a link.
+ANCESTRY_ID_RE = re.compile(r'^(?:(\d+)/)?(\d+)$')
+
+
+def ancestry_id_parts(value: object) -> tuple[str | None, str] | None:
+    """(tree or None, person) for an `external_ids: ancestry:` value, or None
+    when it is neither form (`"382013742308/192837465"`, `"192837465"`)."""
+    if value is None or isinstance(value, (dict, list, bool)):
+        return None
+    m = ANCESTRY_ID_RE.match(str(value).strip())
+    if not m:
+        return None
+    return m.group(1), m.group(2)
+
+
+def same_external_id(site: str, a: object, b: object) -> bool:
+    """Do two `external_ids:` values for one site name the same profile?
+    Equal text, or for Ancestry the same person number when at most one of
+    them says which tree (a bare number and `tree/number`)."""
+    sa, sb = str(a).strip(), str(b).strip()
+    if sa.casefold() == sb.casefold():
+        return True
+    if str(site).strip().lower() != 'ancestry':
+        return False
+    pa, pb = ancestry_id_parts(sa), ancestry_id_parts(sb)
+    if pa is None or pb is None or pa[1] != pb[1]:
+        return False
+    return pa[0] is None or pb[0] is None or pa[0] == pb[0]
+
+
+# The other sites whose person pages a person page links under "Elsewhere"
+# (SPEC A.7), in the order shown, with the shape of a usable id. An id of
+# another shape is left out rather than made into a broken link.
+_PROFILE_SITES = (
+    ('wikitree', 'WikiTree', re.compile(r'^[A-Za-z][^/?#\s:]*-\d+$'),
+     'https://www.wikitree.com/wiki/{id}'),
+    ('familysearch', 'FamilySearch', re.compile(r'^[A-Za-z0-9]{4}-[A-Za-z0-9]{2,4}$'),
+     'https://www.familysearch.org/tree/person/details/{id}'),
+    ('findagrave', 'Find a Grave', re.compile(r'^\d+$'),
+     'https://www.findagrave.com/memorial/{id}'),
+)
+_ANCESTRY_PERSON_URL = ('https://www.ancestry.com/family-tree/person/tree/{tree}'
+                        '/person/{person}/facts')
+
+
+def external_profile_links(ext: dict | None, ancestry_tree: str | None = None) -> list[dict]:
+    """The "Elsewhere" links for a person (SPEC A.7): [{'site', 'label',
+    'url'}] for each of WikiTree, FamilySearch, Find a Grave and Ancestry
+    the record's `external_ids:` names with a usable id. Site keys match
+    without case. An Ancestry person needs its tree: from the value
+    (`tree/person`), else `ancestry_tree` (fha.yaml `site: ancestry_tree:`);
+    with neither there is no Ancestry link."""
+    if not isinstance(ext, dict):
+        return []
+    ids = {str(k).strip().lower(): str(v).strip() for k, v in ext.items()
+           if v is not None and str(v).strip()}
+    out = []
+    for key, label, shape, url in _PROFILE_SITES:
+        value = ids.get(key)
+        if value and shape.match(value):
+            if key == 'familysearch':
+                value = value.upper()
+            out.append({'site': key, 'label': label, 'url': url.format(id=value)})
+    parts = ancestry_id_parts(ids.get('ancestry'))
+    if parts is not None:
+        tree = parts[0] or (str(ancestry_tree).strip() if ancestry_tree else '')
+        if tree and tree.isdigit():
+            out.append({'site': 'ancestry', 'label': 'Ancestry',
+                        'url': _ANCESTRY_PERSON_URL.format(tree=tree, person=parts[1])})
+    return out
+
+
 # A filename stem ending in a source's id (SPEC §13: `{slug}…_{s-id}.{ext}`).
 FILENAME_SOURCE_ID_RE = re.compile(r'_(S-[0-9a-hjkmnp-tv-z]{10})$', re.I)
 
