@@ -216,6 +216,7 @@ from _lib import (
     shell_quote,
     fha_launcher,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 configure_utf8_stdout()
 
@@ -1441,7 +1442,8 @@ def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | No
     (both valid YAML). A deeper-indented dash is a nested alt_names/history
     item inside the block, never a sibling, so it never ends the block."""
     pid = normalize_id(place_id)
-    id_re = re.compile(r'^\s*-\s+id:\s*([PSCLHpsclh]-[0-9a-hjkmnp-tv-z]{10})\s*(?:#.*)?$')
+    # A file saved with a byte-order mark carries it before the first entry.
+    id_re = re.compile(r'^(?:\N{ZERO WIDTH NO-BREAK SPACE})?\s*-\s+id:\s*([PSCLHpsclh]-[0-9a-hjkmnp-tv-z]{10})\s*(?:#.*)?$')
     start = None
     for i, line in enumerate(lines):
         m = id_re.match(line)
@@ -1450,7 +1452,9 @@ def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | No
             break
     if start is None:
         return None
-    start_indent = len(re.match(r'^(\s*)', lines[start]).group(1))
+    # Measured after the byte-order mark: before it, an indented list reads
+    # as indent 0 and the next entries would fall inside this one's block.
+    start_indent = len(re.match(r'^(\s*)', lines[start].lstrip(chr(0xFEFF))).group(1))
     end = len(lines)
     for j in range(start + 1, len(lines)):
         m = re.match(r'^(\s*)-\s', lines[j])
@@ -1458,6 +1462,19 @@ def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | No
             end = j
             break
     return start, end
+
+
+_EMPTY_VALUE_COMMENT_RE = re.compile(
+    r'''^\s*[^\s:#][^:#]*:(?:[ \t]*(?:\[\]|\{\}|~|null|''|""))?([ \t]+#.*)$''')
+
+
+def _empty_value_comment(line: str) -> str:
+    """The `#` comment, with the spaces before it, on a `key:` line whose
+    value is empty ("  alt_names: []   # none found yet"), or ''. A writer
+    that fills the value in appends it, so the owner's note stays on its
+    line."""
+    m = _EMPTY_VALUE_COMMENT_RE.match(line)
+    return m.group(1) if m else ''
 
 
 def _value_is_empty(span_lines: list[str]) -> bool:
@@ -1511,6 +1528,8 @@ def _apply_geocode_to_yaml(
     # as missing, the way the index reads it, so the table and the write agree.
     alt_span = _key_span(block, 'alt_names', indent)
     has_alt = alt_span is not None and not _value_is_empty(block[alt_span[0]:alt_span[1]])
+    # Read before any line is inserted above it.
+    note = _empty_value_comment(block[alt_span[0]]) if alt_span is not None else ''
 
     if coords_idx is not None:
         block[coords_idx] = coords_line
@@ -1523,9 +1542,10 @@ def _apply_geocode_to_yaml(
 
     if alt_names and not has_alt:
         # `_set_block_key` replaces an empty key in place, or adds the key
-        # before any trailing blank lines so it stays in its own mapping.
+        # before any trailing blank lines so it stays in its own mapping. A
+        # note on the empty line ("alt_names: []  # none found yet") stays.
         _set_block_key(block, 'alt_names', indent,
-                       [f'{indent}alt_names: {yaml_inline(list(alt_names))}'])
+                       [f'{indent}alt_names: {yaml_inline(list(alt_names))}{note}'])
 
     new_lines = lines[:start] + block + lines[end:]
     trailing_nl = '\n' if text.endswith('\n') else ''
@@ -3494,6 +3514,7 @@ def run_place_page(archive_root: Path, place_id: str, dry_run: bool = False) -> 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
+@heavy_command('fha places lint')
 def _cmd_places_lint(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
@@ -3717,6 +3738,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     lint_p = deferred.add_parser('lint', help='Check places/places.yaml + claims.place_id for registry hygiene')
     lint_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (auto-detected if omitted).')
+    add_no_wait_argument(lint_p)
     lint_p.set_defaults(func=_cmd_places_lint)
 
     candidates_p = deferred.add_parser('candidates', help='Detect recurring unlinked place_text and GPS clusters')
@@ -3847,6 +3869,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
 
     lint_p = subs.add_parser('lint')
     lint_p.add_argument('--root', metavar='PATH')
+    add_no_wait_argument(lint_p)
     lint_p.set_defaults(func=_cmd_places_lint)
 
     candidates_p = subs.add_parser('candidates')

@@ -312,6 +312,7 @@ from _lib import (
     write_generated_file,
     write_path_manifest,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 configure_utf8_stdout()
 
@@ -5204,6 +5205,7 @@ def _add_photoindex_args(p: argparse.ArgumentParser) -> None:
     """
     p.add_argument('--root', metavar='PATH', help='Archive root (overrides auto-detection)')
     p.add_argument('--full', action='store_true', help='Rescan every file via exiftool, bypassing the incremental mtime/size check')
+    add_no_wait_argument(p)
     p.set_defaults(func=_cmd_scan)
     deferred = p.add_subparsers(dest='photoindex_command', metavar='SUBCOMMAND')
 
@@ -5259,6 +5261,7 @@ def _add_photoindex_args(p: argparse.ArgumentParser) -> None:
         '--dry-run', action='store_true', dest='dry_run',
         help='Report the rematch/missing/new-file plan without changing the cache',
     )
+    add_no_wait_argument(reconcile_p, under_parent=True)
     reconcile_p.set_defaults(func=_cmd_reconcile)
 
     tag_p = deferred.add_parser('tag-person', help='Write a bare p-id keyword onto matched or explicit photos')
@@ -5436,6 +5439,7 @@ def _print_photoindex_status(
     return None
 
 
+@heavy_command('fha photoindex')
 def _cmd_scan(args: argparse.Namespace) -> int:
     resolved = _resolve_root_and_config(args)
     if isinstance(resolved, int):
@@ -5777,6 +5781,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return EXIT_CLEAN
 
 
+@heavy_command('fha photoindex reconcile')
 def _cmd_reconcile(args: argparse.Namespace) -> int:
     resolved = _resolve_root_and_config(args)
     if isinstance(resolved, int):
