@@ -275,6 +275,10 @@ fha process refile <s-id> --to photos|documents
                             sanctioned correction; rename at the crossing; --dry-run)
 fha views timeline|sources-index|brackets     regenerate views (timeline and draft-queue also
                             take --format html: a printable page under generated/views/)
+fha views refresh --around <p-id> … [--degrees N]
+                            refresh the views of everyone a filing touched in one run
+                            (0 = just them; 1, the default, = their close family too;
+                            --dry-run)
 fha views family-sheet|ahnentafel|descendants|register <p-id> --format html
                             printable pages to hand a relative: living relatives counted or
                             labelled, never named; private records left out (share-and-export
