@@ -111,17 +111,11 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    fha index
    ```
 
-6. **Refresh the touched people's views quietly, without asking.** The session changed what the generated views show: an accepted claim leaves the timeline's "unreviewed" tail and joins the draft-queue's writing backlog. For every **curated** person named in a claim decided this session (stubs carry no timeline/draft-queue companion views, SPEC §16, so skip them for these two):
+6. **Refresh the touched people's views quietly, without asking.** The session changed what the generated views show: an accepted claim leaves the timeline's "unreviewed" tail and joins the draft-queue's writing backlog. Name **every** person in a claim decided this session, curated or still a stub, in one run:
    ```
-   fha views timeline <p-id>
-   fha views draft-queue <p-id>
+   fha views refresh --around <p-id> <p-id> … --degrees 0
    ```
-   For **every** person named in a claim decided this session, curated or still a stub, also refresh their own `## Sources` section (the per-person form works on a stub on purpose, so their sources list is already current the moment they later graduate, instead of needing a rebuild right after):
-   ```
-   fha views sources-index <p-id>   # the source list gains the just-reviewed source's evidence
-   fha views summary <p-id>         # the Born/Died/Married/Parents/Children lines under the name
-   ```
-   Refresh only the people touched, never `fha views refresh` here: it regenerates *every* curated person's views and churns their dated GENERATED headers into git noise. (A successful view write exits `0` and prints a "run `fha index` when convenient" nudge; that is advice, not a warning.) If a `relationship` claim was accepted, also run `fha views brackets` (report mode) and relay anything it flags in plain words. Applying `--fix` renames folders and moves person files, so that stays the human's explicit call.
+   For each of them it writes what a full refresh would: a curated person's timeline and draft-queue (a stub has none, SPEC §16), and everyone's own `## Sources` section and Born/Died/Married/Parents/Children lines (a stub's too, so its sources list is current the moment it later graduates). One run checks the index once, which on a large archive saves most of the time. Refresh only the people touched: `--degrees 0` keeps it to the people named, while a plain `fha views refresh` (no `--around`) regenerates *every* person's views and churns their dated GENERATED headers into git noise. (A successful view write exits `0` and prints a "run `fha index` when convenient" nudge; that is advice, not a warning.) If a `relationship` claim was accepted, also run `fha views brackets` (report mode) and relay anything it flags in plain words. Applying `--fix` renames folders and moves person files, so that stays the human's explicit call.
 
 7. **Finish with the done-gate and report it plainly.**
    ```
@@ -203,7 +197,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
 
 ## Done when
 
-- Walking a source's suggested claims in a session on `example-archive` produces **one stated human decision per claim** and the matching writes: **one `fha claim` write per individual decision, one batch `fha claim c-a c-b … --status X` write per grouped same-status decision** (field edits always one call per claim), a reindex (full `fha index` when the pass minted new people, else `--source`), an `fha xref` pass, a `fha views timeline` + `draft-queue` refresh for each curated person touched, a `fha views sources-index` and `fha views summary` refresh for every person touched (curated or stub), and a final `fha lint`.
+- Walking a source's suggested claims in a session on `example-archive` produces **one stated human decision per claim** and the matching writes: **one `fha claim` write per individual decision, one batch `fha claim c-a c-b … --status X` write per grouped same-status decision** (field edits always one call per claim), a reindex (full `fha index` when the pass minted new people, else `--source`), an `fha xref` pass, one `fha views refresh --around <p-id> … --degrees 0` run naming every person touched (curated or stub), and a final `fha lint`.
 - **Every claim presented carried its source link** (the anchored file path first, the `[[s-id]]` token in parentheses) in whichever review style the session used.
 - **No** claim reaches `accepted` without an explicit human decision in the transcript; every accepted claim carries a `reviewed:` date (post-run `fha lint` shows no **E006**).
 - A contradiction surfaced by xref ends in `fha confirm xref … --as contradicts`, leaving the archive **E009**-clean.
