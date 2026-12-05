@@ -1345,10 +1345,18 @@ def _find_text(
                 print(f'Reading {unread} saved web pages for the first time; '
                       'later searches are fast.', file=sys.stderr, flush=True)
         for p in files:
-            try:
+            # `rel` is the line printed, and for a record or note it is also
+            # the name notes_fts keys it by (`str(relative_to)`, this
+            # platform's slashes). A documents-root file prints with forward
+            # slashes, like the transcript hits above, or as its absolute
+            # path when the documents root is on another drive.
+            if scan_dir == docs_root:
+                try:
+                    rel = p.relative_to(archive_root).as_posix()
+                except ValueError:
+                    rel = str(p)
+            else:
                 rel = str(p.relative_to(archive_root))
-            except ValueError:
-                rel = str(p)  # external documents root: use absolute path as key
             if rel in seen_paths:
                 continue
             try:
@@ -1364,25 +1372,27 @@ def _find_text(
                     text = read_searchable_text(p)
                 m = pattern.search(text)
                 if m:
-                    context = _match_context(text, m)
-                    # Is this file one of the transcripts the index loaded? The
-                    # index keys them by their alias-form path ('documents/…'),
-                    # which is what `rel` already is for an internal documents
-                    # root and is NOT what it is for an external one - there
-                    # `rel` is the absolute path. path_to_alias converts back,
-                    # so an archive whose documents live on another drive gets
-                    # the same answer as one that keeps them inside.
+                    # The index keys a transcript by its alias-form path
+                    # ('documents/charts/…', forward slashes) whichever drive
+                    # the documents root is on. path_to_alias gives that name,
+                    # so a transcript the full-text pass above already listed
+                    # is not listed a second time under its disk path, and an
+                    # archive whose documents live on another drive gets the
+                    # same marker as one that keeps them inside.
                     key = rel
                     if scan_dir == docs_root:
                         key = path_to_alias(
                             p, 'documents', fha_config or {}, archive_root)
+                        if key in seen_paths:
+                            continue
+                    context = _match_context(text, m)
                     # The transcript's own text is already in hand from the read
                     # above, so deciding the marker state costs nothing extra.
                     unchecked = (
                         key in transcript_paths
                         and transcript_text_is_unchecked(text))
                     hits.append((rel, context, unchecked))
-                    seen_paths.add(rel)
+                    seen_paths.update((rel, key))
             except OSError:
                 pass
     if page_cache is not None:

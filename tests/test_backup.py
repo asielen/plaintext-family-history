@@ -860,11 +860,19 @@ class PathIdentityTests(unittest.TestCase):
         # the same archive will be opened on, they are one. Refusing costs a
         # sentence, writing costs the backup.
         dest = self.parent / 'MY-ARCHIVE' / 'backups'
+        # On a case-insensitive drive (Windows, most Macs) MY-ARCHIVE already
+        # exists: it IS the archive, and the plain "inside your archive"
+        # refusal is the right one. Only a case-sensitive drive reaches the
+        # capitals arm this test is about.
+        case_insensitive = (self.parent / 'MY-ARCHIVE').exists()
         result = _run(self.root, to=str(dest))
         self.assertEqual(result.exit_code, EXIT_FAILURE)
         self.assertEqual(result.data['status'], 'bad-destination')
         text = _message_text(result)
-        self.assertIn('capital letters or accents', text)
+        if case_insensitive:
+            self.assertIn('is inside your archive', text)
+        else:
+            self.assertIn('capital letters or accents', text)
         self.assertIn('--to', text)
         self.assertFalse(dest.exists())
 

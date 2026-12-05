@@ -434,6 +434,12 @@ class _DurabilityRecorder:
         return None
 
 
+_NO_FOLDER_FLUSH = (
+    'Windows will not open a folder to flush it, so there is no folder flush '
+    'to put in order (_sync_directory returns False there by design; '
+    'test_a_platform_that_refuses_a_folder_handle_still_publishes covers it)')
+
+
 class MarkerDurabilityTestCase(unittest.TestCase):
     """The marker's promise is only worth what its own durability is worth.
 
@@ -461,6 +467,7 @@ class MarkerDurabilityTestCase(unittest.TestCase):
         rec.install(self)
         return rec
 
+    @unittest.skipIf(os.name == 'nt', _NO_FOLDER_FLUSH)
     def test_the_marker_is_flushed_before_the_first_rename(self):
         """Both halves: the marker's bytes, then the folder entry naming it.
 
@@ -483,6 +490,7 @@ class MarkerDurabilityTestCase(unittest.TestCase):
             'the folder holding the marker is never flushed between writing the marker '
             f'and the first rename, so the marker\'s NAME can be lost: {rec.events}')
 
+    @unittest.skipIf(os.name == 'nt', _NO_FOLDER_FLUSH)
     def test_the_renames_are_durable_before_the_marker_is_removed(self):
         """The same window in mirror image: dropping the marker too early."""
         rec = self._record()
@@ -495,6 +503,7 @@ class MarkerDurabilityTestCase(unittest.TestCase):
             'the marker is removed without flushing the renames it covered, so a crash '
             f'can keep the removal and lose the renames: {rec.events}')
 
+    @unittest.skipIf(os.name == 'nt', _NO_FOLDER_FLUSH)
     def test_a_healed_rollback_flushes_before_dropping_the_marker(self):
         """The put-back is a set of renames too, and it carries the same promise."""
         _plant_previous_transcript(self.out)
@@ -540,9 +549,12 @@ class MarkerDurabilityTestCase(unittest.TestCase):
         self.assertEqual(_leftovers(self.out), ['stem.md', 'stem.srt', 'stem.txt'])
         self.assertEqual(ta.publication_state(self.out, 'stem'), 'complete')
 
+    @unittest.skipIf(os.name == 'nt', _NO_FOLDER_FLUSH)
     def test_sync_directory_reports_whether_the_barrier_was_taken(self):
         """A guard on the helper's own contract: True only when it really flushed."""
         self.assertTrue(ta._sync_directory(self.out))
+
+    def test_sync_directory_reports_a_barrier_it_could_not_take(self):
         self.assertFalse(ta._sync_directory(self.out / 'not-there'))
 
 

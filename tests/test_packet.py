@@ -3465,7 +3465,8 @@ class PacketTests(unittest.TestCase):
 
 
 def _scandir_denying(match: str):
-    """An os.scandir stand-in that refuses to list any path ending in `match`.
+    """An os.scandir stand-in that refuses the first listing of a path ending
+    in `match`.
 
     The fault goes in at `os.scandir` because `os.walk` resolves it at call
     time on every supported Python - that is what makes the `onerror` seam
@@ -3482,9 +3483,16 @@ def _scandir_denying(match: str):
     folder reading as empty.
     """
     real_scandir = os.scandir
+    refused = []
 
     def scandir(path='.'):
-        if str(path).endswith(match):
+        # `match` is written with forward slashes; a Windows path arrives
+        # with backslashes, so compare in one form. Only the first listing is
+        # refused: that is the packet's walk. On Windows `shutil.rmtree` lists
+        # folders by path too (on Linux it uses file descriptors, which never
+        # match), and refusing its cleanup would fault the test, not the tool.
+        if not refused and str(path).replace('\\', '/').endswith(match):
+            refused.append(path)
             err = PermissionError(13, 'Permission denied')
             err.filename = str(path)
             raise err

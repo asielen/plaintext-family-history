@@ -3801,8 +3801,10 @@ class UndecodableRecordTests(unittest.TestCase):
             rows = conn.execute('SELECT id, name, surname, living, path FROM persons').fetchall()
         finally:
             conn.close()
+        # The index stores every record's path with this platform's separator
+        # (`index._native`), so the expected path is built the same way.
         self.assertEqual(rows, [('p-3333333333', 'unknown', 'Muller', 'unknown',
-                                 'people/muller__anne_P-3333333333.md')])
+                                 str(Path('people', 'muller__anne_P-3333333333.md')))])
 
     def test_one_undecodable_record_does_not_cost_the_others(self) -> None:
         good = self.archive_root / 'people' / 'doe__jane_P-1111111111.md'
