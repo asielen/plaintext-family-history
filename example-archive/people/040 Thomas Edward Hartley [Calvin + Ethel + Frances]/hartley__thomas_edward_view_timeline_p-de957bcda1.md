@@ -13,7 +13,7 @@
 
 ### 1850s
 
-- 1850-08-14 - residence: Caleb C. Hartley household residing in Easton, New York (1850) @ Easton, Washington County, New York [[s-7k2m9q4w1e]]
+- 1850-08-14 - residence: Caleb C. Hartley household residing in Easton, New York (1850) @ [[l-hs0wwyd15z|Easton, Washington County, New York]] [[s-7k2m9q4w1e]]
 
 ### 1870s
 

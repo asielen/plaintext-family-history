@@ -8,6 +8,7 @@ sex: M
 living: false
 tags: [brick-wall, railroad]
 summary: Railroad bookkeeper who raised three children in Fairview, Kansas.
+page_sections: map, roles
 relationships:
   - to: "[[p-075114a0f8|Caleb Comstock Hartley]]"
     type: parent
@@ -29,6 +30,9 @@ relationships:
     claims: ["[[c-fa0000001a]]"]
 created: 2026-06-12
 tier: curated
+external_ids:
+  wikitree: Hartley-6084
+  ancestry: "382013742308/192837465"
 ---
 
 # Thomas Edward Hartley
