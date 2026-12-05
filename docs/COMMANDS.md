@@ -207,7 +207,8 @@ Build always-current summary pages from your records.
   fha views refresh                Rebuild every view for all curated people
   fha views refresh --around <p-id>
                                    Rebuild one person's views and their
-                                   close family's (--degrees N for further)
+                                   close family's, brothers and sisters
+                                   included (--degrees N for further)
   fha views family-sheet <p-id>    A printable family group sheet for a couple
   fha views register <p-id>        A printable book-style register of a person's descendants
   fha views ahnentafel <p-id>      A printable numbered list of a person's ancestors
@@ -527,10 +528,14 @@ links: obsidian in fha.yaml, the place notes are rebuilt first, as
 --format html regenerates the standalone generated/views/ pages
 instead; --format both writes the two sets in one pass.
 --around <p-id> refreshes only that person's views and their
-family's: --degrees 0 is the person alone, 1 (the default) adds
-parents, spouses and children, 2 adds theirs, and so on. Place
-pages and canvases wait for a full refresh. --dry-run lists the
-people and views without writing.
+family's: --degrees 0 is the person alone; 1 (the default) adds
+parents, husbands or wives, children, brothers and sisters (half
+and step too), and a husband's or wife's own parents, children,
+brothers and sisters, whose timelines name the marriage; 2 takes
+another step from each of them, and so on. Place pages and
+canvases wait for a full refresh. --dry-run lists the people and
+views, with the same warnings the run would give, and writes
+nothing.
 Requires a fresh .cache/index.sqlite (run `fha index` first).
 ```
 
@@ -539,7 +544,7 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 | `--format` `{md,html,both}` | md (default): companion .md files as always. html: standalone pages under generated/views/. both: write the two sets in one pass. |
 | `--around` `p-id [p-id ...]` | Refresh only these people's views and their family's. |
 | `--people-from` `FILE` | Like --around, with the p-ids read from FILE (one or more per line; text after # is ignored). |
-| `--degrees` `N` | With --around: how far out to go. 0 the person only, 1 (default) adds parents, spouses and children, 2 adds theirs. |
+| `--degrees` `N` | With --around: how far out to go. 0 the person only, 1 (default) adds their close family (parents, spouses, children, brothers and sisters, and a spouse's own), 2 another step. |
 | `--dry-run` | With --around: list the people and views that would be rewritten, without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 

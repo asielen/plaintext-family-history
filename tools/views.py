@@ -127,6 +127,7 @@ SPEC §16 defines the companion kinds; TOOLING §7 defines each view's content.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import functools
 import json
@@ -219,6 +220,8 @@ from _lib import (
     vital_pick_key,       # which accepted vital is the node label: most exact first (#201),
     walk_files,           # rglob replacement that HAS that error seam,
     write_generated_file,    # marker-guarded write shared with photoindex gallery,
+    ID_RE,                # the one archive-ID pattern (any type; filtered to p-ids here),
+    index_merge_survivors,   # {merged p-id: survivor}, following merge chains,
     write_generated_region,  # rewrite a `## Heading` section as one GENERATED-BEGIN/END
                              # region, in place or newly created (SPEC §21b, #76),
     write_summary_region,  # the profile's Born/Died/... summary region (SPEC §16),
@@ -500,7 +503,18 @@ def _view_links(archive_root: Path) -> LinkWriter:
 # index's freshness check and for the link writer's file-name tables before it
 # writes a line. On a large archive that is most of the run, so the per-person
 # verbs take several p-ids (and `--people-from FILE`) and pay it once.
-_PERSON_ID_IN_TEXT_RE = re.compile(r'(?<![\w-])p-[0-9a-hjkmnp-tv-z]{10}(?![\w-])', re.I)
+
+
+def _person_ids_in(text: str) -> list[str]:
+    """Every p-id in `text`, read with the archive's own ID pattern, so one
+    inside a file name (`hartley__thomas_edward_p-de957bcda1.md`) counts."""
+    return [normalize_id(m.group(0)) for m in ID_RE.finditer(text)
+            if m.group(1).upper() == 'P']
+
+
+def _is_person_id(text: str) -> bool:
+    m = ID_RE.fullmatch(text.strip())
+    return bool(m and m.group(1).upper() == 'P')
 
 
 def _named_people(person_id: str | None,
@@ -538,13 +552,19 @@ def _read_people_file(path: str) -> list[str] | None:
         line = line.split('#', 1)[0].strip()
         if not line:
             continue
-        found = _PERSON_ID_IN_TEXT_RE.findall(line)
+        found = _person_ids_in(line)
         if not found:
             print(f'ERROR: line {n} of {path} has no person ID like p-1a2b3c4d5e: '
                   f'{line!r}. Fix or remove that line, then run the command again.',
                   file=sys.stderr)
             return None
-        ids += [normalize_id(f) for f in found]
+        ids += found
+    if not ids:
+        # An empty list is not "no list": it must never fall through to the
+        # run that writes every person's views.
+        print(f'ERROR: {path} has no p-ids in it, so nothing was written. Put one '
+              'p-id per line, then run the command again.', file=sys.stderr)
+        return None
     return ids
 
 
@@ -602,6 +622,23 @@ def _warn_hand_edited_regions(archive_root: Path, path: Path, old: str, new: str
             rel, name, written=not dry_run, lost=lost), file=sys.stderr)
 
 
+# A preview (`fha views refresh --around … --dry-run`) runs the same
+# generators as the live run, so it meets the same hand-written file in the
+# way, missing folder or hand-edited region, and says so the same way; only
+# the writes are left out. Set by `_previewing()`.
+_PREVIEW = {'on': False}
+
+
+@contextlib.contextmanager
+def _previewing():
+    """Run the per-person generators without writing anything."""
+    _PREVIEW['on'] = True
+    try:
+        yield
+    finally:
+        _PREVIEW['on'] = False
+
+
 def _write_view_file(out_path: Path, content: str, links: LinkWriter | None = None) -> Path:
     """Write a generated view file, refusing to clobber hand-written content.
 
@@ -617,6 +654,18 @@ def _write_view_file(out_path: Path, content: str, links: LinkWriter | None = No
     """
     if links is not None:
         content = rewrite_record_links_to_stems(content, links)[0]
+    if _PREVIEW['on']:
+        # The checks `write_generated_file` makes before it writes.
+        if out_path.exists():
+            try:
+                existing = out_path.read_text(encoding='utf-8', errors='ignore')
+            except OSError:
+                existing = ''
+            if not is_generated_text(existing, prefix=_GEN_MARKER):
+                raise GeneratedFileRefused(out_path)
+        elif not out_path.parent.is_dir():
+            raise GeneratedFileParentMissing(out_path)
+        return out_path
     return write_generated_file(out_path, content, _GEN_MARKER)
 
 
@@ -876,7 +925,8 @@ def _html_out_path(archive_root: Path, md_out_path: Path) -> Path:
     artifacts; the HTML is a rendering).
     """
     out_dir = archive_root / 'generated' / 'views'
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if not _PREVIEW['on']:
+        out_dir.mkdir(parents=True, exist_ok=True)
     return _existing_spelling(out_dir / f'{md_out_path.stem}.html')
 
 
@@ -1978,6 +2028,11 @@ def _generate_sources_index_person(
         text, heading='Sources', region_name='sources-index',
         subcommand='sources-index', body=body)
     stamps = _region_stamps(archive_root)
+    if _PREVIEW['on']:
+        if new_text != text:
+            _warn_hand_edited_regions(archive_root, profile_p, text, new_text,
+                                      ('sources-index',), dry_run=True)
+        return profile_p
     if new_text == text:
         stamps.stamp(profile_p, text, ('sources-index',))
         return profile_p   # already current - nothing to write, still a success
@@ -2254,6 +2309,11 @@ def _generate_summary_person(
     if status == 'hand-written':
         print(f'  {profile_p.name}: its summary lines were written by hand '
               '(no GENERATED markers) - left as they are.')
+    if _PREVIEW['on']:
+        if status == 'written':
+            _warn_hand_edited_regions(archive_root, profile_p, text, new_text,
+                                      ('summary',), dry_run=True)
+        return profile_p
     if status == 'written':
         write_text_exact_atomic(profile_p, reapply_newline(new_text, text))
         _warn_hand_edited_regions(archive_root, profile_p, text, new_text, ('summary',))
@@ -6338,12 +6398,20 @@ def run_canvas(archive_root: Path, person_id: str | None = None,
     _VIEW_LINKS.clear()
     dry_run = bool(dry_run)
     for raw in ([person_id] if person_id else []) + list(person_ids or ()):
-        if not _PERSON_ID_IN_TEXT_RE.fullmatch(normalize_id(str(raw))):
+        if not _is_person_id(str(raw)):
             print(f'ERROR: {raw!r} is not a person ID like p-1a2b3c4d5e. Find one with '
                   '`fha find`.', file=sys.stderr)
             return _views_result(EXIT_FAILURE)
     person_id, many = _named_people(person_id, person_ids)
     pid = many or person_id
+    if person_ids is not None and not pid:
+        # An empty selection (an empty list from a caller) is not the
+        # no-selection run, which rewrites every couple canvas and removes
+        # the person-centred ones.
+        print('ERROR: no p-ids were given, so no canvas was made. Name the people, '
+              'or run `fha views canvas` with none to rebuild every family canvas.',
+              file=sys.stderr)
+        return _views_result(EXIT_FAILURE)
     if link_mode(load_fha_yaml(archive_root)) != 'obsidian':
         print('Canvases are written only when fha.yaml says `links: obsidian`; '
               'nothing was written.')
@@ -6377,7 +6445,7 @@ def _cmd_canvas(args: argparse.Namespace) -> int:
     if person_ids is None:
         return EXIT_FAILURE
     return run_canvas(archive_root, dry_run=getattr(args, 'dry_run', False),
-                      person_ids=person_ids).exit_code
+                      person_ids=person_ids or None).exit_code
 
 
 def _unreadable_summary(count: int, dirs: int = 0) -> str:
@@ -6637,14 +6705,31 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
     # on a large archive take minutes.
     profiles_written: set[Path] = set()
     if plan is not None:
-        for pid in people:
-            kinds = plan.setdefault(pid, [])
-            for _fn, label in (_per_person if pid in companion_ids else ()):
-                kinds += [label.strip() + ('' if f == 'md' else f' ({f})')
-                          for f in fmt_passes]
-            if 'md' in fmt_passes:
-                kinds += ['sources-index', 'summary']
-        return {'count': 0, 'skipped': 0, 'changed': [], 'profiles_touched': [],
+        # The preview: the same generators and checks, nothing written. Each
+        # view that would be written goes into the plan; one the live run
+        # would skip warns here the same way and counts as skipped.
+        with _previewing():
+            for pid in people:
+                kinds = plan.setdefault(pid, [])
+                steps = [(fn, label.strip(), f, {'fmt': f})
+                         for fn, label in (_per_person if pid in companion_ids else ())
+                         for f in fmt_passes]
+                if 'md' in fmt_passes:
+                    steps += [(_generate_sources_index_person, 'sources-index', 'md',
+                               {'fmt': 'md'}),
+                              (_generate_summary_person, 'summary', 'md',
+                               {'completeness': records})]
+                for fn, label, f, kw in steps:
+                    out = _generate_or_warn(f'{label} for {pid}', fn, conn, pid,
+                                            archive_root, **kw)
+                    name = label + ('' if f == 'md' else f' ({f})')
+                    if out:
+                        kinds.append(name)
+                        count += 1
+                    else:
+                        kinds.append(f'{name} (skipped, see the warning above)')
+                        skipped += 1
+        return {'count': count, 'skipped': skipped, 'changed': [], 'profiles_touched': [],
                 'profiles_written': set()}
     for pid in people:
         for fn, label in (_per_person if pid in companion_ids else ()):
@@ -6736,21 +6821,54 @@ def _refresh_people_sync(archive_root: Path, conn: sqlite3.Connection, tally: di
 _AROUND_RELS = ['parent', 'spouse', 'child']
 
 
+def _close_kin(conn: sqlite3.Connection, pid: str) -> tuple[set[str], set[str]]:
+    """(parents, spouses, children, brothers and sisters; the spouses alone).
+
+    The relatives whose births, marriages and deaths a person's views show
+    (`_lib.close_family`, read by the timeline's family lines, and
+    `_lib.connected_facts`, read by the draft queue; the summary names
+    parents, spouses and children). A brother or sister is any other child
+    of a parent, half and step included: a superset of both readers."""
+    kin: set[str] = set()
+    parents: set[str] = set()
+    spouses: set[str] = set()
+    for edge in _collect_edges(conn, pid, _AROUND_RELS):
+        kin.add(edge['to'])
+        if edge['type'] == 'parent':
+            parents.add(edge['to'])
+        elif edge['type'] == 'spouse':
+            spouses.add(edge['to'])
+    for parent in sorted(parents):
+        kin |= {e['to'] for e in _collect_edges(conn, parent, ['child'])}
+    kin.discard(pid)
+    return kin, spouses
+
+
+def _shown_on(conn: sqlite3.Connection, pid: str) -> set[str]:
+    """Everyone whose views can show `pid`: their close family, and their
+    spouses' close family, whose timelines name `pid` on the spouse's
+    marriage line ("brother married [[p-…|Margaret]]")."""
+    kin, spouses = _close_kin(conn, pid)
+    for spouse in sorted(spouses):
+        kin |= _close_kin(conn, spouse)[0]
+    kin.discard(pid)
+    return kin
+
+
 def _people_around(conn: sqlite3.Connection, seeds: list[str],
                    degrees: int) -> list[tuple[str, int]]:
     """[(p-id, steps from the nearest seed)], seeds first, then each step's
-    new people in id order. A step follows an accepted parent, spouse or child
-    tie (the index's `relationships` edges, read as `fha views tree` reads
-    them); a merged record is not a person and is never reached."""
+    new people in id order. One step reaches everyone whose views can show
+    the person (`_shown_on`), along accepted ties in the index's
+    `relationships` table (read as `fha views tree` reads them); a merged
+    record is not a person and is never reached."""
     steps = {pid: 0 for pid in seeds}
     order = list(seeds)
     frontier = list(seeds)
     for step in range(1, degrees + 1):
         found: set[str] = set()
         for pid in frontier:
-            for edge in _collect_edges(conn, pid, _AROUND_RELS):
-                if edge['to'] not in steps:
-                    found.add(edge['to'])
+            found |= {other for other in _shown_on(conn, pid) if other not in steps}
         live = sorted(
             r['id'] for r in conn.execute(
                 'SELECT id FROM persons WHERE id IN (%s) '
@@ -6772,9 +6890,14 @@ def _around_reach(seeds: list[str], names: dict[str, str], degrees: int) -> str:
     if degrees == 0:
         return who
     if degrees == 1:
-        return f'{who} and their parents, spouses and children'
-    return (f'{who} and their family up to {degrees} steps away (parents, spouses '
-            'and children, then theirs)')
+        return f'{who} and the close family whose pages show them'
+    return f'{who} and their family up to {degrees} steps away'
+
+
+# How the help, TOOLING and the dry run say what one step reaches.
+_AROUND_STEP_TEXT = ('parents, husbands or wives, children, brothers and sisters '
+                     '(half and step too), and a husband\'s or wife\'s own parents, '
+                     'children, brothers and sisters, whose timelines name the marriage')
 
 
 def _refresh_around(archive_root: Path, seeds_raw: list[str], degrees: int,
@@ -6783,14 +6906,15 @@ def _refresh_around(archive_root: Path, seeds_raw: list[str], degrees: int,
 
     Refreshes every per-person view a full refresh keeps (`_refresh_people_
     pass`) for the named people and everyone within `degrees` steps of them
-    (0: just them; 1: also parents, spouses and children; and so on). Place
+    (0: just them; 1: also everyone whose views can show them, `_shown_on`;
+    and so on). Place
     pages, place notes and canvases are archive-wide and wait for a full
     `fha views refresh`. One freshness check, one link writer, one index
     sync for the whole run."""
     if degrees < 0:
         print('ERROR: --degrees is how many steps out from the person to go: 0 for '
-              'that person only, 1 (the default) to add parents, spouses and '
-              'children, 2 to go one step further.', file=sys.stderr)
+              'that person only, 1 (the default) to add their close family, 2 to go '
+              'one step further.', file=sys.stderr)
         return _views_result(EXIT_ERRORS)
     if not seeds_raw:
         print('ERROR: --around needs a p-id (or --people-from FILE with p-ids in it).',
@@ -6802,6 +6926,7 @@ def _refresh_around(archive_root: Path, seeds_raw: list[str], degrees: int,
     changed: list[str] = []
     try:
         seeds: list[str] = []
+        survivors = index_merge_survivors(conn)
         for raw in seeds_raw:
             pid = normalize_id(str(raw))
             row = conn.execute('SELECT merged_into FROM persons WHERE id = ?',
@@ -6811,7 +6936,14 @@ def _refresh_around(archive_root: Path, seeds_raw: list[str], degrees: int,
                       '`fha find`; if the record is new, run `fha index` first.',
                       file=sys.stderr)
                 return _views_result(EXIT_FAILURE)
-            survivor = normalize_id(row['merged_into'] or '')
+            # A record merged into one that was itself merged later (A into B,
+            # B into C) speaks through C: follow the whole chain.
+            survivor = survivors.get(pid, '')
+            if (row['merged_into'] or '').strip() and not survivor:
+                print(f'ERROR: {raw} was merged into a record the index does not have. '
+                      'Run `fha index`, then try again with the surviving p-id.',
+                      file=sys.stderr)
+                return _views_result(EXIT_FAILURE)
             if survivor:
                 print(f'{fmt_id_display(pid)} was merged into {fmt_id_display(survivor)}; '
                       f'refreshing around {fmt_id_display(survivor)}.')
@@ -6830,11 +6962,15 @@ def _refresh_around(archive_root: Path, seeds_raw: list[str], degrees: int,
         n = len(people)
         people_word = 'person' if n == 1 else 'people'
 
+        records = (_summary_completeness_context(conn, archive_root)
+                   if 'md' in fmt_passes else None)
         if dry_run:
-            plan: dict[str, list[str]] = {}
-            _refresh_people_pass(conn, archive_root, people, companion_ids,
-                                 fmt_passes, None, plan=plan)
             print(f'Would refresh the views of {n} {people_word}: {reach}.')
+            if degrees:
+                print(f'One step reaches {_AROUND_STEP_TEXT}.')
+            plan: dict[str, list[str]] = {}
+            preview = _refresh_people_pass(conn, archive_root, people, companion_ids,
+                                           fmt_passes, records, plan=plan)
             steps = dict(walked)
             for pid in people:
                 away = steps[pid]
@@ -6842,13 +6978,17 @@ def _refresh_around(archive_root: Path, seeds_raw: list[str], degrees: int,
                 views = ', '.join(plan.get(pid) or ['nothing to write'])
                 print(f'  {fmt_id_display(pid)}  {names.get(pid) or pid}{where}: {views}')
             print('Nothing was written (--dry-run).')
-            return _views_result(EXIT_CLEAN, data={
-                'count': 0, 'people': [fmt_id_display(p) for p in people],
-                'views': {fmt_id_display(p): plan.get(p, []) for p in people}})
+            data = {'count': 0, 'people': [fmt_id_display(p) for p in people],
+                    'views': {fmt_id_display(p): plan.get(p, []) for p in people}}
+            if preview['skipped']:
+                # The live run would skip these and exit 1: so does the preview.
+                print(f'{preview["skipped"]} view file(s) would be skipped - see the '
+                      'warnings above; fix what each one names first.')
+                data['skipped'] = preview['skipped']
+                return _views_result(EXIT_WARNINGS, data=data)
+            return _views_result(EXIT_CLEAN, data=data)
 
         print(f'Refreshing the views of {n} {people_word}: {reach}.')
-        records = (_summary_completeness_context(conn, archive_root)
-                   if 'md' in fmt_passes else None)
         tally = _refresh_people_pass(conn, archive_root, people, companion_ids,
                                      fmt_passes, records)
         count, skipped, changed = tally['count'], tally['skipped'], tally['changed']
@@ -9358,7 +9498,8 @@ Build always-current summary pages from your records.
   fha views refresh                Rebuild every view for all curated people
   fha views refresh --around <p-id>
                                    Rebuild one person's views and their
-                                   close family's (--degrees N for further)
+                                   close family's, brothers and sisters
+                                   included (--degrees N for further)
   fha views family-sheet <p-id>    A printable family group sheet for a couple
   fha views register <p-id>        A printable book-style register of a person's descendants
   fha views ahnentafel <p-id>      A printable numbered list of a person's ancestors
@@ -9740,10 +9881,14 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
             '--format html regenerates the standalone generated/views/ pages\n'
             'instead; --format both writes the two sets in one pass.\n'
             '--around <p-id> refreshes only that person\'s views and their\n'
-            "family's: --degrees 0 is the person alone, 1 (the default) adds\n"
-            'parents, spouses and children, 2 adds theirs, and so on. Place\n'
-            'pages and canvases wait for a full refresh. --dry-run lists the\n'
-            'people and views without writing.\n'
+            "family's: --degrees 0 is the person alone; 1 (the default) adds\n"
+            'parents, husbands or wives, children, brothers and sisters (half\n'
+            "and step too), and a husband's or wife's own parents, children,\n"
+            'brothers and sisters, whose timelines name the marriage; 2 takes\n'
+            'another step from each of them, and so on. Place pages and\n'
+            'canvases wait for a full refresh. --dry-run lists the people and\n'
+            'views, with the same warnings the run would give, and writes\n'
+            'nothing.\n'
             'Requires a fresh .cache/index.sqlite (run `fha index` first).'
         ),
     )
@@ -9757,7 +9902,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
                          'per line; text after # is ignored).')
     rf.add_argument('--degrees', type=int, metavar='N',
                     help='With --around: how far out to go. 0 the person only, 1 '
-                         '(default) adds parents, spouses and children, 2 adds theirs.')
+                         '(default) adds their close family (parents, spouses, children, '
+                         "brothers and sisters, and a spouse's own), 2 another step.")
     rf.add_argument('--dry-run', action='store_true', dest='dry_run',
                     help='With --around: list the people and views that would be '
                          'rewritten, without writing.')
@@ -9824,6 +9970,13 @@ def register_standalone(subs: argparse._SubParsersAction) -> None:
     cl.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
     cl.add_argument('--dry-run', action='store_true', dest='dry_run', help='List what would be removed without writing.')
     cl.set_defaults(func=_cmd_clean)
+
+    cv = subs.add_parser('canvas', help='Write an Obsidian canvas per direct-line family (links: obsidian only).')
+    cv.add_argument('person_id', nargs='*', metavar='p-id')
+    cv.add_argument('--people-from', metavar='FILE', dest='people_from')
+    cv.add_argument('--dry-run', action='store_true', dest='dry_run')
+    cv.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
+    cv.set_defaults(func=_cmd_canvas)
 
     pl = subs.add_parser('places', help='Keep place pages up to date, and write one note per place for Obsidian.')
     pl.add_argument('--dry-run', action='store_true', dest='dry_run',

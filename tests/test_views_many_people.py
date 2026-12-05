@@ -47,8 +47,11 @@ AROUND_THOMAS = {
     1: {THOMAS, CALEB, 'p-83e768cacb', 'p-c4b26bb4bc', 'p-cd795c61e0',
         'p-d00c678c1a', 'p-fa7541e871'},
 }
+# Two steps: Calvin's wives and children, and (through his wife Louisa) her
+# husband Edwin Pryor and her daughter Nora, whose timelines name Calvin.
 AROUND_THOMAS[2] = AROUND_THOMAS[1] | {'p-6f7g8h9jka', 'p-8h9jkambne',
-                                       'p-htyn3mpg9g', LOUISA}
+                                       'p-htyn3mpg9g', LOUISA,
+                                       'p-pk4bz9swq7', 'p-wrpdnf9nhn'}
 
 
 def _run(fn, *args, **kwargs):
@@ -192,8 +195,8 @@ class RefreshAroundTests(_ArchiveCase):
         self.assertEqual(_snapshot(self.root), before)
         lines = out.splitlines()
         self.assertEqual(lines[0], 'Would refresh the views of 7 people: Thomas Edward '
-                                   f'Hartley ({THOMAS}) and their parents, spouses and '
-                                   'children.')
+                                   f'Hartley ({THOMAS}) and the close family whose pages '
+                                   'show them.')
         self.assertIn(f'  {THOMAS}  Thomas Edward Hartley: timeline, draft-queue, '
                       'sources-index, summary', lines)
         self.assertIn(f'  {CALEB}  Caleb Comstock Hartley (1 step away): sources-index, '
@@ -247,6 +250,112 @@ class RefreshAroundTests(_ArchiveCase):
         result, _, err = _run(views.run_refresh, self.root, dry_run=True)
         self.assertEqual(result.exit_code, EXIT_ERRORS)
         self.assertIn('--around', err)
+
+
+def _tombstone(root: Path, pid: str, into: str) -> None:
+    (root / 'people' / 'stubs' / f'merged__record_{pid}.md').write_text(
+        f'---\nid: {pid}\nname: Merged Record\nstatus: merged\nmerged_into: {into}\n'
+        f'tier: stub\n---\n\n# Merged Record\n', encoding='utf-8')
+
+
+class ReviewRoundTests(_ArchiveCase):
+    """The first review round's findings, one test each."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.make_archive()
+
+    def test_a_seed_merged_twice_refreshes_the_last_survivor(self):
+        _tombstone(self.root, 'p-aaaaaaaaa2', THOMAS)          # B into Thomas
+        _tombstone(self.root, 'p-aaaaaaaaa1', 'p-aaaaaaaaa2')  # A into B
+        _run(index_mod.build_index, self.root, load_fha_yaml(self.root))
+        result, out, err = _run(views.run_refresh, self.root, around=['p-aaaaaaaaa1'],
+                                degrees=0, dry_run=True)
+        self.assertEqual(result.exit_code, EXIT_CLEAN, err)
+        self.assertEqual(result.data['people'], [THOMAS])
+        self.assertIn(f'refreshing around {THOMAS}', out)
+
+    def test_an_empty_people_file_writes_nothing_for_any_kind(self):
+        _run(views.run_canvas, self.root, THOMAS)       # a person-centred canvas
+        listing = Path(self._tmp.name) / 'empty.txt'
+        listing.write_text('# nobody yet\n\n', encoding='utf-8')
+        before = _snapshot(self.root)
+        for kind in ('timeline', 'draft-queue', 'sources-index', 'summary', 'canvas',
+                     'refresh'):
+            with self.subTest(kind=kind):
+                err = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(err):
+                    code = views.main(['--root', str(self.root), kind,
+                                       '--people-from', str(listing)])
+                self.assertNotEqual(code, EXIT_CLEAN)
+                self.assertIn('has no p-ids', err.getvalue())
+                self.assertEqual(_snapshot(self.root), before)
+        result, _, _ = _run(views.run_canvas, self.root, person_ids=[])
+        self.assertEqual(result.exit_code, EXIT_FAILURE)
+        self.assertEqual(_snapshot(self.root), before)
+
+    def test_dry_run_meets_a_hand_written_file_as_the_run_does(self):
+        timeline = next((self.root / 'people').rglob(f'*_view_timeline_{THOMAS}.md'))
+        timeline.write_text('My own notes about Thomas.\n', encoding='utf-8')
+        _run(index_mod.build_index, self.root, load_fha_yaml(self.root))
+        before = _snapshot(self.root)
+        preview, out, err = _run(views.run_refresh, self.root, around=[THOMAS],
+                                 degrees=0, dry_run=True)
+        self.assertEqual(_snapshot(self.root), before)
+        self.assertEqual(preview.exit_code, 1)
+        self.assertIn('hand-written file', err)
+        self.assertEqual(preview.data['skipped'], 1)
+        live, _, _ = _run(views.run_refresh, self.root, around=[THOMAS], degrees=0)
+        self.assertEqual(live.exit_code, preview.exit_code)
+        self.assertEqual(live.data['skipped'], preview.data['skipped'])
+
+    def test_dry_run_warns_about_a_hand_edited_list(self):
+        _run(views.run_refresh, self.root)               # stamps every region
+        profile = next((self.root / 'people').rglob(f'cole__margaret_a_{"p-cd795c61e0"}.md'))
+        text = profile.read_text(encoding='utf-8')
+        marker = '<!-- GENERATED-BEGIN sources-index'
+        at = text.index('\n', text.index(marker)) + 1
+        profile.write_text(text[:at] + '- MY HAND NOTE\n' + text[at:], encoding='utf-8')
+        _run(index_mod.build_index, self.root, load_fha_yaml(self.root))
+        before = _snapshot(self.root)
+        _, _, err = _run(views.run_refresh, self.root, around=['p-cd795c61e0'],
+                         degrees=0, dry_run=True)
+        self.assertEqual(_snapshot(self.root), before)
+        self.assertIn('WARNING', err)
+        self.assertIn('cole__margaret_a_p-cd795c61e0.md', err)
+
+    def test_one_step_reaches_brothers_sisters_and_in_laws(self):
+        ethel = 'p-c4b26bb4bc'
+        result, out, _ = _run(views.run_refresh, self.root, around=[ethel], dry_run=True)
+        # Her brother Calvin and sister Frances: her timeline names their
+        # births, and theirs name hers.
+        self.assertIn('p-fa7541e871', result.data['people'])
+        self.assertIn('p-83e768cacb', result.data['people'])
+        self.assertIn('brothers and sisters', out)
+        # Louisa married Calvin: his parents' and sisters' timelines name her.
+        result, _, _ = _run(views.run_refresh, self.root, around=[LOUISA], dry_run=True)
+        for pid in (THOMAS, 'p-cd795c61e0', ethel, 'p-83e768cacb'):
+            self.assertIn(pid, result.data['people'])
+
+    def test_a_sisters_new_birth_year_reaches_her_brothers_timeline(self):
+        ethel = 'p-c4b26bb4bc'
+        result, _, err = _run(views.run_refresh, self.root, around=[ethel])
+        self.assertEqual(result.exit_code, EXIT_CLEAN, err)
+        written = {Path(c).name for c in result.changed}
+        self.assertIn('hartley__thomas_edward_view_timeline_p-de957bcda1.md', written)
+        siblings = {p for p in result.data['people']}
+        self.assertIn('p-fa7541e871', siblings)
+
+    def test_people_file_reads_ids_inside_file_names(self):
+        listing = Path(self._tmp.name) / 'links.txt'
+        listing.write_text(
+            f'- [[hartley__thomas_edward_{THOMAS}|Thomas Edward Hartley]]\n'
+            ' M "people/040 Thomas Edward Hartley [Calvin + Ethel + Frances]/'
+            f'hartley__thomas_edward_{THOMAS}.md"\n'
+            '- [[cole__margaret_a_p-cd795c61e0|Margaret A. Cole]]\n', encoding='utf-8')
+        self.assertEqual(views._read_people_file(str(listing)),
+                         [THOMAS, THOMAS, 'p-cd795c61e0'])
 
 
 if __name__ == '__main__':
