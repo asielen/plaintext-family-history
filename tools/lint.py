@@ -319,6 +319,7 @@ from _lib import (
     yaml_inline,
     safe_load_yaml,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 import yaml
 
@@ -8925,8 +8926,11 @@ def _git_changed_files(
                                    f'{ref}^{{commit}}').returncode != 0:
         return None, (f'git has no commit called {ref!r} (check the spelling, or '
                       f'make a first commit). {full}'), {}
-    diff = git('diff', '--name-only', '--no-renames', '-z', ref, '--', '.')
-    new = git('ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', '.')
+    # .cache/ is the tools' own scratch space (the index, the heavy-run lock
+    # this very run holds), never a record, even where .gitignore misses it.
+    own = ':(exclude).cache'
+    diff = git('diff', '--name-only', '--no-renames', '-z', ref, '--', '.', own)
+    new = git('ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', '.', own)
     if diff.returncode != 0 or new.returncode != 0:
         return None, f'git could not list the changed files. {full}', {}
     toplevel = Path(top.stdout.strip())
@@ -11014,9 +11018,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     # --fix-inventory (an E011 documents-inventory fixer) was removed while
     # unimplemented - a flag that only printed a warning taught users flags might
     # be decorative. Re-add it here with the real fixer when it is built.
+    add_no_wait_argument(p)
     p.set_defaults(func=_run_lint)
 
 
+@heavy_command('fha lint')
 def _run_lint(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
@@ -11098,6 +11104,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     parser.add_argument('--fix-duplicates', action='store_true')
     parser.add_argument('--fix-surnames', action='store_true')
     parser.add_argument('--fix-aliases', action='store_true')
+    add_no_wait_argument(parser)
     args = parser.parse_args(argv)
     return _run_lint(args)
 

@@ -144,6 +144,7 @@ from _lib import (
     notes_fts_rowids_by_path,
     read_path_manifest,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 import yaml  # noqa: F401 - a missing PyYAML fails here, where fha.py explains it
 
@@ -4012,6 +4013,7 @@ def _add_index_arguments(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument('-v', '--verbose', action='store_true',
                    help='Show progress, or with ids or --changed, each file re-read')
+    add_no_wait_argument(p)
 
 
 def _say_reading_pages(count: int) -> None:
@@ -4020,6 +4022,7 @@ def _say_reading_pages(count: int) -> None:
           'this takes a moment once.', flush=True)
 
 
+@heavy_command('fha index')
 def _run_index(args: argparse.Namespace) -> int:
     """argparse → build_index / upsert_source bridge; returns the exit code.
 
