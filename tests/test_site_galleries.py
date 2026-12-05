@@ -76,16 +76,24 @@ def _photos(big: bool) -> list[tuple]:
     return rows
 
 
-def _build_catalog(root: Path, big: bool) -> None:
-    """A fresh photo catalog as `fha photoindex` leaves it, written by hand."""
+def _build_catalog(root: Path, big: bool, sideways: bool = False) -> None:
+    """A fresh photo catalog as `fha photoindex` leaves it, written by hand.
+    With `sideways`, the family photo is one taken with the phone held
+    sideways: 400 by 200 stored pixels with Exif Orientation 6, so upright it
+    is 200 wide and 400 tall."""
     (root / 'photos' / 'big').mkdir(parents=True, exist_ok=True)
     (root / '.cache').mkdir(exist_ok=True)
     tiny = io.BytesIO()
     Image.new('RGB', (12, 9), (80, 90, 60)).save(tiny, format='JPEG')
     conn = sqlite3.connect(str(root / '.cache' / 'photos.sqlite'))
     conn.executescript(PHOTOS_DDL)
+    stored = io.BytesIO()
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new('RGB', (400, 200), (80, 90, 60)).save(stored, format='JPEG', exif=exif)
     for path, group, primary, role, kws, people, edtf in _photos(big):
-        (root / path).write_bytes(tiny.getvalue())
+        sideways_one = sideways and path == 'photos/family.jpg'
+        (root / path).write_bytes((stored if sideways_one else tiny).getvalue())
         conn.execute('INSERT INTO photos(path, group_id, is_primary, variant_role, caption, edtf) '
                      'VALUES (?,?,?,?,?,?)', (path, group, primary, role, '', edtf))
         if primary:
@@ -106,13 +114,13 @@ def _build_catalog(root: Path, big: bool) -> None:
     write_path_manifest(photoindex_manifest_path(root), manifest)
 
 
-def _make_archive(root: Path, *, big: bool) -> None:
+def _make_archive(root: Path, *, big: bool, sideways: bool = False) -> None:
     tep.build_fixture_archive(root)
     (root / 'fha.yaml').write_text(
         'roots:\n  documents: documents\n  photos: photos\n'
         'site:\n  albums: [The Farm, Holidays, Christmases]\n', encoding='utf-8')
     index_mod.build_index(root, load_fha_yaml(root))
-    _build_catalog(root, big)
+    _build_catalog(root, big, sideways)
 
 
 def _build(root: Path, out: Path, *, linked: bool = False, dry_run: bool = False):
@@ -140,13 +148,14 @@ def _data(out: Path, gid: str) -> list[dict]:
 class _Galleries(unittest.TestCase):
     big = False
     linked = False
+    sideways = False
 
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls._tmp.cleanup)
         cls.root = Path(cls._tmp.name)
-        _make_archive(cls.root, big=cls.big)
+        _make_archive(cls.root, big=cls.big, sideways=cls.sideways)
         cls.out = cls.root / '.cache' / 'site'
         cls.pages, builder = _build(cls.root, cls.out, linked=cls.linked)
         cls.farm = site_mod._album_gallery_id('The Farm')
@@ -234,6 +243,16 @@ class GalleryTests(_Galleries):
     def test_the_dry_run_counts_the_galleries(self):
         preview, _ = _build(self.root, self.root / '.cache' / 'site-dry', dry_run=True)
         self.assertEqual(preview, self.pages)
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class SidewaysGalleryTests(_Galleries):
+    """A photo taken with the phone held sideways is upright in its tile."""
+    sideways = True
+
+    def test_the_tile_picture_is_upright(self):
+        with Image.open(self.out / 'media' / 'thumbs' / MF('photos/family.jpg')) as im:
+            self.assertGreater(im.height, im.width, 'the tile is lying on its side')
 
 
 @unittest.skipUnless(_PIL, 'Pillow not installed')
