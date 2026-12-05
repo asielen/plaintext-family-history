@@ -1921,6 +1921,38 @@ class UpdateToolsTest(unittest.TestCase):
         # never even backed up
         self.assertFalse((self.archive / '.plaintext-backup').exists())
 
+    def test_dry_run_does_not_say_a_folder_getting_new_files_will_be_removed(self):
+        # The preview told him the fonts folder would be removed as "now
+        # empty" when the update was retiring the old fonts AND adding the new
+        # ones to that same folder. The real run kept the new fonts; only the
+        # preview was wrong, and it read as if his site would lose its fonts.
+        old = self.archive / '.fha' / 'tools' / 'fonts' / 'old.woff2'
+        _write(old, 'old font')
+        stamp = self._stamp()
+        stamp['files']['.fha/tools/fonts/old.woff2'] = 'deadbeef'
+        _write(self.archive / '.plaintext-version', json.dumps(stamp))
+        _write(self.repo / 'tools' / 'fonts' / 'new.woff2', 'new font')
+        scaffold._write_manifest(self.repo)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            scaffold.run_update_tools(self.archive, self.repo, dry_run=True)
+        self.assertNotIn('would remove the now-empty folder .fha/tools/fonts/', out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            scaffold.run_update_tools(self.archive, self.repo)
+        self.assertTrue((self.archive / '.fha' / 'tools' / 'fonts' / 'new.woff2').is_file())
+        self.assertFalse(old.exists())
+
+    def test_dry_run_still_names_a_folder_left_truly_empty(self):
+        old = self.archive / '.fha' / 'tools' / 'fonts' / 'old.woff2'
+        _write(old, 'old font')
+        stamp = self._stamp()
+        stamp['files']['.fha/tools/fonts/old.woff2'] = 'deadbeef'
+        _write(self.archive / '.plaintext-version', json.dumps(stamp))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            scaffold.run_update_tools(self.archive, self.repo, dry_run=True)
+        self.assertIn('would remove the now-empty folder .fha/tools/fonts/', out.getvalue())
+
     def test_retired_file_moved_to_backup(self):
         # Inject a recorded tool that the manifest no longer lists.
         retired = self.archive / '.fha' / 'tools' /'oldtool.py'

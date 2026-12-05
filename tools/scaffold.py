@@ -2656,7 +2656,8 @@ def _plan_update(
 
 
 def _prune_emptied_dirs(archive_root: Path, retired_paths: list[str], *,
-                        dry_run: bool = False) -> list[str]:
+                        dry_run: bool = False,
+                        incoming: list[str] = ()) -> list[str]:
     """Remove directories left empty by retiring the files inside them.
 
     Only directories that actually held a retired file are considered, deepest
@@ -2677,8 +2678,15 @@ def _prune_emptied_dirs(archive_root: Path, retired_paths: list[str], *,
     # Judging each directory against the disk alone reports the child and misses
     # the parent, so predictions accumulate and count as already-gone.
     going = {archive_root / q for q in retired_paths}
+    # The preview also has to know what the run ADDS: the new fonts land in
+    # the folder the old fonts leave, so that folder never ends up empty.
+    # (The live run adds before it prunes, so rmdir already sees them.)
+    filling = {parent for q in incoming
+               for parent in (archive_root / q).parents}
     for directory in sorted(candidates, key=lambda q: len(q.parts), reverse=True):
         if dry_run:
+            if directory in filling:
+                continue
             if directory.is_dir() and not any(
                     q for q in directory.iterdir() if q not in going):
                 pruned.append(directory.relative_to(archive_root).as_posix())
@@ -2954,7 +2962,8 @@ def run_update_tools(
         _report_plan(archive_root, plan, date_str, verbose=verbose)
         print()
         would_prune = _prune_emptied_dirs(
-            archive_root, [ap for ap, _src in plan['retired']], dry_run=True)
+            archive_root, [ap for ap, _src in plan['retired']], dry_run=True,
+            incoming=[ap for ap, _src in plan['added'] + plan['stock'] + plan['customized']])
         for gone in would_prune:
             print(f'[dry-run] would remove the now-empty folder {gone}/ '
                   f'(everything in it is being retired).')
