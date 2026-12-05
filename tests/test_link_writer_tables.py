@@ -207,6 +207,21 @@ class ClaimTableTests(unittest.TestCase):
         self.assertEqual(table.find(ids), locate_claim_records(self.root, ids))
         self.assertEqual(table.find([CLAIM])[CLAIM][0].name, 'second-copy_s-zzzzzzzzz6.md')
 
+    def test_a_written_source_saved_as_upper_case_md_is_read_again(self):
+        # A source a Windows tool saved as `.MD`: once normalize-links writes
+        # it, its claims must still be found, or later links to them are
+        # silently left untidied though the preview promised to tidy them.
+        upper = self.root / 'sources/zzz/upper_s-zzzzzzzzyb.MD'
+        upper.parent.mkdir(parents=True, exist_ok=True)
+        upper.write_text('---\nid: s-zzzzzzzzyb\n---\n\n## Claims\n\n```yaml\n'
+                         '- id: c-zzzzzzzzy1\n  type: note\n  value: upper\n```\n',
+                         encoding='utf-8')
+        table = ClaimTable(self.root)
+        if not table.find(['c-zzzzzzzzy1']):
+            self.skipTest('this filesystem does not match *.md to .MD')
+        table.refresh(upper)
+        self.assertIn('c-zzzzzzzzy1', table.find(['c-zzzzzzzzy1']))
+
 
 class NormalizeLinksSameOutputTests(unittest.TestCase):
 

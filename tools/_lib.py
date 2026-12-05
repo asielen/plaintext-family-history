@@ -22305,7 +22305,9 @@ class ClaimTable:
                 self._holders[cid] = hits
             else:
                 self._holders.pop(cid, None)
-        if path.suffix == '.md' and path.is_file():
+        # Case-blind, as the scan's own rglob('*.md') is on Windows: a
+        # source saved as `.MD` must be read back after it is written.
+        if path.suffix.lower() == '.md' and path.is_file():
             claims = self._read(path)
             if claims:
                 self._add(path, claims)
