@@ -45,6 +45,7 @@ sys.modules['fha_site_claim_value_links'] = site_mod
 _spec.loader.exec_module(site_mod)
 
 THOMAS, MARGARET, IDA = 'p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'p-cccccccccc'
+WALT = 'p-dddddddddd'
 BIBLE, LETTER = 's-aaaaaaaaaa', 's-bbbbbbbbbb'
 FUNERAL = 'e-aaaaaaaaaa'
 FAIRVIEW = 'l-aaaaaaaaaa'
@@ -81,6 +82,7 @@ def build_archive(root: Path) -> None:
     _person(root, THOMAS, 'Thomas Hartley', 'M', 'false', 'page_sections: roles\n')
     _person(root, MARGARET, 'Margaret Cole', 'F', 'false')
     _person(root, IDA, 'Ida Wren', 'F', 'true')
+    _person(root, WALT, 'Walt Hartley', 'M', 'false')
     me = f'{{subject: [{THOMAS}]}}'
     claims = (
         _claim('c-aaaaaaaaaa', 'birth', '', f'{{child: [{THOMAS}]}}', [THOMAS], '1840')
@@ -99,7 +101,19 @@ def build_archive(root: Path) -> None:
                  f'{{deceased: [{THOMAS}]}}', [THOMAS], '', FAIRVIEW)
         + _claim('c-hhhhhhhhhh', 'event', f'service read by [[{IDA}|Ida Wren]]',
                  me, [THOMAS], '1901-05-09', FAIRVIEW)
-        + _claim('c-jjjjjjjjjj', 'death', '', f'{{deceased: [{MARGARET}]}}', [MARGARET], '1921'))
+        + _claim('c-jjjjjjjjjj', 'death', '', f'{{deceased: [{MARGARET}]}}', [MARGARET], '1921')
+        # A link in bold is still a link: the bold does not hide a living name.
+        + _claim('c-mmmmmmmmmm', 'occupation', f'apprentice to **[[{IDA}|Ida Wren]]**',
+                 me, [THOMAS], '1886')
+        # Text that looks like the build's own link markers prints as written.
+        + _claim('c-nnnnnnnnnn', 'occupation',
+                 f'mark 5 then [[{MARGARET}|Margaret Cole]]', me, [THOMAS], '1887')
+        # Legacy `[P-…]` tokens in words the key facts and graves list print
+        # as plain text.
+        + _claim('c-pppppppppp', 'death', f'at the house of [{MARGARET.upper()}]',
+                 f'{{deceased: [{WALT}]}}', [WALT])
+        + _claim('c-qqqqqqqqqq', 'burial', f'beside [{IDA.upper()}]',
+                 f'{{deceased: [{WALT}]}}', [WALT], '', FAIRVIEW))
     (root / 'sources' / 'vital-record' / f'hartley-family-bible_{BIBLE}.md').write_text(
         f'---\nid: {BIBLE}\naliases: [{BIBLE}]\ntitle: Hartley family Bible\n'
         f'source_type: vital-record\ndate: 1901\npeople:\n  - "[[{THOMAS}]]"\n'
@@ -223,6 +237,30 @@ class SharedSiteTests(_Built):
         self.assertShared(page)
         self.assertIn('at the house of Margaret Cole', page)
 
+    def test_a_place_the_words_link_is_named_once(self) -> None:
+        # "moved to [[l-…|Fairview]]" at Fairview: not "moved to Fairview at Fairview".
+        page = self.page(f'persons/{THOMAS}.html')
+        line = next(x for x in page.splitlines() if 'moved to' in x)
+        self.assertEqual(words(line).count('Fairview'), 1, line)
+        self.assertRegex(line, 'moved to ' + link('places', FAIRVIEW, 'Fairview'))
+
+    def test_a_link_in_bold_is_withheld(self) -> None:
+        for rel in (f'persons/{THOMAS}.html', f'sources/{BIBLE}.html'):
+            self.assertIn('apprentice to **<span class="redacted">Living Person</span>**',
+                          self.page(rel))
+
+    def test_text_like_a_link_marker_prints_as_written(self) -> None:
+        page = self.page(f'sources/{BIBLE}.html')
+        self.assertRegex(page, '<td>mark 5 then '
+                         + link('persons', MARGARET, 'Margaret Cole') + '</td>')
+
+    def test_legacy_tokens_on_plain_text_lines(self) -> None:
+        page = self.page(f'persons/{WALT}.html')
+        self.assertShared(page)
+        self.assertIn('at the house of Margaret Cole', page)
+        graves = self.page('graves.html')
+        self.assertIn('beside [Living Person]', graves)
+
     def test_no_page_prints_a_broken_link(self) -> None:
         for rel, text in self.files.items():
             if rel.endswith('.html'):
@@ -248,6 +286,12 @@ class LinkedPreviewTests(_Built):
         page = self.page(f'sources/{BIBLE}.html')
         self.assertClean(without_edit_forms(page))
         self.assertRegex(page, '<td>hired hand for ' + link('persons', IDA, 'Ida Wren') + '</td>')
+
+    def test_bold_and_legacy_tokens(self) -> None:
+        self.assertRegex(self.page(f'persons/{THOMAS}.html'),
+                         r'apprentice to \*\*' + link('persons', IDA, 'Ida Wren') + r'\*\*')
+        self.assertIn('beside Ida Wren', self.page('graves.html'))
+        self.assertIn('at the house of Margaret Cole', self.page(f'persons/{WALT}.html'))
 
     def test_event_and_place_pages(self) -> None:
         self.assertRegex(self.page(f'events/{FUNERAL}.html'),

@@ -387,6 +387,7 @@ import math
 import os
 import posixpath
 import re
+import secrets
 import shutil
 import sqlite3
 import sys
@@ -1405,31 +1406,55 @@ def _inline_html(text: str, render_token) -> str:
 # rendered by the page's own link reader (`render_token`), the one a
 # biography's links go through: a link where the record has a page, the
 # withheld wording for a person the build withholds, never an id.
-_VALUE_SLOT_RE = re.compile('(\\d+)')
+#
+# A slot is a private-use character, a number drawn for this one value and
+# the link's place in the list. The number is drawn again until the value
+# itself does not contain it, so text in a value that happens to look like
+# a slot is never taken for one and prints as written.
 
 
-def _hold_value_links(text: str) -> tuple[str, list[str]]:
+class _HeldLinks(list):
+    """The links `_hold_value_links` set aside, in slot order, with the
+    pattern that finds their slots."""
+    slot_re: re.Pattern
+
+
+def _hold_value_links(text: str) -> tuple[str, _HeldLinks]:
     """`text` with each `[[…]]` link and legacy `[ID]` token replaced by a
-    numbered slot, and the links as written, in slot order."""
-    held: list[str] = []
+    numbered slot, and the links as written, in slot order. A link inside
+    `**bold**` or a markdown link's words is set aside too: the value's
+    words print as written, so the bold would not hide a withheld name."""
+    text = text or ''
+    held = _HeldLinks()
+    while True:
+        key = f'\ue000{secrets.randbelow(10 ** 8):08d}:'
+        if key not in text:
+            break
+    held.slot_re = re.compile(re.escape(key) + r'(\d+)\ue001')
 
     def hold(m: re.Match) -> str:
-        if m.group('wtarget') is None and not m.group('token'):
-            return m.group(0)
+        if m.group('bold') is not None:
+            return f"**{_INLINE_RE.sub(hold, m.group('bold'))}**"
+        if m.group('ltext') is not None:
+            return f"[{_INLINE_RE.sub(hold, m.group('ltext'))}]({m.group('lurl')})"
         held.append(m.group(0))
-        return f'{len(held) - 1}'
+        return f'{key}{len(held) - 1}\ue001'
 
-    return _INLINE_RE.sub(hold, text or ''), held
+    return _INLINE_RE.sub(hold, text), held
 
 
-def _fill_value_links(escaped: str, held: list[str], render_token) -> str:
+def _fill_value_links(escaped: str, held: _HeldLinks | None, render_token) -> str:
     """Put the links `_hold_value_links` set aside back into already-escaped
     HTML, each rendered through `_inline_html` with the page's
-    `render_token`."""
+    `render_token`. A slot that names no held link stays as it is."""
     if not held:
         return escaped
-    return _VALUE_SLOT_RE.sub(
-        lambda m: _inline_html(held[int(m.group(1))], render_token), escaped)
+
+    def fill(m: re.Match) -> str:
+        n = int(m.group(1))
+        return _inline_html(held[n], render_token) if n < len(held) else m.group(0)
+
+    return held.slot_re.sub(fill, escaped)
 
 
 _HTML_TAG_RE = re.compile(r'<[^>]*>')
@@ -8002,12 +8027,43 @@ class _SiteBuilder:
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
         return _fill_value_links(_escape(_scrub_internal_encoding(held_text)), held, render)
 
+    def _value_links_place(self, held: list[str], place_id: str | None) -> bool:
+        """Does one of a value's links (set aside by `_hold_value_links`)
+        name `place_id`, by its ID or by a name that resolves to it? A link
+        to a restricted place counts as its public parent, as it renders."""
+        if not place_id:
+            return False
+        for link in held:
+            m = _INLINE_RE.fullmatch(link)
+            if m is None:
+                continue
+            target = (link_parts(m.group('wtarget'), m.group('wdisp'))[0]
+                      if m.group('wtarget') is not None else m.group('token'))
+            rid = normalize_id(target or '')
+            if not id_type_of(rid):
+                rid = self.alias_map.get(strip_link_wrapper(target or '').strip().lower()) or ''
+            if id_type_of(rid) == 'L' and self._shared_place(None, rid)[1] == place_id:
+                return True
+        return False
+
     def _value_words(self, value: str | None) -> str:
         """A claim's value as plain words, for a line printed as text (a
         vital's words, a census row's hint): each link reads as its words,
         under the rule a story's title follows (`_plain_line`), then the
-        internal-id scrub."""
-        return _scrub_internal_encoding(self._plain_line(value or '') or '')
+        internal-id scrub. A legacy `[P-…]` token is read as the link it
+        stands for, as the HTML pages read it, so it prints as a name (or
+        the withheld wording), never as "[[record]]"."""
+        def as_link(m: re.Match) -> str:
+            if m.group('token'):
+                return f"[[{m.group('token')}]]"
+            if m.group('bold') is not None:
+                return f"**{_INLINE_RE.sub(as_link, m.group('bold'))}**"
+            if m.group('ltext') is not None:
+                return f"[{_INLINE_RE.sub(as_link, m.group('ltext'))}]({m.group('lurl')})"
+            return m.group(0)
+
+        text = _INLINE_RE.sub(as_link, value or '')
+        return _scrub_internal_encoding(self._plain_line(text) or '')
 
     def _footnote_number(self, sid: str) -> int:
         """The stable footnote number for a source on the current person page,
@@ -9338,12 +9394,17 @@ class _SiteBuilder:
             if c is None:
                 continue
             value = self._markup(self._value_html(c['value'], page_dir))
+            place = self._place_html(c['place_text'], c['place_id'], page_dir)
+            if self._value_links_place(_hold_value_links(c['value'] or '')[1],
+                                       self._shared_place(c['place_text'], c['place_id'])[1]):
+                place = ''          # the words already name and link it
             if not self.linked and self._claim_unworded(c['id']):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
+                place = self._place_html(c['place_text'], c['place_id'], page_dir)
             claims.append({
                 'type': c['type'], 'value': value,
                 'date': _humanize_edtf(c['date_edtf']) if c['date_edtf'] else '',
-                'place': self._place_html(c['place_text'], c['place_id'], page_dir),
+                'place': place,
                 'source_html': (self._markup(self._source_link(c['source_id'], page_dir))
                                 if c['source_id'] else ''),
                 'confidence': c['confidence'] or '',
@@ -11487,16 +11548,20 @@ class _SiteBuilder:
             remainder = _place_trailing_remainder(value_text, place_label, mention, place_linkable)
             value_html = self._timeline_value_html(value_text, mention, place_id, page_dir,
                                                    remainder, held)
+            # "moved to [[l-…|Fairview]]" already names, and links, its own
+            # place: the line does not add "at Fairview" after it.
+            named_by_link = mention is None and self._value_links_place(held, place_id)
             if not self.linked and self._claim_unworded(r['id']):
                 # A baptism naming a living godparent: the line says whose
                 # event it was, never the record's wording, which names him.
                 value_html = self._markup(self._unworded_claim_html(r['id'], r['type'], page_dir))
                 mention = None
+                named_by_link = False
             entries.append({
                 'date': r['date_edtf'] or '(undated)', 'type': r['type'],
                 'value': value_html,
                 'place': self._place_html(place_text, place_id, page_dir),
-                'place_redundant': mention is not None,
+                'place_redundant': mention is not None or named_by_link,
                 'source_html': self._markup(self._source_link(r['source_id'], page_dir)) if r['source_id'] else '',
                 'status': r['status'], 'confidence': r['confidence'] or '',
                 'unconfirmed': r['status'] == 'suggested',
