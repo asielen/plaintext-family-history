@@ -3394,13 +3394,14 @@ def run_place_note(
 # so comments and every other line of places.yaml stay as they are.
 
 # Words in a place's name that say what it is, checked in this order (first
-# match wins), each marked strong or weak. A strong word counts when it ends
-# the name ("Oak Grove Cemetery") or the place sits inside a town. A weak
-# word is also the start of many town names ("Fort Wayne", "Park City",
-# "Chapel Hill", "College Station", "Camp Hill", "Homestead"), so it counts
-# only for a place inside a town; at town level it stops the guess
-# altogether. A street word counts only as the name's last word, so "Church
-# Street" is an address and "St. Mary's Church" a church.
+# match wins), each marked strong or weak. A word counts only when it ends
+# the name: a strong word anywhere ("Oak Grove Cemetery"), a weak one only for
+# a place inside a town ("Riverside Park"), since weak words are also part of
+# many town names ("Fort Wayne", "Park City", "Chapel Hill", "College
+# Station", "Camp Hill", "Homestead"). A listed word anywhere else ("College
+# Hill", "Church Hill") stops the guess altogether. A street word counts only
+# as the name's last word, so "Church Street" is an address and "St. Mary's
+# Church" a church.
 _KIND_NAME_PHRASES: tuple[tuple[str, tuple[tuple[str, ...], ...], bool], ...] = (
     ('cemetery', (('cemetery',), ('memorial', 'park'), ('mausoleum',), ('graveyard',),
                   ('burial', 'ground')), True),
@@ -3425,6 +3426,27 @@ _HOUSE_NUMBER_RE = re.compile(r'^\s*\d+[A-Za-z]?\b')
 # Countries whose next level down is a state or province, so a two-part
 # hierarchy there ("Kansas, USA") is a state. Elsewhere two parts may be a
 # town or a region ("Bergen, Norway"), and no guess is made.
+# Country names a one-level hierarchy may be (folded as `fold_place_words`
+# folds them), so "Poland" is a country and "Fairview" or "Bremen" alone is
+# not. Not every country on earth: the ones family hierarchies name most,
+# plus the spellings `_COUNTRY_EXTRA_NAMES` already reads. A country left
+# off gets no suggestion, which costs the owner one hand-written line.
+_KNOWN_COUNTRIES = frozenset({
+    'united states', 'canada', 'mexico', 'australia', 'new zealand', 'united kingdom',
+    'ireland', 'france', 'germany', 'netherlands', 'belgium', 'luxembourg',
+    'switzerland', 'austria', 'italy', 'spain', 'portugal', 'denmark', 'norway',
+    'sweden', 'finland', 'iceland', 'poland', 'czechia', 'slovakia', 'hungary',
+    'romania', 'bulgaria', 'greece', 'serbia', 'croatia', 'slovenia', 'bosnia and herzegovina',
+    'albania', 'north macedonia', 'montenegro', 'ukraine', 'belarus', 'russia',
+    'lithuania', 'latvia', 'estonia', 'moldova', 'turkey', 'israel', 'lebanon', 'syria',
+    'armenia', 'georgia', 'iran', 'india', 'pakistan', 'china', 'japan', 'korea',
+    'south korea', 'philippines', 'vietnam', 'south africa', 'egypt', 'brazil',
+    'argentina', 'chile', 'peru', 'colombia', 'venezuela', 'cuba', 'puerto rico',
+    'jamaica', 'dominican republic', 'haiti', 'guatemala', 'honduras', 'el salvador',
+    'nicaragua', 'costa rica', 'panama', 'uruguay', 'paraguay', 'bolivia', 'ecuador',
+    'liechtenstein', 'monaco', 'malta', 'cyprus',
+}) | frozenset(_COUNTRY_EXTRA_NAMES)
+
 _STATE_COUNTRIES = frozenset({
     'usa', 'us', 'u s a', 'united states', 'united states of america', 'america',
     'canada', 'australia',
@@ -3458,9 +3480,10 @@ def suggest_place_kind(name: object, hierarchy: object, within: object) -> tuple
     The name first: a leading house number or a street word at the end is
     an address; then the words in `_KIND_NAME_PHRASES` (strong and weak, see
     there); then County, Parish or Co. ending the name of a place that is not
-    inside a town ("Breton County", "St. John the Baptist Parish"; never
-    "County Road 12" or "Smith & Co."). Then the hierarchy, for a place not
-    `within:` another and not under a town: one level is a country, two a
+    inside a town ("Breton County", "Orleans Parish" with no county above it;
+    never "County Road 12" or "Smith & Co."). Then the hierarchy, for a place
+    not `within:` another and not under a town: one level is a country when
+    it names one (`_KNOWN_COUNTRIES`), two a
     state when the country has states, and a place under a county or state
     a town. A place inside a town with nothing in its name gets no
     suggestion: it could be a house, a part of town or a farm."""
@@ -3479,22 +3502,31 @@ def suggest_place_kind(name: object, hierarchy: object, within: object) -> tuple
     inside = within is not None and bool(str(within).strip())
     in_town = inside or _under_a_town(above)
 
-    weak_seen = False
+    # A word counts only where it ends the name ("Riverside Cemetery",
+    # "Union Station"): at the start or in the middle it is part of a name
+    # ("College Hill", "Fort Greene", "Church Hill", "Park City"), and then
+    # nothing is suggested.
+    word_seen = False
     for kind, phrases, strong in _KIND_NAME_PHRASES:
         for phrase in phrases:
             at = _phrase_at(words, phrase)
             if at is None:
                 continue
-            at_end = at + len(phrase) == len(words)
-            if in_town or (strong and at_end):
+            if at + len(phrase) == len(words) and (strong or in_town):
                 shown = ' '.join(w.capitalize() for w in phrase)
                 return kind, f'its name says "{shown}"'
-            weak_seen = True
-    if weak_seen:
-        return None     # "Fort Wayne", "Park City": part of a town's name
+            word_seen = True
+    if word_seen:
+        return None
 
     if not in_town and len(words) > 1:
-        if words[-1] in ('county', 'parish'):
+        if words[-1] == 'county':
+            return 'county', f'its name ends in "{first.split()[-1]}"'
+        if words[-1] == 'parish':
+            # "Orleans Parish, Louisiana" is a county; "St. Mary's Parish,
+            # Breton County" is a church's parish: no guess.
+            if any(_names_a_county(p) for p in above):
+                return None
             return 'county', f'its name ends in "{first.split()[-1]}"'
         if words[0] == 'county' and len(words) == 2:
             return 'county', 'its name says "County"'
@@ -3505,7 +3537,9 @@ def suggest_place_kind(name: object, hierarchy: object, within: object) -> tuple
     if in_town or not parts:
         return None
     if not above:
-        return 'country', 'its hierarchy has one part'
+        if ' '.join(fold_place_words(parts[0])) in _KNOWN_COUNTRIES:
+            return 'country', f'its hierarchy is only {parts[0]}, a country'
+        return None
     if len(above) == 1:
         if ' '.join(fold_place_words(above[0])) in _STATE_COUNTRIES:
             return 'state', f'its hierarchy has two parts, and {above[0]} has states'

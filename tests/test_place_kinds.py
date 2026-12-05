@@ -181,8 +181,20 @@ class SuggestRuleTests(unittest.TestCase):
             ('Fairview High School', None, True, 'school'),
             ('Breton University', town_level, False, 'school'),
             ('Plains College', None, True, 'school'),
-            ('Fort Breton', None, True, 'military'),
-            ('Camp Funston', None, True, 'military'),
+            ('Breton Army Camp', None, True, 'military'),
+            ('Fort Breton', None, True, None),          # never at the start
+            ('Camp Funston', None, True, None),
+            # Inside a town too, a word counts only at the end of the name.
+            ('College Hill', ', Cincinnati, Hamilton County, Ohio, USA', False, None),
+            ('Fort Greene', ', Brooklyn, Kings County, New York, USA', False, None),
+            ('Park Slope', ', Brooklyn, Kings County, New York, USA', False, None),
+            ('Church Hill', ', Richmond, Henrico County, Virginia, USA', False, None),
+            ('Chapel Hill', None, True, None),
+            ('Fairview Cemetery Association', None, True, None),
+            # Parish: a county only with no county above it.
+            ('Orleans Parish', ', Louisiana, USA', False, 'county'),
+            ("St. Mary's Parish", ', Breton County, Kansas, USA', False, None),
+            ('Holy Trinity Parish', ', Cook County, Illinois, USA', False, None),
             ('Breton County Hospital', town_level, False, 'hospital'),
             ('Elm Grove Sanitarium', None, True, 'hospital'),
             ('Plains Junction Depot', town_level, False, 'station'),
@@ -221,6 +233,12 @@ class SuggestRuleTests(unittest.TestCase):
 
     def test_hierarchy_depth(self) -> None:
         self.assertEqual(self._kind('USA', 'USA'), 'country')
+        self.assertEqual(self._kind('Poland', 'Poland'), 'country')
+        # A hierarchy that is only the place's own name says nothing unless
+        # that name is a country.
+        self.assertIsNone(self._kind('Fairview', 'Fairview'))
+        self.assertIsNone(self._kind('Bremen', 'Bremen'))
+        self.assertEqual(self._kind('Kansas', 'Kansas, U.S.A.'), 'state')
         self.assertEqual(self._kind('Kansas', 'Kansas, USA'), 'state')
         self.assertEqual(self._kind('Ontario', 'Ontario, Canada'), 'state')
         self.assertEqual(self._kind('Fairview', 'Fairview, Breton County, Kansas, USA'), 'town')
