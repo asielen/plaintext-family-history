@@ -30,9 +30,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fha  # noqa: E402
 import index  # noqa: E402
+import person  # noqa: E402
 from _lib import (  # noqa: E402
-    EXIT_FAILURE, WRITE_THROUGH_BUSY_TEXT, WRITE_THROUGH_DONE_TEXT, load_fha_yaml,
+    EXIT_FAILURE, WRITE_THROUGH_BUSY_TEXT, WRITE_THROUGH_DONE_TEXT,
+    heavy_run_lock, load_fha_yaml,
 )
+
+# The Ctrl+C line, spelled here so the test also runs against tools that
+# predate it (and fails there for the right reason).
+WRITE_THROUGH_STOPPED_TEXT = 'Stopped catching up the index; run `fha index --changed`.'
 from index_equivalence import (  # noqa: E402
     assert_matches_full_rebuild, index_is_fresh, index_table_rows,
 )
@@ -190,6 +196,31 @@ class WriteCommandsKeepTheIndexFresh(_ArchiveCase):
 
     def test_person_set_profile_photo(self) -> None:
         self.written('person', 'set-profile-photo', THOMAS, 's-a4pr5tpsmt')
+        self.assert_fresh()
+
+    def test_person_rename_moves_the_couple_folder(self) -> None:
+        # Renaming a direct-line ancestor renames his couple folder too, so
+        # every file in it moves.
+        out = self.written('person', 'rename', THOMAS, 'Thomas Edwin Hartley')
+        self.assertIn('Renamed the couple folder', out)
+        self.assert_fresh()
+
+    def test_promote_whose_own_index_move_failed(self) -> None:
+        # promote moves the index rows itself; when that fails it warns to
+        # run `fha index`. The write-through then reads the record, so the
+        # warning no longer holds and must not sit beside "up to date".
+        original = person.relocate_person_in_index
+
+        def locked(*args, **kwargs):
+            raise sqlite3.OperationalError('database is locked')
+        person.relocate_person_in_index = locked
+        try:
+            rc, out = self.run_fha('person', 'promote', CODY, '--into', 'connections/')
+        finally:
+            person.relocate_person_in_index = original
+        self.assertIn(WRITE_THROUGH_DONE_TEXT, out)
+        self.assertNotIn('could not be updated in place', out)
+        self.assertEqual(rc, 0, out)
         self.assert_fresh()
 
     def test_person_promote(self) -> None:
@@ -363,6 +394,58 @@ class NothingWaitsOrRebuilds(_ArchiveCase):
         # `fha index --changed` then brings it level with a full rebuild.
         rc, out = self.run_fha('index', '--changed')
         self.assertEqual(rc, 0, out)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_ctrl_c_while_catching_up_still_reports_the_write(self) -> None:
+        original = index.update_index
+
+        def interrupted(*args, **kwargs):
+            raise KeyboardInterrupt
+        index.update_index = interrupted
+        try:
+            rc, out = self.run_fha('claim', PORTRAIT_CLAIM, '--status', 'accepted')
+        finally:
+            index.update_index = original
+        self.assertEqual(rc, 0, out)
+        self.assertIn('status suggested -> accepted', out)
+        self.assertIn(WRITE_THROUGH_STOPPED_TEXT, out)
+        self.assertNotIn('Reminder: run `fha index`', out)
+        self.assertFalse(index_is_fresh(self.root))
+        rc, out = self.run_fha('index', '--changed')
+        self.assertEqual(rc, 0, out)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_write_during_another_sessions_full_rebuild_reads_stale(self) -> None:
+        # Another session's `fha index` has already read the sources when a
+        # claim is accepted here. The rebuild must not stamp the new file
+        # time in beside the old content: the index has to read stale, and
+        # `fha index --changed` (what the busy line says) has to catch it up.
+        original = index._index_events
+
+        def write_meanwhile(*args, **kwargs):
+            done = subprocess.run(
+                [sys.executable, str(TOOLS / 'fha.py'), 'claim', PORTRAIT_CLAIM,
+                 '--status', 'accepted', '--root', str(self.root)],
+                capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn(WRITE_THROUGH_BUSY_TEXT, done.stdout + done.stderr)
+            return original(*args, **kwargs)
+        index._index_events = write_meanwhile
+        try:
+            with heavy_run_lock(self.root, 'fha index'):
+                index.build_index(self.root, load_fha_yaml(self.root))
+        finally:
+            index._index_events = original
+        self.assertFalse(index_is_fresh(self.root))
+        rc, out = self.run_fha('index', '--changed')
+        self.assertEqual(rc, 0, out)
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            status = conn.execute('SELECT status FROM claims WHERE id=?',
+                                  (PORTRAIT_CLAIM,)).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(status, 'accepted')
         assert_matches_full_rebuild(self, self.root)
 
     def test_index_from_older_tools_is_left_alone(self) -> None:

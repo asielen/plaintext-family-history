@@ -33198,6 +33198,7 @@ WRITE_THROUGH_BUSY_TEXT = (
     'The index catches up when you run `fha index --changed` (another fha '
     'command is working on this archive).')
 WRITE_THROUGH_DONE_TEXT = 'The search index is up to date with this change.'
+WRITE_THROUGH_STOPPED_TEXT = 'Stopped catching up the index; run `fha index --changed`.'
 
 # The record folders a targeted update reads; a write anywhere else (a photo,
 # a document file, the inbox, .cache) leaves the index as it was.
@@ -33222,7 +33223,7 @@ def _write_through_old_paths(db_path: Path, archive_root: Path,
     rows must be forgotten in the same update. Looked up by the id in each
     written file's name, from the index itself, so no folder is walked."""
     tables = {'P': ('SELECT path FROM persons WHERE id=? UNION '
-                    'SELECT path FROM person_files WHERE person_id=? AND generated=0'),
+                    'SELECT path FROM person_files WHERE person_id=?'),
               'S': 'SELECT path FROM sources WHERE id=? UNION SELECT path FROM sources WHERE id=?',
               'E': 'SELECT path FROM events WHERE id=? UNION SELECT path FROM events WHERE id=?'}
     old: list[str] = []
@@ -33262,12 +33263,23 @@ def write_through_index(archive_root: str | Path, command: str,
                  full rebuild (places, fha.yaml). The caller's own reminder
                  to run `fha index` stands;
       'unchanged' no record file had changed (`written=None` only);
+      'stopped'  Ctrl+C during the update; the index is left stale and the
+                 line says to run `fha index --changed`;
       'failed'   the update raised; the reminder stands.
     Never starts a full rebuild and never raises."""
     archive_root = Path(archive_root)
     try:
         rels = {r for r in (_write_through_rel(p, archive_root) for p in written or ())
                 if r}
+        # A renamed folder (`fha person rename` moves a direct-line
+        # ancestor's couple folder) stands for every record now inside it;
+        # their old paths are found by id below.
+        for rel in list(rels):
+            folder = archive_root / rel
+            if rel.split('/')[0] in _WRITE_THROUGH_DIRS and folder.is_dir():
+                rels.discard(rel)
+                rels.update(p.relative_to(archive_root).as_posix()
+                            for p in folder.rglob('*.md'))
         records = sorted(r for r in rels if r.lower().endswith('.md')
                          and r.split('/')[0] in _WRITE_THROUGH_DIRS and '/' in r)
         needs_full = any(r == 'fha.yaml' or r.split('/')[0] == 'places' for r in rels)
@@ -33294,6 +33306,11 @@ def write_through_index(archive_root: str | Path, command: str,
                     archive_root, load_fha_yaml(archive_root),
                     paths=records + _write_through_old_paths(db_path, archive_root, records),
                     allow_full_rebuild=False)
+    except KeyboardInterrupt:
+        # Ctrl+C while catching up: the update rolled back and the lock was
+        # released, so the index is simply stale. The write itself landed and
+        # must still be reported, so this is an answer, not an escape.
+        return 'stopped', WRITE_THROUGH_STOPPED_TEXT, []
     except Exception:  # noqa: BLE001 - the write already landed; never fail it here
         return 'failed', None, []
     data = outcome.data
@@ -33321,7 +33338,10 @@ def print_index_after_write(archive_root: str | Path, command: str, *,
 
 
 def _is_index_reminder(msg: Message) -> bool:
-    return msg.level == 'info' and msg.next_step == 'fha index'
+    """An engine line asking for `fha index`: a reminder (info), or a note
+    that its own in-place index update failed (warning, `fha person
+    promote`). A write-through that read the same records answers both."""
+    return msg.level in ('info', 'warning') and msg.next_step == 'fha index'
 
 
 def index_after_write(result: Result, archive_root: str | Path | None, *,
@@ -33332,17 +33352,29 @@ def index_after_write(result: Result, archive_root: str | Path | None, *,
     Updated: the engine's "run `fha index`" reminders (info lines whose
     next_step is 'fha index') are dropped and one line says the index is up
     to date. Busy: those reminders give way to WRITE_THROUGH_BUSY_TEXT.
-    Otherwise the Result is returned as it was. A dry run wrote nothing, so
-    it updates nothing. The exit code never changes."""
+    Stopped (Ctrl+C): the same, with WRITE_THROUGH_STOPPED_TEXT. Otherwise
+    the Result is returned as it was. A dry run wrote nothing, so it updates
+    nothing.
+
+    The exit code changes in one case only: an engine whose own in-place
+    index update failed (`fha person promote`, status 'ok-index-stale') exits
+    1 for that alone, and once the write-through has read the records the
+    index is right after all, so the write counts as the success it was."""
     if dry_run or archive_root is None or not result.changed:
         return result
     status, line, warnings = write_through_index(archive_root, command, result.changed)
     if status == 'updated':
         result.messages = [m for m in result.messages if not _is_index_reminder(m)]
+        if result.data.get('status') == 'ok-index-stale' and not any(
+                m.level in ('warning', 'error') for m in result.messages):
+            result.data['status'] = 'ok'
+            result.ok = True
+            result.exit_code = EXIT_CLEAN
         result.messages.extend(warnings)
         result.add('info', line)
-    elif status == 'busy':
-        result.messages = [m for m in result.messages if not _is_index_reminder(m)]
+    elif status in ('busy', 'stopped'):
+        result.messages = [m for m in result.messages
+                           if not (m.level == 'info' and m.next_step == 'fha index')]
         result.add('info', line, next_step='fha index --changed')
     result.data['index'] = status
     return result
