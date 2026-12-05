@@ -71,16 +71,40 @@ FILES = {
 }
 
 
-def _build_catalog(root: Path) -> None:
+# A photo taken with the phone held sideways: 400 by 200 stored pixels with
+# Exif Orientation 6 (turn a quarter clockwise to view). The photo tool marks
+# the face on the stored pixels (MWG regions), and the face is the red patch.
+SIDEWAYS_FACE = {'X': 0.2, 'Y': 0.5, 'W': 0.2, 'H': 0.4}
+SIDEWAYS = {
+    'sideways.jpg': ('g-sideways', 1, None, '', None, [MARK], [THOMAS],
+                     [('Thomas Hartley', 'Face', SIDEWAYS_FACE)]),
+}
+
+
+def _save_sideways(path: Path) -> None:
+    """Write the sideways photo: blue, with the face region red."""
+    im = Image.new('RGB', (400, 200), (0, 0, 255))
+    f = SIDEWAYS_FACE
+    im.paste((255, 0, 0), (round((f['X'] - f['W'] / 2) * 400), round((f['Y'] - f['H'] / 2) * 200),
+                           round((f['X'] + f['W'] / 2) * 400), round((f['Y'] + f['H'] / 2) * 200)))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    im.save(path, exif=exif)
+
+
+def _build_catalog(root: Path, files: dict = FILES) -> None:
     """A fresh photo catalog as `fha photoindex` leaves it, written by hand."""
     folder = root / 'photos'
     folder.mkdir(exist_ok=True)
     (root / '.cache').mkdir(exist_ok=True)
     conn = sqlite3.connect(str(root / '.cache' / 'photos.sqlite'))
     conn.executescript(PHOTOS_DDL)
-    for i, (name, (group, primary, role, caption, sid, kws, people, faces)) in enumerate(FILES.items()):
+    for i, (name, (group, primary, role, caption, sid, kws, people, faces)) in enumerate(files.items()):
         path = f'photos/{name}'
-        Image.new('RGB', (400, 300), (30 * i % 255, 90, 60)).save(folder / name)
+        if name in SIDEWAYS:
+            _save_sideways(folder / name)
+        else:
+            Image.new('RGB', (400, 300), (30 * i % 255, 90, 60)).save(folder / name)
         conn.execute('INSERT INTO photos(path, group_id, is_primary, variant_role, caption, source_id) '
                      'VALUES (?,?,?,?,?,?)', (path, group, primary, role, caption, sid))
         for kw in kws + ([f'SOURCE: {sid}'] if sid else []):
@@ -103,7 +127,7 @@ def _build_catalog(root: Path) -> None:
     write_path_manifest(photoindex_manifest_path(root), manifest)
 
 
-def _make_archive(root: Path, site_yaml: str) -> None:
+def _make_archive(root: Path, site_yaml: str, files: dict = FILES) -> None:
     tep.build_fixture_archive(root)
     (root / 'fha.yaml').write_text(
         'roots:\n  documents: documents\n  photos: photos\n' + site_yaml, encoding='utf-8')
@@ -116,7 +140,7 @@ def _make_archive(root: Path, site_yaml: str) -> None:
     tep._event(root, PORCH_EVENT, kind='gathering', subjects=[THOMAS], people=[THOMAS],
                sources=[PORCH], claims=[PORCH_CLAIM], title='Porch gathering')
     index_mod.build_index(root, load_fha_yaml(root))
-    _build_catalog(root)
+    _build_catalog(root, files)
 
 
 def _build(root: Path, out: Path, *, linked: bool = False, dry_run: bool = False):
@@ -291,6 +315,59 @@ class LinkedPreviewPhotoPageTests(_PhotoPages):
 
     def test_the_preview_has_no_email_link(self):
         self.assertNotIn('mailto:', self.photo_page('g-family'))
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class SidewaysPhotoTests(unittest.TestCase):
+    """A photo taken with the phone held sideways shows upright on its
+    shared page, as in the owner's photo program and his preview, and the
+    box over the face sits on the face in both."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.root = Path(cls._tmp.name)
+        _make_archive(cls.root, _PhotoPages.site_yaml, {**FILES, **SIDEWAYS})
+        cls.shared = cls.root / '.cache' / 'site'
+        cls.linked = cls.root / '.cache' / 'preview'
+        _build(cls.root, cls.shared)
+        _build(cls.root, cls.linked, linked=True)
+
+    def box(self, out: Path) -> str:
+        html = (out / 'photos' / site_mod.photo_page_name('g-sideways')).read_text(encoding='utf-8')
+        box = re.search(r'<span class="face-box" data-face="' + THOMAS + r'" style="([^"]+)">', html)
+        self.assertIsNotNone(box, html)
+        return box.group(1)
+
+    def copies(self) -> list[Path]:
+        found = sorted((self.shared / 'media').rglob(MF('photos/sideways.jpg')))
+        self.assertTrue(found, 'the sideways photo has no web copy')
+        return found
+
+    def test_every_web_copy_is_upright(self):
+        # Upright, the 400 by 200 stored picture is 200 wide and 400 tall.
+        for copy in self.copies():
+            with Image.open(copy) as im:
+                self.assertGreater(im.height, im.width, f'{copy.name} is lying on its side')
+
+    def test_its_size_is_given_upright(self):
+        html = (self.shared / 'photos' / site_mod.photo_page_name('g-sideways')).read_text(encoding='utf-8')
+        self.assertIn('200 by 400 pixels', html)
+
+    def test_the_face_box_lands_on_the_face(self):
+        # Turned a quarter clockwise, the stored region (centre 0.2, 0.5;
+        # 0.2 wide, 0.4 tall) is centred at 0.5 across and 0.2 down, 0.4
+        # wide and 0.2 tall: left 30%, top 10%.
+        expected = 'left:30.0%;top:10.0%;width:40.0%;height:20.0%'
+        self.assertEqual(self.box(self.shared), expected)
+        self.assertEqual(self.box(self.linked), expected)
+        for copy in self.copies():
+            with Image.open(copy) as im:
+                im = im.convert('RGB')
+                r, g, b = im.getpixel((round(0.5 * im.width), round(0.2 * im.height)))
+                self.assertGreater(r, 200, f'the box on {copy.name} is not on the face')
+                self.assertLess(b, 60, f'the box on {copy.name} is not on the face')
 
 
 class VersionWordsTests(unittest.TestCase):
