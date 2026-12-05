@@ -470,6 +470,35 @@ class TargetedIndexTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(f'{ROSTER_FILE}: you named s-3m7k9n2p4q', text)
 
+    def test_an_unknown_id_builds_nothing_without_a_usable_index(self) -> None:
+        # With no index, or one from older tools, a mistyped id must still
+        # be reported before the full rebuild those cases otherwise take.
+        cache = self.root / '.cache'
+        db = cache / 'index.sqlite'
+        conn = sqlite3.connect(str(db))
+        with conn:
+            conn.execute("UPDATE meta SET value='1' WHERE key='schema_version'")
+        conn.close()
+        old = db.read_bytes()
+        code, text = self.cli('p-zzzzzzzzzz')
+        self.assertEqual(code, EXIT_FAILURE)
+        self.assertIn('No record has the id p-zzzzzzzzzz', text)
+        self.assertEqual(db.read_bytes(), old)
+
+        shutil.rmtree(cache)
+        code, text = self.cli(MARGARET, 'p-zzzzzzzzzz', 'c-zzzzzzzzzz')
+        self.assertEqual(code, EXIT_FAILURE)
+        self.assertIn('p-zzzzzzzzzz, c-zzzzzzzzzz', text)
+        self.assertFalse(db.exists())
+
+        # A real id, a claim id and a renamed file are found on disk, and
+        # the full rebuild goes ahead.
+        (self.root / CODY_FILE).rename(self.root / 'people/stubs/cody.md')
+        result = index.update_index(self.root, self.config,
+                                    ids=[MARGARET, CODY, 'c-4q2p9k3n7m', 'l-7c1a9f4e22'])
+        self.assertEqual(result.data['fallback'], 'there is no index yet')
+        self.assertTrue(db.exists())
+
     def test_a_missing_or_partial_manifest_says_so(self) -> None:
         index_manifest_path(self.root).unlink()
         result = index.update_index(self.root, self.config, ids=[MARGARET])

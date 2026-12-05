@@ -3294,6 +3294,33 @@ def _work_for_ids(
     return work, reason, unknown
 
 
+def _ids_without_files(archive_root: Path, ids) -> list[str]:
+    """The ids no record file on disk holds (or that are not ids at all),
+    for when there is no usable index to look them up in. A place id, or an
+    id of a kind the targeted update does not read, is never reported: a
+    full rebuild reads those anyway."""
+    files = _FilesById(archive_root)
+    unknown: list[str] = []
+    for raw in ids:
+        rid = normalize_id(str(raw))
+        kind = id_type_of(rid) if is_valid_id(rid) else None
+        if kind is None:
+            unknown.append(str(raw))
+            continue
+        top = {'P': 'people', 'S': 'sources', 'E': 'events'}.get(kind)
+        if top is not None:
+            found = bool(files.named(top, rid)) or any(
+                rid in hits and _record_declares(path, top, rid)
+                for path, hits in _files_declaring(archive_root, top, [rid]).items())
+        elif kind == 'C':
+            found = rid in locate_claim_records(archive_root, [rid])
+        else:
+            found = True
+        if not found:
+            unknown.append(str(raw))
+    return unknown
+
+
 def _work_for_changes(
     archive_root: Path, stored: dict[str, float] | None,
 ) -> tuple[dict[str, str], str | None]:
@@ -3808,12 +3835,26 @@ def update_index(
         result.data['dry_run'] = False
         return result
 
+    def unknown_ids(unknown: list[str]) -> Result:
+        data['mode'] = 'none'
+        data['unknown_ids'] = unknown
+        return Result(exit_code=EXIT_FAILURE, data=data, messages=[Message(
+            level='error',
+            text=(f'No record has the id {", ".join(unknown)}, so nothing was '
+                  'updated. Check the id (a person is p- and ten letters or '
+                  'digits, a source s-, a claim c-), or run `fha index '
+                  '--changed` to pick up every file you edited.'))])
+
     status, _detail = sqlite_cache_schema_status(
         db_path, INDEX_SCHEMA_VERSION, ('persons', 'sources', 'claims'))
-    if status == 'absent':
-        return full('there is no index yet')
     if status != 'fresh':
-        return full('the index was built by another version of the tools')
+        # With no usable index to look in, the ids are checked against the
+        # files before the rebuild, so a mistyped id still builds nothing.
+        unknown = _ids_without_files(archive_root, ids)
+        if unknown:
+            return unknown_ids(unknown)
+        return full('there is no index yet' if status == 'absent'
+                    else 'the index was built by another version of the tools')
     # Work out what to read with a plain read connection, closed again before
     # any full rebuild starts.
     unknown: list[str] = []
@@ -3846,14 +3887,7 @@ def update_index(
     finally:
         conn.close()
     if unknown:
-        data['mode'] = 'none'
-        data['unknown_ids'] = unknown
-        return Result(exit_code=EXIT_FAILURE, data=data, messages=[Message(
-            level='error',
-            text=(f'No record has the id {", ".join(unknown)}, so nothing was '
-                  'updated. Check the id (a person is p- and ten letters or '
-                  'digits, a source s-, a claim c-), or run `fha index '
-                  '--changed` to pick up every file you edited.'))])
+        return unknown_ids(unknown)
     if reason:
         return full(reason)
     for raw in paths:
