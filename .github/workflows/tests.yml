@@ -14,8 +14,18 @@ concurrency:
 
 jobs:
   pytest:
+    name: pytest (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      # Let every shard finish, so one red run shows all its failures. Any
+      # red shard still fails the workflow and the "tests" check below.
+      fail-fast: false
+      matrix:
+        # The shard count is the length of this list; tests/ci_shards.py
+        # reads it as strategy.job-total and tests/test_ci_shards.py checks
+        # that the shards together hold every test file once.
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -29,9 +39,37 @@ jobs:
       # exiftool and node are deliberately absent: the suite degrades the
       # photo/exif paths gracefully and the browser-companion JS tests are
       # hand-run (documented in browser-companion/README.md).
+      # ci_shards.py picks this shard's test files by recorded run time
+      # (tests/ci_durations.json), whole files only, so a class's
+      # setUpClass fixture is never built on two runners.
       # -n auto runs one worker per CPU. --dist loadscope keeps each test
       # class on one worker, so a class's setUpClass fixture is built once,
       # while a big file's classes still spread across workers.
-      # --durations=25 keeps the slowest tests visible in every log.
-      - name: Run the suite
-        run: python -m pytest tests/ -q -n auto --dist loadscope --durations=25
+      # --durations=15 keeps the slowest tests visible in every log.
+      - name: Run this shard's tests
+        run: >-
+          python -m pytest
+          $(python tests/ci_shards.py --shard ${{ matrix.shard }} --of ${{ strategy.job-total }})
+          -q -n auto --dist loadscope --durations=15
+          --junitxml=junit-shard-${{ matrix.shard }}.xml
+      # The per-test times, for refreshing tests/ci_durations.json with
+      # `python tests/ci_shards.py --update junit-shard-*.xml`.
+      - name: Keep the test times
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: junit-shard-${{ matrix.shard }}
+          path: junit-shard-${{ matrix.shard }}.xml
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # One check that is green only when every shard passed, so a single
+  # required check (if branch protection ever names one) covers them all.
+  tests:
+    name: tests
+    needs: pytest
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.pytest.result }}" = "success"
