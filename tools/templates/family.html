@@ -46,7 +46,7 @@
   <h2>Children</h2>
   <div class="table-scroll">
   <table class="claims family-children">
-    <thead><tr><th>No.</th><th>Name</th><th>Lived</th><th>Married</th><th>Their family</th></tr></thead>
+    <thead><tr><th>No.</th><th>Name</th><th class="date-cell">Lived</th><th>Married</th><th>Their family</th></tr></thead>
     <tbody>
     {%- for c in f.children %}
     {%- if c.private %}
@@ -54,7 +54,7 @@
     {%- else %}
       <tr><td>{{ loop.index }}</td>
         <td>{% if c.url %}<a href="{{ c.url }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}{% if c.nature %} <span class="note">({{ c.nature }})</span>{% endif %}</td>
-        <td>{{ c.years }}</td>
+        <td class="date-cell">{{ c.years }}</td>
         <td>{% for m in c.married %}{{ who(m) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
         <td>{% for fam in c.families %}<a href="{{ fam.href }}">With {{ fam.spouse }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
     {%- endif %}
