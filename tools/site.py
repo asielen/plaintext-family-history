@@ -6107,6 +6107,7 @@ class _SiteBuilder:
         # The family graph the timeline's family rows read (`_family_events`).
         self._family_kin = None
         self._family_life_cache: dict = {}   # person_life_dates, for the stepchild rule
+        self._family_life_shown_cache: dict = {}   # the same, from shown records only
         self.restricted_names: dict[str, set[str]] = {}   # pid → restricted names, as same_name_key gives them
         self._living_carried: set[str] | None = None      # survivors a living tombstone holds back
         self._graves_cache: list[dict] | None = None      # graves.html groups, built once per build
@@ -11207,7 +11208,26 @@ class _SiteBuilder:
             self._family_kin = kin_graph(self.conn, edge_ok=None if edge_ok is None else (
                 lambda row: edge_ok(row['person_id'], row['rel'], row['other_id'],
                                     row['claim_id'])))
+            if not self.linked:
+                # The graph dates a marriage's end from any death or divorce
+                # record; on a shared build only one the site may show ends
+                # it, so a sealed death never settles who was a stepchild.
+                for a, ties in self._family_kin.spouses.items():
+                    for b, (start, end) in list(ties.items()):
+                        if end:
+                            ties[b] = (start, self._relate_marriage_end(a, b, str(end)))
         return person_ok, claim_ok, edge_ok
+
+    def _family_life(self, pid: str) -> dict:
+        """`person_life_dates` for the step-parent date rule (the family
+        sentences and the family tree's step-family), read on a shared build
+        only from the birth and death records the site may show
+        (`_relate_claim_ok`), so a sealed record never decides who was a
+        stepchild. The filtered reads keep a cache of their own."""
+        if self.linked:
+            return person_life_dates(self.conn, pid, self._family_life_cache)
+        return person_life_dates(self.conn, pid, self._family_life_shown_cache,
+                                 claim_ok=self._relate_claim_ok)
 
     def _repeats_family_event(self, r, events: list[dict]) -> bool:
         """Ethel's birth written in both the register and the family bible
@@ -11879,7 +11899,7 @@ class _SiteBuilder:
                 # ("by birth" with "by birth"): a stepmother is not named as
                 # the mother of her husband's son.
                 co = tuple(sorted(
-                    other for other, kind in self._parent_natures(kid).items()
+                    other for other, kind in self._shown_parent_natures(kid).items()
                     if other != pid and kind == nature and shown(other)
                     and tie_ok(kid, 'parent', other)))
                 groups.setdefault(co, []).append(kid)
@@ -11908,8 +11928,7 @@ class _SiteBuilder:
                 # The spouse's own tie to the child is judged by the family
                 # graph, built under the same edge test: a sealed tie gives
                 # no step relationship to find.
-                rel = kin_relationship(kin, kid, pid, life=lambda p: person_life_dates(
-                    self.conn, p, self._family_life_cache))
+                rel = kin_relationship(kin, kid, pid, life=self._family_life)
                 if rel['kind'] == 'step' and not rel['note']:
                     step.append(kid)
         if step:
@@ -12656,11 +12675,16 @@ class _SiteBuilder:
     def _child_is_step(self, parent: str, kid: str) -> bool:
         """True when every record tying `parent` to `kid` calls the tie step
         (a stepmother and her husband's son): the box is dashed and sits
-        with the stepchildren, never under a marriage as her own child."""
+        with the stepchildren, never under a marriage as her own child.
+        On a shared build only the records the site may show count, so a
+        sealed record never decides whose child a box is."""
         subtypes = [r['subtype'] for r in self.conn.execute(
-            "SELECT c.subtype AS subtype FROM relationships r LEFT JOIN claims c "
+            "SELECT c.subtype AS subtype, r.claim_id AS claim_id, c.source_id AS source_id, "
+            "c.status AS status FROM relationships r LEFT JOIN claims c "
             "ON r.claim_id = c.id WHERE r.person_id = ? AND r.rel = 'child' "
-            "AND r.other_id = ?", (parent, kid))]
+            "AND r.other_id = ?", (parent, kid))
+            if self.linked or r['status'] is None or self._claim_row_is_publishable(
+                r['claim_id'], r['source_id'], r['status'])]
         return bool(subtypes) and all(
             (s or '').strip().lower() == 'step' for s in subtypes)
 
@@ -12746,7 +12770,7 @@ class _SiteBuilder:
                 continue
             # The child hangs under the marriage of a parent tied to them by
             # birth, as the person is: never under a stepmother's marriage.
-            natures = self._parent_natures(ch['id'])
+            natures = self._shown_parent_natures(ch['id'])
             home = next((s for s in spouse_ids if s in ch.get('co_parents', [])
                          and s in natures and natures[s] is None), None)
             (groups[home] if home else other).append(e)
@@ -12799,8 +12823,7 @@ class _SiteBuilder:
         # dates it, and each child's life, for the step-parent date rule.
         self._family_filters()
         marriage = self._family_kin.spouses.get(sid, {}).get(pid, (None, None))
-        life = _kin_life_reader(lambda p: person_life_dates(
-            self.conn, p, self._family_life_cache))
+        life = _kin_life_reader(self._family_life)
         for ch in self._by_life_entries(wings['children']):
             if ch['id'] in mine:
                 continue
@@ -12808,7 +12831,7 @@ class _SiteBuilder:
             # began, was never a stepchild; an undated child stays.
             if _kin_step_state(marriage, ch['id'], life) in ('not', 'after'):
                 continue
-            natures = self._parent_natures(ch['id'])
+            natures = self._shown_parent_natures(ch['id'])
             if sid in natures and natures[sid] is not None:
                 continue    # the spouse's own stepchild or foster child
             # The other parent by birth: the person's own step tie to the

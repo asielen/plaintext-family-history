@@ -557,6 +557,107 @@ class TwoMarriagesTests(_Base):
         self.assertIn('<span>"Not recorded" is a parent', hour)
         self.assertIn('<span>Pale blue boxes', hour)
 
+    # - a sealed record never changes the shared tree -
+
+    def _sealed(self, pid, ctype, year):
+        """A birth or death the shared site may not show: its source is
+        restricted, as in the module's other privacy fixtures."""
+        sid, cid = 's-x' + ctype[0] + pid[4:], 'c-x' + ctype[0] + pid[4:]
+        self._seed_source(sid, 'Sealed ' + ctype, source_type='vital-record', restricted=1)
+        self._seed_claim(cid, sid, ctype, ctype.title(), date_edtf=year, persons=(pid,))
+        self.conn.execute('UPDATE claims SET date_max = ? WHERE id = ?', (f'{year}-12-31', cid))
+
+    def _retie(self, kid, parent, *ties):
+        """Replace the plain parent tie of `kid` and `parent` with claims:
+        each tie is (claim id, subtype, restricted)."""
+        self.conn.execute(
+            "DELETE FROM relationships WHERE claim_id = 'c-rrrrrrrrrr' AND "
+            "((person_id = ? AND other_id = ?) OR (person_id = ? AND other_id = ?))",
+            (kid, parent, parent, kid))
+        for cid, subtype, restricted in ties:
+            sid = 's-' + cid[2:]
+            self._seed_source(sid, 'Tie', source_type='other', restricted=restricted)
+            self._seed_claim(cid, sid, 'relationship', 'Tie', subtype=subtype,
+                             persons=(kid, parent), roles={kid: 'child', parent: 'parent'})
+            self._parent(kid, parent, claim_id=cid)
+
+    def _ida_widowed_harold(self):
+        # Ida died in 1962, ending her marriage to Harold; Late Son was born
+        # to Harold in 1965.
+        self._family()
+        self._seed_person('p-3300000000', 'Late Son', surname='Lindqvist')
+        self._parent('p-3300000000', self.HAROLD)
+        self.conn.execute("UPDATE relationships SET date_end = '1962-01-01' WHERE rel = 'spouse' "
+                          "AND ((person_id = ? AND other_id = ?) OR (person_id = ? AND other_id = ?))",
+                          (self.IDA, self.HAROLD, self.HAROLD, self.IDA))
+
+    def test_a_sealed_birth_never_drops_a_stepchild(self):
+        self._ida_widowed_harold()
+        self._dated(self.IDA, 'death', '1962')
+        self._sealed('p-3300000000', 'birth', '1965')
+        self._run(linked=False)
+        self.assertIn('Late Son', self._view(self._tree(self.IDA), 'hourglass'))
+        # The private preview reads every record, and the rule applies.
+        self._run(linked=True)
+        self.assertNotIn('Late Son', self._tree(self.IDA))
+
+    def test_a_sealed_death_never_ends_a_marriage_for_the_step_rule(self):
+        self._ida_widowed_harold()
+        self._sealed(self.IDA, 'death', '1962')
+        self._dated('p-3300000000', 'birth', '1965')
+        self._run(linked=False)
+        self.assertIn('Late Son', self._view(self._tree(self.IDA), 'hourglass'))
+
+    def test_a_sealed_birth_never_makes_a_stepmother_sentence(self):
+        # Carl's only birth record is sealed, so the shared page cannot
+        # show he was alive during her marriage to his father.
+        self._family()
+        self._sealed(self.CARL, 'birth', '1898')
+        self._run(linked=False)
+        self.assertNotIn('Stepmother of', self._read(f'persons/{self.IDA}.html'))
+        self._run(linked=True)
+        self.assertIn('Stepmother of', self._read(f'persons/{self.IDA}.html'))
+
+    def test_a_sealed_birth_tie_never_makes_an_adopted_child_a_stepchild(self):
+        # Harold adopted Terry by a public record; a sealed record calls him
+        # Harold's son by birth. The shared tree reads only the adoption, so
+        # Terry is not Ida's stepchild there.
+        self._family()
+        self._retie(self.TERRY, self.HAROLD, ('c-t1aaaaaaaa', 'adoptive', 0),
+                    ('c-t2aaaaaaaa', 'biological', 1))
+        self._run(linked=False)
+        self.assertNotIn('Terry Lindqvist', self._tree(self.IDA))
+        self._run(linked=True)
+        self.assertIn('Terry Lindqvist', self._view(self._tree(self.IDA), 'hourglass'))
+
+    def test_a_sealed_birth_tie_never_makes_her_stepchild_her_own(self):
+        # Kay is Harold's daughter. A public record calls her Ida's
+        # stepdaughter; a sealed one calls her Ida's own. The shared tree
+        # draws her with Harold's other family, dashed.
+        self._family()
+        self._seed_person('p-3400000000', 'Kay Lindqvist', surname='Lindqvist', sex='F')
+        self._parent('p-3400000000', self.HAROLD)
+        self._parent('p-3400000000', self.IDA)
+        self._retie('p-3400000000', self.IDA, ('c-k1aaaaaaaa', 'step', 0),
+                    ('c-k2aaaaaaaa', 'biological', 1))
+        self._run(linked=False)
+        hour = self._view(self._tree(self.IDA), 'hourglass')
+        self.assertRegex(hour, r'ftree-step ftree-stepfam[^>]*>Kay Lindqvist')
+
+    def test_a_sealed_birth_tie_never_puts_a_child_under_a_marriage(self):
+        # Joan is Ida's daughter. Harold is her stepfather by a public
+        # record and her father by a sealed one. On the shared site she is
+        # not drawn as Harold's child, nor written as Ida's child "with" him.
+        self._family()
+        self._retie(self.JOAN, self.HAROLD, ('c-j1aaaaaaaa', 'step', 0),
+                    ('c-j2aaaaaaaa', 'biological', 1))
+        self._run(linked=False)
+        page = self._read(f'persons/{self.IDA}.html')
+        hour = self._view(self._tree(self.IDA), 'hourglass')
+        self.assertNotIn('Her child with Harold', hour)
+        self.assertIn('Her other children', hour)
+        self.assertNotRegex(page, r'Joan Lindqvist</a> with <a[^>]*>Harold Lindqvist')
+
     def _arthurs_first_family(self):
         # Arthur had a first wife, Rose, and a son with her before Ida.
         self._seed_person('p-1400000000', 'Rose Hale', surname='Hale', sex='F')
