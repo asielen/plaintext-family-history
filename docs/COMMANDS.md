@@ -109,17 +109,29 @@ Rebuild the SQLite index from the archive tree
 ```text
 Rebuild the search index so timelines, find, and reports see your latest edits.
 
-  fha index                  Full rebuild (after adding or moving records)
-  fha index --source S-xxxx  Update just one source (fast)
+  fha index                  Full rebuild of everything
+  fha index p-xxxx s-xxxx    Update just these records, and the records that
+                             name them (fast); a claim id updates its source
+  fha index --changed        Update every record file added, edited or
+                             deleted since the last update (hand edits too)
+  fha index --changed --dry-run
+                             List what would be re-read, and why
+  fha index --source S-xxxx  Update just one source (older form)
+
+A place, fha.yaml or a tools update still needs a full rebuild; a targeted
+update does one instead when it meets one, and says why.
 
 The index is a disposable cache, always rebuildable from your files.
 ```
 
 | Argument | What it does |
 |---|---|
+| `[id ...]` | Update just these records (person, source, claim or event ids) and the records that name them |
 | `--root` `PATH` | Archive root |
+| `--changed` | Update every record file added, edited or deleted since the last update |
+| `--dry-run` | With ids or --changed: list what would be re-read and why, and change nothing |
 | `--source` `s-id` | Upsert only this source (incremental mode) |
-| `-v`, `--verbose` | Show progress (full rebuilds only; ignored with --source) |
+| `-v`, `--verbose` | Show progress, or with ids or --changed, each file re-read |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha lint`
