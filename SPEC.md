@@ -883,10 +883,10 @@ A single `places/places.yaml` holds all places and every structured fact about t
 | `business` | a store, factory or office |
 
 - The owner may add words with `place_kinds:` in `fha.yaml` (§12.4). The owner's words add to the list and never replace it.
-- Words compare without regard to case or extra spaces, so `Cemetery` matches and is not flagged. Tools write them lowercase.
+- Words compare without regard to case or extra spaces, so `Cemetery` matches and is not flagged. The list is written lowercase.
 - A place with no kind is complete. Nothing requires one, and nothing is inferred from its absence.
 - A word on neither list, or a value that is not a single word of text (a list, a number), is the owner's to keep or change: the linter warns about it, names the place and the word, and rewrites nothing. The site shows a word as written.
-- An AI proposes a kind from the list and writes it only on the owner's yes. When no word fits, it proposes a word for `place_kinds:` and does not write one of its own.
+- No tool assigns a kind. The owner writes it, or an AI proposes one from what the archive says about the place (its name, notes, history, claims and sources, never the name alone) and writes it only on the owner's yes. When no word fits, the AI proposes a word for `place_kinds:` and does not write one of its own.
 - A kind does not change whether a place is restricted (§19). The derived address rule above reads `within:` and what is recorded there, never `kind:`, and `restricted: false` is still the way to turn it off.
 - The site shows the kind on the place's page with the two places nearest above it: the places it sits `within:`, then the parts of the outermost one's `hierarchy:` above that place's own name ("Cemetery, Fairview, Breton County" for a cemetery `within:` Fairview; "Cemetery, Breton County, Kansas" for one registered by its hierarchy alone). The Places index gathers places by kind: the listed words in list order, then any other word as its own group, then the places with no kind.
 

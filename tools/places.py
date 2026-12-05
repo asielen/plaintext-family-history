@@ -11,11 +11,6 @@ human-directed registry edits (TOOLING §10, SPEC §15).
   fha places set l-id [--coords "LAT, LON"] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
   fha places note l-id --text TEXT [--dry-run]
   fha places page l-id [--dry-run]
-  fha places suggest-kinds [--write]
-
-`fha places suggest-kinds` proposes a `kind:` (SPEC §15) for every place
-without one, from its name and the depth of its hierarchy, and with
-`--write` adds them after one yes, never changing a kind already written.
 
 `fha places lint` checks `places/places.yaml` (via the index's `places`/
 `place_names`/`place_history` tables) plus `claims.place_id` for registry
@@ -120,13 +115,8 @@ CODE MAP
     _new_place_block, _register_table      : a new places.yaml block; the one list shown
     run_register_candidates                : fha places candidates --register: one list, one yes
 
-  Suggest kinds (suggest-kinds)
-    suggest_place_kind                     - one place's kind from its name and hierarchy
-    _insert_kind                           - add `kind:` after `name:` in one block
-    run_suggest_kinds                      - one list, one yes, one atomic write
-
   Place page (page)
-    run_place_page                        - scaffold a place's page, or turn its generated
+    run_place_page                         - scaffold a place's page, or turn its generated
                                              note into one (SPEC §15); builders in _lib
 
   Registry write-backs (set / note)
@@ -140,8 +130,7 @@ CODE MAP
 
   CLI
     _cmd_places_lint, _cmd_places_candidates, _cmd_places_link, _cmd_places_geocode,
-    _cmd_places_set, _cmd_places_note, _cmd_places_page, _cmd_places_suggest_kinds,
-    register, _standalone_main
+    _cmd_places_set, _cmd_places_note, _cmd_places_page, register, _standalone_main
 """
 
 from __future__ import annotations
@@ -1478,8 +1467,9 @@ _EMPTY_VALUE_COMMENT_RE = re.compile(
 
 def _empty_value_comment(line: str) -> str:
     """The `#` comment, with the spaces before it, on a `key:` line whose
-    value is empty ("  kind:      # ask Aunt Rose"), or ''. A writer that
-    fills the value in appends it, so the owner's note stays on its line."""
+    value is empty ("  alt_names: []   # none found yet"), or ''. A writer
+    that fills the value in appends it, so the owner's note stays on its
+    line."""
     m = _EMPTY_VALUE_COMMENT_RE.match(line)
     return m.group(1) if m else ''
 
@@ -3384,365 +3374,6 @@ def run_place_note(
                                new_text, summary, dry_run)
 
 
-# ── Suggest kinds (SPEC §15 `kind:`) ─────────────────────────────────────────
-# An archive with hundreds of places gets a kind for most of them in one pass:
-# the name says most of it ("Fairview Cemetery", "214 N 5th St"), and how many
-# parts the hierarchy has says the rest. When a name could be read two ways
-# ("Fort Wayne" the town, "Fort Breton" the fort) nothing is suggested.
-# The tool proposes; the owner says yes once; a kind already written is never
-# changed. The write is the same one-block text surgery `fha places set` does,
-# so comments and every other line of places.yaml stay as they are.
-
-# Words in a place's name that say what it is, checked in this order (first
-# match wins), each marked strong or weak. A word counts only when it ends
-# the name: a strong word anywhere ("Oak Grove Cemetery"), a weak one only for
-# a place inside a town ("Riverside Park"), since weak words are also part of
-# many town names ("Fort Wayne", "Park City", "Chapel Hill", "College
-# Station", "Camp Hill", "Homestead"). A listed word anywhere else ("College
-# Hill", "Church Hill") stops the guess altogether. A street word counts only
-# as the name's last word, so "Church Street" is an address and "St. Mary's
-# Church" a church.
-_KIND_NAME_PHRASES: tuple[tuple[str, tuple[tuple[str, ...], ...], bool], ...] = (
-    ('cemetery', (('cemetery',), ('memorial', 'park'), ('mausoleum',), ('graveyard',),
-                  ('burial', 'ground')), True),
-    ('church', (('church',), ('synagogue',), ('cathedral',)), True),
-    ('church', (('chapel',),), False),
-    ('school', (('school',), ('university',)), True),
-    ('school', (('college',),), False),
-    ('hospital', (('hospital',), ('sanitarium',), ('sanatorium',)), True),
-    ('station', (('depot',),), True),
-    ('station', (('station',),), False),
-    ('farm', (('farm',),), True),
-    ('farm', (('homestead',),), False),
-    ('township', (('township',), ('twp',)), True),
-    ('military', (('fort',), ('camp',)), False),
-    ('park', (('park',),), False),
-)
-_STREET_LAST_WORDS = frozenset({
-    'street', 'st', 'avenue', 'ave', 'road', 'rd', 'drive', 'dr', 'lane', 'ln',
-    'boulevard', 'blvd',
-})
-_HOUSE_NUMBER_RE = re.compile(r'^\s*\d+[A-Za-z]?\b')
-# Countries whose next level down is a state or province, so a two-part
-# hierarchy there ("Kansas, USA") is a state. Elsewhere two parts may be a
-# town or a region ("Bergen, Norway"), and no guess is made.
-# Country names a one-level hierarchy may be (folded as `fold_place_words`
-# folds them), so "Poland" is a country and "Fairview" or "Bremen" alone is
-# not. Not every country on earth: the ones family hierarchies name most,
-# plus the spellings `_COUNTRY_EXTRA_NAMES` already reads. A country left
-# off gets no suggestion, which costs the owner one hand-written line.
-_KNOWN_COUNTRIES = frozenset({
-    'united states', 'canada', 'mexico', 'australia', 'new zealand', 'united kingdom',
-    'ireland', 'france', 'germany', 'netherlands', 'belgium', 'luxembourg',
-    'switzerland', 'austria', 'italy', 'spain', 'portugal', 'denmark', 'norway',
-    'sweden', 'finland', 'iceland', 'poland', 'czechia', 'slovakia', 'hungary',
-    'romania', 'bulgaria', 'greece', 'serbia', 'croatia', 'slovenia', 'bosnia and herzegovina',
-    'albania', 'north macedonia', 'montenegro', 'ukraine', 'belarus', 'russia',
-    'lithuania', 'latvia', 'estonia', 'moldova', 'turkey', 'israel', 'lebanon', 'syria',
-    'armenia', 'georgia', 'iran', 'india', 'pakistan', 'china', 'japan', 'korea',
-    'south korea', 'philippines', 'vietnam', 'south africa', 'egypt', 'brazil',
-    'argentina', 'chile', 'peru', 'colombia', 'venezuela', 'cuba', 'puerto rico',
-    'jamaica', 'dominican republic', 'haiti', 'guatemala', 'honduras', 'el salvador',
-    'nicaragua', 'costa rica', 'panama', 'uruguay', 'paraguay', 'bolivia', 'ecuador',
-    'liechtenstein', 'monaco', 'malta', 'cyprus',
-}) | frozenset(_COUNTRY_EXTRA_NAMES)
-
-_STATE_COUNTRIES = frozenset({
-    'usa', 'us', 'u s a', 'united states', 'united states of america', 'america',
-    'canada', 'australia',
-})
-
-
-def _phrase_at(words: list[str], phrase: tuple[str, ...]) -> int | None:
-    n = len(phrase)
-    for i in range(len(words) - n + 1):
-        if tuple(words[i:i + n]) == phrase:
-            return i
-    return None
-
-
-def _under_a_town(above: list[str]) -> bool:
-    """Whether the hierarchy above a place starts with a town: its first
-    level is not a county, and below the country and state there is room for
-    both a town and a county ("Fairview, Breton County, Kansas, USA" above
-    "Oak Hill")."""
-    if len(above) < 3 or _names_a_county(above[0]):
-        return False
-    return len(above) >= 4 or _names_a_county(above[1])
-
-
-def suggest_place_kind(name: object, hierarchy: object, within: object) -> tuple[str, str] | None:
-    """A kind for one place from its name and hierarchy, with the reason in
-    plain words, or None when nothing says it clearly. It errs toward no
-    suggestion: a place left blank costs the owner nothing, a wrong word
-    does.
-
-    The name first: a leading house number or a street word at the end is
-    an address; then the words in `_KIND_NAME_PHRASES` (strong and weak, see
-    there); then County, Parish or Co. ending the name of a place that is not
-    inside a town ("Breton County", "Orleans Parish" with no county above it;
-    never "County Road 12" or "Smith & Co."). Then the hierarchy, for a place
-    not `within:` another and not under a town: one level is a country when
-    it names one (`_KNOWN_COUNTRIES`), two a
-    state when the country has states, and a place under a county or state
-    a town. A place inside a town with nothing in its name gets no
-    suggestion: it could be a house, a part of town or a farm."""
-    text = str(name or '').strip()
-    if not text:
-        return None
-    first = text.split(',')[0]
-    words = fold_place_words(first)
-    if _HOUSE_NUMBER_RE.match(text):
-        return 'address', 'its name starts with a house number'
-    if words and words[-1] in _STREET_LAST_WORDS and len(words) > 1:
-        return 'address', f'its name ends in "{first.split()[-1]}"'
-
-    parts = [p.strip() for p in str(hierarchy or '').split(',') if p.strip()]
-    above = parts[1:] if parts and place_part_key(parts[0]) == place_part_key(first) else parts
-    inside = within is not None and bool(str(within).strip())
-    in_town = inside or _under_a_town(above)
-
-    # A word counts only where it ends the name ("Riverside Cemetery",
-    # "Union Station"): at the start or in the middle it is part of a name
-    # ("College Hill", "Fort Greene", "Church Hill", "Park City"), and then
-    # nothing is suggested.
-    word_seen = False
-    for kind, phrases, strong in _KIND_NAME_PHRASES:
-        for phrase in phrases:
-            at = _phrase_at(words, phrase)
-            if at is None:
-                continue
-            if at + len(phrase) == len(words) and (strong or in_town):
-                shown = ' '.join(w.capitalize() for w in phrase)
-                return kind, f'its name says "{shown}"'
-            word_seen = True
-    if word_seen:
-        return None
-
-    if not in_town and len(words) > 1:
-        if words[-1] == 'county':
-            return 'county', f'its name ends in "{first.split()[-1]}"'
-        if words[-1] == 'parish':
-            # "Orleans Parish, Louisiana" is a county; "St. Mary's Parish,
-            # Breton County" is a church's parish: no guess.
-            if any(_names_a_county(p) for p in above):
-                return None
-            return 'county', f'its name ends in "{first.split()[-1]}"'
-        if words[0] == 'county' and len(words) == 2:
-            return 'county', 'its name says "County"'
-        # "Breton Co." folds to "breton co"; "Smith & Co." is a business.
-        if words[-1] == 'co' and '&' not in first and ' and ' not in f' {first.lower()} ':
-            return 'county', 'its name says "Co."'
-
-    if in_town or not parts:
-        return None
-    if not above:
-        if ' '.join(fold_place_words(parts[0])) in _KNOWN_COUNTRIES:
-            return 'country', f'its hierarchy is only {parts[0]}, a country'
-        return None
-    if len(above) == 1:
-        if ' '.join(fold_place_words(above[0])) in _STATE_COUNTRIES:
-            return 'state', f'its hierarchy has two parts, and {above[0]} has states'
-        return None
-    return 'town', f'it sits under {above[0]}, and its name says nothing else'
-
-
-def _insert_kind(text: str, place_id: str, kind: str) -> str | None:
-    """`text` with `kind: {kind}` added to the place's block, right after its
-    `name:` (else after its `- id:` line), or None when the block is gone or
-    already has a kind. An empty `kind:` line is filled in where it is."""
-    lines = text.splitlines()
-    span = _locate_place_block(lines, place_id)
-    if span is None:
-        return None
-    start, end = span
-    indent = _block_indent(lines, start, end)
-    block = lines[start:end]
-    kind_span = _key_span(block, 'kind', indent)
-    new_line = f'{indent}kind: {kind}'
-    if kind_span is not None:
-        if not _value_is_empty(block[kind_span[0]:kind_span[1]]):
-            return None
-        # "kind:   # ask Aunt Rose" keeps its note: "kind: cemetery   # ask Aunt Rose".
-        block[kind_span[0]:kind_span[1]] = [
-            new_line + _empty_value_comment(block[kind_span[0]])]
-    else:
-        name_span = _key_span(block, 'name', indent)
-        at = name_span[1] if name_span is not None else 1
-        block.insert(at, new_line)
-    out = '\n'.join(lines[:start] + block + lines[end:])
-    return out + '\n' if text.endswith('\n') else out
-
-
-def run_suggest_kinds(archive_root: Path, fha_config: dict | None = None, *,
-                      write: bool = False, confirm=None) -> Result:
-    """`fha places suggest-kinds [--write]`: propose a `kind:` for every place
-    that has none (`suggest_place_kind`), as one list; with `write`, one
-    `[y/N]` and then one atomic rewrite of places.yaml adding each kind.
-
-    Read from places.yaml itself, not the index, so a place added a minute
-    ago is in the list. A place with a kind, even one lint W202 names, is
-    left alone and only counted. On yes the registry is read again: a place
-    whose block changed while the question was open, or that has a kind by
-    then, is skipped with one line, never overwritten.
-
-    `confirm` is a callable `(prompt) -> bool` (the interactive `[y/N]` by
-    default; tests inject one). Returns a Result whose `data` is
-    {'status': 'ok'|'failed', 'proposals': [{place_id, name, kind, reason}],
-    'unsure': [{place_id, name}], 'has_kind': int, 'written': int,
-    'messages': [str]}; exit 0 done, declined or nothing to do, 3 when the
-    registry cannot be read or written."""
-    messages: list[str] = []
-    report = {'proposals': [], 'unsure': [], 'has_kind': 0, 'written': 0}
-
-    def done(status: str, changed: list[str] | None = None) -> Result:
-        return Result(ok=status == 'ok',
-                      exit_code=EXIT_CLEAN if status == 'ok' else EXIT_FAILURE,
-                      data={'status': status, 'messages': messages, **report},
-                      changed=changed or [])
-
-    if confirm is None:
-        confirm = _interactive_confirm
-    path = archive_root / 'places' / 'places.yaml'
-    try:
-        rows, error = read_places_registry(archive_root)
-    except (OSError, ValueError) as exc:
-        rows, error = [], f'places/places.yaml could not be read ({exc}).'
-    if error:
-        messages.append(f'ERROR: {error} Fix the file, then run this again.')
-        return done('failed')
-    if not rows:
-        messages.append('There are no places in places/places.yaml yet, so there is '
-                        'nothing to suggest.')
-        return done('ok')
-    try:
-        start_text = read_text_exact(path)
-    except OSError as exc:
-        messages.append(f'ERROR: cannot read {path}: {exc}. Check the file is not open '
-                        'elsewhere, then run this again.')
-        return done('failed')
-
-    id_count: dict[str, int] = {}
-    for row in rows:
-        pid = normalize_id(str(row.get('id') or ''))
-        if pid:
-            id_count[pid] = id_count.get(pid, 0) + 1
-    # Places the command will not write, each with the true reason; said
-    # after the list in every mode.
-    left_lines: list[str] = []
-    told_twice: set[str] = set()
-    for row in rows:
-        pid = normalize_id(str(row.get('id') or ''))
-        if not pid:
-            continue
-        name = str(row.get('name') or '').strip() or fmt_id_display(pid)
-        raw_kind = row.get('kind')
-        if raw_kind is not None and not (isinstance(raw_kind, str) and not raw_kind.strip()):
-            report['has_kind'] += 1
-            continue
-        if id_count[pid] > 1:
-            # The write finds a place by its id; with two entries it could
-            # land on the wrong one.
-            if pid not in told_twice:
-                told_twice.add(pid)
-                left_lines.append(
-                    f'{pid} is on more than one entry in places/places.yaml, so no kind is '
-                    'written for it. Give each place its own id (`fha lint` lists the '
-                    'duplicate), then run this again.')
-            continue
-        hit = suggest_place_kind(row.get('name'), row.get('hierarchy'), row.get('within'))
-        if hit is None:
-            report['unsure'].append({'place_id': pid, 'name': name})
-            continue
-        block = _place_block_text(start_text, pid)
-        if block is None:
-            left_lines.append(
-                f'{pid} ({name}) would be "{hit[0]}", but its entry is written on one line '
-                '(or in another form this command cannot edit), so it was left as it is. '
-                f'Add the line "kind: {hit[0]}" to it by hand if that is right.')
-            continue
-        report['proposals'].append({'place_id': pid, 'name': name, 'kind': hit[0],
-                                    'reason': hit[1], 'block': block})
-
-    proposals = report['proposals']
-    preview: list[str] = []
-    if proposals:
-        width = max(len(p['name']) for p in proposals)
-        preview.append(f'Suggested kinds for {_plural(len(proposals), "place")}:')
-        for p in proposals:
-            preview.append(f'  {p["place_id"]}  {p["name"].ljust(width)}  {p["kind"]:<12}'
-                           f'  ({p["reason"]})')
-    else:
-        preview.append('No place without a kind has a name or hierarchy that says what it is.')
-    if report['unsure']:
-        preview.append('')
-        preview.append(f'No suggestion for {_plural(len(report["unsure"]), "place")}; give each '
-                       'a kind by hand in places/places.yaml if you like, or leave it out:')
-        for u in report['unsure']:
-            preview.append(f'  {u["place_id"]}  {u["name"]}')
-    if report['has_kind']:
-        preview.append('')
-        preview.append(f'{_plural(report["has_kind"], "place")} already '
-                       f'{"has" if report["has_kind"] == 1 else "have"} a kind; '
-                       'those are left as they are.')
-
-    if left_lines:
-        left_block = ['', 'Left as they are:', *(f'  {line}' for line in left_lines)]
-    else:
-        left_block = []
-    if not proposals:
-        messages.extend(preview + left_block)
-        return done('ok')
-    n = len(proposals)
-    these = 'this kind' if n == 1 else f'these {n} kinds'
-    if not write:
-        messages.extend(preview + left_block)
-        messages.append('')
-        messages.append(f'Nothing written. To add {these} to places/places.yaml, run '
-                        '`fha places suggest-kinds --write` (it asks first). To change one, '
-                        'write its kind: in places/places.yaml by hand.')
-        return done('ok')
-    # The question carries the list, as `fha places geocode`'s does; the
-    # messages after it say only what happened.
-    messages.extend(left_block[1:])
-    if not confirm('\n'.join(preview) + f'\n\nWrite {these} to places/places.yaml?'):
-        messages.append('Nothing written.')
-        return done('ok')
-    try:
-        text = read_text_exact(path)
-    except OSError as exc:
-        messages.append(f'ERROR: cannot read {path}: {exc}. Nothing was changed; check the '
-                        'file is not open elsewhere and run this again.')
-        return done('failed')
-    new_text = text
-    written = 0
-    for p in proposals:
-        if _place_block_text(text, p['place_id']) != p['block']:
-            messages.append(f'{p["place_id"]} ({p["name"]}) changed in places.yaml while the '
-                            'question was open, so it was left as it is.')
-            continue
-        changed_text = _insert_kind(new_text, p['place_id'], p['kind'])
-        if changed_text is None:
-            messages.append(f'{p["place_id"]} ({p["name"]}) already has a kind, so it was '
-                            'left as it is.')
-            continue
-        new_text = changed_text
-        written += 1
-    if not written:
-        messages.append('Nothing written.')
-        return done('ok')
-    try:
-        write_text_exact_atomic(path, reapply_newline(new_text, text))
-    except OSError as exc:
-        messages.append(f'ERROR: cannot write {path}: {exc}. Nothing was changed; check the '
-                        'file is not open elsewhere and run this again.')
-        return done('failed')
-    report['written'] = written
-    messages.append(f'Wrote {_plural(written, "kind")} to places/places.yaml.')
-    messages.append('Next: run `fha index` so the site and search see them.')
-    return done('ok', [str(path)])
-
-
 # ── Place page (SPEC §15) ─────────────────────────────────────────────────────
 # The owner who wants to write up the family home asks for its page once; the
 # page is his from then on, and `fha views places` keeps its facts and lists
@@ -4061,22 +3692,6 @@ def _cmd_places_page(args: argparse.Namespace) -> int:
         archive_root, args.place_id, dry_run=bool(getattr(args, 'dry_run', False))))
 
 
-def _cmd_places_suggest_kinds(args: argparse.Namespace) -> int:
-    archive_root = resolve_root_arg(args)
-    if archive_root is None:
-        return EXIT_FAILURE
-    try:
-        fha_config = load_fha_yaml(archive_root, strict=True)
-    except FhaConfigError as exc:
-        print(f'ERROR: {exc}', file=sys.stderr)
-        return EXIT_FAILURE
-    result = run_suggest_kinds(archive_root, fha_config,
-                               write=bool(getattr(args, 'write', False)))
-    for m in result['messages']:
-        print(m, file=sys.stderr if m.startswith('ERROR: ') else sys.stdout)
-    return result.exit_code
-
-
 def _cmd_places_edit_note(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
@@ -4100,13 +3715,10 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places edit-note l-id --old-text "..." --text "..."  Rewrite one existing note
                                      (--old-text is the note's whole paragraph)
   fha places page l-id [--dry-run]   Give a place a page of its own to write in
-  fha places suggest-kinds [--write] Suggest what each place is (town, cemetery,
-                                     address...) for places with no kind yet
 
 "Am I spelling this town three different ways?", "which place should become a
 real entry?", "fill in the coordinates for these towns", "move the pin",
-"note what I found out about this town", "I want to write up the family home",
-"which of my places are cemeteries?\""""
+"note what I found out about this town", "I want to write up the family home.\""""
 
 
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -4236,23 +3848,6 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
                         help='Say what would be written, and write nothing.')
     page_p.set_defaults(func=_cmd_places_page)
 
-    kinds_p = deferred.add_parser(
-        'suggest-kinds', help='Suggest a kind (town, cemetery, address...) for places with none',
-        description=('Suggest what each place is, for every place in places/places.yaml '
-                     'with no kind yet: its name says most of it ("Fairview Cemetery" is a '
-                     'cemetery, "214 N 5th St" an address), and its hierarchy the rest (one '
-                     'part is a country, two a state in a country that has states, a place '
-                     'under a county or state a town). When the name could be read two ways '
-                     '("Fort Wayne", "Park City") it suggests nothing, and you decide. Shows '
-                     'the list and writes nothing. With --write it asks once, '
-                     'then adds the kinds. A kind already written is never changed, and '
-                     'comments in places.yaml stay as they are.'))
-    kinds_p.add_argument('--write', action='store_true',
-                         help='Add the suggested kinds to places/places.yaml after one yes.')
-    kinds_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
-                         help='Archive root (auto-detected if omitted).')
-    kinds_p.set_defaults(func=_cmd_places_suggest_kinds)
-
     # Bare `fha places` (no verb) is a usage error, not a tool failure: exit 2,
     # matching `fha person`/`fha confirm` (audit flag 15).
     p.set_defaults(func=lambda a: p.print_help() or EXIT_ERRORS)
@@ -4321,11 +3916,6 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     page_p.add_argument('--root', metavar='PATH')
     page_p.add_argument('--dry-run', action='store_true', dest='dry_run')
     page_p.set_defaults(func=_cmd_places_page)
-
-    kinds_p = subs.add_parser('suggest-kinds')
-    kinds_p.add_argument('--write', action='store_true')
-    kinds_p.add_argument('--root', metavar='PATH')
-    kinds_p.set_defaults(func=_cmd_places_suggest_kinds)
 
     args = parser.parse_args(argv)
     if not getattr(args, 'func', None):

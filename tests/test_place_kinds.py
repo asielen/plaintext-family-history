@@ -5,9 +5,8 @@ town, a cemetery, a house or a church, in one word from a fixed list, so
 his family site can say "Cemetery, Breton County, Kansas" under the name
 and gather his cemeteries together on the Places page. `fha lint` tells
 him when a word is not on the list and how to fix it (pick a listed word,
-or add his own to fha.yaml). `fha places suggest-kinds` fills in most of
-the kinds for him from the names, shows the list first, asks once, and
-never changes a kind he already wrote, or a comment in the file.
+or add his own to fha.yaml). No tool picks a kind: he, or an agent on
+his yes, writes it from what the records say about the place.
 
 Expected answers come from the rules (SPEC §15, TOOLING §3 W202, §10, §12),
 not from the code's output. The committed example archive is never written.
@@ -159,272 +158,48 @@ class LintW202Tests(unittest.TestCase):
         self.assertIn('place_kinds', found[0])
 
 
-class SuggestRuleTests(unittest.TestCase):
-    """One example per rule in TOOLING §10."""
+class RegistryWriterTests(unittest.TestCase):
+    """Fixes to the places.yaml writers found while reviewing kinds: a note
+    on an empty line is kept, and a file saved with a byte-order mark is
+    still edited (TOOLING §10)."""
 
-    def _kind(self, name, hierarchy=None, within=None):
-        hit = places.suggest_place_kind(name, hierarchy, within)
-        return hit[0] if hit else None
-
-    def test_name_rules(self) -> None:
-        # (name, hierarchy above the name or None, within Fairview?, kind)
-        in_town = ', Fairview, Breton County, Kansas, USA'
-        town_level = ', Breton County, Kansas, USA'
-        cases = [
-            ('Fairview Cemetery', None, True, 'cemetery'),
-            ('Mount Hope Memorial Park', None, True, 'cemetery'),
-            ('Hartley Mausoleum', None, True, 'cemetery'),
-            ('Mount Calvary Cemetery', in_town, False, 'cemetery'),
-            ('Oak Grove Cemetery', town_level, False, 'cemetery'),   # last word: strong
-            ('First Baptist Church', None, True, 'church'),
-            ("St. Mary's Chapel", None, True, 'church'),
-            ('Fairview High School', None, True, 'school'),
-            ('Breton University', town_level, False, 'school'),
-            ('Plains College', None, True, 'school'),
-            ('Breton Army Camp', None, True, 'military'),
-            ('Fort Breton', None, True, None),          # never at the start
-            ('Camp Funston', None, True, None),
-            # Inside a town too, a word counts only at the end of the name.
-            ('College Hill', ', Cincinnati, Hamilton County, Ohio, USA', False, None),
-            ('Fort Greene', ', Brooklyn, Kings County, New York, USA', False, None),
-            ('Park Slope', ', Brooklyn, Kings County, New York, USA', False, None),
-            ('Church Hill', ', Richmond, Henrico County, Virginia, USA', False, None),
-            ('Chapel Hill', None, True, None),
-            ('Fairview Cemetery Association', None, True, None),
-            # Parish: a county only with no county above it.
-            ('Orleans Parish', ', Louisiana, USA', False, 'county'),
-            ("St. Mary's Parish", ', Breton County, Kansas, USA', False, None),
-            ('Holy Trinity Parish', ', Cook County, Illinois, USA', False, None),
-            ('Breton County Hospital', town_level, False, 'hospital'),
-            ('Elm Grove Sanitarium', None, True, 'hospital'),
-            ('Plains Junction Depot', town_level, False, 'station'),
-            ('Union Station', ', Kansas City, Jackson County, Missouri, USA', False, 'station'),
-            ('Riverside Park', None, True, 'park'),
-            ('Hartley Homestead', None, True, 'farm'),
-            ('214 N 5th St', None, True, 'address'),
-            ('Elm Street', None, True, 'address'),
-            ('Church Street', None, True, 'address'),   # a street word at the end wins
-            ('School House Road', None, True, 'address'),
-            ('Park Avenue', None, True, 'address'),
-            ('Sunset Drive', None, True, 'address'),
-            ('Washington Township', town_level, False, 'township'),
-            ('Fairview Township', town_level, False, 'township'),
-            ('Breton County', ', Kansas, USA', False, 'county'),
-            ('Breton Co.', ', Kansas, USA', False, 'county'),
-            ('St. John the Baptist Parish', ', Louisiana, USA', False, 'county'),
-            # A keyword that starts a town's name is part of the name: no guess.
-            ('Fort Scott', ', Bourbon County, Kansas, USA', False, None),
-            ('Fort Wayne', ', Allen County, Indiana, USA', False, None),
-            ('Park City', ', Summit County, Utah, USA', False, None),
-            ('Oak Park', ', Cook County, Illinois, USA', False, None),
-            ('Chapel Hill', ', Orange County, North Carolina, USA', False, None),
-            ('College Station', ', Brazos County, Texas, USA', False, None),
-            ('Homestead', ', Miami-Dade County, Florida, USA', False, None),
-            ('Camp Hill', ', Cumberland County, Pennsylvania, USA', False, None),
-            # "County" or "Co." that does not name a county.
-            ('County Road 12', None, True, None),
-            ('Smith & Co.', None, True, None),
-        ]
-        for name, above, within, want in cases:
-            with self.subTest(name=name):
-                hierarchy = name + above if above else None
-                self.assertEqual(
-                    self._kind(name, hierarchy, 'l-7c1a9f4e22' if within else None), want)
-
-    def test_hierarchy_depth(self) -> None:
-        self.assertEqual(self._kind('USA', 'USA'), 'country')
-        self.assertEqual(self._kind('Poland', 'Poland'), 'country')
-        # A hierarchy that is only the place's own name says nothing unless
-        # that name is a country.
-        self.assertIsNone(self._kind('Fairview', 'Fairview'))
-        self.assertIsNone(self._kind('Bremen', 'Bremen'))
-        self.assertEqual(self._kind('Kansas', 'Kansas, U.S.A.'), 'state')
-        self.assertEqual(self._kind('Kansas', 'Kansas, USA'), 'state')
-        self.assertEqual(self._kind('Ontario', 'Ontario, Canada'), 'state')
-        self.assertEqual(self._kind('Fairview', 'Fairview, Breton County, Kansas, USA'), 'town')
-        self.assertEqual(self._kind('Kansas City', 'Kansas City, Jackson County, Missouri, USA'),
-                         'town')
-        self.assertEqual(self._kind('Wola Mala', 'Wola Mala, Suwalki County, Podlaskie, Poland'),
-                         'town')
-        # Two parts under a country with no states: a town or a region; no guess.
-        self.assertIsNone(self._kind('Bergen', 'Bergen, Norway'))
-        self.assertIsNone(self._kind('Dublin', 'Dublin, Ireland'))
-        # Under a town (house, part of town, farm): no guess, and never "town".
-        self.assertIsNone(self._kind('Oak Hill', 'Oak Hill, Fairview, Breton County, Kansas, USA'))
-
-    def test_the_town_reason_names_what_it_sits_under(self) -> None:
-        _kind, reason = places.suggest_place_kind(
-            'Fairview', 'Fairview, Breton County, Kansas, USA', None)
-        self.assertIn('Breton County', reason)
-
-    def test_town_only_when_nothing_else_says_and_it_sits_under_a_county_or_state(self) -> None:
-        # A place inside another with no word in its name could be a house,
-        # a school or a farm: no guess.
-        self.assertIsNone(self._kind('The Hartley place', None, 'l-7c1a9f4e22'))
-        self.assertIsNone(self._kind('Fairview', None))
-        self.assertEqual(self._kind('Fairview Cemetery', None, 'l-7c1a9f4e22'), 'cemetery')
-
-
-REGISTRY = """\
-# My places - hand comments stay where they are.
-- id: l-7c1a9f4e22
-  name: Fairview   # the county seat
-  hierarchy: Fairview, Breton County, Kansas, USA
-  coords: [39.8, -95.6]
-
-# The cemetery
-- id: l-a1b2c3d4e5
-  name: Fairview Cemetery
-  within: l-7c1a9f4e22
-- id: l-b2c3d4e5f6
-  name: Breton County Poor Farm
-  kind: Institution   # I decided this one
-- id: l-c3d4e5f6g7
-  name: The Hartley place
-  within: l-7c1a9f4e22
-- id: l-d4e5f6g7h8
-  name: 88 Elm St
-  kind:
-  within: l-7c1a9f4e22
-"""
-
-
-class SuggestKindsCommandTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / 'archive'
         (self.root / 'places').mkdir(parents=True)
         self.path = self.root / 'places' / 'places.yaml'
-        self.path.write_bytes(REGISTRY.encode('utf-8'))
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _run(self, write: bool, answer: bool):
-        asked: list[str] = []
-
-        def confirm(prompt: str) -> bool:
-            asked.append(prompt)
-            return answer
-        return places.run_suggest_kinds(self.root, {}, write=write, confirm=confirm), asked
-
-    def test_the_preview_lists_the_suggestions_and_writes_nothing(self) -> None:
-        result, asked = self._run(write=False, answer=True)
-        self.assertEqual(asked, [])
-        self.assertEqual(self.path.read_bytes(), REGISTRY.encode('utf-8'))
-        got = {p['place_id']: p['kind'] for p in result['proposals']}
-        self.assertEqual(got, {'l-7c1a9f4e22': 'town', 'l-a1b2c3d4e5': 'cemetery',
-                               'l-d4e5f6g7h8': 'address'})
-        self.assertEqual([u['place_id'] for u in result['unsure']], ['l-c3d4e5f6g7'])
-        self.assertEqual(result['has_kind'], 1)
-        text = '\n'.join(result['messages'])
-        self.assertIn('Fairview Cemetery', text)
-        self.assertIn('--write', text)
-
-    def test_no_writes_without_a_yes(self) -> None:
-        result, asked = self._run(write=True, answer=False)
-        self.assertEqual(len(asked), 1)
-        self.assertIn('Fairview Cemetery', asked[0])
-        self.assertEqual(self.path.read_bytes(), REGISTRY.encode('utf-8'))
-        self.assertEqual(result['written'], 0)
-
-    def test_a_yes_adds_each_kind_keeps_comments_and_never_overwrites(self) -> None:
-        result, _asked = self._run(write=True, answer=True)
-        self.assertEqual(result.exit_code, 0)
-        self.assertEqual(result['written'], 3)
-        want = REGISTRY.replace(
-            '  name: Fairview   # the county seat\n',
-            '  name: Fairview   # the county seat\n  kind: town\n').replace(
-            '  name: Fairview Cemetery\n',
-            '  name: Fairview Cemetery\n  kind: cemetery\n').replace(
-            '  name: 88 Elm St\n  kind:\n',
-            '  name: 88 Elm St\n  kind: address\n')
-        self.assertEqual(self.path.read_text(encoding='utf-8'), want)
-        # The kind he wrote, with its comment, is exactly as it was.
-        self.assertIn('  kind: Institution   # I decided this one\n', want)
-        # A second run has nothing left to add.
-        again, asked = self._run(write=True, answer=True)
-        self.assertEqual(again['proposals'], [])
-        self.assertEqual(asked, [])
-        self.assertEqual(self.path.read_text(encoding='utf-8'), want)
-
-    def test_crlf_line_endings_survive_the_write(self) -> None:
-        self.path.write_bytes(REGISTRY.replace('\n', '\r\n').encode('utf-8'))
-        self._run(write=True, answer=True)
-        data = self.path.read_bytes()
-        self.assertNotIn(b'\n', data.replace(b'\r\n', b''))
-        self.assertIn(b'  kind: cemetery\r\n', data)
-
-    def test_a_kind_written_while_the_question_was_open_is_kept(self) -> None:
-        def confirm(prompt: str) -> bool:
-            text = self.path.read_text(encoding='utf-8')
-            self.path.write_text(text.replace('  name: Fairview Cemetery\n',
-                                              '  name: Fairview Cemetery\n  kind: park\n'),
-                                 encoding='utf-8', newline='')
-            return True
-        result = places.run_suggest_kinds(self.root, {}, write=True, confirm=confirm)
-        text = self.path.read_text(encoding='utf-8')
-        self.assertIn('  name: Fairview Cemetery\n  kind: park\n', text)
-        self.assertNotIn('kind: cemetery', text)
-        self.assertEqual(result['written'], 2)
-        self.assertIn('Fairview Cemetery', '\n'.join(result['messages']))
-
-    def _write_registry(self, text: str) -> None:
-        self.path.write_bytes(text.encode('utf-8'))
-
-    def test_a_comment_on_an_empty_kind_line_is_kept(self) -> None:
-        self._write_registry('- id: l-a1b2c3d4e5\n  name: Oak Grove Cemetery\n'
-                             '  kind:        # not sure yet - ask Aunt Rose\n'
-                             '  within: l-7c1a9f4e22\n')
-        self._run(write=True, answer=True)
-        self.assertEqual(self.path.read_text(encoding='utf-8'),
-                         '- id: l-a1b2c3d4e5\n  name: Oak Grove Cemetery\n'
-                         '  kind: cemetery        # not sure yet - ask Aunt Rose\n'
-                         '  within: l-7c1a9f4e22\n')
-
-    def test_an_id_on_two_entries_is_never_written(self) -> None:
-        reg = ('- id: l-7c1a9f4e22\n  name: Fairview\n'
-               '  hierarchy: Fairview, Breton County, Kansas, USA\n'
-               '- id: l-b2c3d4e5f6\n  name: Oak Hill\n  within: l-7c1a9f4e22\n'
-               '- id: l-b2c3d4e5f6\n  name: Riverside Cemetery\n  within: l-7c1a9f4e22\n')
-        self._write_registry(reg)
-        result, _asked = self._run(write=True, answer=True)
-        text = self.path.read_text(encoding='utf-8')
-        self.assertEqual(text, reg.replace('  name: Fairview\n', '  name: Fairview\n  kind: town\n'))
-        self.assertEqual([p['place_id'] for p in result['proposals']], ['l-7c1a9f4e22'])
-        said = '\n'.join(result['messages'])
-        self.assertIn('l-b2c3d4e5f6', said)
-        self.assertIn('more than one entry', said)
-
-    def test_an_entry_written_on_one_line_says_why_it_is_left(self) -> None:
-        reg = ('- {id: l-a1b2c3d4e5, name: Fairview Cemetery, within: l-7c1a9f4e22}\n'
-               '- id: l-7c1a9f4e22\n  name: Fairview\n'
-               '  hierarchy: Fairview, Breton County, Kansas, USA\n')
-        self._write_registry(reg)
-        result, asked = self._run(write=True, answer=True)
-        self.assertIn('- {id: l-a1b2c3d4e5, name: Fairview Cemetery, within: l-7c1a9f4e22}\n',
-                      self.path.read_text(encoding='utf-8'))
-        said = '\n'.join(result['messages'] + asked)
-        self.assertNotIn('changed in places.yaml while', said)
-        self.assertIn('one line', said)
-        self.assertEqual(result['written'], 1)
-
-    def test_the_first_entry_after_a_byte_order_mark_is_written(self) -> None:
-        self.path.write_bytes(b'\xef\xbb\xbf- id: l-a1b2c3d4e5\n  name: Fairview Cemetery\n'
-                              b'  within: l-7c1a9f4e22\n')
-        result, _asked = self._run(write=True, answer=True)
-        self.assertEqual(result['written'], 1)
-        self.assertEqual(self.path.read_bytes(),
-                         b'\xef\xbb\xbf- id: l-a1b2c3d4e5\n  name: Fairview Cemetery\n'
-                         b'  kind: cemetery\n  within: l-7c1a9f4e22\n')
-
     def test_geocode_filling_an_empty_alt_names_keeps_its_comment(self) -> None:
+        # The coordinates line is inserted above alt_names, so the note must
+        # be read from the right line before that.
         text = ('- id: l-7c1a9f4e22\n  name: Fairview\n'
                 '  alt_names: []   # none found yet\n')
         new, changed = places._apply_geocode_to_yaml(text, 'l-7c1a9f4e22', 39.8, -95.6,
                                                      ['Fair View'])
         self.assertTrue(changed)
-        self.assertIn("alt_names: [Fair View]   # none found yet\n", new)
+        self.assertEqual(new, '- id: l-7c1a9f4e22\n  coords: [39.8, -95.6]\n  name: Fairview\n'
+                              '  alt_names: [Fair View]   # none found yet\n')
+
+    def test_places_set_edits_the_first_entry_after_a_byte_order_mark(self) -> None:
+        self.path.write_bytes(b'\xef\xbb\xbf- id: l-7c1a9f4e22\n  name: Fairview\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = places.run_place_set(self.root, 'l-7c1a9f4e22', coords='39.8, -95.6')
+        self.assertEqual(result.exit_code, 0, [m.text for m in result.messages])
+        self.assertEqual(self.path.read_bytes(),
+                         b'\xef\xbb\xbf- id: l-7c1a9f4e22\n  name: Fairview\n'
+                         b'  coords: [39.8, -95.6]\n')
+
+    def test_places_note_edits_the_first_entry_after_a_byte_order_mark(self) -> None:
+        self.path.write_bytes(b'\xef\xbb\xbf- id: l-7c1a9f4e22\n  name: Fairview\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = places.run_place_note(self.root, 'l-7c1a9f4e22', 'Laid out in 1855.')
+        self.assertEqual(result.exit_code, 0, [m.text for m in result.messages])
+        data = self.path.read_bytes()
+        self.assertTrue(data.startswith(b'\xef\xbb\xbf- id: l-7c1a9f4e22\n'))
+        self.assertIn(b'Laid out in 1855.', data)
 
 
 FAIRVIEW = 'l-7c1a9f4e22'
