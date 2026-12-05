@@ -5148,6 +5148,8 @@ class MissingSectionW130Tests(unittest.TestCase):
         self.assertNotIn('Biography,', w130[0].message)
 
     def test_curated_with_all_four_sections_is_silent(self) -> None:
+        # _FULL_BODY has no ## Sources region: its absence only means nobody
+        # has run `fha views sources-index` yet, not a gap this check reports.
         self._person('curated', self._FULL_BODY)
         findings, _ = lint._run_lint_core(self.root, {})
         self.assertEqual([f for f in findings if f.code == 'W130'], [])
@@ -5157,13 +5159,6 @@ class MissingSectionW130Tests(unittest.TestCase):
         # a lint-worthy gap - checking every stub would turn this into noise
         # across an archive's whole stub population.
         self._person('stub', '')
-        findings, _ = lint._run_lint_core(self.root, {})
-        self.assertEqual([f for f in findings if f.code == 'W130'], [])
-
-    def test_missing_sources_region_is_never_flagged(self) -> None:
-        # The GENERATED ## Sources region's absence just means nobody has run
-        # `fha views sources-index` yet - not a defect this check reports.
-        self._person('curated', self._FULL_BODY)   # no ## Sources anywhere
         findings, _ = lint._run_lint_core(self.root, {})
         self.assertEqual([f for f in findings if f.code == 'W130'], [])
 

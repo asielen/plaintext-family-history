@@ -20,6 +20,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+from example_site import example_site  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('fha_site', ROOT / 'tools' / 'site.py')
 site = importlib.util.module_from_spec(_spec)
@@ -104,23 +107,10 @@ class PrintHelperScriptTests(unittest.TestCase):
 class PrintSiteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import index as index_mod
-        cls._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(cls._tmp.name)
-        root = tmp / 'archive'
-        shutil.copytree(ROOT / 'example-archive', root,
-                        ignore=shutil.ignore_patterns('generated', '.cache'))
-        quiet = dict(stdout=io.StringIO(), stderr=io.StringIO())
-        with contextlib.redirect_stdout(quiet['stdout']), contextlib.redirect_stderr(quiet['stderr']):
-            index_mod.build_index(root, {})
-            cls.out1 = tmp / 'site1'
-            cls.res = site.run_site(root, cls.out1, linked=False)
-            cls.out2 = tmp / 'site2'
-            site.run_site(root, cls.out2, linked=False)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
+        # The example archive's shared site, built once per test process and
+        # read by other modules too: read it, never write to it.
+        cls.out1, cls.res = example_site(site)
+        cls.out2, _res = example_site(site, copy=2)
 
     def _pages(self):
         pages = sorted(self.out1.rglob('*.html'))

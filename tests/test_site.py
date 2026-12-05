@@ -1668,8 +1668,7 @@ class FamilyStripTests(_Base):
             self.assertIn('Husband of <a href="p-bbbbbbbbbb.html">Margaret Cole</a>.', page)
 
     def test_family_strip_redacts_living_spouse_same_as_living_child(self):
-        # The non-negotiable case (mirrors FamilyChartTests' pedigree-column
-        # version of this same rule): a living spouse must be redacted from
+        # The non-negotiable case: a living spouse must be redacted from
         # the standalone page exactly as a living child already is - both
         # omitted outright, both restored in --linked.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', living='false')
@@ -5732,8 +5731,9 @@ class TreeTests(_Base):
         self._run(linked=True)
         home = self._read('index.html')
         self.assertNotIn('fha-tree-data', home)
-        self.assertNotIn('id="fha-pedigree"', home)   # #115: no home pedigree either
-
+        # #115: no home family chart either. It would be on charts.html, which
+        # is still built (Solo can start the charts) but must not carry it.
+        self.assertNotIn('id="fha-pedigree"', self._read('charts.html'))
 
     def test_mistyped_root_person_warns(self):
         self._seed_person('p-aaaaaaaaaa', 'Real Person')
@@ -5743,7 +5743,8 @@ class TreeTests(_Base):
         self.assertTrue(any('root_person' in m and 'not in the index' in m for m in res['messages']))
         home = self._read('index.html')
         self.assertNotIn('fha-tree-data', home)
-        self.assertNotIn('id="fha-pedigree"', home)   # #115: no home pedigree either
+        # #115: no home family chart either (it would be on charts.html).
+        self.assertNotIn('id="fha-pedigree"', self._read('charts.html'))
 
     def test_tree_shows_a_living_adult_as_private_and_drops_a_living_child(self):
         # #115: the descendants-mode tree pipeline lives on the seed
@@ -7011,7 +7012,8 @@ class AncestorCoupleMarriageEvidenceTests(_Base):
     (`rel='spouse'`) table `_build_family_wings` already reads for the hub's
     own bracket - into the ancestor-generation bracket's `parents_married`
     gate, end to end through a real (synthetic) index and an actual
-    person-page render. `AncestorCoupleBracketTests` above pins the pure
+    render of the home person's family chart on charts.html (the person page
+    draws no chart since #612). `AncestorCoupleBracketTests` above pins the pure
     `_render_pedigree_svg` geometry from hand-built label dicts; these prove
     the DB → `_build_ahnentafel` → labels wiring that fills that key in for
     a real archive, including the negated-claim case those pure tests
@@ -7026,6 +7028,18 @@ class AncestorCoupleMarriageEvidenceTests(_Base):
         self._seed_rel('p-bbbbbbbbbb', 'child', 'p-aaaaaaaaaa')
         self._seed_rel('p-aaaaaaaaaa', 'parent', 'p-cccccccccc')
         self._seed_rel('p-cccccccccc', 'child', 'p-aaaaaaaaaa')
+        (self.archive_root / 'fha.yaml').write_text(
+            'roots: {}\nroot_person: P-aaaaaaaaaa\n', encoding='utf-8')
+
+    def _pedigree(self) -> str:
+        """The home person's family chart, cut out of charts.html. With a
+        marriage on file this chart does draw the bracket
+        (HomePedigreeTests.test_home_page_shows_a_couple_bracket_for_the_hub_own_parents),
+        so its absence below means something."""
+        m = re.search(r'<h2 id="pedigree">.*?(?=<h2 |</article>)',
+                      self._read('charts.html'), re.S)
+        self.assertIsNotNone(m, 'no family chart on charts.html')
+        return m.group(0)
 
     def test_two_known_co_parents_with_no_marriage_relationship_get_no_bracket(self):
         # The most common real-world case this bug affects (P1, post-merge
@@ -7035,10 +7049,10 @@ class AncestorCoupleMarriageEvidenceTests(_Base):
         # both being known was already enough to draw the bracket.
         self._seed_co_parents()
         self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Father Hartley', page)
-        self.assertIn('Mother Hartley', page)
-        self.assertNotIn('ped-link-couple', page)
+        ped = self._pedigree()
+        self.assertIn('Father Hartley', ped)
+        self.assertIn('Mother Hartley', ped)
+        self.assertNotIn('ped-link-couple', ped)
 
     def test_accepted_negated_marriage_claim_gets_no_bracket(self):
         # An accepted claim recording that Father and Mother did NOT marry
@@ -7060,8 +7074,10 @@ class AncestorCoupleMarriageEvidenceTests(_Base):
                          persons=('p-bbbbbbbbbb', 'p-cccccccccc'),
                          roles={'p-bbbbbbbbbb': 'spouse', 'p-cccccccccc': 'spouse'})
         self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('ped-link-couple', page)
+        ped = self._pedigree()
+        self.assertIn('Father Hartley', ped)
+        self.assertIn('Mother Hartley', ped)
+        self.assertNotIn('ped-link-couple', ped)
 
 
 class PedLinkCoupleStyleTests(unittest.TestCase):
@@ -7428,19 +7444,17 @@ class HomePedigreeTests(_Base):
         home = self._read('charts.html')
         self.assertNotIn('Other Child', self._pedigree_section(home))
 
-    def test_branch_coloring_on_home_page_not_on_person_page(self):
-        # #115: branch coloring is opt-in (the `home=True`/`branch_color=True`
-        # pair `_build_home_pedigree` passes), so an ordinary person's own
-        # chart stays byte-for-byte what it was before this feature.
+    def test_branch_coloring_on_the_home_family_chart(self):
+        # #115: the home person's family chart on charts.html colours each
+        # branch (the `home=True`/`branch_color=True` pair
+        # `_build_home_pedigree` passes).
         self._seed_person('p-aaaaaaaaaa', 'Hub Person')
         self._seed_person('p-bbbbbbbbbb', 'Father Person')
         self._seed_rel('p-aaaaaaaaaa', 'parent', 'p-bbbbbbbbbb')
         self._seed_rel('p-bbbbbbbbbb', 'child', 'p-aaaaaaaaaa')
         self._seed_home()
         self._run(linked=True)
-        self.assertIn('ped-branch-1', self._read('charts.html'))
-        self.assertNotIn('ped-branch-1', self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertNotIn('ped-branch-2', self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertIn('ped-branch-1', self._pedigree_section(self._read('charts.html')))
 
     def test_home_page_shows_a_couple_bracket_for_the_hub_own_parents(self):
         # #115 REOPENED: the whole point of replacing the old descendant fan
@@ -8762,32 +8776,6 @@ class FamilyChartTests(_Base):
         jx1 = solid_brackets[0][2]
         mid_y = (int(solid_brackets[0][1]) + int(solid_brackets[0][3])) // 2
         self.assertIn(f'<path class="ped-link" d="M{jx1},{mid_y} H', svg)
-
-
-    def test_family_chart_redacts_living_spouse_and_child_standalone(self):
-        # The non-negotiable case: a living spouse/child must never leak a
-        # name or date into the standalone SVG, and (since there is no
-        # 'Unknown' placeholder a child/spouse column can fall back to,
-        # unlike an ancestor slot) they are omitted outright rather than
-        # shown as a redaction chip.
-        self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', living='false')
-        self._seed_person('p-bbbbbbbbbb', 'Living Spouse', living='true')
-        self._seed_person('p-cccccccccc', 'Living Child', living='true')
-        self._seed_rel('p-aaaaaaaaaa', 'spouse', 'p-bbbbbbbbbb')
-        self._seed_rel('p-aaaaaaaaaa', 'child', 'p-cccccccccc')
-        self._run(linked=False)
-        standalone = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('Living Spouse', standalone)
-        self.assertNotIn('Living Child', standalone)
-        # Everything that would have appeared was redacted, and there are no
-        # ancestors either - the whole chart is correctly absent, not shown
-        # empty (matches the pre-win-1 "no ancestors -> no chart" behavior).
-        self.assertNotIn('class="pedigree"', standalone)
-
-        self._run(linked=True)
-        linked = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Living Spouse', linked)
-        self.assertIn('Living Child', linked)
 
     def test_family_chart_redacted_child_omitted_deceased_sibling_kept(self):
         # A mixed household: one living child is dropped, one deceased child

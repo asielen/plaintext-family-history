@@ -55,6 +55,11 @@ def _tree_hash(root: Path) -> str:
 
 
 class _ServeCase(unittest.TestCase):
+    # The workbench snapshot takes about two seconds to build, and a page GET
+    # builds it on demand anyway. Only a class that tests the snapshot itself
+    # (staleness, deletion, rebuild results) builds one before its test runs.
+    needs_snapshot = False
+
     @classmethod
     def setUpClass(cls) -> None:
         if not EXAMPLE.is_dir():
@@ -63,11 +68,12 @@ class _ServeCase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / 'arc'
-        shutil.copytree(EXAMPLE, self.root)
+        shutil.copytree(EXAMPLE, self.root, ignore=shutil.ignore_patterns('generated'))
         self.config = load_fha_yaml(self.root, strict=True)
         index_mod.build_index(self.root, self.config)
         self.state = serve.ServeState(self.root, self.config, 0)
-        serve.ensure_snapshot(self.state)
+        if self.needs_snapshot:
+            serve.ensure_snapshot(self.state)
         self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), serve._Handler)
         self.httpd.state = self.state
         self.port = self.httpd.server_address[1]
@@ -245,6 +251,7 @@ class SecurityTests(_ServeCase):
         # The CSRF token is baked into snapshot pages, so a snapshot built by a
         # DIFFERENT serve process must read as stale even when no record
         # changed - otherwise every Apply after a restart 403s.
+        serve.ensure_snapshot(self.state)
         self.assertFalse(serve.snapshot_is_stale(self.state))
         restarted = serve.ServeState(self.root, self.config, self.port)
         self.assertTrue(serve.snapshot_is_stale(restarted))
@@ -899,7 +906,7 @@ class PhotoIndexStalenessTests(_ServeCase):
     stale catalog until an unrelated watched file happened to change."""
 
     def test_touching_photos_sqlite_marks_the_snapshot_stale(self):
-        serve.ensure_snapshot(self.state)   # fresh baseline (setUp already built one)
+        serve.ensure_snapshot(self.state)   # fresh baseline
         self.assertFalse(serve.snapshot_is_stale(self.state))
         photos_db = self.root / '.cache' / 'photos.sqlite'
         photos_db.write_text('', encoding='utf-8')
@@ -1204,6 +1211,8 @@ class OpenTests(_ServeCase):
 
 
 class DisposabilityTests(_ServeCase):
+    needs_snapshot = True
+
     def test_delete_serve_snapshot_leaves_site_unchanged(self):
         site = serve._load_site_module()
         out_a = Path(self._tmp.name) / 'site_a'
@@ -1248,6 +1257,7 @@ class EnsureSnapshotWorkingCopyTests(_ServeCase):
     long-running serve session. `ensure_snapshot` must not stamp `.built`
     over a snapshot `run_site` reports as working-copy (ok=True, zero
     pages) - defense in depth alongside the preflight check."""
+    needs_snapshot = True
 
     def test_working_copy_result_does_not_stamp_built_marker(self):
         self.state.marker.unlink(missing_ok=True)
@@ -1282,6 +1292,7 @@ class GetRefusesStaleSnapshotOnRebuildFailureTests(_ServeCase):
     `do_GET` route called it and then read `.cache/serve/site/` regardless -
     silently serving whatever snapshot files an earlier, now-stale build
     left behind, with no sign anything was wrong."""
+    needs_snapshot = True
 
     def tearDown(self):
         # site_mod is the one process-wide cached module (sys.modules
@@ -1655,6 +1666,8 @@ class ReindexAfterTests(_ServeCase):
 
 
 class DesignStalenessTests(_ServeCase):
+    needs_snapshot = True
+
     def test_editing_design_custom_css_marks_snapshot_stale(self):
         self.assertFalse(serve.snapshot_is_stale(self.state))
         design = self.root / 'design'
@@ -2006,6 +2019,7 @@ class StalenessMemoTests(_ServeCase):
     takes the lock, again just inside it). `_newest_input_mtime_cached` memos
     the walk for `_MEMO_TTL` seconds; `invalidate_snapshot` drops the memo
     immediately so a serve-side write is never masked by the TTL."""
+    needs_snapshot = True
 
     def test_memo_prevents_a_second_walk_within_the_ttl(self):
         # Force a cold memo regardless of what setUp's own ensure_snapshot
@@ -2060,6 +2074,7 @@ class SnapshotDeletionFreshnessTests(_ServeCase):
     (`_snapshot_input_manifest_cached` vs `state._snapshot_manifest`,
     captured the moment `ensure_snapshot` last rebuilt) to catch exactly
     that, the same additive design as `open_index_db`/`photoindex_status`."""
+    needs_snapshot = True
 
     def test_deleting_a_source_marks_the_snapshot_stale(self):
         self.assertFalse(serve.snapshot_is_stale(self.state))
@@ -2124,6 +2139,7 @@ class CountsPipelineTests(_ServeCase):
     inside a snapshot rebuild. Counts are now memoized on ServeState, and the
     /review and /inbox routes thread their own already-gathered item count
     straight into the servebar instead of triggering a second gather."""
+    needs_snapshot = True
 
     def test_review_request_calls_gather_review_exactly_once(self):
         calls = {'n': 0}

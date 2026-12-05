@@ -27,10 +27,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
+import _lib
 import index as index_mod
 import relate
 from _lib import load_fha_yaml, open_index_db
@@ -52,26 +54,40 @@ def _relate_every_pair() -> dict[str, dict[str, str]]:
             pids = sorted(r['id'] for r in conn.execute('SELECT id FROM persons'))
         finally:
             conn.close()
+        # The index was built a moment ago from an untouched copy. Check once
+        # that it reads as fresh, then skip the record-folder walk that every
+        # `run_relate` call repeats (nearly all of this test's time over two
+        # thousand calls). Index freshness has its own tests.
+        db = root / '.cache' / 'index.sqlite'
+        if _lib.newest_record_mtime(root) > _lib.db_mtime(db) or _lib.record_manifest_is_stale(root):
+            raise AssertionError('the index built a moment ago reads as stale')
         out: dict[str, dict[str, str]] = {}
         # Each pair, then each person's `--all` list (key "<a> --all"), so the
         # reunion list cannot drift from the pair answer's words either.
         asks = [(a, b, f'{a} {b}', {}) for a in pids for b in pids]
         asks += [(a, None, f'{a} --all', {'everyone': True}) for a in pids]
-        for a, b, key, kw in asks:
-            result = relate.run_relate(root, cfg, a, b, **kw)
-            text, js = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(text):
-                relate._cmd_relate(result, use_json=False)
-            with contextlib.redirect_stdout(js):
-                relate._cmd_relate(result, use_json=True)
-            # The temp path never appears today; replace it anyway so a
-            # future message naming the root cannot make the test flaky.
-            js_bytes = js.getvalue().replace(str(root), '<ROOT>').encode('utf-8')
-            out[key] = {
-                'text': text.getvalue().replace(str(root), '<ROOT>'),
-                'json_sha256': hashlib.sha256(js_bytes).hexdigest(),
-            }
+        with mock.patch.object(_lib, 'newest_record_mtime', return_value=0.0), \
+                mock.patch.object(_lib, 'record_manifest_is_stale', return_value=False):
+            for a, b, key, kw in asks:
+                out[key] = _relate_one(root, cfg, a, b, kw)
         return out
+
+
+def _relate_one(root: Path, cfg: dict, a: str, b: str | None, kw: dict) -> dict[str, str]:
+    """One `fha relate` answer as text and as the SHA-256 of its --json."""
+    result = relate.run_relate(root, cfg, a, b, **kw)
+    text, js = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(text):
+        relate._cmd_relate(result, use_json=False)
+    with contextlib.redirect_stdout(js):
+        relate._cmd_relate(result, use_json=True)
+    # The temp path never appears today; replace it anyway so a
+    # future message naming the root cannot make the test flaky.
+    js_bytes = js.getvalue().replace(str(root), '<ROOT>').encode('utf-8')
+    return {
+        'text': text.getvalue().replace(str(root), '<ROOT>'),
+        'json_sha256': hashlib.sha256(js_bytes).hexdigest(),
+    }
 
 
 class RelateMatchesRecordedAnswersTests(unittest.TestCase):

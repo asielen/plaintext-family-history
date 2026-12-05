@@ -225,9 +225,10 @@ def _summary_source(sid: str, claim: str) -> str:
             f'## Claims\n\n```yaml\n{claim}```\n')
 
 
-class SummaryRegionTests(unittest.TestCase):
-    """A grandchild opening a profile in a text editor sees who the person
-    was in five plain lines under the name, written from accepted claims."""
+class _SummaryCase(unittest.TestCase):
+    """Ann Hartley's profile with her parents, husband and child, and the
+    helpers to run `fha views summary` on it. Holds no tests itself, so a
+    class built on it runs only its own."""
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp())
@@ -283,6 +284,17 @@ class SummaryRegionTests(unittest.TestCase):
         end = text.index('<!-- GENERATED-END summary -->')
         return text[start:end]
 
+    def _add_claims(self, sid: str, claims: str) -> None:
+        (self.root / 'sources' / 'vital' / f'r_{sid}.md').write_text(
+            _summary_source(sid, claims), encoding='utf-8')
+        index_mod.build_index(self.root, load_fha_yaml(self.root))
+
+
+
+class SummaryRegionTests(_SummaryCase):
+    """A grandchild opening a profile in a text editor sees who the person
+    was in five plain lines under the name, written from accepted claims."""
+
     def test_writes_the_five_lines_under_the_title_and_purpose_block(self) -> None:
         res = self._run(person_id=ANN)
         self.assertEqual(res.exit_code, 0)
@@ -298,11 +310,6 @@ class SummaryRegionTests(unittest.TestCase):
         self.assertIn(f'**Parents:** [[{FATHER}|Caleb Hartley]] [[{S_BIRTH}]] · '
                       f'[[{MOTHER}|Chastina Reed]] [[{S_BIRTH}]]', region)
         self.assertIn(f'**Children:** [[{CHILD}|Ethel Webb]] [[{S_KID}]]', region)
-
-    def _add_claims(self, sid: str, claims: str) -> None:
-        (self.root / 'sources' / 'vital' / f'r_{sid}.md').write_text(
-            _summary_source(sid, claims), encoding='utf-8')
-        index_mod.build_index(self.root, load_fha_yaml(self.root))
 
     def test_each_wedding_is_listed_with_the_divorce_between(self) -> None:
         # Beverly married Charles in 1962, divorced him in 1974 and married
@@ -411,7 +418,7 @@ class SummaryRegionTests(unittest.TestCase):
         self.assertIn('## Sources', stripped)
 
 
-class SummaryRecordsLineTests(SummaryRegionTests):
+class SummaryRecordsLineTests(_SummaryCase):
     """With `views: completeness_line: true` in fha.yaml, the summary lines end
     with one plain line saying how well documented the person is - the same
     words `fha metrics` prints - so a grandchild opening the profile sees what

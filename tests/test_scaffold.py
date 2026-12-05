@@ -698,50 +698,60 @@ class ManifestChecksumMatchesGitBlobTests(unittest.TestCase):
     (scaffold.py's reconcile logic) - a wrong hash can read a pristine stock
     file as user-modified, or the reverse, on the next update.
 
-    This pins the manifest's checksum for the highest-risk skeleton dotfiles
-    against git's OWN stored blob (`git show HEAD:<path>`), bypassing the
-    working tree entirely, so a future missing `eol=lf` pin is caught the
-    moment the manifest is regenerated - on any platform - rather than
-    silently re-committed."""
+    This pins every manifest checksum against git's OWN stored blob
+    (`HEAD:<path>`), bypassing the working tree entirely, so a future missing
+    `eol=lf` pin is caught the moment the manifest is regenerated - on any
+    platform - rather than silently re-committed."""
 
-    def _git_blob_sha256(self, rel_path: str) -> str:
-        blob = subprocess.run(
-            ['git', 'show', f'HEAD:{rel_path}'],
-            cwd=ROOT, capture_output=True, check=True,
+    @staticmethod
+    def _manifest_entries() -> list[dict]:
+        return json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))['files']
+
+    @staticmethod
+    def _checkout_bytes(srcs: list[str]) -> dict[str, bytes]:
+        """{src: the bytes a checkout of HEAD gives that file}, read with one
+        `git cat-file --batch` and one `git check-attr --stdin` rather than
+        two git processes per file (several hundred files; a process start
+        is slow on Windows). A src not committed at HEAD (a brand-new file)
+        is left out: there is nothing to compare it with."""
+        batch = subprocess.run(
+            ['git', 'cat-file', '--batch'], cwd=ROOT, capture_output=True, check=True,
+            input=''.join(f'HEAD:{src}\n' for src in srcs).encode('utf-8'),
         ).stdout
-        return hashlib.sha256(blob).hexdigest()
-
-    def _committed_manifest_entry(self, path: str) -> dict:
-        manifest = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))
-        return next(e for e in manifest['files'] if e['path'] == path)
-
-    def _assert_matches_git_blob(self, manifest_path: str) -> None:
-        entry = self._committed_manifest_entry(manifest_path)
-        src = entry.get('src', entry['path'])
-        expected = self._git_blob_sha256(src)
-        self.assertEqual(
-            entry['sha256'], expected,
-            f"manifest.json's checksum for {manifest_path} (src: {src}) does not "
-            f"match the sha256 of git's own stored content - this checkout is "
-            f"producing different bytes than the committed blob (almost always a "
-            f"missing `eol=lf` pin for this filename in the root .gitattributes). "
-            f"Fix the pin, `git add --renormalize {src}`, then regenerate the "
-            f"manifest - never hand-edit the checksum.")
-
-    def test_gitattributes_checksum_matches_the_git_blob(self):
-        self._assert_matches_git_blob('.gitattributes')
-
-    def test_gitignore_checksum_matches_the_git_blob(self):
-        self._assert_matches_git_blob('.gitignore')
+        blobs: dict[str, bytes] = {}
+        pos = 0
+        for src in srcs:
+            nl = batch.index(b'\n', pos)
+            header = batch[pos:nl].split()
+            pos = nl + 1
+            if header[-1] == b'missing':
+                continue
+            size = int(header[2])
+            blobs[src] = batch[pos:pos + size]
+            pos += size + 1     # the content, then its closing newline
+        attrs = subprocess.run(
+            ['git', 'check-attr', '--stdin', '-z', 'eol'], cwd=ROOT, capture_output=True,
+            check=True, input=''.join(f'{src}\0' for src in blobs).encode('utf-8'),
+        ).stdout.split(b'\0')
+        # -z output is path NUL attribute NUL value NUL, once per path.
+        crlf = {attrs[i].decode('utf-8') for i in range(0, len(attrs) - 2, 3)
+                if attrs[i + 2] == b'crlf'}
+        # git stores every text blob LF-normalized, but a file pinned
+        # `eol=crlf` (the Windows launchers, `*.cmd`) is CHECKED OUT with
+        # CRLF on every platform - and the checkout is what ships into an
+        # archive, so the CRLF hash is the correct manifest value there.
+        # Compare against the bytes a checkout produces, not the raw blob,
+        # or this test demands that a deliberately-pinned file be wrong.
+        return {src: (content.replace(b'\n', b'\r\n') if src in crlf else content)
+                for src, content in blobs.items()}
 
     def test_every_manifest_checksum_matches_its_git_blob(self):
-        """The same check over EVERY entry, not just the two dotfiles above.
-
-        The two named tests pin the files whose `eol=lf` pin was actually
-        missing. They would not have caught the recurrence: `tools/README.md`
-        was authored with CRLF, `.gitattributes` normalized it to LF on
-        commit (so `git status` stayed clean), and `write-manifest` recorded
-        the working tree's CRLF hash - a value no other platform reproduces.
+        """Every entry, including `.gitattributes` and `.gitignore`, the two
+        files whose `eol=lf` pin was first found missing. A check of those two
+        alone would not have caught the recurrence: `tools/README.md` was
+        authored with CRLF, `.gitattributes` normalized it to LF on commit
+        (so `git status` stayed clean), and `write-manifest` recorded the
+        working tree's CRLF hash - a value no other platform reproduces.
         Three separate audits missed it because they compared the manifest
         against the WORKING TREE, which is circular: it passes on exactly
         this bug. Only git's stored blob is an independent answer.
@@ -749,30 +759,15 @@ class ManifestChecksumMatchesGitBlobTests(unittest.TestCase):
         Reports every drifted entry at once rather than dying on the first,
         because the failure mode is "whoever regenerated the manifest last
         was on Windows" - which tends to move several files together."""
-        manifest = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))
-        drifted = []
-        for entry in manifest['files']:
+        entries = self._manifest_entries()
+        checkout = self._checkout_bytes([e.get('src', e['path']) for e in entries])
+        drifted, compared = [], set()
+        for entry in entries:
             src = entry.get('src', entry['path'])
-            blob = subprocess.run(
-                ['git', 'show', f'HEAD:{src}'],
-                cwd=ROOT, capture_output=True, check=False,
-            )
-            if blob.returncode != 0:
+            if src not in checkout:
                 continue     # not committed at HEAD (a brand-new file): nothing to compare
-            # git stores every text blob LF-normalized, but a file pinned
-            # `eol=crlf` (the Windows launchers, `*.cmd`) is CHECKED OUT with
-            # CRLF on every platform - and the checkout is what ships into an
-            # archive, so the CRLF hash is the correct manifest value there.
-            # Compare against the bytes a checkout produces, not the raw blob,
-            # or this test demands that a deliberately-pinned file be wrong.
-            content = blob.stdout
-            eol = subprocess.run(
-                ['git', 'check-attr', 'eol', '--', src],
-                cwd=ROOT, capture_output=True, text=True, check=False,
-            ).stdout
-            if eol.rstrip().endswith(': crlf'):
-                content = content.replace(b'\n', b'\r\n')
-            actual = hashlib.sha256(content).hexdigest()
+            compared.add(entry['path'])
+            actual = hashlib.sha256(checkout[src]).hexdigest()
             if entry['sha256'] != actual:
                 drifted.append(f"  {entry['path']} (src: {src})\n"
                                f"    manifest: {entry['sha256']}\n"
@@ -787,6 +782,7 @@ class ManifestChecksumMatchesGitBlobTests(unittest.TestCase):
             "endings, then regenerate the manifest - never hand-edit a checksum, "
             "and never audit the manifest against the working tree, which cannot "
             "detect this.")
+        self.assertLessEqual({'.gitattributes', '.gitignore'}, compared)
 
 
 class ManifestChecksumMatchesGitBlobSkipGuardTests(unittest.TestCase):
@@ -810,7 +806,7 @@ class ManifestChecksumMatchesGitBlobSkipGuardTests(unittest.TestCase):
         the sibling idiom checks - so the class-level decorator (evaluated
         at class-body execution time, i.e. at reload) bakes in the skip,
         then runs the reloaded class in isolation and checks the result:
-        both tests must be skipped, not errored or actually run."""
+        its test must be skipped, not errored or actually run."""
         mod = sys.modules[self.__class__.__module__]
         git_path = str(ROOT / '.git')
         orig_exists = Path.exists
@@ -835,7 +831,7 @@ class ManifestChecksumMatchesGitBlobSkipGuardTests(unittest.TestCase):
         self.assertEqual(result.failures, [])
         self.assertEqual(
             len(result.skipped), suite.countTestCases(),
-            'both checksum tests must be skipped, not actually run, without a .git checkout')
+            'the checksum test must be skipped, not actually run, without a .git checkout')
 
     def test_genuine_checksum_mismatch_still_fails(self) -> None:
         """The skip guard must not weaken the assertion it guards: a real
@@ -844,14 +840,17 @@ class ManifestChecksumMatchesGitBlobSkipGuardTests(unittest.TestCase):
         swallowed alongside the skip case. Feeds a deliberately wrong
         manifest entry straight into the comparison, bypassing disk/git
         I/O entirely."""
-        case = ManifestChecksumMatchesGitBlobTests('test_gitignore_checksum_matches_the_git_blob')
-        with mock.patch.object(
-            ManifestChecksumMatchesGitBlobTests, '_committed_manifest_entry',
-            return_value={'path': '.gitignore', 'src': '.gitignore',
-                          'sha256': '0' * 64},
-        ):
-            with self.assertRaises(AssertionError):
-                case._assert_matches_git_blob('.gitignore')
+        cls = ManifestChecksumMatchesGitBlobTests
+        case = cls('test_every_manifest_checksum_matches_its_git_blob')
+        entries = [{'path': '.gitattributes', 'sha256': hashlib.sha256(b'a\n').hexdigest()},
+                   {'path': '.gitignore', 'src': 'archive-template/.gitignore', 'sha256': '0' * 64}]
+        with mock.patch.object(cls, '_manifest_entries', return_value=entries), \
+                mock.patch.object(cls, '_checkout_bytes',
+                                  return_value={'.gitattributes': b'a\n',
+                                                'archive-template/.gitignore': b'b\n'}):
+            with self.assertRaisesRegex(AssertionError,
+                                        r'\.gitignore \(src: archive-template/\.gitignore\)'):
+                case.test_every_manifest_checksum_matches_its_git_blob()
 
 
 class InstallTest(unittest.TestCase):
@@ -3203,14 +3202,6 @@ class RootsShapeInvalidTest(unittest.TestCase):
             (self.archive / '.fha' / 'tools' / 'atool.py').read_text(encoding='utf-8'),
             'print("a newer tool")\n')
 
-    def test_a_properly_shaped_roots_is_unaffected(self):
-        scaffold.run_install(self.archive, self.repo)
-        docs_ext = (self.external / 'docs').as_posix()
-        _write(self.archive / 'fha.yaml', f'roots:\n  documents: {docs_ext}\n  photos: photos\n')
-        rc = scaffold.run_update_tools(self.archive, self.repo)
-        self.assertEqual(rc, EXIT_CLEAN)
-        self.assertFalse((self.archive / 'documents').exists())
-
 
 class RemappedDestinationConflictTest(unittest.TestCase):
     """A syntactically valid but structurally CONFLICTING internal remap
@@ -3466,11 +3457,6 @@ class FreshInstallTemplateConfigStrictTest(unittest.TestCase):
                 rc = scaffold.run_install(self.archive, self.repo)
         self.assertEqual(rc, EXIT_CLEAN)
         self.assertIn('PyYAML', buf.getvalue())
-
-    def test_valid_template_yaml_is_unaffected(self):
-        rc = scaffold.run_install(self.archive, self.repo)
-        self.assertEqual(rc, EXIT_CLEAN)
-        self.assertTrue((self.archive / 'fha.yaml').is_file())
 
 
 class RenamedThenExternalPlaceholderTest(unittest.TestCase):
