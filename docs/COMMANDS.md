@@ -207,12 +207,19 @@ Build always-current summary pages from your records.
   fha views canvas [p-id]          An Obsidian canvas per direct-line family
                                    (only with links: obsidian in fha.yaml)
   fha views refresh                Rebuild every view for all curated people
+  fha views refresh --around <p-id>
+                                   Rebuild one person's views and their
+                                   close family's, brothers and sisters
+                                   included (--degrees N for further)
   fha views family-sheet <p-id>    A printable family group sheet for a couple
   fha views register <p-id>        A printable book-style register of a person's descendants
   fha views ahnentafel <p-id>      A printable numbered list of a person's ancestors
   fha views descendants <p-id>     A printable numbered list of a person's descendants
   fha views ahnentafel-index       Your own private index of the whole line, numbered
                                    like the couple folders, with each ancestor's family
+
+The per-person views take several p-ids, or --people-from FILE, so
+the people one filing touched are refreshed in a single run.
 
 Add --format html (refresh also takes --format both) for a printable
 single-file page under generated/views/ (private and unredacted, with a
@@ -239,7 +246,8 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 
 | Argument | What it does |
 |---|---|
-| `[p-id]` | Person to generate for. |
+| `[p-id ...]` | Person to generate for (several may be named). |
+| `--people-from` `FILE` | Also take p-ids from FILE (one or more per line; text after # is ignored). Several people in one run cost one index check. |
 | `--all-curated` | Generate for every curated person. |
 | `--format` `{md,html}` | md (default): the companion .md beside the profile. html: a standalone printable page under generated/views/ (private and unredacted; it carries a visible not-for-publication banner; share through `fha site`). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
@@ -258,7 +266,8 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 
 | Argument | What it does |
 |---|---|
-| `[p-id]` | Person whose ## Sources section to refresh (stub or curated). |
+| `[p-id ...]` | Person whose ## Sources section to refresh (stub or curated; several may be named). |
+| `--people-from` `FILE` | Also take p-ids from FILE (one or more per line; text after # is ignored). Several people in one run cost one index check. |
 | `--all-curated` | Refresh every curated profile's ## Sources section. |
 | `--format` `{md,html}` | md (default). html is refused: the list lives inside the profile, with no separate page. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
@@ -279,7 +288,8 @@ fresh .cache/index.sqlite (run `fha index` first).
 
 | Argument | What it does |
 |---|---|
-| `[p-id]` | Person whose summary lines to write (stub or curated). |
+| `[p-id ...]` | Person whose summary lines to write (stub or curated; several may be named). |
+| `--people-from` `FILE` | Also take p-ids from FILE (one or more per line; text after # is ignored). Several people in one run cost one index check. |
 | `--all-curated` | Write every curated profile's summary lines. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
@@ -294,7 +304,8 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 
 | Argument | What it does |
 |---|---|
-| `[p-id]` | Person to generate for. |
+| `[p-id ...]` | Person to generate for (several may be named). |
+| `--people-from` `FILE` | Also take p-ids from FILE (one or more per line; text after # is ignored). Several people in one run cost one index check. |
 | `--all-curated` | Generate for every curated person. |
 | `--format` `{md,html}` | md (default): the companion .md beside the profile. html: a standalone printable page under generated/views/ (private and unredacted; it carries a visible not-for-publication banner; share through `fha site`). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
@@ -342,7 +353,8 @@ Requires a fresh .cache/index.sqlite (run `fha index` first).
 
 | Argument | What it does |
 |---|---|
-| `[p-id]` | Make one canvas for this person and their family. |
+| `[p-id ...]` | Make one canvas for this person and their family (several may be named, one canvas each). |
+| `--people-from` `FILE` | Also take p-ids from FILE (one or more per line; text after # is ignored). Several people in one run cost one index check. |
 | `--dry-run` | Show what would be written or removed, without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
@@ -507,7 +519,7 @@ marker. --dry-run lists what would be removed without writing.
 
 ### `fha views refresh`
 
-Regenerate all content views for every curated person.
+Regenerate all content views for every curated person, or just for one family with --around.
 
 ```text
 Regenerate timeline and draft-queue for every curated person, and
@@ -517,12 +529,25 @@ links: obsidian in fha.yaml, the place notes are rebuilt first, as
 `fha views places` does.
 --format html regenerates the standalone generated/views/ pages
 instead; --format both writes the two sets in one pass.
+--around <p-id> refreshes only that person's views and their
+family's: --degrees 0 is the person alone; 1 (the default) adds
+parents, husbands or wives, children, brothers and sisters (half
+and step too), and a husband's or wife's own parents, children,
+brothers and sisters, whose timelines name the marriage; 2 takes
+another step from each of them, and so on. Place pages and
+canvases wait for a full refresh. --dry-run lists the people and
+views, with the same warnings the run would give, and writes
+nothing.
 Requires a fresh .cache/index.sqlite (run `fha index` first).
 ```
 
 | Argument | What it does |
 |---|---|
 | `--format` `{md,html,both}` | md (default): companion .md files as always. html: standalone pages under generated/views/. both: write the two sets in one pass. |
+| `--around` `p-id [p-id ...]` | Refresh only these people's views and their family's. |
+| `--people-from` `FILE` | Like --around, with the p-ids read from FILE (one or more per line; text after # is ignored). |
+| `--degrees` `N` | With --around: how far out to go. 0 the person only, 1 (default) adds their close family (parents, spouses, children, brothers and sisters, and a spouse's own), 2 another step. |
+| `--dry-run` | With --around: list the people and views that would be rewritten, without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
