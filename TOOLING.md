@@ -24,7 +24,7 @@ All tools are subcommands of one CLI, **`fha`**: one Python file per tool under 
 
 **Imports.** Shared code lives in `tools/_lib.py`, which every tool imports. Leaf tools import only `_lib`. The dispatcher, the workbench or a composing tool may import another tool's module to call its engine: `fha.py` (dispatcher) imports every tool; `serve.py` (workbench) the tools it drives; `report.py`, `doctor.py`, `reorganize.py`, `reconcile.py` the tools they compose (some lazily). `site.py` loads by path via `_lib.load_site_module()` (name clash with stdlib `site`). Never an import cycle.
 
-**Environment.** Python ≥ 3.10; `PyYAML`, `Jinja2` (site only); binary `exiftool`; else stdlib. No network except the geocoder's optional gazetteer download.
+**Environment.** Python ≥ 3.14; `PyYAML`, `Jinja2` (site only); binary `exiftool`; else stdlib. No network except the geocoder's optional gazetteer download.
 
 **Archive root.**
 - The directory holding `fha.yaml`, found by walking up from the CWD; `--root PATH` overrides. Record directories are not needed for detection.
@@ -1875,7 +1875,7 @@ Two commands copy the operating layer from a public-repo clone into a private ar
 
 **Archive layout.** Machinery lives in hidden `.fha/`: `tools/`, `design/`, `browser-companion/` (for chrome://extensions "Load unpacked"), and `docs/` (`DESIGN.md`). The root holds the record folders, `START_HERE.md`, `fha.yaml`, `AGENTS.md`, `CLAUDE.md`, `docs/`, `.claude/skills/`, launchers. Every other doc lives in `docs/`: the owner docs (`GETTING_STARTED.md`, `CHEATSHEET.md`) sit there in the repo too, while `SPEC.md` and `TOOLING.md` stay at the repo root and install as `docs/SPEC.md`, `docs/TOOLING.md`. The repo otherwise stays flat; the remap is install-time only. Install never rewrites links, so a shipped doc's relative links must resolve where it lands; a reference that cannot be right in both repo and archive (anything to or from `SPEC.md` and `TOOLING.md`) is a plain file name or an absolute URL, never a relative link. `START_HERE.md` is a skeleton seed: written once, delivered by `fha update-tools` to an archive that never had one, never overwritten.
 
-**`fha install <archive-path> [--repo PATH] [--dry-run]`** runs from a clone (the archive has no `fha` yet). Before writing anything it checks for Python 3.10 or later (a hard stop with a download pointer) and `exiftool` (an advisory: the install goes ahead and the photo features wait until it is installed). It creates the folder if absent, or fills an existing folder that has no tools, writes skeleton plus operating layer, and stamps `.plaintext-version` (manifest version and per-file checksums). The archive is then self-contained.
+**`fha install <archive-path> [--repo PATH] [--dry-run]`** runs from a clone (the archive has no `fha` yet). Before writing anything it checks for Python 3.14 or later (a hard stop with a download pointer) and `exiftool` (an advisory: the install goes ahead and the photo features wait until it is installed). It creates the folder if absent, or fills an existing folder that has no tools, writes skeleton plus operating layer, and stamps `.plaintext-version` (manifest version and per-file checksums). The archive is then self-contained.
 
 **`fha update-tools [--repo PATH] [--dry-run] [--verbose] [--root PATH]`** runs from the archive. It compares the manifest against the stamp and reconciles the operating layer:
 
