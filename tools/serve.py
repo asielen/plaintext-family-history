@@ -71,6 +71,7 @@ import dataclasses
 import datetime
 import hmac
 import io
+from html import escape as html_escape
 import json
 import mimetypes
 import os
@@ -120,7 +121,7 @@ from _lib import (  # noqa: E402
     write_text_exact_atomic,
     yaml_inline,)
 from _lib import (  # noqa: E402 - one long run at a time
-    heavy_run_busy_text, heavy_run_lock, heavy_run_lock_or_busy)
+    heavy_run_busy_text, heavy_run_lock_or_busy, heavy_run_lock_or_refusal)
 
 configure_utf8_stdout()
 
@@ -218,7 +219,13 @@ def run_serve_preflight(archive_root: Path, *, port: int = DEFAULT_PORT) -> Resu
     conn = open_index_db(archive_root, ('persons', 'sources', 'claims'), strict=True)
     if conn is None:
         # Starting up in a terminal, like any CLI command: wait its turn.
-        with heavy_run_lock(archive_root, 'fha serve'):
+        with heavy_run_lock_or_refusal(archive_root, 'fha serve') as refused:
+            if refused:      # Ctrl+C while waiting
+                result.ok = False
+                result.exit_code = EXIT_FAILURE
+                result.data['status'] = 'stopped'
+                result.add('error', refused)
+                return result
             build = index_mod.build_index(archive_root, fha_config)
         result.data['index_built'] = True
         if not build.ok:
@@ -586,7 +593,10 @@ def ensure_snapshot(state: ServeState) -> Result | None:
     # (`fha index` in a terminal): it says who is busy instead.
     with state.lock, heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
         if busy:
-            return _heavy_busy_result(busy)
+            # The pages already built keep being served (`_snapshot_busy`).
+            result = _heavy_busy_result(busy)
+            result.data.update({'status': 'busy', 'holder': busy})
+            return result
         if not snapshot_is_stale(state):
             return None   # another thread rebuilt while we waited
         # A record edited outside serve (a text editor save, a git checkout)
@@ -656,6 +666,47 @@ def _snapshot_rebuild_failed(rebuild: Result | None) -> bool:
     refuses the request instead of silently falling through to whatever
     snapshot files an earlier, now-stale build left on disk."""
     return rebuild is not None and (not rebuild.ok or rebuild.data.get('status') == 'working-copy')
+
+
+def _snapshot_busy(rebuild: Result | None) -> str | None:
+    """Who holds the archive when `ensure_snapshot` skipped a rebuild because
+    another long fha command was working, else None. Such a skip is not a
+    failure: the pages already built are served as they are, marked as maybe
+    out of date (`_busy_page_note`), and pages that read the index directly
+    (/review, /inbox) are not held up at all."""
+    if rebuild is not None and rebuild.data.get('status') == 'busy':
+        return rebuild.data.get('holder') or 'another fha command'
+    return None
+
+
+def _snapshot_is_this_sessions(state: ServeState) -> bool:
+    """True when the pages on disk were built by this serve session, so they
+    are fit to serve as they are while a rebuild waits. Pages an earlier
+    session left carry that session's security token (see
+    `snapshot_is_stale`), and every Apply on them would be refused."""
+    try:
+        first = state.marker.read_text(encoding='utf-8').splitlines()[0].strip()
+    except (OSError, IndexError):
+        return False
+    return first == state.csrf_token and (state.snapshot_dir / 'index.html').is_file()
+
+
+def _busy_page_note(holder: str) -> bytes:
+    """The small notice put at the top of a built page served while another
+    long fha command keeps the workbench from rebuilding it."""
+    text = html_escape(f'Another fha command is working on this archive ({holder}). '
+                       'These pages may be out of date until it finishes; reload then.')
+    return ('<p class="fha-busy-note" role="status" style="margin:0;padding:.5em 1em;'
+            'background:#fff3cd;color:#3d2e00;font:14px/1.4 sans-serif">'
+            f'{text}</p>').encode('utf-8')
+
+
+def _with_busy_note(page: bytes, holder: str) -> bytes:
+    """`page` with `_busy_page_note` just inside <body> (or at the start)."""
+    note = _busy_page_note(holder)
+    m = re.search(rb'<body[^>]*>', page, re.I)
+    at = m.end() if m else 0
+    return page[:at] + note + page[at:]
 
 
 # ── Page context + counts ───────────────────────────────────────────────────────
@@ -2734,7 +2785,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == '/review':
                 rebuild = ensure_snapshot(self.state)
-                if _snapshot_rebuild_failed(rebuild):
+                if _snapshot_rebuild_failed(rebuild) and not _snapshot_busy(rebuild):
                     self._reject(503, f'fha serve could not refresh its view: '
                                       f'{_snapshot_failure_message(rebuild)}')
                     return
@@ -2747,7 +2798,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == '/inbox':
                 rebuild = ensure_snapshot(self.state)
-                if _snapshot_rebuild_failed(rebuild):
+                if _snapshot_rebuild_failed(rebuild) and not _snapshot_busy(rebuild):
                     self._reject(503, f'fha serve could not refresh its view: '
                                       f'{_snapshot_failure_message(rebuild)}')
                     return
@@ -2760,13 +2811,28 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             # Static snapshot file.
             rebuild = ensure_snapshot(self.state)
-            if _snapshot_rebuild_failed(rebuild):
+            busy = _snapshot_busy(rebuild)
+            if busy and not _snapshot_is_this_sessions(self.state):
+                self._reject(503, f'Another fha command is working on this archive ({busy}). '
+                                  'The workbench pages are built once it is done: reload '
+                                  'this page when it finishes.')
+                return
+            if _snapshot_rebuild_failed(rebuild) and not busy:
                 self._reject(503, f'fha serve could not refresh its view: '
                                   f'{_snapshot_failure_message(rebuild)}')
                 return
             resolved = _resolve_snapshot_request(self.state, path)
             if resolved is None:
                 self._not_found()
+                return
+            if busy and resolved.suffix.lower() in ('.html', '.htm'):
+                # The page as last built, marked as maybe out of date.
+                try:
+                    page = resolved.read_bytes()
+                except OSError:
+                    self._not_found()
+                    return
+                self._send(200, _with_busy_note(page, busy), 'text/html; charset=utf-8')
                 return
             self._send_file(resolved)
         except Exception:  # noqa: BLE001 - never leak a traceback to the browser
@@ -3041,6 +3107,18 @@ class _Handler(BaseHTTPRequestHandler):
 
 # ── Serving loop + CLI ──────────────────────────────────────────────────────────
 
+def _first_snapshot(state: ServeState) -> None:
+    """Build the first snapshot up front so the first page render is instant.
+
+    When another long fha command holds the archive, serve starts anyway and
+    says so: the review and inbox pages work at once, and the built pages
+    come on the first page load after that command finishes."""
+    busy = _snapshot_busy(ensure_snapshot(state))
+    if busy:
+        print(f'  Another fha command is working on this archive ({busy}); the '
+              'workbench pages will be ready once it finishes.')
+
+
 def _resolved_port(args: argparse.Namespace) -> int:
     """The bind port `_cmd_serve` uses: `--port`'s value, or DEFAULT_PORT when
     `--port` is genuinely ABSENT.
@@ -3089,8 +3167,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     state = ServeState(archive_root, fha_config, port)
     httpd.state = state  # type: ignore[attr-defined]
 
-    # Build the first snapshot up front so the first page render is instant.
-    ensure_snapshot(state)
+    _first_snapshot(state)
     review_count, inbox_count = _counts(state)
 
     url = f'http://127.0.0.1:{port}/'

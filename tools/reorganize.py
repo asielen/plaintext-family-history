@@ -119,7 +119,7 @@ from _lib import (
     SOURCE_FOLDER_MIN_FILES,
     source_documents_layout,
 )
-from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+from _lib import add_no_wait_argument, heavy_run_lock_or_refusal  # one long run at a time
 
 # Orchestrator carve-out (TOOLING.md "a tool must never import another tool;
 # shared code lives in tools/_lib.py"). reconcile.py's own docstring already
@@ -1044,6 +1044,7 @@ def run_reorganize(
     group_threshold: int = _DEFAULT_GROUP_THRESHOLD,
     limit: int | None = None,
     assume_yes: bool = False,
+    wait: bool = True,
 ) -> Result:
     """Engine: survey the documents root, and (with `apply=True`) execute the
     plan in re-checked batches. `apply=False` (the default) only plans and
@@ -1298,6 +1299,33 @@ def run_reorganize(
             result.add('info', 'Not reorganized - nothing changed.')
             return _finalize(result)
 
+    # Taken only now, after the answer: a question waiting at the keyboard
+    # must not hold up everyone else's runs on this archive.
+    with heavy_run_lock_or_refusal(archive_root, 'fha reorganize', wait=wait) as refused:
+        if refused:
+            result.add('error', refused)
+            return _finalize(result)
+        return _apply_plan(result, archive_root, fha_config, plan, record_order, batch_size)
+
+
+def _apply_plan(result: Result, archive_root: Path, fha_config: dict, plan: dict,
+                record_order: list[Path], batch_size: int) -> Result:
+    """`run_reorganize`'s moves, run with the heavy-run lock held.
+
+    The plan was made before the lock was taken (and before any wait for
+    it), so first check it still holds: every file to move is still where
+    the plan found it and nothing has taken its new place. Anything changed
+    stops the run before a single file moves."""
+    changed = [old_alias for rp in record_order
+               for old_alias, _new_alias, old_abs, new_abs in plan['moves'][rp]
+               if not old_abs.exists() or new_abs.exists()]
+    if changed:
+        shown = ', '.join(changed[:5]) + (f' and {len(changed) - 5} more' if len(changed) > 5 else '')
+        result.add('warning',
+                   f'The documents folder changed while this run waited ({shown}). '
+                   'Nothing was moved. Run `fha reorganize` again to see a fresh plan.')
+        return _finalize(result)
+
     try:
         baseline = reconcile.run_reconcile(archive_root, fha_config, dry_run=True)
     except Exception as e:
@@ -1460,7 +1488,6 @@ _CLI_DESCRIPTION = (
 )
 
 
-@heavy_command('fha reorganize')
 def _cmd_reorganize(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha reorganize')
     if archive_root is None:
@@ -1512,6 +1539,7 @@ def _cmd_reorganize(args: argparse.Namespace) -> int:
         group_threshold=group_threshold,
         limit=limit,
         assume_yes=bool(getattr(args, 'yes', False)),
+        wait=not getattr(args, 'no_wait', False),
     )
     for msg in result.messages:
         stream = sys.stderr if msg.level == 'error' else sys.stdout

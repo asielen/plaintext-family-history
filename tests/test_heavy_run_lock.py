@@ -269,7 +269,6 @@ class GuardedCommandsTests(_ArchiveCase):
         ['normalize-links'],
         ['report'],
         ['reconcile'],
-        ['reorganize'],
         ['places', 'lint'],
     )
 
@@ -397,6 +396,166 @@ class ServeTests(_ArchiveCase):
         with mock.patch.object(self.state.site_mod, 'run_site') as run_site:
             self._assert_busy(self.serve._verb_publish(self.state, {}, False))
         run_site.assert_not_called()
+
+    # -- pages over HTTP while another command holds the archive --
+
+    def _http(self):
+        from http.server import ThreadingHTTPServer
+        httpd = ThreadingHTTPServer(('127.0.0.1', 0), self.serve._Handler)
+        httpd.state = self.state
+        self.state.port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+
+        def stop():
+            httpd.shutdown()
+            httpd.server_close()
+        self.addCleanup(stop)
+        return httpd.server_address[1]
+
+    def _get(self, port, path):
+        import urllib.error
+        import urllib.request
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{port}{path}', timeout=30) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def _old_snapshot(self) -> bytes:
+        site = self.state.snapshot_dir
+        (site / 'assets').mkdir(parents=True, exist_ok=True)
+        (site / 'index.html').write_text(
+            '<!doctype html><html><head></head><body><p>the family</p></body></html>',
+            encoding='utf-8')
+        css = b'body { color: black; }\n'
+        (site / 'assets' / 'styles.css').write_bytes(css)
+        # Built by this session, then a record changed: wants a rebuild.
+        self.state.marker.write_text(f'{self.state.csrf_token}\n0\n', encoding='utf-8')
+        past = time.time() - 600
+        os.utime(self.state.marker, (past, past))
+        (self.root / 'notes').mkdir(exist_ok=True)
+        (self.root / 'notes' / 'edited.md').write_text('# edited\n', encoding='utf-8')
+        return css
+
+    def test_pages_left_by_an_earlier_session_are_not_served(self) -> None:
+        # Their buttons carry that session's security token and would fail.
+        self._old_snapshot()
+        self.state.marker.write_text('an-earlier-session\n0\n', encoding='utf-8')
+        port = self._http()
+        status, body = self._get(port, '/')
+        self.assertEqual(status, 503)
+        self.assertIn('reload this page when it finishes', body.decode('utf-8'))
+
+    def test_existing_pages_keep_being_served_with_a_note(self) -> None:
+        css = self._old_snapshot()
+        port = self._http()
+        with mock.patch.object(self.serve.index_mod, 'build_index') as build:
+            status, body = self._get(port, '/')
+            self.assertEqual(status, 200, body[:300])
+            page = body.decode('utf-8')
+            self.assertIn('the family', page)
+            self.assertIn('may be out of date', page)
+            self.assertIn('`fha index`', page)
+            status, body = self._get(port, '/assets/styles.css')
+            self.assertEqual((status, body), (200, css))
+        build.assert_not_called()
+
+    def test_review_page_is_not_blocked(self) -> None:
+        self._old_snapshot()
+        port = self._http()
+
+        def render(handler, template, data, **kw):
+            handler._send(200, b'review page', 'text/html; charset=utf-8')
+
+        with mock.patch.object(self.serve, 'gather_review', return_value={'items': []}), \
+                mock.patch.object(self.serve._Handler, '_render_page', render):
+            status, body = self._get(port, '/review')
+        self.assertEqual((status, body), (200, b'review page'))
+
+    def test_no_pages_yet_says_to_reload_later(self) -> None:
+        port = self._http()
+        status, body = self._get(port, '/')
+        self.assertEqual(status, 503)
+        text = body.decode('utf-8')
+        self.assertIn('`fha index`', text)
+        self.assertIn('reload this page when it finishes', text)
+
+    def test_start_while_busy_says_pages_come_later(self) -> None:
+        out = io.StringIO()
+        with mock.patch('sys.stdout', out), \
+                mock.patch.object(self.serve.index_mod, 'build_index') as build:
+            self.serve._first_snapshot(self.state)
+        build.assert_not_called()
+        self.assertIn('`fha index`', out.getvalue())
+        self.assertIn('ready once it finishes', out.getvalue())
+
+
+class ServeStartCtrlCTests(_ArchiveCase):
+    def test_ctrl_c_while_start_waits_is_one_plain_line(self) -> None:
+        import serve
+        holder = _start_holder(self.root, 'fha index')     # and no index yet
+        try:
+            with mock.patch.object(_lib.time, 'sleep', side_effect=KeyboardInterrupt), \
+                    mock.patch('sys.stderr', io.StringIO()):
+                result = serve.run_serve_preflight(self.root, port=0)
+            self.assertFalse(result.ok)
+            self.assertEqual(result.exit_code, _lib.EXIT_FAILURE)
+            self.assertIn('Stopped waiting; nothing was done.',
+                          ' '.join(m.text for m in result.messages))
+        finally:
+            _finish(holder)
+        self.assertFalse(self.lock.exists())
+
+
+class ReorganizeTests(unittest.TestCase):
+    """`fha reorganize --apply` asks before moving files; the question must
+    not hold up everyone else's runs while it waits for an answer."""
+
+    def setUp(self) -> None:
+        from tests import test_reorganize as tr
+        import reorganize
+        self.reorganize = reorganize
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.archive = tr._make_archive(Path(self._tmp.name))
+        self.loose = tr._write_file(self.archive, f'documents/thing_{tr.SID_A}.pdf')
+        tr._write_record(self.archive, tr.SID_A, 'census',
+                         [f'documents/thing_{tr.SID_A}.pdf'])
+        self.lock = _lib.heavy_run_lock_path(self.archive)
+        patcher = mock.patch.object(_lib, 'HEAVY_RUN_POLL_SECONDS', 0.05)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _run(self, *extra: str, answer: str = 'y', seen: list | None = None) -> tuple[int, str]:
+        import fha
+
+        def prompt(message):
+            if seen is not None:
+                seen.append(self.lock.exists())
+            return answer
+
+        err = io.StringIO()
+        with mock.patch.object(self.reorganize, '_stdin_is_interactive', return_value=True), \
+                mock.patch.object(self.reorganize, '_prompt', prompt), \
+                mock.patch('sys.stderr', err), mock.patch('sys.stdout', io.StringIO()):
+            code = fha.main(['reorganize', '--apply', '--root', str(self.archive), *extra])
+        return code, err.getvalue()
+
+    def test_the_question_holds_no_lock(self) -> None:
+        seen: list = []
+        self._run(answer='n', seen=seen)
+        self.assertEqual(seen, [False])
+
+    def test_moves_wait_for_another_run_and_no_wait_refuses(self) -> None:
+        holder = _start_holder(self.archive, 'fha index')
+        try:
+            code, err = self._run('--no-wait')
+            self.assertNotEqual(code, 0)
+            self.assertIn('`fha index`', err)
+            self.assertTrue(self.loose.exists(), 'nothing may move while another run works')
+        finally:
+            _finish(holder)
 
 
 class DoctorTests(_ArchiveCase):

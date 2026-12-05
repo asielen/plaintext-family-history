@@ -4036,21 +4036,42 @@ def heavy_command(command: str) -> Callable:
             archive_root = _heavy_run_root(args)
             if archive_root is None:
                 return func(args, *more, **kw)
-            try:
-                lock = heavy_run_lock(archive_root, command,
-                                      wait=not getattr(args, 'no_wait', False))
-                lock.__enter__()
-            except HeavyRunBusy as busy:
-                print(str(busy), file=sys.stderr, flush=True)
-                return EXIT_FAILURE
-            except KeyboardInterrupt:
-                print('Stopped waiting; nothing was done.', file=sys.stderr, flush=True)
-                return EXIT_FAILURE
-            with contextlib.ExitStack() as stack:
-                stack.push(lock.__exit__)
+            with heavy_run_lock_or_refusal(
+                    archive_root, command,
+                    wait=not getattr(args, 'no_wait', False)) as refused:
+                if refused:
+                    print(refused, file=sys.stderr, flush=True)
+                    return EXIT_FAILURE
                 return func(args, *more, **kw)
         return guarded
     return decorate
+
+
+HEAVY_RUN_STOPPED_TEXT = 'Stopped waiting; nothing was done.'
+
+
+@contextlib.contextmanager
+def heavy_run_lock_or_refusal(archive_root: str | Path, command: str, *,
+                              wait: bool = True, out=None):
+    """Take the heavy-run lock for a `with` block, or say plainly why not.
+
+    Yields None with the lock held, or the one line to show instead with
+    nothing held: who holds it (when `wait` is False), or
+    HEAVY_RUN_STOPPED_TEXT when Ctrl+C ends the wait. For a command that
+    takes the lock part-way through (after a question, at start-up) rather
+    than at entry, where `heavy_command` would hold it too long."""
+    lock = heavy_run_lock(archive_root, command, wait=wait, out=out)
+    try:
+        lock.__enter__()
+    except HeavyRunBusy as busy:
+        yield str(busy)
+        return
+    except KeyboardInterrupt:
+        yield HEAVY_RUN_STOPPED_TEXT
+        return
+    with contextlib.ExitStack() as stack:
+        stack.push(lock.__exit__)
+        yield None
 
 
 @contextlib.contextmanager
