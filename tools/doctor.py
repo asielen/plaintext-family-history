@@ -132,6 +132,7 @@ from _lib import (
     VENDOR_DIR,
     browser_ext_doctor_check,
 )
+from _lib import heavy_run_lock_or_busy  # one long run at a time
 
 configure_utf8_stdout()
 
@@ -194,6 +195,16 @@ configure_utf8_stdout()
 _OK   = '✓'
 _BAD  = '✗'
 _WARN = '⚠'
+
+
+class _LintSkipped(Exception):
+    """The lint pass did not run: another long fha command holds the archive.
+    A health check answers at once, so it reports that rather than wait."""
+
+
+def _lint_skipped_text(skipped: _LintSkipped) -> str:
+    return (f'not checked, because another fha command is working on this archive '
+            f'({skipped}).')
 
 
 def _installed_version(package: str) -> tuple[int, ...] | None:
@@ -1810,13 +1821,18 @@ def _legacy_doctor_report_before_next_step_audit(archive_root: Path, fha_config:
     e018_findings: list = []
     try:
         from lint import run_lint_silent
-        n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
+        with heavy_run_lock_or_busy(archive_root, 'fha doctor') as busy:
+            if busy:
+                raise _LintSkipped(busy)
+            n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
         symbol = _OK if n_errors == 0 else _BAD
         print(f'lint: E:{n_errors} W:{n_warnings}  {symbol}')
         if n_errors > 0:
             worst = max(worst, EXIT_ERRORS)
         elif n_warnings > 0:
             worst = max(worst, EXIT_WARNINGS)
+    except _LintSkipped as skipped:
+        print(f'lint: {_WARN} {_lint_skipped_text(skipped)}')
     except Exception as exc:
         print(f'lint: {_BAD} lint machinery failed: {exc}')
         worst = max(worst, EXIT_WARNINGS)
@@ -2357,7 +2373,10 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     e018_findings: list = []
     try:
         from lint import run_lint_silent
-        n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
+        with heavy_run_lock_or_busy(archive_root, 'fha doctor') as busy:
+            if busy:
+                raise _LintSkipped(busy)
+            n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
         symbol = _OK if n_errors == 0 else _BAD
         action = 'no action needed' if n_errors == 0 and n_warnings == 0 else f'run `{lint_cmd}` for details'
         lines.append(f'lint: E:{n_errors} W:{n_warnings}  {symbol}  next: {action}')
@@ -2368,6 +2387,10 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
             worst = max(worst, EXIT_ERRORS)
         elif n_warnings > 0:
             worst = max(worst, EXIT_WARNINGS)
+    except _LintSkipped as skipped:
+        lines.append(f'lint: {_WARN} {_lint_skipped_text(skipped)}  next: run `{lint_cmd}` when it finishes')
+        checks.append({'id': 'lint', 'status': 'warn', 'detail': 'skipped: another fha command was working',
+                       'next_step': lint_cmd})
     except Exception as exc:
         lines.append(
             f'lint: {_BAD} lint machinery failed: {exc}  '

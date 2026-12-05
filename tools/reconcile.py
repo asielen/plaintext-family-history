@@ -155,6 +155,7 @@ from _lib import (
     yaml_inline,
     safe_load_yaml,
 )
+from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 import photoindex
 
@@ -1335,6 +1336,7 @@ _CLI_DESCRIPTION = (
 )
 
 
+@heavy_command('fha reconcile')
 def _cmd_reconcile(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
@@ -1379,6 +1381,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                    help='Photos: read the SOURCE: keyword inside photos the '
                         'catalog does not cover, to find moved photos (needs '
                         'exiftool; see fha photoindex reconcile)')
+    add_no_wait_argument(p)
     p.set_defaults(func=_cmd_reconcile)
 
 
@@ -1395,6 +1398,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
                         help='Photos: read the SOURCE: keyword inside photos the '
                              'catalog does not cover, to find moved photos '
                              '(needs exiftool)')
+    add_no_wait_argument(parser)
     args = parser.parse_args(argv)
     return _cmd_reconcile(args)
 
