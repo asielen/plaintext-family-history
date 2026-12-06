@@ -63,9 +63,9 @@
   });
 
   // ── identities ────────────────────────────────────────────────────────────
+  // Shared with the history import (sitekeys.js): one visit, one look.
   function keyFromPath(path) {
-    const m = /^\/memorial\/(\d+)/.exec(String(path || ''));
-    return m ? 'fag:' + m[1] : null;
+    return SeenItKeys.findagraveKey(path);
   }
 
   function keyFromHref(href) {

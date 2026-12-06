@@ -1,10 +1,10 @@
 {
   "name": "seen-it",
-  "version": "0.12.6",
+  "version": "0.13.0",
   "description": "Seen It browser add-on: marks the records and newspaper pages you have already looked at. Tests only - the add-on has no build step.",
   "private": true,
   "scripts": {
-    "test": "node --test tests/test-researchlog.js tests/test-treefile.js tests/test-cliplist.js tests/test-background.js tests/test-content.js"
+    "test": "node --test tests/test-researchlog.js tests/test-treefile.js tests/test-cliplist.js tests/test-background.js tests/test-content.js tests/test-history.js"
   },
   "engines": {
     "node": ">=18"

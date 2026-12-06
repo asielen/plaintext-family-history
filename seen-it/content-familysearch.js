@@ -101,13 +101,9 @@
   });
 
   // ── identities ────────────────────────────────────────────────────────────
+  // Shared with the history import (sitekeys.js): one visit, one look.
   function keyFromPath(path) {
-    const p = String(path || '');
-    let m = /\/ark:\/61903\/1:1:([A-Z0-9-]+)/i.exec(p);
-    if (m) return 'fsrec:' + m[1].toUpperCase();
-    m = /\/ark:\/61903\/3:1:([A-Z0-9-]+)/i.exec(p);
-    if (m) return 'fsimg:' + m[1].toUpperCase();
-    return null;
+    return SeenItKeys.familysearchKey(path);
   }
 
   function keyFromHref(href) {
