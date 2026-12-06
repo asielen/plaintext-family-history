@@ -229,6 +229,31 @@ class MergedRecordScanTests(unittest.TestCase):
                 self.assertEqual(source_alias_ids(root), [])
             self.assertEqual(source_alias_ids(root), [('s-000000000k', ['s-000000000m'])])
 
+    def test_a_dry_run_reads_the_caches_but_writes_nothing(self) -> None:
+        # `--dry-run must not write, move or delete anything` (AGENTS_TOOLING),
+        # the scan caches in .cache/ included.
+        import argparse
+        import fha
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _archive(tmp)
+            self._merges(root)
+            before = sorted(p.name for p in (root / '.cache').iterdir())
+            seen = {}
+
+            def preview(args):
+                seen['ids'] = scan_ids_in_tree(root)
+                seen['aliases'] = source_alias_ids(root)
+                seen['merges'] = scan_person_merge_survivors(root)
+                return 0
+
+            try:
+                fha._run(argparse.Namespace(dry_run=True, func=preview))
+            finally:
+                _lib._FILE_SCAN_CACHE_WRITES[0] = True
+            self.assertEqual(sorted(p.name for p in (root / '.cache').iterdir()), before)
+            self.assertEqual(seen['aliases'], [('s-000000000k', ['s-000000000m'])])
+            self.assertIn('p-0000000004', seen['ids'])
+
     def test_link_writer_follows_a_merge_with_a_warm_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = _archive(tmp)

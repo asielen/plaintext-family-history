@@ -12607,6 +12607,8 @@ class FileScanCache:
     def save(self) -> None:
         """Write the cache when this scan changed it: only the files this
         scan saw, so a deleted file's entry goes with it."""
+        if not _FILE_SCAN_CACHE_WRITES[0]:
+            return
         if not self._stored and self._new.keys() == self._old.keys():
             return
         if not self._path.parent.is_dir():
@@ -12620,6 +12622,15 @@ class FileScanCache:
 
 
 _FILE_SCAN_CACHE_VERSION = 1
+# A `--dry-run` must not write anything, the scan caches included
+# (AGENTS_TOOLING "Dry runs"): `fha` turns saving off for one.
+_FILE_SCAN_CACHE_WRITES = [True]
+
+
+def keep_scan_caches_read_only() -> None:
+    """Read the scan caches but never save them for the rest of this run:
+    what a `--dry-run` calls before it does anything."""
+    _FILE_SCAN_CACHE_WRITES[0] = False
 # A file written this recently is read but not cached (FileScanCache).
 _FILE_SCAN_RACY_NS = 3_000_000_000
 
