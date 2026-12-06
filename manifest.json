@@ -1014,7 +1014,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "3e3ae5606aa9888384900b0cd5543182e9f061becee6aa17f7e2531382cb2a67",
+      "sha256": "bcbbac74d011bf313bb667d621579578fa845c79b9c7478372fae63ab0074f84",
       "spec_version": "2.65",
       "src": "tools/lint.py"
     },
@@ -1921,7 +1921,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "a794c7b927d285a7b300de5f5fdf3d0cca788fd716784c093bc59d0ddaf54adf",
+      "sha256": "63a2442b33ba6eb630c677c5a9d31c89cdb9c9cce3b94e9516034ca0e7d4567c",
       "spec_version": "2.65"
     },
     {
@@ -1988,7 +1988,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "c68086e8a716741933ef7ba64de843ff40309f7738ebcf1192ab83c27b43edb0",
+      "sha256": "519c4d0611a039079bf297cd723cc9ba451428975b985a266c1b276f79638aa9",
       "spec_version": "2.65",
       "src": "TOOLING.md"
     },
