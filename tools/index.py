@@ -139,6 +139,9 @@ from _lib import (
     _is_generated_companion,
     GENERATED_COMPANION_KINDS,
     _indexed_record_file,
+    _is_generated_companion_parts,
+    _scan_md_entries,
+    is_place_page_file,
     delete_notes_fts_path,
     event_files,
     locate_claim_records,
@@ -2569,6 +2572,9 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # --changed` picks it up. Taken after the read, its new time would be
     # stamped in beside the old content and the index would look fresh.
     manifest_before_read = None if preview else record_path_manifest(archive_root)
+    # The files outside the record folders, taken before the read for the
+    # same reason (`refresh_index` compares against them).
+    outside_before_read = None if preview else _outside_md_snapshot(archive_root)
 
     try:
         with conn:
@@ -2676,6 +2682,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # rebuild that can see the folder.
     if not preview:
         write_path_manifest(index_manifest_path(archive_root), manifest_before_read)
+        _write_refresh_inputs(archive_root, fha_config, outside_before_read[0])
 
     # `fha index` is the one command every workflow runs right after editing
     # fha.yaml, so it is the earliest place a roots: change that orphaned
@@ -3085,8 +3092,9 @@ def _index_may_warn(db_path: Path) -> bool:
 
 
 def refresh_index(archive_root: Path, fha_config: dict) -> Result:
-    """Bring the index up to date for `fha report`, with the same warnings a
-    full rebuild would give, re-reading only what changed where that is safe.
+    """Bring the index up to date for `fha report`, ending where a full
+    rebuild would (the same rows, the same warnings), re-reading only what
+    changed where that is safe.
 
     A full rebuild repeats every warning on every run (a malformed place
     coordinate, a `roots:` change that orphans files, a folder that will not
@@ -3094,16 +3102,263 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
     the report prints them at the top. So a full rebuild still runs while
     the index says one might warn (`_index_may_warn`), and whenever the
     targeted update itself warns, since its wording is not the rebuild's.
-    Otherwise `update_index(changed=True)` reads only the files added, edited
-    or deleted since the index last read them, and falls back to a full
-    rebuild by its own rules (places, fha.yaml, new tools, ...)."""
+
+    A rebuild also reads more than the record files `update_index` watches:
+    the links in every other `.md` file of the archive (an inbox note,
+    START_HERE.md, a generated timeline), whether each attached file is on
+    disk, and each transcript's text. Those are compared with what the last
+    rebuild or refresh saw (`_read_refresh_inputs`); a changed one is read
+    again, and a folder anywhere that will not open, or a `roots:` change
+    that orphans filed files, means a full rebuild, which says so. Otherwise `update_index(changed=True)` reads only the
+    records added, edited or deleted since the index last read them, and
+    falls back to a full rebuild by its own rules (places, fha.yaml, new
+    tools, ...)."""
     archive_root = Path(archive_root)
     db_path = archive_root / '.cache' / 'index.sqlite'
-    if not _index_may_warn(db_path):
-        result = update_index(archive_root, fha_config, changed=True)
-        if result.data.get('mode') == 'full' or not result.messages:
-            return result
+    stored = _read_refresh_inputs(archive_root)
+    if stored is not None and not _index_may_warn(db_path):
+        outside, unreadable = _outside_md_snapshot(archive_root)
+        # The `roots:` stamp a rebuild keeps (seeded, or moved on when no
+        # filed asset is orphaned); a change that orphans files warns.
+        orphaned = roots_change_orphans(archive_root, fha_config, record=True)
+        plan = None if unreadable or orphaned else _refresh_plan(
+            archive_root, fha_config, db_path, stored, outside)
+        if plan is not None:
+            paths, citation_paths = plan
+            result = update_index(archive_root, fha_config, changed=True,
+                                  paths=paths, citation_paths=citation_paths)
+            if result.data.get('mode') == 'full':
+                return result
+            if not result.messages:
+                if result.exit_code == EXIT_CLEAN:
+                    _write_refresh_inputs(archive_root, fha_config, outside)
+                return result
     return build_index(archive_root, fha_config)
+
+
+# What a full rebuild read outside the record files, for `refresh_index`.
+_REFRESH_INPUTS_NAME = 'index_refresh_inputs.json'
+_REFRESH_INPUTS_VERSION = 1
+
+
+def _refresh_inputs_path(archive_root: Path) -> Path:
+    return Path(archive_root) / '.cache' / _REFRESH_INPUTS_NAME
+
+
+def _outside_md_snapshot(archive_root: Path) -> tuple[dict[str, list[int]], list[Path]]:
+    """The `.md` files the citation scan reads (`_index_citations`) that the
+    record manifest does not watch, as {archive-relative path: [mtime_ns,
+    size]}, and the folders that would not open anywhere in that walk.
+
+    The walk is `_index_citations`' own (`_scan_md_entries` follows
+    `walk_files`), so a folder the rebuild would warn about is found here
+    too, wherever it is. A record file the manifest watches is left out:
+    `update_index(changed=True)` already reads it when it changes."""
+    archive_root = Path(archive_root)
+    unreadable: list[Path] = []
+    out: dict[str, list[int]] = {}
+    for rel, entry in _scan_md_entries(archive_root,
+                                       on_error=unreadable_dir_recorder(unreadable)):
+        folders = rel.split('/')[:-1] if rel else []
+        if '.cache' in folders or (folders and folders[0] == 'out'):
+            continue   # the citation scan skips these
+        top = folders[0] if folders else ''
+        if top in ('sources', 'notes', 'events'):
+            continue   # watched by the record manifest
+        if top == 'people' and not _is_generated_companion_parts(
+                (*folders, entry.name), entry.path):
+            continue
+        if top == 'places' and len(folders) == 1:
+            path = Path(entry.path)
+            if is_place_note_path(path, archive_root) and is_place_page_file(path):
+                continue
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        out[f'{rel}{entry.name}'] = [st.st_mtime_ns, st.st_size]
+    return out, unreadable
+
+
+def _is_text_companion(file_path: str, role: object) -> bool:
+    """Whether a rebuild reads this attached file's text (`_index_source`:
+    a text role and a text suffix)."""
+    suffix = os.path.splitext(str(file_path).replace('\\', '/').rsplit('/', 1)[-1])[1]
+    return (str(role or '').strip().lower() in TEXT_COMPANION_ROLES
+            and suffix.lower() in TRANSCRIPT_TEXT_SUFFIXES)
+
+
+class _AttachedFiles:
+    """Whether each attached file is on disk, and each transcript's time and
+    size, answered from one listing per folder.
+
+    A rebuild asks `Path.exists()` of every attached file, and asking it
+    again of tens of thousands of files would cost seconds. A name in its
+    folder's listing that is not a link is there, and the listing carries
+    its time and size. Anything else (a link, a name that differs only in
+    case, a folder that lists with an error other than "not there") is
+    asked of `os.path.exists` / `os.stat`, so each answer is the one the
+    rebuild would get. Paths are worked out as `resolve_path` does, with
+    each root resolved once."""
+
+    def __init__(self, archive_root: Path, fha_config: dict) -> None:
+        self._root = archive_root
+        self._config = fha_config
+        self._bases: dict[str, str] = {}
+        self._folders: dict[str, dict[str, os.DirEntry] | None | bool] = {}
+
+    def path(self, file_path: str) -> str:
+        """`os.fspath(resolve_path(file_path, ...))`, by the same rule."""
+        record_path = str(file_path).replace('\\', '/')
+        alias, _, rest = record_path.partition('/')
+        base = self._bases.get(alias)
+        if base is None:
+            base = self._bases[alias] = os.fspath(
+                resolve_path(alias, self._config, self._root))
+        if not rest:
+            return base
+        if rest.startswith('/'):
+            return os.fspath(Path(base, rest))
+        return base + os.sep + rest.replace('/', os.sep)
+
+    def _entry(self, text: str):
+        """(DirEntry or None, whether that answer can be trusted)."""
+        folder, name = os.path.split(text)
+        if name in ('', '.', '..'):
+            return None, False
+        if folder not in self._folders:
+            try:
+                with os.scandir(folder or '.') as entries:
+                    self._folders[folder] = {os.path.normcase(e.name): e
+                                             for e in entries}
+            except (FileNotFoundError, NotADirectoryError):
+                self._folders[folder] = False   # no folder, so no file in it
+            except OSError:
+                self._folders[folder] = None    # ask each file
+        listing = self._folders[folder]
+        if listing is False:
+            return None, True
+        if listing is None:
+            return None, False
+        entry = listing.get(os.path.normcase(name))
+        if entry is None:
+            return None, False
+        try:
+            plain = not entry.is_symlink() and not (
+                getattr(entry, 'is_junction', lambda: False)())
+        except OSError:
+            plain = False
+        return (entry, True) if plain else (None, False)
+
+    def exists(self, file_path: str) -> bool:
+        text = self.path(file_path)
+        entry, sure = self._entry(text)
+        if sure:
+            return entry is not None
+        return os.path.exists(text)
+
+    def stat_key(self, file_path: str) -> list[int] | None:
+        text = self.path(file_path)
+        entry, sure = self._entry(text)
+        try:
+            if sure and entry is None:
+                return None
+            if sure and entry.is_file(follow_symlinks=False):
+                st = entry.stat()   # a folder's listed size is not os.stat's
+            else:
+                st = os.stat(text)
+        except OSError:
+            return None
+        return [st.st_mtime_ns, st.st_size]
+
+
+def _write_refresh_inputs(archive_root: Path, fha_config: dict,
+                          outside: dict[str, list[int]]) -> None:
+    """Store what the index read outside the record files: the other `.md`
+    files (`_outside_md_snapshot`, taken before the read), each transcript's
+    time and size, and whether the archive is a working copy. A failed
+    write leaves no file, which `refresh_index` reads as "rebuild"."""
+    db_path = Path(archive_root) / '.cache' / 'index.sqlite'
+    try:
+        files = _AttachedFiles(Path(archive_root), fha_config)
+        conn = sqlite3.connect(str(db_path))
+        try:
+            texts = {f'{sid}\n{fp}': files.stat_key(fp)
+                     for sid, fp, role in conn.execute(
+                         'SELECT source_id, path, role FROM source_files')
+                     if _is_text_companion(fp, role)}
+        finally:
+            conn.close()
+        payload = {'version': _REFRESH_INPUTS_VERSION,
+                   'working_copy': is_working_copy(archive_root),
+                   'md': outside, 'texts': texts}
+        path = _refresh_inputs_path(archive_root)
+        tmp = path.with_name(path.name + '.tmp')
+        tmp.write_text(json.dumps(payload), encoding='utf-8')
+        os.replace(tmp, path)
+    except (OSError, sqlite3.Error, ValueError):
+        try:
+            _refresh_inputs_path(archive_root).unlink()
+        except OSError:
+            pass
+
+
+def _read_refresh_inputs(archive_root: Path) -> dict | None:
+    try:
+        data = json.loads(_refresh_inputs_path(archive_root).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(data, dict) or data.get('version') != _REFRESH_INPUTS_VERSION
+            or not isinstance(data.get('md'), dict)
+            or not isinstance(data.get('texts'), dict)):
+        return None
+    return data
+
+
+def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: dict,
+                  outside: dict[str, list[int]]) -> tuple[list[str], set[str]] | None:
+    """What `update_index` must read besides the changed records, so the
+    index ends as a rebuild would: (record paths to re-read, other `.md`
+    files whose links to re-read). None when only a rebuild will do."""
+    if stored.get('working_copy') != is_working_copy(archive_root):
+        return None
+    paths: set[str] = set()
+    citation_paths: set[str] = set()
+    old = stored['md']
+    for rel in old.keys() | outside.keys():
+        if old.get(rel) != outside.get(rel):
+            # A generated companion under people/ is a person file to the
+            # rebuild (its search text and person_files row); the rest are
+            # read for their links only.
+            (paths if rel.startswith('people/') else citation_paths).add(rel)
+    try:
+        conn = sqlite3.connect(str(db_path))
+    except sqlite3.Error:
+        return None
+    files = _AttachedFiles(archive_root, fha_config)
+    texts = stored['texts']
+    check_disk = not stored['working_copy']
+    changed_sids: set[str] = set()
+    try:
+        source_paths = dict(conn.execute('SELECT id, path FROM sources'))
+        for sid, file_path, role, on_disk in conn.execute(
+                'SELECT source_id, path, role, exists_on_disk FROM source_files'):
+            if sid in changed_sids:
+                continue
+            if check_disk and (1 if files.exists(file_path) else 0) != on_disk:
+                changed_sids.add(sid)
+            elif _is_text_companion(file_path, role):
+                key = f'{sid}\n{file_path}'
+                if key not in texts or texts[key] != files.stat_key(file_path):
+                    changed_sids.add(sid)
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    for sid in changed_sids:
+        if sid in source_paths:
+            paths.add(_posix(source_paths[sid]))
+    return sorted(paths), citation_paths
 
 
 # Top-level record folders a targeted update re-reads, and what each holds.
@@ -3714,7 +3969,7 @@ def _check_shared_working_answer_ids(conn: sqlite3.Connection, root: Path,
 def _apply_targeted(
     conn: sqlite3.Connection, archive_root: Path, fha_config: dict,
     work: dict[str, str], stored_manifest: dict[str, float] | None,
-    on_parse_error=None, on_decode_error=None,
+    on_parse_error=None, on_decode_error=None, citation_only=(),
 ) -> dict:
     """Bring the index up to date for the files in `work` inside the caller's
     open transaction. Returns what was read and why, and the path-manifest
@@ -3878,6 +4133,7 @@ def _apply_targeted(
         if rel not in citation_paths:
             links_only.append(rel)
             citation_paths.add(rel)
+    citation_paths |= set(citation_only)
     _rescan_citations(conn, root, citation_paths, links_map)
     cited = {r[0] for r in conn.execute("SELECT DISTINCT token FROM citations WHERE kind = 'C'")}
     _register_cited_claim_aliases(conn, cited)
@@ -3892,6 +4148,7 @@ def _apply_targeted(
 def update_index(
     archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
     paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
+    citation_paths=(),
 ) -> Result:
     """Bring the index up to date for some records instead of rebuilding it.
 
@@ -3908,6 +4165,10 @@ def update_index(
     `dry_run` works everything out and changes nothing: `data['reread']`
     lists each file with the reason. Ids that name no record end the call
     with EXIT_FAILURE and `data['unknown_ids']`, before anything changes.
+
+    `citation_paths` are other `.md` files (archive-relative, outside the
+    record folders) whose links are read again, as the rebuild's citation
+    scan reads them (`refresh_index`).
 
     Afterwards the index counts as fresh for what was read, and stays stale
     for any other file edited meanwhile (its manifest entry is not touched).
@@ -4001,7 +4262,7 @@ def update_index(
         kind, why_not = _targeted_kind(rel)
         if kind is None:
             return full(why_not)
-    if not work:
+    if not work and not citation_paths:
         data['nothing'] = True
         return Result(exit_code=EXIT_CLEAN, data=data)
 
@@ -4016,7 +4277,8 @@ def update_index(
             plan = _apply_targeted(
                 conn, archive_root, fha_config, work, stored,
                 _parse_error_recorder(parse_warnings, archive_root),
-                undecodable_file_recorder(undecodable))
+                undecodable_file_recorder(undecodable),
+                citation_only={_posix(r) for r in citation_paths})
         except _FullRebuildNeeded as need:
             conn.rollback()
             conn.close()
@@ -4036,6 +4298,7 @@ def update_index(
 
     data['reread'] = plan['reread']
     data['links_rechecked'] = plan['links_rechecked']
+    data['links_reread'] = sorted(_posix(r) for r in citation_paths)
     data['events'] = plan['events']
     if not dry_run:
         # Only files the manifest watches: a generated companion handed in

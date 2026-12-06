@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import shutil
 import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'tools'))
@@ -778,6 +780,124 @@ class ReportRefreshTests(unittest.TestCase):
             conn.close()
         self.assertEqual(self.refresh().data['mode'], 'full')
         self.assertEqual(self.may_warn(), '0')
+
+    # ── What a rebuild reads outside the record files ────────────────────────
+
+    INBOX_NOTE = 'inbox/great-grandfathers-civil-war-letter.notes.md'
+    TIMELINE = ('people/040 Thomas Edward Hartley [Calvin + Ethel + Frances]/'
+                'hartley__thomas_edward_view_timeline_p-de957bcda1.md')
+    CENSUS = 'sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md'
+    CENSUS_TEXT = 'documents/census/1880-census-fairview-hartley-household_s-4f5f215e60.txt'
+
+    def citing(self, pid: str, rel: str) -> int:
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            return conn.execute('SELECT COUNT(*) FROM citations WHERE token=? AND path=?',
+                                (pid, str(Path(rel)))).fetchone()[0]
+        finally:
+            conn.close()
+
+    def assert_refresh_matches_rebuild(self) -> None:
+        result = self.refresh()
+        self.assertEqual(result.data['mode'], 'targeted', result.data.get('fallback'))
+        assert_matches_full_rebuild(self, self.root, self.config)
+
+    def test_a_deleted_inbox_note_loses_its_links(self) -> None:
+        self.assertEqual(self.citing('p-075114a0f8', self.INBOX_NOTE), 1)
+        (self.root / self.INBOX_NOTE).unlink()
+        self.assert_refresh_matches_rebuild()
+        self.assertEqual(self.citing('p-075114a0f8', self.INBOX_NOTE), 0)
+
+    def test_an_edited_inbox_note_is_read_again(self) -> None:
+        path = self.root / self.INBOX_NOTE
+        path.write_bytes(path.read_bytes() + f'\nSee also [[{THOMAS}]].\n'.encode('utf-8'))
+        self.assert_refresh_matches_rebuild()
+        self.assertEqual(self.citing(THOMAS, self.INBOX_NOTE), 1)
+
+    def test_a_new_note_in_the_documents_folder_is_read(self) -> None:
+        rel = 'documents/a-note-on-the-farm.md'
+        (self.root / rel).write_bytes(f'Thomas [[{THOMAS}]] bought it.\n'.encode('utf-8'))
+        self.assert_refresh_matches_rebuild()
+        self.assertEqual(self.citing(THOMAS, rel), 1)
+
+    def test_an_edited_start_here_is_read_again(self) -> None:
+        path = self.root / 'START_HERE.md'
+        path.write_bytes(path.read_bytes() + f'\nAsk about [[{MARGARET}]].\n'.encode('utf-8'))
+        self.assert_refresh_matches_rebuild()
+
+    def test_a_regenerated_timeline_is_read_again(self) -> None:
+        path = self.root / self.TIMELINE
+        path.write_bytes(path.read_bytes() + f'\n- 1890 - see [[{MARGARET}]]\n'.encode('utf-8'))
+        self.assert_refresh_matches_rebuild()
+
+    def test_a_deleted_timeline_is_forgotten(self) -> None:
+        (self.root / self.TIMELINE).unlink()
+        self.assert_refresh_matches_rebuild()
+
+    def test_a_corrected_transcript_is_read_again(self) -> None:
+        path = self.root / self.CENSUS_TEXT
+        path.write_bytes(path.read_bytes() + b'\nMarginal note: Larkspur Road.\n')
+        result = self.refresh()
+        self.assertIn(self.CENSUS, result.data['reread'])
+        assert_matches_full_rebuild(self, self.root, self.config)
+
+    def test_a_document_that_goes_missing_or_comes_back_is_noticed(self) -> None:
+        path = self.root / self.CENSUS_TEXT
+        text = path.read_bytes()
+        path.unlink()
+        result = self.refresh()
+        self.assertIn(self.CENSUS, result.data['reread'])
+        assert_matches_full_rebuild(self, self.root, self.config)
+        path.write_bytes(text)
+        result = self.refresh()
+        self.assertIn(self.CENSUS, result.data['reread'])
+        assert_matches_full_rebuild(self, self.root, self.config)
+
+    def test_attached_files_answer_as_the_rebuild_asks(self) -> None:
+        # One listing per folder must give `resolve_path(...).exists()` and
+        # `os.stat` for every shape of entry.
+        from _lib import resolve_path
+        (self.root / 'documents' / 'census' / 'Odd Case.TXT').write_bytes(b'x')
+        files = index._AttachedFiles(self.root, self.config)
+        for entry in (self.CENSUS_TEXT, 'documents/census/odd case.txt',
+                      'documents/census/nothing-here.txt', 'documents/no-folder/x.txt',
+                      'documents/census/../census/Odd Case.TXT', 'documents',
+                      'documents/census/', 'photos/nowhere/y.jpg', 'elsewhere/z.md'):
+            with self.subTest(entry):
+                want = resolve_path(entry, self.config, self.root)
+                self.assertEqual(files.exists(entry), want.exists())
+                try:
+                    st = os.stat(want)
+                    stat = [st.st_mtime_ns, st.st_size]
+                except OSError:
+                    stat = None
+                self.assertEqual(files.stat_key(entry), stat)
+
+    def test_a_folder_that_will_not_open_outside_the_records_is_reported(self) -> None:
+        locked = self.root / 'documents' / 'locked-box'
+        locked.mkdir()
+        (locked / 'letter.md').write_bytes(b'A letter.\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.build_index(self.root, self.config)
+        real_scandir = os.scandir
+
+        def scandir(path='.'):
+            if os.path.normcase(os.fspath(path)) == os.path.normcase(str(locked)):
+                raise PermissionError(13, 'Access is denied', os.fspath(path))
+            return real_scandir(path)
+
+        with mock.patch('os.scandir', scandir):
+            result = self.refresh()
+            self.assertEqual(result.data['mode'], 'full')
+            texts = [m.text for m in result.messages]
+            self.assertTrue(any('could not be opened' in t for t in texts), texts)
+            self.assertEqual(texts, self.rebuild_messages())
+
+    def test_no_record_of_the_other_files_means_a_rebuild(self) -> None:
+        (self.root / '.cache' / index._REFRESH_INPUTS_NAME).unlink()
+        self.assertEqual(self.refresh().data['mode'], 'full')
+        self.assertTrue((self.root / '.cache' / index._REFRESH_INPUTS_NAME).is_file())
+        self.assertTrue(self.refresh().data.get('nothing'))
 
 
 if __name__ == '__main__':
