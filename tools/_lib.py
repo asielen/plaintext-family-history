@@ -12536,6 +12536,149 @@ def match_place_text_to_registry(
 _ID_SCAN_SKIP_DIRS = frozenset({'.git', '.cache', '.fha', '.claude', '.obsidian', 'generated'})
 
 
+# The kinds of file `scan_ids_in_tree` reads, by extension as written.
+_ID_SCAN_SUFFIXES = ('.md', '.yaml', '.yml', '.txt')
+
+
+class FileScanCache:
+    """What a whole-tree scan learned from each file, kept in `.cache/`
+    between runs so the next scan re-reads only the files that changed.
+
+    Minting one new ID used to read every text file in the archive (on an
+    archive of 7,400 sources that was 4-5 s for each inbox item `fha
+    process` filed), and a command that writes links read every source file
+    to find merged ones (3 s for each `fha relate`). Most of those files had
+    not changed since the last run. A scan now lists the folders as before
+    and takes each file's size and time from the listing, which costs next
+    to nothing; a file whose size and time match the cached ones gives its
+    cached answer, and any other file is read as before.
+
+    The answer is the same as a full read whenever a change moves a file's
+    size or time, which every editor, sync tool and fha writer does. It is
+    not when content changes behind an unchanged size and time: a file
+    moved by hand onto a path whose cached entry has its exact size and
+    time, a hard link edited through its other name, or a tool that puts
+    the time back. Those need a hand-built setup; deleting `.cache/` makes
+    the next scan read every file again. A file written
+    in the last few seconds is read but not cached (`_FILE_SCAN_RACY_NS`): a
+    second edit within the same clock tick could leave its time unchanged,
+    the case git calls a racy file. A missing, unreadable or unrecognized
+    cache reads as empty, so every file is read. Saving is best effort and
+    only into an existing `.cache/` folder: a scan never fails, and never
+    creates folders, because of its cache.
+    """
+
+    def __init__(self, archive_root: str | Path, name: str):
+        self._path = Path(archive_root) / '.cache' / name
+        self._old = self._load()
+        self._new: dict[str, list] = {}
+        self._stored = False
+        self._recent_ns = time.time_ns() - _FILE_SCAN_RACY_NS
+
+    def _load(self) -> dict:
+        try:
+            raw = json.loads(self._path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict) or raw.get('version') != _FILE_SCAN_CACHE_VERSION:
+            return {}
+        files = raw.get('files')
+        return files if isinstance(files, dict) else {}
+
+    def get(self, rel: str, st: os.stat_result | None) -> tuple[bool, object]:
+        """(True, the cached answer) for a file whose size and time match the
+        cache, else (False, None): read the file and `put` the answer."""
+        if st is None:
+            return False, None
+        hit = self._old.get(rel)
+        if (isinstance(hit, list) and len(hit) == 3
+                and hit[0] == st.st_mtime_ns and hit[1] == st.st_size):
+            self._new[rel] = hit
+            return True, hit[2]
+        return False, None
+
+    def put(self, rel: str, st: os.stat_result | None, answer: object) -> None:
+        """Keep what a read of `rel` found, under the size and time it had
+        before it was read. A recent file is not kept (see the class)."""
+        if st is not None and st.st_mtime_ns < self._recent_ns:
+            self._new[rel] = [st.st_mtime_ns, st.st_size, answer]
+            self._stored = True
+
+    def save(self) -> None:
+        """Write the cache when this scan changed it: only the files this
+        scan saw, so a deleted file's entry goes with it."""
+        if not _FILE_SCAN_CACHE_WRITES[0]:
+            return
+        if not self._stored and self._new.keys() == self._old.keys():
+            return
+        if not self._path.parent.is_dir():
+            return
+        try:
+            write_text_exact_atomic(self._path, json.dumps(
+                {'version': _FILE_SCAN_CACHE_VERSION, 'files': self._new},
+                separators=(',', ':'), sort_keys=True))
+        except OSError:
+            pass
+
+
+_FILE_SCAN_CACHE_VERSION = 1
+# A `--dry-run` must not write anything, the scan caches included
+# (AGENTS_TOOLING "Dry runs"): `fha` turns saving off for one.
+_FILE_SCAN_CACHE_WRITES = [True]
+
+
+def keep_scan_caches_read_only() -> None:
+    """Read the scan caches but never save them for the rest of this run:
+    what a `--dry-run` calls before it does anything."""
+    _FILE_SCAN_CACHE_WRITES[0] = False
+# A file written this recently is read but not cached (FileScanCache).
+_FILE_SCAN_RACY_NS = 3_000_000_000
+
+
+def _scan_entries(root: str, keep_name, skip_top: frozenset[str] = frozenset()):
+    """Yield (archive-relative POSIX path, DirEntry) for each file under
+    `root` whose name `keep_name` accepts, by `os.walk`'s rules: a folder
+    symlink is listed but not entered, a junction is entered, and a folder
+    that will not list is skipped whole. `skip_top` names folders directly
+    under `root` that are not entered. The entry carries the file's size and
+    time from the folder listing (`FileScanCache`)."""
+    stack = [(root, '')]
+    while stack:
+        top, rel = stack.pop()
+        dirs = []
+        files = []
+        try:
+            with os.scandir(top) as entries:
+                for entry in entries:
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        is_dir = False
+                    if is_dir:
+                        if rel or entry.name not in skip_top:
+                            dirs.append(entry)
+                    elif keep_name(entry.name):
+                        files.append(entry)
+        except OSError:
+            continue
+        for entry in files:
+            yield f'{rel}{entry.name}', entry
+        for entry in dirs:
+            try:
+                is_link = entry.is_symlink()
+            except OSError:
+                is_link = False
+            if not is_link:
+                stack.append((entry.path, f'{rel}{entry.name}/'))
+
+
+def _entry_stat(entry: os.DirEntry) -> os.stat_result | None:
+    try:
+        return entry.stat()
+    except OSError:
+        return None
+
+
 def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
     """
     Scan the archive tree for all ID strings (case-normalized).
@@ -12550,34 +12693,43 @@ def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
     (`people/.old/`, a `.trash/` inside a record folder) can hold a real
     record that `fha index` and the duplicate-name check still read, so
     its IDs must count here too, or a mint could reuse one and `fha confirm
-    discovery --refs` would call a real record's id unknown. `os.walk`
-    with pruning means the skipped trees are not even listed, and a file
-    is opened only when its extension is one of the text kinds.
+    discovery --refs` would call a real record's id unknown. The skipped
+    trees are not even listed, and a file is opened only when its extension
+    is one of the text kinds.
+
+    The IDs each file holds are kept in `.cache/id_scan.json`
+    (`FileScanCache`), so a scan reads only the files whose size or time
+    changed since the last one: filing an inbox item on an archive of 7,400
+    sources no longer reads every file to mint its one ID. The answer is
+    the one a full read gives, file for file.
 
     The index is deliberately NOT used as a shortcut, although its ID
-    tables are faster to read. "Fresh" there means the database file is
-    newer than every record and the path set has not changed - but
-    `fha index --source` moves the database's mtime forward without
-    re-reading the people or the other sources, so an ID typed into a
-    record before that upsert would read as absent. A collision guard has
-    to be right, not usually right; the pruned walk is.
+    tables are faster to read. It holds only the records, not every ID
+    written anywhere in the tree (a note, a research log, a backup copy),
+    and an ID typed into a record since the last index would read as
+    absent. A collision guard has to be right, not usually right; the walk
+    is.
     """
-    root = Path(archive_root)
+    root = os.fspath(archive_root)
+    cache = FileScanCache(archive_root, 'id_scan.json')
     found: set[str] = set()
-    for dirpath, dirnames, filenames in os.walk(root):
-        if Path(dirpath) == root:
-            dirnames[:] = [d for d in dirnames if d not in _ID_SCAN_SKIP_DIRS]
-        for filename in filenames:
-            if os.path.splitext(filename)[1] not in ('.md', '.yaml', '.yml', '.txt'):
-                continue
-            try:
-                with open(os.path.join(dirpath, filename), encoding='utf-8',
-                          errors='ignore') as fh:
-                    text = fh.read()
-            except OSError:
-                continue
-            for m in ID_RE.finditer(text):
-                found.add(m.group(0).lower())
+    for rel, entry in _scan_entries(
+            root, lambda name: os.path.splitext(name)[1] in _ID_SCAN_SUFFIXES,
+            _ID_SCAN_SKIP_DIRS):
+        st = _entry_stat(entry)
+        hit, ids = cache.get(rel, st)
+        if hit and isinstance(ids, str):
+            found.update(ids.split())
+            continue
+        try:
+            with open(entry.path, encoding='utf-8', errors='ignore') as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        here = {m.group(0).lower() for m in ID_RE.finditer(text)}
+        found |= here
+        cache.put(rel, st, ' '.join(sorted(here)))
+    cache.save()
     return found
 
 
@@ -16141,23 +16293,10 @@ class LinkWriter:
             return {}
         survivors = dict(scan_person_merge_survivors(self.archive_root))
         own = set((self._stems or {}).keys())
-        base = self.archive_root / 'sources'
-        if base.is_dir():
-            for path in sorted(walk_files(base, suffix='.md')):
-                parsed = parse_filename(path)
-                if not parsed or parsed.get('id_type') != 'S' or is_template_file(path):
-                    continue
-                if not _may_alias_another_source(path, parsed['id_str']):
-                    continue
-                try:
-                    aliases = read_record(path)['meta'].get('aliases') or []
-                except Exception:  # noqa: BLE001 - unreadable: no aliases to follow
-                    continue
-                for alias in aliases if isinstance(aliases, list) else [aliases]:
-                    aid = normalize_id(str(alias))
-                    if (id_type_of(aid) == 'S' and aid != parsed['id_str']
-                            and aid not in own):
-                        survivors.setdefault(aid, parsed['id_str'])
+        for sid, aliases in source_alias_ids(self.archive_root):
+            for aid in aliases:
+                if aid not in own:
+                    survivors.setdefault(aid, sid)
         return survivors
 
     def survivor_of(self, rid: str) -> str:
@@ -16517,6 +16656,75 @@ def _may_alias_another_source(path: Path, own_id: str) -> bool:
     own = normalize_id(own_id)
     return any(normalize_id(m.group(0)) != own
                for m in _SOURCE_ID_TEXT_RE.finditer(fm.group(1)))
+
+
+def _opens(path: Path) -> bool:
+    """Whether the file opens for reading right now."""
+    try:
+        with open(path, 'rb'):
+            return True
+    except OSError:
+        return False
+
+
+def _source_alias_targets(path: Path, own_id: str) -> list[str]:
+    """The other S-ids a source file's `aliases:` names, as written in order:
+    the IDs of sources merged into it (`fha source merge`)."""
+    if not _may_alias_another_source(path, own_id):
+        return []
+    try:
+        aliases = read_record(path)['meta'].get('aliases') or []
+    except Exception:  # noqa: BLE001 - unreadable: no aliases to follow
+        return []
+    out: list[str] = []
+    for alias in aliases if isinstance(aliases, list) else [aliases]:
+        aid = normalize_id(str(alias))
+        if id_type_of(aid) == 'S' and aid != own_id:
+            out.append(aid)
+    return out
+
+
+def source_alias_ids(archive_root: str | Path) -> list[tuple[str, list[str]]]:
+    """[(source id, the other S-ids its `aliases:` names)] for each source
+    file under sources/ that names one, in path order.
+
+    Every command that writes links asks which sources were merged into
+    others, and the answer sits in a few files among thousands. Each file's
+    answer is kept in `.cache/source_aliases.json` (`FileScanCache`), so only
+    the source files whose size or time changed since the last run are read:
+    `fha relate` and `fha views refresh` no longer read all 7,400 sources of
+    a large archive to label their links. The answer is the one reading every
+    file gives.
+    """
+    base = Path(archive_root) / 'sources'
+    if not base.is_dir():
+        return []
+    cache = FileScanCache(archive_root, 'source_aliases.json')
+    found: list[tuple[Path, str, list[str]]] = []
+    for rel, entry in _scan_entries(os.fspath(base),
+                                    lambda name: name.lower().endswith('.md')):
+        path = Path(entry.path)
+        parsed = parse_filename(path)
+        if not parsed or parsed.get('id_type') != 'S' or is_template_file(path):
+            continue
+        st = _entry_stat(entry)
+        hit, ids = cache.get(rel, st)
+        if not (hit and isinstance(ids, list)
+                and all(isinstance(i, str) for i in ids)):
+            opened_before = _opens(path)
+            ids = _source_alias_targets(path, parsed['id_str'])
+            # A file that would not open (a sync tool or virus scanner
+            # holding it) reads as no aliases this time, but is not cached:
+            # once it opens again its size and time are unchanged, so a
+            # cached "none" would hide its merged sources for good. It must
+            # open both before and after the read for the answer to be kept.
+            if opened_before and _opens(path):
+                cache.put(rel, st, ids)
+        if ids:
+            found.append((path, parsed['id_str'], ids))
+    cache.save()
+    found.sort(key=lambda row: row[0])
+    return [(sid, ids) for _path, sid, ids in found]
 
 
 def link_writer(archive_root: str | Path | None, fha_config: dict | None = None) -> LinkWriter:
@@ -22690,31 +22898,54 @@ def scan_person_merge_survivors(archive_root: str | Path) -> dict[str, str]:
     trust a possibly stale index (`fha source merge` asks whether two records
     are about the same people, and a claim naming a merged record counts for
     its survivor, SPEC §9). Same rule: `merge_pointer` decides which records
-    are merged, `merge_survivor_map` follows the chain."""
+    are merged, `merge_survivor_map` follows the chain.
+
+    Each person file's pointer is kept in `.cache/person_merges.json`
+    (`FileScanCache`), so only the person files whose size or time changed
+    since the last run are read: every command that writes links asks this,
+    and on an archive of 4,800 people reading them all took about a second."""
     root = Path(archive_root)
     people_dir = root / 'people'
     if not people_dir.is_dir():
         return {}
+    cache = FileScanCache(root, 'person_merges.json')
     pointers: dict[str, str] = {}
     known: set[str] = set()
-    for p in people_dir.rglob('*.md'):
+    # The files `rglob('*.md')` matched: the suffix compared as the platform
+    # folds case.
+    for rel, entry in _scan_entries(os.fspath(people_dir),
+                                    lambda name: os.path.normcase(name).endswith('.md')):
+        p = Path(entry.path)
         parsed = parse_filename(p)
         if parsed is None or parsed['id_type'] != 'P' or parsed['kind'] != 'profile':
             continue
         pid = normalize_id(parsed['id_str'])
         known.add(pid)
-        # Only a tombstone says `merged_into`; the rest need no YAML parse
-        # (#658: thousands of person files, a handful of merges).
-        try:
-            if b'merged_into' not in p.read_bytes():
+        st = _entry_stat(entry)
+        hit, target = cache.get(rel, st)
+        if not (hit and isinstance(target, str)):
+            target = _person_merge_target(p)
+            if target is None:
                 continue
-        except OSError:
-            continue
-        meta = _person_frontmatter_all(p) or {}
-        target = merge_pointer(meta.get('status'), meta.get('merged_into'))
+            cache.put(rel, st, target)
         if target:
             pointers[pid] = target
+    cache.save()
     return merge_survivor_map(pointers, known)
+
+
+def _person_merge_target(path: Path) -> str | None:
+    """The id a person file's claims move to (`merge_pointer`), '' when they
+    move nowhere, or None when the file would not read."""
+    # Only a tombstone says `merged_into`; the rest need no YAML parse
+    # (#658: thousands of person files, a handful of merges).
+    try:
+        if b'merged_into' not in path.read_bytes():
+            return ''
+    except OSError:
+        return None
+    meta = _person_frontmatter_all(path) or {}
+    return merge_pointer(meta.get('status'), meta.get('merged_into')) or ''
 
 
 def find_person_record_path(
