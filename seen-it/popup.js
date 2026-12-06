@@ -106,7 +106,9 @@ async function show() {
       (others.length
         ? 'Merged from ' + others.length + ' other computer' + (others.length === 1 ? '' : 's') + ', last ' + ago(meta.mergedAt) + '.'
         : 'No other computer\'s file yet.') + ' Checked every 15 minutes.';
-  $('t-clips').textContent = 'Clippings list checked ' + (meta.fullRefreshRequested ? '(full re-read pending)' : ago(meta.clipsAt)) + '.';
+  $('t-clips').textContent = meta.fullRefreshRequested
+    ? 'Newspapers.com clippings list: full re-read when you next open Newspapers.com.'
+    : 'Newspapers.com clippings list checked ' + ago(meta.clipsAt) + '.';
 }
 
 // ── research log ────────────────────────────────────────────────────────────
@@ -291,7 +293,10 @@ $('b-backup').addEventListener('click', async () => {
 $('b-history').addEventListener('click', async () => {
   say('Reading browser history…');
   const r = await chrome.runtime.sendMessage({ type: 'importHistory' });
-  say(r && r.ok ? 'Done: ' + r.pages + ' pages found in history (visits already counted are not counted twice).' : 'Could not read history: ' + (r && r.error));
+  say(r && r.ok
+    ? 'Done: ' + num(r.pages) + ' Newspapers.com pages and ' + num(r.records || 0) +
+      ' Ancestry, FamilySearch and Find a Grave records found in history (visits already counted are not counted twice).'
+    : 'Could not read history: ' + (r && r.error));
   show();
 });
 

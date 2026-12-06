@@ -349,23 +349,10 @@
   }
 
   // ── identities ────────────────────────────────────────────────────────────
+  // The rules live in sitekeys.js, shared with the history import, so a page
+  // opened here and the same visit read back from history are one look.
   function keyFromPath(path) {
-    const p = String(path || '');
-    let m = /\/search\/collections\/(\d+)\/records\/(\d+)/.exec(p);
-    if (m) return 'rec:' + m[1] + ':' + m[2];
-    m = /\/discoveryui-content\/view\/(\d+):(\d+)/.exec(p);
-    if (m) return 'rec:' + m[2] + ':' + m[1];
-    // A source that opens straight into the image: /interactive/{dbId}/{imageId}/{recordId}
-    // (image-only collections such as state voter registers).
-    m = /\/interactive\/(\d+)\/[^/?#]+\/(\d+)/.exec(p);
-    if (m) return 'rec:' + m[1] + ':' + m[2];
-    m = /\/imageviewer\/collections\/(\d+)\/images\/([^/?#]+)/.exec(p);
-    if (m) return 'img:' + m[1] + ':' + m[2];
-    // A shared photo or story: the media id is the same in every tree that
-    // saved it, so the tree and person in front of it are not part of the key.
-    m = /\/mediaui-viewer\/(?:[^?#]*\/)?media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(p);
-    if (m) return 'med:' + m[1].toLowerCase();
-    return null;
+    return SeenItKeys.ancestryKey(path);
   }
 
   function keyFromHref(href) {
