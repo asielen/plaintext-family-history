@@ -872,6 +872,30 @@ class ReportRefreshTests(unittest.TestCase):
         self.assertIn(self.CENSUS, result.data['reread'])
         assert_matches_full_rebuild(self, self.root, self.config)
 
+    def test_a_transcript_corrected_while_links_are_read_is_searchable_next_time(self) -> None:
+        # The audit's repro: the correction lands after the sources were
+        # read, while the rebuild is reading links.
+        real = index._index_citations
+        path = self.root / self.CENSUS_TEXT
+
+        def citations(*args, **kwargs):
+            path.write_bytes(path.read_bytes() + b'\nQuillfeather\n')
+            return real(*args, **kwargs)
+
+        with mock.patch.object(index, '_index_citations', citations):
+            with contextlib.redirect_stdout(io.StringIO()):
+                index.build_index(self.root, self.config)
+        result = self.refresh()
+        self.assertFalse(result.data.get('nothing'), result.data)
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            hits = conn.execute("SELECT COUNT(*) FROM transcripts_fts "
+                                "WHERE transcripts_fts MATCH 'Quillfeather'").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(hits, 1)
+        assert_matches_full_rebuild(self, self.root, self.config)
+
     def test_a_transcript_corrected_during_a_refresh_is_read_next_time(self) -> None:
         path = self.root / self.CENSUS_TEXT
         path.write_bytes(path.read_bytes() + b'\nFirst correction.\n')
