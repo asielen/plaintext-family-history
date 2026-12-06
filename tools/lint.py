@@ -152,6 +152,7 @@ from _lib import (
     FRONT_RE,
     ID_RE,
     LEVEL_TO_SEVERITY,
+    PENDING_REBUILD_DAMAGED,
     PENDING_REBUILD_PRIVACY,
     PENDING_REBUILD_URGENT_AT,
     PENDING_REBUILD_WARN_AT,
@@ -10051,7 +10052,11 @@ def pending_site_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]]
         n = len({entry for entry, _reason in entries})
         everything = any(entry == '*' for entry, _reason in entries)
         what = 'every page' if everything else f'{n} record{"s" if n != 1 else ""}'
-        if any(reason == PENDING_REBUILD_PRIVACY for _e, reason in entries):
+        if header.get(PENDING_REBUILD_DAMAGED):
+            findings.append(Finding('W', 'W204', path, (
+                'The list of family-site pages waiting for a full build is damaged, so a '
+                'privacy change may be waiting: run `fha site` now, and before sharing the site.')))
+        elif any(reason == PENDING_REBUILD_PRIVACY for _e, reason in entries):
             findings.append(Finding('W', 'W204', path, (
                 f'A privacy change is waiting: run `fha site` before sharing the site in {out}. '
                 f'Quick builds left {what} for a full build, and some pages there may still '

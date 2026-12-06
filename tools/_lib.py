@@ -35755,15 +35755,33 @@ def pending_rebuild_path(archive_root: str | Path, target: str) -> Path:
     return Path(archive_root) / '.cache' / f'{PENDING_REBUILD_PREFIX}{target}.txt'
 
 
+# What a log that exists but cannot be trusted reads as (FAIL CLOSED): a
+# privacy change waiting on every page. A damaged list of what is waiting
+# must never read as "nothing is waiting", or the shared site's "not ready
+# to share" file and lint's warning would go without a full build.
+PENDING_REBUILD_DAMAGED = 'damaged'
+
+
 def pending_rebuild_read(path: str | Path) -> tuple[dict[str, str], list[tuple[str, str]]]:
     """({header key: value}, [(entry, reason)]) from one log; both empty
-    when the file is missing or unreadable."""
+    when the file does not exist.
+
+    A log that exists but cannot be read, is not UTF-8, does not start with
+    the header this module writes, or does not end in a line break (cut off)
+    reads as `{PENDING_REBUILD_DAMAGED: 'yes'}` with one entry, `*` for
+    privacy: whatever it held is unknown, so a full build is due before the
+    site is shared."""
     header: dict[str, str] = {}
     entries: list[tuple[str, str]] = []
+    damaged = ({PENDING_REBUILD_DAMAGED: 'yes'}, [('*', PENDING_REBUILD_PRIVACY)])
     try:
         text = Path(path).read_text(encoding='utf-8')
-    except (OSError, UnicodeDecodeError):
+    except FileNotFoundError:
         return header, entries
+    except (OSError, UnicodeDecodeError):
+        return damaged
+    if not text.startswith('# fha pending rebuild:') or not text.endswith('\n'):
+        return damaged
     seen: set[tuple[str, str]] = set()
     for line in text.splitlines():
         if not line.strip():
@@ -35788,6 +35806,9 @@ def pending_rebuild_add(archive_root: str | Path, target: str,
     header lines. Nothing is written when nothing would change."""
     path = pending_rebuild_path(archive_root, target)
     old_header, old = pending_rebuild_read(path)
+    # A damaged log is rewritten whole, keeping what it reads as (privacy
+    # on every page), never emptied.
+    old_header.pop(PENDING_REBUILD_DAMAGED, None)
     merged = list(old)
     known = set(old)
     for entry, reason in entries:

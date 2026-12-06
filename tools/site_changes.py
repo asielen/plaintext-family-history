@@ -69,9 +69,13 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
     shared). Pages that must go are deleted at once; the pages that named
     them are rebuilt as seeds; anything left waits, and a shared folder
     carries `NOT_READY_FILE` until the full build (`finish_build`);
-  - `links`: `*` when a family, surname, period, gallery or story page or a
-    menu item came;
+  - `links`: the records whose pages should link a family page (its couple)
+    or gallery (its person, place or event) that came, `*` for any other
+    shared page or menu item that came; a shared page that went while a
+    privacy change waits is noted the same way under `privacy`;
   - `unknown`: a changed file this module cannot place.
+A log that exists but cannot be read reads as a privacy change on every page
+(`_lib.pending_rebuild_read`), and the next `--changed` build is a full one.
 """
 
 from __future__ import annotations
@@ -84,7 +88,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from _lib import (
-    PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT, db_mtime,
+    PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT, db_mtime,
     normalize_id, pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path,
     pending_rebuild_read, record_freshness_snapshot, record_manifest_is_stale,
 )
@@ -114,21 +118,35 @@ NOT_READY_FILE = 'NOT READY TO SHARE - run fha site.txt'
 _KIN_REACH = 3
 
 
-def after_changes(manifest: dict | None, after: dict) -> tuple[bool, bool]:
+def after_changes(manifest: dict | None, after: dict) -> tuple[list[str], list[str]]:
     """After a `--changed` build, compare the shared decisions worked out
     while the pages were written (family, surname, period, gallery, story
-    and photo pages, the menu) with the last build's: (something came or
-    changed, something went). A page that went may still be linked from a
-    page this build left as it was."""
+    and photo pages, the menu) with the last build's: (the records whose
+    pages should now link a shared page that came or changed, the records
+    whose pages may still link one that went). A family page belongs to its
+    couple and a gallery to its person, place or event; any other shared
+    page or menu item to every page (`*`)."""
     old = (manifest or {}).get('decisions') or {}
-    came = went = False
+    came: set[str] = set()
+    went: set[str] = set()
     for category, now in after.items():
         before = old.get(category) or {}
-        if set(before) - set(now):
-            went = True
-        if set(now) - set(before) or any(before[k] != now[k] for k in set(before) & set(now)):
-            came = True
-    return came, went
+        gone = set(before) - set(now)
+        new = set(now) - set(before) | {k for k in set(before) & set(now) if before[k] != now[k]}
+        for keys, into in ((gone, went), (new, came)):
+            for key in keys:
+                into.update(_page_owners(category, key))
+    return sorted(came), sorted(went)
+
+
+def _page_owners(category: str, key: str) -> list[str]:
+    """The records whose pages link a shared page (`after_changes`)."""
+    if category == 'after:family':
+        owners = [part for part in str(key).split('_') if re.fullmatch(r'p-[0-9a-z]+', part)]
+        return owners or ['*']
+    if category == 'after:gallery' and re.fullmatch(r'[pel]-[0-9a-z]+', str(key)):
+        return [str(key)]
+    return ['*']
 
 
 def manifest_path(archive_root: Path, out_dir: Path) -> Path:
@@ -369,6 +387,9 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         return 'the tools have changed since the last build'
     if manifest.get('outputs') != scan_outputs(out_dir):
         return 'the site folder is not as the last build left it'
+    log_header, _waiting = pending_rebuild_read(pending_rebuild_path(archive_root, log_target(out_dir)))
+    if log_header.get(PENDING_REBUILD_DAMAGED):
+        return 'the list of pages waiting for a full build could not be read'
     old = manifest.get('decisions') or {}
 
     def changed_in(category: str) -> set[str]:
@@ -762,15 +783,126 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     return lines
 
 
-def pending_pages(archive_root: Path, out_dir: Path, conn) -> set[str] | None:
-    """The site files the log says may still be out of date (for checking a
-    `--changed` folder against a full build), or None when any page may be:
-    a privacy change, `*`, or a file the build could not place. A `kin`
-    entry stands for the source pages that name the person."""
-    _header, entries = pending_rebuild_read(pending_rebuild_path(archive_root, log_target(out_dir)))
+def pages_naming(conn, ids) -> set[str]:
+    """The record pages (site-relative files) that can show any of `ids`:
+    for a person, their own page, the pages of their family within
+    `_KIN_REACH` steps and of all their ancestors (trees and relationship
+    lines), the sources whose claims or `people:` name them, and the places
+    of those claims with every place above; for a claim, its source and the
+    people on it; for a source, its own page and its people's and places';
+    for a place, its own page, the places above and inside it, and the
+    people and sources of the claims there; for an event, its own page and
+    its people and sources. Read from the index alone, for checking a
+    `--changed` folder against a full build (`pending_pages`)."""
+    people: set[str] = set()
+    sources: set[str] = set()
+    places: set[str] = set()
     files: set[str] = set()
+    for rid in ids:
+        rid = normalize_id(str(rid))
+        kind = rid[:1]
+        if kind == 'p':
+            people.add(rid)
+        elif kind == 'c':
+            for sid, pid in conn.execute(
+                    'SELECT c.source_id, cp.person_id FROM claims c LEFT JOIN claim_persons cp '
+                    'ON cp.claim_id = c.id WHERE c.id = ?', (rid,)):
+                sources.add(normalize_id(str(sid)))
+                if pid:
+                    people.add(pid)
+        elif kind == 's':
+            sources.add(rid)
+        elif kind == 'l':
+            places.add(rid)
+        elif kind == 'e':
+            files.add(f'events/{rid}.html')
+            people.update(r[0] for r in conn.execute(
+                'SELECT person_id FROM event_people WHERE event_id = ?', (rid,)))
+            sources.update(normalize_id(str(r[0])) for r in conn.execute(
+                'SELECT source_id FROM event_sources WHERE event_id = ?', (rid,)))
+    within = dict(conn.execute('SELECT id, within FROM places').fetchall())
+    inside: dict[str, set[str]] = {}
+    for lid, up in within.items():
+        if up:
+            inside.setdefault(normalize_id(str(up)), set()).add(lid)
+    stack = list(places)
+    while stack:
+        for child in inside.get(stack.pop(), ()):
+            if child not in places:
+                places.add(child)
+                stack.append(child)
+    for lid in list(places):
+        for sid, pid in conn.execute(
+                'SELECT c.source_id, cp.person_id FROM claims c LEFT JOIN claim_persons cp '
+                'ON cp.claim_id = c.id WHERE c.place_id = ?', (lid,)):
+            sources.add(normalize_id(str(sid)))
+            if pid:
+                people.add(pid)
+    for sid in list(sources):
+        for (pid,) in conn.execute(
+                'SELECT cp.person_id FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id '
+                'WHERE c.source_id = ? UNION SELECT person_id FROM source_people '
+                'WHERE source_id = ?', (sid, sid)):
+            people.add(pid)
+        for (lid,) in conn.execute(
+                'SELECT place_id FROM claims WHERE source_id = ? AND place_id IS NOT NULL '
+                'UNION SELECT place_id FROM source_places WHERE source_id = ?', (sid, sid)):
+            places.add(lid)
+    neighbours: dict[str, set[str]] = {}
+    parents: dict[str, set[str]] = {}
+    for a, rel, b in conn.execute('SELECT person_id, rel, other_id FROM relationships'):
+        neighbours.setdefault(a, set()).add(b)
+        neighbours.setdefault(b, set()).add(a)
+        if rel == 'parent':
+            parents.setdefault(a, set()).add(b)
+        elif rel == 'child':
+            parents.setdefault(b, set()).add(a)
+    shown = set(people)
+    frontier = set(people)
+    for _step in range(_KIN_REACH):
+        frontier = {n for p in frontier for n in neighbours.get(p, ())} - shown
+        shown |= frontier
+    stack = list(people)
+    while stack:
+        for parent in parents.get(stack.pop(), ()):
+            if parent not in shown:
+                shown.add(parent)
+                stack.append(parent)
+    for pid in people:
+        for sid, lid in conn.execute(
+                'SELECT c.source_id, c.place_id FROM claims c JOIN claim_persons cp '
+                'ON cp.claim_id = c.id WHERE cp.person_id = ? '
+                'UNION SELECT source_id, NULL FROM source_people WHERE person_id = ?', (pid, pid)):
+            sources.add(normalize_id(str(sid)))
+            if lid:
+                places.add(lid)
+    for lid in list(places):
+        up = within.get(lid)
+        seen = set()
+        while up and up not in seen:
+            seen.add(up)
+            up = normalize_id(str(up))
+            places.add(up)
+            up = within.get(up)
+    files |= {f'persons/{p}.html' for p in shown}
+    files |= {f'sources/{s}.html' for s in sources}
+    files |= {f'places/{lid}.html' for lid in places}
+    return files
+
+
+def pending_pages(archive_root: Path, out_dir: Path, conn) -> set[str] | None:
+    """The record pages the folder's log says may still be out of date (for
+    checking a `--changed` folder against a full build), or None when any
+    page may be: a `*` entry, a damaged log, or a file the build could not
+    place. A `kin` entry stands for the source pages that name the person;
+    any other entry for the pages that can show the record (`pages_naming`)."""
+    header, entries = pending_rebuild_read(pending_rebuild_path(archive_root, log_target(out_dir)))
+    if header.get(PENDING_REBUILD_DAMAGED):
+        return None
+    files: set[str] = set()
+    named: list[str] = []
     for entry, reason in entries:
-        if entry == '*' or reason in (PENDING_REBUILD_PRIVACY, 'unknown'):
+        if entry == '*' or reason == 'unknown':
             return None
         if reason == 'kin':
             for (sid,) in conn.execute(
@@ -780,5 +912,5 @@ def pending_pages(archive_root: Path, out_dir: Path, conn) -> set[str] | None:
                     (entry, entry)):
                 files.add(f'sources/{normalize_id(str(sid))}.html')
             continue
-        return None
-    return files
+        named.append(entry)
+    return files | pages_naming(conn, named)

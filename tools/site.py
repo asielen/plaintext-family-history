@@ -22319,12 +22319,12 @@ def _site_payload(
                     after = builder.site_decisions('after')
                     plan = None
                     how = 'Built every page: a page many pages link to went.'
-                elif went or came:
+                else:
                     # Pages left as they were may miss a link to a new shared
                     # page, or (with a privacy change waiting, which already
                     # keeps the folder from being shared) link one that went.
-                    plan.deferred.append(('*', site_changes.PENDING_REBUILD_PRIVACY if went
-                                          else 'links'))
+                    plan.deferred += [(rid, site_changes.PENDING_REBUILD_PRIVACY) for rid in went]
+                    plan.deferred += [(rid, 'links') for rid in came]
         except OSError as exc:
             # _reset_output raises in standalone mode if stale pages can't be removed.
             msg = (

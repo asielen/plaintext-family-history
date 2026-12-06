@@ -118,12 +118,16 @@ class _ArchiveCase(unittest.TestCase):
             self.fail((msg + ': ' if msg else '') + '; '.join(lines))
         return want
 
-    def assert_matches_full_but_pending(self) -> None:
-        """The folder matches a full build except pages the pending-rebuild
-        log names (`site_changes.pending_pages`), and the "not ready to
-        share" file. With a privacy change or `*` waiting, any page may
-        still differ, but the set of record pages must match: a page that
-        has to go is gone at once, and a new page exists."""
+    def assert_matches_full_but_pending(self, exact_for=(), withheld: str | None = None) -> None:
+        """The folder matches a full build byte for byte except the pages the
+        pending-rebuild log says may wait (`site_changes.pending_pages`: the
+        pages that can show a record it names), and the "not ready to share"
+        file. `exact_for` names the records whose files the test edited: the
+        build reaches every page that shows them, so those pages must be
+        exact even when the log names the record too. `withheld` must be in
+        no page that has to be exact. Only a `*` entry lets any page differ,
+        and even then the set of record pages must match a full build's: a
+        page that has to go is gone at once, and a new page exists."""
         import sqlite3
         want = full_build_files(site, self.root, self.out, linked=self.linked)
         got = {k: v for k, v in site_files(self.out).items()
@@ -131,6 +135,7 @@ class _ArchiveCase(unittest.TestCase):
         conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
         try:
             allowed = site_changes.pending_pages(self.root, self.out, conn)
+            exact = site_changes.pages_naming(conn, exact_for) if exact_for else set()
         finally:
             conn.close()
         self.assertTrue(self.pending(), 'expected something left for a full build')
@@ -139,20 +144,25 @@ class _ArchiveCase(unittest.TestCase):
             self.assertEqual(sorted(k for k in got if k.startswith(pages)),
                              sorted(k for k in want if k.startswith(pages)))
             return
-        self.assertEqual(sorted(set(got) ^ set(want)), [])
-        differ = sorted(k for k in got if got[k] != want[k])
-        self.assertTrue(differ, 'expected a page the log names to differ')
+        allowed -= exact
+        self.assertEqual(sorted(k for k in set(got) ^ set(want) if k not in allowed), [])
+        differ = sorted(k for k in set(got) & set(want) if got[k] != want[k])
         self.assertEqual([k for k in differ if k not in allowed], [], differ)
+        if withheld:
+            needle = withheld.encode('utf-8')
+            self.assertEqual([k for k, v in got.items() if k not in allowed and needle in v], [])
 
     def pending(self) -> list[tuple[str, str]]:
         """What the folder's pending-rebuild log holds."""
         return _lib.pending_rebuild_read(_lib.pending_rebuild_path(
             self.root, site_changes.log_target(self.out)))[1]
 
-    def assert_privacy_waiting(self, result: dict, *ids: str) -> None:
+    def assert_privacy_waiting(self, result: dict, *ids: str, exact_for=(),
+                               withheld: str | None = None) -> None:
         """A privacy change was noted, not built: the log names it, the
-        shared folder says it is not ready to share, and a full build clears
-        both and leaves `assert_nowhere` true."""
+        shared folder says it is not ready to share, and every page but the
+        ones the log names matches a full build (`exact_for`, `withheld`:
+        `assert_matches_full_but_pending`)."""
         self.assert_targeted(result)
         entries = self.pending()
         for rid in ids:
@@ -160,7 +170,7 @@ class _ArchiveCase(unittest.TestCase):
         self.assertTrue(any(reason == 'privacy' for _e, reason in entries), entries)
         self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
         self.assertTrue(any('before sharing' in n for n in result['notes']), result['notes'])
-        self.assert_matches_full_but_pending()
+        self.assert_matches_full_but_pending(exact_for, withheld)
 
     def full_build(self) -> dict:
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked)
@@ -301,26 +311,32 @@ class TestChangedBuildBattery(_ArchiveCase):
         full build removes him from every page."""
         self.assert_somewhere('Calvin George Hartley')
         self.edit(CALVIN, 'living: false', 'living: true')
-        self.assert_privacy_waiting(self.changed_build(), 'p-fa7541e871')
+        self.assert_privacy_waiting(self.changed_build(), 'p-fa7541e871',
+                                    exact_for=['p-fa7541e871'], withheld='Calvin George Hartley')
         self.full_build()
         self.assert_nowhere('Calvin George Hartley')
     def test_person_by_request(self) -> None:
         self.assert_somewhere('Calvin George Hartley')
         self.edit(CALVIN, 'living: false', 'living: false\nrestricted: by-request')
-        self.assert_privacy_waiting(self.changed_build(), 'p-fa7541e871')
+        self.assert_privacy_waiting(self.changed_build(), 'p-fa7541e871',
+                                    exact_for=['p-fa7541e871'], withheld='Calvin George Hartley')
         self.full_build()
         self.assert_nowhere('Calvin George Hartley')
     def test_claim_restricted(self) -> None:
         self.assert_somewhere('Calvin George Hartley married Harriet Frances Webb')
         self.edit(MARRIAGE_1898, '  status: accepted\n', '  status: accepted\n  restricted: true\n')
-        self.assert_privacy_waiting(self.changed_build(), 'c-fb0000001a')
+        self.assert_privacy_waiting(
+            self.changed_build(), 'c-fb0000001a', exact_for=['s-fb2345678c'],
+            withheld='Calvin George Hartley married Harriet Frances Webb')
         self.full_build()
         self.assert_nowhere('Calvin George Hartley married Harriet Frances Webb')
     def test_source_restricted(self) -> None:
         """A record newly withheld loses its page at once (no waiting); the
         pages that mention it wait for the full build."""
         self.edit(MARRIAGE_1898, 'source_class: original', 'source_class: original\nrestricted: true')
-        self.assert_privacy_waiting(self.changed_build(), 's-fb2345678c')
+        self.assert_privacy_waiting(
+            self.changed_build(), 's-fb2345678c', exact_for=['s-fb2345678c'],
+            withheld='Marriage certificate - Calvin Hartley &amp; Harriet Webb')
         self.assertFalse((self.out / 'sources' / 's-fb2345678c.html').exists())
         self.full_build()
         self.assert_nowhere('Marriage certificate - Calvin Hartley &amp; Harriet Webb')
@@ -335,7 +351,7 @@ class TestChangedBuildBattery(_ArchiveCase):
                   'tier: stub\nmerged_into: "[[p-fa7541e871]]"')
         result = self.changed_build()
         self.assert_targeted(result)
-        self.assert_matches_full_but_pending()
+        self.assert_matches_full_but_pending(exact_for=['p-6f7g8h9jka'])
         self.full_build()
     def test_setting_changed(self) -> None:
         """fha.yaml can change what the site shares: noted for every page,
@@ -346,7 +362,7 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.full_build()
     def test_face_tag_added(self) -> None:
         self.edit(JAMES, '\ncreated:', '\nface_tags: [Jim]\ncreated:')
-        self.assert_privacy_waiting(self.changed_build(), 'p-2b3c4d5e6f')
+        self.assert_privacy_waiting(self.changed_build(), 'p-2b3c4d5e6f', exact_for=['p-2b3c4d5e6f'])
     def test_two_changed_builds_in_a_row(self) -> None:
         self.edit(MARRIAGE_1898, 'date: 1898-04-22', 'date: 1898-04-21')
         self.changed_build()
@@ -458,7 +474,7 @@ class TestChangedBuildQuotes(_InterviewCase):
         result = self.changed_build()
         self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
         self.assert_nowhere(QUOTE)
-        self.assert_privacy_waiting(result, 's-zz33333333')
+        self.assert_privacy_waiting(result, 's-zz33333333', exact_for=['s-zz33333333'], withheld=QUOTE)
         self.full_build()
         self.assert_matches_full()
 
@@ -468,7 +484,7 @@ class TestChangedBuildQuotes(_InterviewCase):
         result = self.changed_build()
         self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
         self.assert_nowhere(QUOTE)
-        self.assert_privacy_waiting(result, 's-zz33333333')
+        self.assert_privacy_waiting(result, 's-zz33333333', exact_for=['s-zz33333333'], withheld=QUOTE)
         self.full_build()
         self.assert_matches_full()
 
@@ -483,7 +499,7 @@ class TestChangedBuildRecordings(_InterviewCase):
         self.write(INTERVIEW, _interview(['p-2b3c4d5e6f', 'p-c3erm9dtf3'], quote=False,
                                          recording_ok=True))
         result = self.changed_build()
-        self.assert_privacy_waiting(result, 's-zz33333333')
+        self.assert_privacy_waiting(result, 's-zz33333333', exact_for=['s-zz33333333'], withheld=QUOTE)
         self.assert_nowhere('<audio')
         self.assertFalse((self.out / 'media' / 's-zz33333333').exists())
 
@@ -547,6 +563,69 @@ class TestChangedBuildPhotoByName(_ArchiveCase):
         result = self.changed_build()
         self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
         self.assert_matches_full()
+
+
+LODGE = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
+
+
+class TestChangedBuildWaitingPrivacy(_ArchiveCase):
+    """A privacy change waiting for a full build is never forgotten."""
+
+    def wait_for_privacy(self) -> Path:
+        self.edit(CALVIN, 'living: false', 'living: true')
+        self.assert_targeted(self.changed_build())
+        self.assertIn(('p-fa7541e871', 'privacy'), self.pending())
+        self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
+        return _lib.pending_rebuild_path(self.root, site_changes.log_target(self.out))
+
+    def assert_damaged_log_fails_closed(self) -> None:
+        import lint
+        findings, _notes = lint.pending_site_rebuilds(self.root)
+        self.assertEqual([f.code for f in findings], ['W204'])
+        self.assertIn('damaged', findings[0].message)
+        self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
+        self.edit(LODGE, 'status: accepted', 'status: rejected')
+        result = self.changed_build()
+        self.assert_full(result)
+        self.assertEqual(self.pending(), [])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assertEqual(lint.pending_site_rebuilds(self.root), ([], []))
+        self.assert_matches_full()
+        self.assert_nowhere('Calvin George Hartley')
+
+    def test_log_that_is_not_utf8(self) -> None:
+        log = self.wait_for_privacy()
+        with open(log, 'ab') as fh:
+            fh.write(b'\xff\n')
+        self.assert_damaged_log_fails_closed()
+
+    def test_log_without_its_header(self) -> None:
+        log = self.wait_for_privacy()
+        lines = log.read_text(encoding='utf-8').splitlines(keepends=True)
+        log.write_text(''.join(line for line in lines if not line.startswith('#')),
+                       encoding='utf-8')
+        self.assert_damaged_log_fails_closed()
+
+    def test_log_cut_off(self) -> None:
+        log = self.wait_for_privacy()
+        log.write_bytes(log.read_bytes().rstrip(b'\n'))
+        self.assert_damaged_log_fails_closed()
+
+    def test_a_missed_page_is_caught(self) -> None:
+        """The check itself: a planner that leaves out a page the edit reaches
+        (Thomas, Calvin's father, whose tree shows him) must fail it."""
+        original = site_changes.plan_changed_build
+
+        def missing_thomas(*args, **kwargs):
+            plan = original(*args, **kwargs)
+            plan.rebuild.discard('p:p-de957bcda1')
+            return plan
+        self.edit(CALVIN, 'living: false', 'living: true')
+        with unittest.mock.patch.object(site_changes, 'plan_changed_build', missing_thomas):
+            result = self.changed_build()
+        self.assertNotIn('p:p-de957bcda1', result['rebuilt'])
+        with self.assertRaises(AssertionError):
+            self.assert_matches_full_but_pending(exact_for=['p-fa7541e871'])
 
 
 class TestPendingRebuildLog(unittest.TestCase):
