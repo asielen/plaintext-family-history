@@ -17,7 +17,7 @@ const PAGES = [
   { url: 'https://www.ancestry.com/search/collections/6742/records/4321?tid=111', key: 'rec:6742:4321' },
   { url: 'https://www.ancestry.com/discoveryui-content/view/4322:6742?ssrc=pt', key: 'rec:6742:4322' },
   { url: 'https://www.ancestry.com/interactive/1001/img_0042/4323', key: 'rec:1001:4323' },
-  { url: 'https://www.ancestry.com/imageviewer/collections/6742/images/4313611_00123', key: 'img:6742:4313611_00123' },
+  { url: 'https://www.ancestry.com/imageviewer/collections/6742/images/0042-00123', key: 'img:6742:0042-00123' },
   { url: 'https://www.ancestry.com/mediaui-viewer/tree/333/person/444/media/ABCDEF01-2222-4333-8444-ABCDEFABCDEF',
     key: 'med:abcdef01-2222-4333-8444-abcdefabcdef' },
   { url: 'https://www.familysearch.org/ark:/61903/1:1:abcd-123?lang=en', key: 'fsrec:ABCD-123' },
@@ -56,7 +56,7 @@ function fakeHistory(h, visitsByUrl) {
 
 test('each site: a history address gives the key a live visit to that page records', async () => {
   const sites = [
-    { file: 'content-ancestry.js', origin: 'https://www.ancestry.com', paths: ['/search/collections/6742/records/4321', '/discoveryui-content/view/4322:6742', '/imageviewer/collections/6742/images/4313611_00123'] },
+    { file: 'content-ancestry.js', origin: 'https://www.ancestry.com', paths: ['/search/collections/6742/records/4321', '/discoveryui-content/view/4322:6742', '/imageviewer/collections/6742/images/0042-00123'] },
     { file: 'content-familysearch.js', origin: 'https://www.familysearch.org', paths: ['/ark:/61903/1:1:ABCD-123', '/ark:/61903/3:1:3Q9M-CSQ1-9S1D'] },
     { file: 'content-findagrave.js', origin: 'https://www.findagrave.com', paths: ['/memorial/5505/thomas-hartley'] },
   ];
