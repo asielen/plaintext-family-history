@@ -524,18 +524,34 @@
     return c;
   }
 
-  // "Clear the records still to save": every record not yet saved leaves the
-  // queue. The done ones stay, so the batch still knows what it saved and
-  // never saves it twice; the pacing (a "slow down" break still owed), the
-  // Newspapers.com list's place and the log stay too. Answers unsavedCounts
-  // of what was removed.
-  function clearUnsaved(L, now) {
+  // "Clear the records still to save": the records not yet saved leave the
+  // queue. `keys`, when given, are the ones the owner was asked about: only
+  // those go, and only if still not saved. A record queued after she was
+  // asked (a GEDCOM read meanwhile, another window) or saved since stays.
+  // Without `keys`, every record not yet saved goes. The done ones always
+  // stay, so the batch still knows what it saved and never saves it twice;
+  // the pacing (a "slow down" break still owed), the Newspapers.com list's
+  // place and the log stay too. Answers what was removed, as unsavedCounts
+  // does, with `kept`: the records not yet saved that were left because she
+  // was not asked about them.
+  function clearUnsaved(L, now, keys) {
     repair(L);
-    const c = unsavedCounts(L);
-    if (!c.total) return c;
+    const asked = Array.isArray(keys) ? new Set(keys.map(String)) : null;
+    const c = { waiting: 0, setAside: 0, partial: 0, total: 0, kept: 0 };
     for (const key of L.order) {
-      if (!isDone(L.items[key])) delete L.items[key];
+      const it = L.items[key];
+      if (!it || isDone(it)) continue;
+      if (asked && !asked.has(key)) {
+        c.kept++;
+        continue;
+      }
+      if (it.state === 'failed') c.setAside++;
+      else if (it.state === 'partial') c.partial++;
+      else c.waiting++;
+      c.total++;
+      delete L.items[key];
     }
+    if (!c.total) return c;
     L.order = L.order.filter((k) => L.items[k]);
     logEvent(L, 'cleared ' + c.total + ' record' + (c.total === 1 ? '' : 's') + ' not yet saved (' + c.waiting +
       ' waiting, ' + c.setAside + ' set aside, ' + c.partial + ' saved in part)', now);

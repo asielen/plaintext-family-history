@@ -1592,7 +1592,7 @@ class BatchListPageTestCase(unittest.TestCase):
         self.assertIn("ops.some((o) => o[0] === 'clearUnsaved')", store)
         self.assertIn("running: true", store)
         batch = (COMPANION / 'src' / 'batch.js').read_text(encoding='utf-8')
-        self.assertIn("ops: [['clearUnsaved']]", batch)
+        self.assertIn("ops: [['clearUnsaved', keys]]", batch)
         self.assertNotIn('clearUnsaved', (COMPANION / 'src' / 'batch-list.js').read_text(encoding='utf-8'))
 
     def test_the_owner_readme_still_says_nothing_of_batches(self) -> None:

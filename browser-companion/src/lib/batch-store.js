@@ -162,7 +162,9 @@
       requeueSetAside(L) { return CB.requeueSetAside(L); },
       // "Clear the records still to save". Refused before any change while a
       // batch run holds the lease (applyIntent checks it, in the same turn).
-      clearUnsaved(L) { return CB.clearUnsaved(L); },
+      // Only the records the owner was asked about (`keys`, as the panel
+      // counted them): never "everything", so a record queued meanwhile stays.
+      clearUnsaved(L, keys) { return CB.clearUnsaved(L, undefined, Array.isArray(keys) ? keys : []); },
       // A record saved by hand with Capture: in its ledger too, so a batch
       // never downloads it again.
       manual(L, out) { noteManual(L, out); },

@@ -344,6 +344,28 @@ test('the clear button is there only with the switch on, asks with the numbers, 
   assert.match(p.batchEl('anc-status').textContent, /^Nothing to clear/);
 });
 
+test('Codex P2: records added while the question is open are kept; only the ones it counted are cleared', async () => {
+  const L0 = CB.newLedger(Date.parse('2026-11-01T00:00:00Z'));
+  CB.addRecords('ancestry', L0, [{ dbId: '90001', recordId: '1' }, { dbId: '90001', recordId: '2' }], 'file: a.ged');
+  CB.markDone(L0, '90001:2', 'b2');
+  const p = await openPanel({ url: ANC_URL, respond: answer,
+    storage: { batchDownloads: true, ancBatchLedger: L0 } });
+  await p.batchEl('anc-clear').fire('click');
+  await settle();
+  assert.match(p.batchEl('anc-clear-question').textContent, /^Remove 1 waiting from the Ancestry queue\?/);
+  // A GEDCOM imported (here, or in another window) before she answers.
+  const r = await p.worker.deliver({ type: 'fha-batch', id: 'other.1', site: 'ancestry',
+    ops: [['addRecords', [{ dbId: '90002', recordId: '7' }], 'file: b.ged', 'b.ged']] });
+  assert.ok(r.ok);
+  await p.batchEl('anc-clear-yes').fire('click');
+  await settle();
+  const L = p.storage.ancBatchLedger;
+  assert.deepStrictEqual(L.order, ['90001:2', '90002:7']);
+  assert.strictEqual(L.items['90002:7'].state, 'queued');
+  assert.match(p.batchEl('anc-status').textContent,
+    /^Cleared 1 record not yet saved\. 1 record added since you pressed Clear was kept\. /);
+});
+
 test('the queue is never cleared while a batch runs, in this window or another', async () => {
   // Another window holds the run.
   const lease = { owner: 'another-window', site: 'findagrave', until: Date.now() + 5 * 60 * 1000 };

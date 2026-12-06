@@ -1181,6 +1181,9 @@
       if (held.held) return say(siteName, RUNNING_ELSEWHERE, 'warn');
       const L = await refresh(siteName);
       const c = CB().unsavedCounts(L);
+      // Exactly the records counted in the question: "Yes" clears these and
+      // no others, so one queued while she reads it is never lost.
+      u.clearKeys = L.order.filter((k) => L.items[k] && !CB().isDone(L.items[k]));
       if (!c.total) {
         return say(siteName, 'Nothing to clear: no record is waiting, set aside or saved in part. ' +
           countsLine(L.order && L.order.length ? L : null));
@@ -1192,17 +1195,23 @@
     }
 
     async function clearQueue(siteName) {
-      ui[siteName].clearAsk.style.display = 'none';
+      const u = ui[siteName];
+      u.clearAsk.style.display = 'none';
       if (active) return say(siteName, RUNNING_HERE, 'warn');
-      const r = await ask({ type: 'fha-batch', site: siteName, ops: [['clearUnsaved']] });
+      const keys = Array.isArray(u.clearKeys) ? u.clearKeys : [];
+      u.clearKeys = null;
+      const r = await ask({ type: 'fha-batch', site: siteName, ops: [['clearUnsaved', keys]] });
       if (!r.ok) {
         if (r.running) return say(siteName, r.lease && r.lease.owner === me ? RUNNING_HERE : RUNNING_ELSEWHERE, 'warn');
         throw r.storage ? storageFailed('save', r.error) : new Error(r.error);
       }
       writeMirror(siteName, r.L);
       const c = r.results[0];
+      const kept = c.kept ? c.kept + (c.kept === 1 ? ' record' : ' records') + ' added since you pressed Clear ' +
+        (c.kept === 1 ? 'was' : 'were') + ' kept. ' : '';
       say(siteName, (c.total ? 'Cleared ' + c.total + ' record' + (c.total === 1 ? '' : 's') + ' not yet saved. '
-        : 'Nothing to clear. ') + countsLine(r.L), c.total ? 'ok' : '');
+        : 'Nothing was cleared: the records counted were saved meanwhile. ') + kept + countsLine(r.L),
+      c.total ? 'ok' : '');
     }
 
     // ── the box ──────────────────────────────────────────────────────────────
