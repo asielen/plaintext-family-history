@@ -853,6 +853,53 @@ class ReportRefreshTests(unittest.TestCase):
         self.assertIn(self.CENSUS, result.data['reread'])
         assert_matches_full_rebuild(self, self.root, self.config)
 
+    def correct_transcript_before_inputs_are_saved(self):
+        """Patch: the transcript is corrected after it was read and before
+        the record of what was read is saved."""
+        real = index._write_refresh_inputs
+        path = self.root / self.CENSUS_TEXT
+
+        def write(*args, **kwargs):
+            path.write_bytes(path.read_bytes() + b'\nCorrected while indexing.\n')
+            return real(*args, **kwargs)
+        return mock.patch.object(index, '_write_refresh_inputs', write)
+
+    def test_a_transcript_corrected_during_a_rebuild_is_read_next_time(self) -> None:
+        with self.correct_transcript_before_inputs_are_saved():
+            with contextlib.redirect_stdout(io.StringIO()):
+                index.build_index(self.root, self.config)
+        result = self.refresh()
+        self.assertIn(self.CENSUS, result.data['reread'])
+        assert_matches_full_rebuild(self, self.root, self.config)
+
+    def test_a_transcript_corrected_during_a_refresh_is_read_next_time(self) -> None:
+        path = self.root / self.CENSUS_TEXT
+        path.write_bytes(path.read_bytes() + b'\nFirst correction.\n')
+        with self.correct_transcript_before_inputs_are_saved():
+            self.assertIn(self.CENSUS, self.refresh().data['reread'])
+        result = self.refresh()
+        self.assertIn(self.CENSUS, result.data['reread'])
+        assert_matches_full_rebuild(self, self.root, self.config)
+
+    def refresh_stderr(self) -> str:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.refresh()
+        return err.getvalue()
+
+    def test_a_transcript_not_saved_as_utf8_is_warned_about_every_time(self) -> None:
+        (self.root / self.CENSUS_TEXT).write_bytes('Café on Main St.\n'.encode('cp1252'))
+        for attempt in range(3):
+            with self.subTest(attempt):
+                self.assertIn('is not valid UTF-8', self.refresh_stderr())
+        self.assertEqual(self.may_warn(), '1')
+
+    def test_a_places_file_that_will_not_read_is_warned_about_every_time(self) -> None:
+        (self.root / 'places' / 'places.yaml').write_bytes(b'name: not a list\n')
+        for attempt in range(3):
+            with self.subTest(attempt):
+                self.assertIn('places/places.yaml is not a YAML list', self.refresh_stderr())
+
     def test_attached_files_answer_as_the_rebuild_asks(self) -> None:
         # One listing per folder must give `resolve_path(...).exists()` and
         # `os.stat` for every shape of entry.

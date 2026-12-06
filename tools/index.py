@@ -829,7 +829,8 @@ def _parse_place_coords(place: dict) -> tuple[float | None, float | None, str | 
             f'the line and re-run `fha index`.')
 
 
-def _index_places(conn: sqlite3.Connection, archive_root: Path) -> list[str]:
+def _index_places(conn: sqlite3.Connection, archive_root: Path,
+                  printed: list | None = None) -> list[str]:
     """Index places/places.yaml → places tables. Returns warning lines.
 
     Warnings (bad coords shapes) are returned rather than printed so
@@ -846,21 +847,21 @@ def _index_places(conn: sqlite3.Connection, archive_root: Path) -> list[str]:
         with open(places_path, encoding='utf-8') as f:
             places = safe_load_yaml(f)
     except Exception as exc:
-        print(
-            f'WARNING: places/places.yaml could not be parsed ({exc}); '
-            'place registry will be empty until this is fixed.',
-            file=sys.stderr,
-        )
+        text = (f'WARNING: places/places.yaml could not be parsed ({exc}); '
+                'place registry will be empty until this is fixed.')
+        print(text, file=sys.stderr)
+        if printed is not None:
+            printed.append(text)
         return warnings
 
     if places is None:
         return warnings
     if not isinstance(places, list):
-        print(
-            'WARNING: places/places.yaml is not a YAML list; '
-            'place registry will be empty until this is fixed.',
-            file=sys.stderr,
-        )
+        text = ('WARNING: places/places.yaml is not a YAML list; '
+                'place registry will be empty until this is fixed.')
+        print(text, file=sys.stderr)
+        if printed is not None:
+            printed.append(text)
         return warnings
 
     for place in places:
@@ -1470,8 +1471,15 @@ def _index_source(
     on_decode_error=None,
     rec: dict | None = None,
     survivors: dict[str, str] | None = None,
+    text_stats: dict | None = None,
+    on_text_warning=None,
 ) -> None:
     """Index one source markdown file.
+
+    `text_stats`, when given, collects each transcript's time and size,
+    taken before its text is read (`refresh_index` compares them later).
+    `on_text_warning` is told of each warning this prints about a
+    transcript, so the index remembers a rebuild would print it again.
 
     `survivors` ({merged P-id: survivor}, `_merge_survivors`) is applied to
     every person this source names - its claims' `persons:`/`roles:` and its
@@ -1674,9 +1682,13 @@ def _index_source(
         # nothing to read, and skipping is the graceful answer - a full build on
         # the main archive fills it in.
         suffix = Path(file_path.replace('\\', '/')).suffix.lower()
-        if (role.strip().lower() in TEXT_COMPANION_ROLES
-                and suffix in TRANSCRIPT_TEXT_SUFFIXES
-                and resolved.exists()):
+        is_text = (role.strip().lower() in TEXT_COMPANION_ROLES
+                   and suffix in TRANSCRIPT_TEXT_SUFFIXES)
+        if is_text and text_stats is not None:
+            # Before the read: a correction saved while this runs then
+            # reads as changed next time, not as already read.
+            text_stats[f'{sid}\n{file_path}'] = _stat_key(resolved)
+        if is_text and resolved.exists():
             try:
                 dump_text = resolved.read_text(encoding='utf-8')
             except OSError:
@@ -1689,9 +1701,12 @@ def _index_source(
                 # index, leaving a current-schema cache with zero records that later
                 # readers accept as fresh. Skip the malformed dump with a named
                 # warning - the rest of the source still indexes.
-                print(f'WARNING: {file_path} is not valid UTF-8 and was skipped for '
-                      'transcript search - re-save it as UTF-8, then re-run '
-                      '`fha index`.', file=sys.stderr)
+                warning = (f'WARNING: {file_path} is not valid UTF-8 and was skipped '
+                           'for transcript search - re-save it as UTF-8, then re-run '
+                           '`fha index`.')
+                print(warning, file=sys.stderr)
+                if on_text_warning is not None:
+                    on_text_warning(warning)
                 dump_text = ''
             if dump_text.strip():
                 conn.execute(
@@ -2572,6 +2587,11 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # --changed` picks it up. Taken after the read, its new time would be
     # stamped in beside the old content and the index would look fresh.
     manifest_before_read = None if preview else record_path_manifest(archive_root)
+    # Warnings printed straight to stderr (a places.yaml that will not
+    # parse, a transcript not saved as UTF-8): they count as warnings too.
+    printed_warnings: list[str] = []
+    # Each transcript's time and size, taken as it is read.
+    text_stats: dict = {}
     # The files outside the record folders, taken before the read for the
     # same reason (`refresh_index` compares against them).
     outside_before_read = None if preview else _outside_md_snapshot(archive_root)
@@ -2580,7 +2600,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
         with conn:
             # Places. Coord-shape warnings are collected (not printed) so they
             # ride the Result to whichever front door ran the build.
-            place_warnings = _index_places(conn, archive_root)
+            place_warnings = _index_places(conn, archive_root, printed_warnings)
             if verbose:
                 print('  indexed places')
 
@@ -2621,7 +2641,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
                 for path in walk_files(sources_root, suffix='.md', on_error=on_error):
                     _index_source(conn, path, archive_root, fha_config,
                                   link_alias_map, on_parse_error, on_decode_error,
-                                  survivors=survivors)
+                                  survivors=survivors, text_stats=text_stats,
+                                  on_text_warning=printed_warnings.append)
                     source_count += 1
             if verbose:
                 print(f'  indexed {source_count} source files')
@@ -2682,7 +2703,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # rebuild that can see the folder.
     if not preview:
         write_path_manifest(index_manifest_path(archive_root), manifest_before_read)
-        _write_refresh_inputs(archive_root, fha_config, outside_before_read[0])
+        _write_refresh_inputs(archive_root, outside_before_read[0], text_stats)
 
     # `fha index` is the one command every workflow runs right after editing
     # fha.yaml, so it is the earliest place a roots: change that orphaned
@@ -2744,7 +2765,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # without failing it - the human must SEE that a hand-edited line was
     # skipped, a folder went unread, or a claims block was dropped.
     warned = bool(place_warnings or roots_warnings or unreadable_warnings
-                  or parse_warnings)
+                  or parse_warnings or printed_warnings)
     # Kept in the index, so `fha report` knows whether a rebuild would say
     # anything a targeted update cannot (`refresh_index`). A failed write
     # leaves no answer, which reads as "might warn".
@@ -2977,7 +2998,8 @@ def upsert_source(
             # row-for-row equivalence contract, round-2 finding 8).
             link_alias_map = _resolve_map_from_aliases(conn, record_types=('P', 'L'))
             _index_source(conn, found, archive_root, fha_config, link_alias_map,
-                          recorder, rec=rec, survivors=_merge_survivors(conn))
+                          recorder, rec=rec, survivors=_merge_survivors(conn),
+                          on_text_warning=recorder)
             # Re-scan citations for the re-indexed source file (resolving stems),
             # with the map refreshed to include this source's reinserted stems.
             _index_citations_for_file(
@@ -3124,14 +3146,19 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
         plan = None if unreadable or orphaned else _refresh_plan(
             archive_root, fha_config, db_path, stored, outside)
         if plan is not None:
-            paths, citation_paths = plan
+            paths, citation_paths, texts = plan
+            reread_texts: dict = {}
             result = update_index(archive_root, fha_config, changed=True,
-                                  paths=paths, citation_paths=citation_paths)
+                                  paths=paths, citation_paths=citation_paths,
+                                  text_stats=reread_texts)
             if result.data.get('mode') == 'full':
                 return result
             if not result.messages:
                 if result.exit_code == EXIT_CLEAN:
-                    _write_refresh_inputs(archive_root, fha_config, outside)
+                    # Every time and size here was taken before its file
+                    # was read, so a change saved meanwhile shows next time.
+                    texts.update(reread_texts)
+                    _write_refresh_inputs(archive_root, outside, texts)
                 return result
     return build_index(archive_root, fha_config)
 
@@ -3272,23 +3299,23 @@ class _AttachedFiles:
         return [st.st_mtime_ns, st.st_size]
 
 
-def _write_refresh_inputs(archive_root: Path, fha_config: dict,
-                          outside: dict[str, list[int]]) -> None:
-    """Store what the index read outside the record files: the other `.md`
-    files (`_outside_md_snapshot`, taken before the read), each transcript's
-    time and size, and whether the archive is a working copy. A failed
-    write leaves no file, which `refresh_index` reads as "rebuild"."""
-    db_path = Path(archive_root) / '.cache' / 'index.sqlite'
+def _stat_key(path) -> list[int] | None:
+    """[mtime_ns, size] of a file, or None when it cannot be read."""
     try:
-        files = _AttachedFiles(Path(archive_root), fha_config)
-        conn = sqlite3.connect(str(db_path))
-        try:
-            texts = {f'{sid}\n{fp}': files.stat_key(fp)
-                     for sid, fp, role in conn.execute(
-                         'SELECT source_id, path, role FROM source_files')
-                     if _is_text_companion(fp, role)}
-        finally:
-            conn.close()
+        st = os.stat(path)
+    except OSError:
+        return None
+    return [st.st_mtime_ns, st.st_size]
+
+
+def _write_refresh_inputs(archive_root: Path, outside: dict[str, list[int]],
+                          texts: dict) -> None:
+    """Store what the index read outside the record files: the other `.md`
+    files (`_outside_md_snapshot`) and each transcript's time and size, both
+    taken before the files were read, and whether the archive is a working
+    copy. A failed write leaves no file, which `refresh_index` reads as
+    "rebuild"."""
+    try:
         payload = {'version': _REFRESH_INPUTS_VERSION,
                    'working_copy': is_working_copy(archive_root),
                    'md': outside, 'texts': texts}
@@ -3296,7 +3323,7 @@ def _write_refresh_inputs(archive_root: Path, fha_config: dict,
         tmp = path.with_name(path.name + '.tmp')
         tmp.write_text(json.dumps(payload), encoding='utf-8')
         os.replace(tmp, path)
-    except (OSError, sqlite3.Error, ValueError):
+    except (OSError, ValueError):
         try:
             _refresh_inputs_path(archive_root).unlink()
         except OSError:
@@ -3316,10 +3343,12 @@ def _read_refresh_inputs(archive_root: Path) -> dict | None:
 
 
 def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: dict,
-                  outside: dict[str, list[int]]) -> tuple[list[str], set[str]] | None:
+                  outside: dict[str, list[int]],
+                  ) -> tuple[list[str], set[str], dict] | None:
     """What `update_index` must read besides the changed records, so the
     index ends as a rebuild would: (record paths to re-read, other `.md`
-    files whose links to re-read). None when only a rebuild will do."""
+    files whose links to re-read, each transcript's time and size now,
+    taken before anything is read). None when only a rebuild will do."""
     if stored.get('working_copy') != is_working_copy(archive_root):
         return None
     paths: set[str] = set()
@@ -3337,20 +3366,21 @@ def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: d
         return None
     files = _AttachedFiles(archive_root, fha_config)
     texts = stored['texts']
+    texts_now: dict = {}
     check_disk = not stored['working_copy']
     changed_sids: set[str] = set()
     try:
         source_paths = dict(conn.execute('SELECT id, path FROM sources'))
         for sid, file_path, role, on_disk in conn.execute(
                 'SELECT source_id, path, role, exists_on_disk FROM source_files'):
-            if sid in changed_sids:
-                continue
-            if check_disk and (1 if files.exists(file_path) else 0) != on_disk:
-                changed_sids.add(sid)
-            elif _is_text_companion(file_path, role):
+            if _is_text_companion(file_path, role):
                 key = f'{sid}\n{file_path}'
-                if key not in texts or texts[key] != files.stat_key(file_path):
+                texts_now[key] = files.stat_key(file_path)
+                if key not in texts or texts[key] != texts_now[key]:
                     changed_sids.add(sid)
+            if (check_disk and sid not in changed_sids
+                    and (1 if files.exists(file_path) else 0) != on_disk):
+                changed_sids.add(sid)
     except sqlite3.Error:
         return None
     finally:
@@ -3358,7 +3388,7 @@ def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: d
     for sid in changed_sids:
         if sid in source_paths:
             paths.add(_posix(source_paths[sid]))
-    return sorted(paths), citation_paths
+    return sorted(paths), citation_paths, texts_now
 
 
 # Top-level record folders a targeted update re-reads, and what each holds.
@@ -3970,6 +4000,7 @@ def _apply_targeted(
     conn: sqlite3.Connection, archive_root: Path, fha_config: dict,
     work: dict[str, str], stored_manifest: dict[str, float] | None,
     on_parse_error=None, on_decode_error=None, citation_only=(),
+    text_stats: dict | None = None, on_text_warning=None,
 ) -> dict:
     """Bring the index up to date for the files in `work` inside the caller's
     open transaction. Returns what was read and why, and the path-manifest
@@ -4070,7 +4101,8 @@ def _apply_targeted(
             continue
         native = _native(rel)
         _index_source(conn, path, root, fha_config, new_pl, on_parse_error,
-                      on_decode_error, survivors=new_survivors)
+                      on_decode_error, survivors=new_survivors,
+                      text_stats=text_stats, on_text_warning=on_text_warning)
         for (sid,) in conn.execute('SELECT id FROM sources WHERE path=?', (native,)):
             if known_sources.get(sid, native) != native:
                 raise _FullRebuildNeeded(f'two source records share the id {sid}')
@@ -4148,7 +4180,7 @@ def _apply_targeted(
 def update_index(
     archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
     paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
-    citation_paths=(),
+    citation_paths=(), text_stats: dict | None = None,
 ) -> Result:
     """Bring the index up to date for some records instead of rebuilding it.
 
@@ -4168,7 +4200,8 @@ def update_index(
 
     `citation_paths` are other `.md` files (archive-relative, outside the
     record folders) whose links are read again, as the rebuild's citation
-    scan reads them (`refresh_index`).
+    scan reads them (`refresh_index`); `text_stats` collects the time and
+    size of each transcript re-read, taken before the read.
 
     Afterwards the index counts as fresh for what was read, and stays stale
     for any other file edited meanwhile (its manifest entry is not touched).
@@ -4268,6 +4301,7 @@ def update_index(
 
     parse_warnings: list[tuple[str, str, str]] = []
     undecodable: list[Path] = []
+    printed: list[str] = []
     # A preview opens the file as it is: `_get_db` would first run the
     # schema script, a write the rollback below cannot undo.
     conn = sqlite3.connect(str(db_path)) if dry_run else _get_db(archive_root / '.cache')
@@ -4278,12 +4312,13 @@ def update_index(
                 conn, archive_root, fha_config, work, stored,
                 _parse_error_recorder(parse_warnings, archive_root),
                 undecodable_file_recorder(undecodable),
-                citation_only={_posix(r) for r in citation_paths})
+                citation_only={_posix(r) for r in citation_paths},
+                text_stats=text_stats, on_text_warning=printed.append)
         except _FullRebuildNeeded as need:
             conn.rollback()
             conn.close()
             return full(need.reason)
-        if parse_warnings or undecodable:
+        if parse_warnings or undecodable or printed:
             _note_index_may_warn(conn)
         if dry_run:
             conn.rollback()
