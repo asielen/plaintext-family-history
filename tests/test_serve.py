@@ -2584,6 +2584,45 @@ class SlowArchiveTests(_ServeCase):
             self.wait_for_build()
             self.assertEqual(len(calls), 3)
 
+    def test_review_never_shows_a_queue_read_while_another_command_rebuilds_the_index(self):
+        # A full `fha index` run elsewhere (here on a thread, as another
+        # process would) empties the tables without touching serve's own
+        # guards. /review must say the index is being brought up to date,
+        # never "the queue is clear".
+        expected = len(serve.gather_review(self.state)['items'])
+        self.assertGreater(expected, 0)
+        real = index_mod._index_places
+        rebuilding = threading.Event()
+
+        def slow(*a, **kw):
+            rebuilding.set()
+            time.sleep(4)
+            return real(*a, **kw)
+
+        with mock.patch.object(index_mod, '_index_places', slow), \
+                mock.patch.object(serve, '_INDEX_WAIT_SECONDS', 0.5):
+            other = threading.Thread(target=index_mod.build_index,
+                                     args=(self.root, self.config), daemon=True)
+            other.start()
+            self.assertTrue(rebuilding.wait(20))
+            answers = []
+            for _ in range(2):
+                self.state._review_memo = None      # nothing kept to fall back on
+                s, d, _h = self.req('GET', '/review')
+                answers.append((s, d))
+                time.sleep(0.5)
+            other.join(60)
+            self.wait_for_build()
+        for s, d in answers:
+            self.assertNotIn(b'the queue is clear', d)
+            self.assertNotIn(b'data-wb-counts="review">0<', d)
+            self.assertEqual(s, 503, d[:300])
+            self.assertIn(b'being brought up to date', d)
+        self.state._last_build_seconds = None
+        s, d, _h = self.req('GET', '/review')
+        self.assertEqual(s, 200)
+        self.assertIn(f'data-wb-counts="review">{expected}<'.encode(), d)
+
     def test_review_never_reads_the_index_while_a_build_rebuilds_it(self):
         import claim as claim_mod
         expected_before = len(serve.gather_review(self.state)['items'])

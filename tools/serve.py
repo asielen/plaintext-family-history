@@ -84,6 +84,7 @@ import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -129,6 +130,8 @@ from _lib import (  # noqa: E402
     yaml_inline,)
 from _lib import (  # noqa: E402 - one long run at a time
     heavy_run_busy_text, heavy_run_lock_or_busy, heavy_run_lock_or_refusal)
+from _lib import (  # noqa: E402 - a look at the lock file, never taking it
+    _heavy_run_read, _heavy_run_stale_reason, heavy_run_lock_path)
 
 configure_utf8_stdout()
 
@@ -1208,8 +1211,11 @@ def _cached_review_data(state: ServeState, wait: float | None = None) -> dict:
     (`state._full_reindexes`, `state._reindexing`), the result is thrown
     away and it gathers again, as a page build throws its pages away.
 
-    `wait` bounds the wait for the index, in seconds (None: as long as it
-    takes). When it runs out, `_IndexBusy` is raised: the page says the
+    The same holds for a rebuild serve did not start (`fha index` in a
+    terminal): `_index_settled` sees it, before and after the gather.
+
+    `wait` bounds the wait for the index, in seconds (None: up to
+    `_INDEX_WAIT_LONGEST`). When it runs out, `_IndexBusy` is raised: the page says the
     index is being brought up to date instead of hanging for minutes."""
     deadline = None if wait is None else time.monotonic() + wait
     while True:
@@ -1233,7 +1239,7 @@ def _cached_review_data(state: ServeState, wait: float | None = None) -> dict:
                 continue
             data = gather_review(state)
             if (state._full_reindexes != rebuilds or state._reindexing
-                    or not state._index_ready.is_set()):
+                    or not state._index_ready.is_set() or not _index_settled(state)):
                 continue   # read while the index was rebuilt: gather again
             with state._memo_lock:
                 state._review_memo = (key, data)
@@ -1250,19 +1256,76 @@ class _IndexBusy(Exception):
 _INDEX_WAIT_SECONDS = 5.0
 
 
+# With no deadline (the page build's own count, the start-up banner), how
+# long to wait at most for an index another command is rebuilding.
+_INDEX_WAIT_LONGEST = 120.0
+
+
 def _wait_for_index(state: ServeState, deadline: float | None) -> bool:
-    """Wait until no page build is checking the index and no full index
-    rebuild is running, or until `deadline` (monotonic; None: no limit).
-    False when it ran out."""
-    def left() -> float | None:
-        return None if deadline is None else max(0.0, deadline - time.monotonic())
+    """Wait until no page build is checking the index, no full index
+    rebuild is running in serve, and the index is not being emptied and
+    refilled by anything else (`_index_settled`), or until `deadline`
+    (monotonic; None: up to `_INDEX_WAIT_LONGEST`). False when it ran out."""
+    if deadline is None:
+        deadline = time.monotonic() + _INDEX_WAIT_LONGEST
+
+    def left() -> float:
+        return max(0.0, deadline - time.monotonic())
     if not state._index_ready.wait(left()):
         return False
-    t = left()
-    if not state.index_lock.acquire(timeout=-1 if t is None else t):
+    if not state.index_lock.acquire(timeout=left()):
         return False
     state.index_lock.release()
+    while not _index_settled(state):
+        if left() <= 0:
+            return False
+        time.sleep(min(0.25, left()))
     return True
+
+
+def _index_settled(state: ServeState) -> bool:
+    """False while the index may be half-built by something serve does not
+    run itself: `fha index` in a terminal (the review-claims skill runs one
+    after registering a place) empties the tables and refills them, and a
+    queue read then says "nothing waiting".
+
+    Three signs, each checked without waiting or taking anything: another
+    process holds the heavy-run lock for `fha index`; the index file is
+    unreadable or lacks its tables; or it has no sources while the
+    archive's sources/ folder has records (the refill is not committed yet).
+    An index that was never built counts as settled: nothing is mid-refill.
+    """
+    root = state.archive_root
+    lock = heavy_run_lock_path(root)
+    raw, holder = _heavy_run_read(lock)
+    if (raw is not None and holder and holder.get('command') == 'fha index'
+            and holder.get('pid') != os.getpid()
+            and _heavy_run_stale_reason(lock, holder) is None):
+        return False
+    db = root / '.cache' / 'index.sqlite'
+    if not db.is_file():
+        # Never built: nothing is half-filled, and the gather reads an empty
+        # queue as before (the next page build makes the index).
+        return True
+    try:
+        conn = sqlite3.connect(str(db), timeout=1)
+        try:
+            has_sources = conn.execute('SELECT EXISTS(SELECT 1 FROM sources)').fetchone()[0]
+            conn.execute('SELECT 1 FROM claims LIMIT 1').fetchall()
+            conn.execute('SELECT 1 FROM persons LIMIT 1').fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+    return bool(has_sources) or not _has_a_record(root / 'sources')
+
+
+def _has_a_record(base: Path) -> bool:
+    """Whether any `.md` file sits under `base` (stops at the first)."""
+    for _dirpath, _dirs, files in os.walk(base):
+        if any(f.endswith('.md') for f in files):
+            return True
+    return False
 
 
 def _cached_review_count(state: ServeState) -> int:

@@ -531,16 +531,24 @@ class ServeTests(_ArchiveCase):
         build.assert_not_called()
 
     def test_review_page_is_not_blocked(self) -> None:
+        # `fha index` in a terminal empties and refills the index: /review
+        # answers at once that it is being brought up to date, and never
+        # draws a queue read from those half-filled tables (#692 audit).
         self._old_snapshot()
         port = self._http()
 
         def render(handler, template, data, **kw):
             handler._send(200, b'review page', 'text/html; charset=utf-8')
 
-        with mock.patch.object(self.serve, 'gather_review', return_value={'items': []}), \
-                mock.patch.object(self.serve._Handler, '_render_page', render):
+        with mock.patch.object(self.serve, 'gather_review', return_value={'items': []}) as gather, \
+                mock.patch.object(self.serve._Handler, '_render_page', render), \
+                mock.patch.object(self.serve, '_INDEX_WAIT_SECONDS', 0.5):
+            started = time.monotonic()
             status, body = self._get(port, '/review')
-        self.assertEqual((status, body), (200, b'review page'))
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(status, 503)
+        self.assertIn(b'being brought up to date', body)
+        gather.assert_not_called()
 
     def test_no_pages_yet_says_to_reload_later(self) -> None:
         port = self._http()
