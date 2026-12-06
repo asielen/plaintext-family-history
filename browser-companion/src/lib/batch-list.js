@@ -186,7 +186,8 @@
     const outstanding = all.waiting + all.setAside + all.partial;
     el(doc, 'p', { className: 'summary', textContent: outstanding
       ? 'Still to save: ' + countsLine(all)
-      : 'Nothing waiting. Every record queued has been saved (' + plural(all.done, 'record', 'records') + ').' }, rootEl);
+      : all.done ? 'Nothing waiting. Every record queued has been saved (' + plural(all.done, 'record', 'records') + ').'
+        : 'Nothing waiting. No records are queued.' }, rootEl);
     for (const s of lists) {
       const sec = el(doc, 'section', { className: 'site' }, rootEl);
       el(doc, 'h2', { textContent: s.name }, sec);

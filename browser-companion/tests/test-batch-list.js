@@ -181,9 +181,14 @@ test('an empty or missing queue says "Nothing waiting"', () => {
   const doc = makeDoc();
   const root = doc.els['batch-list'];
   BL.render(doc, root, ['newspapers', 'ancestry', 'familysearch', 'findagrave'].map((s) => BL.siteList(CB, s)), false);
-  assert.match(root.textContent, /^Nothing waiting\./);
+  assert.match(root.textContent, /^Nothing waiting\. No records are queued\./);
   assert.deepStrictEqual(headings(root, 'h2'), ['Newspapers.com', 'Ancestry', 'FamilySearch', 'Find a Grave']);
   assert.strictEqual(links(root).length, 0);
+  // Only done ones left: said so, with how many, and the done one not listed.
+  const doneOnly = ledger({ 7: { memorialId: '7', title: 'Saved', state: 'done' } });
+  BL.render(doc, root, [BL.siteList(CB, 'findagrave', doneOnly)], false);
+  assert.match(root.textContent, /^Nothing waiting\. Every record queued has been saved \(1 record\)\./);
+  assert.doesNotMatch(root.textContent, /Saved/);
 });
 
 // ── the page, booted as the browser boots it ────────────────────────────────

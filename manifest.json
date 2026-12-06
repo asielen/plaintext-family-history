@@ -461,7 +461,7 @@
     {
       "path": ".fha/browser-companion/src/lib/batch-list.js",
       "category": "operating",
-      "sha256": "bd53e0d2cfd56ecde2ca35d59f060636cc8f0f963d094ec6fd350be1c33499e6",
+      "sha256": "8f68ea97e43400b45499bb7c375a148963158f3758272af03b9c5fe99937b8a9",
       "spec_version": "2.65",
       "src": "browser-companion/src/lib/batch-list.js"
     },
