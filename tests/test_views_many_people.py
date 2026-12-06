@@ -116,8 +116,8 @@ class SeveralPeopleTests(_ArchiveCase):
         root = self.make_archive()
         for kind, fn, ids in self.KINDS:
             with self.subTest(kind=kind), \
-                    mock.patch.object(_lib, 'newest_record_mtime',
-                                      wraps=_lib.newest_record_mtime) as fresh, \
+                    mock.patch.object(_lib, 'record_freshness_snapshot',
+                                      wraps=_lib.record_freshness_snapshot) as fresh, \
                     mock.patch.object(_lib, 'record_manifest_is_stale',
                                       wraps=_lib.record_manifest_is_stale) as manifest, \
                     mock.patch.object(views, 'link_writer',
@@ -226,8 +226,8 @@ class RefreshAroundTests(_ArchiveCase):
         self.assertEqual(after[susan], _snapshot(untouched)[susan])
 
     def test_one_freshness_check_and_one_link_writer(self):
-        with mock.patch.object(_lib, 'newest_record_mtime',
-                               wraps=_lib.newest_record_mtime) as fresh, \
+        with mock.patch.object(_lib, 'record_freshness_snapshot',
+                               wraps=_lib.record_freshness_snapshot) as fresh, \
                 mock.patch.object(views, 'link_writer', wraps=views.link_writer) as writer:
             result, _, err = _run(views.run_refresh, self.root, around=[THOMAS], degrees=2)
         self.assertEqual(result.exit_code, EXIT_CLEAN, err)
