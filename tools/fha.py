@@ -7,14 +7,19 @@ runnable standalone (e.g. python tools/lint.py --root …).
 
 This file is intentionally thin - just a dispatcher.  All logic lives in the
 individual tool modules.  Adding a new tool: implement it in tools/newtool.py
-with a register(subs) function, then add one import + one register() call here.
+with a register(subs) function, then add its command name(s) to COMMANDS and
+TOOL_MODULES here.
+
+`fha <command>` imports only the module that registers <command>: agents and
+skills run fha dozens of times a session, and importing all ~40 tools (with
+jinja2, PIL, http.server behind them) cost every call about half a second
+before it did any work. `fha`, `fha --help` and build_commands_doc.py still
+build the full parser, so the command list and docs/COMMANDS.md are unchanged.
 """
 
 from __future__ import annotations
 
-import difflib
 import sys
-import traceback
 from pathlib import Path
 
 # Make sure sibling tool modules are importable when this file is run directly
@@ -30,6 +35,55 @@ COMMANDS = (
     'working-copy',
     'normalize-links', 'backup', 'reconcile', 'media', 'reorganize',
 )
+
+# Each tool module and the command name(s) its register() adds, in the order
+# the full parser registers them (that order is the `fha --help` list and the
+# docs/COMMANDS.md order). tests/test_fha_dispatch.py checks every module still
+# registers exactly these names, so the table cannot drift from the tools.
+TOOL_MODULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ('id', ('id',)),
+    ('index', ('index',)),
+    ('lint', ('lint', 'check')),
+    ('stubs', ('stubs',)),
+    ('views', ('views',)),
+    ('doctor', ('doctor',)),
+    ('find', ('find', 'search')),
+    ('relate', ('relate',)),
+    ('metrics', ('metrics',)),
+    ('compare', ('compare',)),
+    ('anniversaries', ('calendar',)),
+    ('dates', ('date',)),
+    ('repositories', ('repositories',)),
+    ('photoindex', ('photoindex',)),
+    ('xref', ('xref',)),
+    ('cooccur', ('cooccur',)),
+    ('report', ('report',)),
+    ('packet', ('packet',)),
+    ('places', ('places',)),
+    ('gedcom', ('gedcom',)),
+    ('wikitree', ('wikitree',)),
+    ('process', ('process',)),
+    ('capture', ('capture',)),
+    ('convert_mining', ('convert-mining',)),
+    ('claim', ('claim',)),
+    ('confirm', ('confirm',)),
+    ('person', ('person',)),
+    ('source', ('source',)),
+    ('event', ('event',)),
+    ('site', ('site',)),
+    ('serve', ('serve',)),
+    ('scaffold', ('install', 'update-tools')),
+    ('working_copy', ('working-copy',)),
+    ('normalize_links', ('normalize-links',)),
+    ('backup', ('backup',)),
+    ('reconcile', ('reconcile',)),
+    ('media', ('media',)),
+    ('reorganize', ('reorganize',)),
+)
+
+COMMAND_MODULES: dict[str, str] = {
+    name: module for module, names in TOOL_MODULES for name in names
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -101,6 +155,7 @@ def _load_site_module():
 
 def _unknown_command_exit(command: str) -> int:
     """Print a friendly unknown-command message with a close-match suggestion."""
+    import difflib
     match = difflib.get_close_matches(command, COMMANDS, n=1)
     if match:
         print(
@@ -204,12 +259,9 @@ def _intercept_doctor(argv: list[str]) -> int | None:
 
     doctor.py guards its own `import yaml` so it can report a missing-PyYAML
     health check cleanly on a fresh machine.  But normal dispatch in main()
-    imports every other tool module (id, index, lint, stubs, views, find)
-    before doctor.py gets a turn, and those modules import _lib - which
-    imports yaml unconditionally - so a missing PyYAML would crash on one of
-    those imports before doctor's guard ever runs.  Intercept 'doctor' here,
-    before any of those imports happen, and hand off straight to doctor.py's
-    own entry point.
+    requires PyYAML before it builds a parser, so a missing PyYAML would stop
+    there before doctor's guard ever runs.  Intercept 'doctor' here, before
+    that check, and hand off straight to doctor.py's own entry point.
 
     Returns an exit code when the command is doctor, or None to let normal
     argparse handling proceed.
@@ -263,7 +315,7 @@ def _intercept_scaffold(argv: list[str]) -> int | None:
 
     scaffold.py only needs stdlib (json, shutil, pathlib) and never imports
     PyYAML.  Without this intercept a user on a fresh machine (PyYAML not yet
-    installed) hits the ModuleNotFoundError at the bulk-import block below
+    installed) hits the ModuleNotFoundError at main()'s PyYAML check
     before `fha install` gets a chance to run - which is the very command they
     need to run in order to satisfy that dependency.
 
@@ -455,7 +507,7 @@ def _intercept_claim_new(argv: list[str]) -> int | None:
             and not any(t.startswith('--root=') for t in subargv):
         subargv += ['--root', global_root]
     args = build_claim_new_parser().parse_args(subargv)
-    return args.func(args)
+    return _run(args)
 
 
 def _intercept_process_refile(argv: list[str]) -> int | None:
@@ -528,102 +580,66 @@ def _intercept_process_refile(argv: list[str]) -> int | None:
             and not any(t.startswith('--root=') for t in subargv):
         subargv += ['--root', global_root]
     args = build_process_refile_parser().parse_args(subargv)
-    return args.func(args)
+    return _run(args)
 
 
-def build_full_parser() -> argparse.ArgumentParser:
-    """The complete `fha` parser with every subcommand registered.
+def _load_register(module: str):
+    """Import one tool module and return its register() function."""
+    if module == 'site':
+        # 'site' shadows Python's stdlib site module (already cached in
+        # sys.modules at interpreter startup), so `import site` would find the
+        # wrong module. Load tools/site.py by path under a private name.
+        return _load_site_module().register
+    import importlib
+    return importlib.import_module(module).register
+
+
+def build_full_parser(command: str | None = None) -> argparse.ArgumentParser:
+    """The `fha` parser with every subcommand registered.
 
     main() parses with it, and build_commands_doc.py walks it to write
     docs/COMMANDS.md, so the command reference is always the CLI itself.
+
+    With `command`, only the module that registers that command is imported
+    and registered: the parse of `fha find ...` needs nothing else, and the
+    other tools' imports were most of every call's startup time. The
+    subparser that results is the same one the full parser holds, so its
+    --help, errors and defaults are unchanged.
     """
-    # Lazy imports: kept inside this function (called from main) for the
-    # reason main() gives: one broken tool must not stop the others loading.
-    from id import register as id_register
-    from index import register as index_register
-    from lint import register as lint_register
-    from stubs import register as stubs_register
-    from views import register as views_register
-    from doctor import register as doctor_register
-    from find import register as find_register
-    from relate import register as relate_register
-    from metrics import register as metrics_register
-    from compare import register as compare_register
-    from anniversaries import register as calendar_register
-    from dates import register as date_register
-    from repositories import register as repositories_register
-    from photoindex import register as photoindex_register
-    from xref import register as xref_register
-    from cooccur import register as cooccur_register
-    from report import register as report_register
-    from packet import register as packet_register
-    from places import register as places_register
-    from gedcom import register as gedcom_register
-    from wikitree import register as wikitree_register
-    from process import register as process_register
-    from capture import register as capture_register
-    from convert_mining import register as convert_mining_register
-    from claim import register as claim_register
-    from confirm import register as confirm_register
-    from person import register as person_register
-    from source import register as source_register
-    from event import register as event_register
-    from serve import register as serve_register
-    from scaffold import register as scaffold_register
-    from working_copy import register as working_copy_register
-    from normalize_links import register as normalize_links_register
-    from backup import register as backup_register
-    from reconcile import register as reconcile_register
-    from media import register as media_register
-    from reorganize import register as reorganize_register
-    # 'site' shadows Python's stdlib site module (already cached in
-    # sys.modules at interpreter startup), so `from site import …` would
-    # find the wrong module. Load tools/site.py by path under a private name.
-    site_register = _load_site_module().register
+    # Imports stay inside this function (called from main) for the reason
+    # main() gives: one broken tool must not stop the others loading.
+    if command is not None:
+        modules = [COMMAND_MODULES[command]]
+    else:
+        modules = [module for module, _names in TOOL_MODULES]
+    registers = [_load_register(module) for module in modules]
 
     parser = build_parser()
     subs = parser.add_subparsers(dest='command', metavar='COMMAND')
-
-    id_register(subs)
-    index_register(subs)
-    lint_register(subs)
-    stubs_register(subs)
-    views_register(subs)
-    doctor_register(subs)
-    find_register(subs)
-    relate_register(subs)
-    metrics_register(subs)
-    compare_register(subs)
-    calendar_register(subs)
-    date_register(subs)
-    repositories_register(subs)
-    photoindex_register(subs)
-    xref_register(subs)
-    cooccur_register(subs)
-    report_register(subs)
-    packet_register(subs)
-    places_register(subs)
-    gedcom_register(subs)
-    wikitree_register(subs)
-    process_register(subs)
-    capture_register(subs)
-    convert_mining_register(subs)
-    claim_register(subs)
-    confirm_register(subs)
-    person_register(subs)
-    source_register(subs)
-    event_register(subs)
-    site_register(subs)
-    serve_register(subs)
-    scaffold_register(subs)  # adds both 'install' and 'update-tools'
-    working_copy_register(subs)
-    normalize_links_register(subs)
-    backup_register(subs)
-    reconcile_register(subs)
-    media_register(subs)
-    reorganize_register(subs)
+    for register in registers:
+        register(subs)
     return parser
 
+
+def _wants_top_level_help(argv: list[str]) -> bool:
+    """True when -h/--help comes before the command word (`fha -h find`):
+    argparse then prints the top-level help, which must list every command."""
+    for tok in argv:
+        if tok in ('-h', '--help'):
+            return True
+        if tok in COMMAND_MODULES:
+            return False
+    return False
+
+
+
+def _run(args) -> int | None:
+    """Run a parsed command. A `--dry-run` writes nothing, so the scan
+    caches `_lib` keeps in `.cache/` are read but not saved."""
+    if getattr(args, 'dry_run', False):
+        import _lib
+        _lib.keep_scan_caches_read_only()
+    return args.func(args)
 
 def main(argv: list[str] | None = None) -> int:
     """
@@ -663,13 +679,13 @@ def main(argv: list[str] | None = None) -> int:
         if result is not None:
             return result
 
-        # Likewise, intercept 'doctor' before the bulk tool imports below so its
+        # Likewise, intercept 'doctor' before the PyYAML check below so its
         # guarded yaml check (see _intercept_doctor docstring) gets first crack.
         result = _intercept_doctor(argv_list)
         if result is not None:
             return result
 
-        # Intercept 'install' and 'update-tools' before the bulk imports below.
+        # Intercept 'install' and 'update-tools' before the PyYAML check below.
         # scaffold.py uses only stdlib (json, shutil, pathlib) - it does not need
         # PyYAML.  Without this intercept a user on a fresh machine (PyYAML not yet
         # installed) hits a ModuleNotFoundError before `fha install` can run.
@@ -695,7 +711,18 @@ def main(argv: list[str] | None = None) -> int:
         if result is not None:
             return result
 
-        parser = build_full_parser()
+        # Every remaining command needs PyYAML. Importing all the tools used
+        # to surface a missing one here (some import yaml directly); with one
+        # tool imported, ask for it outright so the install hint below still
+        # fires instead of a confused failure deep inside the command.
+        import yaml  # noqa: F401
+
+        # Import only the named command's module; with no command (or a
+        # top-level -h before it) build the full parser so the help lists all.
+        if command is not None and not _wants_top_level_help(argv_list):
+            parser = build_full_parser(command)
+        else:
+            parser = build_full_parser()
 
         args = parser.parse_args(argv_list)
         debug = bool(getattr(args, 'debug', False))
@@ -731,7 +758,7 @@ def main(argv: list[str] | None = None) -> int:
                     flush=True,
                 )
 
-        return args.func(args) or 0
+        return _run(args) or 0
     except SystemExit:
         raise
     except ModuleNotFoundError as e:
@@ -753,6 +780,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 3
         if debug:
+            import traceback
             traceback.print_exc()
         else:
             print(
@@ -764,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     except Exception as e:  # noqa: BLE001 - top-level guard for CLI users
         if debug:
+            import traceback
             traceback.print_exc()
         else:
             print(
