@@ -295,7 +295,8 @@ async function settle() { for (let i = 0; i < 20; i++) await tick(); }
 // `respond(msg, tab)` plays the content script: return a value, or a promise
 // to hold the answer back. `host` makes the archive connection answer.
 // `seenIt` is the Seen It add-on: { 'img:…': 'filed' | 'captured' |
-// { state, sid } } it knows, or undefined when it is not installed.
+// { state, sid } } it knows, undefined when it is not installed, or 'off'
+// when it is installed but not in Advanced mode.
 // `fullPage` replaces the newspaper page download (to hold it back, or to
 // say it met a "slow down": return { rateHits }).
 // `fetch` is the network the panel itself reaches (Find a Grave's photos):
@@ -353,6 +354,11 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
             chrome.runtime.lastError = { message: 'Could not establish connection. Receiving end does not exist.' };
             cb(undefined);
             chrome.runtime.lastError = undefined;
+            return;
+          }
+          // Installed, but not in Advanced mode: it knows nothing, and says so.
+          if (seenIt === 'off') {
+            cb({ ok: true, keys: {}, knownAt: null, advanced: false });
             return;
           }
           const keys = {};
@@ -520,9 +526,41 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
       return { dir: 'fha-inbox/' + spec.bundleName, filePath: '/dl/fha-inbox/' + spec.bundleName + '/page.html' };
     },
   };
+  // `host.lists` plays the download folder's record lists for the batch
+  // (`{ name: text }`, kept and changed in place as the helper would);
+  // `host.rewriteFails` makes every rewrite fail; `host.beforeRewrite(name)`
+  // runs just before a rewrite (an agent appending to the list meanwhile).
+  const hostLists = host && typeof host === 'object' && host.lists ? host.lists : {};
+  const listCalls = [];
+  const stampOf = (t) => 'h' + String(t).length + ':' + String(t);
   window.FHA.nativeHost = {
     hasPermission: async () => !!host,
     isAvailable: async () => !!host,
+    // `host.maxFiles` plays the helper's per-check cap on lists read.
+    async batchLists(known) {
+      listCalls.push({ action: 'batchLists', known });
+      const settled = new Set(known || []);
+      const all = Object.keys(hostLists).filter((n) => /^batch-add.*\.(txt|json)$/i.test(n)).sort()
+        .filter((name) => !settled.has(stampOf(hostLists[name])))
+        .map((name) => Object.assign({ name, text: hostLists[name], stamp: stampOf(hostLists[name]) },
+          host.encodings && host.encodings[name] ? { encoding: host.encodings[name] } : {}));
+      const max = host.maxFiles || Infinity;
+      return { ok: true, folder: '/dl/fha-inbox', files: all.slice(0, max),
+        skipped: all.slice(max).map((f) => ({ name: f.name, reason: 'more lists than one check reads; it is read at the next check' })) };
+    },
+    async rewriteBatchList(spec) {
+      listCalls.push(Object.assign({ action: 'batchListRewrite' }, spec));
+      if (host.rewriteFails) return { ok: false, error: 'the disk is full' };
+      if (host.beforeRewrite) host.beforeRewrite(spec.name);
+      if (!(spec.name in hostLists)) return { ok: true, gone: true };
+      if (stampOf(hostLists[spec.name]) !== spec.stamp) return { ok: true, changed: true };
+      if (spec.text == null || !String(spec.text).trim()) {
+        delete hostLists[spec.name];
+        return { ok: true, removed: true };
+      }
+      hostLists[spec.name] = spec.text;
+      return { ok: true, written: true, stamp: stampOf(spec.text) };
+    },
     async sendBundle(spec) {
       if (sendFails.has(written.length + filed.length)) {
         sendFails.delete(written.length + filed.length);
@@ -551,7 +589,7 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
   let nextTabId = 8;
   return {
     doc, $, tab, sent, sentTo, written, filed, writeFails, sendFails, external, fetched, ready,
-    storage: store, storageReads, navigations, downloads, opened, window, chrome,
+    storage: store, storageReads, navigations, downloads, opened, window, chrome, hostLists, listCalls,
     get worker() { return worker(); },
     // A write the browser refuses: fn(key) gives the reason, or null.
     setStorageFault(fn) { prof.fault = fn; },

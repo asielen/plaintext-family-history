@@ -122,8 +122,42 @@
     });
   }
 
+  // One question to the host, answered as it answers (or { ok: false, error }
+  // when it could not be reached). Never rejects.
+  function ask(message) {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendNativeMessage(HOST_NAME, message, (resp) => {
+          if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+          else resolve(resp || { ok: false, error: 'no answer from the archive helper' });
+        });
+      } catch (e) {
+        resolve({ ok: false, error: (e && e.message) || String(e) });
+      }
+    });
+  }
+
+  // The owner's batch downloads only (src/batch.js, switched off unless he
+  // switched it on): the record lists waiting in the download folder
+  // (`batch-add*.txt` / `batch-add*.json` at its top level), as
+  // { ok, folder, files: [{ name, text, stamp }], skipped: [{ name, reason }] }.
+  // `stamp` is the file's fingerprint as read, for rewriteBatchList.
+  // `known`: the stamps of lists already gone through and left as they
+  // were; the host leaves those out, so kept lists never crowd out new ones.
+  function batchLists(known) {
+    return ask({ action: 'batchLists', known: Array.isArray(known) ? known : [] });
+  }
+
+  // Write back what is left of one list once its lines are queued (`text`,
+  // or null to remove the file). The host does it only when the file is
+  // still exactly as read (`stamp`): one that changed meanwhile is left
+  // alone and answered { ok: true, changed: true }.
+  function rewriteBatchList(spec) {
+    return ask({ action: 'batchListRewrite', name: spec.name, stamp: spec.stamp, text: spec.text });
+  }
+
   FHA.nativeHost = {
-    HOST_NAME, isAvailable, sendBundle,
+    HOST_NAME, isAvailable, sendBundle, batchLists, rewriteBatchList,
     hasPermission, requestPermission, removePermission,
   };
 })();
