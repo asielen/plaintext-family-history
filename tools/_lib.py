@@ -192,6 +192,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    get_roots                 - extract roots mapping from config
 #    resolve_path              - alias path ('photos/…') → absolute Path via fha.yaml
 #    path_to_alias             - absolute Path → alias path ('photos/…'), the inverse
+#    path_to_alias_mapper      - the same answer for a whole folder walk, one
+#                                 real-path lookup per folder instead of per file
 #    ASSET_ROOT_ALIASES        - photos/documents/inbox, the 3 remappable asset
 #                                 aliases (shared with serve.py's /root/ confinement
 #                                 and site.py's workbench hrefs)
@@ -4484,6 +4486,85 @@ def path_to_alias(path: str | Path, alias: str, fha_config: dict, archive_root: 
     return f'{alias}/{rel.as_posix()}' if str(rel) != '.' else alias
 
 
+def _is_reparse_entry(entry: os.DirEntry) -> bool:
+    """True when a listed name is a link of any kind, so its real path is not
+    its folder's real path plus its name.
+
+    On Windows the listing already carries each entry's reparse tag, so this
+    costs no extra call: a symlink, a junction, and every other reparse point
+    (a cloud-storage placeholder included) answer True. Elsewhere a symlink is
+    the only kind there is. A name that cannot be checked answers True, which
+    sends it the slow, exact way.
+    """
+    try:
+        if os.name == 'nt':
+            return bool(getattr(entry.stat(follow_symlinks=False), 'st_reparse_tag', 0))
+        return entry.is_symlink()
+    except OSError:
+        return True
+
+
+def path_to_alias_mapper(alias: str, fha_config: dict, archive_root: str | Path):
+    """`path_to_alias` for many files at once, without asking the disk about each one.
+
+    Checking whether the photo catalog is up to date names every photo under
+    the photos folder, and `path_to_alias` asks the operating system for each
+    photo's real path twice. On a library of 24,000 photos that was 6-15
+    seconds of every `fha photoindex`, `fha find`, `fha report` and `fha site`.
+    The real path of a plain file is its folder's real path plus the name the
+    folder lists it under, so this asks once per folder and builds the rest
+    from strings.
+
+    Returns `alias_of(path)`, which answers exactly what
+    `path_to_alias(path, alias, fha_config, archive_root)` would. Anything the
+    shortcut cannot vouch for goes the exact way instead: a name the folder
+    does not list as written (a different case on Windows, a file not there),
+    a symlink or other link, a folder that will not list. A folder reached
+    through a link is resolved like any other, so a photos root on another
+    drive, behind a junction or a symlink, maps as before.
+
+    One mapper per walk: it remembers each folder's listing, so a folder that
+    changes after it was first asked about would be answered from the old
+    listing. Callers make a new one each run.
+    """
+    root = resolve_path(alias, fha_config, archive_root).resolve()
+    folders: dict[str, tuple[str | None, Path, frozenset[str] | None]] = {}
+
+    def folder_info(folder: str) -> tuple[str | None, Path, frozenset[str] | None]:
+        info = folders.get(folder)
+        if info is not None:
+            return info
+        real = Path(folder).resolve()
+        try:
+            rel = real.relative_to(root).as_posix()
+        except ValueError:
+            prefix = None
+        else:
+            prefix = f'{alias}/' if rel == '.' else f'{alias}/{rel}/'
+        try:
+            with os.scandir(folder) as entries:
+                plain: frozenset[str] | None = frozenset(
+                    e.name for e in entries if not _is_reparse_entry(e))
+        except OSError:
+            plain = None
+        info = (prefix, real, plain)
+        folders[folder] = info
+        return info
+
+    def alias_of(path: str | Path) -> str:
+        folder, name = os.path.split(os.fspath(path))
+        if name in ('', '.', '..'):
+            return path_to_alias(path, alias, fha_config, archive_root)
+        prefix, real, plain = folder_info(folder)
+        if plain is None or name not in plain:
+            return path_to_alias(path, alias, fha_config, archive_root)
+        if prefix is None:
+            return (real / name).as_posix()
+        return prefix + name
+
+    return alias_of
+
+
 def external_asset_roots(fha_config: dict, archive_root: str | Path) -> set[str]:
     """Which of ASSET_ROOT_ALIASES (photos/documents/inbox) resolve OUTSIDE
     the archive itself (#124).
@@ -5461,6 +5542,9 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
             # of the broken setting is waiting.
             patterns = []
         is_ignored = photos_ignore_matcher(patterns)
+        # One real-path lookup per folder, not two per photo: the per-photo
+        # lookups were most of this check's time on a large library.
+        alias_of = path_to_alias_mapper('photos', fha_config, archive_root)
         # Directory mtimes are included (not just file mtimes) so that a deletion
         # or rename - which bumps the parent directory's mtime but touches no
         # remaining file - still makes the index look stale instead of silently
@@ -5512,7 +5596,7 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
                 # identity worth tracking here, only its mtime, already
                 # folded into max_mtime just above.
                 if p != Path(dirpath):
-                    current_photo_manifest[path_to_alias(p, 'photos', fha_config, archive_root)] = m
+                    current_photo_manifest[alias_of(p)] = m
 
         if unreadable_dirs:
             # Fail closed. There is no honest watermark for a folder nobody
@@ -31988,6 +32072,64 @@ def find_source_record(
                 return None
             return rec
     return None
+
+
+def find_source_records(
+    archive_root: str | Path, source_ids, unreadable: list | None = None,
+) -> dict[str, dict | None]:
+    """`find_source_record` for many S-ids, walking `sources/` once.
+
+    `fha photoindex` looks up every source its photos are filed under. One
+    walk of the whole `sources/` tree per source was 20 seconds of every
+    photo scan on an archive with 250 photo sources and 7,000 records; one
+    walk for all of them takes a fraction of a second.
+
+    Returns {S-id as given: record or None}, each answer the one
+    `find_source_record` gives: the first matching file in walk order, None
+    when it is absent or will not parse. `unreadable` is filled as the
+    one-at-a-time calls sharing a list would have filled it: a folder the
+    walk could not open is reported when it came before some source's record
+    in the walk, or when a source was not found at all, because only then
+    could it have hidden a record that was asked for.
+    """
+    wanted: dict[str, list[str]] = {}
+    for sid in source_ids:
+        wanted.setdefault(normalize_id(sid), []).append(sid)
+    out: dict[str, dict | None] = {sid: None for sids in wanted.values() for sid in sids}
+    sources_dir = Path(archive_root) / 'sources'
+    if not wanted or not sources_dir.is_dir():
+        return out
+    # (folder, number of files the walk had yielded when it failed).
+    failed: list[tuple[Path, int]] = []
+
+    def note(err: OSError) -> None:
+        name = getattr(err, 'filename', None)
+        if name:
+            failed.append((Path(name), yielded))
+
+    first_path: dict[str, Path] = {}
+    last_hit = -1
+    yielded = 0
+    for p in walk_files(sources_dir, suffix='.md', on_error=note):
+        m = _SOURCE_RECORD_FILENAME_RE.search(p.name)
+        if m:
+            sid_norm = normalize_id(m.group(1))
+            if sid_norm in wanted and sid_norm not in first_path:
+                first_path[sid_norm] = p
+                last_hit = yielded
+        yielded += 1
+    if unreadable is not None:
+        missing = any(sid_norm not in first_path for sid_norm in wanted)
+        for folder, at in failed:
+            if (missing or at <= last_hit) and folder not in unreadable:
+                unreadable.append(folder)
+    for sid_norm, p in first_path.items():
+        rec = read_record(p)
+        if rec.get('parse_errors'):
+            rec = None
+        for sid in wanted[sid_norm]:
+            out[sid] = rec
+    return out
 
 
 def configure_utf8_stdout() -> None:
