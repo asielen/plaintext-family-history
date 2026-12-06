@@ -1880,6 +1880,7 @@ _LOOKUP_INDEXES = {
     'idx_source_files_source_id': ('source_files', 'source_id'),
     'idx_source_people_source_id': ('source_people', 'source_id'),
     'idx_source_people_person_id': ('source_people', 'person_id'),
+    'idx_search_log_person_id': ('search_log', 'person_id'),
 }
 
 _LOOKUP_PID = 'P-1a1a1a1a1a'
@@ -2104,6 +2105,10 @@ class LookupIndexQueryPlanTests(unittest.TestCase):
         ('the people one source lists',
          'SELECT person_id FROM source_people WHERE source_id = ?',
          'idx_source_people_source_id'),
+        ('the past searches for one lead (`fha report`)',
+         'SELECT date, collection, repository, years, result FROM search_log '
+         'WHERE person_id=? ORDER BY date DESC',
+         'idx_search_log_person_id'),
     )
 
     def test_hot_lookups_use_an_index(self) -> None:

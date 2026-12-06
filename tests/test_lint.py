@@ -2363,6 +2363,43 @@ class KeywordScanRespectsPhotosIgnoreTests(unittest.TestCase):
         self.assertEqual(found, {'deed.pdf'})
 
 
+class ResolveInMissingFolderTests(unittest.TestCase):
+    """Lint resolves each `files:` entry once per folder, not once per file.
+    A file in a folder that is not there (a documents drive not connected)
+    shares its folder's answer, which must be the one a full resolve gives,
+    since E011 compares it with the documents and photos roots."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(__import__('shutil').rmtree, tmp, True)
+        self.root = Path(tmp)
+        (self.root / 'documents').mkdir()
+        self.registry = lint.Registry(self.root, {})
+
+    def test_missing_folders_resolve_as_a_full_resolve_does(self) -> None:
+        for rel in ('documents/census/1900/sheet.jpg',
+                    'documents/census/1900/back.jpg',
+                    'documents/gone/deeper/still/../deed.pdf',
+                    'elsewhere/letter.pdf'):
+            with self.subTest(rel):
+                path = self.root / rel
+                self.assertEqual(lint._resolve_in_folder(path, self.registry),
+                                 path.resolve())
+
+    def test_a_missing_folder_is_looked_up_once(self) -> None:
+        folder = self.root / 'documents' / 'census' / '1900'
+        lint._resolve_in_folder(folder / 'sheet.jpg', self.registry)
+        cache = self.registry.__dict__['_resolved_folders']
+        self.assertEqual(cache[str(folder)], (folder.resolve(), set()))
+
+    def test_a_missing_file_outside_the_roots_is_still_e011(self) -> None:
+        self.assertTrue(lint._resolved_within_asset_roots(
+            self.root / 'documents' / 'gone' / 'deed.pdf', self.registry))
+        self.assertFalse(lint._resolved_within_asset_roots(
+            self.root / 'documents' / 'gone' / '..' / '..' / 'out' / 'deed.pdf',
+            self.registry))
+
+
 _MARIE_PROFILE = (
     '---\nid: P-3kq9v8x2m1\nname: Marie Timeline Hartley\nliving: false\n'
     'sex: F\ntier: curated\n---\n\n# Marie Timeline Hartley\n\n'

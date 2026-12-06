@@ -173,6 +173,51 @@ class LintAliasTests(unittest.TestCase):
         codes = self._codes()
         self.assertIn('W113', codes)        # active - a link uses the ambiguous name
 
+    # The frontmatter half of the active-clash check reads every source's
+    # people:/places: once for all clashes (a big archive has thousands);
+    # these pin which source carries the finding.
+
+    def _clash_findings(self):
+        findings, _ = lint._run_lint_core(self.root, {})
+        return [f for f in findings if f.code in ('W112', 'W113')]
+
+    def _source(self, stem: str, sid: str, people: str = '', body: str = ''):
+        _write(self.root / 'sources' / f'{stem}_{sid}.md',
+               f'---\nid: {sid}\ntitle: A\nsource_type: photo\n{people}---\n'
+               f'## Notes\n{body}\n')
+        return str(self.root / 'sources' / f'{stem}_{sid}.md')
+
+    def test_frontmatter_people_link_makes_the_clash_active_on_that_source(self):
+        self._two_johns()
+        self._source('other', 'S-2222222222', 'people: ["[[Jane Roe]]"]\n')
+        path = self._source('a', 'S-1111111111', 'people: ["[[John Smith]]"]\n')
+        found = self._clash_findings()
+        self.assertEqual([(f.code, f.path) for f in found], [('W113', path)])
+
+    def test_frontmatter_link_matches_whatever_its_case_and_display(self):
+        self._two_johns()
+        path = self._source('a', 'S-1111111111', 'people: ["[[JOHN smith|Johnny]]"]\n')
+        found = self._clash_findings()
+        self.assertEqual([(f.code, f.path) for f in found], [('W113', path)])
+
+    def test_prose_link_carries_the_finding_before_a_frontmatter_one(self):
+        self._two_johns()
+        self._source('a', 'S-1111111111', 'people: ["[[John Smith]]"]\n')
+        prose = self._source('b', 'S-3333333333', body='Pictured with [[John Smith]].')
+        found = self._clash_findings()
+        self.assertEqual([(f.code, f.path) for f in found], [('W113', prose)])
+
+    def test_two_sources_using_one_clash_give_one_finding(self):
+        self._two_johns()
+        self._source('a', 'S-1111111111', 'people: ["[[John Smith]]"]\n')
+        self._source('b', 'S-3333333333', 'people: ["[[John Smith]]"]\n')
+        self.assertEqual([f.code for f in self._clash_findings()], ['W113'])
+
+    def test_frontmatter_link_by_another_name_leaves_the_clash_latent(self):
+        self._two_johns()
+        self._source('a', 'S-1111111111', 'people: ["[[P-aaaaaaaaaa]]", "[[Jon Smith]]"]\n')
+        self.assertEqual([f.code for f in self._clash_findings()], ['W112'])
+
     def test_self_alias_warns_only_when_aliases_present_but_wrong(self):
         # No aliases: field → not nagged (forgiving).
         _write(self.root / 'people' / 'doe__jane_P-cccccccccc.md',

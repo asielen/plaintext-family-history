@@ -139,6 +139,9 @@ from _lib import (
     _is_generated_companion,
     GENERATED_COMPANION_KINDS,
     _indexed_record_file,
+    _is_generated_companion_parts,
+    _scan_md_entries,
+    is_place_page_file,
     delete_notes_fts_path,
     event_files,
     locate_claim_records,
@@ -550,6 +553,9 @@ CREATE INDEX IF NOT EXISTS idx_claim_persons_person_id ON claim_persons(person_i
 CREATE INDEX IF NOT EXISTS idx_source_files_source_id ON source_files(source_id);
 CREATE INDEX IF NOT EXISTS idx_source_people_source_id ON source_people(source_id);
 CREATE INDEX IF NOT EXISTS idx_source_people_person_id ON source_people(person_id);
+-- `fha report` asks for each lead's past searches, and the site for each
+-- person's: thousands of questions on a big archive.
+CREATE INDEX IF NOT EXISTS idx_search_log_person_id ON search_log(person_id);
 """
 
 # One home for the vocabulary: `_lib.SOCIAL_TIE_SUBTYPES` is both the set of
@@ -823,7 +829,8 @@ def _parse_place_coords(place: dict) -> tuple[float | None, float | None, str | 
             f'the line and re-run `fha index`.')
 
 
-def _index_places(conn: sqlite3.Connection, archive_root: Path) -> list[str]:
+def _index_places(conn: sqlite3.Connection, archive_root: Path,
+                  printed: list | None = None) -> list[str]:
     """Index places/places.yaml → places tables. Returns warning lines.
 
     Warnings (bad coords shapes) are returned rather than printed so
@@ -840,21 +847,21 @@ def _index_places(conn: sqlite3.Connection, archive_root: Path) -> list[str]:
         with open(places_path, encoding='utf-8') as f:
             places = safe_load_yaml(f)
     except Exception as exc:
-        print(
-            f'WARNING: places/places.yaml could not be parsed ({exc}); '
-            'place registry will be empty until this is fixed.',
-            file=sys.stderr,
-        )
+        text = (f'WARNING: places/places.yaml could not be parsed ({exc}); '
+                'place registry will be empty until this is fixed.')
+        print(text, file=sys.stderr)
+        if printed is not None:
+            printed.append(text)
         return warnings
 
     if places is None:
         return warnings
     if not isinstance(places, list):
-        print(
-            'WARNING: places/places.yaml is not a YAML list; '
-            'place registry will be empty until this is fixed.',
-            file=sys.stderr,
-        )
+        text = ('WARNING: places/places.yaml is not a YAML list; '
+                'place registry will be empty until this is fixed.')
+        print(text, file=sys.stderr)
+        if printed is not None:
+            printed.append(text)
         return warnings
 
     for place in places:
@@ -1464,8 +1471,15 @@ def _index_source(
     on_decode_error=None,
     rec: dict | None = None,
     survivors: dict[str, str] | None = None,
+    text_stats: dict | None = None,
+    on_text_warning=None,
 ) -> None:
     """Index one source markdown file.
+
+    `text_stats`, when given, collects each transcript's time and size,
+    taken before its text is read (`refresh_index` compares them later).
+    `on_text_warning` is told of each warning this prints about a
+    transcript, so the index remembers a rebuild would print it again.
 
     `survivors` ({merged P-id: survivor}, `_merge_survivors`) is applied to
     every person this source names - its claims' `persons:`/`roles:` and its
@@ -1668,9 +1682,13 @@ def _index_source(
         # nothing to read, and skipping is the graceful answer - a full build on
         # the main archive fills it in.
         suffix = Path(file_path.replace('\\', '/')).suffix.lower()
-        if (role.strip().lower() in TEXT_COMPANION_ROLES
-                and suffix in TRANSCRIPT_TEXT_SUFFIXES
-                and resolved.exists()):
+        is_text = (role.strip().lower() in TEXT_COMPANION_ROLES
+                   and suffix in TRANSCRIPT_TEXT_SUFFIXES)
+        if is_text and text_stats is not None:
+            # Before the read: a correction saved while this runs then
+            # reads as changed next time, not as already read.
+            text_stats[f'{sid}\n{file_path}'] = _stat_key(resolved)
+        if is_text and resolved.exists():
             try:
                 dump_text = resolved.read_text(encoding='utf-8')
             except OSError:
@@ -1683,9 +1701,12 @@ def _index_source(
                 # index, leaving a current-schema cache with zero records that later
                 # readers accept as fresh. Skip the malformed dump with a named
                 # warning - the rest of the source still indexes.
-                print(f'WARNING: {file_path} is not valid UTF-8 and was skipped for '
-                      'transcript search - re-save it as UTF-8, then re-run '
-                      '`fha index`.', file=sys.stderr)
+                warning = (f'WARNING: {file_path} is not valid UTF-8 and was skipped '
+                           'for transcript search - re-save it as UTF-8, then re-run '
+                           '`fha index`.')
+                print(warning, file=sys.stderr)
+                if on_text_warning is not None:
+                    on_text_warning(warning)
                 dump_text = ''
             if dump_text.strip():
                 conn.execute(
@@ -2566,12 +2587,20 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # --changed` picks it up. Taken after the read, its new time would be
     # stamped in beside the old content and the index would look fresh.
     manifest_before_read = None if preview else record_path_manifest(archive_root)
+    # Warnings printed straight to stderr (a places.yaml that will not
+    # parse, a transcript not saved as UTF-8): they count as warnings too.
+    printed_warnings: list[str] = []
+    # Each transcript's time and size, taken as it is read.
+    text_stats: dict = {}
+    # The files outside the record folders, taken before the read for the
+    # same reason (`refresh_index` compares against them).
+    outside_before_read = None if preview else _outside_md_snapshot(archive_root)
 
     try:
         with conn:
             # Places. Coord-shape warnings are collected (not printed) so they
             # ride the Result to whichever front door ran the build.
-            place_warnings = _index_places(conn, archive_root)
+            place_warnings = _index_places(conn, archive_root, printed_warnings)
             if verbose:
                 print('  indexed places')
 
@@ -2612,7 +2641,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
                 for path in walk_files(sources_root, suffix='.md', on_error=on_error):
                     _index_source(conn, path, archive_root, fha_config,
                                   link_alias_map, on_parse_error, on_decode_error,
-                                  survivors=survivors)
+                                  survivors=survivors, text_stats=text_stats,
+                                  on_text_warning=printed_warnings.append)
                     source_count += 1
             if verbose:
                 print(f'  indexed {source_count} source files')
@@ -2673,6 +2703,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # rebuild that can see the folder.
     if not preview:
         write_path_manifest(index_manifest_path(archive_root), manifest_before_read)
+        _write_refresh_inputs(archive_root, outside_before_read[0], text_stats)
 
     # `fha index` is the one command every workflow runs right after editing
     # fha.yaml, so it is the earliest place a roots: change that orphaned
@@ -2733,11 +2764,23 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # build on the documented warnings exit path (§1: 1 = warnings only)
     # without failing it - the human must SEE that a hand-edited line was
     # skipped, a folder went unread, or a claims block was dropped.
+    warned = bool(place_warnings or roots_warnings or unreadable_warnings
+                  or parse_warnings or printed_warnings)
+    # Kept in the index, so `fha report` knows whether a rebuild would say
+    # anything a targeted update cannot (`refresh_index`). A failed write
+    # leaves no answer, which reads as "might warn".
+    try:
+        conn = sqlite3.connect(str(db_path))
+        try:
+            with conn:
+                conn.execute('INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)',
+                             (_MAY_WARN_KEY, '1' if warned else '0'))
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
     return Result(
-        exit_code=(EXIT_WARNINGS
-                   if (place_warnings or roots_warnings or unreadable_warnings
-                       or parse_warnings)
-                   else EXIT_CLEAN),
+        exit_code=EXIT_WARNINGS if warned else EXIT_CLEAN,
         data={
             'mode': 'full',
             'schema_version': INDEX_SCHEMA_VERSION,
@@ -2905,6 +2948,15 @@ def upsert_source(
     if not _require_existing_index(cache_dir):
         return 'index_absent'
 
+    # A record that would not parse is a warning a full rebuild repeats, so
+    # the index remembers it (`_note_index_may_warn`) whoever the caller is.
+    warned: list[bool] = []
+
+    def recorder(*args) -> None:
+        warned.append(True)
+        if on_parse_error is not None:
+            on_parse_error(*args)
+
     conn = _get_db(cache_dir)
     try:
         with conn:
@@ -2930,6 +2982,14 @@ def upsert_source(
             # Drop this source's alias rows (its own id/stems and any on-demand
             # C-id aliases owned by it) so a renamed stem or removed citation
             # doesn't leave a stale resolution behind.
+            # What other files can call this source by, before the upsert:
+            # a name added or dropped changes which notes cite it, and this
+            # upsert re-reads only the source's own file (see below).
+            aliases_before = {
+                (row[0], row[1]) for row in conn.execute(
+                    "SELECT alias, kind FROM aliases WHERE canonical_id=? AND kind != 'claim'",
+                    (sid,))
+            }
             conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
             # Forward-safety: drop any transcript rows for this source so a future
             # transcript-indexing pass cannot leave stale FTS content behind.
@@ -2946,7 +3006,10 @@ def upsert_source(
             # row-for-row equivalence contract, round-2 finding 8).
             link_alias_map = _resolve_map_from_aliases(conn, record_types=('P', 'L'))
             _index_source(conn, found, archive_root, fha_config, link_alias_map,
-                          on_parse_error, rec=rec, survivors=_merge_survivors(conn))
+                          recorder, rec=rec, survivors=_merge_survivors(conn),
+                          # A transcript warning is one string, not a parse
+                          # error's four arguments: it only marks the index.
+                          on_text_warning=lambda _warning: warned.append(True))
             # Re-scan citations for the re-indexed source file (resolving stems),
             # with the map refreshed to include this source's reinserted stems.
             _index_citations_for_file(
@@ -2971,6 +3034,16 @@ def upsert_source(
             _index_events(conn, archive_root)
 
             _derive_relationships(conn)
+            aliases_after = {
+                (row[0], row[1]) for row in conn.execute(
+                    "SELECT alias, kind FROM aliases WHERE canonical_id=? AND kind != 'claim'",
+                    (sid,))
+            }
+            # Notes elsewhere that use a name this source just gained (or
+            # lost) are not re-read here, so the next report must rebuild
+            # rather than trust the refresh shortcut.
+            if warned or aliases_after != aliases_before:
+                _note_index_may_warn(conn)
     finally:
         # See build_index's matching comment: `with conn:` never closes the
         # connection, and a leaked handle blocks later deletion/replacement
@@ -3022,6 +3095,319 @@ def upsert_source(
 # in tests/index_equivalence.py compares every table row by row.
 
 _TOOLS_FINGERPRINT_KEY = 'tools_fingerprint'
+
+# Whether a full rebuild might warn: '0' when the last one gave no warning
+# (no place-coordinate, roots:, folder, encoding or unreadable-record note)
+# and nothing read into the index since has met one, '1' otherwise. A
+# rebuild repeats its warnings every time until the file is fixed, while a
+# targeted update only meets the files it re-reads, so `fha report`
+# (`refresh_index`) skips the rebuild only while this says '0'.
+_MAY_WARN_KEY = 'rebuild_may_warn'
+
+
+def _note_index_may_warn(conn: sqlite3.Connection) -> None:
+    """Record, in the caller's transaction, that a full rebuild might warn."""
+    conn.execute('INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)',
+                 (_MAY_WARN_KEY, '1'))
+
+
+def _index_may_warn(db_path: Path) -> bool:
+    """Whether a full rebuild of this index might warn. True unless the
+    index says otherwise: an index from older tools, or one that cannot be
+    read, has no answer, and a rebuild is the safe guess."""
+    if not db_path.is_file():
+        return True
+    try:
+        conn = sqlite3.connect(str(db_path))
+    except sqlite3.Error:
+        return True
+    try:
+        row = conn.execute('SELECT value FROM meta WHERE key=?',
+                           (_MAY_WARN_KEY,)).fetchone()
+    except sqlite3.Error:
+        return True
+    finally:
+        conn.close()
+    return not row or row[0] != '0'
+
+
+def refresh_index(archive_root: Path, fha_config: dict) -> Result:
+    """Bring the index up to date for `fha report`, ending where a full
+    rebuild would (the same rows, the same warnings), re-reading only what
+    changed where that is safe.
+
+    A full rebuild repeats every warning on every run (a malformed place
+    coordinate, a `roots:` change that orphans files, a folder that will not
+    open, a file not saved as UTF-8, a record whose YAML will not parse), and
+    the report prints them at the top. So a full rebuild still runs while
+    the index says one might warn (`_index_may_warn`), and whenever the
+    targeted update itself warns, since its wording is not the rebuild's.
+
+    A rebuild also reads more than the record files `update_index` watches:
+    the links in every other `.md` file of the archive (an inbox note,
+    START_HERE.md, a generated timeline), whether each attached file is on
+    disk, and each transcript's text. Those are compared with what the last
+    rebuild or refresh saw (`_read_refresh_inputs`); a changed one is read
+    again, and a folder anywhere that will not open, or a `roots:` change
+    that orphans filed files, means a full rebuild, which says so. Otherwise `update_index(changed=True)` reads only the
+    records added, edited or deleted since the index last read them, and
+    falls back to a full rebuild by its own rules (places, fha.yaml, new
+    tools, ...)."""
+    archive_root = Path(archive_root)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    stored = _read_refresh_inputs(archive_root)
+    if stored is not None and not _index_may_warn(db_path):
+        outside, unreadable = _outside_md_snapshot(archive_root)
+        # The `roots:` stamp a rebuild keeps (seeded, or moved on when no
+        # filed asset is orphaned); a change that orphans files warns.
+        orphaned = roots_change_orphans(archive_root, fha_config, record=True)
+        plan = None if unreadable or orphaned else _refresh_plan(
+            archive_root, fha_config, db_path, stored, outside)
+        if plan is not None:
+            paths, citation_paths, texts = plan
+            reread_texts: dict = {}
+            result = update_index(archive_root, fha_config, changed=True,
+                                  paths=paths, citation_paths=citation_paths,
+                                  text_stats=reread_texts)
+            if result.data.get('mode') == 'full':
+                return result
+            if not result.messages:
+                if result.exit_code == EXIT_CLEAN:
+                    # Every time and size here was taken before its file
+                    # was read, so a change saved meanwhile shows next time.
+                    texts.update(reread_texts)
+                    _write_refresh_inputs(archive_root, outside, texts)
+                return result
+    return build_index(archive_root, fha_config)
+
+
+# What a full rebuild read outside the record files, for `refresh_index`.
+_REFRESH_INPUTS_NAME = 'index_refresh_inputs.json'
+_REFRESH_INPUTS_VERSION = 1
+
+
+def _refresh_inputs_path(archive_root: Path) -> Path:
+    return Path(archive_root) / '.cache' / _REFRESH_INPUTS_NAME
+
+
+def _outside_md_snapshot(archive_root: Path) -> tuple[dict[str, list[int]], list[Path]]:
+    """The `.md` files the citation scan reads (`_index_citations`) that the
+    record manifest does not watch, as {archive-relative path: [mtime_ns,
+    size]}, and the folders that would not open anywhere in that walk.
+
+    The walk is `_index_citations`' own (`_scan_md_entries` follows
+    `walk_files`), so a folder the rebuild would warn about is found here
+    too, wherever it is. A record file the manifest watches is left out:
+    `update_index(changed=True)` already reads it when it changes."""
+    archive_root = Path(archive_root)
+    unreadable: list[Path] = []
+    out: dict[str, list[int]] = {}
+    for rel, entry in _scan_md_entries(archive_root,
+                                       on_error=unreadable_dir_recorder(unreadable)):
+        folders = rel.split('/')[:-1] if rel else []
+        if '.cache' in folders or (folders and folders[0] == 'out'):
+            continue   # the citation scan skips these
+        top = folders[0] if folders else ''
+        if top in ('sources', 'notes', 'events'):
+            continue   # watched by the record manifest
+        if top == 'people' and not _is_generated_companion_parts(
+                (*folders, entry.name), entry.path):
+            continue
+        if top == 'places' and len(folders) == 1:
+            path = Path(entry.path)
+            if is_place_note_path(path, archive_root) and is_place_page_file(path):
+                continue
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        out[f'{rel}{entry.name}'] = [st.st_mtime_ns, st.st_size]
+    return out, unreadable
+
+
+def _is_text_companion(file_path: str, role: object) -> bool:
+    """Whether a rebuild reads this attached file's text (`_index_source`:
+    a text role and a text suffix)."""
+    suffix = os.path.splitext(str(file_path).replace('\\', '/').rsplit('/', 1)[-1])[1]
+    return (str(role or '').strip().lower() in TEXT_COMPANION_ROLES
+            and suffix.lower() in TRANSCRIPT_TEXT_SUFFIXES)
+
+
+class _AttachedFiles:
+    """Whether each attached file is on disk, and each transcript's time and
+    size, answered from one listing per folder.
+
+    A rebuild asks `Path.exists()` of every attached file, and asking it
+    again of tens of thousands of files would cost seconds. A name in its
+    folder's listing that is not a link is there, and the listing carries
+    its time and size. Anything else (a link, a name that differs only in
+    case, a folder that lists with an error other than "not there") is
+    asked of `os.path.exists` / `os.stat`, so each answer is the one the
+    rebuild would get. Paths are worked out as `resolve_path` does, with
+    each root resolved once."""
+
+    def __init__(self, archive_root: Path, fha_config: dict) -> None:
+        self._root = archive_root
+        self._config = fha_config
+        self._bases: dict[str, str] = {}
+        self._folders: dict[str, dict[str, os.DirEntry] | None | bool] = {}
+
+    def path(self, file_path: str) -> str:
+        """`os.fspath(resolve_path(file_path, ...))`, by the same rule."""
+        record_path = str(file_path).replace('\\', '/')
+        alias, _, rest = record_path.partition('/')
+        base = self._bases.get(alias)
+        if base is None:
+            base = self._bases[alias] = os.fspath(
+                resolve_path(alias, self._config, self._root))
+        if not rest:
+            return base
+        if rest.startswith('/'):
+            return os.fspath(Path(base, rest))
+        return base + os.sep + rest.replace('/', os.sep)
+
+    def _entry(self, text: str):
+        """(DirEntry or None, whether that answer can be trusted)."""
+        folder, name = os.path.split(text)
+        if name in ('', '.', '..'):
+            return None, False
+        if folder not in self._folders:
+            try:
+                with os.scandir(folder or '.') as entries:
+                    self._folders[folder] = {os.path.normcase(e.name): e
+                                             for e in entries}
+            except (FileNotFoundError, NotADirectoryError):
+                self._folders[folder] = False   # no folder, so no file in it
+            except OSError:
+                self._folders[folder] = None    # ask each file
+        listing = self._folders[folder]
+        if listing is False:
+            return None, True
+        if listing is None:
+            return None, False
+        entry = listing.get(os.path.normcase(name))
+        if entry is None:
+            return None, False
+        try:
+            plain = not entry.is_symlink() and not (
+                getattr(entry, 'is_junction', lambda: False)())
+        except OSError:
+            plain = False
+        return (entry, True) if plain else (None, False)
+
+    def exists(self, file_path: str) -> bool:
+        text = self.path(file_path)
+        entry, sure = self._entry(text)
+        if sure:
+            return entry is not None
+        return os.path.exists(text)
+
+    def stat_key(self, file_path: str) -> list[int] | None:
+        text = self.path(file_path)
+        entry, sure = self._entry(text)
+        try:
+            if sure and entry is None:
+                return None
+            if sure and entry.is_file(follow_symlinks=False):
+                st = entry.stat()   # a folder's listed size is not os.stat's
+            else:
+                st = os.stat(text)
+        except OSError:
+            return None
+        return [st.st_mtime_ns, st.st_size]
+
+
+def _stat_key(path) -> list[int] | None:
+    """[mtime_ns, size] of a file, or None when it cannot be read."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return [st.st_mtime_ns, st.st_size]
+
+
+def _write_refresh_inputs(archive_root: Path, outside: dict[str, list[int]],
+                          texts: dict) -> None:
+    """Store what the index read outside the record files: the other `.md`
+    files (`_outside_md_snapshot`) and each transcript's time and size, both
+    taken before the files were read, and whether the archive is a working
+    copy. A failed write leaves no file, which `refresh_index` reads as
+    "rebuild"."""
+    try:
+        payload = {'version': _REFRESH_INPUTS_VERSION,
+                   'working_copy': is_working_copy(archive_root),
+                   'md': outside, 'texts': texts}
+        path = _refresh_inputs_path(archive_root)
+        tmp = path.with_name(path.name + '.tmp')
+        tmp.write_text(json.dumps(payload), encoding='utf-8')
+        os.replace(tmp, path)
+    except (OSError, ValueError):
+        try:
+            _refresh_inputs_path(archive_root).unlink()
+        except OSError:
+            pass
+
+
+def _read_refresh_inputs(archive_root: Path) -> dict | None:
+    try:
+        data = json.loads(_refresh_inputs_path(archive_root).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(data, dict) or data.get('version') != _REFRESH_INPUTS_VERSION
+            or not isinstance(data.get('md'), dict)
+            or not isinstance(data.get('texts'), dict)):
+        return None
+    return data
+
+
+def _refresh_plan(archive_root: Path, fha_config: dict, db_path: Path, stored: dict,
+                  outside: dict[str, list[int]],
+                  ) -> tuple[list[str], set[str], dict] | None:
+    """What `update_index` must read besides the changed records, so the
+    index ends as a rebuild would: (record paths to re-read, other `.md`
+    files whose links to re-read, each transcript's time and size now,
+    taken before anything is read). None when only a rebuild will do."""
+    if stored.get('working_copy') != is_working_copy(archive_root):
+        return None
+    paths: set[str] = set()
+    citation_paths: set[str] = set()
+    old = stored['md']
+    for rel in old.keys() | outside.keys():
+        if old.get(rel) != outside.get(rel):
+            # A generated companion under people/ is a person file to the
+            # rebuild (its search text and person_files row); the rest are
+            # read for their links only.
+            (paths if rel.startswith('people/') else citation_paths).add(rel)
+    try:
+        conn = sqlite3.connect(str(db_path))
+    except sqlite3.Error:
+        return None
+    files = _AttachedFiles(archive_root, fha_config)
+    texts = stored['texts']
+    texts_now: dict = {}
+    check_disk = not stored['working_copy']
+    changed_sids: set[str] = set()
+    try:
+        source_paths = dict(conn.execute('SELECT id, path FROM sources'))
+        for sid, file_path, role, on_disk in conn.execute(
+                'SELECT source_id, path, role, exists_on_disk FROM source_files'):
+            if _is_text_companion(file_path, role):
+                key = f'{sid}\n{file_path}'
+                texts_now[key] = files.stat_key(file_path)
+                if key not in texts or texts[key] != texts_now[key]:
+                    changed_sids.add(sid)
+            if (check_disk and sid not in changed_sids
+                    and (1 if files.exists(file_path) else 0) != on_disk):
+                changed_sids.add(sid)
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    for sid in changed_sids:
+        if sid in source_paths:
+            paths.add(_posix(source_paths[sid]))
+    return sorted(paths), citation_paths, texts_now
+
 
 # Top-level record folders a targeted update re-reads, and what each holds.
 _TARGETED_KINDS = {'people': 'person', 'sources': 'source', 'notes': 'note',
@@ -3631,7 +4017,8 @@ def _check_shared_working_answer_ids(conn: sqlite3.Connection, root: Path,
 def _apply_targeted(
     conn: sqlite3.Connection, archive_root: Path, fha_config: dict,
     work: dict[str, str], stored_manifest: dict[str, float] | None,
-    on_parse_error=None, on_decode_error=None,
+    on_parse_error=None, on_decode_error=None, citation_only=(),
+    text_stats: dict | None = None, on_text_warning=None,
 ) -> dict:
     """Bring the index up to date for the files in `work` inside the caller's
     open transaction. Returns what was read and why, and the path-manifest
@@ -3732,7 +4119,8 @@ def _apply_targeted(
             continue
         native = _native(rel)
         _index_source(conn, path, root, fha_config, new_pl, on_parse_error,
-                      on_decode_error, survivors=new_survivors)
+                      on_decode_error, survivors=new_survivors,
+                      text_stats=text_stats, on_text_warning=on_text_warning)
         for (sid,) in conn.execute('SELECT id FROM sources WHERE path=?', (native,)):
             if known_sources.get(sid, native) != native:
                 raise _FullRebuildNeeded(f'two source records share the id {sid}')
@@ -3795,6 +4183,7 @@ def _apply_targeted(
         if rel not in citation_paths:
             links_only.append(rel)
             citation_paths.add(rel)
+    citation_paths |= set(citation_only)
     _rescan_citations(conn, root, citation_paths, links_map)
     cited = {r[0] for r in conn.execute("SELECT DISTINCT token FROM citations WHERE kind = 'C'")}
     _register_cited_claim_aliases(conn, cited)
@@ -3809,6 +4198,7 @@ def _apply_targeted(
 def update_index(
     archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
     paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
+    citation_paths=(), text_stats: dict | None = None,
 ) -> Result:
     """Bring the index up to date for some records instead of rebuilding it.
 
@@ -3825,6 +4215,11 @@ def update_index(
     `dry_run` works everything out and changes nothing: `data['reread']`
     lists each file with the reason. Ids that name no record end the call
     with EXIT_FAILURE and `data['unknown_ids']`, before anything changes.
+
+    `citation_paths` are other `.md` files (archive-relative, outside the
+    record folders) whose links are read again, as the rebuild's citation
+    scan reads them (`refresh_index`); `text_stats` collects the time and
+    size of each transcript re-read, taken before the read.
 
     Afterwards the index counts as fresh for what was read, and stays stale
     for any other file edited meanwhile (its manifest entry is not touched).
@@ -3918,12 +4313,13 @@ def update_index(
         kind, why_not = _targeted_kind(rel)
         if kind is None:
             return full(why_not)
-    if not work:
+    if not work and not citation_paths:
         data['nothing'] = True
         return Result(exit_code=EXIT_CLEAN, data=data)
 
     parse_warnings: list[tuple[str, str, str]] = []
     undecodable: list[Path] = []
+    printed: list[str] = []
     # A preview opens the file as it is: `_get_db` would first run the
     # schema script, a write the rollback below cannot undo.
     conn = sqlite3.connect(str(db_path)) if dry_run else _get_db(archive_root / '.cache')
@@ -3933,11 +4329,15 @@ def update_index(
             plan = _apply_targeted(
                 conn, archive_root, fha_config, work, stored,
                 _parse_error_recorder(parse_warnings, archive_root),
-                undecodable_file_recorder(undecodable))
+                undecodable_file_recorder(undecodable),
+                citation_only={_posix(r) for r in citation_paths},
+                text_stats=text_stats, on_text_warning=printed.append)
         except _FullRebuildNeeded as need:
             conn.rollback()
             conn.close()
             return full(need.reason)
+        if parse_warnings or undecodable or printed:
+            _note_index_may_warn(conn)
         if dry_run:
             conn.rollback()
         else:
@@ -3951,6 +4351,7 @@ def update_index(
 
     data['reread'] = plan['reread']
     data['links_rechecked'] = plan['links_rechecked']
+    data['links_reread'] = sorted(_posix(r) for r in citation_paths)
     data['events'] = plan['events']
     if not dry_run:
         # Only files the manifest watches: a generated companion handed in

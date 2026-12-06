@@ -846,8 +846,9 @@ def _resolve_in_folder(path: Path, registry: Registry) -> Path:
     answer is kept and reused, together with the names of the links in it
     (one folder listing tells both). A name that is a link of any kind
     (`_entry_may_redirect`: a symlink, a Windows junction, any reparse
-    point), a name such as `..`, or a file in a folder that cannot be listed
-    still goes through the full resolve."""
+    point), a name such as `..`, or a file in a folder that is there but
+    cannot be listed still goes through the full resolve. A folder that is
+    not there at all holds no links, so its files share its answer too."""
     if path.name in ('', '.', '..'):
         return path.resolve()
     cache = registry.__dict__.setdefault('_resolved_folders', {})
@@ -858,6 +859,16 @@ def _resolve_in_folder(path: Path, registry: Registry) -> Path:
                 links = {os.path.normcase(e.name) for e in entries
                          if _entry_may_redirect(e)}
             cache[folder] = (path.parent.resolve(), links)
+        except FileNotFoundError:
+            # A folder that is not there holds no links, so each missing
+            # file in it resolves to the folder's own answer plus its name.
+            # An archive whose documents drive is not connected names
+            # thousands of such files, and resolving each one walks up the
+            # whole missing path again.
+            try:
+                cache[folder] = (path.parent.resolve(), set())
+            except (OSError, RuntimeError):
+                cache[folder] = None
         except (OSError, RuntimeError):
             cache[folder] = None
     known = cache[folder]
@@ -3594,15 +3605,26 @@ def _alias_checks(registry: Registry, findings: list[Finding]) -> None:
 
     # W112 / W113 - name/stem clashes.
     clashes = alias_clashes(_alias_records(registry))
-    for name, ids in sorted(clashes.items()):
-        # Active sites: a prose name-wikilink, or a frontmatter people:/places:
-        # entry that uses the ambiguous string.
-        active_sites: list[tuple[Path, int | None]] = list(registry.name_link_refs.get(name, []))
+    # The first source whose frontmatter people:/places: uses each string, in
+    # the order the sources were read (people: before places: within one).
+    # Read once for all clashes: a big archive has thousands of clashes, and
+    # walking every source's links for each one made lint check the same
+    # links millions of times.
+    frontmatter_site: dict[str, Path] = {}
+    if clashes:
         for sid, links in registry.source_links.items():
             for field in ('people', 'places'):
                 for ref in links.get(field, []):
-                    if strip_link_wrapper(ref).lower() == name:
-                        active_sites.append((registry.source_paths.get(sid, Path(sid)), None))
+                    key = strip_link_wrapper(ref).lower()
+                    if key in clashes and key not in frontmatter_site:
+                        frontmatter_site[key] = registry.source_paths.get(sid, Path(sid))
+    for name, ids in sorted(clashes.items()):
+        # Active sites: a prose name-wikilink, or a frontmatter people:/places:
+        # entry that uses the ambiguous string. The first one carries the
+        # finding, and a prose link comes before a frontmatter one.
+        active_sites: list[tuple[Path, int | None]] = list(registry.name_link_refs.get(name, []))
+        if name in frontmatter_site:
+            active_sites.append((frontmatter_site[name], None))
         id_list = ', '.join(fmt_id_display(i) for i in ids)
         if active_sites:
             site_path, _line = active_sites[0]
