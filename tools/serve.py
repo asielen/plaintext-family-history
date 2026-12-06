@@ -91,6 +91,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (  # noqa: E402
+    scan_caches_read_only,
     PARKED_CLAIM_SQL,
     configure_utf8_stdout,
     ASSET_ROOT_ALIASES,
@@ -2246,7 +2247,12 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
 
     with state.lock:
         try:
-            result = spec['run'](state, kw, dry_run)
+            if dry_run:
+                # A preview writes nothing, the scan caches in .cache/ included.
+                with scan_caches_read_only():
+                    result = spec['run'](state, kw, dry_run)
+            else:
+                result = spec['run'](state, kw, dry_run)
         except Exception as e:  # noqa: BLE001 - never leak a traceback to the browser
             traceback.print_exc()
             return 500, {'ok': False, 'exit_code': EXIT_FAILURE,

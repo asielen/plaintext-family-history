@@ -2,7 +2,7 @@
 test_lint_changed.py: `fha lint --changed` and `fha lint --timings`.
 
 A full lint is the check before a release; `--changed` is the quick check
-before a commit. It still runs every check over the whole archive, but the
+before a commit. It still reads every record in the archive, but the
 report keeps only the findings on the files changed since a git commit (plus
 new files) and on the records those files link to or are linked from. These
 tests build a tiny archive in a real git repository, change one thing, and

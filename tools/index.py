@@ -55,11 +55,15 @@ import shlex
 import sqlite3
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    scan_caches_read_only,
+    sqlite_readonly_uri,
+    scan_caches_writable,
     claim_role_pairs,
     claim_status,
     read_capture_log_lines,
@@ -2323,6 +2327,27 @@ def _insert_parent_edges(
             )
 
 
+# The claims `_derive_relationships` builds the family graph from; it reads
+# nothing else but their claim_persons rows.
+_KIN_CLAIM_WHERE = ("status = 'accepted' AND COALESCE(negated, 0) = 0 AND type IN "
+                    "('relationship', 'birth', 'marriage', 'divorce', 'death')")
+
+
+def _holds_kin_claims(conn: sqlite3.Connection, rels) -> bool:
+    """Whether the source files at these paths (forward slashes) hold, in the
+    index now, a claim `_derive_relationships` reads. Saving a claim that
+    is not one of them (a residence, a disputed note) then leaves the family
+    graph as it was, and the catch-up skips recalculating it (a second or
+    more on a large archive)."""
+    for rel in rels:
+        if conn.execute(
+                'SELECT 1 FROM claims WHERE source_id IN '
+                '(SELECT id FROM sources WHERE path = ?) AND ' + _KIN_CLAIM_WHERE
+                + ' LIMIT 1', (_native(rel),)).fetchone():
+            return True
+    return False
+
+
 def _derive_relationships(conn: sqlite3.Connection) -> None:
     """
     Materialise relationship edges from accepted claims into the relationships table.
@@ -3603,6 +3628,168 @@ class _FilesById:
         return self._by_top[top].get(rid, [])
 
 
+# An id the noted `id:` values can answer for: lowercase letters, digits,
+# `_` and `-`, starting and ending with a letter or digit (every s-, p-, c-
+# and h- id). `_files_declaring` matches an id followed by a word boundary,
+# so `id: s-abc-x` declares s-abc but `id: s-abcx` does not; a noted value
+# answers that by its prefixes ending just before a `-`.
+_CACHEABLE_ID = re.compile(r'[0-9a-z_](?:[0-9a-z_-]*[0-9a-z_])?')
+
+# Every value written after an `id` key, in the forms `_files_declaring`
+# matches. The value is read ahead without being consumed, so a value that
+# itself begins `id:` is looked at as a key too, as the old search did.
+_ID_VALUE = re.compile(rb'(?<![\w-])["\']?id["\']?[ \t]*:[ \t]*["\']?(?=([\w-]+))')
+
+_ID_LINE_CACHE_VERSION = 1
+
+# A file saved this recently (nanoseconds) is read again next time rather
+# than trusted by its time and size: some file systems keep times only to a
+# few milliseconds, so a second save that soon, of the same size, would look
+# unchanged.
+_ID_LINE_SETTLE_NS = 2_000_000_000
+
+
+class _IdLineCache:
+    """The `id:` values each record file holds, noted with the file's time
+    and size in `.cache/index-id-lines.sqlite`, so `_files_declaring` reads
+    only the files saved since it last looked. The cache only saves time:
+    a file whose time or size differs, one too new to trust, or a cache
+    that will not open, is read from disk as before."""
+
+    def __init__(self, archive_root: Path) -> None:
+        self.root = Path(archive_root)
+        self.conn: sqlite3.Connection | None = None
+        cache_dir = self.root / '.cache'
+        if not cache_dir.is_dir():
+            return   # no index here: nothing worth keeping
+        path = cache_dir / 'index-id-lines.sqlite'
+        self.read_only = not scan_caches_writable()
+        if self.read_only:
+            # A dry run reads an existing cache but creates and saves nothing.
+            if not path.is_file():
+                return
+            try:
+                # Percent-encoded: a '#' in the archive's folder name would
+                # otherwise cut the URI before `mode=ro`, and sqlite would
+                # create an empty file at the cut-off path.
+                self.conn = sqlite3.connect(sqlite_readonly_uri(path), uri=True,
+                                            timeout=5)
+                if self.conn.execute('PRAGMA user_version').fetchone()[0] != _ID_LINE_CACHE_VERSION:
+                    self.conn.close()
+                    self.conn = None
+            except sqlite3.Error:
+                self.conn = None
+            return
+        for _attempt in range(2):
+            conn = None
+            try:
+                conn = sqlite3.connect(str(path), timeout=5)
+                if conn.execute('PRAGMA user_version').fetchone()[0] != _ID_LINE_CACHE_VERSION:
+                    conn.execute('DROP TABLE IF EXISTS id_lines')
+                    conn.execute(f'PRAGMA user_version = {_ID_LINE_CACHE_VERSION}')
+                conn.execute('CREATE TABLE IF NOT EXISTS id_lines (path TEXT PRIMARY KEY, '
+                             'top TEXT, mtime_ns INTEGER, size INTEGER, name_id TEXT, '
+                             'ids TEXT)')
+                self.conn = conn
+                return
+            except sqlite3.OperationalError:
+                if conn is not None:
+                    conn.close()
+                return   # locked or read-only: read the files instead
+            except sqlite3.DatabaseError:
+                if conn is not None:
+                    conn.close()
+                try:   # damaged: it is disposable, so start afresh, once
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    return
+
+    def _noted(self, top: str) -> dict[str, tuple]:
+        if self.conn is None:
+            return {}
+        try:
+            return {row[0]: row[1:] for row in self.conn.execute(
+                'SELECT path, mtime_ns, size, name_id, ids FROM id_lines WHERE top = ?',
+                (top,))}
+        except sqlite3.Error:
+            return {}
+
+    def files_declaring(self, top: str, wanted: set[str],
+                        skip) -> dict[Path, set[str]]:
+        """`_files_declaring` for ids that all match `_CACHEABLE_ID`."""
+        noted = self._noted(top)
+        fresh: list[tuple] = []
+        seen: set[str] = set()
+        unreadable: list[Path] = []
+        settled_before = time.time_ns() - _ID_LINE_SETTLE_NS
+        found: dict[Path, set[str]] = {}
+        for folder, entry in _scan_md_entries(self.root / top,
+                                              on_error=unreadable_dir_recorder(unreadable)):
+            rel = f'{top}/{folder}{entry.name}'
+            seen.add(rel)
+            try:
+                st = entry.stat()   # before reading: a save in between reads as changed
+                key = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                key = None
+            row = noted.get(rel)
+            if key is not None and row is not None and (row[0], row[1]) == key:
+                name_id, values = row[2], row[3]
+            else:
+                parsed = parse_filename(entry.name)
+                name_id = normalize_id(parsed.get('id_str') or '') if parsed else ''
+                read_ok = True
+                try:
+                    with open(entry.path, 'rb') as fh:
+                        blob = fh.read().lower()
+                except OSError:
+                    # A sync tool or virus scanner holding the file: no ids
+                    # this time, but never remembered as "none", or a twin
+                    # id in it would stay hidden once the file opens again
+                    # with the same size and time.
+                    blob = b''
+                    read_ok = False
+                values = ' '.join(sorted({m.group(1).decode('ascii')
+                                          for m in _ID_VALUE.finditer(blob)}))
+                if read_ok and key is not None and key[0] < settled_before:
+                    fresh.append((rel, top, key[0], key[1], name_id, values))
+            if rel in skip:
+                continue
+            hits = {name_id} & wanted
+            for value in values.split():
+                if value in wanted:
+                    hits.add(value)
+                cut = value.find('-')
+                while cut != -1:
+                    if value[:cut] in wanted:
+                        hits.add(value[:cut])
+                    cut = value.find('-', cut + 1)
+            if hits:
+                found[Path(entry.path)] = hits
+        self._save(top, fresh, None if unreadable else set(noted) - seen)
+        return found
+
+    def _save(self, top: str, fresh: list[tuple], gone: set[str] | None) -> None:
+        if self.conn is None:
+            return
+        if getattr(self, 'read_only', False):
+            self.conn.close()
+            self.conn = None
+            return
+        try:
+            with self.conn:
+                self.conn.executemany(
+                    'INSERT OR REPLACE INTO id_lines VALUES (?,?,?,?,?,?)', fresh)
+                if gone:
+                    self.conn.executemany('DELETE FROM id_lines WHERE path = ?',
+                                          [(rel,) for rel in gone])
+        except sqlite3.Error:
+            pass   # read-only or busy: the answer stands, the next call reads again
+        finally:
+            self.conn.close()
+            self.conn = None
+
+
 def _files_declaring(archive_root: Path, top: str, ids,
                      skip=frozenset()) -> dict[Path, set[str]]:
     """{file: the ids it may declare} for the `.md` files under `top` whose
@@ -3613,11 +3800,19 @@ def _files_declaring(archive_root: Path, top: str, ids,
 
     The key is matched in every way YAML writes it, not only at the start of
     a line: `id : …`, `"id": …` and a claim pasted as a flow mapping
-    (`- {id: c-…, value: …}`) all count. A wider net only costs a parse."""
+    (`- {id: c-…, value: …}`) all count. A wider net only costs a parse.
+
+    Every file is looked at, but a file unchanged since an earlier call (the
+    same time and size) is answered from the ids noted then
+    (`_IdLineCache`), so saving one claim no longer reads every source in
+    the archive. The answer is the one reading every file gives: an id of
+    another shape than the cache can answer for is looked for the old way."""
     wanted = sorted({normalize_id(str(i)) for i in ids if i})
     found: dict[Path, set[str]] = {}
     if not wanted:
         return found
+    if all(_CACHEABLE_ID.fullmatch(w) for w in wanted):
+        return _IdLineCache(archive_root).files_declaring(top, set(wanted), skip)
     pattern = re.compile(
         rb'(?<![\w-])["\']?id["\']?[ \t]*:[ \t]*["\']?('
         + b'|'.join(re.escape(w.encode('ascii', 'ignore')) for w in wanted)
@@ -4166,6 +4361,7 @@ def _apply_targeted(
         reread[rel] = why
         manifest[rel] = _mtime_or_none(root / rel)
         referrers.append(rel)
+    kin_touched = _holds_kin_claims(conn, by_kind['source'] + referrers)
     for rel in by_kind['source'] + referrers:
         _forget_source_file(conn, _native(rel), fts_rowids, transcript_sids)
         citation_paths.add(rel)
@@ -4194,6 +4390,7 @@ def _apply_targeted(
                 raise _FullRebuildNeeded(
                     f'two source records hold the claim id {sorted(shared)[0]}')
             known_claims |= claim_ids
+    kin_touched = kin_touched or _holds_kin_claims(conn, by_kind['source'] + referrers)
 
     # 3. Notes: each changed note's search text; the questions file and the
     # research log are re-read whole, as `_index_notes` reads them.
@@ -4250,14 +4447,34 @@ def _apply_targeted(
     cited = {r[0] for r in conn.execute("SELECT DISTINCT token FROM citations WHERE kind = 'C'")}
     _register_cited_claim_aliases(conn, cited)
 
-    # 6. Relationships, once.
-    _derive_relationships(conn)
+    # 6. Relationships, once, when a re-read source held a claim they are
+    # made from, before or after. Otherwise every claim and claim_persons
+    # row `_derive_relationships` reads is the one it read last time, so it
+    # would write the same table again.
+    if kin_touched:
+        _derive_relationships(conn)
 
     return {'reread': reread, 'links_rechecked': links_only,
             'events': len(event_rels), 'manifest': manifest}
 
 
 def update_index(
+    archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
+    paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
+    citation_paths=(), text_stats: dict | None = None,
+) -> Result:
+    """`_update_index`; a `dry_run` saves no cache file in `.cache/` either
+    (AGENTS_TOOLING: a dry run writes, moves and deletes nothing)."""
+    kwargs = dict(changed=changed, paths=paths, dry_run=dry_run,
+                  allow_full_rebuild=allow_full_rebuild,
+                  citation_paths=citation_paths, text_stats=text_stats)
+    if not dry_run:
+        return _update_index(archive_root, fha_config, ids, **kwargs)
+    with scan_caches_read_only():
+        return _update_index(archive_root, fha_config, ids, **kwargs)
+
+
+def _update_index(
     archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
     paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
     citation_paths=(), text_stats: dict | None = None,
@@ -4269,7 +4486,8 @@ def update_index(
     `changed` adds every record file added, edited or deleted since the
     index last read it (the path manifest, so hand edits count too). The
     records that refer to a changed name, alias, id or merge are re-read as
-    well, then events and relationships are recalculated once.
+    well, then events (and relationships, when a re-read source holds a claim
+    they are made from) are recalculated once.
 
     When only a full rebuild can be trusted (a place, fha.yaml, new tools, an
     older index, an id or file it does not know), it runs one, unless
@@ -4725,7 +4943,8 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
             print('Would re-check the links in:')
             for rel in links:
                 print(f'  {rel}')
-        print('Events and family relationships are recalculated once at the end. '
+        print('Events are recalculated once at the end, and family relationships too '
+              'when a file read holds a parent, birth, marriage, divorce or death claim. '
               'Nothing was changed.')
         return result.exit_code
     named = sum(1 for why in reread.values() if not why.startswith('it mentions'))

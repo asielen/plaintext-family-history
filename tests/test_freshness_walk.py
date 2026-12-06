@@ -207,7 +207,12 @@ class FreshnessWalkMatchesTheOldWalkTests(unittest.TestCase):
         os.utime(edited, (later, later))
         self._write('sources/new-folder/added.md')
         (self.root / 'notes' / 'research' / 'LOUD.MD').unlink()
-        person = next(p for p in (self.root / 'people').rglob('*_p-*.md'))
+        # A person's own record, never a generated companion (timeline, draft
+        # queue, view page) the manifest leaves out: rglob's order differs
+        # between filesystems, so the first match was not always a record.
+        person = next(p for p in sorted((self.root / 'people').rglob('*_p-*.md'))
+                      if '_timeline_' not in p.name and '_view_' not in p.name
+                      and '_draft-queue_' not in p.name and '_sources-index_' not in p.name)
         person.rename(person.with_name('renamed_' + person.name))
         after = self.assertSameAsOldWalk()
         diff = manifest_diff(before, after)

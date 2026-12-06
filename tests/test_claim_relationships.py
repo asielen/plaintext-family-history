@@ -374,6 +374,45 @@ class UncitingTests(unittest.TestCase):
                       f'    type: parent\n    claims: ["[[{REL}]]", "[[{OLDER}]]"]\n',
                       _read(root, thomas))
 
+    # Disputing a claim no record cites skips parsing every person record;
+    # these make sure a record that does cite it is never skipped.
+
+    def test_a_claim_cited_in_capitals_is_still_taken_out(self) -> None:
+        root, thomas, _margaret = self._setup(
+            '', 'relationships:\n' + _entry(MARGARET, 'Margaret Cole', 'parent',
+                                            [OLDER, REL.upper()]))
+        claim.run_claim(root, claim_id=REL, status='disputed')
+        self.assertIn(f'    claims: ["[[{OLDER}]]"]\n', _read(root, thomas))
+
+    def test_a_claim_spelled_with_a_yaml_escape_is_still_looked_at(self) -> None:
+        # `"\x63-ddd…"` and a backslash-joined line are c-ddd… to YAML: the
+        # dispute ends as it did when every record was parsed.
+        spelled = '\\x' + format(ord(REL[0]), '02x') + REL[1:]
+        for escaped in (spelled, spelled.replace('\\x', '\\u00'),
+                        REL[:5] + '\\\n      ' + REL[5:]):
+            with self.subTest(escaped=escaped):
+                outcomes = []
+                for prefilter in (claim._people_may_cite, lambda *_a: True):
+                    root, thomas, _margaret = self._setup(
+                        '', 'relationships:\n'
+                        + _entry(MARGARET, 'Margaret Cole', 'parent', [OLDER])
+                        .replace(f'"[[{OLDER}]]"]', f'"[[{OLDER}]]", "[[{escaped}]]"]'))
+                    self.assertTrue(claim._people_may_cite(root, [REL]))
+                    with mock.patch.object(claim, '_people_may_cite', prefilter):
+                        result = claim.run_claim(root, claim_id=REL, status='disputed')
+                    outcomes.append((_read(root, thomas).replace(str(root), ''),
+                                     [m.text.replace(str(root), '') for m in result.messages]))
+                self.assertEqual(outcomes[0], outcomes[1])
+
+    def test_a_claim_named_only_outside_the_frontmatter_needs_no_parse(self) -> None:
+        root, thomas, _margaret = self._setup('', 'relationships: []\n')
+        (root / thomas).write_bytes(_read(root, thomas).replace(
+            'Text.', f'See [[{REL}]].').encode('utf-8'))
+        with mock.patch.object(claim, 'read_person_records',
+                               side_effect=AssertionError('parsed every record')):
+            result = claim.run_claim(root, claim_id=REL, status='disputed')
+        self.assertTrue(result.ok, [m.text for m in result.messages])
+
     def test_person_relate_writes_into_an_empty_list(self) -> None:
         import person
         root, thomas, _margaret = self._setup('', 'relationships: []\n')
