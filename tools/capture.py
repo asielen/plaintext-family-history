@@ -2355,25 +2355,29 @@ def _decode_batch_list(data: bytes) -> tuple[str, str | None]:
     return ''.join(parts), other.pop()
 
 
-def _host_batch_lists(fha_config: dict) -> dict:
+def _host_batch_lists(fha_config: dict, known=None) -> dict:
     """The record lists waiting at the top of the staging folder.
 
     Answers `{ok, folder, files: [{name, text, stamp, encoding?}], skipped:
     [{name, reason}]}`. A list is read whole or not at all: one too big for a
     single answer, one that cannot be read, and the lists past the answer's
-    cap are named in `skipped` with the reason, never cut or dropped."""
+    cap are named in `skipped` with the reason, never cut or dropped.
+
+    `known` holds the stamps of lists the panel has already been through
+    and left as they were (his notes, lines not understood): nothing in them
+    can be queued until they change, which changes their stamp. They are
+    left out without counting against the caps, so lists kept in the folder
+    never crowd out a new one ("read at the next check" stays true)."""
     staging = _resolve_staging_dir(None, fha_config)
     out: dict = {'ok': True, 'folder': str(staging), 'files': [], 'skipped': []}
     if not staging.is_dir():
         return out
+    settled = {s for s in (known or []) if isinstance(s, str)} if isinstance(known, list) else set()
     used = len(json.dumps(out))
     for path in sorted(staging.iterdir(), key=lambda p: p.name.lower()):
         if not _batch_list_name_ok(path.name) or path.is_symlink() or not path.is_file():
             continue
         skip = lambda reason: out['skipped'].append({'name': path.name, 'reason': reason})  # noqa: E731
-        if len(out['files']) >= _BATCH_LIST_MAX_FILES:
-            skip(_BATCH_LIST_NEXT_CHECK)
-            continue
         try:
             if path.stat().st_size > _BATCH_LIST_ANSWER_CAP:
                 skip(_BATCH_LIST_TOO_BIG)
@@ -2382,8 +2386,14 @@ def _host_batch_lists(fha_config: dict) -> dict:
         except OSError as e:
             skip(f'could not be read ({e.strerror or e})')
             continue
+        stamp = _batch_list_stamp(data)
+        if stamp in settled:
+            continue
+        if len(out['files']) >= _BATCH_LIST_MAX_FILES:
+            skip(_BATCH_LIST_NEXT_CHECK)
+            continue
         text, encoding = _decode_batch_list(data)
-        entry = {'name': path.name, 'text': text, 'stamp': _batch_list_stamp(data)}
+        entry = {'name': path.name, 'text': text, 'stamp': stamp}
         if encoding:
             entry['encoding'] = encoding
         # Measured as _write_native_message sends it (JSON, non-ASCII escaped).
@@ -2449,7 +2459,9 @@ def _host_batch_list_rewrite(fha_config: dict, msg: dict) -> dict:
             if tmp is not None:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp)
-        return {'ok': True, 'written': True}
+        # The stamp of what is now in the file, so the panel can leave it out
+        # of later checks until he changes it (_host_batch_lists `known`).
+        return {'ok': True, 'written': True, 'stamp': _batch_list_stamp(text.encode('utf-8'))}
     except OSError as e:
         return {'ok': False, 'error': f'could not rewrite {name} ({e.strerror or e}); it is left as it was'}
 
@@ -2470,7 +2482,7 @@ def _host_dispatch(archive_root: Path, fha_config: dict, msg: dict) -> dict:
     if action == 'checkUrl':
         return _host_check_url(archive_root, fha_config, msg.get('url'))
     if action == 'batchLists':
-        return _host_batch_lists(fha_config)
+        return _host_batch_lists(fha_config, msg.get('known'))
     if action == 'batchListRewrite':
         return _host_batch_list_rewrite(fha_config, msg)
     return {'ok': False, 'error': f'unsupported action: {action!r}'}

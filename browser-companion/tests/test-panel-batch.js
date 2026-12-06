@@ -2842,9 +2842,10 @@ test('a list in the download folder is queued as the panel opens: deduped, Seen 
   // Nothing is downloaded until she presses Start.
   assert.deepStrictEqual(p.navigations, []);
   assert.deepStrictEqual(p.written, []);
-  // Checked again: nothing new, and the lines to fix are left as they are.
+  // Checked again: the list holds nothing to queue until he changes it, so
+  // it is not read again, and the lines to fix are left as they are.
   await p.batchEl('lists-check').fire('click');
-  await until(() => /^No new records/.test(listsSay(p)), 'the second check');
+  await until(() => /^No lists to add/.test(listsSay(p)), 'the second check');
   assert.strictEqual(lists['batch-add-hartleys.txt'], left);
 });
 
@@ -2928,6 +2929,14 @@ test('without the archive connection: Check says how, and a picked list file is 
   assert.ok(detail.includes('Added: ' + ETHEL));
   assert.deepStrictEqual(p.storage.ancBatchLedger.order, ['90001:1000001', '90002:2000001']);
   assert.deepStrictEqual(p.navigations, []);
+  // A picked file of notes alone is kept: it is his (second re-audit 2).
+  input.files = [{ name: 'batch-add-notes.txt', text: async () => '# still to look for: Harriet\n' },
+    { name: 'batch-add-done.txt', text: async () => ETHEL + '\n' }];
+  await input.fire('change');
+  await until(() => /batch-add-notes\.txt/.test(listsSay(p)), 'the notes file was said');
+  assert.match(listsSay(p), /Keep batch-add-notes\.txt: it still holds your notes\./);
+  assert.match(listsSay(p), /You can delete batch-add-done\.txt now\./);
+  assert.doesNotMatch(listsSay(p), /delete batch-add-notes/);
   // A JSON file that does not parse is kept too.
   input.files = [{ name: 'broken.json', text: async () => '[{"url": ' }];
   await input.fire('change');
@@ -2951,6 +2960,32 @@ test('a list that names a person for a record already queued adds the name to it
   assert.match(listsSay(p), /1 record was saved before this list named a person for it, so that name is not ticked on it\./);
   assert.deepStrictEqual(Object.keys(lists), []);
   assert.deepStrictEqual(p.navigations, []);
+});
+
+test('lists kept in the folder never crowd out a new one: the next check reaches it (Codex PRRT_kwDOS6vm6c7AQg4b)', async () => {
+  const lists = { 'batch-add-a.txt': '# notes a\n', 'batch-add-b.txt': 'not an address\n', 'batch-add-c.txt': CALVIN + '\n' };
+  const p = await openPanel({ url: CALVIN, respond: ancestrySite(), host: { lists, maxFiles: 2 }, storage: ON });
+  await until(() => /batch-add-c\.txt was not read/.test(listsSay(p)), 'the first check');
+  assert.strictEqual(p.storage.ancBatchLedger, undefined);
+  await p.batchEl('lists-check').fire('click');
+  await until(() => /^Added 1 record/.test(listsSay(p)), 'the second check reached the new list');
+  assert.deepStrictEqual(p.storage.ancBatchLedger.order, ['90001:1000001']);
+  assert.ok(!('batch-add-c.txt' in lists));
+  assert.strictEqual(lists['batch-add-a.txt'], '# notes a\n');
+});
+
+test('a picked list saved as Windows text is read letter for letter, and said so (Codex PRRT_kwDOS6vm6c7AQg4g)', async () => {
+  const p = await openPanel({ url: CALVIN, respond: ancestrySite(), storage: ON });
+  // "Hans Müller" with ü as the single byte 0xFC (cp1252), and a UTF-8 line.
+  const bytes = Buffer.concat([Buffer.from('# Großvater\n', 'utf8'),
+    Buffer.from(CALVIN + ' | foundFor: Hans Müller\n', 'latin1')]);
+  const input = p.batchEl('lists-file');
+  input.files = [{ name: 'batch-add.txt', arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),
+    text: async () => new TextDecoder().decode(bytes) }];
+  await input.fire('change');
+  await until(() => /^Added/.test(listsSay(p)), 'the picked list was added');
+  assert.deepStrictEqual(p.storage.ancBatchLedger.items['90001:1000001'].foundFor, ['Hans Müller']);
+  assert.match(listsSay(p), /batch-add\.txt was not saved as UTF-8, so it was read as Windows text\./);
 });
 
 test('switched off: no list is read or changed, even with the archive connection on', async () => {

@@ -953,6 +953,42 @@
     return { json, entries };
   }
 
+  // A list file's bytes (a file she picked) -> { text, encoding }, read as
+  // the archive's helper reads one (tools/capture.py _decode_batch_list):
+  // line by line, each line as UTF-8, and only a line that is not UTF-8 as
+  // Windows text (windows-1252, which reads any byte), so a line appended by
+  // an older Windows tool garbles neither itself nor the rest. Line endings
+  // are kept. `encoding` is null when all of it is UTF-8, else 'cp1252' or
+  // 'mixed', as the helper says it.
+  function decodeListBytes(buf) {
+    let b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    if (b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) b = b.subarray(3);
+    const utf8 = new TextDecoder('utf-8', { fatal: true });
+    const win = new TextDecoder('windows-1252');
+    let text = '';
+    let sawUtf8 = false;
+    let sawWin = false;
+    for (let start = 0; start < b.length;) {
+      let end = start;
+      while (end < b.length && b[end] !== 0x0a && b[end] !== 0x0d) end++;
+      if (end < b.length) end += b[end] === 0x0d && b[end + 1] === 0x0a ? 2 : 1;
+      const line = b.subarray(start, end);
+      if (line.every((x) => x < 0x80)) {
+        text += utf8.decode(line);
+      } else {
+        try {
+          text += utf8.decode(line);
+          sawUtf8 = true;
+        } catch (e) {
+          text += win.decode(line);
+          sawWin = true;
+        }
+      }
+      start = end;
+    }
+    return { text, encoding: sawWin ? (sawUtf8 ? 'mixed' : 'cp1252') : null };
+  }
+
   // What is left of a list once every understood line is in the queue. Only
   // the address lines dealt with go, each with the `#` note directly on top
   // of it (the comment lines immediately above, no blank line between): that
@@ -983,9 +1019,10 @@
     const isNote = (j) => j >= 0 && j < lines.length && lines[j].trim().startsWith('#');
     const why = new Map(bad.map((e) => [e.line - 1, e.error]));
     // The notes the file starts with are its heading, never one address's
-    // note, even with no blank line before the first address.
+    // note, even with no blank line before the first address. A reason this
+    // add-on wrote is never his heading: it goes once its line is dealt with.
     let heading = 0;
-    while (isNote(heading)) heading++;
+    while (isNote(heading) && !lines[heading].trim().startsWith(LIST_NOT_UNDERSTOOD)) heading++;
     const drop = new Set();
     for (const e of parsed.entries || []) {
       if (e.error) continue;
@@ -1035,7 +1072,7 @@
     isCooldown, nextPending, counts, stopRule, causeOf,
     ensurePacing, planRateLimit, planAfterCapture, classifyError,
     parseGedcom, parseMemorialList, ledgerFileBody,
-    recordFromAddress, parseBatchList, remainingListText, LIST_NOT_UNDERSTOOD,
+    recordFromAddress, parseBatchList, remainingListText, decodeListBytes, LIST_NOT_UNDERSTOOD,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) {

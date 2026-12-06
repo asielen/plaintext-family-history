@@ -536,12 +536,17 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
   window.FHA.nativeHost = {
     hasPermission: async () => !!host,
     isAvailable: async () => !!host,
-    async batchLists() {
-      listCalls.push({ action: 'batchLists' });
-      const files = Object.keys(hostLists).filter((n) => /^batch-add.*\.(txt|json)$/i.test(n)).sort()
+    // `host.maxFiles` plays the helper's per-check cap on lists read.
+    async batchLists(known) {
+      listCalls.push({ action: 'batchLists', known });
+      const settled = new Set(known || []);
+      const all = Object.keys(hostLists).filter((n) => /^batch-add.*\.(txt|json)$/i.test(n)).sort()
+        .filter((name) => !settled.has(stampOf(hostLists[name])))
         .map((name) => Object.assign({ name, text: hostLists[name], stamp: stampOf(hostLists[name]) },
           host.encodings && host.encodings[name] ? { encoding: host.encodings[name] } : {}));
-      return { ok: true, folder: '/dl/fha-inbox', files, skipped: [] };
+      const max = host.maxFiles || Infinity;
+      return { ok: true, folder: '/dl/fha-inbox', files: all.slice(0, max),
+        skipped: all.slice(max).map((f) => ({ name: f.name, reason: 'more lists than one check reads; it is read at the next check' })) };
     },
     async rewriteBatchList(spec) {
       listCalls.push(Object.assign({ action: 'batchListRewrite' }, spec));
@@ -554,7 +559,7 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
         return { ok: true, removed: true };
       }
       hostLists[spec.name] = spec.text;
-      return { ok: true, written: true };
+      return { ok: true, written: true, stamp: stampOf(spec.text) };
     },
     async sendBundle(spec) {
       if (sendFails.has(written.length + filed.length)) {

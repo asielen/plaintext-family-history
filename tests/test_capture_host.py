@@ -335,7 +335,7 @@ class HostBatchListTestCase(unittest.TestCase):
         f = self._read('batch-add.txt')
         r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'],
                        'text': '# not understood: x\ntwo\n'})
-        self.assertEqual(r, {'ok': True, 'written': True})
+        self.assertEqual((r['ok'], r['written']), (True, True))
         self.assertEqual(path.read_bytes(), b'# not understood: x\ntwo\n')
         self.assertEqual(sorted(p.name for p in self.staging.iterdir()), ['batch-add.txt'])  # no temp left
 
@@ -409,6 +409,32 @@ class HostBatchListTestCase(unittest.TestCase):
                                          'reason': 'too big to read at once: split it into smaller files'}])
         self.assertLess(len(json.dumps(r)), capture._NATIVE_ANSWER_MAX)
 
+    def test_lists_kept_in_the_folder_never_crowd_out_a_new_one(self) -> None:
+        # Codex PRRT_kwDOS6vm6c7AQg4b: 50 kept lists (notes, lines not
+        # understood) filled every check, so a new list was never reached.
+        for n in range(capture._BATCH_LIST_MAX_FILES):
+            (self.staging / f'batch-add-{n:02d}.txt').write_text(f'# notes {n}\n', encoding='utf-8')
+        (self.staging / 'batch-add-zz-new.txt').write_text('new\n', encoding='utf-8')
+        first = self._ask({'action': 'batchLists'})
+        self.assertEqual(len(first['files']), capture._BATCH_LIST_MAX_FILES)
+        self.assertEqual(first['skipped'][0]['name'], 'batch-add-zz-new.txt')
+        # The panel passes the stamps of the lists it left as they were.
+        known = [f['stamp'] for f in first['files']]
+        second = self._ask({'action': 'batchLists', 'known': known})
+        self.assertEqual([f['name'] for f in second['files']], ['batch-add-zz-new.txt'])
+        self.assertEqual(second['skipped'], [])
+        # A known list he changes is read again.
+        (self.staging / 'batch-add-00.txt').write_text('# notes 0\nmore\n', encoding='utf-8')
+        third = self._ask({'action': 'batchLists', 'known': known})
+        self.assertEqual(sorted(f['name'] for f in third['files']), ['batch-add-00.txt', 'batch-add-zz-new.txt'])
+
+    def test_a_rewrite_answers_the_stamp_of_what_it_wrote(self) -> None:
+        path = self.staging / 'batch-add.txt'
+        path.write_bytes(b'one\ntwo\n')
+        f = self._read('batch-add.txt')
+        r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'], 'text': 'two\n'})
+        self.assertEqual(r['stamp'], self._read('batch-add.txt')['stamp'])
+
     def test_lists_past_the_answer_cap_wait_for_the_next_check(self) -> None:
         for n in range(4):
             (self.staging / f'batch-add-{n}.txt').write_text('x' * 300_000 + '\n', encoding='utf-8')
@@ -435,7 +461,7 @@ class HostBatchListTestCase(unittest.TestCase):
         self.assertEqual(f['text'], '# Müller family\nnot an address\n')
         self.assertEqual(f['encoding'], 'cp1252')
         r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'], 'text': f['text']})
-        self.assertEqual(r, {'ok': True, 'written': True})
+        self.assertEqual((r['ok'], r['written']), (True, True))
         self.assertEqual(path.read_bytes(), '# Müller family\nnot an address\n'.encode('utf-8'))
         utf8 = self.staging / 'batch-add-2.txt'
         utf8.write_bytes(b'\xef\xbb\xbf# M\xc3\xbcller\n')
@@ -459,7 +485,7 @@ class HostBatchListTestCase(unittest.TestCase):
         path.write_bytes('# M�ller\none\n'.encode('utf-8'))
         f = self._read('batch-add.txt')
         r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'], 'text': '# M�ller\n'})
-        self.assertEqual(r, {'ok': True, 'written': True})
+        self.assertEqual((r['ok'], r['written']), (True, True))
         self.assertEqual(path.read_bytes(), '# M�ller\n'.encode('utf-8'))
         f = self._read('batch-add.txt')
         r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'],

@@ -1183,6 +1183,12 @@
     let listsRun = null;
     // The lists' own controls (kept out of `ui`, which holds one entry per site).
     const listsUi = {};
+    // The stamps of lists gone through and left holding nothing to queue
+    // (his notes, lines not understood), as this panel last saw them. The
+    // helper leaves them out of the next checks until they change, so lists
+    // kept in the folder never crowd out a new one.
+    const settledLists = new Set();
+    const SETTLED_MAX = 1000;
 
     function listSay(text, cls) {
       listsUi.status.textContent = text;
@@ -1323,9 +1329,12 @@
           const now = CB().remainingListText(f.text, p);
           if (now === String(f.text).replace(/^﻿/, '')) {
             if (windows) left.push(windows + '.');
+            settledLists.add(f.stamp);
             continue;
           }
           const r = await FHA.nativeHost.rewriteBatchList({ name: f.name, stamp: f.stamp, text: now });
+          // What is left holds nothing to queue until he changes it.
+          if (r && r.ok && r.written && r.stamp) settledLists.add(r.stamp);
           if (!r || !r.ok) left.push(f.name + ' could not be changed (' + ((r && r.error) || 'no answer') + '), so its lines are read again at the next check.');
           else if (r.changed) left.push(f.name + ' changed while it was read, so it was left as it is; it is read again at the next check.');
           else if (r.removed) left.push(f.name + ' was emptied and removed.');
@@ -1335,16 +1344,25 @@
         if (left.length) text += ' ' + left.join(' ');
         listDetail(bad);
       } else {
+        for (const { f } of parsed) {
+          if (f.encoding) text += ' ' + f.name + ' was not saved as UTF-8, so it was read as Windows text.';
+        }
         // A picked file can be deleted only once every line of it is dealt
         // with; one still holding a line not understood (or not a list at
         // all) is kept for her to fix.
+        // A file of his notes is kept too: only a file with nothing left in
+        // it (remainingListText null) is offered for deletion.
         const keep = parsed.filter(({ p }) => p.entries.some((e) => e.error)).map(({ f }) => f.name);
-        const done = parsed.filter(({ p }) => !p.entries.some((e) => e.error)).map(({ f }) => f.name);
+        const notes = parsed.filter(({ f, p }) => !p.entries.some((e) => e.error) &&
+          CB().remainingListText(f.text, p) !== null).map(({ f }) => f.name);
+        const done = parsed.filter(({ f, p }) => !p.entries.some((e) => e.error) &&
+          CB().remainingListText(f.text, p) === null).map(({ f }) => f.name);
         text += ' The panel cannot change the files you pick' + (total ? ': the records added are listed below.' : '.');
         if (keep.length) {
           text += ' Keep ' + keep.join(', ') + ': fix or save ' + (keep.length === 1 ? 'its' : 'their') +
             ' lines not understood (listed below) first.';
         }
+        if (notes.length) text += ' Keep ' + notes.join(', ') + ': ' + (notes.length === 1 ? 'it still holds' : 'they still hold') + ' your notes.';
         if (done.length) text += ' You can delete ' + done.join(', ') + ' now.';
         listDetail(bad.concat(addedLines));
       }
@@ -1365,7 +1383,7 @@
           }
           return;
         }
-        const r = await nh.batchLists();
+        const r = await nh.batchLists(Array.from(settledLists).slice(-SETTLED_MAX));
         if (!r || !r.ok) {
           const why = (r && r.error) || 'no answer';
           listSay(/unsupported action/.test(why)
@@ -1397,7 +1415,13 @@
       const picked = Array.from(input.files || []);
       if (!picked.length) return;
       const files = [];
-      for (const f of picked) files.push({ name: f.name, text: await f.text() });
+      // Read as bytes and decoded line by line (lib/capture-batch.js
+      // decodeListBytes), never with File.text(), which would turn Windows
+      // text into replacement characters.
+      for (const f of picked) {
+        const read = f.arrayBuffer ? CB().decodeListBytes(await f.arrayBuffer()) : { text: await f.text(), encoding: null };
+        files.push({ name: f.name, text: read.text, encoding: read.encoding });
+      }
       input.value = '';
       try {
         await importLists(files, false, []);

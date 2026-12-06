@@ -142,8 +142,10 @@
   // (`batch-add*.txt` / `batch-add*.json` at its top level), as
   // { ok, folder, files: [{ name, text, stamp }], skipped: [{ name, reason }] }.
   // `stamp` is the file's fingerprint as read, for rewriteBatchList.
-  function batchLists() {
-    return ask({ action: 'batchLists' });
+  // `known`: the stamps of lists already gone through and left as they
+  // were; the host leaves those out, so kept lists never crowd out new ones.
+  function batchLists(known) {
+    return ask({ action: 'batchLists', known: Array.isArray(known) ? known : [] });
   }
 
   // Write back what is left of one list once its lines are queued (`text`,

@@ -1151,6 +1151,17 @@ test('remainingListText: a heading at the top of a list stays, with or without a
   assert.strictEqual(left('# Hartleys of Fairview\n'), '# Hartleys of Fairview\n');
 });
 
+test('remainingListText: a reason above a first line he then fixes goes with it (second re-audit 1)', () => {
+  const left = (t) => CB.remainingListText(t, CB.parseBatchList(t, 'batch-add.txt'));
+  const first = left('ww.bogus/123\nhttps://www.findagrave.com/memorial/9\n');
+  assert.ok(first.startsWith(CB.LIST_NOT_UNDERSTOOD), first);
+  // He fixes the first line in place; the next check queues it.
+  const fixed = first.replace('ww.bogus/123', 'https://www.findagrave.com/memorial/8');
+  assert.strictEqual(left(fixed), null);
+  // A heading above the reason stays; the stale reason does not.
+  assert.strictEqual(left('# Hartleys\n' + fixed), '# Hartleys\n');
+});
+
 test('parseBatchList: a JSON list of plain addresses is read as one of { url }', () => {
   const t = JSON.stringify(['https://www.findagrave.com/memorial/9', 'https://example.com/x']);
   const p = CB.parseBatchList(t, 'batch-add.json');
