@@ -19,19 +19,25 @@ narrowed checks, and every check in full and then filtered
 
 A narrowed run also reuses the records of files git says are unchanged
 (`lint._UnchangedRecords`), so the cases share one kept-records file, and
-four more tests check it: it is reused on a later run, it follows a new
-commit, a file changed and committed is never served from it, and a
-damaged one is ignored.
+more tests check it: it is reused on a later run, it follows a new commit,
+a file changed and committed is never served from it, a damaged one is
+ignored, a read that failed (a locked file) is never kept, nor one edited
+while the run read it, an edit hidden from git (`--assume-unchanged`) is
+still read, an edit does not rewrite it, and a temporary file a stopped
+save left behind is removed.
 """
 
 from __future__ import annotations
 
+import contextlib
+import os
 import random
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -265,6 +271,107 @@ class ChangedEquivalenceTests(unittest.TestCase):
         self._append(self._file('sources/other/*.md'), '\nA note.\n')
         (self.root / lint._UnchangedRecords.FILE).write_bytes(b'not a record file')
         self._assert_same('a damaged kept-records file')
+
+    # A person file the walk reads, and a source naming her: a stale or empty
+    # kept record for the person shows as broken links on the source (E005).
+    _PERSON = 'people/002 */bradford__james_robert_p-2b3c4d5e6f.md'
+    _NAMING = 'sources/other/bradford-family-genealogy-notes_s-fc3456789d.md'
+
+    def _run_reading(self, target: Path, before_read) -> None:
+        """One narrowed run in which `before_read(target)` happens just as
+        the walk reads `target`."""
+        real = lint.read_record
+
+        def reading(path, *args, **kwargs):
+            if Path(path) == target:
+                with before_read(target):
+                    return real(path, *args, **kwargs)
+            return real(path, *args, **kwargs)
+        lint.read_record = reading
+        # Start with nothing kept, so the walk really reads `target`.
+        (self.root / lint._UnchangedRecords.FILE).unlink(missing_ok=True)
+        try:
+            lint.run_lint(self.root, self.config, changed_ref='HEAD')
+        finally:
+            lint.read_record = real
+
+    def test_a_failed_read_is_not_kept(self) -> None:
+        # A file locked for one run (a virus scanner, a sync tool) reads as
+        # an empty record with an E010. It must not stand in for the person
+        # on the runs after the lock is gone.
+        person = self._file(self._PERSON)
+        real_read_text = Path.read_text
+
+        @contextlib.contextmanager
+        def locked(target):
+            def refuse(self_path, *args, **kwargs):
+                if self_path == target:
+                    raise PermissionError(13, 'locked', str(target))
+                return real_read_text(self_path, *args, **kwargs)
+            Path.read_text = refuse
+            try:
+                yield
+            finally:
+                Path.read_text = real_read_text
+        self._append(self._file('sources/newspaper/*.md'), '\nA note.\n')
+        self._run_reading(person, locked)
+        self._append(self.root / self._NAMING, '\nA note.\n')
+        self._assert_same('the run after a locked read')
+
+    def test_a_file_edited_during_the_run_is_not_kept(self) -> None:
+        person = self._file(self._PERSON)
+        original = person.read_text(encoding='utf-8')
+
+        @contextlib.contextmanager
+        def edited(target):
+            target.write_text(original.replace('id: p-2b3c4d5e6f', 'id: p-zzzzzzzzzz'),
+                              encoding='utf-8', newline='')
+            yield
+        self._append(self._file('sources/newspaper/*.md'), '\nA note.\n')
+        self._run_reading(person, edited)
+        self._git('checkout', '-q', '--', person.relative_to(self.root).as_posix())
+        self._append(self.root / self._NAMING, '\nA note.\n')
+        self._assert_same('the run after an edit made mid-run was undone')
+
+    def test_a_file_git_is_told_not_to_watch_is_still_read(self) -> None:
+        # `git update-index --assume-unchanged` (or skip-worktree) hides an
+        # edit from git diff; the kept record must not hide it from lint.
+        person = self._file(self._PERSON)
+        rel = person.relative_to(self.root).as_posix()
+        self._append(self._file('sources/newspaper/*.md'), '\nA note.\n')
+        self._reads()   # keep the person's record as committed
+        self._git('update-index', '--assume-unchanged', rel)
+        try:
+            self._edit(person, 'id: p-2b3c4d5e6f', 'id: p-zzzzzzzzzz')
+            self._append(self.root / self._NAMING, '\nA note.\n')
+            self._assert_same('an edit git was told not to watch')
+        finally:
+            self._git('update-index', '--no-assume-unchanged', rel)
+            self._git('checkout', '-q', '--', rel)
+
+    def test_a_temp_file_left_by_a_killed_save_is_removed(self) -> None:
+        cache = self.root / lint._UnchangedRecords.FILE
+        stale = cache.with_name(cache.name + '.99999999.tmp')
+        stale.write_bytes(b'x' * 1000)
+        old = time.time() - 2 * 3600
+        os.utime(stale, (old, old))
+        cache.unlink(missing_ok=True)   # so this run saves
+        self._append(self._file('sources/newspaper/*.md'), '\nA note.\n')
+        self._reads()
+        self.assertFalse(stale.exists())
+
+    def test_an_edit_does_not_rewrite_the_kept_records(self) -> None:
+        # Once kept, an edit to one file (not committed) leaves the file of
+        # kept records as it was: a synced archive folder does not upload
+        # 100 MB again for each edit.
+        self._append(self._file('sources/newspaper/*.md'), '\nA note.\n')
+        self._reads()
+        cache = self.root / lint._UnchangedRecords.FILE
+        before = cache.stat().st_mtime_ns
+        self._append(self.root / self._NAMING, '\nA note.\n')
+        self._reads()
+        self.assertEqual(cache.stat().st_mtime_ns, before)
+        self._assert_same('an edit after the records were kept')
 
     # ── edit primitives ────────────────────────────────────────────────
 

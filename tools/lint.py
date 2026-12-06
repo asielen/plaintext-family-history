@@ -9264,13 +9264,23 @@ class _UnchangedRecords:
     A narrowed run still needs every record in the registry (the checks that
     look across records must see them all), but reading and parsing 12,000
     files is most of what a lint costs. A file git says is unchanged since the
-    ref holds exactly the text of its blob at the ref, so its record is a
-    function of that blob and its path: it is kept in
-    `.cache/lint-unchanged-records.bin` under (path, blob id) and reused while
-    both match. A file that changed, is new, or is not in git is always read
-    from disk, as is one that would not decode (its W128 needs the read).
-    Nothing is reused across a different text, so a stale entry cannot be
-    used: it is simply not looked up, and the next save drops it.
+    ref holds the text of its blob at the ref, so its record is kept in
+    `.cache/lint-unchanged-records.bin` under (path, blob id), with the
+    file's size and modification time when it was read, and reused only
+    while all four match. The size and time catch what git does not report:
+    a file edited while the run read it, or one git was told not to watch
+    (`git update-index --assume-unchanged`, skip-worktree). A file that
+    changed, is new or is not in git is always read from disk, and so is one
+    that did not read cleanly: a record with any parse error (a file a virus
+    scanner or a sync tool held locked reads as empty, with an E010) or one
+    that would not decode (its W128 needs the read) is never kept.
+
+    Entries for texts no longer at the ref are kept until they are a quarter
+    of the file, so an edit, or a run with nothing new to keep, does not
+    write the file again (on a synced archive folder that is 100 MB uploaded
+    for nothing); a commit, which changes blobs, does. A temporary file left
+    by a run stopped part-way through saving is removed by a later save once
+    it is an hour old.
 
     The cache holds the records as `marshal` bytes (plain values only, and
     loading it runs no code); a record holding anything else (a date as a
@@ -9278,15 +9288,19 @@ class _UnchangedRecords:
     writing the cache file only means reading the records from disk."""
 
     FILE = '.cache/lint-unchanged-records.bin'
-    _VERSION = 1
+    _VERSION = 2
+    _STALE_SHARE = 0.25          # rewrite once this share of entries is unused
+    _TEMP_AGE_SECONDS = 3600     # a temp file older than this was left behind
 
     def __init__(self, archive_root: Path, ref: str, changed_files: list[Path]):
         self.path = archive_root / self.FILE
         self.blobs = _git_blobs_at(archive_root, ref)
         for p in changed_files:
             self.blobs.pop(_path_key(p), None)
-        self.old: dict[str, bytes] = {}
-        self.new: dict[str, bytes] = {}
+        # key -> (size, mtime_ns, marshal bytes of the record)
+        self.old: dict[str, tuple[int, int, bytes]] = {}
+        self.used: set[str] = set()
+        self.added: dict[str, tuple[int, int, bytes]] = {}
         if not self.blobs:
             return
         try:
@@ -9299,41 +9313,73 @@ class _UnchangedRecords:
         except (OSError, EOFError, ValueError, TypeError):
             self.old = {}
 
+    @staticmethod
+    def _stamp(path: Path) -> tuple[int, int] | None:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return st.st_size, st.st_mtime_ns
+
     def read(self, path: Path, on_decode_error) -> dict:
         """`read_record(path)`, from the cache when the file is unchanged."""
         blob = self.blobs.get(_path_key(path))
         key = f'{blob}\0{path}' if blob else None
-        if key is not None:
-            data = self.old.get(key)
-            if data is not None:
+        stamp = self._stamp(path) if key is not None else None
+        if stamp is not None:
+            entry = self.old.get(key)
+            if (isinstance(entry, tuple) and len(entry) == 3
+                    and (entry[0], entry[1]) == stamp):
                 try:
-                    rec = marshal.loads(data)
+                    rec = marshal.loads(entry[2])
                 except (EOFError, ValueError, TypeError):
                     rec = None
                 if isinstance(rec, dict):
-                    self.new[key] = data
+                    self.used.add(key)
                     return rec
         rec = read_record(path, on_decode_error=on_decode_error)
-        if key is not None and not rec.get('undecodable'):
+        if (stamp is not None and not rec.get('undecodable') and not rec.get('parse_errors')
+                and self._stamp(path) == stamp):
             try:
-                self.new[key] = marshal.dumps(rec)
+                self.added[key] = (*stamp, marshal.dumps(rec))
             except ValueError:
                 pass    # holds a value marshal cannot keep: read it each time
         return rec
 
     def save(self) -> None:
-        """Keep this run's unchanged records for the next run (only those:
-        entries for texts no longer at the ref drop out)."""
-        if self.new == self.old or not self.path.parent.is_dir():
+        """Keep this run's records for the next run. Nothing is written when
+        nothing new was read cleanly; entries this run did not use are kept
+        until they are a quarter of the file."""
+        if not self.path.parent.is_dir():
             return
+        self._remove_left_temp_files()
+        if not self.added:
+            return
+        unused = [k for k in self.old if k not in self.used and k not in self.added]
+        total = len(self.old) + len(self.added)
+        kept = dict(self.old)
+        if len(unused) > self._STALE_SHARE * total:
+            for k in unused:
+                del kept[k]
+        kept.update(self.added)
         tmp = self.path.with_name(self.path.name + f'.{os.getpid()}.tmp')
         try:
             with open(tmp, 'wb') as fh:
-                marshal.dump(((self._VERSION, sys.version_info[:2]), self.new), fh)
+                marshal.dump(((self._VERSION, sys.version_info[:2]), kept), fh)
             os.replace(tmp, self.path)
         except OSError:
             with contextlib.suppress(OSError):
                 tmp.unlink()
+
+    def _remove_left_temp_files(self) -> None:
+        """A run stopped while saving leaves its temporary file behind
+        (about as big as the cache). Remove any over an hour old: a save
+        takes seconds, so none of those is still being written."""
+        cutoff = time.time() - self._TEMP_AGE_SECONDS
+        for left in self.path.parent.glob(self.path.name + '.*.tmp'):
+            with contextlib.suppress(OSError):
+                if left.stat().st_mtime < cutoff:
+                    left.unlink()
 
 
 def _git_blobs_at(archive_root: Path, ref: str) -> dict[str, str]:
