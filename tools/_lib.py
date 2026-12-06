@@ -18868,13 +18868,24 @@ class IndexedPrivacyFacts:
     full rebuild is the only writer of that stamp, and a targeted update
     under other tools rebuilds in full, so an index never mixes rows of two
     versions), the index holds a row for that path, and the file's modified
-    time (to the nanosecond) and size now are exactly the ones stored;
-    otherwise None, and the caller reads the file. One `os.scandir` walk of people/ and sources/ gives every file's
-    time and size from the folder listings."""
+    time (to the nanosecond) and size now are exactly the ones stored,
+    and the file still opens; otherwise None, and the caller reads the
+    file. One `os.scandir` walk of people/ and sources/ gives every file's
+    time and size from the folder listings.
+
+    The open matters because a file whose permissions changed after it was
+    indexed keeps its time and size, and its folder still lists it, while a
+    fresh read of it fails and withholds the record (the reader's fail-closed
+    rule for a file it cannot open). Opening it, with nothing read, is the
+    question "can this user read it" answered by the system itself; on
+    Windows `os.access` does not see an ACL deny. About a second for 12,000
+    records, once per build."""
 
     def __init__(self, conn: sqlite3.Connection, archive_root: str | Path):
+        self._root = Path(archive_root)
         self._rows: dict[str, tuple] = {}
         self._keys: dict[str, tuple[int, int]] = {}
+        self._answers: dict[str, RecordPrivacyFacts | None] = {}
         try:
             stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
                                  (TOOLS_FINGERPRINT_KEY,)).fetchone()
@@ -18902,6 +18913,11 @@ class IndexedPrivacyFacts:
 
     def get(self, rel_path: str) -> RecordPrivacyFacts | None:
         key = str(rel_path).replace('\\', '/')
+        if key not in self._answers:
+            self._answers[key] = self._answer(key)
+        return self._answers[key]
+
+    def _answer(self, key: str) -> RecordPrivacyFacts | None:
         row = self._rows.get(key)
         if row is None:
             return None
@@ -18909,6 +18925,11 @@ class IndexedPrivacyFacts:
         if (now is None or type(row[1]) is not int or type(row[2]) is not int
                 or now != (row[1], row[2])):
             return None
+        try:
+            fd = os.open(self._root / key, os.O_RDONLY | getattr(os, 'O_BINARY', 0))
+        except OSError:
+            return None   # it will not open now: the caller's read says so
+        os.close(fd)
         try:
             return _decode_privacy_row(row)
         except Exception:   # noqa: BLE001 - a row that will not decode is no row

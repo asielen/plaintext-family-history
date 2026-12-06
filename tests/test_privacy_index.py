@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -312,6 +313,81 @@ class RecordsTheIndexCannotVouchFor(_Case):
             conn.close()
         self.assertEqual(records_answered_by_index(self.root), 0)
         self.assert_same(rebuilt=False)
+
+
+@contextlib.contextmanager
+def _unopenable(path: Path):
+    """`path` cannot be opened by this user while the block runs: a real
+    deny where the platform gives one (an ACL deny on Windows, mode 000 on
+    POSIX when not root), else every open of it refused."""
+    if os.name == 'nt' and shutil.which('icacls'):
+        user = subprocess.run(['whoami'], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        subprocess.run(['icacls', str(path), '/deny', f'{user}:(RD)'],
+                       capture_output=True, check=True)
+        try:
+            yield
+        finally:
+            subprocess.run(['icacls', str(path), '/remove:d', user],
+                           capture_output=True, check=True)
+        return
+    if os.name == 'posix' and hasattr(os, 'geteuid') and os.geteuid() != 0:
+        mode = path.stat().st_mode
+        path.chmod(0)
+        try:
+            yield
+        finally:
+            path.chmod(mode)
+        return
+    target = os.path.normcase(os.path.abspath(path))
+    real_os_open, real_io_open = os.open, io.open
+
+    def refused(p) -> bool:
+        return os.path.normcase(os.path.abspath(os.fspath(p))) == target
+
+    def os_open(p, *a, **kw):
+        if refused(p):
+            raise PermissionError(13, 'Permission denied', os.fspath(p))
+        return real_os_open(p, *a, **kw)
+
+    def io_open(p, *a, **kw):
+        if isinstance(p, (str, os.PathLike)) and refused(p):
+            raise PermissionError(13, 'Permission denied', os.fspath(p))
+        return real_io_open(p, *a, **kw)
+    with mock.patch('os.open', os_open), mock.patch('io.open', io_open), \
+            mock.patch('builtins.open', io_open):
+        yield
+
+
+class RecordThatNoLongerOpens(_Case):
+    """A file whose permissions changed after it was indexed keeps its time
+    and size, so only opening it shows a fresh read would fail and withhold
+    the person. Both readers must withhold, exactly as from the records."""
+
+    def test_person_record_denied(self) -> None:
+        path = self.path_of(CODY)
+        rel = str(path.relative_to(self.root))
+        before = records_answered_by_index(self.root)
+        with _unopenable(path):
+            self.assertEqual(records_answered_by_index(self.root), before - 1)
+            export = export_decisions(self.root, from_index=True)
+            self.assertEqual(export, export_decisions(self.root, from_index=False))
+            self.assertIn(CODY, export['restricted_persons'])
+            self.assertIn(rel, export['unreadable_persons'])
+            site = site_decisions(self.root, from_index=True)
+            self.assertEqual(site, site_decisions(self.root, from_index=False))
+            self.assertIn(CODY, site['restricted_persons'])
+            self.assertTrue(any('could not read' in m for m in site['messages']))
+
+    def test_source_record_denied(self) -> None:
+        path = self.path_of(OBITUARY)
+        with _unopenable(path):
+            export = export_decisions(self.root, from_index=True)
+            self.assertEqual(export, export_decisions(self.root, from_index=False))
+            self.assertIn(OBITUARY, export['restricted_sources'])
+            site = site_decisions(self.root, from_index=True)
+            self.assertEqual(site, site_decisions(self.root, from_index=False))
+            self.assertIn(OBITUARY, site['restricted_sources'])
 
 
 class RowsFromOtherTools(_Case):
