@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,10 +72,14 @@ class _ArchiveCase(unittest.TestCase):
         self.root = Path(self._tmp.name) / 'archive'
         shutil.copytree(ROOT / 'example-archive', self.root,
                         ignore=shutil.ignore_patterns('generated', '.cache'))
-        _quiet(index_mod.build_index, self.root, {})
         self.out = Path(self._tmp.name) / 'site'
+        self.prepare_archive()
+        _quiet(index_mod.build_index, self.root, {})
         result = _quiet(site.run_site, self.root, self.out, linked=self.linked)
         self.assertEqual(result['status'], 'ok', result['messages'])
+
+    def prepare_archive(self) -> None:
+        """Changes to the archive before its first index and build."""
 
     # - edits -
 
@@ -329,6 +334,120 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full()
 
 
+INTERVIEW = 'sources/interview/interview_s-zz33333333.md'
+INTERVIEW_AUDIO = 'documents/interviews/jb/jb_s-zz33333333.m4a'
+QUOTE = 'Cousin Amy Tillman kept the farm books secret.'
+STRIPPED = b'STRIPPED COPY'
+
+
+def _interview(speakers: list[str], *, quote: bool = True, recording_ok: bool = False) -> str:
+    """An interview with James Bradford (p-2b3c4d5e6f): a recording, his
+    quote naming a living cousin, and one claim."""
+    q = (f'quotes:\n  - {{speaker: p-2b3c4d5e6f, text: "{QUOTE}", anchor: "00:01:00"}}\n'
+         if quote else '')
+    rights = 'rights:\n  recording_ok: true\n' if recording_ok else ''
+    return ('---\nid: s-zz33333333\ntitle: Interview with James Bradford, 2010\n'
+            'source_type: interview\nsource_class: authored\n'
+            'citation: "James Bradford, interviewed 2010."\n'
+            f'speakers: [{", ".join(speakers)}]\n' + q + rights +
+            f'files:\n  - file: {INTERVIEW_AUDIO}\n'
+            '---\n\n## Claims\n```yaml\n'
+            '- value: Charley Layng worked at the mill\n  id: c-zz33333301\n  type: occupation\n'
+            '  persons:\n    - "[[p-ajnng40q36|Charley Layng]]"\n  status: accepted\n'
+            '  confidence: low\n```\n')
+
+
+def _fake_remux(self, src: Path, dest: Path) -> bool:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(STRIPPED)
+    return True
+
+
+class _InterviewCase(_ArchiveCase):
+    """example-archive plus an interview whose speaker has a page. ffmpeg is
+    faked, so a recording the site may share gets a player and a copy."""
+
+    recording_ok = False
+
+    def setUp(self) -> None:
+        real_which = shutil.which
+        patches = [
+            unittest.mock.patch.object(site.shutil, 'which', lambda name, *a, **k: (
+                '/fake/bin/ffmpeg' if name == 'ffmpeg' else real_which(name, *a, **k))),
+            unittest.mock.patch.object(site._SiteBuilder, '_remux_audio', _fake_remux),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        super().setUp()
+
+    def prepare_archive(self) -> None:
+        self.write(INTERVIEW_AUDIO, 'not really audio')
+        self.write(INTERVIEW, _interview(['p-2b3c4d5e6f'], recording_ok=self.recording_ok))
+
+
+class TestChangedBuildQuotes(_InterviewCase):
+    """A speaker's quote is on their page; when it must go, it goes."""
+
+    def test_quote_deleted(self) -> None:
+        self.assert_somewhere(QUOTE)
+        self.write(INTERVIEW, _interview(['p-2b3c4d5e6f'], quote=False))
+        self.changed_build()
+        self.assert_matches_full()
+        self.assert_nowhere(QUOTE)
+
+    def test_living_speaker_added(self) -> None:
+        self.assert_somewhere(QUOTE)
+        self.write(INTERVIEW, _interview(['p-2b3c4d5e6f', 'p-c3erm9dtf3']))
+        result = self.changed_build()
+        self.assert_full(result)
+        self.assert_matches_full()
+        self.assert_nowhere(QUOTE)
+
+
+class TestChangedBuildRecordings(_InterviewCase):
+    """A shared recording's player goes when a living speaker joins it."""
+
+    recording_ok = True
+
+    def test_living_speaker_added(self) -> None:
+        self.assert_somewhere('<audio')
+        self.write(INTERVIEW, _interview(['p-2b3c4d5e6f', 'p-c3erm9dtf3'], quote=False,
+                                         recording_ok=True))
+        result = self.changed_build()
+        self.assert_full(result)
+        self.assert_matches_full()
+        self.assert_nowhere('<audio')
+        self.assertFalse((self.out / 'media' / 's-zz33333333').exists())
+
+
+class TestChangedBuildKinship(_ArchiveCase):
+    """Source pages say how each person named is related to the home person."""
+
+    def test_family_tie_rejected(self) -> None:
+        self.edit('sources/other/hartley-family-notes_s-fa1234567b.md',
+                  '    - "[[p-8h9jkambne|Harriet Frances Webb]]"\n  status: accepted',
+                  '    - "[[p-8h9jkambne|Harriet Frances Webb]]"\n  status: rejected')
+        self.changed_build()
+        self.assert_matches_full()
+
+
+class TestChangedBuildPictureBack(_ArchiveCase):
+    """A picture missing at the last build that comes back is shown."""
+
+    PORTRAIT = 'photos/thomas-hartley-portrait.jpg'
+
+    def prepare_archive(self) -> None:
+        self.held = Path(self._tmp.name) / 'held.jpg'
+        shutil.move(str(self.root / self.PORTRAIT), str(self.held))
+
+    def test_picture_put_back(self) -> None:
+        shutil.move(str(self.held), str(self.root / self.PORTRAIT))
+        result = self.changed_build()
+        self.assert_full(result)
+        self.assert_matches_full()
+
+
 class TestChangedBuildLinked(_ArchiveCase):
     """The linked preview keeps its own record and takes the same short cut."""
 
@@ -336,6 +455,16 @@ class TestChangedBuildLinked(_ArchiveCase):
 
     def test_fact_edited(self) -> None:
         self.edit(MARRIAGE_1898, 'date: 1898-04-22', 'date: 1898-04-24')
+        self.changed_build()
+        self.assert_matches_full()
+
+    def test_question_names_someone_far_away(self) -> None:
+        """A question in Thomas's research file that now also names James
+        (more than three family steps from Thomas) shows on James's page."""
+        self.edit(THOMAS.replace('_p-de957bcda1.md', '_research_p-de957bcda1.md').replace(
+                      'hartley__thomas_edward_', 'hartley__thomas_edward_'),
+                  '- refs: [p-de957bcda1, p-cd795c61e0]',
+                  '- refs: [p-de957bcda1, p-cd795c61e0, p-2b3c4d5e6f]')
         self.changed_build()
         self.assert_matches_full()
 

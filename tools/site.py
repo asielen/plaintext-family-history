@@ -6467,6 +6467,12 @@ class _SiteBuilder:
         # when missing}. A later `--changed` build rebuilds everything when
         # any of them is different.
         self.external_reads: dict[str, tuple[int, int] | None] = {}
+        # Photos found by a bare file name under the photos root
+        # (`_photo_name_walk`): {name: what the walk found}.
+        self.photo_name_walks: dict[str, list] = {}
+        # The linked preview's open questions: {archive-relative file: the
+        # people their `refs:` name}, so a `--changed` build rebuilds them.
+        self.question_refs: dict[str, set[str]] = {}
 
         if jinja2 is not None:
             self.env = jinja2.Environment(
@@ -7185,6 +7191,7 @@ class _SiteBuilder:
             resolved = resolve_path(f['path'], self.fha_config, self.archive_root)
         except Exception:   # noqa: BLE001 - _file_entry has already said why
             return entry
+        self._note_external(resolved)
         if not resolved.is_file():
             return entry
         role_note = _role_note(f['role'], f['copy'], f['date_edtf'])
@@ -7350,6 +7357,8 @@ class _SiteBuilder:
             # version - see that check's own comment (PR #193 post-merge
             # review, finding 4).
             refs = list(dict.fromkeys(r for r in info['refs'] if r.startswith('p-')))
+            self.question_refs.setdefault(info.get('file') or '', set()).update(
+                normalize_id(r) for r in refs)
             # Per-ref check (adversarial review of #117, see this method's
             # docstring): the origin check above only ever covers the HOME
             # file's own owner - a question homed in an unrestricted
@@ -8415,6 +8424,7 @@ class _SiteBuilder:
                     'link_href': None, 'thumb_href': None}
         is_image = resolved.suffix.lower() in _IMAGE_SUFFIXES
 
+        self._note_external(resolved)
         if not resolved.exists():
             return {'label': label, 'note': _with_role_note('file not available in this build', role_note),
                     'link_href': None, 'thumb_href': None}
@@ -14139,6 +14149,7 @@ class _SiteBuilder:
         except Exception:
             return None
         caption = (row['caption'] or '').strip()
+        self._note_external(resolved)
         if not resolved.exists():
             return None
         try:
@@ -14317,6 +14328,7 @@ class _SiteBuilder:
             resolved = resolve_path(path, self.fha_config, self.archive_root)
         except Exception:  # noqa: BLE001 - an unresolvable row shows nothing
             return None
+        self._note_external(resolved)
         if not resolved.is_file():
             return None
         if self.linked:
@@ -14516,6 +14528,7 @@ class _SiteBuilder:
             resolved = resolve_path(path, self.fha_config, self.archive_root)
         except Exception:  # noqa: BLE001 - an unresolvable row shows nothing
             return None
+        self._note_external(resolved)
         if not resolved.is_file():
             return None
         if self.linked:
@@ -14890,6 +14903,7 @@ class _SiteBuilder:
                 src = resolve_path(path, self.fha_config, self.archive_root)
             except Exception:  # noqa: BLE001 - an unresolvable row publishes nothing
                 continue
+            self._note_external(src)
             if not src.is_file() or self._crop_holds_a_neighbour(src, box, faces_in.get(path, [])):
                 continue
             self._warn_if_moved_sealed(src)
@@ -14957,6 +14971,8 @@ class _SiteBuilder:
             cands.append(pr / ref)
             cands.append(pr / ref.rsplit('/', 1)[-1])
         for c in cands:
+            if c:
+                self._note_external(Path(c))
             try:
                 if c and Path(c).is_file():
                     return Path(c)
@@ -14977,16 +14993,6 @@ class _SiteBuilder:
         # ignoring a folder says "don't go looking in here", not "this file
         # may never be published".
         if photos_root and '/' not in ref and Path(ref).suffix.lower() in _IMAGE_SUFFIXES:
-            pr = Path(photos_root)
-            if not pr.is_absolute():
-                pr = self.archive_root / pr
-            try:
-                is_ignored = photos_ignore_matcher(photos_ignore_patterns(self.fha_config))
-            except RuntimeError:
-                # A malformed photos_ignore: is the scan's error to report in
-                # plain words; the site just declines to guess rather than
-                # failing a whole build over a setting it only reads.
-                return None
             #
             # Walked with an error seam, not `rglob`. The guard this loop
             # exists to enforce is "only publish a bare filename when exactly
@@ -14997,59 +15003,87 @@ class _SiteBuilder:
             # unpublished. When the walk is incomplete the answer is
             # 'I don't know', which here means no hero image and a line saying
             # why.
-            unreadable: list[Path] = []
-            try:
-                matches: list[Path] = []
-                if pr.is_dir():
-                    for m in walk_files(
-                            pr, on_error=unreadable_dir_recorder(unreadable)):
-                        # `PurePath.match` on a bare name is exactly what
-                        # `rglob(ref)` matched (same fnmatch rules, same
-                        # platform case-sensitivity), so a ref that happens to
-                        # carry a `*` or `?` still behaves as it always did.
-                        if not m.match(ref):
-                            continue
-                        try:
-                            rel = m.relative_to(pr).as_posix()
-                        except ValueError:  # pragma: no cover - walk result is under pr
-                            continue
-                        if _under_ignored_path(rel, is_ignored):
-                            continue
-                        if m.is_file():
-                            matches.append(m)
-                            if len(matches) > 1:
-                                break
-                # Only a folder this guess would have ANSWERED from can spoil
-                # the count. `unreadable` is collected over the whole photos
-                # root, but the loop above refuses every match under
-                # `photos_ignore:` anyway, so a shut folder inside a
-                # `Flickr Export` subtree cannot hide a second candidate: there
-                # are no candidates in there to hide. Dropping the hero photo
-                # over it is a refusal the guard has not earned - and
-                # `photos_ignore:` exists precisely to name bulk exports, which
-                # are exactly the things that sit on drives that come and go.
-                unreadable = [
-                    d for d in unreadable
-                    if not _under_ignored_dir(d, pr, is_ignored)
-                ]
-                if unreadable and len(matches) < 2:
-                    self.messages.append(
-                        f'WARNING: photo reference {ref!r} was not used: '
-                        f'{len(unreadable)} folder(s) in your photos folder '
-                        f'could not be opened, so there is no way to tell '
-                        f'whether more than one photo has that name. Reconnect '
-                        f'the drive (or fix the folder), or write the '
-                        f'reference as `<year>/{ref}` to name the exact file.')
-                    return None
-                if len(matches) == 1:
-                    return matches[0]
-                if len(matches) > 1:
-                    self.messages.append(
-                        f'WARNING: photo reference {ref!r} matched multiple files under photos root; '
-                        'qualify with a subdirectory (e.g. `<year>/foo.jpg`).')
-            except OSError:
-                pass
+            found = self._photo_name_walk(ref)
+            if found is None:
+                return None
+            self.photo_name_walks[ref] = found
+            matches = [Path(m) for m in found[0]]
+            unreadable = found[1]
+            if unreadable and len(matches) < 2:
+                self.messages.append(
+                    f'WARNING: photo reference {ref!r} was not used: '
+                    f'{len(unreadable)} folder(s) in your photos folder '
+                    f'could not be opened, so there is no way to tell '
+                    f'whether more than one photo has that name. Reconnect '
+                    f'the drive (or fix the folder), or write the '
+                    f'reference as `<year>/{ref}` to name the exact file.')
+                return None
+            if len(matches) == 1:
+                return matches[0]
+            if len(matches) > 1:
+                self.messages.append(
+                    f'WARNING: photo reference {ref!r} matched multiple files under photos root; '
+                    'qualify with a subdirectory (e.g. `<year>/foo.jpg`).')
         return None
+
+    def _photo_name_walk(self, ref: str) -> list | None:
+        """The photos under the photos root named `ref` (a bare file name),
+        as [up to two matching paths, folders that would not open], or None
+        when the root's `photos_ignore:` setting cannot be read. Kept in the
+        build record (`photo_name_walks`) so a `--changed` build can walk
+        again and see whether a photo of that name came, went or moved."""
+        roots = self.fha_config.get('roots')
+        photos_root = roots.get('photos') if isinstance(roots, dict) else None
+        if not photos_root:
+            return [[], []]
+        pr = Path(photos_root)
+        if not pr.is_absolute():
+            pr = self.archive_root / pr
+        try:
+            is_ignored = photos_ignore_matcher(photos_ignore_patterns(self.fha_config))
+        except RuntimeError:
+            # A malformed photos_ignore: is the scan's error to report in
+            # plain words; the site just declines to guess rather than
+            # failing a whole build over a setting it only reads.
+            return None
+        unreadable: list[Path] = []
+        matches: list[Path] = []
+        try:
+            if pr.is_dir():
+                for m in walk_files(
+                        pr, on_error=unreadable_dir_recorder(unreadable)):
+                    # `PurePath.match` on a bare name is exactly what
+                    # `rglob(ref)` matched (same fnmatch rules, same
+                    # platform case-sensitivity), so a ref that happens to
+                    # carry a `*` or `?` still behaves as it always did.
+                    if not m.match(ref):
+                        continue
+                    try:
+                        rel = m.relative_to(pr).as_posix()
+                    except ValueError:  # pragma: no cover - walk result is under pr
+                        continue
+                    if _under_ignored_path(rel, is_ignored):
+                        continue
+                    if m.is_file():
+                        matches.append(m)
+                        if len(matches) > 1:
+                            break
+            # Only a folder this guess would have ANSWERED from can spoil
+            # the count. `unreadable` is collected over the whole photos
+            # root, but the loop above refuses every match under
+            # `photos_ignore:` anyway, so a shut folder inside a
+            # `Flickr Export` subtree cannot hide a second candidate: there
+            # are no candidates in there to hide. Dropping the hero photo
+            # over it is a refusal the guard has not earned - and
+            # `photos_ignore:` exists precisely to name bulk exports, which
+            # are exactly the things that sit on drives that come and go.
+            unreadable = [
+                d for d in unreadable
+                if not _under_ignored_dir(d, pr, is_ignored)
+            ]
+        except OSError:
+            return None
+        return [sorted(str(m) for m in matches), sorted(str(d) for d in unreadable)]
 
     def _resolve_sid_image(self, ref: str) -> Path | None:
         """Resolve an `S-id` photo reference through the main index's
@@ -15089,6 +15123,8 @@ class _SiteBuilder:
                 cand = resolve_path(p, self.fha_config, self.archive_root)
             except Exception:  # noqa: BLE001
                 cand = self.archive_root / p
+            if cand:
+                self._note_external(Path(cand))
             try:
                 if not (cand and Path(cand).is_file()):
                     continue
@@ -15162,6 +15198,8 @@ class _SiteBuilder:
                 return None
             try:
                 r = resolve_path(cat, self.fha_config, self.archive_root)
+                if r:
+                    self._note_external(r)
                 if r and r.exists():
                     return r
             except Exception:  # noqa: BLE001
@@ -21918,7 +21956,11 @@ class _SiteBuilder:
                     sorted(self._sources_naming_living),
                     sorted((k, sorted(v)) for k, v in self.restricted_names.items()),
                     sorted((k, repr(v)) for k, v in self.place_restrictions.items()),
-                    sorted(self._living_carried or ())),
+                    sorted(self._living_carried or ()),
+                    # Which interview quotes and recordings may be shared,
+                    # each quote's words, and whose page shows them.
+                    sorted((sid, repr(info)) for sid, info in self.recordings.items()),
+                    sorted((pid, sids) for pid, sids in self.speaker_sources.items())),
                 'records': ([tuple(r) for _k, r in sorted(self.person_meta.items())],
                             [tuple(r) for _k, r in sorted(self.source_meta.items())],
                             [tuple(r) for _k, r in sorted(self.place_meta.items())],
@@ -21938,7 +21980,9 @@ class _SiteBuilder:
                 'kin': [tuple(r) for r in self.conn.execute(
                     'SELECT person_id, rel, other_id, claim_id, date_start, date_end '
                     'FROM relationships ORDER BY 1, 2, 3, 4, 5, 6')],
-                'kin_words': sorted((pid, self._kin_words(pid)) for pid in self.person_pages),
+                # Every page that names someone may say how they are
+                # related to the home person (source, event, photo pages).
+                'kin_words': sorted((pid, self._kin_words(pid)) for pid in self.person_meta),
             }
         else:
             parts = {

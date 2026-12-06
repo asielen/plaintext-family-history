@@ -28,13 +28,18 @@ WHAT FORCES A FULL BUILD (`plan_changed_build` returns the reason):
     added, deleted or withheld; a person made living, private or merged;
     a family, surname, period page or gallery appears or goes), any privacy
     decision (living, restricted, by-request, publication marks, withheld
-    claims, restricted names or places), any person's, source's or place's
-    name, dates, kind or file name (a rename), alternate names, the menu,
-    the home person, how anyone with a page is related to the home person;
+    claims, restricted names or places, which interview quotes and
+    recordings may be shared and every quote's words), any person's,
+    source's or place's name, dates, kind or file name (a rename),
+    alternate names, the menu, the home person, any family tie, and how
+    anyone is related to the home person (person, source, event and photo
+    pages all print it);
   - fha.yaml, places/places.yaml, a place or event file, anything in
     notes/ the site reads other than notes/home.md, the photo catalog, or
-    any file outside the records this build read or copied (transcripts,
-    pictures, recordings) changed;
+    any file outside the records this build read, copied or looked for
+    and did not find (transcripts, pictures, recordings) changed, or a
+    photo the site found by its bare file name under the photos root now
+    matches a different set of files;
   - any changed file it cannot place (fail closed);
   - the workbench (`fha serve`), which bakes per-session values into every
     page. To use this there (serve.py `_build_snapshot_pages`, #679): copy
@@ -45,13 +50,16 @@ WHAT FORCES A FULL BUILD (`plan_changed_build` returns the reason):
 WHICH PAGES A CHANGE REACHES (`_expand`):
   - a changed source (its record, or a file attached to it inside the
     archive) and a changed person file are the seeds. The people a seed
-    reaches are the person itself, and for a source everyone its claims or
-    `people:` list named before or after the edit;
+    reaches are the person itself, and for a source everyone its claims,
+    `people:` list or interview `speakers:` named before or after the edit
+    (merged ids followed); on the linked preview, also everyone the open
+    questions of a changed research file name in `refs:`, before and after;
   - person pages: those people, everyone within three family steps of them
     (parent, child, spouse; the family tree shows grandparents,
     grandchildren and step-families with their years), and all their
     ancestors (the "line to the home person" and the descendant charts);
-    every person page when any family tie changed;
+    every person page when an Ancestry tree number a changed source gives
+    changed;
   - source pages: the changed sources, and every source whose claims or
     `people:` name one of the people reached (their names, years and
     "agrees with the person page" marks, and same-household cards);
@@ -91,9 +99,6 @@ _NOTES_READ_DIRS = ('notes/narratives/', 'notes/surnames/')
 _HOME_NOTE = 'notes/home.md'
 # How far, in family steps, a person's change shows on relatives' pages.
 _KIN_REACH = 3
-# Whole-site decisions (`_SiteBuilder.decision_digests`) whose change
-# rebuilds every person page rather than everything.
-_PERSON_PAGES_DIGESTS = ('before:kin', 'before:kin_words')
 
 
 def after_digests_changed(manifest: dict | None, after: dict) -> bool:
@@ -226,12 +231,16 @@ def build_mode(linked: bool, workbench: bool) -> str:
     return 'workbench' if workbench else ('linked' if linked else 'standalone')
 
 
-def record_reach(conn) -> dict:
-    """What each record touches in the index, kept so the next build can
-    see what a source touched BEFORE it was edited: {'sources': {sid:
-    [people, places]}, 'records': {archive-relative path: id}, 'attached':
+def record_reach(builder) -> dict:
+    """What each record touches, kept so the next build can see what a
+    record touched BEFORE it was edited: {'sources': {sid: [people,
+    places]}, 'records': {archive-relative path: id}, 'attached':
     {archive-relative path: sid}, 'generated': [paths of generated person
-    views, which the site never reads]}."""
+    views, which the site never reads], 'questions': {archive-relative
+    path: people its open questions name (linked preview)}}. A source's
+    people are everyone its claims or `people:` name and its interview
+    `speakers:`, merged ids followed to the page they now belong to."""
+    conn = builder.conn
     people: dict[str, set[str]] = {}
     places: dict[str, set[str]] = {}
     for sid, pid in conn.execute(
@@ -240,6 +249,11 @@ def record_reach(conn) -> dict:
         people.setdefault(normalize_id(str(sid)), set()).add(pid)
     for sid, pid in conn.execute('SELECT source_id, person_id FROM source_people'):
         people.setdefault(normalize_id(str(sid)), set()).add(pid)
+    # A speaker's quote and recording are on the speaker's page.
+    for sid, info in builder.recordings.items():
+        for pid in info.get('speakers') or ():
+            people.setdefault(normalize_id(str(sid)), set()).update(
+                {pid, builder._merge_survivor(pid)})
     for sid, lid in conn.execute('SELECT source_id, place_id FROM claims WHERE place_id IS NOT NULL'):
         places.setdefault(normalize_id(str(sid)), set()).add(lid)
     for sid, lid in conn.execute('SELECT source_id, place_id FROM source_places'):
@@ -268,7 +282,8 @@ def record_reach(conn) -> dict:
         if rel.split('/', 1)[0] in _INPUT_DIRS:
             attached[rel] = normalize_id(str(sid))
     return {'sources': sources, 'records': records, 'attached': attached,
-            'generated': sorted(generated)}
+            'generated': sorted(generated),
+            'questions': {rel: sorted(pids) for rel, pids in builder.question_refs.items()}}
 
 
 @dataclass
@@ -305,9 +320,12 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     for path, sig in (manifest.get('external') or {}).items():
         if _file_sig(path) != sig:
             return 'a picture, recording or transcript the site uses has changed'
+    for ref, found in (manifest.get('photo_names') or {}).items():
+        if builder._photo_name_walk(ref) != found:
+            return 'a photo named only by its file name was added, moved or removed'
     old_digests = manifest.get('digests') or {}
     whole_site = [name.split(':', 1)[1] for name in digests
-                  if name not in _PERSON_PAGES_DIGESTS and digests[name] != old_digests.get(name)]
+                  if digests[name] != old_digests.get(name)]
     if whole_site:
         return ('a change reaches every page (' + ', '.join(sorted(whole_site)) + ')')
 
@@ -315,13 +333,18 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     changed = sorted(rel for rel in set(inputs) | set(old_inputs)
                      if inputs.get(rel) != old_inputs.get(rel))
     old_reach = manifest.get('reach') or {}
-    new_reach = record_reach(builder.conn)
+    new_reach = record_reach(builder)
     records = {**old_reach.get('records', {}), **new_reach['records']}
     attached = {**old_reach.get('attached', {}), **new_reach['attached']}
     generated = set(old_reach.get('generated', ())) | set(new_reach['generated'])
     changed_people: set[str] = set()
     changed_sources: set[str] = set()
+    old_questions = old_reach.get('questions') or {}
     for rel in changed:
+        # The linked preview files a research file's open questions on the
+        # page of everyone their `refs:` name, before and after the edit.
+        for pid in (old_questions.get(rel) or []) + sorted(builder.question_refs.get(rel, ())):
+            changed_people.add(pid)
         rid = records.get(rel)
         old_rid = (old_reach.get('records') or {}).get(rel)
         if rid or old_rid:
@@ -358,8 +381,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
 
     rebuild = _expand(builder, changed_people, changed_sources,
                       old_reach.get('sources') or {}, new_reach['sources'],
-                      all_people=trees_changed or any(digests.get(n) != old_digests.get(n)
-                                                      for n in _PERSON_PAGES_DIGESTS))
+                      all_people=trees_changed)
     units = manifest.get('units') or {}
     expected = ({f's:{s}' for s in builder.source_pages} | {f'p:{p}' for p in builder.person_pages}
                 | {f'l:{p}' for p in builder.place_pages} | {f'e:{e}' for e in builder.event_views})
@@ -474,10 +496,11 @@ def save_manifest(builder, archive_root: Path, out_dir: Path, *, inputs: dict,
         'photos': _photo_catalog_sig(archive_root),
         'external': builder.external_reads,
         'digests': digests,
-        'reach': record_reach(builder.conn),
+        'reach': record_reach(builder),
         'static': builder.static_files(),
         'units': builder.unit_log,
         'ancestry': builder.ancestry_by_source,
+        'photo_names': builder.photo_name_walks,
         'outputs': scan_outputs(out_dir),
     }
     path = manifest_path(archive_root, out_dir)
