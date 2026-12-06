@@ -650,6 +650,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #
 #    configure_utf8_stdout     - reconfigure stdout to UTF-8 (Windows cp1252 compat)
 #
+#  Pending rebuilds (`fha site --changed` now, the index later; lint W204)
+#    pending_rebuild_path / _read / _add / _clear / _logs - the per-target log
+#                                 of record IDs and paths a quick update left
+#                                 for the next full build (last section)
+#
 #  Output helpers
 #    EXIT_CLEAN / EXIT_WARNINGS / EXIT_ERRORS / EXIT_FAILURE  - shared exit codes
 #    Finding                   - one lint finding: severity + code + path + message
@@ -35713,3 +35718,105 @@ def place_span_years(lo: int, hi: int) -> str:
     if lo // 100 == hi // 100:
         return f'{lo} to {hi % 100:02d}'
     return f'{lo} to {hi}'
+
+
+# ── Pending rebuilds: what a quick update left for the next full build ──────
+#
+# A quick update (`fha site --changed`) rebuilds only what it can be sure of.
+# What it leaves out it writes here, one line per record ID or archive path,
+# so `fha lint` (W204) can say how much is waiting and a full build can clear
+# it. The log never holds what changed, only which records: it is a to-do
+# list, not a history. One file per target: `site-<hash of the output
+# folder>` for a site build (`site_changes`), and later `index` for the index.
+#
+# The file is plain text, so a person can read it:
+#     # fha pending rebuild: site
+#     # out: generated/site
+#     # mode: standalone
+#     p-de957bcda1	kin
+#     s-fb2345678c	privacy
+# Lines are kept once each (by ID and reason), in the order first written,
+# and the whole file is replaced in one step, so a half-written log is never
+# read. A reason is one short word; `privacy` means a change the shared site
+# must not go out without (`PENDING_REBUILD_PRIVACY`). The entry `*` means
+# every page.
+
+PENDING_REBUILD_PREFIX = 'pending-rebuild-'
+PENDING_REBUILD_PRIVACY = 'privacy'
+# `fha lint`'s levels (W204): fewer entries than the first number is a note
+# that changes no exit code; from it, a warning; from the second, a warning
+# to rebuild now. A `privacy` entry is always the strongest.
+PENDING_REBUILD_WARN_AT = 25
+PENDING_REBUILD_URGENT_AT = 200
+
+
+def pending_rebuild_path(archive_root: str | Path, target: str) -> Path:
+    """`.cache/pending-rebuild-<target>.txt`."""
+    return Path(archive_root) / '.cache' / f'{PENDING_REBUILD_PREFIX}{target}.txt'
+
+
+def pending_rebuild_read(path: str | Path) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """({header key: value}, [(entry, reason)]) from one log; both empty
+    when the file is missing or unreadable."""
+    header: dict[str, str] = {}
+    entries: list[tuple[str, str]] = []
+    try:
+        text = Path(path).read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError):
+        return header, entries
+    seen: set[tuple[str, str]] = set()
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if line.startswith('#'):
+            key, sep, value = line[1:].strip().partition(':')
+            if sep:
+                header[key.strip()] = value.strip()
+            continue
+        entry, _tab, reason = line.partition('\t')
+        item = (entry.strip(), reason.strip())
+        if item[0] and item not in seen:
+            seen.add(item)
+            entries.append(item)
+    return header, entries
+
+
+def pending_rebuild_add(archive_root: str | Path, target: str,
+                        entries, header: dict[str, str] | None = None) -> int:
+    """Add (entry, reason) lines to a target's log, each kept once, and
+    return how many entries it then holds. `header` updates the log's
+    header lines. Nothing is written when nothing would change."""
+    path = pending_rebuild_path(archive_root, target)
+    old_header, old = pending_rebuild_read(path)
+    merged = list(old)
+    known = set(old)
+    for entry, reason in entries:
+        item = (str(entry).strip(), str(reason or '').strip())
+        if item[0] and item not in known:
+            known.add(item)
+            merged.append(item)
+    head = {'fha pending rebuild': target.split('-', 1)[0], **old_header, **(header or {})}
+    if not merged or (merged == old and head == old_header):
+        return len(merged)
+    lines = [f'# {k}: {v}' for k, v in head.items()]
+    lines += [f'{e}\t{r}' if r else e for e, r in merged]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_text_exact_atomic(path, '\n'.join(lines) + '\n')
+    return len(merged)
+
+
+def pending_rebuild_clear(archive_root: str | Path, target: str) -> None:
+    """A full build of the target is done: nothing is waiting."""
+    try:
+        pending_rebuild_path(archive_root, target).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def pending_rebuild_logs(archive_root: str | Path, kind: str) -> list[Path]:
+    """Every log of one kind of target (`site`), by file name."""
+    folder = Path(archive_root) / '.cache'
+    try:
+        return sorted(folder.glob(f'{PENDING_REBUILD_PREFIX}{kind}-*.txt'))
+    except OSError:
+        return []

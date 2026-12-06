@@ -1,15 +1,19 @@
 """
 test_site_changed.py - `fha site --changed` (tools/site_changes.py).
 
-After an edit the researcher can rebuild only the pages it reaches. The
-folder that build leaves must be exactly what a full build writes, so each
-case below edits a copy of example-archive, catches the index up, runs the
+After an edit the researcher can rebuild only the pages it reaches. Each
+case edits a copy of example-archive, catches the index up, runs the
 `--changed` build on top of the last build's folder and compares it, file
 by file, with a full build into an empty folder (tests/site_equivalence.py).
-The cases that must not take the short cut (a privacy change, a rename, a
-page that appears or goes, a changed setting) are checked to build
-everything, and the privacy cases also check the withheld person or claim
-is gone from every file of the folder.
+What the quick build can rebuild exactly must come out byte for byte the
+same. What it notes for the next full build instead (a changed relationship
+wording, a privacy change) must be in the folder's pending-rebuild log, and
+only the pages that log names may differ; a privacy change also puts the
+"not ready to share" file in a shared folder, and a full build clears both
+and removes the withheld person or claim from every file. Only a missing or
+foreign build record, a hand-edited folder, or a shared page that went still
+build everything at once. The log itself and `fha lint`'s W204 levels are
+checked too.
 """
 
 from __future__ import annotations
@@ -35,6 +39,8 @@ import index as index_mod  # noqa: E402
 from site_equivalence import site_differences, site_files, full_build_files  # noqa: E402
 
 from fha import _load_site_module  # noqa: E402
+import _lib  # noqa: E402
+import site_changes  # noqa: E402
 
 site = _load_site_module()
 
@@ -112,6 +118,57 @@ class _ArchiveCase(unittest.TestCase):
             self.fail((msg + ': ' if msg else '') + '; '.join(lines))
         return want
 
+    def assert_matches_full_but_pending(self) -> None:
+        """The folder matches a full build except pages the pending-rebuild
+        log names (`site_changes.pending_pages`), and the "not ready to
+        share" file. With a privacy change or `*` waiting, any page may
+        still differ, but the set of record pages must match: a page that
+        has to go is gone at once, and a new page exists."""
+        import sqlite3
+        want = full_build_files(site, self.root, self.out, linked=self.linked)
+        got = {k: v for k, v in site_files(self.out).items()
+               if k != site_changes.NOT_READY_FILE}
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        try:
+            allowed = site_changes.pending_pages(self.root, self.out, conn)
+        finally:
+            conn.close()
+        self.assertTrue(self.pending(), 'expected something left for a full build')
+        if allowed is None:
+            pages = ('persons/', 'sources/', 'places/', 'events/')
+            self.assertEqual(sorted(k for k in got if k.startswith(pages)),
+                             sorted(k for k in want if k.startswith(pages)))
+            return
+        self.assertEqual(sorted(set(got) ^ set(want)), [])
+        differ = sorted(k for k in got if got[k] != want[k])
+        self.assertTrue(differ, 'expected a page the log names to differ')
+        self.assertEqual([k for k in differ if k not in allowed], [], differ)
+
+    def pending(self) -> list[tuple[str, str]]:
+        """What the folder's pending-rebuild log holds."""
+        return _lib.pending_rebuild_read(_lib.pending_rebuild_path(
+            self.root, site_changes.log_target(self.out)))[1]
+
+    def assert_privacy_waiting(self, result: dict, *ids: str) -> None:
+        """A privacy change was noted, not built: the log names it, the
+        shared folder says it is not ready to share, and a full build clears
+        both and leaves `assert_nowhere` true."""
+        self.assert_targeted(result)
+        entries = self.pending()
+        for rid in ids:
+            self.assertIn((rid, 'privacy'), entries)
+        self.assertTrue(any(reason == 'privacy' for _e, reason in entries), entries)
+        self.assertTrue((self.out / site_changes.NOT_READY_FILE).is_file())
+        self.assertTrue(any('before sharing' in n for n in result['notes']), result['notes'])
+        self.assert_matches_full_but_pending()
+
+    def full_build(self) -> dict:
+        result = _quiet(site.run_site, self.root, self.out, linked=self.linked)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        self.assertEqual(self.pending(), [])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        return result
+
     def assert_targeted(self, result: dict) -> None:
         self.assertIsNotNone(result['rebuilt'], f'expected a targeted build: {result["notes"]}')
 
@@ -184,11 +241,23 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full()
 
     def test_person_renamed(self) -> None:
-        self.edit(THOMAS, 'name: Thomas Edward Hartley', 'name: Thomas Edwin Hartley')
+        """Every page that names him is rebuilt."""
+        self.edit(CALVIN, 'name: Calvin George Hartley', 'name: Calvin G. Hartley')
         result = self.changed_build()
-        self.assert_full(result)
+        self.assert_targeted(result)
         self.assert_matches_full()
 
+    def test_home_person_renamed(self) -> None:
+        """Every relationship line names the home person: the person pages
+        are rebuilt, and the rest are noted for the next full build."""
+        self.edit(THOMAS, 'name: Thomas Edward Hartley', 'name: Thomas Edwin Hartley')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertIn(('*', 'kin'), self.pending())
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_matches_full_but_pending()
+        self.full_build()
+        self.assert_matches_full()
     def test_relationship_added(self) -> None:
         text = (self.root / CENSUS_1880).read_text(encoding='utf-8')
         block = ('```yaml\n- value: Calvin George Hartley was the brother-in-law of Frank Odell\n'
@@ -210,16 +279,15 @@ class TestChangedBuildBattery(_ArchiveCase):
             '  type: residence\n  persons:\n    - "[[p-fa7541e871|Calvin George Hartley]]"\n'
             '  place: l-7c1a9f4e22\n  date: 1901\n  status: accepted\n  confidence: high\n```\n'))
         result = self.changed_build()
-        self.assert_full(result)
+        self.assert_targeted(result)
+        self.assertIn('s:s-zz11111111', result['rebuilt'])
         self.assert_matches_full()
-
     def test_source_deleted(self) -> None:
         (self.root / MARRIAGE_1898).unlink()
         result = self.changed_build()
-        self.assert_full(result)
+        self.assert_targeted(result)
         self.assert_matches_full()
         self.assertFalse((self.out / 'sources' / 's-fb2345678c.html').exists())
-
     def test_source_file_renamed(self) -> None:
         old = self.root / MARRIAGE_1898
         old.rename(old.with_name('calvin-harriet-marriage_s-fb2345678c.md'))
@@ -228,64 +296,57 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_matches_full()
 
     def test_person_marked_living(self) -> None:
+        """Deferred: noted as a privacy change, gated by the "not ready to
+        share" file; the pages that named him are rebuilt at once, and a
+        full build removes him from every page."""
         self.assert_somewhere('Calvin George Hartley')
         self.edit(CALVIN, 'living: false', 'living: true')
-        result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
+        self.assert_privacy_waiting(self.changed_build(), 'p-fa7541e871')
+        self.full_build()
         self.assert_nowhere('Calvin George Hartley')
-
     def test_person_by_request(self) -> None:
         self.assert_somewhere('Calvin George Hartley')
         self.edit(CALVIN, 'living: false', 'living: false\nrestricted: by-request')
-        result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
+        self.assert_privacy_waiting(self.changed_build(), 'p-fa7541e871')
+        self.full_build()
         self.assert_nowhere('Calvin George Hartley')
-
     def test_claim_restricted(self) -> None:
         self.assert_somewhere('Calvin George Hartley married Harriet Frances Webb')
         self.edit(MARRIAGE_1898, '  status: accepted\n', '  status: accepted\n  restricted: true\n')
-        result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
+        self.assert_privacy_waiting(self.changed_build(), 'c-fb0000001a')
+        self.full_build()
         self.assert_nowhere('Calvin George Hartley married Harriet Frances Webb')
-
     def test_source_restricted(self) -> None:
+        """A record newly withheld loses its page at once (no waiting); the
+        pages that mention it wait for the full build."""
         self.edit(MARRIAGE_1898, 'source_class: original', 'source_class: original\nrestricted: true')
-        result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
+        self.assert_privacy_waiting(self.changed_build(), 's-fb2345678c')
         self.assertFalse((self.out / 'sources' / 's-fb2345678c.html').exists())
+        self.full_build()
         self.assert_nowhere('Marriage certificate - Calvin Hartley &amp; Harriet Webb')
-
     def test_place_added(self) -> None:
         self.edit('places/places.yaml', '- id: l-7c1a9f4e22\n',
                   '- id: l-zz22222222\n  name: Easton\n  kind: town\n- id: l-7c1a9f4e22\n')
         result = self.changed_build()
-        self.assert_full(result)
+        self.assert_targeted(result)
         self.assert_matches_full()
-
     def test_merge(self) -> None:
         self.edit('people/stubs/hartley__warren_calvin_p-6f7g8h9jka.md', 'tier: stub',
                   'tier: stub\nmerged_into: "[[p-fa7541e871]]"')
         result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
-
+        self.assert_targeted(result)
+        self.assert_matches_full_but_pending()
+        self.full_build()
     def test_setting_changed(self) -> None:
+        """fha.yaml can change what the site shares: noted for every page,
+        gated like a privacy change."""
         self.edit('fha.yaml', 'archive_name: The Hartley Family Archive',
                   'archive_name: The Hartley and Bradford Archive')
-        result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
-
+        self.assert_privacy_waiting(self.changed_build(), '*')
+        self.full_build()
     def test_face_tag_added(self) -> None:
         self.edit(JAMES, '\ncreated:', '\nface_tags: [Jim]\ncreated:')
-        result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
-
+        self.assert_privacy_waiting(self.changed_build(), 'p-2b3c4d5e6f')
     def test_two_changed_builds_in_a_row(self) -> None:
         self.edit(MARRIAGE_1898, 'date: 1898-04-22', 'date: 1898-04-21')
         self.changed_build()
@@ -297,15 +358,15 @@ class TestChangedBuildBattery(_ArchiveCase):
     def test_transcript_changed_after_a_changed_build(self) -> None:
         """A transcript lives outside the records; a page left unbuilt by
         one `--changed` build must still notice its transcript changing
-        before the next."""
+        before the next, and be rebuilt."""
         self.edit(THOMAS, '# Thomas Edward Hartley\n', '# Thomas Edward Hartley\n\nHe kept bees.\n')
         self.assert_targeted(self.changed_build())
         self.edit('documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p.txt',
                   'Fairview', 'Fair View')
         result = self.changed_build()
-        self.assert_full(result)
+        self.assert_targeted(result)
+        self.assertIn('s:s-ge9ac9h64p', result['rebuilt'])
         self.assert_matches_full()
-
     def test_site_folder_edited_by_hand_builds_everything(self) -> None:
         page = self.out / 'index.html'
         page.write_text(page.read_text(encoding='utf-8') + '<!-- mine -->', encoding='utf-8')
@@ -390,19 +451,26 @@ class TestChangedBuildQuotes(_InterviewCase):
     """A speaker's quote is on their page; when it must go, it goes."""
 
     def test_quote_deleted(self) -> None:
+        """The speaker's page is rebuilt at once (the interview reaches its
+        speakers), so the quote is gone straight away."""
         self.assert_somewhere(QUOTE)
         self.write(INTERVIEW, _interview(['p-2b3c4d5e6f'], quote=False))
-        self.changed_build()
-        self.assert_matches_full()
+        result = self.changed_build()
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
         self.assert_nowhere(QUOTE)
+        self.assert_privacy_waiting(result, 's-zz33333333')
+        self.full_build()
+        self.assert_matches_full()
 
     def test_living_speaker_added(self) -> None:
         self.assert_somewhere(QUOTE)
         self.write(INTERVIEW, _interview(['p-2b3c4d5e6f', 'p-c3erm9dtf3']))
         result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
         self.assert_nowhere(QUOTE)
+        self.assert_privacy_waiting(result, 's-zz33333333')
+        self.full_build()
+        self.assert_matches_full()
 
 
 class TestChangedBuildRecordings(_InterviewCase):
@@ -415,8 +483,7 @@ class TestChangedBuildRecordings(_InterviewCase):
         self.write(INTERVIEW, _interview(['p-2b3c4d5e6f', 'p-c3erm9dtf3'], quote=False,
                                          recording_ok=True))
         result = self.changed_build()
-        self.assert_full(result)
-        self.assert_matches_full()
+        self.assert_privacy_waiting(result, 's-zz33333333')
         self.assert_nowhere('<audio')
         self.assertFalse((self.out / 'media' / 's-zz33333333').exists())
 
@@ -425,10 +492,25 @@ class TestChangedBuildKinship(_ArchiveCase):
     """Source pages say how each person named is related to the home person."""
 
     def test_family_tie_rejected(self) -> None:
+        """Every person page is rebuilt; the source pages that print a
+        changed relationship (here `s-fd4567890e`'s "great-great-grandson")
+        are noted for the next full build, which brings them up to date."""
         self.edit('sources/other/hartley-family-notes_s-fa1234567b.md',
                   '    - "[[p-8h9jkambne|Harriet Frances Webb]]"\n  status: accepted',
                   '    - "[[p-8h9jkambne|Harriet Frances Webb]]"\n  status: rejected')
-        self.changed_build()
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertTrue({f'p:{p}' for p in ('p-de957bcda1', 'p-2b3c4d5e6f')}
+                        <= set(result['rebuilt']))
+        self.assertTrue(any(reason == 'kin' for _e, reason in self.pending()))
+        self.assertTrue(any('Relationship wording' in n for n in result['notes']), result['notes'])
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assert_matches_full_but_pending()
+        want = full_build_files(site, self.root, self.out)
+        got = site_files(self.out)
+        self.assertNotEqual(got['sources/s-fd4567890e.html'], want['sources/s-fd4567890e.html'])
+        self.assertEqual([k for k in got if k.startswith('persons/') and got[k] != want[k]], [])
+        self.full_build()
         self.assert_matches_full()
 
 
@@ -444,8 +526,76 @@ class TestChangedBuildPictureBack(_ArchiveCase):
     def test_picture_put_back(self) -> None:
         shutil.move(str(self.held), str(self.root / self.PORTRAIT))
         result = self.changed_build()
-        self.assert_full(result)
+        self.assert_targeted(result)
+        self.assertIn('p:p-de957bcda1', result['rebuilt'])
         self.assert_matches_full()
+
+
+class TestChangedBuildPhotoByName(_ArchiveCase):
+    """A photo a biography embeds by its bare file name, missing at first,
+    found after one `--changed` build that did not rebuild that page."""
+
+    def prepare_archive(self) -> None:
+        self.edit(JAMES, '\n## Stories', '\n![[late-arrival.jpg]]\n\n## Stories')
+
+    def test_photo_arrives_after_an_unrelated_changed_build(self) -> None:
+        self.edit(HOME, '# The Hartley Family\n', '# The Hartley Family\n\nWelcome.\n')
+        self.assertNotIn('p:p-2b3c4d5e6f', self.changed_build()['rebuilt'])
+        late = self.root / 'photos' / '1960' / 'late-arrival.jpg'
+        late.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(self.root / 'photos' / 'thomas-hartley-portrait.jpg', late)
+        result = self.changed_build()
+        self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+        self.assert_matches_full()
+
+
+class TestPendingRebuildLog(unittest.TestCase):
+    """The shared pending-rebuild log (`_lib.pending_rebuild_*`) and what
+    `fha lint` says about it (W204)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def test_entries_are_kept_once_in_order(self) -> None:
+        _lib.pending_rebuild_add(self.root, 'site-x', [('p-1', 'kin'), ('s-2', 'privacy')],
+                                 header={'out': 'generated/site', 'mode': 'standalone'})
+        n = _lib.pending_rebuild_add(self.root, 'site-x', [('p-1', 'kin'), ('l-3', 'kin')])
+        self.assertEqual(n, 3)
+        header, entries = _lib.pending_rebuild_read(_lib.pending_rebuild_path(self.root, 'site-x'))
+        self.assertEqual(entries, [('p-1', 'kin'), ('s-2', 'privacy'), ('l-3', 'kin')])
+        self.assertEqual(header['mode'], 'standalone')
+        _lib.pending_rebuild_clear(self.root, 'site-x')
+        self.assertFalse(_lib.pending_rebuild_path(self.root, 'site-x').exists())
+
+    def _lint(self, entries, mode='standalone'):
+        import lint
+        _lib.pending_rebuild_clear(self.root, 'site-x')
+        if entries:
+            _lib.pending_rebuild_add(self.root, 'site-x', entries,
+                                     header={'out': 'generated/site', 'mode': mode})
+        return lint.pending_site_rebuilds(self.root)
+
+    def test_lint_levels(self) -> None:
+        def kin(n):
+            return [(f'p-{i}', 'kin') for i in range(n)]
+        findings, notes = self._lint([])
+        self.assertEqual((findings, notes), ([], []))
+        findings, notes = self._lint(kin(1))
+        self.assertEqual(findings, [])
+        self.assertIn('when convenient', notes[0])
+        findings, notes = self._lint(kin(24))
+        self.assertEqual(findings, [])
+        findings, notes = self._lint(kin(25))
+        self.assertEqual([f.code for f in findings], ['W204'])
+        self.assertNotIn(' now', findings[0].message)
+        findings, notes = self._lint(kin(200))
+        self.assertIn('run `fha site` now', findings[0].message)
+        findings, notes = self._lint([('p-1', 'privacy')])
+        self.assertEqual([f.code for f in findings], ['W204'])
+        self.assertIn('before sharing', findings[0].message)
+        self.assertEqual(self._lint(kin(30), mode='linked'), ([], []))
 
 
 class TestChangedBuildLinked(_ArchiveCase):
@@ -471,6 +621,17 @@ class TestChangedBuildLinked(_ArchiveCase):
     def test_mode_switch_builds_everything(self) -> None:
         result = _quiet(site.run_site, self.root, self.out, linked=False, changed=True)
         self.assertIsNone(result['rebuilt'])
+
+    def test_privacy_change_never_marks_the_preview(self) -> None:
+        """The linked preview is the owner's own: a waiting privacy change is
+        logged, but no "not ready to share" file goes into it, and lint
+        speaks only of the shared site."""
+        import lint
+        self.edit(CALVIN, 'living: false', 'living: true')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
+        self.assertEqual(lint.pending_site_rebuilds(self.root), ([], []))
 
 
 _STATUS = re.compile(r'^(  status: )(accepted|suggested|rejected)$', re.M)

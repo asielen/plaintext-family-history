@@ -152,6 +152,9 @@ from _lib import (
     FRONT_RE,
     ID_RE,
     LEVEL_TO_SEVERITY,
+    PENDING_REBUILD_PRIVACY,
+    PENDING_REBUILD_URGENT_AT,
+    PENDING_REBUILD_WARN_AT,
     PROVISIONAL_VITAL_FIELDS,
     SIGNIFICANCE,
     SOURCE_TYPES,
@@ -220,6 +223,8 @@ from _lib import (
     parentage_parties,
     photos_ignore_matcher,
     photos_ignore_patterns,
+    pending_rebuild_logs,
+    pending_rebuild_read,
     photo_reconcile_route,
     role_meaning,
     role_near_miss,
@@ -9158,7 +9163,7 @@ def _run_lint_core(
 #   E012, W131  keywords embedded in those files (`--with-exif`).
 #   W137        prose naming a file that is really on disk and unowned.
 _ALWAYS_KEPT_WITH_CHANGED = frozenset(
-    {'W123', 'W128', 'E011', 'E012', 'W131', 'W137'})
+    {'W123', 'W128', 'E011', 'E012', 'W131', 'W137', 'W204'})
 
 # Files that hold no record but that records anywhere depend on: a change to
 # one can change findings on records git does not see as changed (a mistyped
@@ -9736,6 +9741,11 @@ def run_lint(
                             'run `fha lint` without --changed.')
         registry.lap('finding what changed')
 
+    # W204: the shared site left out of date by quick (`--changed`) builds,
+    # about the archive as a whole, so `--changed` keeps it too.
+    site_findings, site_notes = pending_site_rebuilds(archive_root)
+    findings.extend(site_findings)
+
     # Sort findings by severity then path
     findings.sort(key=lambda f: (f.code, f.path))
 
@@ -9784,6 +9794,7 @@ def run_lint(
         exit_code=exit_code,
         data={'n_errors': n_errors, 'n_warnings': n_warnings, 'progress': progress,
               'wc_note': wc_note, 'backlog': backlog, 'leads': leads, 'mintable': mintable,
+              'site_notes': site_notes,
               'changed_note': changed_note, 'timings': list(registry.timings.items())},
         messages=[finding_to_message(f) for f in findings],
         changed=changed,
@@ -9877,6 +9888,11 @@ def _cmd_lint(result: Result, archive_root: Path, use_json: bool = False,
         if leads:
             print('\nLeads to check (informational, not errors):')
             for line in leads:
+                print(f'  - {line}')
+        site_notes = data.get('site_notes') or []
+        if site_notes:
+            print('\nThe family site (informational, not errors):')
+            for line in site_notes:
                 print(f'  - {line}')
 
     # --timings: once, after everything, on stderr so it never mixes into
@@ -10011,6 +10027,47 @@ def _sex_from_name_leads(registry: Registry) -> list[tuple[str, str]]:
             f'{stated}, run `fha person set-sex {fmt_id_display(pid)} {top}` '
             f'(it also settles which side of the tree they sit on).')))
     return out
+
+
+def pending_site_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]]:
+    """W204: what quick (`fha site --changed`) builds of the shared site left
+    for a full build, read from the small pending-rebuild logs
+    (`_lib.pending_rebuild_*`), never the site's build record. Only the
+    shared (standalone) site: the linked preview is the owner's own.
+
+    Returns (findings, notes). A privacy change waiting is always a warning:
+    the site must not be shared until a full build. Otherwise the count sets
+    the level: fewer than `PENDING_REBUILD_WARN_AT` records is a note that
+    leaves the exit code alone; from there a warning; from
+    `PENDING_REBUILD_URGENT_AT` (or `*`, every page) a warning to rebuild
+    now. No log, no word."""
+    findings: list[Finding] = []
+    notes: list[str] = []
+    for path in pending_rebuild_logs(archive_root, 'site'):
+        header, entries = pending_rebuild_read(path)
+        if not entries or header.get('mode', 'standalone') != 'standalone':
+            continue
+        out = header.get('out') or 'the site folder'
+        n = len({entry for entry, _reason in entries})
+        everything = any(entry == '*' for entry, _reason in entries)
+        what = 'every page' if everything else f'{n} record{"s" if n != 1 else ""}'
+        if any(reason == PENDING_REBUILD_PRIVACY for _e, reason in entries):
+            findings.append(Finding('W', 'W204', path, (
+                f'A privacy change is waiting: run `fha site` before sharing the site in {out}. '
+                f'Quick builds left {what} for a full build, and some pages there may still '
+                'show what the change keeps private.')))
+        elif everything or n >= PENDING_REBUILD_URGENT_AT:
+            findings.append(Finding('W', 'W204', path, (
+                f'The family site in {out} is well out of date ({what} changed since its last '
+                'full build): run `fha site` now.')))
+        elif n >= PENDING_REBUILD_WARN_AT:
+            findings.append(Finding('W', 'W204', path, (
+                f'The family site in {out} has {what} changed since its last full build; '
+                'run `fha site` soon to bring every page up to date.')))
+        else:
+            notes.append(f'Some pages of the family site in {out} are out of date ({what}); '
+                         'run `fha site` when convenient.')
+    return findings, notes
 
 
 def _leads_to_check(registry: Registry) -> list[str]:

@@ -1,72 +1,77 @@
 """
-site_changes.py - `fha site --changed`: rebuild only the pages a change reaches.
+site_changes.py - `fha site --changed`: rebuild the pages a change reaches,
+and note the rest for the next full build.
 
 A full `fha site` empties its folder and writes every page. After a small
 edit (a claim reviewed, a biography touched) most of those pages come out
-byte for byte the same, so `--changed` rebuilds only the record pages the
-edit can reach, plus the shared pages (home, indexes, search, charts,
-calendar, what's new, statistics, map, graves, family, surname and period
-pages, photos and galleries), which read everything and are always rebuilt.
-The result must be exactly what a full build writes (tests/site_equivalence.py
-holds the tools to that), and whenever this module cannot be sure, it says
-why and the build is a full one.
+byte for byte the same, so `--changed` rebuilds the record pages the edit
+reaches, plus the shared pages (home, indexes, search, charts, calendar,
+what's new, statistics, map, graves, family, surname and period pages,
+photos and galleries), which read everything and are always rebuilt. What
+it does not rebuild but may be out of date it notes in the folder's
+pending-rebuild log (`_lib.pending_rebuild_*`), which `fha lint` reads
+(W204) and a full build clears. tests/test_site_changed.py checks every
+`--changed` folder against a full build: byte for byte, or with only the
+pages the log names different.
 
 THE BUILD RECORD. Every real build (full or not) leaves a record of itself
 in `.cache/site-builds/` (never in the site folder, which is shared): the
 mode, the tools, every input file's size and time, every output file's size
-and time, the whole-site decisions (`_SiteBuilder.decision_digests`), and
-for each record page what it wrote and left for the shared pages
+and time, the outside files read, copied or looked for, the whole-site
+decisions per record (`_SiteBuilder.site_decisions`), and for each record
+page what it wrote, used and left for the shared pages
 (`_SiteBuilder._build_unit`). The record is removed before a build touches
 the folder and written only when the build finishes, so an interrupted
 build leaves none and the next build is a full one.
 
-WHAT FORCES A FULL BUILD (`plan_changed_build` returns the reason):
-  - no record for this folder, a record from other tools or another mode
-    (shared, linked preview, workbench), or a site folder that is not as
-    the record left it (a file added, removed or edited by hand);
-  - any whole-site decision differs: a page appears or goes (a source
-    added, deleted or withheld; a person made living, private or merged;
-    a family, surname, period page or gallery appears or goes), any privacy
-    decision (living, restricted, by-request, publication marks, withheld
-    claims, restricted names or places, which interview quotes and
-    recordings may be shared and every quote's words), any person's,
-    source's or place's name, dates, kind or file name (a rename),
-    alternate names, the menu, the home person, any family tie, and how
-    anyone is related to the home person (person, source, event and photo
-    pages all print it);
-  - fha.yaml, places/places.yaml, a place or event file, anything in
-    notes/ the site reads other than notes/home.md, the photo catalog, or
-    any file outside the records this build read, copied or looked for
-    and did not find (transcripts, pictures, recordings) changed, or a
-    photo the site found by its bare file name under the photos root now
-    matches a different set of files;
-  - any changed file it cannot place (fail closed);
-  - the workbench (`fha serve`), which bakes per-session values into every
-    page. To use this there (serve.py `_build_snapshot_pages`, #679): copy
-    the pages on show into the folder being built, with this module's record
-    keyed to that folder, and first move the per-session values (the review
-    and inbox counts, the token) out of the pages, or every page differs.
+ALWAYS A FULL BUILD (`plan_changed_build` returns the reason): no record
+for this folder, a record from other tools or another mode (shared, linked
+preview, workbench), a site folder that is not as the record left it (a
+file added, removed or edited by hand), a linked preview on a stale index,
+the workbench (it bakes per-session values into every page; to use this
+there, serve.py `_build_snapshot_pages` would copy the pages on show into
+the folder being built and first move those values out of the pages), and,
+found after the pages are written, a shared page that went (a family or
+gallery page, a menu item) with no privacy change waiting, since a page
+left as it was would still link it.
 
-WHICH PAGES A CHANGE REACHES (`_expand`):
-  - a changed source (its record, or a file attached to it inside the
-    archive) and a changed person file are the seeds. The people a seed
-    reaches are the person itself, and for a source everyone its claims,
-    `people:` list or interview `speakers:` named before or after the edit
-    (merged ids followed); on the linked preview, also everyone the open
-    questions of a changed research file name in `refs:`, before and after;
-  - person pages: those people, everyone within three family steps of them
-    (parent, child, spouse; the family tree shows grandparents,
-    grandchildren and step-families with their years), and all their
-    ancestors (the "line to the home person" and the descendant charts);
-    every person page when an Ancestry tree number a changed source gives
-    changed;
+REBUILT AT ONCE (`plan_changed_build`, `_expand`):
+  - the seeds: changed source records (or files attached to them inside
+    the archive), changed person files, records whose row in the index
+    changed (a rename, dates, kind, file name, alternate names, link
+    aliases, a place's history), records whose page appeared or went,
+    places from `places/*_l-….md`, events, and on the linked preview
+    everyone a changed file's open questions name in `refs:`;
+  - person pages: everyone a seed reaches (for a source, everyone its
+    claims, `people:` or interview `speakers:` named before or after, merged
+    ids followed), their family within three steps (the family tree shows
+    grandparents, grandchildren and step-families with their years) and all
+    their ancestors (the "line to the home person", the descendant charts);
+    every person page when a family tie, the home person, an Ancestry tree
+    number or `notes/research-log.md` changed;
   - source pages: the changed sources, and every source whose claims or
-    `people:` name one of the people reached (their names, years and
-    "agrees with the person page" marks, and same-household cards);
-  - place pages: the places of the changed sources' claims before and after,
-    every place where one of the people reached has a claim, and every
-    place above those (`within:`), whose pages list what is inside them;
-  - event pages: all of them (few, and cheap).
+    `people:` name one of the people reached;
+  - place pages: the places of those claims, before and after, a changed
+    place, every place inside it (and their claims' people and sources) and
+    every place above (`within:`); every place page when a story changed;
+  - pages that link a seed in prose (the index's `citations`), and pages
+    that used an outside file that changed, came or went (each page records
+    the files it used, `_memo` passing them on to the pages that reuse a
+    portrait or transcript);
+  - every event page, and every new page.
+
+NOTED FOR THE NEXT FULL BUILD (reasons in the log):
+  - `kin`: the people whose relationship to the home person now reads
+    differently; the source pages that name them keep the old wording (`*`
+    when the home person or their name changed);
+  - `privacy`: every record a privacy decision changed for, `*` for a
+    changed photo catalog (face tags, share marks) or fha.yaml (what is
+    shared). Pages that must go are deleted at once; the pages that named
+    them are rebuilt as seeds; anything left waits, and a shared folder
+    carries `NOT_READY_FILE` until the full build (`finish_build`);
+  - `links`: `*` when a family, surname, period, gallery or story page or a
+    menu item came;
+  - `unknown`: a changed file this module cannot place.
 """
 
 from __future__ import annotations
@@ -74,12 +79,17 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from _lib import db_mtime, normalize_id, record_freshness_snapshot, record_manifest_is_stale
+from _lib import (
+    PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT, db_mtime,
+    normalize_id, pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path,
+    pending_rebuild_read, record_freshness_snapshot, record_manifest_is_stale,
+)
 
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 MANIFEST_DIR = Path('.cache') / 'site-builds'
 
 # The archive folders whose files a site build reads, walked to find what
@@ -93,22 +103,32 @@ _INPUT_FILES = ('fha.yaml',)
 # records-to-get.md, cooccur_dismissed.json, narratives/ and surnames/;
 # those, and every notes/ file in the linked preview (its open questions
 # can come from anywhere), rebuild everything.
-_NOTES_READ = ('notes/discoveries.md', 'notes/questions.md', 'notes/research-log.md',
-               'notes/records-to-get.md', 'notes/cooccur_dismissed.json')
-_NOTES_READ_DIRS = ('notes/narratives/', 'notes/surnames/')
 _HOME_NOTE = 'notes/home.md'
+_NARRATIVES = 'notes/narratives/'
+_RESEARCH_LOG = 'notes/research-log.md'
+_PLACES_YAML = 'places/places.yaml'
+# The file a shared site folder carries while a privacy change waits for a
+# full build (see `finish_build`).
+NOT_READY_FILE = 'NOT READY TO SHARE - run fha site.txt'
 # How far, in family steps, a person's change shows on relatives' pages.
 _KIN_REACH = 3
 
 
-def after_digests_changed(manifest: dict | None, after: dict) -> bool:
-    """After a `--changed` build: did a shared decision worked out while
-    the pages were written (a family or period page, a gallery, the menu)
-    come out different from the last build's? Then pages left unbuilt may
-    link to a page that is gone or miss one that is new, and the caller
-    builds everything."""
-    old = (manifest or {}).get('digests') or {}
-    return any(old.get(name) != value for name, value in after.items())
+def after_changes(manifest: dict | None, after: dict) -> tuple[bool, bool]:
+    """After a `--changed` build, compare the shared decisions worked out
+    while the pages were written (family, surname, period, gallery, story
+    and photo pages, the menu) with the last build's: (something came or
+    changed, something went). A page that went may still be linked from a
+    page this build left as it was."""
+    old = (manifest or {}).get('decisions') or {}
+    came = went = False
+    for category, now in after.items():
+        before = old.get(category) or {}
+        if set(before) - set(now):
+            went = True
+        if set(now) - set(before) or any(before[k] != now[k] for k in set(before) & set(now)):
+            came = True
+    return came, went
 
 
 def manifest_path(archive_root: Path, out_dir: Path) -> Path:
@@ -281,8 +301,40 @@ def record_reach(builder) -> dict:
         rel = str(path or '').replace('\\', '/')
         if rel.split('/', 1)[0] in _INPUT_DIRS:
             attached[rel] = normalize_id(str(sid))
+    found: dict[str, tuple[set, set, set]] = {}
+
+    def event(eid) -> tuple[set, set, set]:
+        return found.setdefault(normalize_id(str(eid)), (set(), set(), set()))
+    for eid, view in builder.event_views.items():
+        e = event(eid)
+        e[0].update(str(p) for p in view.people or ())
+        e[1].update(normalize_id(str(s)) for s in view.sources or ())
+        if view.place:
+            e[2].add(view.place)
+    for eid, pid in conn.execute('SELECT event_id, person_id FROM event_people'):
+        event(eid)[0].add(pid)
+    for eid, sid in conn.execute('SELECT event_id, source_id FROM event_sources'):
+        event(eid)[1].add(normalize_id(str(sid)))
+    for eid, lid in conn.execute('SELECT id, place_id FROM events WHERE place_id IS NOT NULL'):
+        event(eid)[2].add(lid)
+    events = {eid: [sorted(a), sorted(b), sorted(c)] for eid, (a, b, c) in found.items()}
+    # Which record pages link each record in their prose ([[p-…]]).
+    units_of = {}
+    for rel, rid in records.items():
+        units_of[rel] = f'{rid[:1].lower()}:{rid}'
+    cited: dict[str, set[str]] = {}
+    for token, rel in conn.execute(
+            "SELECT DISTINCT token, path FROM citations WHERE kind IN ('P', 'S', 'L', 'E')"):
+        rel = str(rel or '').replace('\\', '/')
+        unit = units_of.get(rel)
+        if unit is None and rel.startswith('places/'):
+            lid = _id_in_name(rel, 'l')
+            unit = f'l:{lid}' if lid else None
+        if unit:
+            cited.setdefault(normalize_id(str(token)), set()).add(unit)
     return {'sources': sources, 'records': records, 'attached': attached,
-            'generated': sorted(generated),
+            'generated': sorted(generated), 'events': events,
+            'cited_by': {rid: sorted(keys) for rid, keys in cited.items()},
             'questions': {rel: sorted(pids) for rel, pids in builder.question_refs.items()}}
 
 
@@ -294,13 +346,15 @@ class Plan:
     units: dict[str, dict]
     static_files: list[str]
     changed_files: list[str] = field(default_factory=list)
+    # (record ID or path, reason) this build leaves for the next full one.
+    deferred: list[tuple[str, str]] = field(default_factory=list)
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
 
 
 def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
-                       mode: str, tools: str, digests: dict,
+                       mode: str, tools: str, decisions: dict,
                        out_dir: Path, archive_root: Path) -> Plan | str:
     """The `--changed` plan, or the plain reason a full build is needed."""
     if mode == 'workbench':
@@ -315,19 +369,77 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         return 'the tools have changed since the last build'
     if manifest.get('outputs') != scan_outputs(out_dir):
         return 'the site folder is not as the last build left it'
+    old = manifest.get('decisions') or {}
+
+    def changed_in(category: str) -> set[str]:
+        before, now = old.get(category) or {}, decisions.get(category) or {}
+        return {k for k in set(before) | set(now) if before.get(k) != now.get(k)}
+
+    units = manifest.get('units') or {}
+    deferred: list[tuple[str, str]] = []
+    people: set[str] = set()
+    sources: set[str] = set()
+    places: set[str] = set()
+    events: set[str] = set()
+    extra: set[str] = set()          # unit keys to rebuild as they are
+    all_people = False
+    all_places = False
+
+    # Privacy (SPEC §21): never decided here, only noted. The pages these
+    # records touch keep their old wording until the next full build; until
+    # then the shared folder carries a file saying it is not ready to share
+    # (`not_ready_file`), and `fha lint` says so too. A page that must go
+    # (a person or record newly withheld) is gone at once, below.
+    private = set()
+    for category in decisions:
+        if category.startswith('privacy:'):
+            private |= changed_in(category)
+    deferred += [(rid, PENDING_REBUILD_PRIVACY) for rid in sorted(private)]
     if manifest.get('photos') != _photo_catalog_sig(archive_root):
-        return 'the photo catalog has changed'
-    for path, sig in (manifest.get('external') or {}).items():
-        if _file_sig(path) != sig:
-            return 'a picture, recording or transcript the site uses has changed'
-    for ref, found in (manifest.get('photo_names') or {}).items():
-        if builder._photo_name_walk(ref) != found:
-            return 'a photo named only by its file name was added, moved or removed'
-    old_digests = manifest.get('digests') or {}
-    whole_site = [name.split(':', 1)[1] for name in digests
-                  if digests[name] != old_digests.get(name)]
-    if whole_site:
-        return ('a change reaches every page (' + ', '.join(sorted(whole_site)) + ')')
+        # Face tags and "share this photo" marks live in the photo catalog,
+        # and a strip on any page may show a photo: every page, noted.
+        deferred.append(('*', PENDING_REBUILD_PRIVACY))
+
+    # Files outside the records a page read, copied or looked for: rebuild
+    # exactly the pages that used one that changed, came or went.
+    changed_outside = {path for path, sig in (manifest.get('external') or {}).items()
+                       if _file_sig(path) != sig}
+    changed_walks = {ref for ref, found in (manifest.get('photo_names') or {}).items()
+                     if builder._photo_name_walk(ref) != found}
+    if changed_outside or changed_walks:
+        for key, rec in units.items():
+            if (changed_outside.intersection(rec.get('reads') or ())
+                    or changed_walks.intersection(rec.get('walks') or ())):
+                extra.add(key)
+
+    # Pages that appear or go, and records whose own facts changed: rebuilt,
+    # with every page that shows them, so no page links to one that is gone
+    # or names a record the old way.
+    for category, into in (('page:person', people), ('row:person', people),
+                           ('row:person_variant', people),
+                           ('page:source', sources), ('row:source', sources),
+                           ('page:place', places), ('row:place', places),
+                           ('row:place_name', places), ('row:place_history', places),
+                           ('page:event', events), ('row:event', events)):
+        into |= changed_in(category)
+    renamed = changed_in('alias')
+    for rid in renamed:
+        {'p': people, 's': sources, 'l': places, 'e': events}.get(rid[:1].lower(), set()).add(rid)
+    if changed_in('row:newspapers'):
+        all_people = True
+
+    # Family ties and how people are related to the home person: every person
+    # page is rebuilt (its tree, kin line and charts), and the other pages that
+    # print a changed person's relationship (source pages) are noted.
+    if changed_in('kin:anchor'):
+        all_people = True
+        deferred.append(('*', 'kin'))
+    if changed_in('kin:edge'):
+        all_people = True
+    reworded = changed_in('kin:words')
+    if reworded:
+        all_people = True
+        deferred += [(pid, 'kin') for pid in sorted(reworded)]
 
     old_inputs = manifest.get('inputs') or {}
     changed = sorted(rel for rel in set(inputs) | set(old_inputs)
@@ -337,75 +449,116 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     records = {**old_reach.get('records', {}), **new_reach['records']}
     attached = {**old_reach.get('attached', {}), **new_reach['attached']}
     generated = set(old_reach.get('generated', ())) | set(new_reach['generated'])
-    changed_people: set[str] = set()
-    changed_sources: set[str] = set()
     old_questions = old_reach.get('questions') or {}
     for rel in changed:
         # The linked preview files a research file's open questions on the
         # page of everyone their `refs:` name, before and after the edit.
         for pid in (old_questions.get(rel) or []) + sorted(builder.question_refs.get(rel, ())):
-            changed_people.add(pid)
+            people.add(pid)
         rid = records.get(rel)
         old_rid = (old_reach.get('records') or {}).get(rel)
         if rid or old_rid:
             for one in {rid, old_rid} - {None}:
-                (changed_sources if one.lower().startswith('s-') else changed_people).add(one)
+                (sources if one.lower().startswith('s-') else people).add(one)
             continue
-        if rel in generated:
+        if rel in generated or rel == _HOME_NOTE:
             continue
         if rel in attached:
-            changed_sources.add(attached[rel])
+            sources.add(attached[rel])
             continue
-        if rel == _HOME_NOTE:
+        if rel.startswith(_NARRATIVES):
+            # Stories list the people and places they mention.
+            all_people = all_places = True
             continue
-        if rel.startswith('notes/') and mode == 'standalone' and not (
-                rel in _NOTES_READ or rel.startswith(_NOTES_READ_DIRS)):
+        if rel == _RESEARCH_LOG:
+            all_people = True     # "searched on …" lines on person pages
             continue
-        return f'{rel} changed'
+        if rel.startswith('notes/'):
+            # Every other note the site reads feeds a shared page only (the
+            # discoveries, questions, surname pages), rebuilt every time; on
+            # the linked preview a question's people are seeded above.
+            continue
+        if rel == _PLACES_YAML or rel.startswith('events/'):
+            continue              # read through the index: compared above
+        if rel.startswith('places/'):
+            lid = _id_in_name(rel, 'l')
+            if lid:
+                places.add(lid)
+                continue
+        if rel in _INPUT_FILES:
+            # fha.yaml: site settings (what is shared, titles, the menu) can
+            # reach every page and what may be shown.
+            deferred.append(('*', PENDING_REBUILD_PRIVACY))
+            continue
+        deferred.append((rel, 'unknown'))
 
     # Ancestry tree numbers read from the source records (person pages link
     # a bare Ancestry person number to the tree a source names for it): read
     # back from the last build, and read again only from the sources that
     # changed. When those changed the numbers, every person page is rebuilt.
-    trees_changed = False
     known = None
     old_trees = manifest.get('ancestry')
     if old_trees is not None:
-        known = {sid: trees for sid, trees in old_trees.items() if sid not in changed_sources}
-        for sid in sorted(changed_sources):
+        known = {sid: trees for sid, trees in old_trees.items() if sid not in sources}
+        for sid in sorted(sources):
             trees = builder._ancestry_trees_of(sid) if sid in builder.source_meta else {}
             if trees != old_trees.get(sid, {}):
-                trees_changed = True
+                all_people = True
             if trees:
                 known[sid] = trees
 
-    rebuild = _expand(builder, changed_people, changed_sources,
-                      old_reach.get('sources') or {}, new_reach['sources'],
-                      all_people=trees_changed)
-    units = manifest.get('units') or {}
+    rebuild = _expand(builder, people, sources, old_reach, new_reach,
+                      places=places, events=events,
+                      all_people=all_people, all_places=all_places)
+    # Prose that links a record by name or ID ([[p-…]]) shows its name, or
+    # stops linking when its page goes.
+    cited = {**(old_reach.get('cited_by') or {})}
+    for rid, keys in new_reach['cited_by'].items():
+        cited[rid] = sorted(set(cited.get(rid, ())) | set(keys))
+    for rid in people | sources | places | events:
+        rebuild.update(cited.get(rid, ()))
+    rebuild |= extra
     expected = ({f's:{s}' for s in builder.source_pages} | {f'p:{p}' for p in builder.person_pages}
                 | {f'l:{p}' for p in builder.place_pages} | {f'e:{e}' for e in builder.event_views})
-    missing = expected - set(units) - rebuild
-    if missing:
-        return 'the record of the last build is incomplete'
+    # A page that is new has no record to read back: it is built.
+    rebuild = (rebuild & expected) | (expected - set(units))
     # The pages not rebuilt still show what they read last time (checked
     # unchanged above), so their files stay in this build's record.
     builder.external_reads.update(manifest.get('external') or {})
+    builder.photo_name_walks.update(manifest.get('photo_names') or {})
     if known is not None:
         builder.ancestry_by_source = known
     return Plan(rebuild=rebuild, units=units, static_files=manifest.get('static') or [],
-                changed_files=changed)
+                changed_files=changed, deferred=deferred)
+
+
+def _id_in_name(rel: str, kind: str) -> str | None:
+    """The record ID a file name ends in (`…_l-7c1a9f4e22.md`), or None."""
+    m = re.search(rf'_({kind}-[0-9a-z]+)\.md$', rel, re.IGNORECASE)
+    return normalize_id(m.group(1)) if m else None
 
 
 def _expand(builder, changed_people: set[str], changed_sources: set[str],
-            old_sources: dict, new_sources: dict, *, all_people: bool) -> set[str]:
+            old_reach: dict, new_reach: dict, *, places: set[str] = frozenset(),
+            events: set[str] = frozenset(), all_people: bool = False,
+            all_places: bool = False) -> set[str]:
     """The unit keys ('s:'/'p:'/'l:'/'e:' + id) of the record pages the
-    changed people and sources reach (see the module docstring)."""
+    changed people, sources, places and events reach (see the module
+    docstring)."""
     conn = builder.conn
     people = set(changed_people)
-    places: set[str] = set()
+    changed_sources = set(changed_sources)
+    changed_places = {normalize_id(str(lid)) for lid in places}
+    places = set(changed_places)
+    for eid in events:
+        for reach in ((old_reach.get('events') or {}).get(eid), new_reach['events'].get(eid)):
+            if reach:
+                people.update(reach[0])
+                changed_sources.update(reach[1])
+                places.update(reach[2])
+    old_sources = old_reach.get('sources') or {}
     for sid in changed_sources:
-        for reach in (old_sources.get(sid), new_sources.get(sid)):
+        for reach in (old_sources.get(sid), new_reach['sources'].get(sid)):
             if reach:
                 people.update(reach[0])
                 places.update(reach[1])
@@ -441,8 +594,34 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
                 stack.append(parent)
     if all_people:
         persons |= builder.person_pages
+    if all_places:
+        places |= builder.place_pages
 
     sources = set(changed_sources)
+    # A place's name shows wherever a claim or record is at it, or at a place
+    # inside it, and its page lists the places inside it.
+    if changed_places:
+        inside: dict[str, set[str]] = {}
+        for lid, row in builder.place_meta.items():
+            if row['within']:
+                inside.setdefault(normalize_id(str(row['within'])), set()).add(lid)
+        stack = list(changed_places)
+        while stack:
+            for child in inside.get(stack.pop(), ()):
+                if child not in places:
+                    places.add(child)
+                    stack.append(child)
+        marks = ','.join('?' * len(places))
+        args = sorted(places)
+        for sid, pid in conn.execute(
+                'SELECT c.source_id, cp.person_id FROM claims c LEFT JOIN claim_persons cp '
+                f'ON cp.claim_id = c.id WHERE c.place_id IN ({marks})', args):
+            sources.add(normalize_id(str(sid)))
+            if pid:
+                persons.add(pid)
+        for (sid,) in conn.execute(
+                f'SELECT DISTINCT source_id FROM source_places WHERE place_id IN ({marks})', args):
+            sources.add(normalize_id(str(sid)))
     if people:
         marks = ','.join('?' * len(people))
         args = sorted(people)
@@ -484,7 +663,7 @@ def load_manifest(archive_root: Path, out_dir: Path) -> dict | None:
 
 
 def save_manifest(builder, archive_root: Path, out_dir: Path, *, inputs: dict,
-                  mode: str, tools: str, digests: dict) -> None:
+                  mode: str, tools: str, decisions: dict) -> None:
     """Write the record of a finished build (see the module docstring). A
     record that cannot be written only means the next `--changed` build is
     a full one."""
@@ -495,7 +674,7 @@ def save_manifest(builder, archive_root: Path, out_dir: Path, *, inputs: dict,
         'inputs': inputs,
         'photos': _photo_catalog_sig(archive_root),
         'external': builder.external_reads,
-        'digests': digests,
+        'decisions': decisions,
         'reach': record_reach(builder),
         'static': builder.static_files(),
         'units': builder.unit_log,
@@ -515,3 +694,91 @@ def save_manifest(builder, archive_root: Path, out_dir: Path, *, inputs: dict,
             tmp.unlink()
         except OSError:
             pass
+
+
+# - what a quick build leaves for the next full one -
+
+def log_target(out_dir: Path) -> str:
+    """The pending-rebuild log name of a site folder (`_lib.pending_rebuild_*`),
+    `site-<hash>`, the same hash as its build record."""
+    return 'site-' + manifest_path(Path('.'), out_dir).stem
+
+
+def privacy_waiting(archive_root: Path, out_dir: Path, deferred=()) -> bool:
+    """Is a privacy change waiting for a full build of this folder, in its
+    log or among `deferred`?"""
+    if any(reason == PENDING_REBUILD_PRIVACY for _entry, reason in deferred):
+        return True
+    _header, entries = pending_rebuild_read(pending_rebuild_path(archive_root, log_target(out_dir)))
+    return any(reason == PENDING_REBUILD_PRIVACY for _entry, reason in entries)
+
+
+def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> list[str]:
+    """Bring the folder's pending-rebuild log and its "not ready to share"
+    file up to date after a build, and return the plain lines to print.
+
+    A full build (`deferred` None) clears both. A `--changed` build adds
+    what it left out to the log; while the log holds a privacy change, a
+    shared (standalone) folder carries `NOT_READY_FILE`, since publishing
+    the site means handing over that folder and the pages left as they were
+    may still show what the change withholds. The linked preview and the
+    workbench are never shared, so they never get the file."""
+    target = log_target(out_dir)
+    marker = out_dir / NOT_READY_FILE
+    if deferred is None:
+        pending_rebuild_clear(archive_root, target)
+        try:
+            marker.unlink()
+        except FileNotFoundError:
+            pass
+        return []
+    count = pending_rebuild_add(archive_root, target, deferred,
+                                header={'out': str(out_dir), 'mode': mode})
+    _header, entries = pending_rebuild_read(pending_rebuild_path(archive_root, target))
+    privacy = any(reason == PENDING_REBUILD_PRIVACY for _e, reason in entries)
+    if privacy and mode == 'standalone':
+        marker.write_text(
+            'This copy of the family site is not ready to share.\n\n'
+            'A privacy change (someone marked living or private, a record or a\n'
+            'claim restricted, a photo unmarked) is waiting for a full build,\n'
+            'and some pages here may still show what it keeps private.\n\n'
+            'Run `fha site` (without --changed) before you copy, upload or send\n'
+            'this folder. That full build removes this file.\n',
+            encoding='utf-8', newline='\n')
+    else:
+        try:
+            marker.unlink()
+        except FileNotFoundError:
+            pass
+    lines: list[str] = []
+    if count:
+        lines.append(f'{count} record(s) changed in ways this quick build left for the next '
+                     'full build; run `fha site` to bring every page up to date.')
+    if any(reason == 'kin' for _e, reason in entries):
+        lines.append('Relationship wording on some pages may be out of date until the next '
+                     'full build (`fha site`).')
+    if privacy:
+        lines.append('A privacy change is waiting: run `fha site` before sharing the site.')
+    return lines
+
+
+def pending_pages(archive_root: Path, out_dir: Path, conn) -> set[str] | None:
+    """The site files the log says may still be out of date (for checking a
+    `--changed` folder against a full build), or None when any page may be:
+    a privacy change, `*`, or a file the build could not place. A `kin`
+    entry stands for the source pages that name the person."""
+    _header, entries = pending_rebuild_read(pending_rebuild_path(archive_root, log_target(out_dir)))
+    files: set[str] = set()
+    for entry, reason in entries:
+        if entry == '*' or reason in (PENDING_REBUILD_PRIVACY, 'unknown'):
+            return None
+        if reason == 'kin':
+            for (sid,) in conn.execute(
+                    'SELECT DISTINCT c.source_id FROM claims c JOIN claim_persons cp '
+                    'ON cp.claim_id = c.id WHERE cp.person_id = ? '
+                    'UNION SELECT source_id FROM source_people WHERE person_id = ?',
+                    (entry, entry)):
+                files.add(f'sources/{normalize_id(str(sid))}.html')
+            continue
+        return None
+    return files

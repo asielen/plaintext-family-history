@@ -41,7 +41,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `gedcom_import.py` | fha gedcom import: import a family tree file such as an Ancestry export (TOOLING §13a2) |
 | `id.py` | fha id: mint and check archive IDs |
 | `index.py` | fha index: build the SQLite query surface |
-| `lint.py` | fha lint: verify the archive against the spec. Every E and W code in the TOOLING §3 lint table, W191-W193 (narratives, census households, summary and series lines) and W194-W197 and W199 (photos marked for the family site) and W200 (homepage links to sections that moved), W201 (a hand edit inside a generated region), W202 (a place kind not on the list) and W203 (a person's page_sections: line) included, is ✓ implemented; `tests/test_commands_doc.py` (LintCatalogueTests) fails if the table and the codes lint emits ever differ |
+| `lint.py` | fha lint: verify the archive against the spec. Every E and W code in the TOOLING §3 lint table, W191-W193 (narratives, census households, summary and series lines) and W194-W197 and W199 (photos marked for the family site) and W200 (homepage links to sections that moved), W201 (a hand edit inside a generated region), W202 (a place kind not on the list), W203 (a person's page_sections: line) and W204 (the shared site out of date after `fha site --changed`, by how many records wait: under 25 a note, 25-199 a warning, 200 or more, or any privacy change, run `fha site` now) included, is ✓ implemented; `tests/test_commands_doc.py` (LintCatalogueTests) fails if the table and the codes lint emits ever differ |
 | `media.py` | fha media: content-hash dedupe and recording-metadata probe for incoming audio and video |
 | `metrics.py` | fha metrics: person completeness checks and archive totals (TOOLING §7a) |
 | `normalize_links.py` | fha normalize-links: settle citations to their canonical form |
@@ -58,6 +58,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `scaffold.py` | fha install / fha update-tools: vendor the operating layer into an archive; also writes manifest.json |
 | `serve.py` | fha serve: the local browser workbench (TOOLING_INTERFACE §1b) |
 | `site.py` | fha site: the static-HTML family explorer (TOOLING §12) |
+| `site_changes.py` | `fha site --changed`: which pages an edit reaches, the build record in `.cache/site-builds/`, and the pending-rebuild log a full build clears (TOOLING §12) |
 | `source.py` | fha source: deterministic source-record write-backs, and merging two records of one piece of evidence (TOOLING §3d) |
 | `stubs.py` | fha stubs: mint person stubs for unresolved P-id references |
 | `views.py` | fha views: generate view files from the index |

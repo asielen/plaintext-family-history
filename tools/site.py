@@ -6470,6 +6470,9 @@ class _SiteBuilder:
         # Photos found by a bare file name under the photos root
         # (`_photo_name_walk`): {name: what the walk found}.
         self.photo_name_walks: dict[str, list] = {}
+        # What a value worked out once and reused (`_memo`) wrote, read and
+        # looked for, so every page that reuses it counts them as its own.
+        self._memo_effects: dict[tuple[int, str], dict] = {}
         # The linked preview's open questions: {archive-relative file: the
         # people their `refs:` name}, so a `--changed` build rebuilds them.
         self.question_refs: dict[str, set[str]] = {}
@@ -9217,9 +9220,7 @@ class _SiteBuilder:
 
         Read once per source per build: the home page's featured article
         asks again, and a damaged marker must warn once, not twice."""
-        if sid not in self._source_texts_cache:
-            self._source_texts_cache[sid] = self._read_source_texts(sid)
-        return self._source_texts_cache[sid]
+        return self._memo(self._source_texts_cache, sid, lambda: self._read_source_texts(sid))
 
     def _read_source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
         """`_source_texts` without the memo: read the files."""
@@ -14812,12 +14813,10 @@ class _SiteBuilder:
         fresh EXIF-stripped derivative in standalone, the original in linked - or
         None when unset, unresolvable, or withheld. Resolved once per person and
         reused across their page and every tree node they appear in."""
-        if pid not in self._profile_photo_cache:
+        def choose():
             chosen = self._resolve_profile_photo(pid)
-            if chosen is None:
-                chosen = self._resolve_face_photo(pid)
-            self._profile_photo_cache[pid] = chosen
-        return self._profile_photo_cache[pid]
+            return chosen if chosen is not None else self._resolve_face_photo(pid)
+        return self._memo(self._profile_photo_cache, pid, choose)
 
     def _face_names(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
         """(face tag -> people, name or variant -> people), read once from the
@@ -15007,6 +15006,8 @@ class _SiteBuilder:
             if found is None:
                 return None
             self.photo_name_walks[ref] = found
+            if self._unit is not None:
+                self._unit['walks'].add(ref)
             matches = [Path(m) for m in found[0]]
             unreadable = found[1]
             if unreadable and len(matches) < 2:
@@ -21790,8 +21791,12 @@ class _SiteBuilder:
 
     def _note_external(self, path: Path) -> None:
         """Remember the size and time of a file outside the records that
-        this build read or copied (`external_reads`)."""
+        this build read, copied or looked for (`external_reads`), and that
+        the page being built did (`_unit`), so a `--changed` build rebuilds
+        the pages that use a file that changed, came or went."""
         key = str(path)
+        if self._unit is not None:
+            self._unit['reads'].add(key)
         if key in self.external_reads:
             return
         try:
@@ -21799,6 +21804,34 @@ class _SiteBuilder:
             self.external_reads[key] = (st.st_mtime_ns, st.st_size)
         except OSError:
             self.external_reads[key] = None
+
+    def _memo(self, cache: dict, key: str, compute):
+        """`cache[key]`, worked out by `compute()` the first time. A value
+        reused on a later page (a person's portrait on every relative's
+        tree, a source's transcript) counts the files the first page wrote
+        and read for it as that later page's too, so a `--changed` build
+        that rebuilds only one of them still keeps the picture, and still
+        sees a change to the file."""
+        token = (id(cache), key)
+        if key in cache:
+            effects = self._memo_effects.get(token)
+            if effects and self._unit is not None:
+                for name in ('files', 'reads', 'walks'):
+                    self._unit[name].update(effects[name])
+            return cache[key]
+        outer = self._unit
+        self._unit = {'files': set(), 'reads': set(), 'walks': set()}
+        try:
+            cache[key] = compute()
+        finally:
+            effects, self._unit = self._unit, outer
+            self._memo_effects[token] = effects
+            if outer is not None:
+                for name in ('files', 'reads', 'walks'):
+                    outer[name].update(effects[name])
+            else:
+                self.shared_files.update(effects['files'])
+        return cache[key]
 
     def _build_unit(self, key: str, build, arg: str, plan) -> None:
         """Build one record's page (`key` is 's:'/'p:'/'l:'/'e:' and its
@@ -21819,7 +21852,7 @@ class _SiteBuilder:
         unmarked, self._unmarked_left_out = self._unmarked_left_out, set()
         recordings_before = self._recordings_without_ffmpeg
         messages_before = len(self.messages)
-        self._unit = {'files': set()}
+        self._unit = {'files': set(), 'reads': set(), 'walks': set()}
         try:
             build(arg)
         finally:
@@ -21832,6 +21865,8 @@ class _SiteBuilder:
                 'face_placed': sorted(self._face_name_placed),
                 'unmarked': sorted(self._unmarked_left_out),
                 'recordings': self._recordings_without_ffmpeg - recordings_before,
+                'reads': sorted(unit['reads']),
+                'walks': sorted(unit['walks']),
             }
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
@@ -21921,84 +21956,112 @@ class _SiteBuilder:
                     out.extend(_posix_rel(Path(dirpath) / n, self.out_dir) for n in files)
         return sorted(out)
 
-    def decision_digests(self, stage: str) -> dict[str, str]:
-        """Short hashes of the whole-site decisions a page can show whatever
-        record it is about. A `--changed` build compares them with the last
-        build's (`site_changes`).
+    def site_decisions(self, stage: str) -> dict[str, dict[str, str]]:
+        """The whole-site decisions, one entry per record: {category:
+        {record id: short hash of what was decided}}. A `--changed` build
+        compares them with the last build's (`site_changes`) to learn which
+        records a decision changed for, and so which pages to rebuild, which
+        to note for the next full build, and whether the change touches
+        privacy.
 
-        stage 'before' (asked after `prepare`, before any page): which record
-        pages exist; every privacy decision (who and what is withheld, and
-        why); every person's, source's and place's row (name, dates, kind,
-        file), alternate names, every name a link can use; the events; the
-        home person; the family ties and how each person with a page is
-        related to the home person. Any difference but the last two
-        rebuilds everything; a changed family tie or kinship rebuilds every
-        person page. Only reads that write nothing a page reads later
-        belong here: a value worked out from what the pages leave behind
-        (the search list reads the place pages' tallies) would be cached
-        too early and change the full build.
+        stage 'before' (after `prepare`, before any page):
+          - `privacy:*`: who the shared site withholds and why, withheld and
+            unworded claims, restricted persons, sources, claims, names and
+            places, sources naming a living person, which interview quotes
+            and recordings may be shared (with every quote's words) and on
+            whose page, face tags (they put photos on pages);
+          - `page:*`: which record pages exist;
+          - `row:*`: every person's, source's, place's and event's own facts
+            (name, dates, kind, file, alternate names, place history), every
+            name a link can be written with (`alias`, kept whole, since a
+            changed alias changes what `[[Name]]` links reach);
+          - `kin:*`: each person's family ties, how each person is related
+            to the home person, and who the home person is.
+        Only reads that leave nothing a page reads later belong here: a
+        value worked out from what the pages leave behind (the search list
+        reads the place pages' tallies) would be cached too early and change
+        the full build.
 
-        stage 'after' (asked once every page is written, from what the
-        build has already worked out): the photo pages, galleries, family,
-        surname and period pages, stories and the menu. A `--changed` build
-        that finds one of these different from the last build's builds
-        everything again."""
-        if stage == 'before':
-            parts = {
-                'pages': (sorted(self.source_pages), sorted(self.person_pages),
-                          sorted(self.place_pages), sorted(self.event_views)),
-                'privacy': (
-                    sorted(pid for pid, row in self.person_meta.items()
-                           if self._person_is_redacted(row)),
-                    sorted(self._claim_verdicts.items()),
-                    sorted(self.restricted_persons), sorted(self.restricted_sources),
-                    sorted(self.restricted_person_sources), sorted(self.restricted_claims),
-                    sorted(self._sources_naming_living),
-                    sorted((k, sorted(v)) for k, v in self.restricted_names.items()),
-                    sorted((k, repr(v)) for k, v in self.place_restrictions.items()),
-                    sorted(self._living_carried or ()),
-                    # Which interview quotes and recordings may be shared,
-                    # each quote's words, and whose page shows them.
-                    sorted((sid, repr(info)) for sid, info in self.recordings.items()),
-                    sorted((pid, sids) for pid, sids in self.speaker_sources.items())),
-                'records': ([tuple(r) for _k, r in sorted(self.person_meta.items())],
-                            [tuple(r) for _k, r in sorted(self.source_meta.items())],
-                            [tuple(r) for _k, r in sorted(self.place_meta.items())],
-                            [tuple(r) for r in self.conn.execute(
-                                'SELECT * FROM person_variants ORDER BY 1, 2')],
-                            [tuple(r) for r in self.conn.execute(
-                                'SELECT * FROM place_names ORDER BY 1, 2')],
-                            # A face tag puts a photo on pages of every kind.
-                            [tuple(r) for r in self.conn.execute(
-                                'SELECT * FROM person_face_tags ORDER BY 1, 2')],
-                            [tuple(r) for r in self.conn.execute(
-                                'SELECT alias, canonical_id, kind FROM aliases ORDER BY 1, 2, 3')],
-                            sorted((k, repr(v)) for k, v in self.event_views.items()),
-                            list(self._public_newspapers()), self._kinship_anchor()),
-                'workbench': sorted(((str(k), repr(v)) for k, v in
-                                     (self.workbench_context or {}).items())),
-                'kin': [tuple(r) for r in self.conn.execute(
-                    'SELECT person_id, rel, other_id, claim_id, date_start, date_end '
-                    'FROM relationships ORDER BY 1, 2, 3, 4, 5, 6')],
-                # Every page that names someone may say how they are
-                # related to the home person (source, event, photo pages).
-                'kin_words': sorted((pid, self._kin_words(pid)) for pid in self.person_meta),
+        stage 'after' (once every page is written, from what the build has
+        already worked out): which family, surname, period, gallery, story
+        and photo pages exist, and the menu."""
+        def h(value) -> str:
+            return hashlib.sha256(repr(value).encode('utf-8')).hexdigest()[:12]
+
+        def flags(ids) -> dict[str, str]:
+            return {str(i): '1' for i in ids}
+
+        def grouped(sql: str) -> dict[str, str]:
+            rows: dict[str, list] = {}
+            for r in self.conn.execute(sql):
+                rows.setdefault(str(r[0]), []).append(tuple(r))
+            return {k: h(sorted(v, key=repr)) for k, v in rows.items()}
+
+        if stage == 'after':
+            return {
+                'after:family': flags(self._family_pages()),
+                'after:surname': flags(g['slug'] for g in self._surname_groups()),
+                'after:period': flags(p['file'] for p in self._birth_periods()),
+                'after:gallery': {k: h(v) for k, v in self._galleries().items()},
+                'after:story': flags(self._story_views()),
+                'after:photo': flags(self._photo_page_groups()),
+                'after:menu': {name: '1' for name, on in (
+                    ('search', self.show_search), ('map', self._map_data() is not None),
+                    ('questions', self.show_questions), ('events', bool(self.event_views)),
+                    ('photos', bool(self._galleries())), ('charts', self._charts_page_built()),
+                    ('related', self._related_page_built()),
+                    ('stories', self._stories_page_built()), ('whats_new', self.show_whats_new),
+                    ('statistics', self.show_statistics),
+                    ('calendar', self._wall_calendar_on())) if on},
             }
-        else:
-            parts = {
-                'shared_pages': (sorted(self._photo_page_groups()),
-                                 sorted((k, repr(v)) for k, v in self._galleries().items()),
-                                 sorted(self._family_pages().items()), sorted(self._story_views()),
-                                 [(g['slug'], g['display']) for g in self._surname_groups()],
-                                 [p['file'] for p in self._birth_periods()]),
-                'menu': (self.show_search, self._map_data() is not None, self.show_questions,
-                         bool(self.event_views), bool(self._galleries()),
-                         self._charts_page_built(), self._related_page_built(),
-                         self._stories_page_built(), self.show_whats_new,
-                         self.show_statistics, self._wall_calendar_on()),
-            }
-        return {f'{stage}:{name}': hashlib.sha256(repr(value).encode('utf-8')).hexdigest()[:20]
-                for name, value in parts.items()}
+        aliases: dict[str, list] = {}
+        for alias, cid, kind in self.conn.execute(
+                'SELECT alias, canonical_id, kind FROM aliases ORDER BY 1, 2, 3'):
+            aliases.setdefault(str(cid), []).append([alias, kind])
+        return {
+            'privacy:redacted': flags(pid for pid, row in self.person_meta.items()
+                                      if self._person_is_redacted(row)),
+            'privacy:claim': dict(self._claim_verdicts),
+            'privacy:restricted_person': flags(self.restricted_persons),
+            'privacy:restricted_source': flags(self.restricted_sources),
+            'privacy:restricted_person_source': flags(self.restricted_person_sources),
+            'privacy:restricted_claim': flags(self.restricted_claims),
+            'privacy:naming_living': flags(self._sources_naming_living),
+            # A record the shared site withholds for any reason (restricted,
+            # DNA, not for publication, naming a living person).
+            'privacy:withheld_source': flags(sid for sid in self.source_meta
+                                             if sid not in self.source_pages),
+            'privacy:restricted_name': {k: h(sorted(v)) for k, v in self.restricted_names.items()},
+            'privacy:place': {k: h(v) for k, v in self.place_restrictions.items()},
+            'privacy:carried': flags(self._living_carried or ()),
+            'privacy:recording': {k: h(v) for k, v in self.recordings.items()},
+            'privacy:speaker': {k: h(v) for k, v in self.speaker_sources.items()},
+            'privacy:face_tags': grouped('SELECT person_id, tag FROM person_face_tags'),
+            'privacy:workbench': {str(k): h(v) for k, v in (self.workbench_context or {}).items()},
+            'page:source': flags(self.source_pages),
+            'page:person': flags(self.person_pages),
+            'page:place': flags(self.place_pages),
+            'page:event': flags(self.event_views),
+            'row:person': {k: h(tuple(r)) for k, r in self.person_meta.items()},
+            'row:source': {k: h(tuple(r)) for k, r in self.source_meta.items()},
+            'row:place': {k: h(tuple(r)) for k, r in self.place_meta.items()},
+            'row:person_variant': grouped('SELECT person_id, variant FROM person_variants'),
+            'row:place_name': grouped('SELECT place_id, alt_name FROM place_names'),
+            'row:place_history': grouped('SELECT * FROM place_history'),
+            'row:event': {k: h(v) for k, v in self.event_views.items()},
+            'row:newspapers': {'list': h(list(self._public_newspapers()))},
+            'alias': {k: v for k, v in aliases.items()},
+            'kin:edge': grouped('SELECT person_id, rel, other_id, claim_id, date_start, date_end '
+                                'FROM relationships'),
+            # Every page that names someone may say how they are related to
+            # the home person (source, event and photo pages too).
+            'kin:words': {pid: h(self._kin_words(pid)) for pid in self.person_meta},
+            # Every relationship line names the home person ("Thomas
+            # Hartley's granddaughter").
+            'kin:anchor': {'anchor': h((self._kinship_anchor(), self._kinship_anchor()
+                                        and self._shown_row(self.person_meta[
+                                            self._kinship_anchor()])['name']))},
+        }
 
     def _reset_targets(self) -> list[Path]:
         """The output paths a rebuild clears - the one list `_reset_output`
@@ -22210,7 +22273,7 @@ def _site_payload(
             }
         mode = site_changes.build_mode(linked, workbench)
         tools = site_changes.site_tools_fingerprint()
-        digests = builder.decision_digests('before')
+        decisions = builder.site_decisions('before')
         manifest = None
         plan = None
         how = None
@@ -22220,7 +22283,7 @@ def _site_payload(
                      if index_stale else
                      site_changes.plan_changed_build(
                          builder, manifest, inputs, mode=mode, tools=tools,
-                         digests=digests, out_dir=out_dir, archive_root=archive_root))
+                         decisions=decisions, out_dir=out_dir, archive_root=archive_root))
             if isinstance(found, str):
                 how = f'Built every page: {found}.'
             else:
@@ -22242,17 +22305,26 @@ def _site_payload(
                 builder = new_builder(derivative_cache=first.derivative_cache,
                                       picture_pool=False)
                 pages = builder.run(plan)
-            after = builder.decision_digests('after')
-            if plan is not None and site_changes.after_digests_changed(manifest, after):
-                # A family, surname or period page, a gallery or a menu item
-                # came or went: a page not rebuilt may link to the one that
-                # went, or miss the new one. Build everything.
-                builder.close()
-                builder = new_builder()
-                pages = builder.run()
-                after = builder.decision_digests('after')
-                plan = None
-                how = 'Built every page: a page many pages link to came or went.'
+            after = builder.site_decisions('after')
+            if plan is not None:
+                came, went = site_changes.after_changes(manifest, after)
+                waiting = site_changes.privacy_waiting(archive_root, out_dir, plan.deferred)
+                if went and not waiting:
+                    # A family, surname or period page, a gallery or a menu
+                    # item went: a page not rebuilt may still link to it.
+                    # Build everything.
+                    builder.close()
+                    builder = new_builder()
+                    pages = builder.run()
+                    after = builder.site_decisions('after')
+                    plan = None
+                    how = 'Built every page: a page many pages link to went.'
+                elif went or came:
+                    # Pages left as they were may miss a link to a new shared
+                    # page, or (with a privacy change waiting, which already
+                    # keeps the folder from being shared) link one that went.
+                    plan.deferred.append(('*', site_changes.PENDING_REBUILD_PRIVACY if went
+                                          else 'links'))
         except OSError as exc:
             # _reset_output raises in standalone mode if stale pages can't be removed.
             msg = (
@@ -22260,15 +22332,23 @@ def _site_payload(
                 'Close any programs using those files and run `fha site` again.'
             )
             return {'status': 'reset-failed', 'messages': [msg], 'out_dir': out_dir, 'pages': 0}
+        # The list of what a quick build left for the next full one, and the
+        # shared folder's "not ready to share" file, before the record is
+        # written (the record lists the folder's files).
+        waiting_notes = site_changes.finish_build(
+            archive_root, out_dir, mode=mode,
+            deferred=None if plan is None else plan.deferred)
         if not builder.needs_serial_rebuild:
             site_changes.save_manifest(builder, archive_root, out_dir, inputs=inputs,
-                                       mode=mode, tools=tools, digests={**digests, **after})
+                                       mode=mode, tools=tools, decisions={**decisions, **after})
         if plan is not None:
             how = (f'Rebuilt {len(plan.rebuild)} of {len(builder.unit_log)} record pages '
                    'and the shared pages; the rest were already up to date.')
         return {'status': 'ok', 'messages': builder.messages, 'out_dir': out_dir, 'pages': pages,
-                'notes': builder.place_notes + builder.cache_notes + ([how] if how else []),
-                'rebuilt': None if plan is None else sorted(plan.rebuild)}
+                'notes': (builder.place_notes + builder.cache_notes + ([how] if how else [])
+                          + waiting_notes),
+                'rebuilt': None if plan is None else sorted(plan.rebuild),
+                'deferred': None if plan is None else list(plan.deferred)}
     finally:
         builder.close()
         conn.close()

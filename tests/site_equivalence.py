@@ -25,7 +25,11 @@ import shutil
 from pathlib import Path
 
 # The ownership marker carries the build date, which can roll over between
-# two builds run around midnight; it is not a page.
+# two builds run around midnight; it is not a page. A folder a `--changed`
+# build left with a privacy change waiting carries a "not ready to share"
+# file a full build removes; tests/test_site_changed.py checks it on its
+# own, and compares the rest against only the pages the pending-rebuild log
+# names (`site_changes.pending_pages`).
 _IGNORED = {'.fha-site'}
 
 
