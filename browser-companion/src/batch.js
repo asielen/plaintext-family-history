@@ -88,7 +88,10 @@
 // the set-aside ones again" queues the set-aside ones again. A record saved
 // without all of its image or photos is "partial", tried again at the next
 // Start. One run at a time, one request at a time; Start waits while a
-// Capture by hand or a read of the page is under way.
+// Capture by hand or a read of the page is under way. Start pressed with the
+// panel still on another site's tab does the Re-read page for her when the
+// tab in front of her is on the batch's site (moveToFront), and the batch
+// moves that tab; never when the form holds something she typed.
 //
 // The ledgers (lib/capture-batch.js) live in chrome.storage.local, and only
 // the add-on's service worker writes them (lib/batch-store.js): this panel
@@ -551,6 +554,95 @@
       return null;
     }
 
+    function onSite(siteName, tab) {
+      return !!(tab && SITE_UI[siteName].hostRe.test(tab.url || ''));
+    }
+
+    function openOneLine(siteName) {
+      const name = CB().SITES[siteName].name;
+      return 'Open ' + (/^[aeiou]/i.test(name) ? 'an ' : 'a ') + name + ' page in this window, then press Start.';
+    }
+
+    // Start pressed while the panel is on a tab that is not on the site:
+    // when the tab in front of her is, the batch does the Re-read page she
+    // would have been told to press, and moves that tab. Pressing Start is
+    // her own say-so for the panel to move (panel.js, the owner's 0.6.6
+    // rule), but never over what she typed in the form: a Re-read empties it.
+    // First the checks that ask nothing of anyone: answers whether the move
+    // may go ahead, the reason said when not.
+    async function mayMoveToFront(siteName) {
+      const front = await hooks.queryActiveTab();
+      if (!front || !front.id || !onSite(siteName, front)) {
+        say(siteName, openOneLine(siteName), 'warn');
+        return false;
+      }
+      if (hooks.formHoldsTyping()) {
+        say(siteName, 'Start would clear what you typed in the form. Save or clear it, then press Start.', 'warn');
+        return false;
+      }
+      return true;
+    }
+
+    // Then, with the batch claimed: the Re-read reads the site's page (on
+    // Newspapers.com it asks the site about the page's clippings), so it
+    // waits for everything the run itself waits for first - a break the
+    // site asked for, the switch, a capture or read under way. During a
+    // break it says when Start can go ahead, and asks nothing. Answers the
+    // tab the panel is now on, or null with the reason said.
+    async function moveToFront(siteName) {
+      const name = CB().SITES[siteName].name;
+      const L = await refresh(siteName);
+      if (L.pacing && L.pacing.resumeAt > Date.now()) {
+        say(siteName, breakLabel(siteName, L.pacing.resumeReason) + '. Press Start after about ' +
+          fmtWhen(L.pacing.resumeAt) + '. ' + countsLine(L), 'warn');
+        return null;
+      }
+      if (switchedOff) {
+        say(siteName, 'Batch downloads were switched off in this browser. Reopen the panel.', 'warn');
+        return null;
+      }
+      if (panelBusy()) {
+        say(siteName, panelBusy(), 'warn');
+        return null;
+      }
+      // Asked again: she may have typed, or clicked away, meanwhile.
+      if (!(await mayMoveToFront(siteName))) return null;
+      say(siteName, 'Reading the ' + name + ' page in front of you…', '');
+      let r;
+      try {
+        r = await hooks.reread();
+      } catch (e) {
+        r = { ok: false, error: e.message };
+      }
+      if (r && r.busy) {
+        say(siteName, panelBusy() || 'The panel is still reading the page. Press Start in a moment.', 'warn');
+        return null;
+      }
+      if (!r || !r.ok) {
+        say(siteName, 'Could not read the ' + name + ' page in front of you (' + ((r && r.error) || 'no answer') +
+          '), so the batch did not start. Reload that page, then press Start.', 'warn');
+        return null;
+      }
+      // Reading the page asked the site a question of its own (her clippings
+      // on a Newspapers.com page) and was told to slow down: the break is
+      // counted and taken as the run takes one, and nothing more is asked.
+      if (r.slowDown) {
+        const slowSite = SITE_UI[r.slowSite] ? r.slowSite : siteName;
+        const slowL = {};
+        await slowDownBreak(slowSite, slowL);
+        say(siteName, breakLabel(slowSite, slowL.pacing.resumeReason) + '. Press Start after about ' +
+          fmtWhen(slowL.pacing.resumeAt) + '.', 'warn');
+        return null;
+      }
+      const tabId = hooks.state.tabId;
+      if (tabId !== r.tabId || !onSite(siteName, await hooks.getTab(tabId))) {
+        say(siteName, 'The panel ended up on a page that is not on ' + name + ', so the batch did not start. ' +
+          openOneLine(siteName), 'warn');
+        return null;
+      }
+      return tabId;
+    }
+
     async function run(siteName) {
       if (active) {
         say(siteName, 'Another batch is running. Press its Pause, wait until it has stopped, then press Start here.', 'warn');
@@ -564,14 +656,13 @@
         say(siteName, 'Batch downloads were switched off in this browser. Reopen the panel.', 'warn');
         return;
       }
-      const lib = CB().SITES[siteName];
-      const tabId = hooks.state.tabId;
+      let tabId = hooks.state.tabId;
       const tab = tabId ? await hooks.getTab(tabId) : null;
-      if (!tab || !SITE_UI[siteName].hostRe.test(tab.url || '')) {
-        say(siteName, 'Open this panel on a ' + lib.name + ' tab (press ↻ Re-read page there): that tab is the one ' +
-          'the batch moves from record to record. Then press Start.', 'warn');
-        return;
-      }
+      // The panel is on another tab: the site's page in front of her becomes
+      // the batch's tab, as Re-read page would make it - once this window
+      // holds the batch (below), so nothing is read while another runs.
+      const move = !onSite(siteName, tab);
+      if (move && !(await mayMoveToFront(siteName))) return;
       if (active || starting) return;
       starting = true;
       let claim;
@@ -580,6 +671,22 @@
         // reason not to start: a check that fails says so in its own line.
         await checkLists(true);
         claim = await lease('claim', siteName);
+        if (claim.ok && move) {
+          let moved = null;
+          try {
+            moved = await moveToFront(siteName);
+          } catch (e) {
+            say(siteName, 'Did not start: ' + e.message + ', so nothing was downloaded. Close the panel and open ' +
+              'it again, then press Start.', 'error');
+          }
+          if (!moved) {
+            // The claim wrote a lease: let it go, or another window would
+            // wait out its ten minutes for a batch that never started.
+            await dropLease().catch(() => {});
+            return;
+          }
+          tabId = moved;
+        }
       } catch (e) {
         claim = { ok: false, error: e.message };
       } finally {
