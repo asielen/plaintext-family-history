@@ -507,7 +507,7 @@ def _intercept_claim_new(argv: list[str]) -> int | None:
             and not any(t.startswith('--root=') for t in subargv):
         subargv += ['--root', global_root]
     args = build_claim_new_parser().parse_args(subargv)
-    return args.func(args)
+    return _run(args)
 
 
 def _intercept_process_refile(argv: list[str]) -> int | None:
@@ -580,7 +580,7 @@ def _intercept_process_refile(argv: list[str]) -> int | None:
             and not any(t.startswith('--root=') for t in subargv):
         subargv += ['--root', global_root]
     args = build_process_refile_parser().parse_args(subargv)
-    return args.func(args)
+    return _run(args)
 
 
 def _load_register(module: str):
@@ -631,6 +631,15 @@ def _wants_top_level_help(argv: list[str]) -> bool:
             return False
     return False
 
+
+
+def _run(args) -> int | None:
+    """Run a parsed command. A `--dry-run` writes nothing, so the scan
+    caches `_lib` keeps in `.cache/` are read but not saved."""
+    if getattr(args, 'dry_run', False):
+        import _lib
+        _lib.keep_scan_caches_read_only()
+    return args.func(args)
 
 def main(argv: list[str] | None = None) -> int:
     """
@@ -749,7 +758,7 @@ def main(argv: list[str] | None = None) -> int:
                     flush=True,
                 )
 
-        return args.func(args) or 0
+        return _run(args) or 0
     except SystemExit:
         raise
     except ModuleNotFoundError as e:

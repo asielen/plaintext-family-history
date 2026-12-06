@@ -74,6 +74,8 @@ class ScanSkipsNonRecordFoldersTests(unittest.TestCase):
             self.assertTrue(set(placed.values()) <= found)
             self.assertNotIn('p-1111111111', found)
             for rel in opened:
+                if rel == '.cache/id_scan.json':
+                    continue    # the scan's own memory of each file (#679)
                 self.assertFalse(rel.startswith(('.git', '.cache', '.fha', 'generated',
                                                  '.obsidian', '.claude')), rel)
             self.assertIn('sources/a_S-0000000001.md', opened)
