@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.65",
-  "generated": "2026-12-05",
+  "generated": "2026-12-06",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -972,7 +972,7 @@
     {
       "path": ".fha/tools/fha.py",
       "category": "operating",
-      "sha256": "48ae52b35029104322ed78c58328d885d4c1c53eb456618f03f566ff5263e4d2",
+      "sha256": "d227ff752dcef42372c253586b80a70d6d264fc74178b9fd51edc431329d9767",
       "spec_version": "2.65",
       "src": "tools/fha.py"
     },
