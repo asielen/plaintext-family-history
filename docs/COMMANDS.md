@@ -2366,6 +2366,7 @@ Build a browsable family website you can open in any browser.
   fha site                Build the shareable snapshot (redacted, self-contained)
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
+  fha site --changed      Rebuild only what your edits since the last build reach
 
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default.
@@ -2377,6 +2378,7 @@ Living people and restricted material are redacted by default.
 | `--standalone` | Self-contained, redacted snapshot safe to share (default). |
 | `--linked` | Local developer preview: real paths, no copies, no redaction. |
 | `--dry-run` | Report how many pages would be built and what a rebuild would first remove from the output folder, without writing anything. |
+| `--changed` | Rebuild only the pages your edits since the last build reach (a full build when that cannot be done safely). The folder ends up the same as after a full build. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 

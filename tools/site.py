@@ -575,6 +575,7 @@ from _lib import (
     unreadable_dir_recorder,
     walk_files,)
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+import site_changes  # noqa: E402 - `fha site --changed`
 
 configure_utf8_stdout()
 
@@ -5946,6 +5947,36 @@ def _picture_size(path: Path) -> tuple[int, int] | None:
         return None
 
 
+def _posix_rel(path: Path, base: Path) -> str:
+    """`path` relative to `base`, with forward slashes (the build record's
+    spelling of an output file)."""
+    return Path(os.path.relpath(path, base)).as_posix()
+
+
+def _encode_page_value(value):
+    """A page value (a source's facts for its photo's page) as JSON, with
+    each piece of ready-made HTML marked so `_decode_page_value` hands the
+    template HTML again, not text to escape."""
+    if jinja2 is not None and isinstance(value, jinja2.utils.markupsafe.Markup):
+        return {'$html': str(value)}
+    if isinstance(value, dict):
+        return {'$dict': [[k, _encode_page_value(v)] for k, v in value.items()]}
+    if isinstance(value, (list, tuple)):
+        return [_encode_page_value(v) for v in value]
+    return value
+
+
+def _decode_page_value(value):
+    """`_encode_page_value` undone."""
+    if isinstance(value, dict):
+        if '$html' in value:
+            return jinja2.utils.markupsafe.Markup(value['$html'])
+        return {k: _decode_page_value(v) for k, v in value['$dict']}
+    if isinstance(value, list):
+        return [_decode_page_value(v) for v in value]
+    return value
+
+
 class _SiteBuilder:
     """Holds the shared state for one site build and renders every page.
 
@@ -6049,6 +6080,11 @@ class _SiteBuilder:
         # The tree a bare Ancestry person number is in, for "Elsewhere".
         self.ancestry_tree, ancestry_warning = _ancestry_tree_setting(site_cfg)
         self._ancestry_trees: dict[str, str] | None = None
+        # The same, one source at a time ({sid: {person: tree}}, sources
+        # naming none left out), kept in the build record; a `--changed`
+        # build reads back the sources it did not change
+        # (`site_changes`), and None means read every one.
+        self.ancestry_by_source: dict[str, dict[str, str]] | None = None
         self._switch_warnings = [w for w in (ring_warning, calendar_warning, search_warning,
                                              surname_warning, statistics_warning, whats_new_warning,
                                              questions_warning, contact_warning,
@@ -6418,6 +6454,19 @@ class _SiteBuilder:
         # A shared build's anonymizer for place-page prose (made on first use,
         # after prepare(), from the same rules the event pages use).
         self._prose_anonymizer = None
+        # What each page of one record (`_build_unit`: a source, person,
+        # place or event page) wrote and left for the pages built after it,
+        # kept so `fha site --changed` can rebuild that page alone and put
+        # back what the others left (`site_changes`). The unit being built
+        # is `_unit`; None while the shared pages are built.
+        self._unit: dict | None = None
+        self.unit_log: dict[str, dict] = {}
+        self.shared_files: set[Path] = set()    # files written outside any unit
+        # Files outside the archive's records this build read or copied
+        # (attached transcripts, pictures): {path: (mtime_ns, size) or None
+        # when missing}. A later `--changed` build rebuilds everything when
+        # any of them is different.
+        self.external_reads: dict[str, tuple[int, int] | None] = {}
 
         if jinja2 is not None:
             self.env = jinja2.Environment(
@@ -7146,6 +7195,8 @@ class _SiteBuilder:
                 role_note)
             return entry
         dest = self._audio_dest(f['path'], normalize_id(sid))
+        self._note_output(dest)
+        self._note_external(resolved)
         if not self._remux_audio(resolved, dest):
             self.messages.append(
                 f'WARNING: could not make a shareable copy of the recording {f["path"]} '
@@ -8425,6 +8476,8 @@ class _SiteBuilder:
         a cache miss ever reaches the workers, and only past the first few
         (`_PICTURES_BEFORE_POOL`), so a rebuild with a few new scans, or one
         scan that can never be made, never needs that second pass."""
+        self._note_output(dest)
+        self._note_external(src)
         cache = self.derivative_cache
         if cache is None:
             return _make_derivative(src, dest, max_px, crop)
@@ -9179,7 +9232,9 @@ class _SiteBuilder:
         out: dict[str, dict | None] = {'transcript': None, 'translation': None}
         for slot, (_rank, rel) in best.items():
             try:
-                text = resolve_path(rel, self.fha_config, self.archive_root).read_text(encoding='utf-8')
+                path = resolve_path(rel, self.fha_config, self.archive_root)
+                self._note_external(path)
+                text = path.read_text(encoding='utf-8')
             except (OSError, UnicodeDecodeError, ValueError):
                 continue   # missing on disk or unreadable: the Files list says so
             kept, problem = withhold_private_and_drafts(text, drop_private=not self.linked)
@@ -9757,31 +9812,41 @@ class _SiteBuilder:
         named only there never reaches a public link; the linked preview and
         the workbench read them all."""
         if self._ancestry_trees is None:
+            known = self.ancestry_by_source
+            by_source: dict[str, dict[str, str]] = {}
             found: dict[str, str] = {}
             for sid in sorted(self.source_meta):
-                path = self.source_meta[sid]['path']
-                if not path:
-                    continue
-                if not self.linked and self._source_hard_restricted(sid):
-                    continue
-                try:
-                    text = (self.archive_root / path).read_text(encoding='utf-8',
-                                                               errors='replace')
-                except OSError:
-                    continue
-                if not self.linked:
-                    text = apply_private_fence(text, drop=True)
-                    # Claims' notes are never published, and a restricted or
-                    # withheld claim's least of all: the claims block is
-                    # left out whole.
-                    lines = text.split('\n')
-                    block = _find_claims_block(lines)
-                    if block is not None:
-                        text = '\n'.join(lines[:block[0]] + lines[block[1] + 1:])
-                for person, tree in ancestry_trees_in_text(text).items():
+                trees = (known.get(sid, {}) if known is not None
+                         else self._ancestry_trees_of(sid))
+                if trees:
+                    by_source[sid] = trees
+                for person, tree in trees.items():
                     found.setdefault(person, tree)
+            self.ancestry_by_source = by_source
             self._ancestry_trees = found
         return self._ancestry_trees
+
+    def _ancestry_trees_of(self, sid: str) -> dict[str, str]:
+        """`_ancestry_url_trees` for one source record."""
+        path = self.source_meta[sid]['path'] if sid in self.source_meta else None
+        if not path:
+            return {}
+        if not self.linked and self._source_hard_restricted(sid):
+            return {}
+        try:
+            text = (self.archive_root / path).read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            return {}
+        if not self.linked:
+            text = apply_private_fence(text, drop=True)
+            # Claims' notes are never published, and a restricted or
+            # withheld claim's least of all: the claims block is
+            # left out whole.
+            lines = text.split('\n')
+            block = _find_claims_block(lines)
+            if block is not None:
+                text = '\n'.join(lines[:block[0]] + lines[block[1] + 1:])
+        return dict(ancestry_trees_in_text(text))
 
     def _person_newspapers(self, pid: str, page_dir: Path) -> list[dict]:
         """The newspaper clippings about this person, for the Stories section
@@ -20296,6 +20361,7 @@ class _SiteBuilder:
         that cannot be written is a warning naming what stops working
         (`lost`) and the fix."""
         path = self.data_dir / name
+        self._note_output(path)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(_search_data_js(data, global_name), encoding='utf-8', newline='\n')
@@ -21562,39 +21628,51 @@ class _SiteBuilder:
                 full['provisional_vital_fields'] = ' '.join(sorted(PROVISIONAL_VITAL_FIELDS))
                 full.update(self.workbench_context)
             full.update(ctx)
+            self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(tmpl.render(**full), encoding='utf-8')
         except Exception as e:  # noqa: BLE001 - one page's failure must not abort the build
             self.messages.append(f'WARNING: could not generate {path.name} ({e}); skipped.')
 
-    def run(self) -> int:
-        """Generate the whole site. Returns the number of pages written."""
-        self._reset_output()
-        # Stamp ownership the moment _reset_output succeeds: the tool owns the
-        # dir it just cleared/created, and an interrupted FIRST build must not
-        # lock its own output (a crash mid-build used to leave a non-empty,
-        # unmarked folder that the next run refused as not-ours). The marker
-        # is written again on completion so its Last-build date is the
-        # finished build's, not the aborted attempt's.
-        self._write_marker()
+    def run(self, plan=None) -> int:
+        """Generate the whole site. Returns the number of pages written.
+
+        `plan` (a `site_changes.Plan`, from `fha site --changed`) names the
+        record pages to rebuild; every other record page is left as the last
+        build wrote it, and what it left for the shared pages is read back
+        from that build's record (`_build_unit`). The shared pages (home,
+        indexes, search, charts, calendar and the rest) are always rebuilt.
+        None, the default, builds everything from an emptied folder."""
+        if plan is None:
+            self._reset_output()
+            # Stamp ownership the moment _reset_output succeeds: the tool owns the
+            # dir it just cleared/created, and an interrupted FIRST build must not
+            # lock its own output (a crash mid-build used to leave a non-empty,
+            # unmarked folder that the next run refused as not-ours). The marker
+            # is written again on completion so its Last-build date is the
+            # finished build's, not the aborted attempt's.
+            self._write_marker()
         if self._picture_setting_warning:
             self.messages.append(self._picture_setting_warning)
         self.messages.extend(self._switch_warnings)
-        self._copy_vendor()
-        self._copy_assets()
+        if plan is None:
+            # The tree library and the design system change only with the
+            # tools, and changed tools always rebuild everything.
+            self._copy_vendor()
+            self._copy_assets()
         for sid in sorted(self.source_pages):
-            self.build_source_page(sid)
+            self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
         if self._recordings_without_ffmpeg:
             self.messages.append(
                 f'NOTE: {self._recordings_without_ffmpeg} recording(s) were left off the '
                 'shareable site because ffmpeg is not installed. Install ffmpeg (it comes '
                 'with ffprobe), then run fha site again.')
         for pid in sorted(self.person_pages):
-            self.build_person_page(pid)
+            self._build_unit(f'p:{pid}', self.build_person_page, pid, plan)
         for lid in sorted(self.place_pages):
-            self.build_place_page(lid)
+            self._build_unit(f'l:{lid}', self.build_place_page, lid, plan)
         for eid in sorted(self.event_views):
-            self.build_event_page(eid)
+            self._build_unit(f'e:{eid}', self.build_event_page, eid, plan)
         self.build_family_pages()
         self.build_story_pages()
         # After every strip, so each photo page can say where it appears.
@@ -21646,11 +21724,237 @@ class _SiteBuilder:
         self._finish_pictures()
         if self.needs_serial_rebuild:
             return 0   # `_site_payload` builds again, one picture at a time
-        if self.derivative_cache is not None:
-            self.derivative_cache.prune()
-            self.cache_notes = self.derivative_cache.notes()
+        if plan is None:
+            if self.derivative_cache is not None:
+                # Pruning needs every picture in use, which only a full
+                # build sees; a `--changed` build leaves the cache as it is.
+                self.derivative_cache.prune()
+                self.cache_notes = self.derivative_cache.notes()
+        else:
+            self._remove_stale_files(plan)
+            # A warning two pages share is said once in a full build; a page
+            # read back and a page rebuilt may both carry it.
+            said: set[str] = set()
+            self.messages = [m for m in self.messages if not (m in said or said.add(m))]
         self._write_marker()
         return self._page_count()
+
+    # - rebuilding only what changed (`fha site --changed`, site_changes.py) -
+
+    def _note_output(self, path: Path) -> None:
+        """Remember that this build wrote `path`, against the record page
+        being built (`_unit`) or the shared pages, so the next `--changed`
+        build knows which files belong to which page."""
+        if self._unit is not None:
+            self._unit['files'].add(path)
+        else:
+            self.shared_files.add(path)
+
+    def _note_external(self, path: Path) -> None:
+        """Remember the size and time of a file outside the records that
+        this build read or copied (`external_reads`)."""
+        key = str(path)
+        if key in self.external_reads:
+            return
+        try:
+            st = os.stat(path)
+            self.external_reads[key] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            self.external_reads[key] = None
+
+    def _build_unit(self, key: str, build, arg: str, plan) -> None:
+        """Build one record's page (`key` is 's:'/'p:'/'l:'/'e:' and its
+        id) and keep what it produced in `unit_log[key]`: the files it
+        wrote, its warnings, and what it leaves for the pages built after
+        it (the photos it showed, for their photo pages; a place's tally,
+        for the Places index; a source's claim count, for the Sources
+        index; a source's facts, for its photo's page). With a `plan` that
+        does not name the page, the page is not built: the last build's
+        record of it is read back instead, so the shared pages see exactly
+        what a full build would have given them."""
+        if plan is not None and key not in plan.rebuild:
+            self._replay_unit(key, plan.previous_unit(key))
+            return
+        seen_on, self._photo_seen_on = self._photo_seen_on, {}
+        notes, self._face_name_notes = self._face_name_notes, {}
+        placed, self._face_name_placed = self._face_name_placed, set()
+        unmarked, self._unmarked_left_out = self._unmarked_left_out, set()
+        recordings_before = self._recordings_without_ffmpeg
+        messages_before = len(self.messages)
+        self._unit = {'files': set()}
+        try:
+            build(arg)
+        finally:
+            unit, self._unit = self._unit, None
+            rec = {
+                'files': sorted(_posix_rel(f, self.out_dir) for f in unit['files']),
+                'messages': self.messages[messages_before:],
+                'seen': self._photo_seen_on,
+                'face_notes': self._face_name_notes,
+                'face_placed': sorted(self._face_name_placed),
+                'unmarked': sorted(self._unmarked_left_out),
+                'recordings': self._recordings_without_ffmpeg - recordings_before,
+            }
+            self._photo_seen_on, self._face_name_notes = seen_on, notes
+            self._face_name_placed, self._unmarked_left_out = placed, unmarked
+            self._recordings_without_ffmpeg = recordings_before
+            kind, rid = key.split(':', 1)
+            if kind == 's':
+                if rid in self._source_claim_counts:
+                    rec['claims'] = self._source_claim_counts[rid]
+                if rid in self._source_page_ctx:
+                    rec['ctx'] = _encode_page_value(self._source_page_ctx[rid])
+            elif kind == 'l' and rid in self._place_tally:
+                pids, sids = self._place_tally[rid]
+                rec['tally'] = [sorted(pids), sorted(sids)]
+            self.unit_log[key] = rec
+            self._merge_unit(rec, replayed=False)
+
+    def _replay_unit(self, key: str, rec: dict) -> None:
+        """Put back what a page not rebuilt this time produced last time."""
+        kind, rid = key.split(':', 1)
+        if kind == 's':
+            if 'claims' in rec:
+                self._source_claim_counts[rid] = rec['claims']
+            if 'ctx' in rec:
+                self._source_page_ctx[rid] = _decode_page_value(rec['ctx'])
+        elif kind == 'l' and 'tally' in rec:
+            pids, sids = rec['tally']
+            self._place_tally[rid] = (set(pids), set(sids))
+        self.unit_log[key] = rec
+        self._merge_unit(rec, replayed=True)
+
+    def _merge_unit(self, rec: dict, *, replayed: bool) -> None:
+        """Add one page's leavings to the build, in page order, as the full
+        build's own page loop does."""
+        if replayed:
+            self.messages.extend(rec['messages'])
+        self._recordings_without_ffmpeg += rec['recordings']
+        for group, labels in rec['seen'].items():
+            seen = self._photo_seen_on.setdefault(group, [])
+            for label in labels:
+                if label not in seen:
+                    seen.append(label)
+        for k, v in rec['face_notes'].items():
+            self._face_name_notes.setdefault(k, v)
+        self._face_name_placed.update(rec['face_placed'])
+        self._unmarked_left_out.update(rec['unmarked'])
+
+    def _remove_stale_files(self, plan) -> None:
+        """After a `--changed` build, delete every file a full build would
+        not have left, so the folder matches one. A file stays when a record
+        page (rebuilt or read back) or a shared page of this build wrote it,
+        or it is one of the tools' fixed files; anything else in the folders
+        a full build clears (`_reset_targets`) is left over from a page or
+        picture that is gone."""
+        keep = {_posix_rel(f, self.out_dir) for f in self.shared_files}
+        for rec in self.unit_log.values():
+            keep.update(rec['files'])
+        keep.update(plan.static_files)
+        emptied: set[Path] = set()
+        for target in self._reset_targets():
+            if target.is_file():
+                if _posix_rel(target, self.out_dir) not in keep:
+                    target.unlink()
+                continue
+            if not target.is_dir():
+                continue
+            for dirpath, _dirs, files in os.walk(target):
+                for name in files:
+                    path = Path(dirpath) / name
+                    if _posix_rel(path, self.out_dir) not in keep:
+                        path.unlink()
+                        emptied.add(path.parent)
+        for folder in sorted(emptied, key=lambda d: len(d.parts), reverse=True):
+            while folder != self.out_dir and self.out_dir in folder.parents:
+                try:
+                    folder.rmdir()   # only when empty
+                except OSError:
+                    break
+                folder = folder.parent
+
+    def static_files(self) -> list[str]:
+        """The tools' fixed files this build copied in (`_copy_vendor`,
+        `_copy_assets`), relative to the output folder."""
+        out: list[str] = []
+        for folder in (self.vendor_dir, self.assets_dir):
+            if folder.is_dir():
+                for dirpath, _dirs, files in os.walk(folder):
+                    out.extend(_posix_rel(Path(dirpath) / n, self.out_dir) for n in files)
+        return sorted(out)
+
+    def decision_digests(self, stage: str) -> dict[str, str]:
+        """Short hashes of the whole-site decisions a page can show whatever
+        record it is about. A `--changed` build compares them with the last
+        build's (`site_changes`).
+
+        stage 'before' (asked after `prepare`, before any page): which record
+        pages exist; every privacy decision (who and what is withheld, and
+        why); every person's, source's and place's row (name, dates, kind,
+        file), alternate names, every name a link can use; the events; the
+        home person; the family ties and how each person with a page is
+        related to the home person. Any difference but the last two
+        rebuilds everything; a changed family tie or kinship rebuilds every
+        person page. Only reads that write nothing a page reads later
+        belong here: a value worked out from what the pages leave behind
+        (the search list reads the place pages' tallies) would be cached
+        too early and change the full build.
+
+        stage 'after' (asked once every page is written, from what the
+        build has already worked out): the photo pages, galleries, family,
+        surname and period pages, stories and the menu. A `--changed` build
+        that finds one of these different from the last build's builds
+        everything again."""
+        if stage == 'before':
+            parts = {
+                'pages': (sorted(self.source_pages), sorted(self.person_pages),
+                          sorted(self.place_pages), sorted(self.event_views)),
+                'privacy': (
+                    sorted(pid for pid, row in self.person_meta.items()
+                           if self._person_is_redacted(row)),
+                    sorted(self._claim_verdicts.items()),
+                    sorted(self.restricted_persons), sorted(self.restricted_sources),
+                    sorted(self.restricted_person_sources), sorted(self.restricted_claims),
+                    sorted(self._sources_naming_living),
+                    sorted((k, sorted(v)) for k, v in self.restricted_names.items()),
+                    sorted((k, repr(v)) for k, v in self.place_restrictions.items()),
+                    sorted(self._living_carried or ())),
+                'records': ([tuple(r) for _k, r in sorted(self.person_meta.items())],
+                            [tuple(r) for _k, r in sorted(self.source_meta.items())],
+                            [tuple(r) for _k, r in sorted(self.place_meta.items())],
+                            [tuple(r) for r in self.conn.execute(
+                                'SELECT * FROM person_variants ORDER BY 1, 2')],
+                            [tuple(r) for r in self.conn.execute(
+                                'SELECT * FROM place_names ORDER BY 1, 2')],
+                            # A face tag puts a photo on pages of every kind.
+                            [tuple(r) for r in self.conn.execute(
+                                'SELECT * FROM person_face_tags ORDER BY 1, 2')],
+                            [tuple(r) for r in self.conn.execute(
+                                'SELECT alias, canonical_id, kind FROM aliases ORDER BY 1, 2, 3')],
+                            sorted((k, repr(v)) for k, v in self.event_views.items()),
+                            list(self._public_newspapers()), self._kinship_anchor()),
+                'workbench': sorted(((str(k), repr(v)) for k, v in
+                                     (self.workbench_context or {}).items())),
+                'kin': [tuple(r) for r in self.conn.execute(
+                    'SELECT person_id, rel, other_id, claim_id, date_start, date_end '
+                    'FROM relationships ORDER BY 1, 2, 3, 4, 5, 6')],
+                'kin_words': sorted((pid, self._kin_words(pid)) for pid in self.person_pages),
+            }
+        else:
+            parts = {
+                'shared_pages': (sorted(self._photo_page_groups()),
+                                 sorted((k, repr(v)) for k, v in self._galleries().items()),
+                                 sorted(self._family_pages().items()), sorted(self._story_views()),
+                                 [(g['slug'], g['display']) for g in self._surname_groups()],
+                                 [p['file'] for p in self._birth_periods()]),
+                'menu': (self.show_search, self._map_data() is not None, self.show_questions,
+                         bool(self.event_views), bool(self._galleries()),
+                         self._charts_page_built(), self._related_page_built(),
+                         self._stories_page_built(), self.show_whats_new,
+                         self.show_statistics, self._wall_calendar_on()),
+            }
+        return {f'{stage}:{name}': hashlib.sha256(repr(value).encode('utf-8')).hexdigest()[:20]
+                for name, value in parts.items()}
 
     def _reset_targets(self) -> list[Path]:
         """The output paths a rebuild clears - the one list `_reset_output`
@@ -21770,8 +22074,14 @@ def _site_payload(
     dry_run: bool = False,
     workbench: bool = False,
     workbench_context: dict | None = None,
+    changed: bool = False,
 ) -> dict:
     """Build the site and return a result dict.
+
+    `changed` (`fha site --changed`): rebuild only the record pages the
+    edits since the last build of `out_dir` reach, when that build's record
+    says it can be done safely (`site_changes`); otherwise build everything.
+    The folder ends up the same either way.
 
     Returns {'status', 'messages', 'out_dir', 'pages'} where status is one of:
       'no-jinja'    - Jinja2 not installed (CLI prints an install hint)
@@ -21822,12 +22132,24 @@ def _site_payload(
     if unowned:
         return {'status': 'bad-output', 'messages': [unowned], 'out_dir': out_dir, 'pages': 0}
 
+    # What the archive's own folders hold, read before the index is opened:
+    # a file edited after this point is newer than the build's record of it,
+    # so the next `--changed` build sees it (`site_changes`).
+    inputs = None if dry_run else site_changes.scan_inputs(archive_root)
+    index_stale = changed and linked and site_changes.index_is_stale(archive_root)
+
     # Standalone builds refuse a stale index to avoid publishing redacted persons whose
     # living flag was changed since the last `fha index` run.  Linked (dev preview)
     # mode only warns - a slightly stale preview beats no preview.
     conn = open_index_db(archive_root, _REQUIRED_TABLES, strict=not linked)
     if conn is None:
         return {'status': 'no-index', 'messages': [], 'out_dir': out_dir, 'pages': 0}
+
+    def new_builder(**extra) -> _SiteBuilder:
+        made = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
+                            workbench=workbench, workbench_context=workbench_context, **extra)
+        made.prepare()
+        return made
 
     builder = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
                            workbench=workbench, workbench_context=workbench_context)
@@ -21842,8 +22164,28 @@ def _site_payload(
                 # so it lives beside 'messages', not in it).
                 'reset_preview': builder.reset_preview(),
             }
+        mode = site_changes.build_mode(linked, workbench)
+        tools = site_changes.site_tools_fingerprint()
+        digests = builder.decision_digests('before')
+        manifest = None
+        plan = None
+        how = None
+        if changed:
+            manifest = site_changes.load_manifest(archive_root, out_dir)
+            found = ('the index is older than the records; run `fha index` first'
+                     if index_stale else
+                     site_changes.plan_changed_build(
+                         builder, manifest, inputs, mode=mode, tools=tools,
+                         digests=digests, out_dir=out_dir, archive_root=archive_root))
+            if isinstance(found, str):
+                how = f'Built every page: {found}.'
+            else:
+                plan = found
+        # No record of a build while the folder is being changed: one that
+        # stops half way leaves none, and the next `--changed` build is full.
+        site_changes.forget_build(archive_root, out_dir)
         try:
-            pages = builder.run()
+            pages = builder.run(plan)
             if builder.needs_serial_rebuild:
                 # A picture the workers made failed, and pages were written as
                 # if it had worked (`_SiteBuilder._derive`). Build again, one
@@ -21853,12 +22195,20 @@ def _site_payload(
                 # saved, so it is copied, not decoded again.
                 first = builder
                 first.close()
-                builder = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
-                                       workbench=workbench, workbench_context=workbench_context,
-                                       derivative_cache=first.derivative_cache,
-                                       picture_pool=False)
-                builder.prepare()
+                builder = new_builder(derivative_cache=first.derivative_cache,
+                                      picture_pool=False)
+                pages = builder.run(plan)
+            after = builder.decision_digests('after')
+            if plan is not None and site_changes.after_digests_changed(manifest, after):
+                # A family, surname or period page, a gallery or a menu item
+                # came or went: a page not rebuilt may link to the one that
+                # went, or miss the new one. Build everything.
+                builder.close()
+                builder = new_builder()
                 pages = builder.run()
+                after = builder.decision_digests('after')
+                plan = None
+                how = 'Built every page: a page many pages link to came or went.'
         except OSError as exc:
             # _reset_output raises in standalone mode if stale pages can't be removed.
             msg = (
@@ -21866,8 +22216,15 @@ def _site_payload(
                 'Close any programs using those files and run `fha site` again.'
             )
             return {'status': 'reset-failed', 'messages': [msg], 'out_dir': out_dir, 'pages': 0}
+        if not builder.needs_serial_rebuild:
+            site_changes.save_manifest(builder, archive_root, out_dir, inputs=inputs,
+                                       mode=mode, tools=tools, digests={**digests, **after})
+        if plan is not None:
+            how = (f'Rebuilt {len(plan.rebuild)} of {len(builder.unit_log)} record pages '
+                   'and the shared pages; the rest were already up to date.')
         return {'status': 'ok', 'messages': builder.messages, 'out_dir': out_dir, 'pages': pages,
-                'notes': builder.place_notes + builder.cache_notes}
+                'notes': builder.place_notes + builder.cache_notes + ([how] if how else []),
+                'rebuilt': None if plan is None else sorted(plan.rebuild)}
     finally:
         builder.close()
         conn.close()
@@ -21881,6 +22238,7 @@ def run_site(
     dry_run: bool = False,
     workbench: bool = False,
     workbench_context: dict | None = None,
+    changed: bool = False,
 ) -> Result:
     """Library entry point. Build the site and return a Result.
 
@@ -21925,7 +22283,8 @@ def run_site(
             warning_text,
         )
     payload = _site_payload(archive_root, out_dir, linked=linked, dry_run=dry_run,
-                            workbench=workbench, workbench_context=workbench_context)
+                            workbench=workbench, workbench_context=workbench_context,
+                            changed=changed)
     status = payload['status']
     changed = [str(payload['out_dir'])] if status == 'ok' else []
     # Mirror _cmd_site's per-status exit codes so headless callers returning
@@ -22063,6 +22422,7 @@ def _cmd_site(args: argparse.Namespace) -> int:
         archive_root, out_dir,
         linked=getattr(args, 'linked', False),
         dry_run=getattr(args, 'dry_run', False),
+        changed=getattr(args, 'changed', False),
     )
 
     for m in result['messages']:
@@ -22119,6 +22479,10 @@ def _add_site_args(p: argparse.ArgumentParser) -> None:
     p.add_argument('--dry-run', action='store_true', dest='dry_run',
                    help='Report how many pages would be built and what a rebuild would '
                         'first remove from the output folder, without writing anything.')
+    p.add_argument('--changed', action='store_true', dest='changed',
+                   help='Rebuild only the pages your edits since the last build reach '
+                        '(a full build when that cannot be done safely). The folder '
+                        'ends up the same as after a full build.')
     p.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
 
 
@@ -22129,6 +22493,7 @@ Build a browsable family website you can open in any browser.
   fha site                Build the shareable snapshot (redacted, self-contained)
   fha site --standalone   The same shareable snapshot, named explicitly
   fha site --linked       An unredacted local preview (for yourself, not to share)
+  fha site --changed      Rebuild only what your edits since the last build reach
 
 The site opens from a plain file with no server: build it, then open it.
 Living people and restricted material are redacted by default."""
