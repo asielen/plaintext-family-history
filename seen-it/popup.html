@@ -21,6 +21,11 @@
   .links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; }
   .links button { display: inline; width: auto; margin: 0; padding: 0; border: 0; background: none; color: #0d47a1; text-decoration: underline; font-size: 13px; }
   .links button:hover { background: none; color: #0b3c88; }
+  .acts { margin: 4px 0; }
+  .act { margin: 0 0 8px; }
+  .act p { margin: 1px 0 0; }
+  .act button { display: inline; width: auto; margin: 0; padding: 0; border: 0; background: none; color: #0d47a1; text-decoration: underline; font-size: 13px; text-align: left; }
+  .act button:hover { background: none; color: #0b3c88; }
   #msg { min-height: 1.4em; font-size: 13px; color: #333; margin-top: 6px; }
   .key span { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; margin: 0 4px 4px 0; }
   .muted { color: #777; font-size: 12px; }
@@ -38,8 +43,8 @@
     h2, #cov th, .muted, #cov .place, tr.sub td { color: #aaa; }
     button { background: #333; color: #eee; border-color: #555; }
     button:hover { background: #3c3c3c; }
-    .links button, a { color: #90caf9; }
-    .links button:hover { color: #bbdefb; }
+    .links button, .act button, a { color: #90caf9; }
+    .links button:hover, .act button:hover { background: none; color: #bbdefb; }
     .toggle { border-color: #444; }
     #adv { border-color: #90caf9; }
     #msg { color: #ccc; }
@@ -100,12 +105,17 @@
     <p class="muted" id="t-known"></p>
     <h2>Data folder</h2>
     <p class="muted" id="t-backup"></p>
-    <div class="links">
-      <button id="b-known">Refresh the archive list</button>
-      <button id="b-backup">Sync the data folder</button>
-      <button id="b-log-all">Export the whole log</button>
-      <button id="b-history">Re-import browser history</button>
-      <button id="b-refresh">Re-read all my clippings</button>
+    <div class="acts">
+      <div class="act"><button id="b-known">Refresh the archive list</button>
+        <p class="muted">Reads your archive again now, so anything you just filed shows as already saved. Otherwise this happens every 30 minutes.</p></div>
+      <div class="act"><button id="b-backup">Sync the data folder</button>
+        <p class="muted">Saves this computer's looks and marks to the data folder and brings in your other computers'. It also happens every 15 minutes.</p></div>
+      <div class="act"><button id="b-log-all">Export the whole log</button>
+        <p class="muted">Saves your entire research log to Downloads. The button at the top saves only what is new.</p></div>
+      <div class="act"><button id="b-history">Re-import browser history</button>
+        <p class="muted">Reads your Chrome history again for the Newspapers.com, Ancestry, FamilySearch and Find a Grave pages you opened before, and only those pages, without counting a visit twice.</p></div>
+      <div class="act"><button id="b-refresh">Re-read all my clippings</button>
+        <p class="muted">Next time you open Newspapers.com, reads your whole Newspapers.com clippings list again, to catch clippings made or deleted elsewhere.</p></div>
     </div>
     <p class="muted" id="t-clips"></p>
   </div>

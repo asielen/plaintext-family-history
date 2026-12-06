@@ -102,7 +102,8 @@ Code map
                         resolve_data_dir
   the archive's config  read_fha_yaml, _parse_fha_yaml_minimal, resolve_root,
                         archive_problem, scan_folders
-  what the archive has  _FolderFiles (one listing per folder per scan),
+  what the archive has  _walk (each folder listed once, sizes and times from
+                        the listing), _FolderFiles (one listing per folder per scan),
                         _holds_saved_image, _holds_saved_file, _keys_from_site_data,
                         _keys_from_url, scan_known,
                         known_items
@@ -117,6 +118,7 @@ Code map
 """
 
 import argparse
+import contextlib
 import functools
 import glob
 import hashlib
@@ -521,6 +523,84 @@ def scan_folders(settings, data_dir=None, use_yaml=True):
 # Image files a bundle or a filed source keeps its scans in.
 IMAGE_EXTS = frozenset({'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.gif', '.webp', '.jp2'})
 
+# The file names each part of the scan wants, matched the way pathlib's
+# rglob matches them: the whole name, ignoring case on Windows only.
+_NAME_FLAGS = re.IGNORECASE if os.name == 'nt' else 0
+_SITE_DATA_NAME = re.compile(r'(?s:.*site\-data.*\.json)\Z', _NAME_FLAGS).match
+_MD_NAME = re.compile(r'(?s:.*\.md)\Z', _NAME_FLAGS).match
+
+
+def _any_name(_name):
+    return True
+
+
+def _entry_is_file(entry):
+    """`Path.is_file` for a walked entry: links followed, an error is False."""
+    try:
+        return entry.is_file()
+    except OSError:
+        return False
+
+
+def _walk(root, match, on_listing=None):
+    """Every entry under `root` whose name `match`es, as `os.scandir` entries.
+
+    The same entries, in the same order, as `Path(root).rglob(pattern)` on
+    Python 3.13 and later (files and folders alike; folder symlinks listed but
+    not entered; a folder that will not list skipped quietly) - the order
+    decides which of two records saved from one page names it, so it must
+    not change. Two things make it faster on a big archive, and most of all
+    on a spinning disk:
+
+    * each folder is listed once (rglob lists every folder twice), and
+      `on_listing(folder, entries)` hands that listing on, so _FolderFiles
+      need not list a site-data folder a third time;
+    * the entries carry each file's size and modification time from the
+      folder listing (free on Windows), so the cache (_KnownFiles.facts) needs
+      no separate look at every file. Over 30,000 per-file looks on a real
+      archive were most of a cold scan there.
+
+    One caveat, chosen knowingly: on NTFS a file with several hard links
+    can show an old size and time in the listing of a folder it was not
+    edited through. The archive's tools never hard-link records, and the
+    worst case is one stale mark until the file is next saved; the same
+    trade the archive's own index check makes (tools/_lib.py
+    `_scan_md_entries`).
+    """
+    def listing(folder):
+        try:
+            with os.scandir(folder) as it:
+                entries = list(it)
+        except OSError:
+            return None
+        if on_listing is not None:
+            on_listing(folder, entries)
+        return entries
+
+    top = os.path.join(str(root), '')
+    entries = listing(top)
+    if entries is None:
+        return
+    for entry in entries:
+        if match(entry.name):
+            yield entry
+    stack = [entries]
+    while stack:
+        for entry in stack.pop():
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                is_dir = False
+            if not is_dir:
+                continue
+            below = listing(os.path.join(entry.path, ''))
+            if below is None:
+                continue
+            for sub in below:
+                if match(sub.name):
+                    yield sub
+            stack.append(below)
+
 
 class _FolderFiles:
     """What each folder beside a site-data file holds, listed once per scan.
@@ -542,6 +622,12 @@ class _FolderFiles:
     def __init__(self):
         self._listed = {}
         self._capture = {}
+        self._seeded = {}
+
+    def seed(self, folder, entries):
+        """Hand over a listing the walk already made of `folder` (_walk), so
+        the folder is not listed a second time to answer "is the scan saved?"."""
+        self._seeded[str(Path(folder))] = entries
 
     def files(self, folder):
         """`(all files, files by S-id)` in `folder`, or None when it cannot be listed.
@@ -555,7 +641,8 @@ class _FolderFiles:
         if key not in self._listed:
             rows, by_sid = [], {}
             try:
-                with os.scandir(folder) as entries:
+                seeded = self._seeded.pop(key, None)
+                with (contextlib.nullcontext(seeded) if seeded is not None else os.scandir(folder)) as entries:
                     for entry in entries:
                         try:
                             if not entry.is_file():   # follows links, as Path.is_file does
@@ -922,7 +1009,7 @@ class _KnownFiles:
         files = raw.get('files')
         return files if isinstance(files, dict) else {}
 
-    def facts(self, p, extract, still_true):
+    def facts(self, p, extract, still_true, entry=None):
         """What file `p` says: from the cache when it is unchanged, else `extract(p)`.
 
         `extract(p)` returns `(facts, clean)`; it is the scan's own reading of
@@ -930,12 +1017,16 @@ class _KnownFiles:
         `still_true(facts)` vets a remembered value - its shape (so a cache
         damaged by hand costs a read, never a crash or a wrong answer) and, for
         a site-data file, every answer it depends on, asked again now.
+        `entry` is `p`'s os.scandir entry from the walk: its size and time
+        come from the folder listing (see _walk) instead of a look at the file.
         """
         key = str(p)
         self.walked.add(key)
         try:
-            st = p.stat()   # stat BEFORE reading: a save landing in between
-        except OSError:     # reads as changed next time, never as remembered
+            # size and time BEFORE reading: a save landing in between reads
+            # as changed next time, never as remembered
+            st = entry.stat() if entry is not None else p.stat()
+        except OSError:
             st = None
         entry = self.entries.get(key)
         if (st is not None and isinstance(entry, list) and len(entry) == 3
@@ -976,8 +1067,10 @@ class _KnownFiles:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(prefix='.writing-', dir=str(self.path.parent))
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                json.dump({'version': KNOWN_FILES_VERSION, 'reader': self.reader,
-                           'files': self.entries}, f)
+                # dumps, then one write: the same text as json.dump, which
+                # encodes in pure Python and took seconds for a big archive
+                f.write(json.dumps({'version': KNOWN_FILES_VERSION, 'reader': self.reader,
+                                    'files': self.entries}))
             _replace_with_retry(tmp, self.path)
             tmp = None
         except OSError:
@@ -990,7 +1083,7 @@ class _KnownFiles:
                     pass
 
 
-def _no_cache(p, extract, still_true):
+def _no_cache(p, extract, still_true, entry=None):
     """Read the file, as a scan without a cache always has."""
     return extract(p)[0]
 
@@ -1108,9 +1201,9 @@ def scan_known(folders, cache=None):
             entry['sid'] = sid
         out[key] = entry
 
-    def site_data_keys(p):
+    def site_data_keys(p, entry):
         found = facts(p, lambda p: _site_data_facts(p, beside),
-                      lambda f: _site_data_still_true(p, f, beside))
+                      lambda f: _site_data_still_true(p, f, beside), entry)
         return found['keys'] if found is not None else []
 
     def unreachable(root):
@@ -1123,9 +1216,10 @@ def scan_known(folders, cache=None):
         if not root.is_dir():
             unreachable(root)
             continue
-        for p in root.rglob('*site-data*.json'):
+        for entry in _walk(root, _SITE_DATA_NAME, beside.seed):
+            p = Path(entry.path)
             m = SID_RE.search(p.name)
-            for k in site_data_keys(p):
+            for k in site_data_keys(p, entry):
                 put(k, 'filed', p.parent.name, m.group(1) if m else None)
 
     # Source records. The page address a capture came from is kept in the
@@ -1140,8 +1234,9 @@ def scan_known(folders, cache=None):
         if not root.is_dir():
             unreachable(root)
             continue
-        for p in root.rglob('*.md'):
-            record = facts(p, _source_record_facts, _is_source_facts)
+        for entry in _walk(root, _MD_NAME):
+            p = Path(entry.path)
+            record = facts(p, _source_record_facts, _is_source_facts, entry)
             if record is None:
                 continue
             for k in record['keys']:
@@ -1150,30 +1245,54 @@ def scan_known(folders, cache=None):
     for root in folders.get('required', []):
         if not _expand(root).is_dir():
             unreachable(_expand(root))
+    whole = {}
+    bundle_listing = {}
+
+    def seen_bundle_folder(folder, entries):
+        beside.seed(folder, entries)
+        bundle_listing[str(Path(folder))] = entries
+
+    def bundle_is_whole(folder):
+        """Has this bundle folder its capture.json or notes.md? Asked once a folder.
+
+        The walk's listing answers yes when either is there under exactly
+        that name; anything else (another spelling a case-blind drive would
+        accept, a link) is asked of the drive, as before."""
+        key = str(folder)
+        if key not in whole:
+            listed = any(e.name in ('capture.json', 'notes.md') and _entry_is_file(e)
+                         for e in bundle_listing.get(key, ()))
+            whole[key] = listed or (folder / 'capture.json').is_file() or (folder / 'notes.md').is_file()
+        return whole[key]
+
     for root in _globbed(folders.get('captured', [])):
         root = Path(root)
         if not root.is_dir():
             continue  # no download folder yet is normal: nothing captured on this computer
-        for p in root.rglob('*'):
-            name = p.name.lower()
+        top = os.path.join(str(root), '')   # every walked path starts with it (_walk)
+        for entry in _walk(root, _any_name, seen_bundle_folder):
+            name = entry.name.lower()
             is_stub = name.endswith('.notes.md') or name == 'notes.md'
             is_data = name.endswith('.json') and (
                 name == 'capture.json' or 'site-data' in name
                 or name.startswith(('clipping-data', 'record-data')))
-            if not (is_stub or is_data) or not p.is_file():
+            if not (is_stub or is_data) or not _entry_is_file(entry):
                 continue
+            p = Path(entry.path)
             # A bundle's data file counts once the bundle is whole: the
             # companion writes capture.json last, and an ingested inbox
             # bundle has its notes.md. A download that stopped part-way has
             # neither, and nothing in it is captured yet.
-            if is_data and name != 'capture.json' and not (
-                    (p.parent / 'capture.json').is_file() or (p.parent / 'notes.md').is_file()):
+            if is_data and name != 'capture.json' and not bundle_is_whole(p.parent):
                 continue
             # an item in the inbox's processed/ holding folder has been filed
             # (or set aside as a duplicate). Only folders INSIDE the inbox
             # count: an inbox that itself lives under a folder called
             # "processed" is not all done.
-            inside = [x.lower() for x in p.relative_to(root).parts[:-1]]
+            # (The folders the walk went down, read off the entry's path: the
+            # same names as p.relative_to(root).parts, without the pathlib
+            # arithmetic, which was a good part of a warm scan.)
+            inside = [x.lower() for x in entry.path[len(top):].split(os.sep)[:-1]]
             # `fha capture --ingest` sets a shared photo it could not file (an
             # older add-on saved no photo) aside in .not-filed/: it is not
             # captured, so Seen It must not say "Captured, not filed" for it
@@ -1184,11 +1303,11 @@ def scan_known(folders, cache=None):
             if is_stub:
                 # `fha capture --ingest` turns a bundle into an inbox stub
                 # whose frontmatter carries the page address.
-                keys = facts(p, _stub_facts, _is_keys)
+                keys = facts(p, _stub_facts, _is_keys, entry)
             elif name == 'capture.json':
-                keys = facts(p, _capture_json_facts, _is_keys)
+                keys = facts(p, _capture_json_facts, _is_keys, entry)
             else:
-                keys = site_data_keys(p)
+                keys = site_data_keys(p, entry)
             for k in keys or []:
                 put(k, state, p.parent.name)
     if cache is not None:
@@ -1246,7 +1365,7 @@ def known_items(offset, settings, data_dir, cache_path=None, files_cache_path=No
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix='.writing-', dir=str(cache_path.parent))
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump({'items': items, 'missing': missing}, f)
+            f.write(json.dumps({'items': items, 'missing': missing}))   # see _KnownFiles.save
         os.replace(tmp, cache_path)
     except OSError:
         pass

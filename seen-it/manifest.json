@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Seen It: Newspapers.com, Ancestry, FamilySearch, Find a Grave",
-  "version": "0.12.6",
+  "version": "0.13.0",
   "description": "Marks the newspaper pages, records and memorials you have already opened, ruled out, or attached to your tree on Newspapers.com, Ancestry, FamilySearch and Find a Grave, and logs your searches.",
   "permissions": [
     "storage",
@@ -38,6 +38,7 @@
         "https://www.ancestry.com/*"
       ],
       "js": [
+        "sitekeys.js",
         "content-ancestry.js"
       ],
       "css": [
@@ -50,6 +51,7 @@
         "https://www.familysearch.org/*"
       ],
       "js": [
+        "sitekeys.js",
         "content-familysearch.js"
       ],
       "css": [
@@ -62,6 +64,7 @@
         "https://www.findagrave.com/*"
       ],
       "js": [
+        "sitekeys.js",
         "content-findagrave.js"
       ],
       "css": [
