@@ -18494,18 +18494,44 @@ def export_place_names(conn: sqlite3.Connection) -> SharedPlaceNames:
 # reads every record, so it keeps what those two readers read from each file
 # in `record_privacy`, and they take it from there.
 #
-# FAIL CLOSED, in three ways. A row is kept only for a record that read
+# FAIL CLOSED, in four ways. No row is used unless the running tools built
+# the index (`tools_fingerprint`): a row holds what the tools of its day
+# worked out, and after `fha update-tools` a changed rule must not be
+# answered by an older one. A row is kept only for a record that read
 # cleanly: one whose marker could not be read, whose frontmatter or claims
 # would not parse, or whose marker is anything but absent, true/false or a
 # word, gets no row, so the reader reads that file as it always did and says
 # what it always said. A row is used only while the file still has the time
 # and size it had when the row was written (taken before the file was read):
 # an edit that no index update has seen yet, even one that put the old time
-# back, or a file restored from a copy, sends the reader to the file. And a missing table or an unreadable row is the same as
-# no row. So the index can only ever say what a fresh read of the same file
-# says; anything it cannot vouch for is read from the record.
+# back, or a file restored from a copy, sends the reader to the file. And a
+# missing table or an unreadable row is the same as no row. So the index can
+# only ever say what a fresh read of the same file by the same tools says;
+# anything it cannot vouch for is read from the record.
 
 RECORD_PRIVACY_TABLE = 'record_privacy'
+
+# The `meta` key a full `fha index` stamps with `tools_fingerprint()`.
+TOOLS_FINGERPRINT_KEY = 'tools_fingerprint'
+
+
+def tools_fingerprint() -> str:
+    """A short hash of the code that reads records into the index
+    (`index.py` and this file). A full rebuild stores it in `meta`. A
+    targeted update run by different tools rebuilds everything, because new
+    tools may read the same file into different rows (`fha update-tools`),
+    and `IndexedPrivacyFacts` trusts no `record_privacy` row the running
+    tools did not write: a row holds values worked out by the code of its
+    day (`person_restricted_names`, `read_record`'s coercion), and a newer
+    rule must not be answered by an older one."""
+    digest = hashlib.sha256()
+    here = Path(__file__).resolve().parent
+    for name in ('index.py', '_lib.py'):
+        try:
+            digest.update((here / name).read_bytes())
+        except OSError:
+            digest.update(name.encode('utf-8'))
+    return digest.hexdigest()[:16]
 
 
 class RecordPrivacyFacts(NamedTuple):
@@ -18629,16 +18655,23 @@ def _decode_privacy_row(row) -> RecordPrivacyFacts | None:
 class IndexedPrivacyFacts:
     """The index's `record_privacy` rows, checked against the files on disk.
 
-    `get(path)` answers a record's facts only when the index holds a row for
-    that path and the file's modified time (to the nanosecond) and size now
-    are exactly the ones stored; otherwise None, and the caller reads the
-    file. One `os.scandir` walk of people/ and sources/ gives every file's
+    `get(path)` answers a record's facts only when the index was built by
+    the running tools (its `meta` fingerprint is `tools_fingerprint()`; a
+    full rebuild is the only writer of that stamp, and a targeted update
+    under other tools rebuilds in full, so an index never mixes rows of two
+    versions), the index holds a row for that path, and the file's modified
+    time (to the nanosecond) and size now are exactly the ones stored;
+    otherwise None, and the caller reads the file. One `os.scandir` walk of people/ and sources/ gives every file's
     time and size from the folder listings."""
 
     def __init__(self, conn: sqlite3.Connection, archive_root: str | Path):
         self._rows: dict[str, tuple] = {}
         self._keys: dict[str, tuple[int, int]] = {}
         try:
+            stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
+                                 (TOOLS_FINGERPRINT_KEY,)).fetchone()
+            if stamp is None or stamp[0] != tools_fingerprint():
+                return   # other tools wrote these rows: every record is read
             rows = conn.execute(
                 'SELECT path, mtime_ns, size, marker, meta_marker, restricted_names, '
                 f'claim_markers FROM {RECORD_PRIVACY_TABLE}').fetchall()

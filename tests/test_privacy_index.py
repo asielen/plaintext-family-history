@@ -27,14 +27,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _lib  # noqa: E402
 import fha  # noqa: E402
 import index  # noqa: E402
-from _lib import EXIT_FAILURE, load_fha_yaml  # noqa: E402
+from _lib import EXIT_FAILURE, load_fha_yaml, same_name_key  # noqa: E402
 from index_equivalence import assert_matches_full_rebuild  # noqa: E402
 from privacy_equivalence import (  # noqa: E402
     assert_privacy_matches_records, export_decisions, records_answered_by_index,
@@ -310,6 +312,106 @@ class RecordsTheIndexCannotVouchFor(_Case):
             conn.close()
         self.assertEqual(records_answered_by_index(self.root), 0)
         self.assert_same(rebuilt=False)
+
+
+class RowsFromOtherTools(_Case):
+    """A row holds what the tools of its day worked out from the record. After
+    `fha update-tools` a rule may have changed (#598 made restricted names
+    compare by `same_name_key`), so no row is trusted unless the running tools
+    built the index; a full `fha index` makes the rows good again."""
+
+    # Typed with two spaces: the older rule stored it so, while the current
+    # one compares `same_name_key` ("tommy secretname"), which the link in
+    # the biography matches. An older row would miss it and print the name.
+    PRIVATE = 'Tommy  Secretname'
+
+    def _old_rule(self, meta):
+        # `person_restricted_names` before #598: the names as written.
+        return {v for v, restricted in _lib._person_other_names(meta) if restricted}
+
+    def _index_with_older_tools(self) -> None:
+        self.edit(THOMAS, lambda t: t.replace(
+            '---\n', f'---\nalso_known_as:\n  - value: {self.PRIVATE}\n    restricted: true\n', 1
+        ).replace('## Biography\n', '## Biography\n\nAs a boy he was [[Tommy Secretname]].\n', 1))
+        with mock.patch.object(_lib, 'person_restricted_names', self._old_rule), \
+                mock.patch.object(index, 'tools_fingerprint', lambda: 'older-tools'):
+            index.build_index(self.root, self.cfg)
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            stored = conn.execute(
+                'SELECT rp.restricted_names FROM record_privacy rp '
+                'JOIN persons p ON p.path = rp.path WHERE p.id = ?', (THOMAS,)).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(stored[0], f'["{self.PRIVATE}"]')   # the older rule's value
+
+    def test_changed_rule_reads_every_record(self) -> None:
+        self._index_with_older_tools()
+        self.assertEqual(records_answered_by_index(self.root), 0)
+        self.assert_same(rebuilt=False)
+        names = site_decisions(self.root, from_index=True)['restricted_names']
+        self.assertEqual(names.get(THOMAS), [same_name_key(self.PRIVATE)])
+
+    def test_site_publishes_nothing_private(self) -> None:
+        self._index_with_older_tools()
+        out = Path(self._tmp.name) / 'site'
+        self.run_fha('site', '--standalone', '--out', str(out))
+        leaks = [p for p in out.rglob('*') if p.is_file() and p.suffix in ('.html', '.js', '.json')
+                 and 'Secretname' in p.read_text(encoding='utf-8', errors='ignore')]
+        self.assertEqual(leaks, [])
+
+    def test_fingerprint_mismatch_reads_files_for_export(self) -> None:
+        answered = records_answered_by_index(self.root)
+        self.assertGreater(answered, 0)
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            conn.execute("UPDATE meta SET value = 'older' WHERE key = 'tools_fingerprint'")
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(records_answered_by_index(self.root), 0)
+        reads = []
+        real = _lib._export_marker
+
+        def counting(root, rel):
+            reads.append(rel)
+            return real(root, rel)
+        with mock.patch.object(_lib, '_export_marker', counting):
+            export_decisions(self.root, from_index=True)
+        self.assertGreaterEqual(len(reads), answered)
+
+    def test_missing_fingerprint_reads_every_record(self) -> None:
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            conn.execute("DELETE FROM meta WHERE key = 'tools_fingerprint'")
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(records_answered_by_index(self.root), 0)
+        self.assert_same(rebuilt=False)
+
+    def test_full_index_with_current_tools_trusts_rows_again(self) -> None:
+        self._index_with_older_tools()
+        self.assertEqual(records_answered_by_index(self.root), 0)
+        self.run_fha('index')
+        self.assertGreater(records_answered_by_index(self.root), 0)
+        self.assert_same(rebuilt=False)
+        names = site_decisions(self.root, from_index=True)['restricted_names']
+        self.assertEqual(names.get(THOMAS), [same_name_key(self.PRIVATE)])
+
+    def test_no_mixed_index_after_a_write_under_new_tools(self) -> None:
+        # Only a full rebuild stamps the index. A write's catch-up under new
+        # tools leaves the old stamp, so nothing in it is trusted; a targeted
+        # `fha index` sees the old stamp and rebuilds everything.
+        self._index_with_older_tools()
+        self.run_fha('person', 'set-living', CODY, 'true')
+        self.assertEqual(records_answered_by_index(self.root), 0)
+        self.assert_same(rebuilt=False)
+        index.update_index(self.root, self.cfg, ids=[CODY])
+        self.assertGreater(records_answered_by_index(self.root), 0)
+        self.assert_same(rebuilt=False)
+        names = site_decisions(self.root, from_index=True)['restricted_names']
+        self.assertEqual(names.get(THOMAS), [same_name_key(self.PRIVATE)])
 
 
 if __name__ == '__main__':

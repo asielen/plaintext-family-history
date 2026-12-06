@@ -47,7 +47,6 @@ clean index readable rather than corrupting it.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -112,8 +111,10 @@ from _lib import (
     read_events,
     read_record,
     RECORD_PRIVACY_TABLE,
+    TOOLS_FINGERPRINT_KEY,
     privacy_stat_key,
     record_privacy_row,
+    tools_fingerprint,
     resolve_event_links,
     resolve_path,
     resolve_ref,
@@ -3168,7 +3169,7 @@ def upsert_source(
 # why. Any difference from a full rebuild is a bug here; the equivalence check
 # in tests/index_equivalence.py compares every table row by row.
 
-_TOOLS_FINGERPRINT_KEY = 'tools_fingerprint'
+_TOOLS_FINGERPRINT_KEY = TOOLS_FINGERPRINT_KEY   # `_lib.tools_fingerprint`
 
 # Whether a full rebuild might warn: '0' when the last one gave no warning
 # (no place-coordinate, roots:, folder, encoding or unreadable-record note)
@@ -3495,21 +3496,6 @@ class _FullRebuildNeeded(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
-
-
-def tools_fingerprint() -> str:
-    """A short hash of the code that reads records into the index (this file
-    and `_lib.py`). A full rebuild stores it in `meta`; a targeted update run
-    by different tools rebuilds everything, because new tools may read the
-    same file into different rows (`fha update-tools`)."""
-    digest = hashlib.sha256()
-    here = Path(__file__).resolve().parent
-    for name in ('index.py', '_lib.py'):
-        try:
-            digest.update((here / name).read_bytes())
-        except OSError:
-            digest.update(name.encode('utf-8'))
-    return digest.hexdigest()[:16]
 
 
 def _posix(rel: str | Path) -> str:
