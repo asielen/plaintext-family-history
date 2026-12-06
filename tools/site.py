@@ -15160,11 +15160,13 @@ class _SiteBuilder:
         change the last name on the way. So a file whose name, case folded,
         is not the last name of any withheld key cannot match one, unless
         it is itself a link, or its name is a form Windows rewrites when it
-        resolves it (a short `NAME~1.JPG` name, a trailing dot or space),
-        or a name outside plain ASCII, whose case the disk may fold its own
-        way. Those always take the full test."""
+        resolves it (a short `NAME~1.JPG` name, a trailing dot or space, a
+        `:stream` suffix), or a name outside plain ASCII, whose case the
+        disk may fold its own way. Those always take the full test. A hard
+        link under another name is not caught here, nor by the full test
+        (resolving a path never joins hard links); no fha tool makes one."""
         name = disk.name
-        if (not name or name in ('.', '..') or '~' in name
+        if (not name or name in ('.', '..') or '~' in name or ':' in name
                 or name[-1] in '. ' or not name.isascii()):
             return True
         if name.lower() in self._withheld_file_names():

@@ -121,5 +121,26 @@ class NewspaperListTests(_Caches):
         self.assertNotEqual(builder._newspaper_stories(self.out)[0]['href'], again[0]['href'])
 
 
+class NameShortcutTests(unittest.TestCase):
+    """The name shortcut never skips the full withheld-file test for a name
+    Windows may resolve to another file's name."""
+
+    def _may(self, name):
+        site_mod = base.site   # tools/site.py, loaded by test_site_search
+        fake = unittest.mock.Mock()
+        fake._withheld_file_names.return_value = {'secret-letter.jpg'}
+        disk = unittest.mock.Mock()
+        disk.name = name
+        disk.is_symlink.return_value = False
+        return site_mod._SiteBuilder._may_name_withheld_file(fake, disk)
+
+    def test_a_stream_suffix_takes_the_full_test(self):
+        # `secret-letter.jpg::$DATA` opens the same file on Windows.
+        self.assertTrue(self._may('secret-letter.jpg::$DATA'))
+
+    def test_an_unrelated_plain_name_skips_it(self):
+        self.assertFalse(self._may('public-photo.jpg'))
+
+
 if __name__ == '__main__':
     unittest.main()
