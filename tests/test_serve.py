@@ -84,6 +84,11 @@ class _ServeCase(unittest.TestCase):
     def tearDown(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+        # A page build still running on its thread must finish before the
+        # archive copy is deleted under it (WinError 145 on Windows).
+        deadline = time.monotonic() + 120
+        while getattr(self.state, '_build_running', False) and time.monotonic() < deadline:
+            time.sleep(0.05)
         self._tmp.cleanup()
 
     # - request helpers -
@@ -2141,7 +2146,10 @@ class CountsPipelineTests(_ServeCase):
     straight into the servebar instead of triggering a second gather."""
     needs_snapshot = True
 
-    def test_review_request_calls_gather_review_exactly_once(self):
+    def test_review_requests_gather_the_queue_at_most_once(self):
+        # The queue is kept until something changes (`_cached_review_data`):
+        # the snapshot build in setUp already gathered it for the servebar,
+        # so a /review, another /review and an /inbox gather it at most once.
         calls = {'n': 0}
         orig = serve.gather_review
 
@@ -2151,11 +2159,12 @@ class CountsPipelineTests(_ServeCase):
 
         serve.gather_review = counting
         try:
-            s, _d, _h = self.req('GET', '/review')
+            for path in ('/review', '/review', '/inbox'):
+                s, _d, _h = self.req('GET', path)
+                self.assertEqual(s, 200)
         finally:
             serve.gather_review = orig
-        self.assertEqual(s, 200)
-        self.assertEqual(calls['n'], 1)
+        self.assertLessEqual(calls['n'], 1)
 
     def test_inbox_request_calls_gather_inbox_exactly_once(self):
         calls = {'n': 0}
@@ -2175,11 +2184,538 @@ class CountsPipelineTests(_ServeCase):
 
     def test_invalidate_snapshot_drops_both_count_memos(self):
         serve._counts(self.state)   # primes both
-        self.assertIsNotNone(self.state._review_count_memo)
+        self.assertIsNotNone(self.state._review_memo)
         self.assertIsNotNone(self.state._inbox_count_memo)
         serve.invalidate_snapshot(self.state)
-        self.assertIsNone(self.state._review_count_memo)
+        self.assertIsNone(self.state._review_memo)
         self.assertIsNone(self.state._inbox_count_memo)
+
+
+def _queue_items_by_view(html: str) -> dict[str, list[str]]:
+    """The queue-item markup on a review page, in page order, split by the
+    view its section belongs to ('source' or 'person')."""
+    import re
+    out: dict[str, list[str]] = {'source': [], 'person': []}
+    for m in re.finditer(r'<section class="wb-group" data-wb-groupview="(\w+)"[^>]*>(.*?)</section>',
+                         html, re.S):
+        body = m.group(2).rsplit('</div>', 1)[0]   # the section's own item wrapper
+        out[m.group(1)].extend(part.strip() for part in body.split('<div class="queue-item">')[1:])
+    return out
+
+
+class ReviewPagingTests(_ServeCase):
+    """#679: /review draws one page of the queue (100 items) with next and
+    previous links. On a large archive the whole queue was one 77 MB page
+    that took minutes to draw."""
+
+    def render(self, data: dict) -> str:
+        ctx = serve._workbench_context(self.state, review_count=len(data['items']))
+        ctx.update(data)
+        ctx['page_title'] = 'Review'
+        return self.state.env.get_template('review.html').render(**ctx)
+
+    def test_one_page_is_exactly_the_page_drawn_before_paging(self):
+        data = serve.gather_review(self.state)
+        self.assertGreater(len(data['items']), 3, 'fixture must have a queue to page')
+        before = self.render(data)   # what /review drew before paging
+        self.assertEqual(self.render(serve._review_page(data, 1, page_size=1000)), before)
+
+    def test_pages_together_are_the_full_list_item_for_item(self):
+        data = serve.gather_review(self.state)
+        full = _queue_items_by_view(self.render(data))
+        self.assertEqual(len(full['source']), len(data['items']))
+        for size in (1, 2, 3):
+            with self.subTest(page_size=size):
+                first = serve._review_page(data, 1, page_size=size)
+                self.assertGreater(first['pages'], 1)
+                by_source: list[str] = []
+                by_person: list[str] = []
+                for n in range(1, first['pages'] + 1):
+                    page = serve._review_page(data, n, page_size=size)
+                    self.assertEqual(page['total_items'], len(data['items']))
+                    self.assertLessEqual(len(page['items']), size)
+                    shown = _queue_items_by_view(self.render(page))
+                    by_source += shown['source']
+                    by_person += shown['person']
+                # Same items, same order, same markup per item.
+                self.assertEqual(by_source, full['source'])
+                # The by-person view lists each item under each of its people.
+                self.assertEqual(sorted(by_person), sorted(full['person']))
+
+    def test_review_route_pages_with_links_and_the_full_count(self):
+        data = serve.gather_review(self.state)
+        total = len(data['items'])
+        with mock.patch.object(serve, '_REVIEW_PAGE_SIZE', 3):
+            s, d, _h = self.req('GET', '/review')
+            self.assertEqual(s, 200)
+            txt = d.decode('utf-8')
+            self.assertEqual(len(_queue_items_by_view(txt)['source']), 3)
+            self.assertIn(f'data-wb-counts="review">{total}<', txt)   # servebar + header
+            self.assertIn(f'Showing 1&ndash;3 of {total}', txt)
+            self.assertIn('review?page=2" rel="next"', txt)
+            self.assertNotIn('rel="prev"', txt)
+            s, d, _h = self.req('GET', '/review?page=2')
+            txt = d.decode('utf-8')
+            self.assertIn(f'Showing 4&ndash;6 of {total}', txt)
+            self.assertIn('review?page=1" rel="prev"', txt)
+            # Past the end, or nonsense: the nearest real page.
+            s, d, _h = self.req('GET', '/review?page=999')
+            self.assertEqual(s, 200)
+            self.assertNotIn('rel="next"', d.decode('utf-8'))
+            s, d, _h = self.req('GET', '/review?page=x')
+            self.assertEqual(s, 200)
+            self.assertIn('Showing 1&ndash;3', d.decode('utf-8'))
+
+    def test_a_short_queue_has_no_page_links(self):
+        s, d, _h = self.req('GET', '/review')
+        self.assertEqual(s, 200)
+        self.assertNotIn('wb-pager', d.decode('utf-8'))
+
+
+class ReviewCacheTests(_ServeCase):
+    """#679: the review queue (and so the servebar's review count) is kept
+    until serve writes something or the index changes, not for one second.
+    On a large archive one gather takes tens of seconds, and every page with
+    the servebar, /inbox included, paid it again."""
+
+    def counting(self):
+        calls = {'n': 0}
+        orig = serve.gather_review
+
+        def gather(state):
+            calls['n'] += 1
+            return orig(state)
+        patcher = mock.patch.object(serve, 'gather_review', gather)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_kept_across_requests_until_a_write(self):
+        calls = self.counting()
+        for path in ('/inbox', '/review', '/inbox', '/review?page=1'):
+            s, _d, _h = self.req('GET', path)
+            self.assertEqual(s, 200)
+        time.sleep(serve._MEMO_TTL + 0.1)   # the old memo would have run out here
+        self.req('GET', '/inbox')
+        self.assertEqual(calls['n'], 1)
+        cid = self.a_suggested_claim()[0]
+        s, d, _h = self.post_run('claim.review', {'claim_id': cid, 'status': 'accepted'}, False)
+        self.assertEqual(s, 200, d)
+        s, d, _h = self.req('GET', '/review')
+        self.assertEqual(calls['n'], 2)
+        self.assertNotIn(f'"claim_id": "{cid}"', d.decode('utf-8'))
+
+    def test_every_write_path_drops_it(self):
+        def primed():
+            serve._cached_review_data(self.state)
+            self.assertIsNotNone(self.state._review_memo)
+            return self.state.write_gen
+
+        gen = primed()
+        cid = self.a_suggested_claim()[0]
+        self.post_run('claim.review', {'claim_id': cid, 'status': 'disputed'}, False)
+        self.assertIsNone(self.state._review_memo)
+        self.assertGreater(self.state.write_gen, gen)
+
+        gen = primed()
+        boundary = 'xYzBoundary'
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+                f'filename="note.txt"\r\nContent-Type: text/plain\r\n\r\n').encode()
+        body += b'hello\r\n' + f'--{boundary}--\r\n'.encode()
+        s, d, _h = self.req('POST', '/api/upload', body=body,
+                            headers={'Content-Type': f'multipart/form-data; boundary={boundary}',
+                                     'X-FHA-CSRF': self.state.csrf_token})
+        self.assertEqual(s, 200, d)
+        self.assertIsNone(self.state._review_memo)
+        self.assertGreater(self.state.write_gen, gen)
+
+        gen = primed()
+        s, d, _h = self.req('POST', '/api/reindex', body=b'',
+                            headers={'X-FHA-CSRF': self.state.csrf_token})
+        self.assertEqual(s, 200, d)
+        self.assertIsNone(self.state._review_memo)
+        self.assertGreater(self.state.write_gen, gen)
+
+        # A dry run writes nothing and keeps it.
+        gen = primed()
+        self.post_run('claim.review', {'claim_id': cid, 'status': 'accepted'}, True)
+        self.assertIsNotNone(self.state._review_memo)
+        self.assertEqual(self.state.write_gen, gen)
+
+    def test_a_change_made_outside_serve_is_picked_up_on_the_next_request(self):
+        import claim as claim_mod
+        s, d, _h = self.req('GET', '/review')
+        claims = [i for i in serve._cached_review_data(self.state)['items']
+                  if i.get('actions') == 'claim']
+        cid = claims[0]['claim_id']
+        # `fha claim` in a terminal: the record changes, serve is not told.
+        result = claim_mod.run_claim(self.root, claim_id=cid, status='accepted')
+        self.assertTrue(result.ok, result.messages)
+        # The record-folder probe keeps its one-second memo (`_MEMO_TTL`).
+        time.sleep(serve._MEMO_TTL + 0.1)
+        s, d, _h = self.req('GET', '/review')
+        self.assertEqual(s, 200)
+        txt = d.decode('utf-8')
+        self.assertNotIn(f'"claim_id": "{cid}"', txt)
+        now = len(serve.gather_review(self.state)['items'])
+        self.assertIn(f'data-wb-counts="review">{now}<', txt)
+
+    def test_the_key_moves_when_the_index_or_dismissed_pairs_change(self):
+        key = serve._review_inputs_key(self.state)
+        self.assertEqual(serve._review_inputs_key(self.state), key)
+        dismissed = self.root / 'notes' / 'cooccur_dismissed.json'
+        dismissed.write_text('{"pairs": []}\n', encoding='utf-8')
+        key2 = serve._review_inputs_key(self.state)
+        self.assertNotEqual(key2, key)
+        index_mod.build_index(self.root, self.config)
+        self.assertNotEqual(serve._review_inputs_key(self.state), key2)
+
+
+class BackgroundBuildTests(_ServeCase):
+    """#679: on a large archive a full page rebuild takes minutes. A page
+    request waits for it only so long, then shows the pages it has with a
+    note while the build carries on; saves are never held up behind it."""
+    needs_snapshot = True
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.gate = threading.Event()
+        self.builds = []
+        real = serve._build_snapshot_pages
+
+        def slow(state, out_dir, ctx):
+            self.builds.append(out_dir)
+            self.gate.wait(60)
+            return real(state, out_dir, ctx)
+        self.patches = [mock.patch.object(serve, '_build_snapshot_pages', slow),
+                        mock.patch.object(serve, '_BUILD_WAIT_SECONDS', 0.3)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self) -> None:
+        # Before the archive copy is removed: no build may still be reading it.
+        self.finish_builds()
+        super().tearDown()
+
+    def finish_builds(self) -> None:
+        self.gate.set()
+        deadline = time.monotonic() + 120
+        while self.state._build_running and time.monotonic() < deadline:
+            time.sleep(0.05)
+        for p in self.patches:
+            p.stop()
+
+    def wait_for_build(self) -> None:
+        self.gate.set()
+        deadline = time.monotonic() + 120
+        while self.state._build_running and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(self.state._build_running)
+
+    def save(self, status='accepted'):
+        if not hasattr(self, 'cid'):
+            self.cid = self.a_suggested_claim()[0]
+        t = time.monotonic()
+        s, d, _h = self.post_run('claim.review', {'claim_id': self.cid, 'status': status}, False)
+        self.assertEqual(s, 200, d)
+        self.assertTrue(json.loads(d)['ok'], d)
+        return self.cid, time.monotonic() - t
+
+    def test_pages_on_show_are_served_with_a_note_while_the_build_runs(self):
+        shown = self.state.snapshot_dir
+        self.save()
+        t = time.monotonic()
+        s, d, _h = self.req('GET', '/')
+        self.assertLess(time.monotonic() - t, 5)
+        self.assertEqual(s, 200)
+        txt = d.decode('utf-8')
+        self.assertIn('rebuilding its pages', txt)
+        self.assertIn(f'name="fha-csrf" content="{self.state.csrf_token}"', txt)
+        self.assertEqual(self.builds, [self.state.spare_snapshot_dir])   # never the pages on show
+        # Review and Inbox are drawn live, with no wait and no note.
+        for path in ('/review', '/inbox'):
+            s, d, _h = self.req('GET', path)
+            self.assertEqual(s, 200)
+            self.assertNotIn('rebuilding its pages', d.decode('utf-8'))
+        self.wait_for_build()
+        self.assertNotEqual(self.state.snapshot_dir, shown)
+        self.assertFalse(serve.snapshot_is_stale(self.state))
+        s, d, _h = self.req('GET', '/')
+        self.assertEqual(s, 200)
+        self.assertNotIn('rebuilding its pages', d.decode('utf-8'))
+
+    def test_a_save_is_not_held_up_and_a_save_during_a_build_is_built_next(self):
+        self.save()
+        self.req('GET', '/')                 # starts the build, which waits on the gate
+        self.assertTrue(self.state._build_running)
+        _cid, took = self.save('disputed')   # lands while the build runs
+        self.assertLess(took, 10)
+        self.wait_for_build()
+        # The first build did not include the second save, so the loop built
+        # again; the pages on show now include both.
+        self.assertEqual(len(self.builds), 2)
+        self.assertEqual(self.state._snapshot_write_gen, self.state.write_gen)
+        self.assertFalse(serve.snapshot_is_stale(self.state))
+
+    def test_pages_read_while_the_index_was_rebuilt_are_never_shown(self):
+        self.save()
+        self.req('GET', '/')
+        self.assertTrue(self.state._build_running)
+        shown = self.state.snapshot_dir
+        switched = []
+        real_show = serve._show_new_pages
+        with mock.patch.object(serve, '_show_new_pages',
+                               lambda st, out, *rest: (switched.append(out), real_show(st, out, *rest))):
+            s, d, _h = self.req('POST', '/api/reindex', body=b'',
+                                headers={'X-FHA-CSRF': self.state.csrf_token})
+            self.assertEqual(s, 200, d)
+            self.wait_for_build()
+        self.assertEqual(len(self.builds), 2)      # the first was thrown away
+        self.assertEqual(len(switched), 1)
+        self.assertNotEqual(self.state.snapshot_dir, shown)
+        self.assertFalse(serve.snapshot_is_stale(self.state))
+
+    def test_a_new_session_shows_the_last_sessions_pages_with_its_own_token(self):
+        old_token = self.state.csrf_token
+        restarted = serve.ServeState(self.root, self.config, self.port)
+        self.assertEqual(restarted.snapshot_token, old_token)
+        self.httpd.state = restarted
+        self.state = restarted
+        s, d, _h = self.req('GET', '/')
+        self.assertEqual(s, 200)
+        txt = d.decode('utf-8')
+        self.assertIn(f'name="fha-csrf" content="{restarted.csrf_token}"', txt)
+        self.assertNotIn(old_token, txt)
+        self.assertIn('as it was on', txt)
+        self.wait_for_build()
+        s, d, _h = self.req('GET', '/')
+        self.assertNotIn('rebuilding its pages', d.decode('utf-8'))
+        self.assertEqual(restarted.snapshot_token, restarted.csrf_token)
+
+    def test_no_pages_yet_says_reload_in_a_while(self):
+        for name in ('site', 'site-b'):
+            shutil.rmtree(self.root / '.cache' / 'serve' / name, ignore_errors=True)
+        fresh = serve.ServeState(self.root, self.config, self.port)
+        self.httpd.state = fresh
+        self.state = fresh
+        s, d, _h = self.req('GET', '/')
+        self.assertEqual(s, 503)
+        self.assertIn('reload this page in a while', d.decode('utf-8'))
+        s, d, _h = self.req('GET', '/review')
+        self.assertEqual(s, 200)
+        self.wait_for_build()
+        s, d, _h = self.req('GET', '/')
+        self.assertEqual(s, 200)
+
+    def test_after_a_slow_build_page_requests_do_not_wait_at_all(self):
+        self.state._last_build_seconds = serve._SLOW_BUILD_SECONDS + 1
+        self.assertEqual(serve._build_wait(self.state), 0)
+        self.state._last_build_seconds = 2.0
+        self.assertEqual(serve._build_wait(self.state), serve._BUILD_WAIT_SECONDS)
+
+    def test_an_edit_made_outside_serve_during_a_build_is_not_lost(self):
+        import claim as claim_mod
+        cid = self.a_suggested_claim()[0]
+        s, d, _h = self.req('POST', '/api/reindex', body=b'',
+                            headers={'X-FHA-CSRF': self.state.csrf_token})
+        self.assertEqual(s, 200, d)
+        self.req('GET', '/')                 # starts a build, held at the gate
+        self.assertTrue(self.state._build_running)
+        # `fha claim` in a terminal while the pages are being built.
+        result = claim_mod.run_claim(self.root, claim_id=cid, status='accepted')
+        self.assertTrue(result.ok, result.messages)
+        self.wait_for_build()
+        time.sleep(serve._MEMO_TTL + 0.1)
+        # The pages built from before the edit were not taken as current:
+        # either the loop built again, or the next page load does.
+        s, d, _h = self.req('GET', '/review')
+        self.wait_for_build()
+        self.assertFalse(serve.snapshot_is_stale(self.state))
+        s, d, _h = self.req('GET', '/review')
+        self.assertNotIn(f'"claim_id": "{cid}"', d.decode('utf-8'))
+        self.assertGreaterEqual(len(self.builds), 2)
+
+
+class SlowArchiveTests(_ServeCase):
+    """#692 audit: what a large archive's owner sees once builds are known to
+    be slow (`_build_wait` is 0, so no page request waits for one)."""
+    needs_snapshot = True
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.state._last_build_seconds = serve._SLOW_BUILD_SECONDS + 1
+
+    def wait_for_build(self) -> None:
+        deadline = time.monotonic() + 120
+        while self.state._build_running and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(self.state._build_running)
+
+    def test_a_failed_build_is_shown_and_not_started_again_until_something_changes(self):
+        calls = []
+
+        def failing(state, out_dir, ctx):
+            calls.append(out_dir)
+            time.sleep(0.3)
+            return serve.Result(ok=False, exit_code=1).add('error', 'DISK FULL')
+
+        cid = self.a_suggested_claim()[0]
+        with mock.patch.object(serve, '_build_snapshot_pages', failing):
+            s, d, _h = self.post_run('claim.review', {'claim_id': cid, 'status': 'accepted'}, False)
+            self.assertEqual(s, 200, d)
+            answers = []
+            for _ in range(5):
+                answers.append(self.req('GET', '/'))
+                time.sleep(0.8)
+            self.wait_for_build()
+            self.assertEqual(len(calls), 1, 'a failed build must not be started again on reload')
+            s, d, _h = answers[-1]
+            self.assertEqual(s, 503)
+            self.assertIn(b'DISK FULL', d)
+            self.assertIn(b'could not refresh its view', d)
+            # Try again: one more build, and its failure shown again.
+            s, d, _h = self.req('GET', '/?retry=1')
+            self.wait_for_build()
+            self.assertEqual(len(calls), 2)
+            # A change starts a build again on its own.
+            s, d, _h = self.post_run('claim.review', {'claim_id': cid, 'status': 'disputed'}, False)
+            self.assertEqual(s, 200, d)
+            self.req('GET', '/')
+            self.wait_for_build()
+            self.assertEqual(len(calls), 3)
+
+    def test_review_never_shows_a_queue_read_while_another_command_rebuilds_the_index(self):
+        # A full `fha index` run elsewhere (here on a thread, as another
+        # process would) empties the tables without touching serve's own
+        # guards. /review must say the index is being brought up to date,
+        # never "the queue is clear".
+        expected = len(serve.gather_review(self.state)['items'])
+        self.assertGreater(expected, 0)
+        real = index_mod._index_places
+        rebuilding = threading.Event()
+
+        def slow(*a, **kw):
+            rebuilding.set()
+            time.sleep(4)
+            return real(*a, **kw)
+
+        with mock.patch.object(index_mod, '_index_places', slow), \
+                mock.patch.object(serve, '_INDEX_WAIT_SECONDS', 0.5):
+            other = threading.Thread(target=index_mod.build_index,
+                                     args=(self.root, self.config), daemon=True)
+            other.start()
+            self.assertTrue(rebuilding.wait(20))
+            answers = []
+            for _ in range(2):
+                self.state._review_memo = None      # nothing kept to fall back on
+                s, d, _h = self.req('GET', '/review')
+                answers.append((s, d))
+                time.sleep(0.5)
+            other.join(60)
+            self.wait_for_build()
+        for s, d in answers:
+            self.assertNotIn(b'the queue is clear', d)
+            self.assertNotIn(b'data-wb-counts="review">0<', d)
+            self.assertEqual(s, 503, d[:300])
+            self.assertIn(b'being brought up to date', d)
+        self.state._last_build_seconds = None
+        s, d, _h = self.req('GET', '/review')
+        self.assertEqual(s, 200)
+        self.assertIn(f'data-wb-counts="review">{expected}<'.encode(), d)
+
+    def test_review_never_reads_the_index_while_a_build_rebuilds_it(self):
+        import claim as claim_mod
+        expected_before = len(serve.gather_review(self.state)['items'])
+        self.assertGreater(expected_before, 0)
+        claims = [i for i in serve.gather_review(self.state)['items'] if i.get('actions') == 'claim']
+        result = claim_mod.run_claim(self.root, claim_id=claims[0]['claim_id'], status='accepted')
+        self.assertTrue(result.ok, result.messages)
+        time.sleep(serve._MEMO_TTL + 0.1)
+        real = index_mod._index_places
+
+        def slow(*a, **kw):
+            time.sleep(3)
+            return real(*a, **kw)
+
+        import re
+        counts = []
+        with mock.patch.object(index_mod, '_index_places', slow):
+            for _ in range(4):
+                s, d, _h = self.req('GET', '/review')
+                self.assertEqual(s, 200)
+                m = re.search(rb'data-wb-counts="review">(\d+)<', d)
+                counts.append(int(m.group(1)))
+                self.assertNotIn(b'the queue is clear', d)
+                time.sleep(0.5)
+            self.wait_for_build()
+        expected = len(serve.gather_review(self.state)['items'])
+        self.assertEqual(counts, [expected] * 4)
+
+
+
+class ReviewGatherDoesNotHoldUpSavesTests(_ServeCase):
+    """#692 re-audit: gathering the review queue (tens of seconds on a large
+    archive) must never make a save wait, and /review says plainly when the
+    index is being brought up to date instead of hanging for minutes."""
+    needs_snapshot = True
+
+    def test_a_save_that_rebuilds_the_index_does_not_wait_for_a_gather(self):
+        gate = threading.Event()
+        started = threading.Event()
+        real = serve.gather_review
+
+        def slow(state):
+            started.set()
+            gate.wait(60)
+            return real(state)
+
+        self.state._review_memo = None          # the queue must be gathered
+        with mock.patch.object(serve, 'gather_review', slow):
+            review = {}
+            t_review = threading.Thread(
+                target=lambda: review.update(answer=self.req('GET', '/review')), daemon=True)
+            t_review.start()
+            self.assertTrue(started.wait(10), 'the /review gather never started')
+            save = {}
+
+            def do_save():
+                save['answer'] = self.post_run('home.edit', {'text': 'Welcome, family.\n'}, False)
+            t_save = threading.Thread(target=do_save, daemon=True)
+            t_save.start()
+            t_save.join(20)
+            finished_while_gathering = not t_save.is_alive()
+            gate.set()
+            t_save.join(60)
+            t_review.join(60)
+        self.assertTrue(finished_while_gathering, 'the save waited for the review gather')
+        s, d, _h = save['answer']
+        self.assertEqual(s, 200, d)
+        self.assertTrue(json.loads(d)['ok'], d)
+        # The gather that overlapped the index rebuild was not kept.
+        s, d, _h = review['answer']
+        self.assertEqual(s, 200)
+        self.assertNotIn(b'the queue is clear', d)
+        expected = len(serve.gather_review(self.state)['items'])
+        self.assertIn(f'data-wb-counts="review">{expected}<'.encode(), d)
+
+    def test_review_says_the_index_is_being_updated_instead_of_hanging(self):
+        self.state._last_build_seconds = serve._SLOW_BUILD_SECONDS + 1   # a large archive
+        with mock.patch.object(serve, '_INDEX_WAIT_SECONDS', 0.5):
+            got = self.state.index_lock.acquire(timeout=10)   # a long index rebuild
+            self.assertTrue(got)
+            try:
+                with self.state.lock:
+                    serve.invalidate_snapshot(self.state)   # nothing kept to show
+                t = time.monotonic()
+                s, d, _h = self.req('GET', '/review')
+                self.assertLess(time.monotonic() - t, 5)
+                self.assertEqual(s, 503)
+                self.assertIn(b'being brought up to date', d)
+            finally:
+                self.state.index_lock.release()
+        self.state._last_build_seconds = None
+        s, d, _h = self.req('GET', '/review')
+        self.assertEqual(s, 200)
 
 
 class StreamedFileTests(_ServeCase):
