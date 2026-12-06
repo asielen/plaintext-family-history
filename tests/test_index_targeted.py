@@ -768,6 +768,27 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_falls_back(index.update_index(self.root, self.config, ids=[CODY]),
                                'two person records share the id p-2bwevp9s1c')
 
+    def test_a_preview_writes_nothing_in_the_cache_folder(self) -> None:
+        # `--dry-run` writes, moves and deletes nothing (AGENTS_TOOLING): the
+        # noted-ids cache is read if it is there, never created or saved.
+        cache = self.root / '.cache'
+        (cache / 'index-id-lines.sqlite').unlink(missing_ok=True)
+
+        def listing():
+            return sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns)
+                          for p in cache.iterdir())
+
+        before = listing()
+        result = index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q'],
+                                    dry_run=True)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(listing(), before)
+        # With the cache already there, a preview still changes nothing in it.
+        self._note_every_file()
+        before = listing()
+        index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q'], dry_run=True)
+        self.assertEqual(listing(), before)
+
     def test_a_file_that_would_not_open_is_read_again_once_it_does(self) -> None:
         # A sync tool or virus scanner holds the letter while its ids are
         # noted. Once it lets go the file's size and time are unchanged, so a

@@ -62,6 +62,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    scan_caches_read_only,
+    scan_caches_writable,
     claim_role_pairs,
     claim_status,
     read_capture_log_lines,
@@ -3600,6 +3602,20 @@ class _IdLineCache:
         if not cache_dir.is_dir():
             return   # no index here: nothing worth keeping
         path = cache_dir / 'index-id-lines.sqlite'
+        self.read_only = not scan_caches_writable()
+        if self.read_only:
+            # A dry run reads an existing cache but creates and saves nothing.
+            if not path.is_file():
+                return
+            try:
+                self.conn = sqlite3.connect(f'file:{path.as_posix()}?mode=ro', uri=True,
+                                            timeout=5)
+                if self.conn.execute('PRAGMA user_version').fetchone()[0] != _ID_LINE_CACHE_VERSION:
+                    self.conn.close()
+                    self.conn = None
+            except sqlite3.Error:
+                self.conn = None
+            return
         for _attempt in range(2):
             conn = None
             try:
@@ -3691,6 +3707,10 @@ class _IdLineCache:
 
     def _save(self, top: str, fresh: list[tuple], gone: set[str] | None) -> None:
         if self.conn is None:
+            return
+        if getattr(self, 'read_only', False):
+            self.conn.close()
+            self.conn = None
             return
         try:
             with self.conn:
@@ -4373,6 +4393,22 @@ def _apply_targeted(
 
 
 def update_index(
+    archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
+    paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
+    citation_paths=(), text_stats: dict | None = None,
+) -> Result:
+    """`_update_index`; a `dry_run` saves no cache file in `.cache/` either
+    (AGENTS_TOOLING: a dry run writes, moves and deletes nothing)."""
+    kwargs = dict(changed=changed, paths=paths, dry_run=dry_run,
+                  allow_full_rebuild=allow_full_rebuild,
+                  citation_paths=citation_paths, text_stats=text_stats)
+    if not dry_run:
+        return _update_index(archive_root, fha_config, ids, **kwargs)
+    with scan_caches_read_only():
+        return _update_index(archive_root, fha_config, ids, **kwargs)
+
+
+def _update_index(
     archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
     paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
     citation_paths=(), text_stats: dict | None = None,
