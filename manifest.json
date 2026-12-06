@@ -433,7 +433,7 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "28ac581432b708921e9441d748b07dd43a8258a8df96f630818e83296e743b0b",
+      "sha256": "04dc2084db30de76a06d017da7fb308b847b0cfe824403e3076b61036add6921",
       "spec_version": "2.65",
       "src": "browser-companion/src/batch.js"
     },
@@ -615,7 +615,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "0493765de258d0c07ec7ca94647dc0fe4c5d03146b0bcf02745f4f1247309514",
+      "sha256": "f2b92bc653f36906a7d7ca91d3bd2d0b129c479c1043fc5c8740f0ac7764bd89",
       "spec_version": "2.65",
       "src": "browser-companion/src/panel.js"
     },

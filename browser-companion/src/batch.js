@@ -558,24 +558,55 @@
       return !!(tab && SITE_UI[siteName].hostRe.test(tab.url || ''));
     }
 
-    // Start pressed while the panel is on a tab that is not on the site:
-    // when the tab in front of her is, do the Re-read page she would have
-    // been told to press, so the batch moves that tab. Pressing Start is her
-    // own say-so for the panel to move (panel.js, the owner's 0.6.6 rule),
-    // but never over what she typed in the form: a Re-read empties it.
-    // Answers the tab the panel is now on, or null with the reason said.
-    async function moveToFront(siteName) {
+    function openOneLine(siteName) {
       const name = CB().SITES[siteName].name;
-      const openOne = 'Open ' + (/^[aeiou]/i.test(name) ? 'an ' : 'a ') + name + ' page in this window, then press Start.';
+      return 'Open ' + (/^[aeiou]/i.test(name) ? 'an ' : 'a ') + name + ' page in this window, then press Start.';
+    }
+
+    // Start pressed while the panel is on a tab that is not on the site:
+    // when the tab in front of her is, the batch does the Re-read page she
+    // would have been told to press, and moves that tab. Pressing Start is
+    // her own say-so for the panel to move (panel.js, the owner's 0.6.6
+    // rule), but never over what she typed in the form: a Re-read empties it.
+    // First the checks that ask nothing of anyone: answers whether the move
+    // may go ahead, the reason said when not.
+    async function mayMoveToFront(siteName) {
       const front = await hooks.queryActiveTab();
       if (!front || !front.id || !onSite(siteName, front)) {
-        say(siteName, openOne, 'warn');
-        return null;
+        say(siteName, openOneLine(siteName), 'warn');
+        return false;
       }
       if (hooks.formHoldsTyping()) {
         say(siteName, 'Start would clear what you typed in the form. Save or clear it, then press Start.', 'warn');
+        return false;
+      }
+      return true;
+    }
+
+    // Then, with the batch claimed: the Re-read reads the site's page (on
+    // Newspapers.com it asks the site about the page's clippings), so it
+    // waits for everything the run itself waits for first - a break the
+    // site asked for, the switch, a capture or read under way. During a
+    // break it says when Start can go ahead, and asks nothing. Answers the
+    // tab the panel is now on, or null with the reason said.
+    async function moveToFront(siteName) {
+      const name = CB().SITES[siteName].name;
+      const L = await refresh(siteName);
+      if (L.pacing && L.pacing.resumeAt > Date.now()) {
+        say(siteName, breakLabel(siteName, L.pacing.resumeReason) + '. Press Start after about ' +
+          fmtWhen(L.pacing.resumeAt) + '. ' + countsLine(L), 'warn');
         return null;
       }
+      if (switchedOff) {
+        say(siteName, 'Batch downloads were switched off in this browser. Reopen the panel.', 'warn');
+        return null;
+      }
+      if (panelBusy()) {
+        say(siteName, panelBusy(), 'warn');
+        return null;
+      }
+      // Asked again: she may have typed, or clicked away, meanwhile.
+      if (!(await mayMoveToFront(siteName))) return null;
       say(siteName, 'Reading the ' + name + ' page in front of you…', '');
       let r;
       try {
@@ -595,7 +626,7 @@
       const tabId = hooks.state.tabId;
       if (tabId !== r.tabId || !onSite(siteName, await hooks.getTab(tabId))) {
         say(siteName, 'The panel ended up on a page that is not on ' + name + ', so the batch did not start. ' +
-          openOne, 'warn');
+          openOneLine(siteName), 'warn');
         return null;
       }
       return tabId;
@@ -616,18 +647,11 @@
       }
       let tabId = hooks.state.tabId;
       const tab = tabId ? await hooks.getTab(tabId) : null;
-      if (!onSite(siteName, tab)) {
-        // The panel is on another tab: the site's page in front of her
-        // becomes the batch's tab, as Re-read page would make it.
-        if (active || starting) return;
-        starting = true;
-        try {
-          tabId = await moveToFront(siteName);
-        } finally {
-          starting = false;
-        }
-        if (!tabId) return;
-      }
+      // The panel is on another tab: the site's page in front of her becomes
+      // the batch's tab, as Re-read page would make it - once this window
+      // holds the batch (below), so nothing is read while another runs.
+      const move = !onSite(siteName, tab);
+      if (move && !(await mayMoveToFront(siteName))) return;
       if (active || starting) return;
       starting = true;
       let claim;
@@ -636,6 +660,22 @@
         // reason not to start: a check that fails says so in its own line.
         await checkLists(true);
         claim = await lease('claim', siteName);
+        if (claim.ok && move) {
+          let moved = null;
+          try {
+            moved = await moveToFront(siteName);
+          } catch (e) {
+            say(siteName, 'Did not start: ' + e.message + ', so nothing was downloaded. Close the panel and open ' +
+              'it again, then press Start.', 'error');
+          }
+          if (!moved) {
+            // The claim wrote a lease: let it go, or another window would
+            // wait out its ten minutes for a batch that never started.
+            await dropLease().catch(() => {});
+            return;
+          }
+          tabId = moved;
+        }
       } catch (e) {
         claim = { ok: false, error: e.message };
       } finally {

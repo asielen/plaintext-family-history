@@ -650,9 +650,11 @@
     const keepNp = keep.has('npTicks') && state.np
       ? { pageId: state.np.pageId, selected: new Set(state.npSelected) } : null;
     applyFilePrefill(prefill, keepNp, keep.has('f-asset-url'));
-    // From here, "touched" counts from this read.
-    state.touched = new Set();
-    state.savedForm = null;
+    // From here, "touched" counts from this read - apart from what a retry
+    // kept as she had it: that is still hers, and a Start that would empty
+    // the form must still see it (formHoldsTyping).
+    state.touched = new Set(keep);
+    if (!retry) state.savedForm = null;
 
     const banner = $('recipe-banner');
     const hintLabel = prefill.ancestryPhoto ? 'a photo shared on Ancestry' : RECIPE_LABELS[prefill.recipeHint];

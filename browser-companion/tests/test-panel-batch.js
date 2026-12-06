@@ -3105,3 +3105,60 @@ test('Start whose Re-read cannot read the Ancestry page in front: says so and do
   assert.strictEqual(p.written.length, 0);
   assert.strictEqual(p.$('btn-capture').disabled, false);
 });
+
+test('Codex P2: notes she typed while a slow page loaded are still hers after the retry reads it: Start refuses, notes kept', async () => {
+  let ready = false;
+  const base = ancestrySite();
+  const p = await openPanel({ url: NOTES_PAGE, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN]) }),
+    respond: (msg, tab) => (msg.action === 'prefill' && tab.url === NOTES_PAGE && !ready
+      ? { ok: false, error: 'the page is still loading' } : base(msg, tab)) });
+  quick(p);
+  p.$('f-notes').value = 'Bible kept by Aunt Ethel; pages 2-3 water damaged';
+  await p.$('f-notes').fire('input');
+  // The page finishes loading: the retry reads it, keeping her notes.
+  ready = true;
+  await p.navigate(NOTES_PAGE);
+  await settle();
+  assert.strictEqual(p.$('f-title').value, base({ action: 'prefill' }, { url: NOTES_PAGE }).prefill.title,
+    'the retry read the page');
+  assert.strictEqual(p.$('f-notes').value, 'Bible kept by Aunt Ethel; pages 2-3 water damaged');
+  const front = p.openTab(HARRIET);
+  const sentBefore = p.sent.length;
+  await start(p, 'anc');
+  await settle();
+  assert.strictEqual(statusOf(p, 'anc'),
+    'Start would clear what you typed in the form. Save or clear it, then press Start.');
+  assert.strictEqual(p.$('f-notes').value, 'Bible kept by Aunt Ethel; pages 2-3 water damaged');
+  assert.ok(!p.sentTo.slice(sentBefore).includes(front.id), 'the tab in front was not read');
+  assert.deepStrictEqual(p.navigations, []);
+});
+
+test('Codex P2: Start during a Newspapers.com slow-down break says when it ends and asks the site nothing', async () => {
+  const resumeAt = Date.now() + 30 * 60 * 1000;
+  const L = { version: 1, created: '2026-11-01T00:00:00.000Z', items: {}, order: [], log: [], listComplete: true,
+    user: ME.username, pacing: { sinceShort: 0, shortEvery: 40, rateEvents: 1, resumeAt, resumeReason: 'ratelimit',
+      rateAt: Date.now() - 60 * 1000 } };
+  const np = npSite([]);
+  const anc = ancestrySite();
+  const p = await openPanel({ url: NOTES_PAGE, storage: Object.assign({}, ON, { npBatchLedger: L }),
+    respond: (msg, tab) => (/newspapers\.com/.test(tab.url) ? np(msg, tab) : anc(msg, tab)) });
+  quick(p);
+  const front = p.openTab(NP_A);
+  const sentBefore = p.sent.length;
+  // Not awaited: a batch that went ahead would sleep out the break.
+  const run = p.batchEl('np-start').fire('click');
+  await until(() => /slow down/.test(statusOf(p, 'np')), 'the break said');
+  const sentNow = p.sent.slice(sentBefore).map((m) => m.action);
+  const said = statusOf(p, 'np');
+  if (p.batchEl('np-pause').disabled === false) await p.batchEl('np-pause').fire('click');
+  await run;
+  await settle();
+  assert.match(said, /^Newspapers\.com asked us to slow down, so the batch waits about half an hour/);
+  assert.match(said, /Press Start after about /);
+  assert.deepStrictEqual(sentNow, [], 'no request to any page');
+  assert.ok(!p.sentTo.slice(sentBefore).includes(front.id));
+  assert.deepStrictEqual(p.navigations, []);
+  // The batch let its claim go, and the break is still owed in full.
+  assert.strictEqual(p.storage.batchLease, undefined);
+  assert.strictEqual(p.storage.npBatchLedger.pacing.resumeAt, resumeAt);
+});
