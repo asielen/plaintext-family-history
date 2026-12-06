@@ -736,20 +736,20 @@ class DamagedCache(_KnownCacheCase):
 
 class OneListingPerFolder(_KnownCacheCase):
     """The speed fix itself: a folder full of site-data files and scans is
-    listed once per scan, not once per site-data file in it. Listing the big
-    census folders again for every file was most of the minute a first page
-    took on a real archive."""
+    listed once per scan - by the walk, which hands its listing on to the
+    "is the scan saved?" questions - not once per site-data file in it, and
+    not again by the walk itself (pathlib's rglob lists every folder twice).
+    Listing the big census folders again for every file was most of the
+    minute a first page took on a real archive."""
 
     def listings(self):
-        """How often each folder is listed for "is the scan saved?" in one scan."""
+        """How often each folder is listed, for any reason, in one scan."""
         counts = {}
         real = os.scandir
-        listing_code = host._FolderFiles.files.__code__
 
         def spy(path='.', *args, **kwargs):
-            if sys._getframe(1).f_code is listing_code:
-                key = str(Path(path))
-                counts[key] = counts.get(key, 0) + 1
+            key = str(Path(path))
+            counts[key] = counts.get(key, 0) + 1
             return real(path, *args, **kwargs)
 
         with mock.patch.object(os, 'scandir', spy):
@@ -762,6 +762,93 @@ class OneListingPerFolder(_KnownCacheCase):
             counts = self.listings()
             self.assertEqual(counts.get(census), 1, label)
             self.assertEqual({k: v for k, v in counts.items() if v > 1}, {}, label)
+
+    def test_no_file_is_looked_at_one_by_one_on_a_warm_scan(self):
+        """A warm scan takes every record's size and time from the folder
+        listings. On a spinning disk each separate look at a file is a seek;
+        tens of thousands of them were most of a cold scan."""
+        self.scan()
+        looked = []
+        real = Path.stat
+
+        def spy(p, *args, **kwargs):
+            if p.name.endswith(('.md', '.json')) and p.name != 'capture.json':
+                looked.append(p)
+            return real(p, *args, **kwargs)
+
+        with mock.patch.object(Path, 'stat', spy):
+            self.scan()
+        self.assertEqual(looked, [])
+
+
+class WalkMatchesRglob(_KnownCacheCase):
+    """_walk gives what pathlib's rglob gave, in the same order: the order
+    decides which of two records saved from one page names it."""
+
+    PATTERNS = (('*site-data*.json', host._SITE_DATA_NAME), ('*.md', host._MD_NAME), ('*', host._any_name))
+
+    def awkward(self):
+        root = self.tmp / 'walk'
+        for rel in ('a/b/x-site-data_S-a000000001.json', 'a/B/Y-SITE-DATA.JSON', 'a/c/notes.md', 'a/c/READ.MD',
+                    '.hidden/h-site-data.json', '.hidden/.deeper/z.md', 'top-site-data.json', 'top.md',
+                    'a/site-data.json/inside.md', 'a/site-data.json/inside-site-data.json', 'empty/.keep',
+                    'a/b/c/d/e/deep-site-data.json', 'a/b/c/d/e/deep.md', 'x.jsonx', 'site-data.json.bak'):
+            _write(root / rel, '{}')
+        (root / 'empty-folder').mkdir()
+        try:
+            os.symlink(root / 'a' / 'b', root / 'linked-folder', target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pass  # no symlink privilege here; the rest still runs
+        return root
+
+    def same(self, root):
+        for pattern, match in self.PATTERNS:
+            self.assertEqual([e.path for e in host._walk(root, match)],
+                             [str(p) for p in root.rglob(pattern)], pattern)
+
+    @unittest.skipIf(sys.version_info < (3, 13), "rglob's order changed in Python 3.13; the walk keeps the new one")
+    def test_same_entries_same_order(self):
+        root = self.awkward()
+        self.same(root)
+        # a folder renamed, and one that will not open (skipped by both)
+        (root / 'a' / 'c').rename(root / 'a' / 'renamed')
+        self.same(root)
+        real = os.scandir
+        shut = str(root / 'a' / 'b')
+
+        def scandir(path='.', *args, **kwargs):
+            if str(Path(path)) == shut:
+                raise PermissionError(13, 'Access is denied', str(path))
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(os, 'scandir', scandir):
+            self.same(root)
+
+    def test_a_folder_that_will_not_open_reads_as_it_always_did(self):
+        census = str(self.site[0].parent)
+        real = os.scandir
+
+        def scandir(path='.', *args, **kwargs):
+            if str(Path(path)) == census:
+                raise PermissionError(13, 'Access is denied', str(path))
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(os, 'scandir', scandir):
+            got = self.assert_same_as_old()
+        self.assertNotIn('rec:7602:5000', got)
+        self.assertIn('rec:7602:5000', self.assert_same_as_old())
+
+    def test_a_renamed_folder_and_a_hidden_one(self):
+        self.assert_same_as_old()
+        census = self.site[0].parent
+        census.rename(census.parent / '1900-renamed')
+        hidden = self.docs / '.hidden' / 'later'
+        _json(hidden / ('ancestry-record-site-data_%s.json' % _sid(99, 'b')),
+              {'record': {'dbId': 7602, 'recordId': 5999, 'imageSaved': True, 'imageId': 8999}})
+        _stamp(hidden / ('ancestry-record-site-data_%s.json' % _sid(99, 'b')), _PAST)
+        got = self.assert_same_as_old()
+        self.assertEqual(got['rec:7602:5000']['where'], '1900-renamed')
+        self.assertEqual(got['img:7602:8999']['where'], 'later')
 
 
 class FolderListing(unittest.TestCase):

@@ -13,7 +13,7 @@ It only reads. It never clicks, saves or changes anything on the sites.
 3. Click **Load unpacked** and choose the `seen-it` folder.
 4. Pin **Seen It** to the toolbar.
 
-That is all. When it is installed it reads your Chrome history once for the Newspapers.com pages you have already opened, so the "Seen" counts start out filled in.
+That is all. When it is installed it reads your Chrome history once for the Newspapers.com pages, Ancestry records, FamilySearch records and Find a Grave memorials you have already opened, so the "Seen" counts start out filled in.
 
 It also loads in Microsoft Edge (`edge://extensions`) and other Chromium browsers the same way.
 
@@ -65,7 +65,7 @@ Search results, record pages and memorials show **🌳** on records already atta
 ## Your privacy
 
 - **Seen It has no server.** What it knows stays in your browser's own storage on this computer. The only things that leave it are the small Chrome Sync summary below (which goes to your own Google account), the backups you choose to save, and, in Advanced mode, the data-folder file Seen It writes on its own at startup and every 15 minutes.
-- **Your browser history is read once,** when the add-on is installed, and only for Newspapers.com page addresses. It is read again when the add-on or Chrome is updated, or when you press **Re-import browser history**; a visit already counted is never counted twice. It never reads the rest of your history.
+- **Your browser history is read once,** when the add-on is installed, and only for the addresses of Newspapers.com pages, Ancestry records, FamilySearch records and Find a Grave memorials. It is read again when the add-on or Chrome is updated, or when you press **Re-import browser history**; a visit already counted is never counted twice. It never reads the rest of your history.
 - **On the sites, it reads only pages you open yourself,** in your own signed-in session, plus your own Newspapers.com clippings list and a tree person's source list (the same lists the sites show you). It never clicks, saves or changes anything there.
 - **Chrome Sync carries a small summary** (look counts, last-look dates and your marks, by page number; no titles, no searches) to your other computers if you are signed in to Chrome with sync on. That is Chrome's own sync to your own Google account; turn off "Extensions" in Chrome's sync settings to stop it.
 - **Backups are files you save yourself,** into your Downloads folder. A backup, like the shared data-folder file, holds what you looked at and marked, never this computer's folder names.
@@ -196,6 +196,7 @@ The archive reader looks for these fields: a capture's `*site-data*.json` file c
 | `background.js` | the one place data is written; history import, sync, backups, the helper link |
 | `content.js`, `cliplist.js`, `searchrun.js`, `content.css` | Newspapers.com (`cliplist.js` keeps your clippings list; `searchrun.js` decides when a search counts as run again) |
 | `content-ancestry.js`, `content-familysearch.js`, `content-findagrave.js`, `content-ancestry.css` | Ancestry, FamilySearch, Find a Grave |
+| `sitekeys.js` | which record an Ancestry, FamilySearch or Find a Grave address is, shared by those sites' scripts and the history import |
 | `researchlog.js` | the research-log export and newspaper coverage |
 | `treefile.js` | reads an Ancestry tree file (GEDCOM) |
 | `popup.html`, `popup.js` | the toolbar window |

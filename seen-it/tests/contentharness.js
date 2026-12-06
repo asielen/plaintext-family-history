@@ -73,7 +73,16 @@ function loadContentScript(file, { pathname, search = '', origin, querySelector,
   context.window = context;
   context.window.addEventListener = () => {};
   const dir = path.join(__dirname, '..');
-  for (const f of [].concat(file)) {
+  // One script named alone loads the way Chrome loads it: with the files the
+  // manifest lists before it (sitekeys.js), so a test fails if the manifest
+  // leaves one out.
+  let files = [].concat(file);
+  if (files.length === 1) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    const entry = manifest.content_scripts.find((cs) => (cs.js || []).includes(files[0]));
+    if (entry) files = entry.js;
+  }
+  for (const f of files) {
     vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), context, { filename: f });
   }
   return {

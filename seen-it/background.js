@@ -70,8 +70,10 @@
 // computer - without it, Chrome's synced storage would not be shared, and the
 // helper (which answers only that ID) could not be found.
 
-// The clippings-list merge rules are shared with content.js (cliplist.js).
-importScripts('cliplist.js');
+// The clippings-list merge rules are shared with content.js (cliplist.js);
+// which record an Ancestry, FamilySearch or Find a Grave address is, with
+// their content scripts (sitekeys.js).
+importScripts('cliplist.js', 'sitekeys.js');
 
 const GAP_MS = 30 * 60 * 1000;
 const MAX_LOOKS_KEPT = 200;
@@ -449,29 +451,55 @@ function recordSearch(key, params, url, count, when) {
 }
 
 // ── history import ──────────────────────────────────────────────────────────
+// The records he opened before Seen It was installed (or on a day it was
+// off) count as seen: Newspapers.com pages, and the Ancestry records, scans
+// and photos, FamilySearch records and Find a Grave memorials the content
+// scripts count when he opens them. Only those sites' record addresses are
+// asked for (one search per kind of page), and every address is read with
+// the content scripts' own rules (pageIdFrom, sitekeys.js), so a visit read
+// back from history is the same look a live visit recorded: merging goes
+// through looksFrom, which counts visits inside one 30-minute sitting once,
+// and a second import adds nothing.
 async function importHistory() {
-  const items = await chrome.history.search({ text: 'newspapers.com/image/', startTime: 0, maxResults: 100000 });
-  const times = {};
-  let urls = 0;
-  for (const it of items) {
-    const id = pageIdFrom(it.url);
-    if (!id) continue;
-    urls++;
-    const visits = await chrome.history.getVisits({ url: it.url });
-    for (const v of visits) (times[id] = times[id] || []).push(Math.round(v.visitTime));
+  const found = new Map();
+  for (const text of ['newspapers.com/image/'].concat(SeenItKeys.HISTORY_SEARCHES)) {
+    const items = await chrome.history.search({ text, startTime: 0, maxResults: 100000 });
+    for (const it of items) if (it && it.url) found.set(it.url, it);
   }
+  const times = {};
+  const ancTimes = {};
+  let urls = 0;
+  for (const url of found.keys()) {
+    const id = pageIdFrom(url);
+    const key = id ? null : SeenItKeys.keyFromUrl(url);
+    if (!id && !key) continue;
+    urls++;
+    const visits = await chrome.history.getVisits({ url });
+    const into = id ? times : ancTimes;
+    const k = id || key;
+    for (const v of visits) (into[k] = into[k] || []).push(Math.round(v.visitTime));
+  }
+  const latest = (list) => list.reduce((a, b) => Math.max(a, b), 0);
   let pages = 0;
-  await update(['views', 'meta'], ({ views, meta }) => {
+  let records = 0;
+  await update(['views', 'anc', 'meta'], ({ views, anc, meta }) => {
     for (const id of Object.keys(times)) {
       const v = views[id] || { t: [], last: 0 };
       v.t = looksFrom(v.t.concat(times[id])).slice(-MAX_LOOKS_KEPT);
-      v.last = Math.max(v.last || 0, ...times[id]);
+      v.last = Math.max(v.last || 0, latest(times[id]));
       views[id] = v;
       pages++;
     }
+    for (const key of Object.keys(ancTimes)) {
+      const a = anc[key] || { t: [], last: 0, mark: null };
+      a.t = looksFrom((a.t || []).concat(ancTimes[key])).slice(-MAX_LOOKS_KEPT);
+      a.last = Math.max(a.last || 0, latest(ancTimes[key]));
+      anc[key] = a;
+      records++;
+    }
     meta.historyAt = Date.now();
   });
-  return { urls, pages };
+  return { urls, pages, records };
 }
 
 // ── the synced compact copy ─────────────────────────────────────────────────
