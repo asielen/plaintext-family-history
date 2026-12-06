@@ -14355,6 +14355,26 @@ class WithheldSourcePathFormTests(_Base):
     def test_a_files_entry_through_a_junction_with_a_fresh_catalog(self):
         self._junction(fresh=True)
 
+    def test_a_link_with_another_name_to_the_private_file_stays_home(self):
+        # A public record lists photos/snapshot.png, a link with a name of
+        # its own to the file a private record lists. Its source page must
+        # keep that picture home. The build skips the real-path lookup for a
+        # file whose name no private record's file carries (#679), so this
+        # proves a link under another name still gets the full check.
+        target = self.archive_root / 'photos' / 'reunion.png'
+        self._seed('photos/reunion.png', 'reunion.png', target)
+        try:
+            os.symlink(target, self.archive_root / 'photos' / 'snapshot.png')
+        except (OSError, NotImplementedError) as e:
+            self.skipTest(f'cannot make a file link here: {e}')
+        self._seed_source('s-8888888888', 'Family album', source_type='photo')
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-8888888888', 'photos/snapshot.png', 'front'))
+        self._run(linked=False)
+        page = self._read('sources/s-8888888888.html')
+        self.assertIn('image kept in the archive', page)
+        self.assertNotIn(site.media_file_name('snapshot.png'), page)
+
     def test_an_entry_that_cannot_be_checked_does_not_reach_a_file_by_name(self):
         # The private source's file sits on a drive that is not plugged in.
         # A file name alone never makes a photo a source's (#622), so the
