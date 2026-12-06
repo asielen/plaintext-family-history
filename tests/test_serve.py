@@ -84,6 +84,11 @@ class _ServeCase(unittest.TestCase):
     def tearDown(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+        # A page build still running on its thread must finish before the
+        # archive copy is deleted under it (WinError 145 on Windows).
+        deadline = time.monotonic() + 120
+        while getattr(self.state, '_build_running', False) and time.monotonic() < deadline:
+            time.sleep(0.05)
         self._tmp.cleanup()
 
     # - request helpers -
@@ -2460,7 +2465,7 @@ class BackgroundBuildTests(_ServeCase):
         switched = []
         real_show = serve._show_new_pages
         with mock.patch.object(serve, '_show_new_pages',
-                               lambda st, out, gen: (switched.append(out), real_show(st, out, gen))):
+                               lambda st, out, *rest: (switched.append(out), real_show(st, out, *rest))):
             s, d, _h = self.req('POST', '/api/reindex', body=b'',
                                 headers={'X-FHA-CSRF': self.state.csrf_token})
             self.assertEqual(s, 200, d)
@@ -2507,6 +2512,105 @@ class BackgroundBuildTests(_ServeCase):
         self.assertEqual(serve._build_wait(self.state), 0)
         self.state._last_build_seconds = 2.0
         self.assertEqual(serve._build_wait(self.state), serve._BUILD_WAIT_SECONDS)
+
+    def test_an_edit_made_outside_serve_during_a_build_is_not_lost(self):
+        import claim as claim_mod
+        cid = self.a_suggested_claim()[0]
+        s, d, _h = self.req('POST', '/api/reindex', body=b'',
+                            headers={'X-FHA-CSRF': self.state.csrf_token})
+        self.assertEqual(s, 200, d)
+        self.req('GET', '/')                 # starts a build, held at the gate
+        self.assertTrue(self.state._build_running)
+        # `fha claim` in a terminal while the pages are being built.
+        result = claim_mod.run_claim(self.root, claim_id=cid, status='accepted')
+        self.assertTrue(result.ok, result.messages)
+        self.wait_for_build()
+        time.sleep(serve._MEMO_TTL + 0.1)
+        # The pages built from before the edit were not taken as current:
+        # either the loop built again, or the next page load does.
+        s, d, _h = self.req('GET', '/review')
+        self.wait_for_build()
+        self.assertFalse(serve.snapshot_is_stale(self.state))
+        s, d, _h = self.req('GET', '/review')
+        self.assertNotIn(f'"claim_id": "{cid}"', d.decode('utf-8'))
+        self.assertGreaterEqual(len(self.builds), 2)
+
+
+class SlowArchiveTests(_ServeCase):
+    """#692 audit: what a large archive's owner sees once builds are known to
+    be slow (`_build_wait` is 0, so no page request waits for one)."""
+    needs_snapshot = True
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.state._last_build_seconds = serve._SLOW_BUILD_SECONDS + 1
+
+    def wait_for_build(self) -> None:
+        deadline = time.monotonic() + 120
+        while self.state._build_running and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(self.state._build_running)
+
+    def test_a_failed_build_is_shown_and_not_started_again_until_something_changes(self):
+        calls = []
+
+        def failing(state, out_dir, ctx):
+            calls.append(out_dir)
+            time.sleep(0.3)
+            return serve.Result(ok=False, exit_code=1).add('error', 'DISK FULL')
+
+        cid = self.a_suggested_claim()[0]
+        with mock.patch.object(serve, '_build_snapshot_pages', failing):
+            s, d, _h = self.post_run('claim.review', {'claim_id': cid, 'status': 'accepted'}, False)
+            self.assertEqual(s, 200, d)
+            answers = []
+            for _ in range(5):
+                answers.append(self.req('GET', '/'))
+                time.sleep(0.8)
+            self.wait_for_build()
+            self.assertEqual(len(calls), 1, 'a failed build must not be started again on reload')
+            s, d, _h = answers[-1]
+            self.assertEqual(s, 503)
+            self.assertIn(b'DISK FULL', d)
+            self.assertIn(b'could not refresh its view', d)
+            # Try again: one more build, and its failure shown again.
+            s, d, _h = self.req('GET', '/?retry=1')
+            self.wait_for_build()
+            self.assertEqual(len(calls), 2)
+            # A change starts a build again on its own.
+            s, d, _h = self.post_run('claim.review', {'claim_id': cid, 'status': 'disputed'}, False)
+            self.assertEqual(s, 200, d)
+            self.req('GET', '/')
+            self.wait_for_build()
+            self.assertEqual(len(calls), 3)
+
+    def test_review_never_reads_the_index_while_a_build_rebuilds_it(self):
+        import claim as claim_mod
+        expected_before = len(serve.gather_review(self.state)['items'])
+        self.assertGreater(expected_before, 0)
+        claims = [i for i in serve.gather_review(self.state)['items'] if i.get('actions') == 'claim']
+        result = claim_mod.run_claim(self.root, claim_id=claims[0]['claim_id'], status='accepted')
+        self.assertTrue(result.ok, result.messages)
+        time.sleep(serve._MEMO_TTL + 0.1)
+        real = index_mod._index_places
+
+        def slow(*a, **kw):
+            time.sleep(3)
+            return real(*a, **kw)
+
+        import re
+        counts = []
+        with mock.patch.object(index_mod, '_index_places', slow):
+            for _ in range(4):
+                s, d, _h = self.req('GET', '/review')
+                self.assertEqual(s, 200)
+                m = re.search(rb'data-wb-counts="review">(\d+)<', d)
+                counts.append(int(m.group(1)))
+                self.assertNotIn(b'the queue is clear', d)
+                time.sleep(0.5)
+            self.wait_for_build()
+        expected = len(serve.gather_review(self.state)['items'])
+        self.assertEqual(counts, [expected] * 4)
 
 
 class StreamedFileTests(_ServeCase):

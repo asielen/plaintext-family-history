@@ -365,6 +365,19 @@ class ServeState:
         self._build_started_mono = 0.0
         self._last_build_result: Result | None = None
         self._last_build_seconds: float | None = None
+        # A build that failed, with what it was built from: (write count,
+        # input listing, Result). While nothing has changed since, the
+        # failure is shown instead of starting the same doomed build again
+        # (`ensure_snapshot`); a change or a "Try again" clears it.
+        self._failed_build: tuple[int, dict, Result] | None = None
+        self._build_inputs: tuple[int, dict] | None = None
+        # The index check and rebuild a page build starts with (step 1 of
+        # `_build_once`). Clear while it runs, so /review and /inbox wait for
+        # it rather than read a half-filled index; `index_lock` is held over
+        # every full index rebuild serve runs, for the same reason.
+        self._index_ready = threading.Event()
+        self._index_ready.set()
+        self.index_lock = threading.RLock()
         # The security token and port the pages on show were built with.
         # Pages left by the previous session are shown at once (with this
         # session's token put in) while fresh ones build; see `_adopt_pages`.
@@ -685,7 +698,8 @@ _SLOW_BUILD_SECONDS = 20.0
 _MAX_BUILDS_PER_RUN = 3
 
 
-def ensure_snapshot(state: ServeState, wait: float | None = None) -> Result | None:
+def ensure_snapshot(state: ServeState, wait: float | None = None, *,
+                    retry: bool = False) -> Result | None:
     """Bring the workbench pages up to date if they are stale. Cheap when
     they are fresh (a scandir staleness probe, then `None` - the common case,
     so most callers need not thread anything through their hot path).
@@ -717,13 +731,28 @@ def ensure_snapshot(state: ServeState, wait: float | None = None) -> Result | No
     snapshot that was never actually written; without this, every workbench
     page would 404 against an empty snapshot dir until the process restarts.
     Callers apply the same `status != 'working-copy'` check to the returned
-    Result before trusting it to serve, for the identical reason."""
+    Result before trusting it to serve, for the identical reason.
+
+    A build that FAILED is kept with what it was built from
+    (`state._failed_build`): until serve writes something or an input
+    changes, every request gets that failure back, and no new build starts.
+    `retry=True` (the "Try again" link on the failure page) starts one anyway."""
     if not snapshot_is_stale(state) and not state.pending_reindex:
         return None
     if wait is None:
         wait = _build_wait(state)
     with state._build_cond:
+        failed = state._failed_build
+        if failed is not None and not state._build_running:
+            if (not retry and failed[0] == state.write_gen
+                    and failed[1] == _snapshot_input_manifest_cached(state)):
+                # The last build failed and nothing has changed since: show
+                # why, rather than start the same build again on every reload.
+                return failed[2]
+            state._failed_build = None
         if not state._build_running:
+            # Page requests read the index once this build has checked it.
+            state._index_ready.clear()
             state._build_running = True
             state._build_started_at = time.time()
             state._build_started_mono = time.monotonic()
@@ -773,6 +802,16 @@ def _build_loop(state: ServeState) -> None:
             status = result.data.get('status') if result is not None else None
             if result is not None and result.ok and status not in ('busy', 'discarded'):
                 state._last_build_seconds = time.monotonic() - started
+            if result is not None and not result.ok and status != 'busy':
+                # Said in the terminal too: the browser may show only the
+                # pages it already has.
+                for m in result.messages:
+                    print(f'fha serve: the workbench pages could not be rebuilt: {m.text}',
+                          file=sys.stderr)
+                inputs = state._build_inputs
+                if inputs is None:
+                    inputs = (state.write_gen, _snapshot_input_manifest(state))
+                state._failed_build = (inputs[0], inputs[1], result)
             rounds += 1
             with state._build_cond:
                 again = (rounds < _MAX_BUILDS_PER_RUN
@@ -809,7 +848,9 @@ def _build_once(state: ServeState) -> Result | None:
     (3) releases it under `state.lock`: an inner use always ends first, which
     is what its per-process re-entry count needs."""
     held = contextlib.ExitStack()
-    with state.lock:
+    state._index_ready.clear()
+    state._build_inputs = None
+    with state.lock, state.index_lock:
         try:
             busy = held.enter_context(heavy_run_lock_or_busy(state.archive_root, 'fha serve'))
             if busy:
@@ -822,6 +863,14 @@ def _build_once(state: ServeState) -> Result | None:
             if not snapshot_is_stale(state):
                 held.close()
                 return None   # another build finished while this one waited
+            # What these pages are built from, listed BEFORE the index is
+            # checked and read: a record edited outside serve from here on
+            # (`fha claim` in a terminal during a long build) then differs
+            # from this listing, and the pages are known not to include it.
+            # Listed after the build, as it was, the edit was taken in and
+            # lost.
+            write_gen = state.write_gen
+            manifest = _snapshot_input_manifest(state)
             # A record edited outside serve (a text editor save, a git checkout)
             # is exactly what makes `snapshot_is_stale` true in the first place -
             # but `run_site` below only WARNS on a stale `.cache/index.sqlite`
@@ -836,9 +885,15 @@ def _build_once(state: ServeState) -> Result | None:
             conn = open_index_db(state.archive_root, ('persons', 'sources', 'claims'), strict=True)
             if conn is None:
                 _full_index_rebuild(state)
+                # The index this build just rebuilt is not an outside change.
+                manifest.update({k: v for k, v in _snapshot_input_manifest(state).items()
+                                 if k.startswith('.cache/')})
             else:
                 conn.close()
-            write_gen = state.write_gen
+            # The pages count as built at this moment: anything changed
+            # after it is newer than they are.
+            stamp = time.time()
+            state._build_inputs = (write_gen, manifest)
             full_reindexes = state._full_reindexes
             # Build in place only when nothing is on show from this folder;
             # otherwise into the other one, so the pages on show stay whole.
@@ -846,6 +901,8 @@ def _build_once(state: ServeState) -> Result | None:
         except BaseException:
             held.close()
             raise
+        finally:
+            state._index_ready.set()
 
     result: Result | None = None
     discarded = False
@@ -866,7 +923,7 @@ def _build_once(state: ServeState) -> Result | None:
                 discarded = state._full_reindexes != full_reindexes
                 if (not discarded and result is not None and result.ok
                         and result.data.get('status') != 'working-copy'):
-                    _show_new_pages(state, out_dir, write_gen)
+                    _show_new_pages(state, out_dir, write_gen, manifest, stamp)
             finally:
                 held.close()
     if discarded:
@@ -877,13 +934,17 @@ def _build_once(state: ServeState) -> Result | None:
     return result
 
 
-def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int) -> None:
-    """Switch to the pages just built in `out_dir` and stamp them current.
-    Caller holds `state.lock`."""
+def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int,
+                    manifest: dict[str, float], stamp: float) -> None:
+    """Switch to the pages just built in `out_dir` and stamp them current
+    as of `stamp`, built from `manifest` (both taken before the build read
+    anything - see `_build_once`). Caller holds `state.lock`."""
     _switch_to(state, out_dir)
     # First line: the building session's token (see snapshot_is_stale);
-    # second: a human-readable build time for anyone poking at .cache.
-    state.marker.write_text(f'{state.csrf_token}\n{time.time()}\n', encoding='utf-8')
+    # second: a human-readable build time for anyone poking at .cache. The
+    # file's time is the build's start, which `snapshot_is_stale` compares.
+    state.marker.write_text(f'{state.csrf_token}\n{stamp}\n', encoding='utf-8')
+    os.utime(state.marker, (stamp, stamp))
     # The token and port these pages carry, kept through saves, so the next
     # session can show them while it builds its own (`_adopt_pages`).
     today = datetime.date.today().isoformat()
@@ -894,13 +955,13 @@ def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int) -> None:
     state.snapshot_built_on = today
     state.pages_built_this_session = True
     state._snapshot_write_gen = write_gen
-    # #48: capture what this rebuild actually saw, so the NEXT
-    # staleness check can catch a deletion (see snapshot_is_stale /
-    # _snapshot_input_manifest). In-memory only - serve's snapshot is
-    # a third freshness scope with no cache file of its own to keep a
-    # manifest beside (unlike index.sqlite/photos.sqlite), and it is
-    # rebuilt from scratch every process start regardless.
-    state._snapshot_manifest = _snapshot_input_manifest(state)
+    # #48: what this rebuild was built from, so the NEXT staleness check
+    # can catch a deletion, or an edit made while it ran (see
+    # snapshot_is_stale / _snapshot_input_manifest). In-memory only -
+    # serve's snapshot is a third freshness scope with no cache file of its
+    # own to keep a manifest beside (unlike index.sqlite/photos.sqlite), and
+    # it is rebuilt from scratch every process start regardless.
+    state._snapshot_manifest = manifest
     with state._memo_lock:
         state._mtime_memo = None
         state._manifest_memo = None
@@ -950,7 +1011,8 @@ def _full_index_rebuild(state: ServeState) -> Result:
     # Counted before it starts: a page build running beside it reads a
     # half-filled index from here on (`_build_once` throws its pages away).
     state._full_reindexes += 1
-    build = index_mod.build_index(state.archive_root, state.fha_config)
+    with state.index_lock:   # /review never reads it half-filled
+        build = index_mod.build_index(state.archive_root, state.fha_config)
     if getattr(build, 'ok', False):
         state.pending_reindex = []
     return build
@@ -1127,13 +1189,18 @@ def _cached_review_data(state: ServeState) -> dict:
     caller waits for the first and takes its answer rather than starting the
     same work over. The key is read BEFORE the gather, so a change that
     lands during it leaves the stored key behind and the next caller gathers
-    again. A gather that fails is not kept."""
+    again. A gather that fails is not kept.
+
+    It first waits for a page build's index check (`state._index_ready`)
+    and never reads during a full index rebuild (`state.index_lock`): the
+    index is emptied and refilled then, and the queue would read as clear."""
+    state._index_ready.wait()
     key = _review_inputs_key(state)
     with state._memo_lock:
         memo = state._review_memo
         if memo is not None and memo[0] == key:
             return memo[1]
-    with state._review_compute_lock:
+    with state._review_compute_lock, state.index_lock:
         key = _review_inputs_key(state)
         with state._memo_lock:
             memo = state._review_memo
@@ -3285,6 +3352,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         parsed = urlsplit(self.path)
         path = parsed.path
+        # The "Try again" link on a failed-rebuild page (`_refuse_failed_rebuild`).
+        retry = 'retry' in parse_qs(parsed.query)
         try:
             if path == '/api/find':
                 self._handle_find(parse_qs(parsed.query))
@@ -3293,10 +3362,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._handle_root_asset(path)
                 return
             if path == '/review':
-                rebuild = ensure_snapshot(self.state)
+                rebuild = ensure_snapshot(self.state, retry=retry)
                 if _snapshot_rebuild_failed(rebuild) and not _snapshot_busy(rebuild):
-                    self._reject(503, f'fha serve could not refresh its view: '
-                                      f'{_snapshot_failure_message(rebuild)}')
+                    self._refuse_failed_rebuild(rebuild, path)
                     return
                 # The whole queue is gathered once per change and kept
                 # (`_cached_review_data`); one page of it is drawn. Its total
@@ -3307,10 +3375,9 @@ class _Handler(BaseHTTPRequestHandler):
                                   review_count=page['total_items'])
                 return
             if path == '/inbox':
-                rebuild = ensure_snapshot(self.state)
+                rebuild = ensure_snapshot(self.state, retry=retry)
                 if _snapshot_rebuild_failed(rebuild) and not _snapshot_busy(rebuild):
-                    self._reject(503, f'fha serve could not refresh its view: '
-                                      f'{_snapshot_failure_message(rebuild)}')
+                    self._refuse_failed_rebuild(rebuild, path)
                     return
                 inbox_data = gather_inbox(self.state)
                 self._render_page('inbox.html', inbox_data, title='Inbox',
@@ -3320,12 +3387,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._not_found()
                 return
             # Static snapshot file.
-            rebuild = ensure_snapshot(self.state)
+            rebuild = ensure_snapshot(self.state, retry=retry)
             busy = _snapshot_busy(rebuild)
             building = _snapshot_building(rebuild)
             if _snapshot_rebuild_failed(rebuild) and not busy:
-                self._reject(503, f'fha serve could not refresh its view: '
-                                  f'{_snapshot_failure_message(rebuild)}')
+                self._refuse_failed_rebuild(rebuild, path)
                 return
             resolved = _resolve_snapshot_request(self.state, path)
             # Only a page carries a session's security token. Style sheets,
@@ -3614,6 +3680,23 @@ class _Handler(BaseHTTPRequestHandler):
                     pass
         finally:
             f.close()
+
+    def _refuse_failed_rebuild(self, rebuild: Result, path: str) -> None:
+        """503 for a page rebuild that failed: what went wrong, in the
+        build's own words, and a "Try again" link. A reload alone does not
+        start the same build again while nothing has changed
+        (`ensure_snapshot`), so the link is how to retry once it is fixed."""
+        lines = [m.text for m in rebuild.messages if m.level == 'error'] or [
+            _snapshot_failure_message(rebuild)]
+        items = ''.join(f'<li>{html_escape(t)}</li>' for t in lines)
+        body = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+                '<title>fha serve</title></head><body style="font:16px/1.5 sans-serif;'
+                'max-width:44em;margin:2em auto;padding:0 1em">'
+                '<h1>fha serve could not refresh its view</h1>'
+                f'<ul>{items}</ul>'
+                '<p>The archive itself is unchanged. Once the problem above is fixed, '
+                f'<a href="{html_escape(path)}?retry=1">try again</a>.</p></body></html>')
+        self._send(503, body.encode('utf-8'), 'text/html; charset=utf-8')
 
     def _render_page(self, template: str, data: dict, *, title: str,
                      review_count: int | None = None, inbox_count: int | None = None) -> None:
