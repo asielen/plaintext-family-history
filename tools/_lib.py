@@ -3534,7 +3534,11 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # 21: places.kind, the registry's `kind:` word (SPEC §15), so the site can
 # say what a place is and group the Places index by it. A v20 index has no
 # column, so bump to force the rebuild.
-INDEX_SCHEMA_VERSION = 21
+# 22: record_privacy, each clean record's privacy markers (`IndexedPrivacyFacts`),
+# so a shared site build stops reading every record for them. A v21 index has
+# no table; it would still be safe (every record is read), only slow, but the
+# bump makes the one rebuild that fills it happen at once.
+INDEX_SCHEMA_VERSION = 22
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -18705,6 +18709,247 @@ def export_place_names(conn: sqlite3.Connection) -> SharedPlaceNames:
 # which also gathers restricted names); both rest on `read_restriction_marker`,
 # so no exporter can read a damaged record as public where another withholds it.
 
+# ── Privacy facts kept in the index ───────────────────────────────────────────
+# A shared site build used to read every person and source record twice just
+# for its privacy markers (`_load_restriction_markers` and `export_privacy`),
+# about half a minute on an archive of 7,000 sources. `fha index` already
+# reads every record, so it keeps what those two readers read from each file
+# in `record_privacy`, and they take it from there.
+#
+# FAIL CLOSED, in four ways. No row is used unless the running tools built
+# the index (`tools_fingerprint`): a row holds what the tools of its day
+# worked out, and after `fha update-tools` a changed rule must not be
+# answered by an older one. A row is kept only for a record that read
+# cleanly: one whose marker could not be read, whose frontmatter or claims
+# would not parse, or whose marker is anything but absent, true/false or a
+# word, gets no row, so the reader reads that file as it always did and says
+# what it always said. A row is used only while the file still has the time
+# and size it had when the row was written (taken before the file was read):
+# an edit that no index update has seen yet, even one that put the old time
+# back, or a file restored from a copy, sends the reader to the file. And a
+# missing table or an unreadable row is the same as no row. So the index can
+# only ever say what a fresh read of the same file by the same tools says;
+# anything it cannot vouch for is read from the record.
+
+RECORD_PRIVACY_TABLE = 'record_privacy'
+
+# The `meta` key a full `fha index` stamps with `tools_fingerprint()`.
+TOOLS_FINGERPRINT_KEY = 'tools_fingerprint'
+
+
+def tools_fingerprint() -> str:
+    """A short hash of the code that reads records into the index
+    (`index.py` and this file). A full rebuild stores it in `meta`. A
+    targeted update run by different tools rebuilds everything, because new
+    tools may read the same file into different rows (`fha update-tools`),
+    and `IndexedPrivacyFacts` trusts no `record_privacy` row the running
+    tools did not write: a row holds values worked out by the code of its
+    day (`person_restricted_names`, `read_record`'s coercion), and a newer
+    rule must not be answered by an older one."""
+    digest = hashlib.sha256()
+    here = Path(__file__).resolve().parent
+    for name in ('index.py', '_lib.py'):
+        try:
+            digest.update((here / name).read_bytes())
+        except OSError:
+            digest.update(name.encode('utf-8'))
+    return digest.hexdigest()[:16]
+
+
+class RecordPrivacyFacts(NamedTuple):
+    """What the privacy readers read from one cleanly-read record file.
+
+    `marker` is the record's own `restricted:` as `read_restriction_marker`
+    returns it (uncoerced: YAML `true` is True), the value `export_privacy`
+    tests; `meta_marker` is the same field as `read_record` gives it
+    (coerced: `'true'`), the value the site tests. `restricted_names` is
+    `person_restricted_names` of the frontmatter. `claim_markers` holds
+    (`str(claim id)`, coerced `restricted:` value) for each claim in the
+    record's claims block that carries one, in file order."""
+    marker: Any
+    meta_marker: Any
+    restricted_names: frozenset
+    claim_markers: tuple
+
+
+def _privacy_scalar(value: Any) -> bool:
+    """A marker value the stored facts may carry: absent, true/false or a
+    word. Anything else (a number, a date, a list) is left to a record read."""
+    return value is None or type(value) in (bool, str)
+
+
+def privacy_stat_key(path: str | Path) -> tuple[int, int] | None:
+    """(modified time in ns, size) of a file, or None when it cannot be read:
+    what a `record_privacy` row is checked against."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def read_record_privacy_facts(path: str | Path, *, stat_key: tuple[int, int] | None = None,
+                              rec: dict | None = None,
+                              ) -> tuple[tuple[int, int], RecordPrivacyFacts] | None:
+    """(the file's `privacy_stat_key`, its privacy facts), or None when the
+    file did not read cleanly enough for the index to vouch for it.
+
+    The key is taken BEFORE the file is read, so an edit made while it is
+    read leaves a different key on disk and the facts are not trusted. The
+    reads are the very ones the privacy readers make (`read_restriction_marker`
+    and `read_record`), so a fact here is what they would have read.
+
+    `fha index` has already read the record, so it passes its `read_record`
+    result as `rec` with the `stat_key` it took before that read, and only
+    the frontmatter is read again here. `rec` without `stat_key` is ignored."""
+    path = Path(path)
+    if stat_key is None:
+        rec = None
+        stat_key = privacy_stat_key(path)
+        if stat_key is None:
+            return None
+    try:
+        marker, trouble = read_restriction_marker(path)
+        if trouble is not None or not _privacy_scalar(marker):
+            return None
+        if rec is None:
+            rec = read_record(path)
+        if rec['undecodable'] or rec['parse_errors']:
+            return None
+        meta = rec['meta']
+        meta_marker = meta.get('restricted')
+        if not _privacy_scalar(meta_marker):
+            return None
+        names = person_restricted_names(meta)
+        if not all(type(n) is str for n in names):
+            return None
+        claims: list[tuple[str, Any]] = []
+        for claim in rec['claims']:
+            if not isinstance(claim, dict):
+                continue
+            value = claim.get('restricted')
+            if value is None:
+                continue
+            if not _privacy_scalar(value):
+                return None
+            claims.append((str(claim.get('id', '')), value))
+    except Exception:   # noqa: BLE001 - anything odd is left to the record read
+        return None
+    return stat_key, RecordPrivacyFacts(marker, meta_marker, frozenset(names), tuple(claims))
+
+
+def record_privacy_row(rel_path: str, path: str | Path, *,
+                       stat_key: tuple[int, int] | None = None,
+                       rec: dict | None = None) -> tuple | None:
+    """The `record_privacy` row `fha index` writes for one record, or None
+    when the record gets none (`read_record_privacy_facts`, which also says
+    what `stat_key` and `rec` are)."""
+    got = read_record_privacy_facts(path, stat_key=stat_key, rec=rec)
+    if got is None:
+        return None
+    (mtime_ns, size), facts = got
+    return (rel_path, mtime_ns, size, json.dumps(facts.marker), json.dumps(facts.meta_marker),
+            json.dumps(sorted(facts.restricted_names)),
+            json.dumps([list(c) for c in facts.claim_markers]))
+
+
+def _decode_privacy_row(row) -> RecordPrivacyFacts | None:
+    """One stored row back as facts, or None if any part of it is not what
+    `record_privacy_row` writes."""
+    _path, _mtime_ns, _size, marker, meta_marker, names, claims = row
+    marker = json.loads(marker)
+    meta_marker = json.loads(meta_marker)
+    names = json.loads(names)
+    claims = json.loads(claims)
+    if not (_privacy_scalar(marker) and _privacy_scalar(meta_marker)
+            and isinstance(names, list) and all(type(n) is str for n in names)
+            and isinstance(claims, list)):
+        return None
+    pairs: list[tuple[str, Any]] = []
+    for item in claims:
+        if not (isinstance(item, list) and len(item) == 2 and type(item[0]) is str
+                and item[1] is not None and _privacy_scalar(item[1])):
+            return None
+        pairs.append((item[0], item[1]))
+    return RecordPrivacyFacts(marker, meta_marker, frozenset(names), tuple(pairs))
+
+
+class IndexedPrivacyFacts:
+    """The index's `record_privacy` rows, checked against the files on disk.
+
+    `get(path)` answers a record's facts only when the index was built by
+    the running tools (its `meta` fingerprint is `tools_fingerprint()`; a
+    full rebuild is the only writer of that stamp, and a targeted update
+    under other tools rebuilds in full, so an index never mixes rows of two
+    versions), the index holds a row for that path, and the file's modified
+    time (to the nanosecond) and size now are exactly the ones stored,
+    and the file still opens; otherwise None, and the caller reads the
+    file. One `os.scandir` walk of people/ and sources/ gives every file's
+    time and size from the folder listings.
+
+    The open matters because a file whose permissions changed after it was
+    indexed keeps its time and size, and its folder still lists it, while a
+    fresh read of it fails and withholds the record (the reader's fail-closed
+    rule for a file it cannot open). Opening it, with nothing read, is the
+    question "can this user read it" answered by the system itself; on
+    Windows `os.access` does not see an ACL deny. About a second for 12,000
+    records, once per build."""
+
+    def __init__(self, conn: sqlite3.Connection, archive_root: str | Path):
+        self._root = Path(archive_root)
+        self._rows: dict[str, tuple] = {}
+        self._keys: dict[str, tuple[int, int]] = {}
+        self._answers: dict[str, RecordPrivacyFacts | None] = {}
+        try:
+            stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
+                                 (TOOLS_FINGERPRINT_KEY,)).fetchone()
+            if stamp is None or stamp[0] != tools_fingerprint():
+                return   # other tools wrote these rows: every record is read
+            rows = conn.execute(
+                'SELECT path, mtime_ns, size, marker, meta_marker, restricted_names, '
+                f'claim_markers FROM {RECORD_PRIVACY_TABLE}').fetchall()
+        except sqlite3.Error:
+            rows = []   # an index from before the table: every record is read
+        for row in rows:
+            self._rows[str(row[0]).replace('\\', '/')] = tuple(row)
+        if not self._rows:
+            return
+        root = Path(archive_root)
+        for top in ('people', 'sources'):
+            # A folder that will not list leaves its files out, so each of
+            # them is read from its file (and fails there, as before).
+            for rel, entry in _scan_md_entries(root / top, on_error=lambda *_a: None):
+                try:
+                    st = entry.stat()
+                except OSError:
+                    continue
+                self._keys[f'{top}/{rel}{entry.name}'] = (st.st_mtime_ns, st.st_size)
+
+    def get(self, rel_path: str) -> RecordPrivacyFacts | None:
+        key = str(rel_path).replace('\\', '/')
+        if key not in self._answers:
+            self._answers[key] = self._answer(key)
+        return self._answers[key]
+
+    def _answer(self, key: str) -> RecordPrivacyFacts | None:
+        row = self._rows.get(key)
+        if row is None:
+            return None
+        now = self._keys.get(key)
+        if (now is None or type(row[1]) is not int or type(row[2]) is not int
+                or now != (row[1], row[2])):
+            return None
+        try:
+            fd = os.open(self._root / key, os.O_RDONLY | getattr(os, 'O_BINARY', 0))
+        except OSError:
+            return None   # it will not open now: the caller's read says so
+        os.close(fd)
+        try:
+            return _decode_privacy_row(row)
+        except Exception:   # noqa: BLE001 - a row that will not decode is no row
+            return None
+
+
 def _export_marker_withholds(value) -> bool:
     """True when a `restricted:` value withholds the record from public output.
 
@@ -18761,7 +19006,8 @@ class ExportPrivacy(NamedTuple):
 
 
 def _export_restricted_person_ids(archive_root: Path, person_paths: dict[str, str],
-                                  unreadable: list[str]) -> set[str]:
+                                  unreadable: list[str],
+                                  facts: 'IndexedPrivacyFacts | None' = None) -> set[str]:
     """Person ids whose record carries a `restricted` marker (any value), or
     whose record could not be read to check (fail closed, #267).
 
@@ -18773,10 +19019,18 @@ def _export_restricted_person_ids(archive_root: Path, person_paths: dict[str, st
     it could not be read, so the export can say so and name the fix. `fha
     index` keeps such a person's row (name `unknown`, `living: unknown`, the
     surname from the filename), so `--include-living` alone would otherwise
-    publish that surname and every fact the index still holds."""
+    publish that surname and every fact the index still holds.
+
+    `facts`, when given, answers for each record the index can vouch for
+    (`IndexedPrivacyFacts`); every other record is read here as before."""
     out: set[str] = set()
     for pid, path in person_paths.items():
         if not path:
+            continue
+        known = facts.get(path) if facts is not None else None
+        if known is not None:
+            if _export_marker_withholds(known.marker):
+                out.add(pid)
             continue
         value, bad = _export_marker(archive_root, path)
         if bad:
@@ -18789,7 +19043,8 @@ def _export_restricted_person_ids(archive_root: Path, person_paths: dict[str, st
 
 
 def _export_restricted_source_ids(conn: sqlite3.Connection, archive_root: Path,
-                                  unreadable: list[tuple[str, str]]) -> set[str]:
+                                  unreadable: list[tuple[str, str]],
+                                  facts: 'IndexedPrivacyFacts | None' = None) -> set[str]:
     """Source ids that are restricted by a free-text type the index missed, or
     whose record could not be read to check (fail closed, #267).
 
@@ -18802,13 +19057,18 @@ def _export_restricted_source_ids(conn: sqlite3.Connection, archive_root: Path,
     (id, path) goes into `unreadable`. Its claims can only be in the index from
     an earlier read (a full build drops a source whose frontmatter fails), so
     the index's `restricted=0` for it is a guess about a file nobody can read
-    now."""
+    now. `facts` is as for `_export_restricted_person_ids`."""
     out: set[str] = set()
     for sid, path, restricted in conn.execute(
             'SELECT id, path, restricted FROM sources').fetchall():
         if restricted:
             continue   # already caught by the SQL filter
         if not path:
+            continue
+        known = facts.get(path) if facts is not None else None
+        if known is not None:
+            if _export_marker_withholds(known.marker):
+                out.add(sid)
             continue
         value, bad = _export_marker(archive_root, path)
         if bad:
@@ -18820,7 +19080,8 @@ def _export_restricted_source_ids(conn: sqlite3.Connection, archive_root: Path,
     return out
 
 
-def _export_restricted_claim_ids(conn: sqlite3.Connection, archive_root: Path) -> set[str]:
+def _export_restricted_claim_ids(conn: sqlite3.Connection, archive_root: Path,
+                                 facts: 'IndexedPrivacyFacts | None' = None) -> set[str]:
     """Claim ids that carry a per-claim `restricted:` marker in their source record.
 
     The claims table stores no claim-level `restricted` column; the flag lives
@@ -18833,11 +19094,19 @@ def _export_restricted_claim_ids(conn: sqlite3.Connection, archive_root: Path) -
     `fha wikitree` both read this set, #438): a claims block that will not
     parse, a file that will not decode, or a frontmatter the marker reader
     refuses. A broken claims block alone withholds only the claims - the
-    source's own frontmatter marker was read and stands (#267 review)."""
+    source's own frontmatter marker was read and stands (#267 review).
+    `facts` is as for `_export_restricted_person_ids`."""
     out: set[str] = set()
     for sid, path, restricted in conn.execute(
             'SELECT id, path, restricted FROM sources').fetchall():
         if restricted or not path:
+            continue
+        known = facts.get(path) if facts is not None else None
+        if known is not None:
+            for raw_id, value in known.claim_markers:
+                cid = normalize_id(raw_id.strip())
+                if cid and _export_marker_withholds(value):
+                    out.add(cid)
             continue
         record_path = archive_root / path
         if not record_path.exists():
@@ -18865,7 +19134,8 @@ def _export_restricted_claim_ids(conn: sqlite3.Connection, archive_root: Path) -
     return out
 
 
-def export_privacy(conn: sqlite3.Connection, archive_root: str | Path) -> ExportPrivacy:
+def export_privacy(conn: sqlite3.Connection, archive_root: str | Path, *,
+                   facts: IndexedPrivacyFacts | None = None) -> ExportPrivacy:
     """Read, once, everything an export must withhold that the index cannot say.
 
     Restricted persons (any value, by-request included) and sources restricted
@@ -18881,17 +19151,25 @@ def export_privacy(conn: sqlite3.Connection, archive_root: str | Path) -> Export
     (SPEC §9), so the survivor's name and facts are withheld too (#304
     review). A merge left half done by hand (`status: merged` with no
     `merged_into:`, lint W140) keeps its claims under its own id, so its
-    marker holds on that id (#575)."""
+    marker holds on that id (#575).
+
+    Each record the index vouches for is answered from its `record_privacy`
+    row (`IndexedPrivacyFacts`, the same answer a read of the file gives);
+    the rest are read from the files. `facts` lets a caller that has already
+    loaded them (the site) pass them in."""
     archive_root = Path(archive_root)
+    if facts is None:
+        facts = IndexedPrivacyFacts(conn, archive_root)
     unreadable_persons: list[str] = []
     unreadable_sources: list[tuple[str, str]] = []
     person_paths = {pid: path for pid, path in conn.execute(
         'SELECT id, path FROM persons').fetchall()}
     restricted_persons = restricted_with_survivors(
-        _export_restricted_person_ids(archive_root, person_paths, unreadable_persons),
+        _export_restricted_person_ids(archive_root, person_paths, unreadable_persons, facts),
         index_merge_survivors(conn))
-    restricted_sources = _export_restricted_source_ids(conn, archive_root, unreadable_sources)
-    restricted_claims = _export_restricted_claim_ids(conn, archive_root)
+    restricted_sources = _export_restricted_source_ids(conn, archive_root, unreadable_sources,
+                                                       facts)
+    restricted_claims = _export_restricted_claim_ids(conn, archive_root, facts)
     return ExportPrivacy(restricted_persons, restricted_sources, restricted_claims,
                          unreadable_persons, unreadable_sources)
 

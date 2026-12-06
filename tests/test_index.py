@@ -1703,8 +1703,8 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # event records (plan 20) bumped 16 -> 17; person_variants leaving out
         # a name marked private in another name field bumped 17 -> 18;
         # places.restricted bumped 18 -> 19; claims.value_org bumped 19 -> 20;
-        # places.kind bumped 20 -> 21.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 21)
+        # places.kind bumped 20 -> 21; record_privacy bumped 21 -> 22.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 22)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(

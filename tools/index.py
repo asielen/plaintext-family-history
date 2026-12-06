@@ -47,7 +47,6 @@ clean index readable rather than corrupting it.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -115,6 +114,11 @@ from _lib import (
     person_file_kind,
     read_events,
     read_record,
+    RECORD_PRIVACY_TABLE,
+    TOOLS_FINGERPRINT_KEY,
+    privacy_stat_key,
+    record_privacy_row,
+    tools_fingerprint,
     resolve_event_links,
     resolve_path,
     resolve_ref,
@@ -521,6 +525,28 @@ CREATE TABLE IF NOT EXISTS event_sources(
 -- on two, and both rows are kept here so the owner can see where.
 CREATE TABLE IF NOT EXISTS event_claims(event_id TEXT, claim_id TEXT);
 
+-- record_privacy: what the shared site's privacy readers (`_lib.export_privacy`,
+-- site `_load_restriction_markers`) read from each person profile and each
+-- source the `restricted` column leaves public, so a site build reads it here
+-- instead of reading every record again (`_lib.IndexedPrivacyFacts`). One row
+-- per record that read cleanly (`_lib.read_record_privacy_facts`); a record
+-- whose marker or claims would not read, or whose marker is not absent,
+-- true/false or a word, has no row and is read from its file. `mtime_ns`
+-- and `size` are the file's, taken before it was read; a row is used only
+-- while the file still has both. JSON text: `marker` as `read_restriction_marker` gives it,
+-- `meta_marker` as `read_record` gives it, `restricted_names` a sorted list,
+-- `claim_markers` a list of [claim id as written, marker] for each claim
+-- that carries one.
+CREATE TABLE IF NOT EXISTS {RECORD_PRIVACY_TABLE}(
+  path TEXT PRIMARY KEY,
+  mtime_ns INTEGER NOT NULL,
+  size INTEGER NOT NULL,
+  marker TEXT NOT NULL,
+  meta_marker TEXT NOT NULL,
+  restricted_names TEXT NOT NULL,
+  claim_markers TEXT NOT NULL
+);
+
 -- notes_fts: full-text search over notes and record prose.
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts
   USING fts5(path, content);
@@ -700,10 +726,38 @@ def _drop_tables(conn: sqlite3.Connection) -> None:
         'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
         'hypothesis_persons', 'citations', 'aliases', 'notes_fts', 'transcripts_fts',
         'events', 'event_people', 'event_sources', 'event_claims',
+        RECORD_PRIVACY_TABLE,
     ]
     for t in tables:
         conn.execute(f'DROP TABLE IF EXISTS {t}')
     conn.commit()
+
+
+def _privacy_row(path: Path, archive_root: Path, stat_key: tuple[int, int] | None,
+                 rec: dict) -> tuple | None:
+    """One record's `record_privacy` row (`_lib.record_privacy_row`), from the
+    `read_record` result the indexer just read and the file's time and size
+    taken before that read (`_lib.privacy_stat_key`). Worked out before the indexer does anything with `rec`."""
+    if rec['undecodable']:
+        return None
+    return record_privacy_row(str(path.relative_to(archive_root)), path,
+                              stat_key=stat_key, rec=rec)
+
+
+def _index_privacy_facts(conn: sqlite3.Connection, path: Path, archive_root: Path,
+                         row: tuple | None = None) -> None:
+    """Replace one record's `record_privacy` row: drop it, then write `row`
+    (`_privacy_row`) when there is one.
+
+    Called from `_index_person` and `_index_source`, the only places a
+    persons or sources row is written, so the full build and every targeted
+    path (update_index, upsert_source, write-through) keep the row in step
+    with the record. A row left behind is never trusted beyond its file's
+    time, but the row a full build writes is the one every path must write."""
+    rel = str(path.relative_to(archive_root))
+    conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?', (rel,))
+    if row is not None:
+        conn.execute(f'INSERT INTO {RECORD_PRIVACY_TABLE} VALUES (?,?,?,?,?,?,?)', row)
 
 
 # ── Alias resolution surface ──────────────────────────────────────────────────
@@ -1180,6 +1234,8 @@ def _index_person(
         return
     if is_template_file(path):
         return   # `_TEMPLATE.*` is a teaching template, not a record
+    _index_privacy_facts(conn, path, archive_root)
+    stat_key = privacy_stat_key(path)   # before the read: see `_privacy_row`
     rec = read_record(path, on_decode_error=on_decode_error)
     if rec['undecodable']:
         # Nothing was read (the build reports it, #68); keep the row the
@@ -1312,6 +1368,8 @@ def _index_person(
                 str(path.relative_to(archive_root)),
             ),
         )
+        _index_privacy_facts(conn, path, archive_root,
+                             _privacy_row(path, archive_root, stat_key, rec))
         # Restricted variants (deadnames, SPEC §18) go into aliases for internal
         # link resolution only. person_variants feeds public rendering paths
         # (WikiTree fold forms, photo name matching, folder brackets), so it
@@ -1477,6 +1535,7 @@ def _index_source(
     survivors: dict[str, str] | None = None,
     text_stats: dict | None = None,
     on_text_warning=None,
+    rec_stat: tuple[int, int] | None = None,
 ) -> None:
     """Index one source markdown file.
 
@@ -1514,12 +1573,20 @@ def _index_source(
     before its deletes, discarding the text, and again right here via a
     fresh `read_record` - so it now does that one read itself and threads
     the parse through. The full-build path passes nothing, reading the file
-    itself here exactly as before.
+    itself here exactly as before. `rec_stat` is the file's time and size
+    taken before that read, which the `record_privacy` row needs
+    (`_privacy_row`).
     """
     if is_template_file(path):
         return   # `_TEMPLATE.*` is a teaching template, not a record
+    _index_privacy_facts(conn, path, archive_root)
+    # The time and size before the read, for `_privacy_row`: the caller's
+    # `rec_stat` with its `rec` (without one its row reads the file afresh).
+    stat_key = rec_stat
     if rec is None:
+        stat_key = privacy_stat_key(path)
         rec = read_record(path, on_decode_error=on_decode_error)
+    privacy_row = _privacy_row(path, archive_root, stat_key, rec)
     if rec['undecodable']:
         return   # nothing was read; the build reports it (#68)
     meta = rec['meta']
@@ -1586,6 +1653,10 @@ def _index_source(
             str(path.relative_to(archive_root)),
         ),
     )
+    # The privacy readers skip a source the `restricted` column already
+    # withholds, so only the others need their markers kept.
+    if not restricted:
+        _index_privacy_facts(conn, path, archive_root, privacy_row)
 
     # Register the source's own resolution surface: the S-id (so `[[S-…]]`
     # resolves) plus any hand-typed `aliases:` stems (`grandmas-album`).
@@ -2965,6 +3036,7 @@ def upsert_source(
     # `read_record`'s own docstring), and the parsed `rec` is threaded
     # through to `_index_source` below instead of re-read there.
     _decode_failed: list[Path] = []
+    rec_stat = privacy_stat_key(found)   # before the read, for `_privacy_row`
     rec = read_record(found, on_decode_error=_decode_failed.append)
     if _decode_failed:
         return 'undecodable'
@@ -3000,6 +3072,8 @@ def upsert_source(
             if source_path:
                 conn.execute('DELETE FROM citations WHERE path=?', (source_path,))
                 conn.execute('DELETE FROM notes_fts WHERE path=?', (source_path,))
+                conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?',
+                             (source_path,))
             conn.execute('DELETE FROM sources WHERE id=?', (sid,))
             conn.execute('DELETE FROM source_files WHERE source_id=?', (sid,))
             conn.execute('DELETE FROM source_people WHERE source_id=?', (sid,))
@@ -3031,7 +3105,8 @@ def upsert_source(
             # row-for-row equivalence contract, round-2 finding 8).
             link_alias_map = _resolve_map_from_aliases(conn, record_types=('P', 'L'))
             _index_source(conn, found, archive_root, fha_config, link_alias_map,
-                          recorder, rec=rec, survivors=_merge_survivors(conn),
+                          recorder, rec=rec, rec_stat=rec_stat,
+                          survivors=_merge_survivors(conn),
                           # A transcript warning is one string, not a parse
                           # error's four arguments: it only marks the index.
                           on_text_warning=lambda _warning: warned.append(True))
@@ -3119,7 +3194,7 @@ def upsert_source(
 # why. Any difference from a full rebuild is a bug here; the equivalence check
 # in tests/index_equivalence.py compares every table row by row.
 
-_TOOLS_FINGERPRINT_KEY = 'tools_fingerprint'
+_TOOLS_FINGERPRINT_KEY = TOOLS_FINGERPRINT_KEY   # `_lib.tools_fingerprint`
 
 # Whether a full rebuild might warn: '0' when the last one gave no warning
 # (no place-coordinate, roots:, folder, encoding or unreadable-record note)
@@ -3446,21 +3521,6 @@ class _FullRebuildNeeded(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
-
-
-def tools_fingerprint() -> str:
-    """A short hash of the code that reads records into the index (this file
-    and `_lib.py`). A full rebuild stores it in `meta`; a targeted update run
-    by different tools rebuilds everything, because new tools may read the
-    same file into different rows (`fha update-tools`)."""
-    digest = hashlib.sha256()
-    here = Path(__file__).resolve().parent
-    for name in ('index.py', '_lib.py'):
-        try:
-            digest.update((here / name).read_bytes())
-        except OSError:
-            digest.update(name.encode('utf-8'))
-    return digest.hexdigest()[:16]
 
 
 def _posix(rel: str | Path) -> str:
@@ -3963,6 +4023,7 @@ def _forget_person_file(conn: sqlite3.Connection, rel: str, fts_rowids) -> None:
         conn.execute('DELETE FROM aliases WHERE canonical_id=?', (pid,))
         conn.execute('DELETE FROM persons WHERE id=?', (pid,))
     conn.execute('DELETE FROM person_files WHERE path=?', (rel,))
+    conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?', (rel,))
     delete_notes_fts_path(conn, fts_rowids, rel)
     _forget_working_answers(conn, (rel,))
 
@@ -3984,6 +4045,7 @@ def _forget_source_file(conn: sqlite3.Connection, rel: str, fts_rowids,
             conn.execute(f'DELETE FROM {table} WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
         transcript_sids.append(sid)
+    conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?', (rel,))
     delete_notes_fts_path(conn, fts_rowids, rel)
 
 
