@@ -85,6 +85,8 @@ library (the project adds no dependency before Jinja2 in M8).
 #    _host_suggest_names       - person names/aliases for the panel's name boxes
 #    _normalize_source_url     - host+path(+clipping_id) identity of a page URL
 #    _host_check_url           - is this page already saved? (sources/ then inbox/)
+#    _host_batch_lists / _host_batch_list_rewrite   the batch downloads' record
+#                                lists in the staging folder: read them, then write back what is left
 #    _host_dispatch / run_host - route one request / serve until EOF
 #
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1907,6 +1909,8 @@ _NATIVE_HOST_PROTOCOL = 1
 # Cap a frame so a garbled length prefix can't make the host allocate wildly; a
 # bundle with a base64 asset or two is a few MB, 64 MiB is comfortable headroom.
 _NATIVE_MAX_FRAME = 64 * 1024 * 1024
+# Chrome's own limit on one message from the host to the browser.
+_NATIVE_ANSWER_MAX = 1024 * 1024
 
 
 def _read_native_message(stream) -> dict | None:
@@ -1933,8 +1937,14 @@ def _read_native_message(stream) -> dict | None:
 
 
 def _write_native_message(stream, obj: dict) -> None:
-    """Write `obj` as one length-prefixed JSON native message and flush."""
+    """Write `obj` as one length-prefixed JSON native message and flush.
+
+    Chrome drops the connection on an answer over 1 MB, so an answer that big
+    is replaced by a plain error the panel can show."""
     data = json.dumps(obj).encode('utf-8')
+    if len(data) > _NATIVE_ANSWER_MAX:
+        data = json.dumps({'ok': False, 'error': 'the answer is too big to send to the browser '
+                           f'({len(data)} bytes; the browser takes at most {_NATIVE_ANSWER_MAX})'}).encode('utf-8')
     stream.write(struct.pack('@I', len(data)))
     stream.write(data)
     stream.flush()
@@ -2272,6 +2282,190 @@ def _host_check_url(archive_root: Path, fha_config: dict, url: str | None) -> di
     return {'ok': True, 'known': False}
 
 
+# ── Record lists for the add-on's batch downloads ────────────────────────────
+#
+# The owner (or an agent working for him) can queue many records at once by
+# writing their addresses into `batch-add*.txt` / `batch-add*.json` at the top
+# of the capture staging folder, instead of pressing a button for every person.
+# The add-on's batch downloads (switched off unless he turned them on in his
+# browser) asks the host for those files, queues what it understands, and then
+# asks the host to write back only the lines it could not understand. The
+# parsing and the queueing live in the add-on (browser-companion/src/lib/
+# capture-batch.js); the host only reads and rewrites the files, because an
+# extension cannot read a folder by itself.
+#
+# A rewrite happens only when the file is byte-for-byte as it was read (its
+# sha256 `stamp`): an agent that appended lines meanwhile keeps them, and the
+# next check reads them. The new text goes to a temp file in the same folder
+# and replaces the list in one step, so a list is never left half-written.
+# `--ingest` sweeps sub-folders only, so these files never reach the inbox.
+
+_BATCH_LIST_RE = re.compile(r'^batch-add.*\.(txt|json)$', re.I)
+# Chrome refuses a host answer over 1 MB, so one list, and the whole answer
+# of one check, stay under this many bytes of the JSON actually sent.
+_BATCH_LIST_ANSWER_CAP = 900_000
+_BATCH_LIST_MAX_FILES = 50
+_BATCH_LIST_TOO_BIG = 'too big to read at once: split it into smaller files'
+_BATCH_LIST_NEXT_CHECK = 'more lists than one check reads; it is read at the next check'
+
+
+def _batch_list_name_ok(name) -> bool:
+    """The one rule for a list's name, shared by the listing and the rewrite
+    so a list that is read can always be written back: a plain file name (no
+    folder, drive or NUL) that starts with batch-add and ends in .txt/.json.
+    Spaces, brackets and accents are fine (`batch-add (1).txt`)."""
+    return (isinstance(name, str) and bool(_BATCH_LIST_RE.fullmatch(name))
+            and not any(c in name for c in '/\\:\0') and Path(name).name == name)
+
+
+def _batch_list_stamp(data: bytes) -> str:
+    """The fingerprint a rewrite is checked against: the bytes, not the mtime,
+    because two quick writes can share an mtime on a coarse filesystem."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _decode_batch_list(data: bytes) -> tuple[str, str | None]:
+    """A list's text, read exactly, line by line: each line as UTF-8, and
+    only a line that is not UTF-8 as Windows text (cp1252, what Notepad and
+    PowerShell 5.1's Add-Content write), else Latin-1, which reads any byte.
+    Line by line because an agent appending Windows text to a UTF-8 list must
+    not garble the lines already there. Never a replacement character: a
+    rewrite would write it into his file. Answers (text, None when all UTF-8,
+    else 'cp1252', 'latin-1' or 'mixed')."""
+    if data.startswith(b'\xef\xbb\xbf'):
+        data = data[3:]
+    parts: list[str] = []
+    seen: set[str] = set()
+    for line in data.splitlines(keepends=True):
+        if line.isascii():  # the same in every one of them
+            parts.append(line.decode('ascii'))
+            continue
+        for enc in ('utf-8', 'cp1252', 'latin-1'):
+            try:
+                parts.append(line.decode(enc))
+            except UnicodeDecodeError:
+                continue
+            seen.add(enc)
+            break
+    if seen <= {'utf-8'}:
+        return ''.join(parts), None
+    other = seen - {'utf-8'}
+    if 'utf-8' in seen or len(other) > 1:
+        return ''.join(parts), 'mixed'
+    return ''.join(parts), other.pop()
+
+
+def _host_batch_lists(fha_config: dict, known=None) -> dict:
+    """The record lists waiting at the top of the staging folder.
+
+    Answers `{ok, folder, files: [{name, text, stamp, encoding?}], skipped:
+    [{name, reason}]}`. A list is read whole or not at all: one too big for a
+    single answer, one that cannot be read, and the lists past the answer's
+    cap are named in `skipped` with the reason, never cut or dropped.
+
+    `known` holds the stamps of lists the panel has already been through
+    and left as they were (his notes, lines not understood): nothing in them
+    can be queued until they change, which changes their stamp. They are
+    left out without counting against the caps, so lists kept in the folder
+    never crowd out a new one ("read at the next check" stays true)."""
+    staging = _resolve_staging_dir(None, fha_config)
+    out: dict = {'ok': True, 'folder': str(staging), 'files': [], 'skipped': []}
+    if not staging.is_dir():
+        return out
+    settled = {s for s in (known or []) if isinstance(s, str)} if isinstance(known, list) else set()
+    used = len(json.dumps(out))
+    for path in sorted(staging.iterdir(), key=lambda p: p.name.lower()):
+        if not _batch_list_name_ok(path.name) or path.is_symlink() or not path.is_file():
+            continue
+        skip = lambda reason: out['skipped'].append({'name': path.name, 'reason': reason})  # noqa: E731
+        try:
+            if path.stat().st_size > _BATCH_LIST_ANSWER_CAP:
+                skip(_BATCH_LIST_TOO_BIG)
+                continue
+            data = path.read_bytes()
+        except OSError as e:
+            skip(f'could not be read ({e.strerror or e})')
+            continue
+        stamp = _batch_list_stamp(data)
+        if stamp in settled:
+            continue
+        if len(out['files']) >= _BATCH_LIST_MAX_FILES:
+            skip(_BATCH_LIST_NEXT_CHECK)
+            continue
+        text, encoding = _decode_batch_list(data)
+        entry = {'name': path.name, 'text': text, 'stamp': stamp}
+        if encoding:
+            entry['encoding'] = encoding
+        # Measured as _write_native_message sends it (JSON, non-ASCII escaped).
+        size = len(json.dumps(entry)) + 2
+        if size > _BATCH_LIST_ANSWER_CAP:
+            skip(_BATCH_LIST_TOO_BIG)
+            continue
+        if used + size + 200 > _BATCH_LIST_ANSWER_CAP:
+            skip(_BATCH_LIST_NEXT_CHECK)
+            continue
+        used += size
+        out['files'].append(entry)
+    return out
+
+
+def _host_batch_list_rewrite(fha_config: dict, msg: dict) -> dict:
+    """Write back what is left of one list, or remove it when nothing is left.
+
+    `msg`: `{name, stamp, text}`; `text` null or blank removes the file. Only
+    a `batch-add*` list at the top of the staging folder is touched, and only
+    while it still has the bytes it had when it was read (`stamp`): otherwise
+    the answer is `{ok: True, changed: True}` and the file is left as it is."""
+    name = msg.get('name')
+    if not _batch_list_name_ok(name):
+        return {'ok': False, 'error': f'not a record list name: {name!r}'}
+    staging = _resolve_staging_dir(None, fha_config)
+    path = staging / name
+    text = msg.get('text')
+    if text is not None and not isinstance(text, str):
+        return {'ok': False, 'error': 'text must be a string or null'}
+
+    def still_as_read() -> bool | None:
+        try:
+            return _batch_list_stamp(path.read_bytes()) == msg.get('stamp')
+        except FileNotFoundError:
+            return None
+
+    try:
+        same = still_as_read()
+        if same is None:
+            return {'ok': True, 'gone': True}
+        if not same:
+            return {'ok': True, 'changed': True}
+        if text is None or not text.strip():
+            path.unlink()
+            return {'ok': True, 'removed': True}
+        # A replacement character the list did not hold would be a letter
+        # lost in reading; one he already had in it is his.
+        replacement = chr(0xFFFD)
+        if text.count(replacement) > _decode_batch_list(path.read_bytes())[0].count(replacement):
+            return {'ok': False, 'error': f'the text for {name} holds a character that could not be read; it is left as it was'}
+        fd, tmp = tempfile.mkstemp(prefix='.batch-add-', suffix='.tmp', dir=str(staging))
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='') as fh:
+                fh.write(text)
+            # Checked again just before the swap: the window in which an
+            # append could still be lost is the replace call alone.
+            if not still_as_read():
+                return {'ok': True, 'changed': True}
+            os.replace(tmp, path)
+            tmp = None
+        finally:
+            if tmp is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+        # The stamp of what is now in the file, so the panel can leave it out
+        # of later checks until he changes it (_host_batch_lists `known`).
+        return {'ok': True, 'written': True, 'stamp': _batch_list_stamp(text.encode('utf-8'))}
+    except OSError as e:
+        return {'ok': False, 'error': f'could not rewrite {name} ({e.strerror or e}); it is left as it was'}
+
+
 def _host_dispatch(archive_root: Path, fha_config: dict, msg: dict) -> dict:
     """Route one native-messaging request to its handler (unknown → clean error)."""
     action = (msg.get('action') or msg.get('type') or '').strip()
@@ -2287,6 +2481,10 @@ def _host_dispatch(archive_root: Path, fha_config: dict, msg: dict) -> dict:
         return _host_suggest_names(archive_root, fha_config, msg.get('q'), limit)
     if action == 'checkUrl':
         return _host_check_url(archive_root, fha_config, msg.get('url'))
+    if action == 'batchLists':
+        return _host_batch_lists(fha_config, msg.get('known'))
+    if action == 'batchListRewrite':
+        return _host_batch_list_rewrite(fha_config, msg)
     return {'ok': False, 'error': f'unsupported action: {action!r}'}
 
 

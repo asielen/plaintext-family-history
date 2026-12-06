@@ -110,6 +110,11 @@
 //   readClippingsList      Newspapers.com: queue the member's own clippings
 //   queueFrom*             fill a queue from a file or a page she has open (a person's
 //                          sources, an Ancestry person's gallery)
+//   importLists / checkLists / addFromPicked
+//                          queue every record a list file names (batch-add*.txt
+//                          or .json: from the download folder through the archive's
+//                          helper, or a file she picks), then take the queued lines
+//                          out of the file
 //   recordManual           a record saved by hand joins its ledger
 //   askClear / clearQueue  "Clear the records still to save", asked first, never
 //                          while a batch runs
@@ -571,6 +576,9 @@
       starting = true;
       let claim;
       try {
+        // Lists waiting in the download folder join the queues first. Never a
+        // reason not to start: a check that fails says so in its own line.
+        await checkLists(true);
         claim = await lease('claim', siteName);
       } catch (e) {
         claim = { ok: false, error: e.message };
@@ -788,8 +796,9 @@
       // (`foundFor`, kept apart from the people every other queueing adds)
       // are ticked on its form, as the panel's "Open it on …" does. A
       // memorial queued only some other way keeps the memorial's own people.
-      if ((siteName === 'newspapers' || siteName === 'findagrave') && Array.isArray(item.foundFor) &&
-          item.foundFor.length) hooks.addPeople(item.foundFor);
+      // A record from a list (`| foundFor: …`) is ticked for its person too,
+      // on any site.
+      if (Array.isArray(item.foundFor) && item.foundFor.length) hooks.addPeople(item.foundFor);
       let out;
       const flag = item.mediaId ? SITE_UI[siteName].mediaPrefillFlag : SITE_UI[siteName].prefillFlag;
       if (!flag || !page.prefill[flag]) {
@@ -1151,6 +1160,277 @@
       await apply(out.site, null, [['manual', out]], false);
     }
 
+    // ── record lists: batch-add*.txt / batch-add*.json ───────────────────────
+    // Many records queued at once from a list (lib/capture-batch.js
+    // parseBatchList says what a list holds), without a button pressed for
+    // every person. With the archive connection on ("File straight into my
+    // archive"), the lists are read from the top of the download folder by
+    // the archive's own helper (`fha capture --host`): when the panel opens,
+    // before each Start, and on "Check for lists to add". Without it, she
+    // picks a list file. Either way:
+    //   - a record already in a queue (whatever became of it), one listed
+    //     twice, and one the archive already holds (Seen It, asked once for
+    //     the whole list) is not queued again;
+    //   - every change goes through the service worker (apply), so a batch
+    //     running meanwhile loses nothing; nothing is downloaded until she
+    //     presses Start;
+    //   - only once every queue took its records is a list file changed: the
+    //     lines dealt with are taken out, the lines not understood stay with
+    //     the reason above them, and a list with nothing left is removed. The
+    //     helper does that only while the file is exactly as read, so lines
+    //     added to it meanwhile are kept for the next check. A file she
+    //     picked cannot be changed from here: she is told what was added.
+    let listsRun = null;
+    // The lists' own controls (kept out of `ui`, which holds one entry per site).
+    const listsUi = {};
+    // The stamps of lists gone through and left holding nothing to queue
+    // (his notes, lines not understood), as this panel last saw them. The
+    // helper leaves them out of the next checks until they change, so lists
+    // kept in the folder never crowd out a new one.
+    const settledLists = new Set();
+    const SETTLED_MAX = 1000;
+
+    function listSay(text, cls) {
+      listsUi.status.textContent = text;
+      listsUi.status.className = 'stage-result' + (cls ? ' ' + cls : '');
+    }
+
+    function listDetail(lines) {
+      const ul = listsUi.detail;
+      ul.textContent = '';
+      const MAX = 200;
+      for (const line of lines.slice(0, MAX)) el('li', { textContent: line }, ul);
+      if (lines.length > MAX) el('li', { textContent: '…and ' + (lines.length - MAX) + ' more.' }, ul);
+      ul.style.display = lines.length ? '' : 'none';
+    }
+
+    function plural(n, one, many) {
+      return n + ' ' + (n === 1 ? one : many);
+    }
+
+    // Queue what `files` ([{ name, text, stamp? }]) list. `canWrite`: the
+    // files are the helper's, and what is left of each is written back.
+    // `skipped`: lists the helper did not read, with the reason.
+    async function importLists(files, canWrite, skipped) {
+      const parsed = files.map((f) => ({ f, p: CB().parseBatchList(f.text, f.name) }));
+      const bySite = {};
+      const seen = new Map();
+      const bad = [];
+      let twice = 0;
+      for (const { f, p } of parsed) {
+        for (const e of p.entries) {
+          if (e.error) {
+            bad.push(f.name + (e.line ? ' line ' + e.line + ': ' + e.raw.trim() : '') + ' (' + e.error + ')');
+            continue;
+          }
+          const k = e.site + ' ' + e.key;
+          const first = seen.get(k);
+          if (first) {
+            twice++;
+            for (const n of e.record.foundFor) if (first.record.foundFor.indexOf(n) < 0) first.record.foundFor.push(n);
+            continue;
+          }
+          seen.set(k, e);
+          (bySite[e.site] = bySite[e.site] || []).push(e);
+        }
+      }
+      // Already in a queue, in any state (done ones included): not queued
+      // again. A person the list names for one still to save is added to it
+      // (`merge`, through the same queueing, which never resets its state),
+      // so the name is ticked when it is saved; one already saved cannot be
+      // ticked any more, and the panel says so.
+      let inQueue = 0;
+      let savedNamed = 0;
+      const fresh = {};
+      const merge = {};
+      for (const siteName of Object.keys(bySite)) {
+        const L = await refresh(siteName);
+        fresh[siteName] = [];
+        merge[siteName] = [];
+        for (const e of bySite[siteName]) {
+          const prev = L.items[e.key];
+          if (!prev) {
+            fresh[siteName].push(e);
+            continue;
+          }
+          inQueue++;
+          const had = Array.isArray(prev.foundFor) ? prev.foundFor : [];
+          if (!e.record.foundFor.some((n) => had.indexOf(n) < 0)) continue;
+          if (CB().isDone(prev)) savedNamed++;
+          else merge[siteName].push(e);
+        }
+      }
+      // Already in the archive: one question to Seen It for them all.
+      let inArchive = 0;
+      let seenNote = '';
+      const asked = [];
+      for (const siteName of Object.keys(fresh)) {
+        for (const e of fresh[siteName]) asked.push([siteName, e, CB().SITES[siteName].seenIt(e.record)]);
+      }
+      if (asked.length) {
+        const r = await hooks.seenItAsk(asked.map((a) => a[2]));
+        if (!r.answered) {
+          seenNote = ' Seen It did not answer (it is not installed, or not in Advanced mode), so the list was not ' +
+            'checked against your archive; the batch still asks about each record before saving it.';
+        } else {
+          for (const [siteName, e, sk] of asked) {
+            if (!r.held[sk]) continue;
+            fresh[siteName] = fresh[siteName].filter((x) => x !== e);
+            inArchive++;
+          }
+        }
+      }
+      // The queues, through the service worker. A failure here throws: no
+      // list file is changed, and the next check queues what is left.
+      const names = files.map((f) => f.name).join(', ');
+      const added = {};
+      const addedLines = [];
+      for (const siteName of Object.keys(fresh)) {
+        const list = fresh[siteName];
+        const send = list.concat(merge[siteName]);
+        if (!send.length) continue;
+        const from = 'list: ' + names.slice(0, 200);
+        const what = 'record list ' + names.slice(0, 200);
+        const op = siteName === 'newspapers'
+          ? ['addFound', send.map((e) => ({ id: e.record.id, url: e.record.url, title: e.record.title,
+            persons: e.record.foundFor, foundFor: e.record.foundFor })), from, what]
+          : ['addRecords', send.map((e) => Object.assign({ persons: e.record.foundFor }, e.record)), from, what];
+        const [n] = await apply(siteName, null, [op], true);
+        added[siteName] = n;
+        inQueue += list.length - n;
+        for (const e of list) addedLines.push('Added: ' + e.address);
+      }
+      const total = Object.values(added).reduce((a, b) => a + b, 0);
+      let text = total
+        ? 'Added ' + plural(total, 'record', 'records') + ' (' + Object.keys(added).filter((s) => added[s])
+          .map((s) => CB().SITES[s].name + ' ' + added[s]).join(', ') + ').'
+        : 'No new records to add.';
+      const skips = [];
+      if (inQueue) skips.push(inQueue + ' already in the queue');
+      if (inArchive) skips.push(inArchive + ' already in your archive');
+      if (twice) skips.push(twice + ' listed twice');
+      if (bad.length) skips.push(plural(bad.length, 'line', 'lines') + ' not understood (listed below)');
+      if (skips.length) text += ' Skipped ' + (skips.length > 1 ? skips.slice(0, -1).join(', ') + ' and ' + skips[skips.length - 1] : skips[0]) + '.';
+      if (total) text += ' Press Start to download them.';
+      if (savedNamed) {
+        text += savedNamed === 1
+          ? ' 1 record was saved before this list named a person for it, so that name is not ticked on it.'
+          : ' ' + savedNamed + ' records were saved before this list named a person for them, so those names are not ' +
+            'ticked on them.';
+      }
+      text += seenNote;
+      for (const s of skipped || []) text += ' ' + s.name + ' was not read: ' + s.reason + '.';
+      if (canWrite) {
+        const left = [];
+        for (const { f, p } of parsed) {
+          // The helper read a list that is not UTF-8 as Windows text (never
+          // with a character lost); whatever it writes back is UTF-8.
+          const windows = f.encoding ? f.name + ' was not saved as UTF-8, so it was read as Windows text' : '';
+          const now = CB().remainingListText(f.text, p);
+          if (now === String(f.text).replace(/^﻿/, '')) {
+            if (windows) left.push(windows + '.');
+            settledLists.add(f.stamp);
+            continue;
+          }
+          const r = await FHA.nativeHost.rewriteBatchList({ name: f.name, stamp: f.stamp, text: now });
+          // What is left holds nothing to queue until he changes it.
+          if (r && r.ok && r.written && r.stamp) settledLists.add(r.stamp);
+          if (!r || !r.ok) left.push(f.name + ' could not be changed (' + ((r && r.error) || 'no answer') + '), so its lines are read again at the next check.');
+          else if (r.changed) left.push(f.name + ' changed while it was read, so it was left as it is; it is read again at the next check.');
+          else if (r.removed) left.push(f.name + ' was emptied and removed.');
+          else if (windows) left.push(windows + '; what is left of it is saved as UTF-8.');
+          if (windows && (!r || !r.ok || r.changed)) left.push(windows + '.');
+        }
+        if (left.length) text += ' ' + left.join(' ');
+        listDetail(bad);
+      } else {
+        for (const { f } of parsed) {
+          if (f.encoding) text += ' ' + f.name + ' was not saved as UTF-8, so it was read as Windows text.';
+        }
+        // A picked file can be deleted only once every line of it is dealt
+        // with; one still holding a line not understood (or not a list at
+        // all) is kept for her to fix.
+        // A file of his notes is kept too: only a file with nothing left in
+        // it (remainingListText null) is offered for deletion.
+        const keep = parsed.filter(({ p }) => p.entries.some((e) => e.error)).map(({ f }) => f.name);
+        const notes = parsed.filter(({ f, p }) => !p.entries.some((e) => e.error) &&
+          CB().remainingListText(f.text, p) !== null).map(({ f }) => f.name);
+        const done = parsed.filter(({ f, p }) => !p.entries.some((e) => e.error) &&
+          CB().remainingListText(f.text, p) === null).map(({ f }) => f.name);
+        text += ' The panel cannot change the files you pick' + (total ? ': the records added are listed below.' : '.');
+        if (keep.length) {
+          text += ' Keep ' + keep.join(', ') + ': fix or save ' + (keep.length === 1 ? 'its' : 'their') +
+            ' lines not understood (listed below) first.';
+        }
+        if (notes.length) text += ' Keep ' + notes.join(', ') + ': ' + (notes.length === 1 ? 'it still holds' : 'they still hold') + ' your notes.';
+        if (done.length) text += ' You can delete ' + done.join(', ') + ' now.';
+        listDetail(bad.concat(addedLines));
+      }
+      listSay(text, bad.length || seenNote ? 'warn' : total ? 'ok' : '');
+    }
+
+    // The lists in the download folder, through the archive's helper. `auto`
+    // (the panel opening, a Start): says nothing when there is nothing to
+    // say. One check at a time; a second asks the first.
+    function checkLists(auto) {
+      if (listsRun) return listsRun;
+      listsRun = (async () => {
+        const nh = FHA.nativeHost;
+        if (!nh || !nh.batchLists || !(await nh.isAvailable())) {
+          if (!auto) {
+            listSay('Lists in the download folder are read only with “File straight into my archive” switched on ' +
+              '(in Settings). Use “Add records from a list file” below instead.', 'warn');
+          }
+          return;
+        }
+        const r = await nh.batchLists(Array.from(settledLists).slice(-SETTLED_MAX));
+        if (!r || !r.ok) {
+          const why = (r && r.error) || 'no answer';
+          listSay(/unsupported action/.test(why)
+            ? 'The archive’s tools are older than this add-on and cannot read the lists. Run fha update-tools in your ' +
+              'archive, then close the panel and open it again.'
+            : 'Could not read the lists in the download folder (' + why + '). Press “Check for lists to add” to try again.', 'warn');
+          return;
+        }
+        if (!r.files.length) {
+          if (!auto || (r.skipped && r.skipped.length)) {
+            listSay('No lists to add in ' + r.folder + ' (a list is a file whose name starts with batch-add and ends ' +
+              'in .txt or .json).' +
+              (r.skipped || []).map((s) => ' ' + s.name + ' was not read: ' + s.reason + '.').join(''));
+          }
+          return;
+        }
+        await importLists(r.files, true, r.skipped);
+      })().catch((e) => {
+        listSay('Could not finish adding the lists: ' + ((e && e.message) || e) + '. The list files are left as they ' +
+          'were; press “Check for lists to add” to try again.', 'error');
+      }).finally(() => {
+        listsRun = null;
+      });
+      return listsRun;
+    }
+
+    // The file picker's way: any number of list files, never changed.
+    async function addFromPicked(input) {
+      const picked = Array.from(input.files || []);
+      if (!picked.length) return;
+      const files = [];
+      // Read as bytes and decoded line by line (lib/capture-batch.js
+      // decodeListBytes), never with File.text(), which would turn Windows
+      // text into replacement characters.
+      for (const f of picked) {
+        const read = f.arrayBuffer ? CB().decodeListBytes(await f.arrayBuffer()) : { text: await f.text(), encoding: null };
+        files.push({ name: f.name, text: read.text, encoding: read.encoding });
+      }
+      input.value = '';
+      try {
+        await importLists(files, false, []);
+      } catch (e) {
+        listSay('Could not finish adding the list: ' + ((e && e.message) || e) + '. Pick it again to add the rest; ' +
+          'records already added are not added twice.', 'error');
+      }
+    }
+
     // ── clearing a queue ─────────────────────────────────────────────────────
     // "Clear the records still to save" removes every record not yet saved
     // (waiting, set aside, saved in part) from one site's queue. The done
@@ -1258,6 +1538,28 @@
         listFailed((e && e.message) || String(e));
       }
     });
+    // Record lists (importLists above): all four sites in one list.
+    {
+      const sec = el('div', { className: 'batch-site' }, box);
+      el('strong', { textContent: 'Lists of records to add' }, sec);
+      el('p', {
+        className: 'mini',
+        textContent: 'A list is a text file in the download folder whose name starts with batch-add ' +
+          '(batch-add.txt, batch-add-hartleys.txt): one record ' +
+          'address per line, from any of the four sites below. Lines starting with # are notes; add ' +
+          '“| foundFor: Name” after an address to tick that person when it is saved.',
+      }, sec);
+      const lists = listsUi;
+      lists.check = tagged(el('button', { type: 'button', textContent: 'Check for lists to add' }, sec), 'lists-check');
+      lists.check.addEventListener('click', () => checkLists(false));
+      const lab = el('label', { className: 'mini', textContent: 'Add records from a list file ' }, sec);
+      lists.file = tagged(el('input', { type: 'file', multiple: true, accept: '.txt,.json,text/plain,application/json' }, lab),
+        'lists-file');
+      lists.file.addEventListener('change', () => addFromPicked(lists.file));
+      lists.status = tagged(el('div', { className: 'stage-result' }, sec), 'lists-status');
+      lists.detail = tagged(el('ul', { className: 'mini' }, sec), 'lists-detail');
+      lists.detail.style.display = 'none';
+    }
     for (const siteName of Object.keys(SITE_UI)) {
       const site = SITE_UI[siteName];
       const u = (ui[siteName] = {});
@@ -1353,6 +1655,8 @@
         if (active && active.site === siteName) continue;
         idleLine(siteName, L);
       }
+      // Lists waiting in the download folder are added as the panel opens.
+      await checkLists(true);
     })().catch(() => {});
 
     return { recordManual, recordSlowDown, run, box };

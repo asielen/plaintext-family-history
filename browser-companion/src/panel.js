@@ -1502,14 +1502,22 @@
   // seenItImage for several keys in one question (a memorial's photos):
   // { key: { where, source? } } for each one the archive holds.
   function seenItHeld(keys) {
+    return seenItAsk(keys).then((r) => r.held);
+  }
+
+  // seenItHeld, and whether Seen It answered at all: { answered, held }.
+  // `answered` is false when Seen It is not installed, is not in Advanced
+  // mode (it then answers `advanced: false` and knows nothing) or is slow:
+  // what the batch's record lists say when they could not ask it.
+  function seenItAsk(keys) {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve({}), SEEN_IT_WAIT_MS);
+      const timer = setTimeout(() => resolve({ answered: false, held: {} }), SEEN_IT_WAIT_MS);
       const done = (v) => {
         clearTimeout(timer);
         resolve(v);
       };
       if (!keys.length) {
-        done({});
+        done({ answered: true, held: {} });
         return;
       }
       try {
@@ -1522,10 +1530,10 @@
             if (st === 'captured') out[key] = { where: 'inbox' };
             else if (st === 'filed' || st === 'processed') out[key] = sid ? { where: 'archive', source: sid } : { where: 'archive' };
           }
-          done(out);
+          done({ answered: !!ok && r.advanced !== false, held: out });
         });
       } catch (e) {
-        done({});
+        done({ answered: false, held: {} });
       }
     });
   }
@@ -4553,7 +4561,7 @@
 
   function batchHooks() {
     return {
-      state, getTab, sendToTab, injectContent, queryActiveTab, seenItHeld, describeSameImage,
+      state, getTab, sendToTab, injectContent, queryActiveTab, seenItHeld, seenItAsk, describeSameImage,
       readPage: batchReadPage,
       capture: (expectKey) => runCapture({ batch: { expectKey } }),
       // The people a batch entry was queued for (a clipping found on

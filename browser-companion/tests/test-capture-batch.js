@@ -1031,3 +1031,140 @@ test('clearing the queue goes through the one writer, and is refused while a bat
   assert.strictEqual(r.results[0].total, 4);
   assert.deepStrictEqual(mem.data.ancBatchLedger.order, ['90001:1']);
 });
+
+// ── record lists (batch-add*.txt / .json) ────────────────────────────────────
+
+const LIST = [
+  '# The Hartleys of Fairview',
+  'https://www.ancestry.com/search/collections/90001/records/1000001 | foundFor: Calvin Hartley',
+  'https://www.ancestry.com/discoveryui-content/view/1000002:90001',
+  'https://search.ancestry.com/cgi-bin/sse.dll?indiv=1&dbid=90002&h=2000001',
+  'https://www.ancestry.com/mediaui-viewer/tree/111/person/222/media/0a1b2c3d-1111-2222-3333-444455556666?x=1',
+  'https://www.familysearch.org/ark:/61903/1:1:hrt1-cen2 | foundFor: p-7q2x9c4m1',
+  'www.findagrave.com/memorial/900000001/calvin-hartley | title: Calvin’s grave',
+  'https://www.newspapers.com/article/fairview-gazette-hartley-wedding/303/',
+  '',
+  '# not records',
+  'https://www.familysearch.org/ark:/61903/3:1:S3HT-1234-567',
+  'https://www.ancestry.co.uk/search/collections/90001/records/1000001',
+  'https://www.newspapers.com/image/12345/',
+  'just some words',
+  'https://www.findagrave.com/memorial/900000002 | born: 1850',
+].join('\r\n');
+
+test('parseBatchList: every site’s record address to its checked id, with foundFor and title; the rest said why', () => {
+  const { json, entries } = CB.parseBatchList(LIST, 'batch-add.txt');
+  assert.strictEqual(json, false);
+  const ok = entries.filter((e) => !e.error).map((e) => [e.line, e.site, e.key, e.record.foundFor, e.record.title]);
+  assert.deepStrictEqual(ok, [
+    [2, 'ancestry', '90001:1000001', ['Calvin Hartley'], ''],
+    [3, 'ancestry', '90001:1000002', [], ''],
+    [4, 'ancestry', '90002:2000001', [], ''],
+    [5, 'ancestry', 'med:0a1b2c3d-1111-2222-3333-444455556666', [], ''],
+    [6, 'familysearch', 'HRT1-CEN2', ['p-7q2x9c4m1'], ''],
+    [7, 'findagrave', '900000001', [], 'Calvin’s grave'],
+    [8, 'newspapers', '303', [], ''],
+  ]);
+  // Nothing is stored as given: the batch builds each address from the id.
+  const fag = entries.find((e) => e.site === 'findagrave');
+  assert.strictEqual(CB.SITES.findagrave.urlOf(fag.record), 'https://www.findagrave.com/memorial/900000001/calvin-hartley');
+  const med = entries.find((e) => e.key.startsWith('med:'));
+  assert.strictEqual(CB.SITES.ancestry.urlOf(med.record),
+    'https://www.ancestry.com/mediaui-viewer/tree/111/person/222/media/0a1b2c3d-1111-2222-3333-444455556666');
+  const bad = entries.filter((e) => e.error).map((e) => e.line);
+  assert.deepStrictEqual(bad, [11, 12, 13, 14, 15]);
+  for (const e of entries.filter((x) => x.error)) assert.ok(e.error.length > 20, e.error);
+  assert.match(entries.find((e) => e.line === 11).error, /not an indexed record/);
+  assert.match(entries.find((e) => e.line === 12).error, /ancestry\.com only/);
+  assert.match(entries.find((e) => e.line === 13).error, /not a clipping/);
+  assert.match(entries.find((e) => e.line === 15).error, /foundFor/);
+});
+
+test('parseBatchList: the JSON form, and a JSON file that is not a list', () => {
+  const { json, entries } = CB.parseBatchList(JSON.stringify([
+    { url: 'https://www.findagrave.com/memorial/900000001', foundFor: ['Calvin Hartley', 'p-7q2x9c4m1'] },
+    { url: 'https://www.familysearch.org/ark:/61903/1:1:HRT1-CEN2', title: 'Census' },
+    { title: 'no address' },
+    'https://www.findagrave.com/memorial/900000003',
+  ]), 'batch-add.json');
+  assert.strictEqual(json, true);
+  assert.deepStrictEqual(entries.map((e) => (e.error ? 'x' : e.key)), ['900000001', 'HRT1-CEN2', 'x', '900000003']);
+  assert.deepStrictEqual(entries[0].record.foundFor, ['Calvin Hartley', 'p-7q2x9c4m1']);
+  const broken = CB.parseBatchList('[{"url": ', 'batch-add.json');
+  assert.strictEqual(broken.entries.length, 1);
+  assert.match(broken.entries[0].error, /not a JSON list/);
+  // Left exactly as it is: nothing in it was understood.
+  assert.strictEqual(CB.remainingListText('[{"url": ', broken), '[{"url": ');
+});
+
+test('remainingListText: only the lines not understood stay, each with its reason; comments go with their lines', () => {
+  const left = CB.remainingListText(LIST, CB.parseBatchList(LIST, 'batch-add.txt'));
+  const lines = left.split('\r\n');
+  assert.strictEqual(lines[0], '# The Hartleys of Fairview', 'the heading at the top of the list is kept');
+  assert.strictEqual(lines[2], '# not records', 'the owner’s comment above a line that stays is kept');
+  assert.ok(!left.includes('records/1000001 |'), 'a queued line is taken out');
+  assert.strictEqual(lines.filter((l) => l.startsWith(CB.LIST_NOT_UNDERSTOOD)).length, 5);
+  assert.ok(left.includes('just some words'));
+  assert.ok(left.endsWith('\r\n'), 'the file keeps its own line ending');
+  // Checked again: the reason is replaced, never stacked.
+  assert.strictEqual(CB.remainingListText(left, CB.parseBatchList(left, 'batch-add.txt')), left);
+  // Everything understood, its note with it: nothing is left.
+  const all = 'https://www.findagrave.com/memorial/8\n# a note\nhttps://www.findagrave.com/memorial/9\n';
+  assert.strictEqual(CB.remainingListText(all, CB.parseBatchList(all, 'batch-add.txt')), null);
+  // JSON: the items not understood, each with the reason.
+  const j = JSON.stringify([{ url: 'https://www.findagrave.com/memorial/9' }, { url: 'https://example.com/x', foundFor: 'Ann' }]);
+  const jl = JSON.parse(CB.remainingListText(j, CB.parseBatchList(j, 'batch-add.json')));
+  assert.strictEqual(jl.length, 1);
+  assert.strictEqual(jl[0].url, 'https://example.com/x');
+  assert.match(jl[0].notUnderstood, /not an address the batch can save/);
+});
+
+test('remainingListText: his notes are kept, unless one sits directly on a line that went (audit F2)', () => {
+  const left = (t) => CB.remainingListText(t, CB.parseBatchList(t, 'batch-add.txt'));
+  // A file of notes alone, and notes below the last address, stay as written.
+  const notes = '# only a note\n\n';
+  assert.strictEqual(left(notes), notes);
+  const below = 'https://www.findagrave.com/memorial/8\n# Calvin\nhttps://www.findagrave.com/memorial/9\n\n' +
+    '# still to find: Harriet’s grave\n';
+  assert.strictEqual(left(below), '# still to find: Harriet’s grave\n');
+  // A note parted from the address by a blank line is his, not the address's.
+  const parted = '# Hartley research, December\n\nhttps://www.findagrave.com/memorial/9\n';
+  assert.strictEqual(left(parted), '# Hartley research, December\n');
+  // A note directly above a queued line goes with it; the file is removed
+  // only when nothing but blank space would be left.
+  assert.strictEqual(left('https://www.findagrave.com/memorial/8\n# for Calvin\n# and Ann\n' +
+    'https://www.findagrave.com/memorial/9\n\n\n'), null);
+  // Notes between lines that went and a line not understood keep their place.
+  const mixed = 'https://www.findagrave.com/memorial/8\n# A\nhttps://www.findagrave.com/memorial/9\n# keep me\n\n' +
+    'not an address\n# tail\n';
+  const why = CB.parseBatchList(mixed, 'batch-add.txt').entries.find((e) => e.error).error;
+  assert.strictEqual(left(mixed), '# keep me\n\n' + CB.LIST_NOT_UNDERSTOOD + ' ' + why + '\nnot an address\n# tail\n');
+  assert.strictEqual(left(left(mixed)), left(mixed), 'a second check changes nothing');
+});
+
+test('remainingListText: a heading at the top of a list stays, with or without a blank line under it (re-audit B)', () => {
+  const left = (t) => CB.remainingListText(t, CB.parseBatchList(t, 'batch-add.txt'));
+  assert.strictEqual(left('# Hartleys of Fairview\n# December\nhttps://www.findagrave.com/memorial/9\n'),
+    '# Hartleys of Fairview\n# December\n');
+  assert.strictEqual(left('# Hartleys of Fairview\n\nhttps://www.findagrave.com/memorial/9\n'), '# Hartleys of Fairview\n');
+  // A heading left alone is kept as it is at the next check.
+  assert.strictEqual(left('# Hartleys of Fairview\n'), '# Hartleys of Fairview\n');
+});
+
+test('remainingListText: a reason above a first line he then fixes goes with it (second re-audit 1)', () => {
+  const left = (t) => CB.remainingListText(t, CB.parseBatchList(t, 'batch-add.txt'));
+  const first = left('ww.bogus/123\nhttps://www.findagrave.com/memorial/9\n');
+  assert.ok(first.startsWith(CB.LIST_NOT_UNDERSTOOD), first);
+  // He fixes the first line in place; the next check queues it.
+  const fixed = first.replace('ww.bogus/123', 'https://www.findagrave.com/memorial/8');
+  assert.strictEqual(left(fixed), null);
+  // A heading above the reason stays; the stale reason does not.
+  assert.strictEqual(left('# Hartleys\n' + fixed), '# Hartleys\n');
+});
+
+test('parseBatchList: a JSON list of plain addresses is read as one of { url }', () => {
+  const t = JSON.stringify(['https://www.findagrave.com/memorial/9', 'https://example.com/x']);
+  const p = CB.parseBatchList(t, 'batch-add.json');
+  assert.deepStrictEqual(p.entries.map((e) => (e.error ? 'x' : e.key)), ['9', 'x']);
+  assert.deepStrictEqual(JSON.parse(CB.remainingListText(t, p)).map((o) => o.url), ['https://example.com/x']);
+});

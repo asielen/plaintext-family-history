@@ -405,7 +405,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "c9c71629aaf63203de9b0ababad102debc2649dfa0fa1a58b6686f8adbd1a1b9",
+      "sha256": "535de64cee773fca20e14269878b2ad61abb0351468816237e8117e40bac240b",
       "spec_version": "2.65",
       "src": "browser-companion/manifest.json"
     },
@@ -433,7 +433,7 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "0be20dadd4896ae2296aaa180df6f97a65c2d2d6495658dddf512896d56667a4",
+      "sha256": "cd8f5e207a8724890f5aa6df11e9952f358d216ade80c2689e93c60d833111fa",
       "spec_version": "2.65",
       "src": "browser-companion/src/batch.js"
     },
@@ -489,7 +489,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-batch.js",
       "category": "operating",
-      "sha256": "613cea6ba59b42035a914799db9bcf0f06e048ac4bbe5687dca23ced1a308090",
+      "sha256": "0905682a8182f31b5680ce587b581f27ac39fdd3d3c5a6ba73c87ad70d6104bf",
       "spec_version": "2.65",
       "src": "browser-companion/src/lib/capture-batch.js"
     },
@@ -545,7 +545,7 @@
     {
       "path": ".fha/browser-companion/src/lib/native-host.js",
       "category": "operating",
-      "sha256": "b548540405848cf98e7ff8ec11a2efab625a57edc79041f94d02c7586319d928",
+      "sha256": "b6b962f9643b26b78f6a3e09b8dfd66b738e6281205a63887c183531ba6acd8d",
       "spec_version": "2.65",
       "src": "browser-companion/src/lib/native-host.js"
     },
@@ -615,7 +615,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "f775aadee13eeeba6ef7a0248890bace8d6c3fc8bcada75474875a2c43e9fc49",
+      "sha256": "6b95b5310e969af5deddbdad3a310b168dbac7314af1953aa37787353176a01b",
       "spec_version": "2.65",
       "src": "browser-companion/src/panel.js"
     },
@@ -776,7 +776,7 @@
     {
       "path": ".fha/tools/capture.py",
       "category": "operating",
-      "sha256": "a68ce6732611efa10770cbf2c083188b1c4ed8b83e3306fcdb15705c424ff2cf",
+      "sha256": "e74584d2c0c07d7b7c956e32ea43103831069a5a84f0f1dbe212c91e714c3daa",
       "spec_version": "2.65",
       "src": "tools/capture.py"
     },
