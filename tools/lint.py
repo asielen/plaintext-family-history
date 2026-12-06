@@ -57,6 +57,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import marshal
 import os
 import posixpath
 import contextlib
@@ -504,6 +505,8 @@ configure_utf8_stdout()
 #    _texts_at_ref               : those files' text at the ref, in one git call (removed IDs)
 #    _changed_scope / _in_changed_scope: the files a --changed report keeps
 #                                   (changed ones and the records they link to or from)
+#    _UnchangedRecords           : records of files unchanged since the ref, kept
+#                                   in .cache under their blob id (--changed)
 #    run_lint                    - orchestrates both passes; returns a Result
 #    _cmd_lint                   - render a lint Result (human text or --json) → exit code
 #    register                    - attach 'lint' to the main fha parser
@@ -699,6 +702,38 @@ class Registry:
         # `fha lint --timings`. `lap` closes the family that just finished.
         self.timings: dict[str, float] = {}
         self._lap_mark = time.perf_counter()
+
+        # `fha lint --changed`: the `_path_key` spellings of the files the
+        # report keeps (`_changed_scope`), set once the walk has read every
+        # record; None for a full report. A check whose findings all land on
+        # one record's file asks `reports_on` and skips the records the
+        # report would drop anyway (see "What --changed runs" above
+        # `_git_changed_files`).
+        self.report_scope: set[str] | None = None
+        self._reports_on_seen: dict[str, bool] = {}
+        # A narrowed run keeps the texts the walk read (str(path) ->
+        # (frontmatter, body), or (text,) for a notes file), so working out
+        # the scope does not read every record a second time. None otherwise.
+        self.record_texts: dict[str, tuple[str, ...]] | None = None
+        # A narrowed run's one-file checks that wait for the scope:
+        # (path, check) in the order the walk met them (`_defer_or_run`).
+        self.deferred_checks: list[tuple[Path, Any]] | None = None
+        # A narrowed run's records for files unchanged since the ref.
+        self.unchanged_records: _UnchangedRecords | None = None
+
+    def reports_on(self, path: Path | str) -> bool:
+        """Whether this run's report keeps a finding on `path`: always, for a
+        full lint; for `--changed`, the rule the final filter applies
+        (`_in_changed_scope`). Only for findings whose code is not in
+        `_ALWAYS_KEPT_WITH_CHANGED`, which the filter keeps wherever they are."""
+        if self.report_scope is None:
+            return True
+        key = str(path)
+        kept = self._reports_on_seen.get(key)
+        if kept is None:
+            kept = _in_changed_scope(path, self.archive_root, self.report_scope)
+            self._reports_on_seen[key] = kept
+        return kept
 
     def lap(self, family: str) -> None:
         """Charge the time since the last lap to `family` (`--timings`).
@@ -1014,11 +1049,14 @@ def _check_obsidian_links(registry: Registry, findings: list[Finding]) -> None:
         base = registry.archive_root / sub
         if not base.is_dir():
             continue
+        # One file's links are reported on that file only, so `--changed`
+        # reads only the files its report keeps.
         files += [path for path in sorted(walk_files(base, suffix='.md'))
-                  if not (is_template_file(path) or _is_generated_file(path))]
+                  if registry.reports_on(path)
+                  and not (is_template_file(path) or _is_generated_file(path))]
     # A place page's prose takes links like any record (SPEC §15); its lists
     # are skipped by the rewrite itself, as every GENERATED region is.
-    files += [path for path, _text in registry.place_pages]
+    files += [path for path, _text in registry.place_pages if registry.reports_on(path)]
     for path in files:
         try:
             text = read_text_exact(path)
@@ -1698,6 +1736,8 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             text = read_text_or_report(path, on_decode_error=on_decode_error)
             if text is None:
                 continue
+            if registry.record_texts is not None:
+                registry.record_texts[str(path)] = (text,)
             _collect_token_refs(text, path, registry)
             # Collect H-ids from notes
             for m in ID_RE.finditer(text):
@@ -1729,6 +1769,38 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             f'({where}). Each guess needs its own h-id, or the tools show only one '
             'of them. Keep it on one entry and give the other a new id '
             '(`fha id mint H`).'))
+
+
+def _read_walk_record(registry: Registry, path: Path) -> dict:
+    """The walk's read of one person or source file: from disk, or, in a
+    narrowed `--changed` run, from the records kept for files unchanged
+    since the ref (`_UnchangedRecords`)."""
+    if registry.unchanged_records is not None:
+        return registry.unchanged_records.read(path, registry.note_undecodable)
+    return read_record(path, on_decode_error=registry.note_undecodable)
+
+
+def _keep_text(registry: Registry, path: Path, rec: dict) -> None:
+    """Keep a record's text for a narrowed run's scope (`Registry.record_texts`)."""
+    if registry.record_texts is not None:
+        registry.record_texts[str(path)] = (rec.get('frontmatter') or '',
+                                            rec.get('body') or '')
+
+
+def _defer_or_run(registry: Registry, path: Path, check) -> None:
+    """Run a one-file check on `path` now, or, in a narrowed `--changed`
+    run, once the scope is known and only if the report keeps `path`.
+
+    Only for a slow check that reads nothing but this one file and what the
+    walk had already read before it (the people, for a source), and writes
+    nothing but findings on `path` whose codes are not in
+    `_ALWAYS_KEPT_WITH_CHANGED`: skipping it then drops only findings the
+    report would drop. The deferred checks still run in the walk's order, so
+    the findings come out as they did."""
+    if registry.deferred_checks is None:
+        check()
+    else:
+        registry.deferred_checks.append((path, check))
 
 
 def _register_unread_record_id(path: Path, registry: Registry) -> None:
@@ -1768,7 +1840,7 @@ def _process_person_file(path: Path, registry: Registry,
     """
     if is_template_file(path):
         return None   # `_TEMPLATE.*` is a teaching template, not a record
-    rec = read_record(path, on_decode_error=registry.note_undecodable)
+    rec = _read_walk_record(registry, path)
     if rec.get('undecodable'):
         # The file's bytes are not UTF-8, so nothing below was read from it
         # (#68). Returning here rather than checking an empty record is the
@@ -1784,8 +1856,9 @@ def _process_person_file(path: Path, registry: Registry,
     # Parse errors → E010
     for code, msg in rec['parse_errors']:
         findings.append(Finding('E', code, path, msg))
-    _check_frontmatter_text_cut_by_hash(path, rec.get('frontmatter') or '',
-                                        PERSON_FREE_TEXT_FIELDS, findings, 'person')
+    _keep_text(registry, path, rec)
+    _defer_or_run(registry, path, lambda: _check_frontmatter_text_cut_by_hash(
+        path, rec.get('frontmatter') or '', PERSON_FREE_TEXT_FIELDS, findings, 'person'))
 
     pid_raw = str(meta.get('id', ''))
     pid = normalize_id(pid_raw)
@@ -2375,13 +2448,14 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
     """Process one source file into the registry, with file-level checks."""
     if is_template_file(path):
         return   # `_TEMPLATE.*` is a teaching template, not a record
-    rec = read_record(path, on_decode_error=registry.note_undecodable)
+    rec = _read_walk_record(registry, path)
     if rec.get('undecodable'):
         # Same as the person walk above: an unread source is reported as
         # unread (W128), never linted as an empty one (#68).
         _register_unread_record_id(path, registry)
         return
     meta = rec['meta']
+    _keep_text(registry, path, rec)
     registry.source_file_lists.append((path, meta))   # W183/W184 ownership
 
     for code, msg in rec['parse_errors']:
@@ -2516,10 +2590,11 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
                     f'DNA source file must be under documents/dna/: {fpath!r}'))
 
     _check_ai_passes(meta, rec.get('body') or '', path, findings)
-    _check_people_name_comments(path, registry, findings)
-    _check_claim_text_cut_by_hash(path, rec.get('body') or '', findings)
-    _check_frontmatter_text_cut_by_hash(path, rec.get('frontmatter') or '',
-                                        SOURCE_FREE_TEXT_FIELDS, findings, 'source')
+    _defer_or_run(registry, path, lambda: (
+        _check_people_name_comments(path, registry, findings),
+        _check_claim_text_cut_by_hash(path, rec.get('body') or '', findings),
+        _check_frontmatter_text_cut_by_hash(path, rec.get('frontmatter') or '',
+                                            SOURCE_FREE_TEXT_FIELDS, findings, 'source')))
     _check_main_file_mark(meta, path, findings)
 
     # E014: source_date EDTF check (forgiving: loose-but-clear → W109 suggestion)
@@ -3828,6 +3903,8 @@ def _check_relationship_guesses(
         if not isinstance(block, list) or not block or pid in survivors:
             continue
         path = _profile_path_for(registry, pid)
+        if not registry.reports_on(path):
+            continue    # W155 is on this person's own record
         sourced_ties = {relationship_tie_key(e, resolve) for e in block
                         if _entry_is_settled(registry, e, pid, alias_map)}
         sourced_ties.discard(None)
@@ -3892,8 +3969,12 @@ def _check_claimless_duplicates(
         block = registry.person_meta[pid].get('relationships')
         if not isinstance(block, list) or len(block) < 2 or pid in survivors:
             continue
-        positions = claimless_duplicate_entries(block, resolve)
         path = _profile_path_for(registry, pid)
+        if not registry.reports_on(path):
+            # W160 is on this person's own record. The pids the fix mode
+            # reads are not collected either, but a narrowed run never fixes.
+            continue
+        positions = claimless_duplicate_entries(block, resolve)
         for n in sourced_duplicate_entries(block, resolve):
             entry = block[n]
             role = str(entry.get('type') or '').strip() or 'relationship'
@@ -3937,7 +4018,7 @@ def _check_claimless_duplicates(
 
 
 def _kin_claims_by_person(
-    registry: Registry, alias_map: dict[str, str],
+    registry: Registry, alias_map: dict[str, str], wanted: set[str] | None = None,
 ) -> dict[str, list[tuple[str, str, list[tuple[str, str, str, str]]]]]:
     """P-id -> [(C-id, entry type, owed entries)] for every accepted kin
     claim naming that person, in archive order: the reverse half of W115,
@@ -3951,7 +4032,10 @@ def _kin_claims_by_person(
     read once here, labelled for each of those people by
     `_person_reconcilable_role_label` (the same rule as before) and filed
     under them. Each list keeps the order the claims sit in the archive, so
-    the findings come out in the order they always did."""
+    the findings come out in the order they always did.
+
+    `wanted` (a narrowed `--changed` run) limits the lists to those people:
+    each one's list is the same as it would be in the full map."""
     by_person: dict[str, list[tuple[str, str, list[tuple[str, str, str, str]]]]] = {}
     for claims in registry.source_claims.values():
         for claim in claims:
@@ -3969,6 +4053,8 @@ def _kin_claims_by_person(
                     named.update(dict.fromkeys(sorted(_role_pids(claim, role_name, alias_map))))
             owed_all: list[tuple[str, str, str, str]] | None = None
             for pid in named:
+                if wanted is not None and pid not in wanted:
+                    continue
                 label = _person_reconcilable_role_label(claim, pid, alias_map)
                 if label is not None:
                     if owed_all is None:
@@ -3976,6 +4062,21 @@ def _kin_claims_by_person(
                     by_person.setdefault(pid, []).append(
                         (cid, label, [o for o in owed_all if o[0] == pid]))
     return by_person
+
+
+def _names_reported_person(registry: Registry, block: list, alias_map) -> bool:
+    """Whether any entry in a `relationships:` block names a person whose
+    record this run reports on, read as `_check_relationships_reconciliation`
+    reads `to:` (through the alias map and any merge). Over-answering yes
+    only costs time; the report is filtered anyway."""
+    for entry in block:
+        if not isinstance(entry, dict) or not entry.get('to'):
+            continue
+        other = resolve_ref(str(entry.get('to', '')), alias_map)
+        other = through_survivors(normalize_id(other), alias_map) if other else None
+        if other and registry.reports_on(_profile_path_for(registry, other)):
+            return True
+    return False
 
 
 def _check_relationships_reconciliation(
@@ -4015,6 +4116,13 @@ def _check_relationships_reconciliation(
             # tombstone's leftovers for cleanup instead (#304 review).
             continue
         profile_path = _profile_path_for(registry, pid)
+        # A narrowed `--changed` run: W115 is on this person's record, W116
+        # on the record of the person an entry names. A person whose record
+        # the report drops is still read for the W116s it owes a record the
+        # report keeps, but not checked the other way.
+        own = registry.reports_on(profile_path)
+        if not own and not _names_reported_person(registry, block, alias_map):
+            continue
         referenced_cids: set[str] = set()
 
         for entry in block:
@@ -4107,8 +4215,14 @@ def _check_relationships_reconciliation(
                 _check_reciprocity(registry, findings, pid, other_pid, role, matched_claims, alias_map)
 
         # Reverse: an opted-in block should apply every accepted kin claim that names this person.
+        if not own:
+            continue
         if kin_claims_by_person is None:
-            kin_claims_by_person = _kin_claims_by_person(registry, alias_map)
+            kin_claims_by_person = _kin_claims_by_person(
+                registry, alias_map,
+                None if registry.report_scope is None else
+                {p for p in registry.person_meta
+                 if registry.reports_on(_profile_path_for(registry, p))})
         for cid, label, owed in kin_claims_by_person.get(pid, []):
             # Each entry the claim owes this person is checked on its own
             # (the rule `fha claim` writes by), so a birth claim cited on the
@@ -4264,8 +4378,13 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
     # wrapped or bare P-id that names no record is the integrity error; a name
     # that resolves is fine; an unresolved/ambiguous NAME is an inert
     # note-link, never an E005 dead end (_claim_person_ids drops it).
+    #
+    # Every finding in this loop is on the claim's own source file, so a
+    # narrowed `--changed` run skips the sources its report drops.
     for sid, claims in registry.source_claims.items():
         src_path = registry.source_paths.get(sid, Path(sid))
+        if not registry.reports_on(src_path):
+            continue
         for claim in claims:
             if not isinstance(claim, dict):
                 continue
@@ -4929,6 +5048,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
         meta = registry.person_meta.get(pid, {})
         if str(meta.get('tier', '')) != 'curated':
             continue
+        if not registry.reports_on(profile_path):
+            continue    # E004/E013/W104 are on the profile only
 
         rec = read_record(profile_path)
         summary = _parse_summary_block(rec['body'], claim_source.get)
@@ -4949,6 +5070,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
         meta = registry.person_meta.get(pid, {})
         if str(meta.get('tier', '')) != 'curated':
             continue
+        if not registry.reports_on(registry.person_profile_paths[pid][0]):
+            continue    # W101 is on the profile only
         living = str(meta.get('living', 'unknown'))
 
         person_claims = _get_person_accepted_claims(pid, registry)
@@ -5013,6 +5136,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
         if str(meta.get('tier', '')) != 'curated':
             continue
         profile_path = registry.person_profile_paths[pid][0]
+        if not registry.reports_on(profile_path):
+            continue    # W130 is on the profile only
         # NOT registry.person_bodies: that bucket deliberately CONCATENATES
         # every file sharing this P-id (profile + a separate _research
         # companion, when one exists - see the Pass 1 walk, `person_bodies[pid]
@@ -5127,6 +5252,8 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
             claims_naming = []
             for sid, claims in registry.source_claims.items():
                 src_path = registry.source_paths.get(sid, Path(sid))
+                if not registry.reports_on(src_path):
+                    continue    # the finding is on the claim's source
                 for claim in claims:
                     if not isinstance(claim, dict):
                         continue
@@ -5449,6 +5576,8 @@ def _check_calendar_gaps(registry: Registry, findings: list[Finding]) -> None:
     Report only."""
     for sid in sorted(registry.source_claims):
         path = registry.source_paths.get(sid)
+        if path is not None and not registry.reports_on(path):
+            continue    # filed on the source record, which the report drops
         for claim in registry.source_claims[sid]:
             if not isinstance(claim, dict) or not _claim_in_w171_scope(claim):
                 continue
@@ -5951,7 +6080,10 @@ def _check_probably_not_living(
     meta_by_pid = registry.person_meta
     candidates = [pid for pid in sorted(meta_by_pid)
                   if str(meta_by_pid[pid].get('status', '')).strip().lower() != 'merged'
-                  and normalize_living(meta_by_pid[pid].get('living')) == 'unknown']
+                  and normalize_living(meta_by_pid[pid].get('living')) == 'unknown'
+                  # each finding is on that person's record: a narrowed
+                  # `--changed` run asks only about the records it reports
+                  and registry.reports_on(_profile_path_for(registry, pid))]
     if not candidates:
         return
     survivors = _registry_merge_survivors(registry)
@@ -8790,11 +8922,14 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
     fixed before it is accepted (`fha claim` refuses to accept it).
 
     Returns the claim ids reported, so the narrower older warnings about the
-    same claims (W125, W126, W132) can be folded into this one."""
+    same claims (W125, W126, W132) can be folded into this one (in a narrowed
+    `--changed` run, only those on the sources the report keeps)."""
     alias_map = registry.alias_map
     reported: set[str] = set()
     for sid, claims in registry.source_claims.items():
         src_path = registry.source_paths.get(sid, Path(sid))
+        if not registry.reports_on(src_path):
+            continue    # every finding here is on the claim's own source
         deceased_here: set[str] = set()
         for claim in claims:
             if not isinstance(claim, dict):
@@ -8926,6 +9061,8 @@ def _run_lint_core(
     archive_root: Path,
     fha_config: dict,
     with_exif: bool = False,
+    scope_for=None,
+    unchanged_records: '_UnchangedRecords | None' = None,
 ) -> tuple[list[Finding], 'Registry']:
     """Run the three core lint passes and return (findings, registry).
 
@@ -8933,13 +9070,39 @@ def _run_lint_core(
     and run_lint_silent (which just counts findings for fha doctor).  Keeping
     both entry points in sync automatically: any new core pass added here is
     reflected in both.
+
+    `scope_for` (`--changed` only) takes the registry once the walk has read
+    every record and returns the files the report will keep; the checks after
+    the walk then skip the records outside it (`Registry.reports_on`). The
+    caller still filters the findings to that scope, so a check that skips
+    nothing is never wrong, only slower. `unchanged_records` (also
+    `--changed` only) hands the walk the records of files unchanged since
+    the ref instead of reading them again.
     """
     findings: list[Finding] = []
     registry = Registry(archive_root, fha_config)
+    if scope_for is not None:
+        registry.record_texts = {}
+        registry.deferred_checks = []
+    registry.unchanged_records = unchanged_records
     _check_roots_change(archive_root, fha_config, findings)
     registry.lap('asset folder settings')
     _walk_archive(archive_root, registry, findings)
+    if unchanged_records is not None:
+        unchanged_records.save()
+        registry.unchanged_records = None
     registry.lap('reading records (one-file checks)')
+    if scope_for is not None:
+        registry.report_scope = scope_for(registry)
+        registry.record_texts = None
+        registry.lap('finding what changed')
+        # The walk's slow one-file checks, now only on the files the report
+        # keeps, in the order the walk met them.
+        for path, check in registry.deferred_checks:
+            if registry.reports_on(path):
+                check()
+        registry.deferred_checks = None
+        registry.lap('reading records (one-file checks)')
     _check_inbox_notes(archive_root, fha_config, findings)
     registry.lap('inbox notes files')
     _cross_file_checks(registry, findings, with_exif=with_exif)
@@ -8964,6 +9127,27 @@ def _run_lint_core(
     registry.lap('unreadable files')
     return findings, registry
 
+
+# What --changed runs. Its report must be what a full lint filtered to the
+# same scope would print, finding for finding. It reads every record (the
+# registry has to be whole), then works out the scope (`_changed_scope`) and
+# skips only work whose every finding the filter would drop:
+#   - one-file checks the walk defers (`_defer_or_run`): W151, W156, W157;
+#   - checks whose findings all sit on the record they look at, asked only of
+#     the records the report keeps (`Registry.reports_on`): the claim loop in
+#     `_cross_file_checks` (E004, E005, E009, W109, W118, W125, W126, W132,
+#     W133, W135, W159), event roles (E021, W147, W148, W149, W198), W172,
+#     the curated-profile checks (E004/E013/W104 summary lines, W101, W130),
+#     W155, W160, W161, W173, and W107 on claims naming a merged person;
+#   - W115 for kept people only, and W116 for every block naming one.
+# Everything else runs in full: checks that weigh the whole archive at once
+# (duplicate IDs, which file is seen first; name clashes; the first three
+# sites of a broken link; the date and family rules in `_lib`; corroboration
+# clusters; numbering, brackets and stubs on the direct line), and every
+# finding `_ALWAYS_KEPT_WITH_CHANGED` names. Person and source files git
+# says are unchanged since the ref are not read again (`_UnchangedRecords`).
+# The final filter still runs, so a check that skips nothing is never wrong.
+# tests/test_lint_changed_equivalence.py holds the two reports equal.
 
 # Findings `--changed` always keeps, whatever changed. Each one depends on
 # something git cannot see as changed, so no edited file would bring it in:
@@ -9073,6 +9257,158 @@ def _texts_at_ref(archive_root: Path, ref: str, names: list[str]) -> dict[str, s
     return texts
 
 
+class _UnchangedRecords:
+    """The records `--changed` need not read again: each person or source
+    file git says is unchanged since the ref, kept as it was read once.
+
+    A narrowed run still needs every record in the registry (the checks that
+    look across records must see them all), but reading and parsing 12,000
+    files is most of what a lint costs. A file git says is unchanged since the
+    ref holds the text of its blob at the ref, so its record is kept in
+    `.cache/lint-unchanged-records.bin` under (path, blob id), with the
+    file's size and modification time when it was read, and reused only
+    while all four match. The size and time catch what git does not report:
+    a file edited while the run read it, or one git was told not to watch
+    (`git update-index --assume-unchanged`, skip-worktree). A file that
+    changed, is new or is not in git is always read from disk, and so is one
+    that did not read cleanly: a record with any parse error (a file a virus
+    scanner or a sync tool held locked reads as empty, with an E010) or one
+    that would not decode (its W128 needs the read) is never kept.
+
+    Entries for texts no longer at the ref are kept until they are a quarter
+    of the file, so an edit, or a run with nothing new to keep, does not
+    write the file again (on a synced archive folder that is 100 MB uploaded
+    for nothing); a commit, which changes blobs, does. A temporary file left
+    by a run stopped part-way through saving is removed by a later save once
+    it is an hour old.
+
+    The cache holds the records as `marshal` bytes (plain values only, and
+    loading it runs no code); a record holding anything else (a date as a
+    mapping key, say) is read from disk every time. Any trouble reading or
+    writing the cache file only means reading the records from disk."""
+
+    FILE = '.cache/lint-unchanged-records.bin'
+    _VERSION = 2
+    _STALE_SHARE = 0.25          # rewrite once this share of entries is unused
+    _TEMP_AGE_SECONDS = 3600     # a temp file older than this was left behind
+
+    def __init__(self, archive_root: Path, ref: str, changed_files: list[Path]):
+        self.path = archive_root / self.FILE
+        self.blobs = _git_blobs_at(archive_root, ref)
+        for p in changed_files:
+            self.blobs.pop(_path_key(p), None)
+        # key -> (size, mtime_ns, marshal bytes of the record)
+        self.old: dict[str, tuple[int, int, bytes]] = {}
+        self.used: set[str] = set()
+        self.added: dict[str, tuple[int, int, bytes]] = {}
+        if not self.blobs:
+            return
+        try:
+            with open(self.path, 'rb') as fh:
+                stored = marshal.load(fh)
+            if (isinstance(stored, tuple) and len(stored) == 2
+                    and stored[0] == (self._VERSION, sys.version_info[:2])
+                    and isinstance(stored[1], dict)):
+                self.old = stored[1]
+        except (OSError, EOFError, ValueError, TypeError):
+            self.old = {}
+
+    @staticmethod
+    def _stamp(path: Path) -> tuple[int, int] | None:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return st.st_size, st.st_mtime_ns
+
+    def read(self, path: Path, on_decode_error) -> dict:
+        """`read_record(path)`, from the cache when the file is unchanged."""
+        blob = self.blobs.get(_path_key(path))
+        key = f'{blob}\0{path}' if blob else None
+        stamp = self._stamp(path) if key is not None else None
+        if stamp is not None:
+            entry = self.old.get(key)
+            if (isinstance(entry, tuple) and len(entry) == 3
+                    and (entry[0], entry[1]) == stamp):
+                try:
+                    rec = marshal.loads(entry[2])
+                except (EOFError, ValueError, TypeError):
+                    rec = None
+                if isinstance(rec, dict):
+                    self.used.add(key)
+                    return rec
+        rec = read_record(path, on_decode_error=on_decode_error)
+        if (stamp is not None and not rec.get('undecodable') and not rec.get('parse_errors')
+                and self._stamp(path) == stamp):
+            try:
+                self.added[key] = (*stamp, marshal.dumps(rec))
+            except ValueError:
+                pass    # holds a value marshal cannot keep: read it each time
+        return rec
+
+    def save(self) -> None:
+        """Keep this run's records for the next run. Nothing is written when
+        nothing new was read cleanly; entries this run did not use are kept
+        until they are a quarter of the file."""
+        if not self.path.parent.is_dir():
+            return
+        self._remove_left_temp_files()
+        if not self.added:
+            return
+        unused = [k for k in self.old if k not in self.used and k not in self.added]
+        total = len(self.old) + len(self.added)
+        kept = dict(self.old)
+        if len(unused) > self._STALE_SHARE * total:
+            for k in unused:
+                del kept[k]
+        kept.update(self.added)
+        tmp = self.path.with_name(self.path.name + f'.{os.getpid()}.tmp')
+        try:
+            with open(tmp, 'wb') as fh:
+                marshal.dump(((self._VERSION, sys.version_info[:2]), kept), fh)
+            os.replace(tmp, self.path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+
+    def _remove_left_temp_files(self) -> None:
+        """A run stopped while saving leaves its temporary file behind
+        (about as big as the cache). Remove any over an hour old: a save
+        takes seconds, so none of those is still being written."""
+        cutoff = time.time() - self._TEMP_AGE_SECONDS
+        for left in self.path.parent.glob(self.path.name + '.*.tmp'):
+            with contextlib.suppress(OSError):
+                if left.stat().st_mtime < cutoff:
+                    left.unlink()
+
+
+def _git_blobs_at(archive_root: Path, ref: str) -> dict[str, str]:
+    """{`_path_key` of each person and source file at `ref`: its blob id},
+    from one `git ls-tree`. Empty on any trouble, so nothing is reused."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(['git', '-C', str(archive_root), *args],
+                              capture_output=True, text=True,
+                              encoding='utf-8', errors='replace')
+    try:
+        top = git('rev-parse', '--show-toplevel')
+        listing = git('ls-tree', '-r', '-z', '--full-name', ref, '--', 'people', 'sources')
+    except OSError:
+        return {}
+    if top.returncode != 0 or listing.returncode != 0:
+        return {}
+    toplevel = Path(top.stdout.strip())
+    blobs: dict[str, str] = {}
+    for entry in listing.stdout.split('\0'):
+        head, _tab, name = entry.partition('\t')
+        parts = head.split()
+        # A plain file only: a symbolic link's blob is the link, not the
+        # text read through it.
+        if (len(parts) == 3 and parts[0] in ('100644', '100755') and parts[1] == 'blob'
+                and name.lower().endswith('.md')):
+            blobs[_path_key(toplevel / name)] = parts[2]
+    return blobs
+
+
 def _path_key(path: Path | str) -> str:
     """One spelling of a path for comparing: absolute, and case-folded where
     the file system ignores case (Windows)."""
@@ -9097,16 +9433,30 @@ def _changed_scope(archive_root: Path, registry: Registry,
     followed, which is one reason a full lint stays the check before a
     release.
 
-    Reading every record's text again costs a second or two on a large
-    archive, against the minutes a missed broken link would cost later."""
+    The reverse search looks through every record's text. When the walk kept
+    the texts it read (`Registry.record_texts`, a narrowed run) they are used
+    instead of reading each file again, and a file is tested with one search
+    for the held IDs rather than by listing every ID in it."""
     scope = {_path_key(p) for p in changed_files}
+    kept = registry.record_texts or {}
+
+    def text_of(path: Path) -> tuple[str, ...]:
+        # The walk's frontmatter and body hold every ID the whole file does:
+        # the fence lines between them hold none, and an ID cannot run
+        # across them, so searching the parts finds what searching the file
+        # finds. A file the walk did not read (a template, one that would
+        # not decode) is read here as before.
+        parts = kept.get(str(path))
+        if parts is not None:
+            return parts
+        try:
+            return (path.read_text(encoding='utf-8', errors='replace'),)
+        except OSError:
+            return ()
 
     def ids_in(path: Path) -> set[str]:
-        try:
-            text = path.read_text(encoding='utf-8', errors='replace')
-        except OSError:
-            return set()
-        return {normalize_id(m.group(0)) for m in ID_RE.finditer(text)}
+        return {normalize_id(m.group(0)) for text in text_of(path)
+                for m in ID_RE.finditer(text)}
 
     # Records the changed files hold.
     held: set[str] = set()
@@ -9148,14 +9498,22 @@ def _changed_scope(archive_root: Path, registry: Registry,
             scope.add(_path_key(places_path))
 
     # Record files that name what the changed files hold.
-    if held:
+    # Only an ID written the way ID_RE reads one can be found in a text, so
+    # the search is for those of the held IDs. It is a quick first look for
+    # a dash and one of their ten-character tails (a search that starts at a
+    # plain `-` runs many times faster than one for the whole ID): a file it
+    # finds is confirmed with ID_RE itself, as before.
+    findable = sorted({h[2:] for h in held if ID_RE.fullmatch(h)})
+    if findable:
+        names_held = re.compile('-(?:' + '|'.join(map(re.escape, findable)) + ')', re.I)
         on_error = unreadable_dir_recorder([])
         for folder in ('people', 'sources', 'notes'):
             root = archive_root / folder
             if not root.is_dir():
                 continue
             for path in walk_files(root, suffix='.md', on_error=on_error):
-                if ids_in(path) & held:
+                if (any(names_held.search(text) for text in text_of(path))
+                        and ids_in(path) & held):
                     scope.add(_path_key(path))
     return scope
 
@@ -9196,16 +9554,20 @@ def run_lint(
     fix_aliases: bool = False,
     spec_root: Path | None = None,  # TODO: use for TOOLING §3 spec-drift checks (E018 expansion)
     changed_ref: str | None = None,
+    narrow_checks: bool = True,
 ) -> Result:
     """
     Run all lint checks against archive_root and return a structured `Result`.
 
-    With `changed_ref` (`--changed`), every check still runs over the whole
-    archive, because the cross-record checks need every record to be right,
-    but the report keeps only the findings on files changed since that git
-    ref (plus new files) and on the records those files link to or are linked
-    from (`_changed_scope`), plus every finding about the scans and photos on
-    disk that git does not track (`_ALWAYS_KEPT_WITH_CHANGED`). The
+    With `changed_ref` (`--changed`), every record is still read, because the
+    cross-record checks need every record to be right, but the report keeps
+    only the findings on files changed since that git ref (plus new files)
+    and on the records those files link to or are linked from
+    (`_changed_scope`), plus every finding about the scans and photos on disk
+    that git does not track (`_ALWAYS_KEPT_WITH_CHANGED`). The slow checks
+    skip the records outside that scope (see "What --changed runs" above
+    `_git_changed_files`); `narrow_checks=False` runs every check in full and
+    only filters, the reference the equivalence tests compare against. The
     needs-sourcing worklist, which is about the whole archive, is left out.
     When fha.yaml or places.yaml changed (`_WHOLE_ARCHIVE_FILES`), outside a
     git repository, or for a ref git does not know, the full report is
@@ -9243,7 +9605,34 @@ def run_lint(
         result.add('error', msg, code='E010', path=archive_root)
         return result
 
-    findings, registry = _run_lint_core(archive_root, fha_config, with_exif=with_exif)
+    # --changed: what changed is asked of git before any check runs, so the
+    # checks can skip the records the report will not keep. Only a plain
+    # report narrows them: a fix mode works on the whole archive from what
+    # the checks collected, and a format pass reads every file anyway.
+    changed_files: list[Path] | None = None
+    why_not, old_texts, whole = '', {}, None
+    if changed_ref is not None:
+        changed_files, why_not, old_texts = _git_changed_files(archive_root, changed_ref)
+        changed_keys = {_path_key(p) for p in changed_files or []}
+        whole = next(((name, why) for name, why in _WHOLE_ARCHIVE_FILES
+                      if _path_key(archive_root / name) in changed_keys), None)
+    fixing = (format_check or format_write or mint_stubs or spawn_questions
+              or fix_claims_fence or fix_ids or fix_reciprocal or fix_applied
+              or fix_duplicates or fix_surnames or fix_aliases)
+    scope: set[str] | None = None
+
+    def scope_for(reg: Registry) -> set[str]:
+        nonlocal scope
+        scope = _changed_scope(archive_root, reg, changed_files, old_texts)
+        return scope
+
+    narrowing = (changed_files is not None and not whole and narrow_checks
+                 and not fixing)
+    findings, registry = _run_lint_core(
+        archive_root, fha_config, with_exif=with_exif,
+        scope_for=scope_for if narrowing else None,
+        unchanged_records=(_UnchangedRecords(archive_root, changed_ref, changed_files)
+                           if narrowing else None))
 
     progress: list[str] = []
     changed: list[str] = []
@@ -9311,10 +9700,13 @@ def run_lint(
     scoped = False
     idless_records = registry.idless_records
     if changed_ref is not None:
-        changed_files, why_not, old_texts = _git_changed_files(archive_root, changed_ref)
-        changed_keys = {_path_key(p) for p in changed_files or []}
-        whole = next(((name, why) for name, why in _WHOLE_ARCHIVE_FILES
-                      if _path_key(archive_root / name) in changed_keys), None)
+        if fixing:
+            # A fix or format pass may have just written files: ask git again,
+            # so they count as changed.
+            changed_files, why_not, old_texts = _git_changed_files(archive_root, changed_ref)
+            changed_keys = {_path_key(p) for p in changed_files or []}
+            whole = next(((name, why) for name, why in _WHOLE_ARCHIVE_FILES
+                          if _path_key(archive_root / name) in changed_keys), None)
         if changed_files is None:
             changed_note = why_not
         elif whole:
@@ -9322,7 +9714,8 @@ def run_lint(
                             'so this run reports the whole archive.')
         else:
             scoped = True
-            scope = _changed_scope(archive_root, registry, changed_files, old_texts)
+            if scope is None:
+                scope = _changed_scope(archive_root, registry, changed_files, old_texts)
             findings = [f for f in findings
                         if f.code in _ALWAYS_KEPT_WITH_CHANGED
                         or _in_changed_scope(f.path, archive_root, scope)]
@@ -11064,7 +11457,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument('--changed', nargs='?', const='HEAD', default=None, metavar='REF',
                    help='Report only on files changed since the git commit REF '
                         '(default HEAD, so: since the last commit) and new files, '
-                        'plus the records they link to. Every check still runs, '
+                        'plus the records they link to. Every record is still read '
+                        'and the report is what a full lint would say about them; '
                         'findings about scans and photos on disk are always shown, '
                         'and a change to fha.yaml or places.yaml reports the '
                         'whole archive. '

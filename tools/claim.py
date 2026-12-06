@@ -281,6 +281,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import difflib
+import io
 import re
 import sqlite3
 import sys
@@ -290,6 +291,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import yaml
 
+from _lib import walk_files
 from _lib import (
     index_after_write,    # the index catches up with each write in the same run (#658)
     event_role_gaps,     # an event claim naming several people says whose event it is (SPEC §8.3)
@@ -1934,6 +1936,39 @@ def _warn_still_marked(
 _UNCITE_STATUSES = ('disputed', 'rejected', 'superseded')
 
 
+# A YAML escape that could spell part of an id another way inside a
+# double-quoted scalar: `\x63`, `c` (`\U…` once lowercased), or a
+# backslash ending a line, which joins it to the next with no space.
+_YAML_ID_ESCAPE = re.compile(r'\\(?:x|u|$)', re.M)
+
+
+def _people_may_cite(archive_root: Path, claim_ids: list[str]) -> bool:
+    """Whether any person file might list one of these claims under
+    `relationships:`. Disputing a claim used to parse every person record in
+    the archive (seconds on a large one) to find the few that cite it; a
+    record that cites it holds the id in its frontmatter (the only part
+    `_lib.read_person_records` reads), so a plain text search answers
+    first. A file that cannot be searched, or whose frontmatter holds an
+    escape that could spell an id another way, counts as a maybe."""
+    for path in walk_files(Path(archive_root) / 'people', suffix='.md'):
+        try:
+            text = path.read_bytes().decode('utf-8', 'replace').lower()
+        except OSError:
+            return True
+        # Lines split as the reader splits them (`newline=''`).
+        lines = [line.rstrip('\r\n') for line in
+                 io.StringIO(text.removeprefix('﻿'), newline='')]
+        if not lines or lines[0] != '---':
+            continue   # no frontmatter: read_person_records leaves it out
+        end = next((i for i, line in enumerate(lines[1:], 1) if line == '---'), None)
+        if end is None:
+            continue   # never closed: left out too
+        front = '\n'.join(lines[1:end])
+        if _YAML_ID_ESCAPE.search(front) or any(cid in front for cid in claim_ids):
+            return True
+    return False
+
+
 def _apply_relationships(
     archive_root: Path, result: Result, *,
     accepted: list[dict] = (), uncited: list[str] = (),
@@ -1972,6 +2007,8 @@ def _apply_relationships(
            if isinstance(c, dict) and str(c.get('type') or '') in KIN_CLAIM_TYPES]
     uncited = [normalize_id(c) for c in uncited]
     if not kin and not uncited:
+        return
+    if not kin and not _people_may_cite(archive_root, uncited):
         return
     people = read_person_records(archive_root)
     if kin:

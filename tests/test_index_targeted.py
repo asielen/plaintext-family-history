@@ -582,6 +582,49 @@ class TargetedIndexTests(unittest.TestCase):
         self.update(MARGARET)
         self.assert_relationships_match()
 
+    # The family graph is recalculated only when a re-read source held a
+    # claim it is made from, before or after the change.
+
+    def _derived(self, *ids, **kw) -> int:
+        """Update the index; how many times the graph was recalculated."""
+        with mock.patch.object(index, '_derive_relationships',
+                               wraps=index._derive_relationships) as derive:
+            self.update(*ids, **kw)
+        return derive.call_count
+
+    def test_an_accepted_parent_claim_disputed(self) -> None:
+        proof = self.root / 'sources/proofs/thomas-hartley-parentage_s-3p8v6n0d5t.md'
+        text = proof.read_text(encoding='utf-8')
+        at = text.index('c-2e6b1f9c45')
+        status = text.index('status: accepted', at)
+        proof.write_bytes((text[:status] + 'status: disputed'
+                           + text[status + len('status: accepted'):]).encode('utf-8'))
+        self.assertEqual(self._derived('c-2e6b1f9c45'), 1)
+        self.assert_relationships_match()
+
+    def test_a_suggested_parent_claim_accepted_later(self) -> None:
+        claim = ('- value: Cody is a son of Thomas\n  id: c-9w8v7t6s6b\n  type: relationship\n'
+                 f'  persons: [{CODY}, {THOMAS}]\n  roles: {{child: {CODY}, parent: {THOMAS}}}\n'
+                 '  status: suggested\n  confidence: low\n')
+        self._new_source('s-9w8v7t6s6a', claim)
+        self.assertEqual(self._derived('s-9w8v7t6s6a'), 0)
+        self.assert_relationships_match()
+        source = next((self.root / 'sources').rglob('*s-9w8v7t6s6a*.md'))
+        _edit(source, 'status: suggested', 'status: accepted')
+        self.assertEqual(self._derived('s-9w8v7t6s6a'), 1)
+        self.assert_relationships_match()
+
+    def test_a_residence_claim_leaves_the_graph_alone(self) -> None:
+        self._new_source('s-9w8v7t6s6c', (
+            '- value: Thomas lives in Fairview\n  id: c-9w8v7t6s6d\n  type: residence\n'
+            f'  persons: [{THOMAS}]\n  date: 1902\n'
+            '  status: accepted\n  reviewed: 2026-12-04\n  confidence: medium\n'))
+        self.assertEqual(self._derived('s-9w8v7t6s6c'), 0)
+        self.assert_relationships_match()
+        (next((self.root / 'sources').rglob('*s-9w8v7t6s6c*.md'))).unlink()
+        self.assertEqual(self._derived(changed=True), 0)
+        self.assert_relationships_match()
+
     def _move_roster_claim_to_bible(self) -> Path:
         bible = self.root / 'sources/other/castle-family-bible-register_s-7xzcj5506r.md'
         roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
@@ -653,6 +696,203 @@ class TargetedIndexTests(unittest.TestCase):
         transcript.write_bytes(transcript.read_bytes() + b'\nCorrected: a boarder.\n')
         self.update('s-4f5f215e60')
         self.assert_equivalent()
+
+    # ── Copies found after an earlier update noted every file's ids ──────────
+    # Saving one claim used to read every source file to make sure no other
+    # file holds the same id. The ids are now noted with each file's time and
+    # size, and only files saved since are read; a copy must still be found
+    # however it arrived.
+
+    def _note_every_file(self) -> None:
+        """An update of the letter: it looks at every source and person file
+        and notes their ids, as a write command's catch-up does."""
+        _edit(self.root / LETTER_FILE, 'created: 2026-12-04', 'created: 2026-12-04\n# read')
+        _edit(self.root / THOMAS_FILE, 'living: false', 'living: false\n# read')
+        _backdate(self.root / LETTER_FILE, self.root / THOMAS_FILE)
+        self.update('s-9w8v7t6s5r', THOMAS)
+        self.assertGreater(_noted_files(self.root, 'sources'), 5)
+        self.assertGreater(_noted_files(self.root, 'people'), 5)
+
+    def _roster_copy(self, sid: str = 's-3m7k9n2p4q') -> bytes:
+        roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
+        return (roster.replace('id: s-3m7k9n2p4q', f'id: {sid}', 1)
+                .replace('c-4q2p9k3n7m', 'c-4q2p9k3n7x').replace('c-4dx3aydmwk', 'c-4dx3aydmwx')
+                .replace('c-bfsjthr6sy', 'c-bfsjthr6sx').encode('utf-8'))
+
+    def test_a_copy_pasted_after_the_ids_were_noted_falls_back(self) -> None:
+        self._note_every_file()
+        (self.root / 'sources/aaa').mkdir()
+        (self.root / 'sources/aaa/roster copy.md').write_bytes(
+            self._roster_copy('S-3M7K9N2P4Q'))   # the id typed in capitals
+        _edit(self.root / ROSTER_FILE, 'created: 2026-06-29', 'created: 2026-06-29\n# again')
+        self.assert_falls_back(index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']),
+                               'two source records share the id s-3m7k9n2p4q')
+
+    def test_a_noted_copy_moved_to_another_folder_falls_back(self) -> None:
+        # The copy is on disk (not yet indexed) when the ids are noted, then
+        # moved: its new path was never noted, so it is read.
+        (self.root / 'sources/other/roster copy.md').write_bytes(self._roster_copy())
+        self._note_every_file()
+        (self.root / 'sources/aaa').mkdir()
+        (self.root / 'sources/other/roster copy.md').rename(self.root / 'sources/aaa/moved.md')
+        _edit(self.root / ROSTER_FILE, 'created: 2026-06-29', 'created: 2026-06-29\n# again')
+        self.assert_falls_back(index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']),
+                               'two source records share the id s-3m7k9n2p4q')
+
+    def test_a_noted_file_edited_into_a_copy_falls_back(self) -> None:
+        # A file noted without the id gains it later: its time changed, so
+        # it is read again.
+        self._note_every_file()
+        census = self.root / 'sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md'
+        _edit(census, '```yaml\n', '```yaml\n- {id: c-4q2p9k3n7m, value: Member, '
+              'type: occupation, persons: [p-ajnng40q36], status: suggested}\n')
+        _edit(self.root / ROSTER_FILE, 'created: 2026-06-29', 'created: 2026-06-29\n# again')
+        self.assert_falls_back(index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']),
+                               'two source records hold the claim id c-4q2p9k3n7m')
+
+    def test_a_file_written_with_a_copied_id_falls_back(self) -> None:
+        # The copy is the very file the command wrote.
+        self._note_every_file()
+        written = self.root / 'sources/other/roster-again_s-3m7k9n2p4q.md'
+        written.write_bytes(self._roster_copy())
+        self.assert_falls_back(index.update_index(self.root, self.config, paths=[written]),
+                               'two source records share the id s-3m7k9n2p4q')
+
+    def test_a_copied_person_after_the_ids_were_noted_falls_back(self) -> None:
+        self._note_every_file()
+        text = (self.root / CODY_FILE).read_text(encoding='utf-8')
+        (self.root / 'people/aaa').mkdir()
+        (self.root / 'people/aaa/cody.md').write_bytes(
+            text.replace('Cody', 'Codie').encode('utf-8'))
+        _edit(self.root / CODY_FILE, 'living: false', 'living: false\n# checked')
+        self.assert_falls_back(index.update_index(self.root, self.config, ids=[CODY]),
+                               'two person records share the id p-2bwevp9s1c')
+
+    def test_a_preview_writes_nothing_in_the_cache_folder(self) -> None:
+        # `--dry-run` writes, moves and deletes nothing (AGENTS_TOOLING): the
+        # noted-ids cache is read if it is there, never created or saved.
+        cache = self.root / '.cache'
+        (cache / 'index-id-lines.sqlite').unlink(missing_ok=True)
+
+        def listing():
+            return sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns)
+                          for p in cache.iterdir())
+
+        before = listing()
+        result = index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q'],
+                                    dry_run=True)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(listing(), before)
+        # With the cache already there, a preview still changes nothing in it.
+        self._note_every_file()
+        before = listing()
+        index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q'], dry_run=True)
+        self.assertEqual(listing(), before)
+
+    def test_a_preview_in_a_folder_named_with_a_hash_creates_nothing_outside(self) -> None:
+        # "Family Archive #2": an unquoted '#' cut the read-only URI before
+        # `mode=ro`, so sqlite created an empty file at the cut-off path.
+        self._note_every_file()
+        parent = self.root.parent / 'box'
+        parent.mkdir()
+        hashed = parent / 'family archive #2'
+        shutil.copytree(self.root, hashed)
+        before = sorted(p.name for p in parent.iterdir())
+        result = index.update_index(hashed, self.config, ids=['s-3m7k9n2p4q'], dry_run=True)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(sorted(p.name for p in parent.iterdir()), before)
+
+    def test_a_file_that_would_not_open_is_read_again_once_it_does(self) -> None:
+        # A sync tool or virus scanner holds the letter while its ids are
+        # noted. Once it lets go the file's size and time are unchanged, so a
+        # noted "no ids" would hide a twin id in it for good.
+        import builtins
+        letter = self.root / LETTER_FILE
+        _backdate(letter)
+        ids = sorted(_declared_ids(self.root, 'sources'))
+        locked = os.path.normcase(str(letter))
+        real_open = builtins.open
+
+        def locked_open(file, *args, **kwargs):
+            if (isinstance(file, (str, os.PathLike))
+                    and os.path.normcase(os.fspath(file)) == locked):
+                raise PermissionError(13, 'The file is in use', os.fspath(file))
+            return real_open(file, *args, **kwargs)
+
+        with mock.patch('builtins.open', locked_open):
+            index._files_declaring(self.root, 'sources', ids)
+        self.assertEqual(index._files_declaring(self.root, 'sources', ids),
+                         _files_declaring_by_reading(self.root, 'sources', ids))
+
+    def test_noted_ids_answer_as_reading_every_file(self) -> None:
+        # The noted answer for every id in the archive (and a few that hold
+        # none) equals reading every file, before and after files are added,
+        # edited, moved and deleted.
+        def check(label: str) -> None:
+            for top in ('people', 'sources', 'events'):
+                ids = _declared_ids(self.root, top) | {'s-0000000000', 'c-4q2p9k3n7'}
+                for chunk in (sorted(ids), *([i] for i in sorted(ids))):
+                    with self.subTest(label, top=top, ids=chunk[:2]):
+                        self.assertEqual(index._files_declaring(self.root, top, chunk),
+                                         _files_declaring_by_reading(self.root, top, chunk))
+
+        _backdate(self.root / LETTER_FILE)
+        check('first look')
+        self.assertGreater(_noted_files(self.root, 'sources'), 5)
+        check('noted')
+        (self.root / 'sources/other/roster copy.md').write_bytes(self._roster_copy())
+        (self.root / LETTER_FILE).rename(self.root / 'sources/other/letter.md')
+        (self.root / MARGARET_FILE).unlink()
+        _edit(self.root / CODY_FILE, 'living: false',
+              'living: false\nnote: {"id" : c-4q2p9k3n7m-old, ID: p-2d08y5p5y1}')
+        check('after edits, read')
+        _backdate(self.root / CODY_FILE, self.root / 'sources/other/roster copy.md')
+        check('after edits, noted')
+
+
+def _backdate(*paths: Path) -> None:
+    """Date these files a minute back, as if saved a while ago: a file saved
+    within the last two seconds is never trusted by its time."""
+    for path in paths:
+        st = path.stat()
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - 60_000_000_000))
+
+
+def _noted_files(root: Path, top: str) -> int:
+    """How many files under `top` have their ids noted."""
+    conn = sqlite3.connect(str(root / '.cache' / 'index-id-lines.sqlite'))
+    try:
+        return conn.execute('SELECT COUNT(*) FROM id_lines WHERE top = ?', (top,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _declared_ids(root: Path, top: str) -> set[str]:
+    import re
+    ids: set[str] = set()
+    for path in (root / top).rglob('*.md'):
+        ids |= set(re.findall(r'\b[a-z]-[0-9a-z]{10}\b', path.read_text(encoding='utf-8').lower()))
+    return ids
+
+
+def _files_declaring_by_reading(root: Path, top: str, ids) -> dict:
+    """`_files_declaring` as it was before ids were noted: every file read."""
+    import re
+    from _lib import normalize_id, parse_filename, walk_files
+    wanted = sorted({normalize_id(str(i)) for i in ids if i})
+    pattern = re.compile(
+        rb'(?<![\w-])["\']?id["\']?[ \t]*:[ \t]*["\']?('
+        + b'|'.join(re.escape(w.encode('ascii', 'ignore')) for w in wanted) + rb')\b')
+    found: dict = {}
+    for path in walk_files(root / top, suffix='.md'):
+        hits = set()
+        parsed = parse_filename(path)
+        if parsed and normalize_id(parsed.get('id_str') or '') in wanted:
+            hits.add(normalize_id(parsed['id_str']))
+        hits |= {m.group(1).decode('ascii') for m in pattern.finditer(path.read_bytes().lower())}
+        if hits:
+            found[path] = hits
+    return found
 
 
 class ReportRefreshTests(unittest.TestCase):
