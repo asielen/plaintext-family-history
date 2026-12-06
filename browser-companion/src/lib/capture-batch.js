@@ -58,6 +58,9 @@
 //   classifyError             stop, slow down, or set this one aside
 //   parseGedcom               Ancestry records cited in a GEDCOM (`_APID`)
 //   parseMemorialList         Find a Grave memorials named in any text
+//   recordFromAddress / parseBatchList / remainingListText
+//                             a batch-add list file: each address to its site's
+//                             checked id, and what is left of the file once queued
 //   ledgerFileBody            the reading copy written beside the bundles
 
 (function (root) {
@@ -819,6 +822,173 @@
     return [...out.values()];
   }
 
+  // ── a list of addresses to queue (batch-add*.txt / batch-add*.json) ──────
+  // The owner, or an agent working for him, writes the records to save into
+  // a plain list instead of pressing a button for every person: one record
+  // address per line, from any of the four sites, `#` for a comment, and an
+  // optional `| foundFor: <name or p-id>` (and `| title: …`). The JSON form
+  // is a list of { url, title?, foundFor? }. An address is reduced to the
+  // site's checked id here and never stored as given: the batch rebuilds
+  // every address it visits from that id (SITES[…].urlOf).
+
+  const LIST_NOT_UNDERSTOOD = '# not understood:';
+  const LIST_SITES_WORDS = 'an Ancestry record or gallery item, a FamilySearch record (ark:/61903/1:1:…), ' +
+    'a Find a Grave memorial or a Newspapers.com clipping';
+
+  // One address -> { site, record } or { error }. `record` holds only the
+  // fields its site's keyOf checks (and Newspapers.com's own clipping address,
+  // rebuilt by npClipUrl).
+  function recordFromAddress(raw) {
+    let s = String(raw || '').trim();
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = 'https://' + s;
+    let u;
+    try {
+      u = new URL(s);
+    } catch (e) {
+      return { error: 'not a web address; each line is one address: ' + LIST_SITES_WORDS };
+    }
+    const host = u.hostname.toLowerCase();
+    const bad = (why) => ({ error: why });
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password) return bad('not a web address the batch can open');
+    if (/(^|\.)ancestry\.com$/.test(host)) {
+      let m = /\/search\/collections\/(\d+)\/records\/(\d+)/.exec(u.pathname);
+      if (m) return { site: 'ancestry', record: { dbId: m[1], recordId: m[2] } };
+      m = /\/discoveryui-content\/view\/(\d+):(\d+)/.exec(u.pathname);
+      if (m) return { site: 'ancestry', record: { dbId: m[2], recordId: m[1] } };
+      const db = u.searchParams.get('dbid') || u.searchParams.get('db');
+      const h = u.searchParams.get('h');
+      if (db && h && ANC_ID.test(db) && ANC_ID.test(h)) return { site: 'ancestry', record: { dbId: db, recordId: h } };
+      m = ANC_VIEWER_RE.exec(u.pathname);
+      if (m && ancMediaUrl(u.href, m[2])) return { site: 'ancestry', record: { mediaId: m[2].toLowerCase(), url: u.href } };
+      return bad('an Ancestry page that is not a record or a gallery item (a record address has ' +
+        '/search/collections/{number}/records/{number})');
+    }
+    if (/(^|\.)ancestry\./.test(host)) return bad('the batch saves from ancestry.com only; open the record there and copy its address');
+    if (/(^|\.)familysearch\.org$/.test(host)) {
+      const m = /^\/ark:\/61903\/1:1:([A-Z0-9]+(?:-[A-Z0-9]+)+)\/?$/i.exec(u.pathname);
+      if (m) return { site: 'familysearch', record: { fsId: m[1].toUpperCase() } };
+      return bad('a FamilySearch page that is not an indexed record (a record address has /ark:/61903/1:1:)');
+    }
+    if (/(^|\.)findagrave\.com$/.test(host)) {
+      const m = /^\/(?:[a-z]{2}\/)?memorial\/(\d+)(?:\/([A-Za-z0-9_-]{1,120}))?/.exec(u.pathname);
+      if (m) {
+        const slug = m[2] && !/^(photo|photos|flower|flowers|edit)$/i.test(m[2]) ? m[2] : null;
+        return { site: 'findagrave', record: slug ? { memorialId: m[1], slug } : { memorialId: m[1] } };
+      }
+      return bad('a Find a Grave page that is not a memorial (a memorial address has /memorial/{number})');
+    }
+    if (/(^|\.)newspapers\.com$/.test(host)) {
+      const url = npClipUrl(u.href);
+      const id = url && npClipIdOf(url);
+      if (id) return { site: 'newspapers', record: { id, url } };
+      return bad('a Newspapers.com page that is not a clipping (a clipping address has /article/)');
+    }
+    return bad('not an address the batch can save: it takes ' + LIST_SITES_WORDS);
+  }
+
+  // `foundFor` as given: one name or p-id, or (JSON) a list of them.
+  function foundForList(v) {
+    const list = Array.isArray(v) ? v : v == null ? [] : [v];
+    return list.map((x) => String(x == null ? '' : x).trim().slice(0, 200)).filter(Boolean);
+  }
+
+  // One understood line -> the entry the parser answers.
+  function listEntry(line, raw, addr, title, foundFor) {
+    const r = recordFromAddress(addr);
+    if (r.error) return { line, raw, error: r.error };
+    const record = Object.assign(r.record, { title: String(title || '').slice(0, 200), foundFor });
+    const key = SITES[r.site].keyOf(record);
+    if (!key) return { line, raw, error: 'its id is not one the batch can save' };
+    return { line, raw, address: String(addr).trim(), site: r.site, key, record };
+  }
+
+  // A list file's text -> { json, entries: [{ line, raw, site, key, record } |
+  // { line, raw, error }] }. Blank lines and comments are not entries. A
+  // JSON list whose text does not parse is one entry with an error (line 0):
+  // nothing in it is understood, and the file is left as it is.
+  function parseBatchList(text, name) {
+    const t = String(text || '').replace(/^﻿/, '');
+    const json = /\.json$/i.test(String(name || '')) || /^\s*\[/.test(t);
+    const entries = [];
+    if (json) {
+      let list;
+      try {
+        list = JSON.parse(t);
+      } catch (e) {
+        return { json, entries: [{ line: 0, raw: '', error: 'the file is not a JSON list ([{"url": "…"}, …]): ' + e.message }] };
+      }
+      if (!Array.isArray(list)) return { json, entries: [{ line: 0, raw: '', error: 'the file is not a JSON list ([{"url": "…"}, …])' }] };
+      list.forEach((o, i) => {
+        const raw = JSON.stringify(o);
+        if (!o || typeof o !== 'object' || typeof o.url !== 'string') {
+          entries.push({ line: i + 1, raw, item: o, error: 'each item needs a "url"' });
+          return;
+        }
+        const e = listEntry(i + 1, raw, o.url, o.title, foundForList(o.foundFor));
+        e.item = o;
+        entries.push(e);
+      });
+      return { json, entries };
+    }
+    t.split(/\r?\n/).forEach((rawLine, i) => {
+      const s = rawLine.trim();
+      if (!s || s.startsWith('#')) return;
+      const parts = s.split('|');
+      const addr = parts.shift().trim();
+      let title = '';
+      const foundFor = [];
+      for (const part of parts) {
+        const m = /^\s*(foundFor|found for|title)\s*:\s*(.*?)\s*$/i.exec(part);
+        if (!m) {
+          entries.push({ line: i + 1, raw: rawLine, error: 'after the address, only "| foundFor: …" or "| title: …" is understood' });
+          return;
+        }
+        if (/^title$/i.test(m[1])) title = m[2];
+        else foundFor.push(...foundForList(m[2]));
+      }
+      entries.push(listEntry(i + 1, rawLine, addr, title, foundFor));
+    });
+    return { json, entries };
+  }
+
+  // What is left of a list once every understood line is in the queue: the
+  // lines not understood, each under a `# not understood: <reason>` comment
+  // (a reason from an earlier check is replaced, never stacked), with the
+  // owner's own comments that sat directly above them. Comments above lines
+  // that went are dropped with them. Answers null when nothing would be left
+  // (the file is then removed), or the text with the file's own line ending.
+  function remainingListText(text, parsed) {
+    const t = String(text || '').replace(/^﻿/, '');
+    const bad = (parsed.entries || []).filter((e) => e.error);
+    if (parsed.json) {
+      if (bad.some((e) => e.line === 0)) return t; // not a list at all: left as it is
+      if (!bad.length) return null;
+      return JSON.stringify(bad.map((e) => {
+        const o = e.item && typeof e.item === 'object' && !Array.isArray(e.item) ? Object.assign({}, e.item) : { value: e.item };
+        o.notUnderstood = e.error;
+        return o;
+      }), null, 2) + '\n';
+    }
+    const eol = /\r\n/.test(t) ? '\r\n' : '\n';
+    const why = new Map(bad.map((e) => [e.line, e.error]));
+    const out = [];
+    let above = [];
+    t.split(/\r?\n/).forEach((rawLine, i) => {
+      const s = rawLine.trim();
+      if (!s) return;
+      if (s.startsWith('#')) {
+        if (!s.startsWith(LIST_NOT_UNDERSTOOD)) above.push(rawLine);
+        return;
+      }
+      if (why.has(i + 1)) {
+        if (out.length && above.length) out.push('');
+        out.push(...above, LIST_NOT_UNDERSTOOD + ' ' + why.get(i + 1), rawLine);
+      }
+      above = [];
+    });
+    return out.length ? out.join(eol) + eol : null;
+  }
+
   // The reading copy written beside the bundles: counts, the entries and the
   // last 50 log lines. No login, cookie or token is ever in a ledger.
   function ledgerFileBody(siteName, L, now) {
@@ -842,6 +1012,7 @@
     isCooldown, nextPending, counts, stopRule, causeOf,
     ensurePacing, planRateLimit, planAfterCapture, classifyError,
     parseGedcom, parseMemorialList, ledgerFileBody,
+    recordFromAddress, parseBatchList, remainingListText, LIST_NOT_UNDERSTOOD,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) {

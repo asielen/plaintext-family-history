@@ -279,5 +279,123 @@ class HostInstallTestCase(unittest.TestCase):
             self.assertFalse(target.exists())          # nothing written under dry-run
 
 
+class HostBatchListTestCase(unittest.TestCase):
+    """The capture add-on's batch downloads read record lists (batch-add*.txt /
+    .json) from the staging folder through the host, then have it write back
+    only the lines still to fix. A list an agent added to meanwhile must keep
+    every line it added."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.staging = Path(self._tmp.name) / 'fha-inbox'
+        self.staging.mkdir()
+        self.config = {'capture_staging': str(self.staging)}
+        self.archive = Path(self._tmp.name) / 'archive'
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _ask(self, msg: dict) -> dict:
+        return capture._host_dispatch(self.archive, self.config, msg)
+
+    def test_lists_only_batch_add_files_at_the_top(self) -> None:
+        (self.staging / 'batch-add.txt').write_bytes(b'https://www.findagrave.com/memorial/900000001\n')
+        (self.staging / 'Batch-Add-hartleys.JSON').write_text('[]', encoding='utf-8')
+        (self.staging / 'notes.txt').write_text('not a list', encoding='utf-8')
+        (self.staging / 'batch-add.csv').write_text('not a list', encoding='utf-8')
+        bundle = self.staging / 'batch-add-bundle.txt'
+        bundle.mkdir()                                   # a folder, not a list
+        sub = self.staging / 'some-bundle'
+        sub.mkdir()
+        (sub / 'batch-add.txt').write_text('inside a bundle', encoding='utf-8')
+        r = self._ask({'action': 'batchLists'})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual([f['name'] for f in r['files']], ['Batch-Add-hartleys.JSON', 'batch-add.txt'])
+        first = r['files'][1]
+        self.assertEqual(first['text'], 'https://www.findagrave.com/memorial/900000001\n')
+        self.assertEqual(len(first['stamp']), 64)
+
+    def test_no_staging_folder_is_no_lists(self) -> None:
+        self.config = {'capture_staging': str(Path(self._tmp.name) / 'missing')}
+        r = self._ask({'action': 'batchLists'})
+        self.assertEqual((r['ok'], r['files']), (True, []))
+
+    def test_oversized_list_is_named_not_dropped(self) -> None:
+        (self.staging / 'batch-add-big.txt').write_bytes(b'x' * (capture._BATCH_LIST_MAX_BYTES + 1))
+        r = self._ask({'action': 'batchLists'})
+        self.assertEqual(r['files'], [])
+        self.assertEqual(r['skipped'][0]['name'], 'batch-add-big.txt')
+
+    def _read(self, name: str) -> dict:
+        return next(f for f in self._ask({'action': 'batchLists'})['files'] if f['name'] == name)
+
+    def test_rewrite_keeps_what_is_left_atomically(self) -> None:
+        path = self.staging / 'batch-add.txt'
+        path.write_bytes(b'one\ntwo\n')
+        f = self._read('batch-add.txt')
+        r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'],
+                       'text': '# not understood: x\ntwo\n'})
+        self.assertEqual(r, {'ok': True, 'written': True})
+        self.assertEqual(path.read_bytes(), b'# not understood: x\ntwo\n')
+        self.assertEqual(sorted(p.name for p in self.staging.iterdir()), ['batch-add.txt'])  # no temp left
+
+    def test_rewrite_with_nothing_left_removes_the_list(self) -> None:
+        path = self.staging / 'batch-add.txt'
+        path.write_bytes(b'one\n')
+        f = self._read('batch-add.txt')
+        r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'], 'text': None})
+        self.assertEqual(r, {'ok': True, 'removed': True})
+        self.assertFalse(path.exists())
+
+    def test_a_list_appended_to_after_reading_is_left_alone(self) -> None:
+        path = self.staging / 'batch-add.txt'
+        path.write_bytes(b'one\n')
+        f = self._read('batch-add.txt')
+        with path.open('ab') as fh:
+            fh.write(b'appended by an agent\n')
+        for text in ('', None, 'left\n'):
+            r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'], 'text': text})
+            self.assertEqual(r, {'ok': True, 'changed': True})
+        self.assertEqual(path.read_bytes(), b'one\nappended by an agent\n')
+
+    def test_append_during_the_write_is_not_lost(self) -> None:
+        # The append lands after the first check, while the temp file is
+        # written: the second check, just before the swap, catches it.
+        path = self.staging / 'batch-add.txt'
+        path.write_bytes(b'one\n')
+        f = self._read('batch-add.txt')
+        real = capture.os.fdopen
+
+        def fdopen_then_append(*a, **k):
+            with path.open('ab') as fh:
+                fh.write(b'two\n')
+            return real(*a, **k)
+
+        capture.os.fdopen = fdopen_then_append
+        try:
+            r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'], 'text': 'x\n'})
+        finally:
+            capture.os.fdopen = real
+        self.assertEqual(r, {'ok': True, 'changed': True})
+        self.assertEqual(path.read_bytes(), b'one\ntwo\n')
+        self.assertEqual(sorted(p.name for p in self.staging.iterdir()), ['batch-add.txt'])
+
+    def test_rewrite_refuses_any_other_file(self) -> None:
+        (self.staging / 'notes.txt').write_bytes(b'keep')
+        for name in ('notes.txt', '../batch-add.txt', 'sub/batch-add.txt', None):
+            r = self._ask({'action': 'batchListRewrite', 'name': name, 'stamp': 'x', 'text': None})
+            self.assertFalse(r['ok'], name)
+        self.assertEqual((self.staging / 'notes.txt').read_bytes(), b'keep')
+
+    def test_a_list_already_gone_is_said(self) -> None:
+        r = self._ask({'action': 'batchListRewrite', 'name': 'batch-add.txt', 'stamp': 'x', 'text': None})
+        self.assertEqual(r, {'ok': True, 'gone': True})
+
+    def test_ingest_never_takes_a_list_for_a_bundle(self) -> None:
+        (self.staging / 'batch-add.txt').write_bytes(b'one\n')
+        _staging, bundles = capture.staged_bundles(self.config)
+        self.assertEqual(bundles, [])
+
+
 if __name__ == '__main__':
     unittest.main()

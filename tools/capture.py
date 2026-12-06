@@ -85,6 +85,8 @@ library (the project adds no dependency before Jinja2 in M8).
 #    _host_suggest_names       - person names/aliases for the panel's name boxes
 #    _normalize_source_url     - host+path(+clipping_id) identity of a page URL
 #    _host_check_url           - is this page already saved? (sources/ then inbox/)
+#    _host_batch_lists / _host_batch_list_rewrite   the batch downloads' record
+#                                lists in the staging folder: read them, then write back what is left
 #    _host_dispatch / run_host - route one request / serve until EOF
 #
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2272,6 +2274,117 @@ def _host_check_url(archive_root: Path, fha_config: dict, url: str | None) -> di
     return {'ok': True, 'known': False}
 
 
+# ── Record lists for the add-on's batch downloads ────────────────────────────
+#
+# The owner (or an agent working for him) can queue many records at once by
+# writing their addresses into `batch-add*.txt` / `batch-add*.json` at the top
+# of the capture staging folder, instead of pressing a button for every person.
+# The add-on's batch downloads (switched off unless he turned them on in his
+# browser) asks the host for those files, queues what it understands, and then
+# asks the host to write back only the lines it could not understand. The
+# parsing and the queueing live in the add-on (browser-companion/src/lib/
+# capture-batch.js); the host only reads and rewrites the files, because an
+# extension cannot read a folder by itself.
+#
+# A rewrite happens only when the file is byte-for-byte as it was read (its
+# sha256 `stamp`): an agent that appended lines meanwhile keeps them, and the
+# next check reads them. The new text goes to a temp file in the same folder
+# and replaces the list in one step, so a list is never left half-written.
+# `--ingest` sweeps sub-folders only, so these files never reach the inbox.
+
+_BATCH_LIST_RE = re.compile(r'^batch-add[^/\\]*\.(txt|json)$', re.I)
+_BATCH_LIST_MAX_BYTES = 2 * 1024 * 1024
+_BATCH_LIST_MAX_FILES = 50
+
+
+def _batch_list_stamp(data: bytes) -> str:
+    """The fingerprint a rewrite is checked against: the bytes, not the mtime,
+    because two quick writes can share an mtime on a coarse filesystem."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _host_batch_lists(fha_config: dict) -> dict:
+    """The record lists waiting at the top of the staging folder.
+
+    Answers `{ok, folder, files: [{name, text, stamp}], skipped: [{name, reason}]}`.
+    A list too big to be a list of addresses, or one that cannot be read, is
+    named in `skipped` with the reason rather than dropped without a word."""
+    staging = _resolve_staging_dir(None, fha_config)
+    out: dict = {'ok': True, 'folder': str(staging), 'files': [], 'skipped': []}
+    if not staging.is_dir():
+        return out
+    for path in sorted(staging.iterdir(), key=lambda p: p.name.lower()):
+        if not _BATCH_LIST_RE.match(path.name) or path.is_symlink() or not path.is_file():
+            continue
+        if len(out['files']) >= _BATCH_LIST_MAX_FILES:
+            out['skipped'].append({'name': path.name, 'reason': 'more lists than one check reads; it is read at the next check'})
+            continue
+        try:
+            if path.stat().st_size > _BATCH_LIST_MAX_BYTES:
+                out['skipped'].append({'name': path.name, 'reason': 'larger than 2 MB; split it into smaller lists'})
+                continue
+            data = path.read_bytes()
+        except OSError as e:
+            out['skipped'].append({'name': path.name, 'reason': f'could not be read ({e.strerror or e})'})
+            continue
+        out['files'].append({
+            'name': path.name,
+            'text': data.decode('utf-8-sig', errors='replace'),
+            'stamp': _batch_list_stamp(data),
+        })
+    return out
+
+
+def _host_batch_list_rewrite(fha_config: dict, msg: dict) -> dict:
+    """Write back what is left of one list, or remove it when nothing is left.
+
+    `msg`: `{name, stamp, text}`; `text` null or blank removes the file. Only
+    a `batch-add*` list at the top of the staging folder is touched, and only
+    while it still has the bytes it had when it was read (`stamp`): otherwise
+    the answer is `{ok: True, changed: True}` and the file is left as it is."""
+    name = msg.get('name')
+    if not isinstance(name, str) or not _BATCH_LIST_RE.match(name) or _safe_member_name(name, '') != name:
+        return {'ok': False, 'error': f'not a record list name: {name!r}'}
+    staging = _resolve_staging_dir(None, fha_config)
+    path = staging / name
+    text = msg.get('text')
+    if text is not None and not isinstance(text, str):
+        return {'ok': False, 'error': 'text must be a string or null'}
+
+    def still_as_read() -> bool | None:
+        try:
+            return _batch_list_stamp(path.read_bytes()) == msg.get('stamp')
+        except FileNotFoundError:
+            return None
+
+    try:
+        same = still_as_read()
+        if same is None:
+            return {'ok': True, 'gone': True}
+        if not same:
+            return {'ok': True, 'changed': True}
+        if text is None or not text.strip():
+            path.unlink()
+            return {'ok': True, 'removed': True}
+        fd, tmp = tempfile.mkstemp(prefix='.batch-add-', suffix='.tmp', dir=str(staging))
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='') as fh:
+                fh.write(text)
+            # Checked again just before the swap: the window in which an
+            # append could still be lost is the replace call alone.
+            if not still_as_read():
+                return {'ok': True, 'changed': True}
+            os.replace(tmp, path)
+            tmp = None
+        finally:
+            if tmp is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+        return {'ok': True, 'written': True}
+    except OSError as e:
+        return {'ok': False, 'error': f'could not rewrite {name} ({e.strerror or e}); it is left as it was'}
+
+
 def _host_dispatch(archive_root: Path, fha_config: dict, msg: dict) -> dict:
     """Route one native-messaging request to its handler (unknown → clean error)."""
     action = (msg.get('action') or msg.get('type') or '').strip()
@@ -2287,6 +2400,10 @@ def _host_dispatch(archive_root: Path, fha_config: dict, msg: dict) -> dict:
         return _host_suggest_names(archive_root, fha_config, msg.get('q'), limit)
     if action == 'checkUrl':
         return _host_check_url(archive_root, fha_config, msg.get('url'))
+    if action == 'batchLists':
+        return _host_batch_lists(fha_config)
+    if action == 'batchListRewrite':
+        return _host_batch_list_rewrite(fha_config, msg)
     return {'ok': False, 'error': f'unsupported action: {action!r}'}
 
 
