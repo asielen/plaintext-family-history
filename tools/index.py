@@ -3658,14 +3658,20 @@ class _IdLineCache:
             else:
                 parsed = parse_filename(entry.name)
                 name_id = normalize_id(parsed.get('id_str') or '') if parsed else ''
+                read_ok = True
                 try:
                     with open(entry.path, 'rb') as fh:
                         blob = fh.read().lower()
                 except OSError:
+                    # A sync tool or virus scanner holding the file: no ids
+                    # this time, but never remembered as "none", or a twin
+                    # id in it would stay hidden once the file opens again
+                    # with the same size and time.
                     blob = b''
+                    read_ok = False
                 values = ' '.join(sorted({m.group(1).decode('ascii')
                                           for m in _ID_VALUE.finditer(blob)}))
-                if key is not None and key[0] < settled_before:
+                if read_ok and key is not None and key[0] < settled_before:
                     fresh.append((rel, top, key[0], key[1], name_id, values))
             if rel in skip:
                 continue

@@ -768,6 +768,28 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_falls_back(index.update_index(self.root, self.config, ids=[CODY]),
                                'two person records share the id p-2bwevp9s1c')
 
+    def test_a_file_that_would_not_open_is_read_again_once_it_does(self) -> None:
+        # A sync tool or virus scanner holds the letter while its ids are
+        # noted. Once it lets go the file's size and time are unchanged, so a
+        # noted "no ids" would hide a twin id in it for good.
+        import builtins
+        letter = self.root / LETTER_FILE
+        _backdate(letter)
+        ids = sorted(_declared_ids(self.root, 'sources'))
+        locked = os.path.normcase(str(letter))
+        real_open = builtins.open
+
+        def locked_open(file, *args, **kwargs):
+            if (isinstance(file, (str, os.PathLike))
+                    and os.path.normcase(os.fspath(file)) == locked):
+                raise PermissionError(13, 'The file is in use', os.fspath(file))
+            return real_open(file, *args, **kwargs)
+
+        with mock.patch('builtins.open', locked_open):
+            index._files_declaring(self.root, 'sources', ids)
+        self.assertEqual(index._files_declaring(self.root, 'sources', ids),
+                         _files_declaring_by_reading(self.root, 'sources', ids))
+
     def test_noted_ids_answer_as_reading_every_file(self) -> None:
         # The noted answer for every id in the archive (and a few that hold
         # none) equals reading every file, before and after files are added,
