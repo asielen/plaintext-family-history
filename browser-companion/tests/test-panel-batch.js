@@ -2847,13 +2847,22 @@ test('a list in the download folder is queued as the panel opens: deduped, Seen 
   assert.strictEqual(lists['batch-add-hartleys.txt'], left);
 });
 
-test('a list whose every line is queued is removed; one with only notes too', async () => {
+test('a list whose every line is queued is removed, and the panel says so; a list of notes alone is kept (audit F2)', async () => {
   const lists = { 'batch-add.txt': '# Calvin\n' + CALVIN + '\n', 'batch-add-notes.txt': '# nothing yet\n\n' };
   const p = await openPanel({ url: CALVIN, respond: ancestrySite(), host: { lists }, storage: ON });
   await until(() => /^Added/.test(listsSay(p)), 'the list was added');
-  assert.deepStrictEqual(Object.keys(lists), []);
+  assert.deepStrictEqual(lists, { 'batch-add-notes.txt': '# nothing yet\n\n' });
   assert.deepStrictEqual(p.storage.ancBatchLedger.order, ['90001:1000001']);
+  assert.match(listsSay(p), /batch-add\.txt was emptied and removed\./);
   assert.match(listsSay(p), /Seen It did not answer/, 'Seen It absent: said, never guessed');
+});
+
+test('a list saved as Windows text is read and said so (audit F4)', async () => {
+  const lists = { 'batch-add.txt': '# Müller\n' + CALVIN + '\nnot an address\n' };
+  const p = await openPanel({ url: CALVIN, respond: ancestrySite(), host: { lists, encodings: { 'batch-add.txt': 'cp1252' } },
+    storage: ON });
+  await until(() => /^Added/.test(listsSay(p)), 'the list was added');
+  assert.match(listsSay(p), /batch-add\.txt was not saved as UTF-8, so it was read as Windows text; what is left of it is saved as UTF-8\./);
 });
 
 test('Seen It installed but not in Advanced mode: the list is not checked against the archive, and it says so', async () => {

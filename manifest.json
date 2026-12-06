@@ -433,7 +433,7 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "b3c8d27386ba37ba2986a7031198a955338e33d7f54a4a3ecc38d3716d4241d0",
+      "sha256": "7fe9386bf215d1961d1ddc4cdbbb93036e41de1e10124882b79ce35357fa65f3",
       "spec_version": "2.65",
       "src": "browser-companion/src/batch.js"
     },
@@ -489,7 +489,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-batch.js",
       "category": "operating",
-      "sha256": "7c4a8dfd6e3c2391610b7ea9537351909157754666dfe0cd59de3d7787720d0d",
+      "sha256": "e1acf11a2815ca4169a252c6a63db9f4020b4cd2713a447ff917bc79da24847b",
       "spec_version": "2.65",
       "src": "browser-companion/src/lib/capture-batch.js"
     },
@@ -776,7 +776,7 @@
     {
       "path": ".fha/tools/capture.py",
       "category": "operating",
-      "sha256": "6a91c8139655659d12bef0af1e53df507bc2df2712ae822fce3a87e49e8033f6",
+      "sha256": "cda1de0647bee0ceef29525e1808ffd3846a4e04427a620873a6d2eb5c7043ca",
       "spec_version": "2.65",
       "src": "tools/capture.py"
     },

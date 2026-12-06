@@ -1909,6 +1909,8 @@ _NATIVE_HOST_PROTOCOL = 1
 # Cap a frame so a garbled length prefix can't make the host allocate wildly; a
 # bundle with a base64 asset or two is a few MB, 64 MiB is comfortable headroom.
 _NATIVE_MAX_FRAME = 64 * 1024 * 1024
+# Chrome's own limit on one message from the host to the browser.
+_NATIVE_ANSWER_MAX = 1024 * 1024
 
 
 def _read_native_message(stream) -> dict | None:
@@ -1935,8 +1937,14 @@ def _read_native_message(stream) -> dict | None:
 
 
 def _write_native_message(stream, obj: dict) -> None:
-    """Write `obj` as one length-prefixed JSON native message and flush."""
+    """Write `obj` as one length-prefixed JSON native message and flush.
+
+    Chrome drops the connection on an answer over 1 MB, so an answer that big
+    is replaced by a plain error the panel can show."""
     data = json.dumps(obj).encode('utf-8')
+    if len(data) > _NATIVE_ANSWER_MAX:
+        data = json.dumps({'ok': False, 'error': 'the answer is too big to send to the browser '
+                           f'({len(data)} bytes; the browser takes at most {_NATIVE_ANSWER_MAX})'}).encode('utf-8')
     stream.write(struct.pack('@I', len(data)))
     stream.write(data)
     stream.flush()
@@ -2292,9 +2300,22 @@ def _host_check_url(archive_root: Path, fha_config: dict, url: str | None) -> di
 # and replaces the list in one step, so a list is never left half-written.
 # `--ingest` sweeps sub-folders only, so these files never reach the inbox.
 
-_BATCH_LIST_RE = re.compile(r'^batch-add[^/\\]*\.(txt|json)$', re.I)
-_BATCH_LIST_MAX_BYTES = 2 * 1024 * 1024
+_BATCH_LIST_RE = re.compile(r'^batch-add.*\.(txt|json)$', re.I)
+# Chrome refuses a host answer over 1 MB, so one list, and the whole answer
+# of one check, stay under this many bytes of the JSON actually sent.
+_BATCH_LIST_ANSWER_CAP = 900_000
 _BATCH_LIST_MAX_FILES = 50
+_BATCH_LIST_TOO_BIG = 'too big to read at once: split it into smaller files'
+_BATCH_LIST_NEXT_CHECK = 'more lists than one check reads; it is read at the next check'
+
+
+def _batch_list_name_ok(name) -> bool:
+    """The one rule for a list's name, shared by the listing and the rewrite
+    so a list that is read can always be written back: a plain file name (no
+    folder, drive or NUL) that starts with batch-add and ends in .txt/.json.
+    Spaces, brackets and accents are fine (`batch-add (1).txt`)."""
+    return (isinstance(name, str) and bool(_BATCH_LIST_RE.match(name))
+            and not any(c in name for c in '/\\:\0') and Path(name).name == name)
 
 
 def _batch_list_stamp(data: bytes) -> str:
@@ -2303,35 +2324,62 @@ def _batch_list_stamp(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _decode_batch_list(data: bytes) -> tuple[str, str | None]:
+    """A list's text, read exactly: UTF-8 (with or without a BOM), else
+    Windows text (cp1252, what Notepad saved for years), else Latin-1, which
+    reads any byte. Never a replacement character: a rewrite would write it
+    into his file. Answers (text, the encoding when not UTF-8)."""
+    try:
+        return data.decode('utf-8-sig'), None
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode('cp1252'), 'cp1252'
+    except UnicodeDecodeError:
+        return data.decode('latin-1'), 'latin-1'
+
+
 def _host_batch_lists(fha_config: dict) -> dict:
     """The record lists waiting at the top of the staging folder.
 
-    Answers `{ok, folder, files: [{name, text, stamp}], skipped: [{name, reason}]}`.
-    A list too big to be a list of addresses, or one that cannot be read, is
-    named in `skipped` with the reason rather than dropped without a word."""
+    Answers `{ok, folder, files: [{name, text, stamp, encoding?}], skipped:
+    [{name, reason}]}`. A list is read whole or not at all: one too big for a
+    single answer, one that cannot be read, and the lists past the answer's
+    cap are named in `skipped` with the reason, never cut or dropped."""
     staging = _resolve_staging_dir(None, fha_config)
     out: dict = {'ok': True, 'folder': str(staging), 'files': [], 'skipped': []}
     if not staging.is_dir():
         return out
+    used = len(json.dumps(out))
     for path in sorted(staging.iterdir(), key=lambda p: p.name.lower()):
-        if not _BATCH_LIST_RE.match(path.name) or path.is_symlink() or not path.is_file():
+        if not _batch_list_name_ok(path.name) or path.is_symlink() or not path.is_file():
             continue
+        skip = lambda reason: out['skipped'].append({'name': path.name, 'reason': reason})  # noqa: E731
         if len(out['files']) >= _BATCH_LIST_MAX_FILES:
-            out['skipped'].append({'name': path.name, 'reason': 'more lists than one check reads; it is read at the next check'})
+            skip(_BATCH_LIST_NEXT_CHECK)
             continue
         try:
-            if path.stat().st_size > _BATCH_LIST_MAX_BYTES:
-                out['skipped'].append({'name': path.name, 'reason': 'larger than 2 MB; split it into smaller lists'})
+            if path.stat().st_size > _BATCH_LIST_ANSWER_CAP:
+                skip(_BATCH_LIST_TOO_BIG)
                 continue
             data = path.read_bytes()
         except OSError as e:
-            out['skipped'].append({'name': path.name, 'reason': f'could not be read ({e.strerror or e})'})
+            skip(f'could not be read ({e.strerror or e})')
             continue
-        out['files'].append({
-            'name': path.name,
-            'text': data.decode('utf-8-sig', errors='replace'),
-            'stamp': _batch_list_stamp(data),
-        })
+        text, encoding = _decode_batch_list(data)
+        entry = {'name': path.name, 'text': text, 'stamp': _batch_list_stamp(data)}
+        if encoding:
+            entry['encoding'] = encoding
+        # Measured as _write_native_message sends it (JSON, non-ASCII escaped).
+        size = len(json.dumps(entry)) + 2
+        if size > _BATCH_LIST_ANSWER_CAP:
+            skip(_BATCH_LIST_TOO_BIG)
+            continue
+        if used + size + 200 > _BATCH_LIST_ANSWER_CAP:
+            skip(_BATCH_LIST_NEXT_CHECK)
+            continue
+        used += size
+        out['files'].append(entry)
     return out
 
 
@@ -2343,13 +2391,15 @@ def _host_batch_list_rewrite(fha_config: dict, msg: dict) -> dict:
     while it still has the bytes it had when it was read (`stamp`): otherwise
     the answer is `{ok: True, changed: True}` and the file is left as it is."""
     name = msg.get('name')
-    if not isinstance(name, str) or not _BATCH_LIST_RE.match(name) or _safe_member_name(name, '') != name:
+    if not _batch_list_name_ok(name):
         return {'ok': False, 'error': f'not a record list name: {name!r}'}
     staging = _resolve_staging_dir(None, fha_config)
     path = staging / name
     text = msg.get('text')
     if text is not None and not isinstance(text, str):
         return {'ok': False, 'error': 'text must be a string or null'}
+    if text is not None and '�' in text:
+        return {'ok': False, 'error': f'the text for {name} holds a character that could not be read; it is left as it was'}
 
     def still_as_read() -> bool | None:
         try:

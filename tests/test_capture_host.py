@@ -321,7 +321,7 @@ class HostBatchListTestCase(unittest.TestCase):
         self.assertEqual((r['ok'], r['files']), (True, []))
 
     def test_oversized_list_is_named_not_dropped(self) -> None:
-        (self.staging / 'batch-add-big.txt').write_bytes(b'x' * (capture._BATCH_LIST_MAX_BYTES + 1))
+        (self.staging / 'batch-add-big.txt').write_bytes(b'x' * (capture._BATCH_LIST_ANSWER_CAP + 1))
         r = self._ask({'action': 'batchLists'})
         self.assertEqual(r['files'], [])
         self.assertEqual(r['skipped'][0]['name'], 'batch-add-big.txt')
@@ -386,6 +386,69 @@ class HostBatchListTestCase(unittest.TestCase):
             r = self._ask({'action': 'batchListRewrite', 'name': name, 'stamp': 'x', 'text': None})
             self.assertFalse(r['ok'], name)
         self.assertEqual((self.staging / 'notes.txt').read_bytes(), b'keep')
+
+    def test_every_name_the_listing_reads_can_be_rewritten(self) -> None:
+        # Audit F1: names with spaces, brackets or accents were listed (and
+        # queued every check) but refused by the rewrite, so never trimmed.
+        for name in ('batch-add (1).txt', 'batch-add Hartleys.txt', 'batch-add-müller.txt'):
+            path = self.staging / name
+            path.write_bytes(b'one\n')
+            f = self._read(name)
+            r = self._ask({'action': 'batchListRewrite', 'name': name, 'stamp': f['stamp'], 'text': None})
+            self.assertEqual(r, {'ok': True, 'removed': True}, name)
+            self.assertFalse(path.exists(), name)
+
+    def test_a_list_too_big_for_one_answer_is_named_never_cut(self) -> None:
+        # Audit F3: Chrome refuses a host answer over 1 MB. Text that JSON
+        # escapes (é becomes \\u00e9, six bytes) grows past the cap although
+        # the file is well under it on disk.
+        (self.staging / 'batch-add-big.txt').write_text('é' * 200_000 + '\n', encoding='utf-8')
+        r = self._ask({'action': 'batchLists'})
+        self.assertEqual(r['files'], [])
+        self.assertEqual(r['skipped'], [{'name': 'batch-add-big.txt',
+                                         'reason': 'too big to read at once: split it into smaller files'}])
+        self.assertLess(len(json.dumps(r)), capture._NATIVE_ANSWER_MAX)
+
+    def test_lists_past_the_answer_cap_wait_for_the_next_check(self) -> None:
+        for n in range(4):
+            (self.staging / f'batch-add-{n}.txt').write_text('x' * 300_000 + '\n', encoding='utf-8')
+        r = self._ask({'action': 'batchLists'})
+        self.assertEqual([f['name'] for f in r['files']], ['batch-add-0.txt', 'batch-add-1.txt'])
+        self.assertEqual([s['name'] for s in r['skipped']], ['batch-add-2.txt', 'batch-add-3.txt'])
+        self.assertIn('read at the next check', r['skipped'][0]['reason'])
+        self.assertLess(len(json.dumps(r)), capture._NATIVE_ANSWER_MAX)
+
+    def test_an_answer_too_big_for_chrome_is_refused_cleanly(self) -> None:
+        buf = io.BytesIO()
+        capture._write_native_message(buf, {'ok': True, 'text': 'x' * (1024 * 1024)})
+        buf.seek(0)
+        sent = capture._read_native_message(buf)
+        self.assertFalse(sent['ok'])
+        self.assertIn('too big', sent['error'])
+
+    def test_a_windows_text_list_is_read_exactly_and_written_back_as_utf8(self) -> None:
+        # Audit F4: bytes that are not UTF-8 were turned into U+FFFD, and the
+        # rewrite then wrote the replacement characters into his file.
+        path = self.staging / 'batch-add.txt'
+        path.write_bytes('# Müller family\nnot an address\n'.encode('cp1252'))
+        f = self._read('batch-add.txt')
+        self.assertEqual(f['text'], '# Müller family\nnot an address\n')
+        self.assertEqual(f['encoding'], 'cp1252')
+        r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'], 'text': f['text']})
+        self.assertEqual(r, {'ok': True, 'written': True})
+        self.assertEqual(path.read_bytes(), '# Müller family\nnot an address\n'.encode('utf-8'))
+        utf8 = self.staging / 'batch-add-2.txt'
+        utf8.write_bytes(b'\xef\xbb\xbf# M\xc3\xbcller\n')
+        g = self._read('batch-add-2.txt')
+        self.assertEqual((g['text'], g.get('encoding')), ('# Müller\n', None))
+
+    def test_a_replacement_character_is_never_written(self) -> None:
+        path = self.staging / 'batch-add.txt'
+        path.write_bytes(b'one\n')
+        f = self._read('batch-add.txt')
+        r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'], 'text': 'M�ller\n'})
+        self.assertFalse(r['ok'])
+        self.assertEqual(path.read_bytes(), b'one\n')
 
     def test_a_list_already_gone_is_said(self) -> None:
         r = self._ask({'action': 'batchListRewrite', 'name': 'batch-add.txt', 'stamp': 'x', 'text': None})

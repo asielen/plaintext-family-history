@@ -918,14 +918,16 @@
         return { json, entries: [{ line: 0, raw: '', error: 'the file is not a JSON list ([{"url": "…"}, …]): ' + e.message }] };
       }
       if (!Array.isArray(list)) return { json, entries: [{ line: 0, raw: '', error: 'the file is not a JSON list ([{"url": "…"}, …])' }] };
-      list.forEach((o, i) => {
-        const raw = JSON.stringify(o);
+      list.forEach((item, i) => {
+        const raw = JSON.stringify(item);
+        // A plain address is read as { url }.
+        const o = typeof item === 'string' ? { url: item } : item;
         if (!o || typeof o !== 'object' || typeof o.url !== 'string') {
-          entries.push({ line: i + 1, raw, item: o, error: 'each item needs a "url"' });
+          entries.push({ line: i + 1, raw, item, error: 'each item needs a "url"' });
           return;
         }
         const e = listEntry(i + 1, raw, o.url, o.title, foundForList(o.foundFor));
-        e.item = o;
+        e.item = item;
         entries.push(e);
       });
       return { json, entries };
@@ -951,12 +953,16 @@
     return { json, entries };
   }
 
-  // What is left of a list once every understood line is in the queue: the
-  // lines not understood, each under a `# not understood: <reason>` comment
-  // (a reason from an earlier check is replaced, never stacked), with the
-  // owner's own comments that sat directly above them. Comments above lines
-  // that went are dropped with them. Answers null when nothing would be left
-  // (the file is then removed), or the text with the file's own line ending.
+  // What is left of a list once every understood line is in the queue. Only
+  // the address lines dealt with go, each with the `#` note directly on top
+  // of it (the comment lines immediately above, no blank line between): that
+  // note was about that record. Every other note of his stays where it is: a
+  // file of notes alone, notes below the last address, a note parted from
+  // the addresses by a blank line. Each line not understood stays under a
+  // `# not understood: <reason>` line (an earlier reason is replaced, never
+  // stacked). Answers the text with the file's own line ending, the text as
+  // it was when nothing changes, or null when nothing but blank space would
+  // be left (the file is then removed).
   function remainingListText(text, parsed) {
     const t = String(text || '').replace(/^﻿/, '');
     const bad = (parsed.entries || []).filter((e) => e.error);
@@ -964,29 +970,41 @@
       if (bad.some((e) => e.line === 0)) return t; // not a list at all: left as it is
       if (!bad.length) return null;
       return JSON.stringify(bad.map((e) => {
-        const o = e.item && typeof e.item === 'object' && !Array.isArray(e.item) ? Object.assign({}, e.item) : { value: e.item };
+        const o = typeof e.item === 'string' ? { url: e.item }
+          : e.item && typeof e.item === 'object' && !Array.isArray(e.item) ? Object.assign({}, e.item) : { value: e.item };
         o.notUnderstood = e.error;
         return o;
       }), null, 2) + '\n';
     }
     const eol = /\r\n/.test(t) ? '\r\n' : '\n';
-    const why = new Map(bad.map((e) => [e.line, e.error]));
-    const out = [];
-    let above = [];
-    t.split(/\r?\n/).forEach((rawLine, i) => {
-      const s = rawLine.trim();
-      if (!s) return;
-      if (s.startsWith('#')) {
-        if (!s.startsWith(LIST_NOT_UNDERSTOOD)) above.push(rawLine);
-        return;
-      }
-      if (why.has(i + 1)) {
-        if (out.length && above.length) out.push('');
-        out.push(...above, LIST_NOT_UNDERSTOOD + ' ' + why.get(i + 1), rawLine);
-      }
-      above = [];
+    const lines = t.split(/\r?\n/);
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    const isNote = (j) => j >= 0 && lines[j].trim().startsWith('#');
+    const why = new Map(bad.map((e) => [e.line - 1, e.error]));
+    const drop = new Set();
+    for (const e of parsed.entries || []) {
+      if (e.error) continue;
+      drop.add(e.line - 1);
+      for (let j = e.line - 2; isNote(j); j--) drop.add(j);
+    }
+    for (const i of why.keys()) {
+      for (let j = i - 1; isNote(j); j--) if (lines[j].trim().startsWith(LIST_NOT_UNDERSTOOD)) drop.add(j);
+    }
+    let out = [];
+    lines.forEach((line, i) => {
+      if (drop.has(i)) return;
+      if (why.has(i)) out.push(LIST_NOT_UNDERSTOOD + ' ' + why.get(i));
+      out.push(line);
     });
-    return out.length ? out.join(eol) + eol : null;
+    if (drop.size) {
+      // Where lines went, the blank lines around them close up.
+      out = out.filter((l, i) => l.trim() || (i > 0 && out[i - 1].trim()));
+      while (out.length && !out[0].trim()) out.shift();
+      while (out.length && !out[out.length - 1].trim()) out.pop();
+    }
+    if (!out.some((l) => l.trim())) return null;
+    const now = out.join(eol) + eol;
+    return now === t + (/\r?\n$/.test(t) ? '' : eol) ? t : now;
   }
 
   // The reading copy written beside the bundles: counts, the entries and the

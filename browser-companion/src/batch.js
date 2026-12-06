@@ -1292,11 +1292,20 @@
       if (canWrite) {
         const left = [];
         for (const { f, p } of parsed) {
+          // The helper read a list that is not UTF-8 as Windows text (never
+          // with a character lost); whatever it writes back is UTF-8.
+          const windows = f.encoding ? f.name + ' was not saved as UTF-8, so it was read as Windows text' : '';
           const now = CB().remainingListText(f.text, p);
-          if (now === String(f.text).replace(/^﻿/, '')) continue;
+          if (now === String(f.text).replace(/^﻿/, '')) {
+            if (windows) left.push(windows + '.');
+            continue;
+          }
           const r = await FHA.nativeHost.rewriteBatchList({ name: f.name, stamp: f.stamp, text: now });
           if (!r || !r.ok) left.push(f.name + ' could not be changed (' + ((r && r.error) || 'no answer') + '), so its lines are read again at the next check.');
           else if (r.changed) left.push(f.name + ' changed while it was read, so it was left as it is; it is read again at the next check.');
+          else if (r.removed) left.push(f.name + ' was emptied and removed.');
+          else if (windows) left.push(windows + '; what is left of it is saved as UTF-8.');
+          if (windows && (!r || !r.ok || r.changed)) left.push(windows + '.');
         }
         if (left.length) text += ' ' + left.join(' ');
         listDetail(bad);

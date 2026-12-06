@@ -1088,7 +1088,7 @@ test('parseBatchList: the JSON form, and a JSON file that is not a list', () => 
     'https://www.findagrave.com/memorial/900000003',
   ]), 'batch-add.json');
   assert.strictEqual(json, true);
-  assert.deepStrictEqual(entries.map((e) => (e.error ? 'x' : e.key)), ['900000001', 'HRT1-CEN2', 'x', 'x']);
+  assert.deepStrictEqual(entries.map((e) => (e.error ? 'x' : e.key)), ['900000001', 'HRT1-CEN2', 'x', '900000003']);
   assert.deepStrictEqual(entries[0].record.foundFor, ['Calvin Hartley', 'p-7q2x9c4m1']);
   const broken = CB.parseBatchList('[{"url": ', 'batch-add.json');
   assert.strictEqual(broken.entries.length, 1);
@@ -1108,15 +1108,40 @@ test('remainingListText: only the lines not understood stay, each with its reaso
   assert.ok(left.endsWith('\r\n'), 'the file keeps its own line ending');
   // Checked again: the reason is replaced, never stacked.
   assert.strictEqual(CB.remainingListText(left, CB.parseBatchList(left, 'batch-add.txt')), left);
-  // Everything understood, or only comments: nothing is left.
+  // Everything understood, its note with it: nothing is left.
   const all = '# a note\nhttps://www.findagrave.com/memorial/9\n';
   assert.strictEqual(CB.remainingListText(all, CB.parseBatchList(all, 'batch-add.txt')), null);
-  const notes = '# only a note\n\n';
-  assert.strictEqual(CB.remainingListText(notes, CB.parseBatchList(notes, 'batch-add.txt')), null);
   // JSON: the items not understood, each with the reason.
   const j = JSON.stringify([{ url: 'https://www.findagrave.com/memorial/9' }, { url: 'https://example.com/x', foundFor: 'Ann' }]);
   const jl = JSON.parse(CB.remainingListText(j, CB.parseBatchList(j, 'batch-add.json')));
   assert.strictEqual(jl.length, 1);
   assert.strictEqual(jl[0].url, 'https://example.com/x');
   assert.match(jl[0].notUnderstood, /not an address the batch can save/);
+});
+
+test('remainingListText: his notes are kept, unless one sits directly on a line that went (audit F2)', () => {
+  const left = (t) => CB.remainingListText(t, CB.parseBatchList(t, 'batch-add.txt'));
+  // A file of notes alone, and notes below the last address, stay as written.
+  const notes = '# only a note\n\n';
+  assert.strictEqual(left(notes), notes);
+  const below = '# Calvin\nhttps://www.findagrave.com/memorial/9\n\n# still to find: Harriet’s grave\n';
+  assert.strictEqual(left(below), '# still to find: Harriet’s grave\n');
+  // A note parted from the address by a blank line is his, not the address's.
+  const parted = '# Hartley research, December\n\nhttps://www.findagrave.com/memorial/9\n';
+  assert.strictEqual(left(parted), '# Hartley research, December\n');
+  // A note directly above a queued line goes with it; the file is removed
+  // only when nothing but blank space would be left.
+  assert.strictEqual(left('# for Calvin\n# and Ann\nhttps://www.findagrave.com/memorial/9\n\n\n'), null);
+  // Notes between lines that went and a line not understood keep their place.
+  const mixed = '# A\nhttps://www.findagrave.com/memorial/9\n# keep me\n\nnot an address\n# tail\n';
+  const why = CB.parseBatchList(mixed, 'batch-add.txt').entries.find((e) => e.error).error;
+  assert.strictEqual(left(mixed), '# keep me\n\n' + CB.LIST_NOT_UNDERSTOOD + ' ' + why + '\nnot an address\n# tail\n');
+  assert.strictEqual(left(left(mixed)), left(mixed), 'a second check changes nothing');
+});
+
+test('parseBatchList: a JSON list of plain addresses is read as one of { url }', () => {
+  const t = JSON.stringify(['https://www.findagrave.com/memorial/9', 'https://example.com/x']);
+  const p = CB.parseBatchList(t, 'batch-add.json');
+  assert.deepStrictEqual(p.entries.map((e) => (e.error ? 'x' : e.key)), ['9', 'x']);
+  assert.deepStrictEqual(JSON.parse(CB.remainingListText(t, p)).map((o) => o.url), ['https://example.com/x']);
 });

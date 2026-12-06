@@ -539,7 +539,8 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
     async batchLists() {
       listCalls.push({ action: 'batchLists' });
       const files = Object.keys(hostLists).filter((n) => /^batch-add.*\.(txt|json)$/i.test(n)).sort()
-        .map((name) => ({ name, text: hostLists[name], stamp: stampOf(hostLists[name]) }));
+        .map((name) => Object.assign({ name, text: hostLists[name], stamp: stampOf(hostLists[name]) },
+          host.encodings && host.encodings[name] ? { encoding: host.encodings[name] } : {}));
       return { ok: true, folder: '/dl/fha-inbox', files, skipped: [] };
     },
     async rewriteBatchList(spec) {
@@ -548,8 +549,11 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
       if (host.beforeRewrite) host.beforeRewrite(spec.name);
       if (!(spec.name in hostLists)) return { ok: true, gone: true };
       if (stampOf(hostLists[spec.name]) !== spec.stamp) return { ok: true, changed: true };
-      if (spec.text == null || !String(spec.text).trim()) delete hostLists[spec.name];
-      else hostLists[spec.name] = spec.text;
+      if (spec.text == null || !String(spec.text).trim()) {
+        delete hostLists[spec.name];
+        return { ok: true, removed: true };
+      }
+      hostLists[spec.name] = spec.text;
       return { ok: true, written: true };
     },
     async sendBundle(spec) {
