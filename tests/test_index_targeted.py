@@ -789,6 +789,19 @@ class TargetedIndexTests(unittest.TestCase):
         index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q'], dry_run=True)
         self.assertEqual(listing(), before)
 
+    def test_a_preview_in_a_folder_named_with_a_hash_creates_nothing_outside(self) -> None:
+        # "Family Archive #2": an unquoted '#' cut the read-only URI before
+        # `mode=ro`, so sqlite created an empty file at the cut-off path.
+        self._note_every_file()
+        parent = self.root.parent / 'box'
+        parent.mkdir()
+        hashed = parent / 'family archive #2'
+        shutil.copytree(self.root, hashed)
+        before = sorted(p.name for p in parent.iterdir())
+        result = index.update_index(hashed, self.config, ids=['s-3m7k9n2p4q'], dry_run=True)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(sorted(p.name for p in parent.iterdir()), before)
+
     def test_a_file_that_would_not_open_is_read_again_once_it_does(self) -> None:
         # A sync tool or virus scanner holds the letter while its ids are
         # noted. Once it lets go the file's size and time are unchanged, so a

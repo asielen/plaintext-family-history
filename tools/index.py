@@ -63,6 +63,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     scan_caches_read_only,
+    sqlite_readonly_uri,
     scan_caches_writable,
     claim_role_pairs,
     claim_status,
@@ -3608,7 +3609,10 @@ class _IdLineCache:
             if not path.is_file():
                 return
             try:
-                self.conn = sqlite3.connect(f'file:{path.as_posix()}?mode=ro', uri=True,
+                # Percent-encoded: a '#' in the archive's folder name would
+                # otherwise cut the URI before `mode=ro`, and sqlite would
+                # create an empty file at the cut-off path.
+                self.conn = sqlite3.connect(sqlite_readonly_uri(path), uri=True,
                                             timeout=5)
                 if self.conn.execute('PRAGMA user_version').fetchone()[0] != _ID_LINE_CACHE_VERSION:
                     self.conn.close()
