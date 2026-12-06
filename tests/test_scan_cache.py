@@ -207,6 +207,28 @@ class MergedRecordScanTests(unittest.TestCase):
             self.assertEqual(got, self._fresh(root))
             self.assertEqual(got, ({}, [('s-000000000r', ['s-000000000q'])]))
 
+    def test_a_source_that_would_not_open_is_read_again_once_it_does(self) -> None:
+        # A sync tool or virus scanner holds the keeper for one scan. Once it
+        # lets go the file's size and time are unchanged, so a cached "no
+        # aliases" would hide the merge for good.
+        import builtins
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _archive(tmp)
+            self._merges(root)
+            keeper = os.path.normcase(str(root / 'sources' / 'keeper_s-000000000k.md'))
+            real_open = builtins.open
+
+            def locked_open(file, *args, **kwargs):
+                if (isinstance(file, (str, os.PathLike))
+                        and os.path.normcase(os.fspath(file)) == keeper):
+                    raise PermissionError(13, 'The file is in use', os.fspath(file))
+                return real_open(file, *args, **kwargs)
+
+            with mock.patch('builtins.open', locked_open), mock.patch('io.open', locked_open):
+                self.assertEqual(source_alias_ids(root), [])
+            self.assertEqual(source_alias_ids(root), [('s-000000000k', ['s-000000000m'])])
+
     def test_link_writer_follows_a_merge_with_a_warm_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = _archive(tmp)

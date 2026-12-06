@@ -16647,6 +16647,15 @@ def _may_alias_another_source(path: Path, own_id: str) -> bool:
                for m in _SOURCE_ID_TEXT_RE.finditer(fm.group(1)))
 
 
+def _opens(path: Path) -> bool:
+    """Whether the file opens for reading right now."""
+    try:
+        with open(path, 'rb'):
+            return True
+    except OSError:
+        return False
+
+
 def _source_alias_targets(path: Path, own_id: str) -> list[str]:
     """The other S-ids a source file's `aliases:` names, as written in order:
     the IDs of sources merged into it (`fha source merge`)."""
@@ -16691,8 +16700,15 @@ def source_alias_ids(archive_root: str | Path) -> list[tuple[str, list[str]]]:
         hit, ids = cache.get(rel, st)
         if not (hit and isinstance(ids, list)
                 and all(isinstance(i, str) for i in ids)):
+            opened_before = _opens(path)
             ids = _source_alias_targets(path, parsed['id_str'])
-            cache.put(rel, st, ids)
+            # A file that would not open (a sync tool or virus scanner
+            # holding it) reads as no aliases this time, but is not cached:
+            # once it opens again its size and time are unchanged, so a
+            # cached "none" would hide its merged sources for good. It must
+            # open both before and after the read for the answer to be kept.
+            if opened_before and _opens(path):
+                cache.put(rel, st, ids)
         if ids:
             found.append((path, parsed['id_str'], ids))
     cache.save()
