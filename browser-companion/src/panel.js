@@ -207,6 +207,10 @@
     // fields she typed in, the file address, the people, a dropped file, the
     // clipping ticks. A retry of a failed read fills only the rest.
     touched: new Set(),
+    // What the touched fields held when the last Capture saved its bundle
+    // (resetForNext), or null: what she typed and then saved is not lost to
+    // a Re-read (formHoldsTyping).
+    savedForm: null,
     // The answers still on their way for the page just read: its newspaper
     // clippings (loadNewspapers) and its FamilySearch image check. A batch
     // download waits for both before it presses Capture.
@@ -648,6 +652,7 @@
     applyFilePrefill(prefill, keepNp, keep.has('f-asset-url'));
     // From here, "touched" counts from this read.
     state.touched = new Set();
+    state.savedForm = null;
 
     const banner = $('recipe-banner');
     const hintLabel = prefill.ancestryPhoto ? 'a photo shared on Ancestry' : RECIPE_LABELS[prefill.recipeHint];
@@ -4196,6 +4201,9 @@
   // fail for every clipping); the automatic-saving box says "saved" only then.
   function resetForNext(saved = true) {
     state.autoSaved = saved;
+    // What she typed is in the bundle now: a Re-read that empties the form
+    // loses nothing of it (formHoldsTyping).
+    if (saved) state.savedForm = touchedValues();
     // Batch capture is the natural mode (§5.3): a research sitting yields a dozen
     // bundles. Clear the evidence so the next page starts fresh, but leave the
     // panel open and the settings intact. The form metadata (title/date/people/
@@ -4292,10 +4300,13 @@
   // ── the Re-read buttons ──────────────────────────────────────────────────────
   // The panel stays on the tab it was opened on, whatever tab she looks at
   // next, so nothing changes under her while she types: it moves to another
-  // tab only when she presses Re-read page. (The owner's rule since 0.6.6,
-  // after one record was captured three times while other tabs were in
-  // front.) The refresh on navigation above still follows the panel's own
-  // tab to its next record.
+  // tab only when she presses Re-read page, or presses Start on a batch
+  // download while the tab in front of her is on that batch's site (the
+  // batch then does the Re-read page for her, never over anything she has
+  // typed: formHoldsTyping). (The owner's rule since 0.6.6, after one record
+  // was captured three times while other tabs were in front: the panel
+  // moves only when she presses a button that says so.) The refresh on
+  // navigation above still follows the panel's own tab to its next record.
 
   const REREAD_HOLD_MS = 500;
 
@@ -4393,6 +4404,7 @@
     state.prefilledUrl = url || null;
     state.prefillFailed = false; // finishRead marks a failed read after this
     state.touched = new Set();
+    state.savedForm = null;
     for (const id of ['f-title', 'f-date', 'f-repo']) {
       $(id).value = '';
       $(id).readOnly = false;
@@ -4405,16 +4417,44 @@
     showElsewhere(null);
   }
 
+  // The value of each field she has touched since the page was read: the
+  // words she typed, the people she ticked, the file she dropped in.
+  function touchedValues() {
+    const out = {};
+    for (const key of state.touched) {
+      if (key === 'people') out[key] = checkedPeople().join('\n');
+      else if (key === 'dropped') out[key] = state.droppedAsset ? String(state.droppedAsset.filename || 'file') : '';
+      else if (key.startsWith('f-') && $(key)) out[key] = String($(key).value || '').trim();
+    }
+    return out;
+  }
+
+  // Whether the form holds something she put there that a Re-read page
+  // would empty: a field she touched that is not blank now and is not what
+  // the last Capture saved. A Start on a batch does the Re-read for her
+  // only when this is false; her words are never wiped by a button that
+  // did not say it would.
+  function formHoldsTyping() {
+    const now = touchedValues();
+    const saved = state.savedForm || {};
+    return Object.keys(now).some((key) => now[key] !== '' && now[key] !== saved[key]);
+  }
+
   // "Re-read page": start again from the page in front of her. Everything
   // goes - the details, what she typed, the record file, the last Capture's
   // log - and is filled in from that page, exactly as if she had closed the
   // panel and opened it there. It is the one way the panel moves to another
-  // tab, and the way to start clean on a viewer that changes record without
+  // tab (a batch's Start presses it for her, above), and the way to start clean on a viewer that changes record without
   // changing its address. Not while a capture is saving.
+  //
+  // Answers how it went, for a batch's Start that pressed it for her
+  // (batchHooks reread): { ok: true, tabId } once the page in front was read
+  // into the form, or { ok: false, error } (busy: a capture or another read
+  // under way, so nothing was cleared).
   async function rescrape() {
-    if (rereadWhileBusy() || state.rereading) return;
+    if (rereadWhileBusy() || state.rereading) return { ok: false, busy: true, error: 'the panel is busy' };
     const active = await queryActiveTab();
-    if (rereadWhileBusy() || state.rereading) return;
+    if (rereadWhileBusy() || state.rereading) return { ok: false, busy: true, error: 'the panel is busy' };
     const banner = $('recipe-banner');
     if (!active || !active.id || !/^https?:/i.test(active.url || '')) {
       // Nothing there to read: stay on the page the form describes.
@@ -4422,7 +4462,7 @@
         'the page it was reading. Click the record’s tab, then press ↻ Re-read page.';
       banner.classList.remove('recipe');
       banner.classList.add('warn');
-      return;
+      return { ok: false, error: 'the tab in front of you is not a web page' };
     }
     // This read owns the form from now: a navigation read still on its way
     // for the old tab (or this one) is dropped when it lands.
@@ -4452,8 +4492,9 @@
     setRereading(false);
     // A newer read took over (a navigation of this tab): it fills the form
     // and leaves the screen usable (finishRead).
-    if (!ownsForm(read, tabId)) return;
+    if (!ownsForm(read, tabId)) return { ok: false, error: 'the page changed while it was being read' };
     finishRead(resp, active.url);
+    return resp && resp.ok ? { ok: true, tabId } : { ok: false, tabId, error: 'the page could not be read' };
   }
 
   // "Re-read file": look at the page again for its record file only - the
@@ -4563,6 +4604,11 @@
     return {
       state, getTab, sendToTab, injectContent, queryActiveTab, seenItHeld, seenItAsk, describeSameImage,
       readPage: batchReadPage,
+      // Start on a batch whose site is the tab in front of her, not the
+      // panel's own: the Re-read page she would press, pressed for her
+      // (only when formHoldsTyping says it wipes nothing of hers).
+      reread: rescrape,
+      formHoldsTyping,
       capture: (expectKey) => runCapture({ batch: { expectKey } }),
       // The people a batch entry was queued for (a clipping found on
       // Ancestry), ticked on the form if it does not list them yet.
@@ -4741,7 +4787,8 @@
     });
     $('f-provisional').addEventListener('change', updateAssetStatus);
     $('btn-capture').addEventListener('click', capture);
-    $('btn-rescrape').addEventListener('click', rescrape);
+    // The click's answer is for a batch's Start only (batchHooks reread).
+    $('btn-rescrape').addEventListener('click', () => { rescrape(); });
     $('btn-open-original').addEventListener('click', openOriginal);
     $('btn-rescrape-file').addEventListener('click', rescrapeFile);
     $('btn-copy-cmd').addEventListener('click', () => copyCmd($('btn-copy-cmd')));

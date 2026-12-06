@@ -3009,3 +3009,99 @@ test('Start reads the lists first, then saves what they queued; a list never sta
   assert.strictEqual(p.capJson(p.written[0]).url, CALVIN);
   assert.deepStrictEqual(Object.keys(lists), []);
 });
+
+// ── Start on a panel left on another site's tab ─────────────────────────────
+// The owner pressed Start with the panel still reading a page from another
+// site and was told to press Re-read page first. Start now does that Re-read
+// for her when the tab in front of her is on the batch's site - never over
+// what she typed, and never on a page it could not read.
+
+const NOTES_PAGE = 'https://www.wikitree.com/wiki/Hartley-1';
+const statusOf = (p, site) => p.batchEl(site + '-status').textContent;
+
+test('Start with the panel on another site and an Ancestry tab in front: reads that tab, then the batch runs there', async () => {
+  const p = await openPanel({ url: NOTES_PAGE, respond: ancestrySite(), storage: Object.assign({}, ON,
+    { ancBatchLedger: ancLedger([CALVIN]) }) });
+  quick(p);
+  const front = p.openTab(HARRIET);
+  await start(p, 'anc');
+  await until(() => p.written.length === 1, 'the queued record was saved');
+  // The Re-read read the tab in front, the panel moved to it, and the batch
+  // moved that tab - never the panel's old one.
+  const prefillTo = p.sentTo.filter((id, i) => p.sent[i].action === 'prefill');
+  assert.ok(prefillTo.includes(front.id), 'the tab in front was read');
+  assert.deepStrictEqual(p.navigations, [{ id: front.id, url: CALVIN }]);
+  assert.strictEqual(p.tab.url, NOTES_PAGE);
+  assert.strictEqual(p.capJson(p.written[0]).url, CALVIN);
+  await until(() => /^Finished\. 1 done, 0 to go\./.test(statusOf(p, 'anc')), 'the batch finished');
+});
+
+test('Start never wipes what she typed: it says so, and the form and the tabs stay as they were', async () => {
+  const p = await openPanel({ url: NOTES_PAGE, respond: ancestrySite(), storage: Object.assign({}, ON,
+    { ancBatchLedger: ancLedger([CALVIN]) }) });
+  quick(p);
+  p.$('f-title').value = 'Hartley family bible, page 2';
+  await p.$('f-title').fire('input');
+  const front = p.openTab(HARRIET);
+  const sentBefore = p.sent.length;
+  await start(p, 'anc');
+  await settle();
+  assert.strictEqual(statusOf(p, 'anc'),
+    'Start would clear what you typed in the form. Save or clear it, then press Start.');
+  assert.strictEqual(p.$('f-title').value, 'Hartley family bible, page 2');
+  assert.deepStrictEqual(p.navigations, []);
+  assert.ok(!p.sentTo.slice(sentBefore).includes(front.id), 'the tab in front was not read');
+  assert.strictEqual(p.written.length, 0);
+});
+
+test('Start after what she typed was saved by Capture, or emptied again: nothing of hers is lost, so it goes ahead', async () => {
+  for (const how of ['saved', 'emptied']) {
+    const p = await openPanel({ url: NOTES_PAGE, respond: ancestrySite(), storage: Object.assign({}, ON,
+      { ancBatchLedger: ancLedger([CALVIN]) }) });
+    quick(p);
+    p.$('f-title').value = 'Hartley family bible, page 2';
+    await p.$('f-title').fire('input');
+    if (how === 'saved') {
+      p.doc.radios.forEach((r) => { r.checked = r.value === 'none'; });
+      await p.capture();
+      assert.strictEqual(p.written.length, 1, p.result());
+    } else {
+      p.$('f-title').value = '';
+      await p.$('f-title').fire('input');
+    }
+    const front = p.openTab(HARRIET);
+    await start(p, 'anc');
+    const before = how === 'saved' ? 1 : 0;
+    await until(() => p.written.length === before + 1, how + ': the queued record was saved');
+    assert.deepStrictEqual(p.navigations, [{ id: front.id, url: CALVIN }], how);
+  }
+});
+
+test('Start with no Ancestry page in front or under the panel: one plain line, nothing read or moved', async () => {
+  const p = await openPanel({ url: NOTES_PAGE, respond: ancestrySite(), storage: Object.assign({}, ON,
+    { ancBatchLedger: ancLedger([CALVIN]) }) });
+  quick(p);
+  p.openTab('https://www.findagrave.com/memorial/1000001/calvin-hartley');
+  const sentBefore = p.sent.length;
+  await start(p, 'anc');
+  await settle();
+  assert.strictEqual(statusOf(p, 'anc'), 'Open an Ancestry page in this window, then press Start.');
+  assert.deepStrictEqual(p.sent.slice(sentBefore).filter((m) => m.action === 'prefill'), []);
+  assert.deepStrictEqual(p.navigations, []);
+  assert.strictEqual(p.written.length, 0);
+});
+
+test('Start whose Re-read cannot read the Ancestry page in front: says so and does not start', async () => {
+  const base = ancestrySite();
+  const p = await openPanel({ url: NOTES_PAGE, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN]) }),
+    respond: (msg, tab) => (msg.action === 'prefill' && tab.url === HARRIET ? { ok: false, error: 'no page' }
+      : base(msg, tab)) });
+  quick(p);
+  p.openTab(HARRIET);
+  await start(p, 'anc');
+  await until(() => /^Could not read the Ancestry page in front of you/.test(statusOf(p, 'anc')), 'the failure said');
+  assert.match(statusOf(p, 'anc'), /so the batch did not start\. Reload that page, then press Start\.$/);
+  assert.deepStrictEqual(p.navigations, []);
+  assert.strictEqual(p.written.length, 0);
+  assert.strictEqual(p.$('btn-capture').disabled, false);
+});
