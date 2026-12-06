@@ -127,7 +127,13 @@ class _ArchiveCase(unittest.TestCase):
         exact even when the log names the record too. `withheld` must be in
         no page that has to be exact. Only a `*` entry lets any page differ,
         and even then the set of record pages must match a full build's: a
-        page that has to go is gone at once, and a new page exists."""
+        page that has to go is gone at once, and a new page exists.
+
+        For test writers: `pages_naming` maps a logged record broadly (on a
+        connected family a privacy entry can cover most pages, and it does
+        not read prose links), so a privacy test stays strict only through
+        `exact_for` and `withheld`. Pass both whenever the test edits a
+        record and withholds something."""
         import sqlite3
         want = full_build_files(site, self.root, self.out, linked=self.linked)
         got = {k: v for k, v in site_files(self.out).items()
