@@ -12627,6 +12627,12 @@ _FILE_SCAN_CACHE_VERSION = 1
 _FILE_SCAN_CACHE_WRITES = [True]
 
 
+def scan_caches_writable() -> bool:
+    """False inside `scan_caches_read_only()`: a cache may be read, but no
+    cache file is created or saved."""
+    return _FILE_SCAN_CACHE_WRITES[0]
+
+
 @contextlib.contextmanager
 def scan_caches_read_only():
     """Inside this block the scan caches are read but never saved: what a
