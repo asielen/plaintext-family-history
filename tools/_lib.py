@@ -12553,8 +12553,13 @@ class FileScanCache:
     to nothing; a file whose size and time match the cached ones gives its
     cached answer, and any other file is read as before.
 
-    The answer is the same as a full read. A file is new, edited or
-    replaced only if its size or time moved, so it is read. A file written
+    The answer is the same as a full read whenever a change moves a file's
+    size or time, which every editor, sync tool and fha writer does. It is
+    not when content changes behind an unchanged size and time: a file
+    moved by hand onto a path whose cached entry has its exact size and
+    time, a hard link edited through its other name, or a tool that puts
+    the time back. Those need a hand-built setup; deleting `.cache/` makes
+    the next scan read every file again. A file written
     in the last few seconds is read but not cached (`_FILE_SCAN_RACY_NS`): a
     second edit within the same clock tick could leave its time unchanged,
     the case git calls a racy file. A missing, unreadable or unrecognized
