@@ -552,6 +552,7 @@ from _lib import (
     person_other_name_entries,
     ExportPrivacy,
     export_privacy,
+    IndexedPrivacyFacts,
     person_withheld,
     public_source_sql,
     ACCENT_FOLD,
@@ -6067,6 +6068,10 @@ class _SiteBuilder:
         # pages ask (`_shared_export_privacy`). This builder's index and
         # archive never change, so one answer holds for the whole build.
         self._export_privacy_cache: ExportPrivacy | None = None
+        # The privacy facts the index keeps for each record it read cleanly
+        # (`_lib.IndexedPrivacyFacts`), loaded once and shared by the two
+        # privacy readers above (`_load_restriction_markers`, export_privacy).
+        self._privacy_facts_cache: IndexedPrivacyFacts | None = None
         # A source's `newspaper:` (SPEC §14), read from its record once.
         self._paper_names: dict[str, str] = {}
         # Which photos that are not sources reach a shared site (SPEC §21):
@@ -6834,9 +6839,22 @@ class _SiteBuilder:
         someone else's prose resolves to nothing and renders as the literal
         text. Withholding the person does not help - the name never reaches
         `restricted_names` to be recognised. Only repairing the file does, and
-        the warning says so."""
+        the warning says so.
+
+        A record the index read cleanly, and that has not changed since, is
+        answered from the index (`_lib.IndexedPrivacyFacts`): the same values
+        a read of the file gives, without reading it again. Every other record,
+        and every record whose file would not read, is read here as below."""
+        facts = self._privacy_facts()
         for pid, row in self.person_meta.items():
             if not row['path']:
+                continue
+            known = facts.get(row['path'])
+            if known is not None:
+                if _is_restricted_value(known.meta_marker):
+                    self.restricted_persons.add(pid)
+                if known.restricted_names:
+                    self.restricted_names.setdefault(pid, set()).update(known.restricted_names)
                 continue
             # The marker is read the one way every exporter reads it
             # (`_lib.read_restriction_marker`, #267 review): a missing
@@ -6885,6 +6903,15 @@ class _SiteBuilder:
         for sid, row in self.source_meta.items():
             if row['restricted'] or not row['path']:
                 continue   # index-restricted sources are already handled
+            known = facts.get(row['path'])
+            if known is not None:
+                if _is_restricted_value(known.meta_marker):
+                    self.restricted_sources.add(sid)
+                for raw_id, value in known.claim_markers:
+                    cid = normalize_id(raw_id)
+                    if cid and _is_restricted_value(value):
+                        self.restricted_claims.add(cid)
+                continue
             _marker, trouble = read_restriction_marker(self.archive_root / row['path'])
             rec = None
             if trouble is None:
@@ -19371,8 +19398,17 @@ class _SiteBuilder:
         or a build of another archive, has its own builder and reads it
         afresh."""
         if self._export_privacy_cache is None:
-            self._export_privacy_cache = export_privacy(self.conn, self.archive_root)
+            self._export_privacy_cache = export_privacy(self.conn, self.archive_root,
+                                                        facts=self._privacy_facts())
         return self._export_privacy_cache
+
+    def _privacy_facts(self) -> IndexedPrivacyFacts:
+        """The index's privacy facts for this build (`_lib.IndexedPrivacyFacts`):
+        each record's markers as a clean read of it gave them, used only while
+        the file is unchanged since. Loaded once a build."""
+        if self._privacy_facts_cache is None:
+            self._privacy_facts_cache = IndexedPrivacyFacts(self.conn, self.archive_root)
+        return self._privacy_facts_cache
 
     def _public_newspapers(self) -> list[str]:
         """The newspaper records a relative may be pointed to from the home

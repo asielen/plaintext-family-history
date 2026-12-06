@@ -194,9 +194,16 @@ CREATE TABLE event_sources(event_id TEXT, source_id TEXT,
 CREATE TABLE event_claims(event_id TEXT, claim_id TEXT);
 CREATE TABLE citations(token TEXT, kind TEXT, path TEXT, line INTEGER);
 CREATE TABLE aliases(alias TEXT, canonical_id TEXT, kind TEXT);  -- id|stem|name|variant|claim
+CREATE TABLE record_privacy(path TEXT PRIMARY KEY, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL,
+  marker TEXT NOT NULL, meta_marker TEXT NOT NULL,  -- the record's own restricted:, raw and as read_record gives it (JSON)
+  restricted_names TEXT NOT NULL,  -- person_restricted_names, a JSON list
+  claim_markers TEXT NOT NULL);    -- [claim id as written, restricted:] for each claim carrying one (JSON)
+  -- one row per person profile and unrestricted source that read cleanly; see below
 CREATE VIRTUAL TABLE notes_fts USING fts5(path, content);
 CREATE VIRTUAL TABLE transcripts_fts USING fts5(source_id, path, content);
 ```
+
+**Privacy facts (`record_privacy`).** A shared build's two privacy readers, `_lib.export_privacy` and the site's `_load_restriction_markers`, take each record's markers from this table instead of reading every person and source file again, through `_lib.IndexedPrivacyFacts`. It fails closed three ways. A row is written (`_lib.read_record_privacy_facts`, by `_index_person` and `_index_source`, so the full build and every targeted path) only for a record whose marker and claims read cleanly and whose markers are absent, true/false or a word; any other record has no row. A row is used only while the file's time (to the nanosecond) and size equal the ones stored, taken before the file was read, so an edit no index update has seen, even one that put the old time back, or an older copy restored, sends the reader to the file. A missing table or a row that will not decode is no row. A record without a usable row is read as before, with the same warnings. `tests/privacy_equivalence.py` compares every decision with a fresh read of the records.
 
 - Lookup indexes `idx_{table}_{col}` on `claims(source_id)`, `claim_persons(claim_id)`, `claim_persons(person_id)`, `source_files(source_id)`, `source_people(source_id)`, `source_people(person_id)`.
 

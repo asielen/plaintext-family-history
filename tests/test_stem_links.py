@@ -278,8 +278,13 @@ def _build(root: Path, out: Path) -> dict:
             "SELECT name FROM sqlite_master WHERE type='table'")]
         rows = {}
         for t in tables:
+            # record_privacy keeps each file's time and size, which differ
+            # between two copies by nature; its facts must not.
+            query = (f'SELECT * FROM "{t}"' if t != 'record_privacy' else
+                     'SELECT path, marker, meta_marker, restricted_names, claim_markers '
+                     'FROM record_privacy')
             try:
-                rows[t] = [repr(r) for r in conn.execute(f'SELECT * FROM "{t}"')]
+                rows[t] = [repr(r) for r in conn.execute(query)]
             except sqlite3.Error:
                 continue
     finally:
