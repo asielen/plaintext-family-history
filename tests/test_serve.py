@@ -2613,6 +2613,72 @@ class SlowArchiveTests(_ServeCase):
         self.assertEqual(counts, [expected] * 4)
 
 
+
+class ReviewGatherDoesNotHoldUpSavesTests(_ServeCase):
+    """#692 re-audit: gathering the review queue (tens of seconds on a large
+    archive) must never make a save wait, and /review says plainly when the
+    index is being brought up to date instead of hanging for minutes."""
+    needs_snapshot = True
+
+    def test_a_save_that_rebuilds_the_index_does_not_wait_for_a_gather(self):
+        gate = threading.Event()
+        started = threading.Event()
+        real = serve.gather_review
+
+        def slow(state):
+            started.set()
+            gate.wait(60)
+            return real(state)
+
+        self.state._review_memo = None          # the queue must be gathered
+        with mock.patch.object(serve, 'gather_review', slow):
+            review = {}
+            t_review = threading.Thread(
+                target=lambda: review.update(answer=self.req('GET', '/review')), daemon=True)
+            t_review.start()
+            self.assertTrue(started.wait(10), 'the /review gather never started')
+            save = {}
+
+            def do_save():
+                save['answer'] = self.post_run('home.edit', {'text': 'Welcome, family.\n'}, False)
+            t_save = threading.Thread(target=do_save, daemon=True)
+            t_save.start()
+            t_save.join(20)
+            finished_while_gathering = not t_save.is_alive()
+            gate.set()
+            t_save.join(60)
+            t_review.join(60)
+        self.assertTrue(finished_while_gathering, 'the save waited for the review gather')
+        s, d, _h = save['answer']
+        self.assertEqual(s, 200, d)
+        self.assertTrue(json.loads(d)['ok'], d)
+        # The gather that overlapped the index rebuild was not kept.
+        s, d, _h = review['answer']
+        self.assertEqual(s, 200)
+        self.assertNotIn(b'the queue is clear', d)
+        expected = len(serve.gather_review(self.state)['items'])
+        self.assertIn(f'data-wb-counts="review">{expected}<'.encode(), d)
+
+    def test_review_says_the_index_is_being_updated_instead_of_hanging(self):
+        self.state._last_build_seconds = serve._SLOW_BUILD_SECONDS + 1   # a large archive
+        with mock.patch.object(serve, '_INDEX_WAIT_SECONDS', 0.5):
+            got = self.state.index_lock.acquire(timeout=10)   # a long index rebuild
+            self.assertTrue(got)
+            try:
+                with self.state.lock:
+                    serve.invalidate_snapshot(self.state)   # nothing kept to show
+                t = time.monotonic()
+                s, d, _h = self.req('GET', '/review')
+                self.assertLess(time.monotonic() - t, 5)
+                self.assertEqual(s, 503)
+                self.assertIn(b'being brought up to date', d)
+            finally:
+                self.state.index_lock.release()
+        self.state._last_build_seconds = None
+        s, d, _h = self.req('GET', '/review')
+        self.assertEqual(s, 200)
+
+
 class StreamedFileTests(_ServeCase):
     """Cleanup task 3: `_send_file` now streams via `shutil.copyfileobj`
     instead of reading the whole file into memory first. Byte-identity and

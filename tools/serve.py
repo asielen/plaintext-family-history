@@ -378,6 +378,7 @@ class ServeState:
         self._index_ready = threading.Event()
         self._index_ready.set()
         self.index_lock = threading.RLock()
+        self._reindexing = 0   # full index rebuilds running now
         # The security token and port the pages on show were built with.
         # Pages left by the previous session are shown at once (with this
         # session's token put in) while fresh ones build; see `_adopt_pages`.
@@ -1011,8 +1012,14 @@ def _full_index_rebuild(state: ServeState) -> Result:
     # Counted before it starts: a page build running beside it reads a
     # half-filled index from here on (`_build_once` throws its pages away).
     state._full_reindexes += 1
-    with state.index_lock:   # /review never reads it half-filled
-        build = index_mod.build_index(state.archive_root, state.fha_config)
+    state._reindexing += 1
+    try:
+        # A page build's index check waits for it (`index_lock`); a review
+        # gather does not wait, it checks afterwards (`_cached_review_data`).
+        with state.index_lock:
+            build = index_mod.build_index(state.archive_root, state.fha_config)
+    finally:
+        state._reindexing -= 1
     if getattr(build, 'ok', False):
         state.pending_reindex = []
     return build
@@ -1134,7 +1141,7 @@ def _building_page_note(state: ServeState) -> bytes:
         when = f'They show the archive as it was on {state.snapshot_built_on}'
     return _note_html('The workbench is rebuilding its pages, which can take a few minutes '
                       f'on an archive this size. {when}; reload in a while to see it now. '
-                      'Review and Inbox are always up to date.')
+                      'Review and Inbox always show the archive as it is now.')
 
 
 def _insert_note(page: bytes, note: bytes) -> bytes:
@@ -1178,7 +1185,7 @@ def _review_inputs_key(state: ServeState) -> tuple:
     return tuple(parts)
 
 
-def _cached_review_data(state: ServeState) -> dict:
+def _cached_review_data(state: ServeState, wait: float | None = None) -> dict:
     """The review queue (`gather_review`), kept until serve writes something
     or what the queue is read from changes (`_review_inputs_key`).
 
@@ -1191,25 +1198,70 @@ def _cached_review_data(state: ServeState) -> dict:
     lands during it leaves the stored key behind and the next caller gathers
     again. A gather that fails is not kept.
 
-    It first waits for a page build's index check (`state._index_ready`)
-    and never reads during a full index rebuild (`state.index_lock`): the
-    index is emptied and refilled then, and the queue would read as clear."""
-    state._index_ready.wait()
-    key = _review_inputs_key(state)
-    with state._memo_lock:
-        memo = state._review_memo
-        if memo is not None and memo[0] == key:
-            return memo[1]
-    with state._review_compute_lock, state.index_lock:
+    A gather never trusts an index that was being emptied and refilled
+    while it read (the queue would read as clear). It first waits for a
+    page build's index check (`state._index_ready`) and for any full index
+    rebuild to end (`state.index_lock`), then gathers WITHOUT holding
+    anything a save needs, so a save that rebuilds the index never waits
+    behind it. If a full rebuild started or ran while it read
+    (`state._full_reindexes`, `state._reindexing`), the result is thrown
+    away and it gathers again, as a page build throws its pages away.
+
+    `wait` bounds the wait for the index, in seconds (None: as long as it
+    takes). When it runs out, `_IndexBusy` is raised: the page says the
+    index is being brought up to date instead of hanging for minutes."""
+    deadline = None if wait is None else time.monotonic() + wait
+    while True:
+        if not _wait_for_index(state, deadline):
+            raise _IndexBusy()
         key = _review_inputs_key(state)
         with state._memo_lock:
             memo = state._review_memo
             if memo is not None and memo[0] == key:
                 return memo[1]
-        data = gather_review(state)
-        with state._memo_lock:
-            state._review_memo = (key, data)
-        return data
+        with state._review_compute_lock:
+            if not _wait_for_index(state, deadline):
+                raise _IndexBusy()
+            key = _review_inputs_key(state)
+            with state._memo_lock:
+                memo = state._review_memo
+                if memo is not None and memo[0] == key:
+                    return memo[1]
+            rebuilds = state._full_reindexes
+            if state._reindexing:
+                continue
+            data = gather_review(state)
+            if (state._full_reindexes != rebuilds or state._reindexing
+                    or not state._index_ready.is_set()):
+                continue   # read while the index was rebuilt: gather again
+            with state._memo_lock:
+                state._review_memo = (key, data)
+            return data
+
+
+class _IndexBusy(Exception):
+    """The index is being rebuilt and did not finish within the wait."""
+
+
+# How long /review and /inbox wait for the index to be brought up to date
+# before they answer "reload shortly" instead (a full rebuild of a large
+# archive's index takes minutes).
+_INDEX_WAIT_SECONDS = 5.0
+
+
+def _wait_for_index(state: ServeState, deadline: float | None) -> bool:
+    """Wait until no page build is checking the index and no full index
+    rebuild is running, or until `deadline` (monotonic; None: no limit).
+    False when it ran out."""
+    def left() -> float | None:
+        return None if deadline is None else max(0.0, deadline - time.monotonic())
+    if not state._index_ready.wait(left()):
+        return False
+    t = left()
+    if not state.index_lock.acquire(timeout=-1 if t is None else t):
+        return False
+    state.index_lock.release()
+    return True
 
 
 def _cached_review_count(state: ServeState) -> int:
@@ -3369,7 +3421,11 @@ class _Handler(BaseHTTPRequestHandler):
                 # The whole queue is gathered once per change and kept
                 # (`_cached_review_data`); one page of it is drawn. Its total
                 # IS the servebar's review count - threaded through.
-                review_data = _cached_review_data(self.state)
+                try:
+                    review_data = _cached_review_data(self.state, wait=_INDEX_WAIT_SECONDS)
+                except _IndexBusy:
+                    self._refuse_index_busy()
+                    return
                 page = _review_page(review_data, _requested_page(parsed.query))
                 self._render_page('review.html', page, title='Review',
                                   review_count=page['total_items'])
@@ -3380,7 +3436,19 @@ class _Handler(BaseHTTPRequestHandler):
                     self._refuse_failed_rebuild(rebuild, path)
                     return
                 inbox_data = gather_inbox(self.state)
+                try:
+                    review_count = len(_cached_review_data(
+                        self.state, wait=_INDEX_WAIT_SECONDS)['items'])
+                except _IndexBusy:
+                    # The inbox itself is a folder listing; only the bar's
+                    # review count needs the index. Show the last one known.
+                    memo = self.state._review_memo
+                    if memo is None:
+                        self._refuse_index_busy()
+                        return
+                    review_count = len(memo[1]['items'])
                 self._render_page('inbox.html', inbox_data, title='Inbox',
+                                  review_count=review_count,
                                   inbox_count=len(inbox_data['items']))
                 return
             if path.startswith('/api/'):
@@ -3406,7 +3474,8 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     self._reject(503, 'The workbench is building its pages, which can take a '
                                       'few minutes on an archive this size: reload this page '
-                                      'in a while. Review and Inbox work now: /review, /inbox.')
+                                      'in a while. Review and Inbox open as soon as the '
+                                      'search index is up to date: /review, /inbox.')
                 return
             if resolved is None:
                 self._not_found()
@@ -3681,6 +3750,18 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             f.close()
 
+    def _refuse_index_busy(self) -> None:
+        """503 while the search index is being rebuilt (minutes on a large
+        archive): say so, and reload by itself, rather than leave the page
+        spinning with no word of why."""
+        body = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+                '<meta http-equiv="refresh" content="5"><title>fha serve</title></head>'
+                '<body style="font:16px/1.5 sans-serif;max-width:44em;margin:2em auto;padding:0 1em">'
+                '<h1>One moment</h1><p>The index is being brought up to date; this page will '
+                'be ready in a moment. It reloads by itself every few seconds, or reload it '
+                'shortly. Nothing you saved is lost.</p></body></html>')
+        self._send(503, body.encode('utf-8'), 'text/html; charset=utf-8')
+
     def _refuse_failed_rebuild(self, rebuild: Result, path: str) -> None:
         """503 for a page rebuild that failed: what went wrong, in the
         build's own words, and a "Try again" link. A reload alone does not
@@ -3742,7 +3823,8 @@ def _first_snapshot(state: ServeState) -> bool:
               'size). Until then you see the pages from your last session, marked as such.')
     else:
         print('  Building the workbench pages in the background (a few minutes on an '
-              'archive this size). Review and Inbox work now.')
+              'archive this size). Review and Inbox open as soon as the search index is '
+              'up to date.')
     return True
 
 

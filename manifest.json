@@ -1315,7 +1315,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "b42d2089417bc8a6dcb112505fa558abee15d30c7ed554c2da9cacac5ba37a38",
+      "sha256": "fe0674bed35a902f8ed16fe972e8317f71bd22fed900e4730e34dd795ab25b0a",
       "spec_version": "2.65",
       "src": "tools/serve.py"
     },
