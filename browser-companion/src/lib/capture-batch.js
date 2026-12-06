@@ -51,6 +51,8 @@
 //   addFoundClippings         queue clippings found on Ancestry, whoever made them
 //   markHeld / markDone / markPartial / markRetry / markSetAside   what became of one entry
 //   requeuePartials / requeueSetAside    a later Start; "Try the set-aside ones again"
+//   unsavedCounts / clearUnsaved          what "Clear the records still to save" would
+//                             remove, and the clearing itself
 //   nextPending / counts      the next entry to try; the tally
 //   ensurePacing / planAfterCapture / planRateLimit   when the next request may go
 //   classifyError             stop, slow down, or set this one aside
@@ -506,6 +508,56 @@
     return n;
   }
 
+  // The records not yet saved, as "Clear the records still to save" counts
+  // them: waiting (queued, or tried once and due again), set aside, and saved
+  // in part. { waiting, setAside, partial, total }.
+  function unsavedCounts(L) {
+    const c = { waiting: 0, setAside: 0, partial: 0, total: 0 };
+    for (const key of (L && L.order) || []) {
+      const it = L.items[key];
+      if (!it || isDone(it)) continue;
+      if (it.state === 'failed') c.setAside++;
+      else if (it.state === 'partial') c.partial++;
+      else c.waiting++;
+      c.total++;
+    }
+    return c;
+  }
+
+  // "Clear the records still to save": the records not yet saved leave the
+  // queue. `keys`, when given, are the ones the owner was asked about: only
+  // those go, and only if still not saved. A record queued after she was
+  // asked (a GEDCOM read meanwhile, another window) or saved since stays.
+  // Without `keys`, every record not yet saved goes. The done ones always
+  // stay, so the batch still knows what it saved and never saves it twice;
+  // the pacing (a "slow down" break still owed), the Newspapers.com list's
+  // place and the log stay too. Answers what was removed, as unsavedCounts
+  // does, with `kept`: the records not yet saved that were left because she
+  // was not asked about them.
+  function clearUnsaved(L, now, keys) {
+    repair(L);
+    const asked = Array.isArray(keys) ? new Set(keys.map(String)) : null;
+    const c = { waiting: 0, setAside: 0, partial: 0, total: 0, kept: 0 };
+    for (const key of L.order) {
+      const it = L.items[key];
+      if (!it || isDone(it)) continue;
+      if (asked && !asked.has(key)) {
+        c.kept++;
+        continue;
+      }
+      if (it.state === 'failed') c.setAside++;
+      else if (it.state === 'partial') c.partial++;
+      else c.waiting++;
+      c.total++;
+      delete L.items[key];
+    }
+    if (!c.total) return c;
+    L.order = L.order.filter((k) => L.items[k]);
+    logEvent(L, 'cleared ' + c.total + ' record' + (c.total === 1 ? '' : 's') + ' not yet saved (' + c.waiting +
+      ' waiting, ' + c.setAside + ' set aside, ' + c.partial + ' saved in part)', now);
+    return c;
+  }
+
   // A stop counted against one record (src/batch.js stopAtRecord).
   function markRefused(L, key, now) {
     const it = L.items[key];
@@ -786,6 +838,7 @@
     PACING, SITES, NP_LIST_MAX_PAGES, MAX_PER_RUN, MAX_TRIES, MAX_PARTIAL, MAX_FAILS_IN_A_ROW, MAX_TROUBLE_TRIES,
     between, npClipUrl, npClipIdOf, ancMediaUrl, newLedger, repair, logEvent, addRecords, addClippings, addFoundClippings,
     isDone, markDone, markHeld, markSetAside, markRetry, markPartial, markRefused, requeuePartials, requeueSetAside,
+    unsavedCounts, clearUnsaved,
     isCooldown, nextPending, counts, stopRule, causeOf,
     ensurePacing, planRateLimit, planAfterCapture, classifyError,
     parseGedcom, parseMemorialList, ledgerFileBody,

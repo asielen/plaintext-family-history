@@ -105,7 +105,7 @@ from _lib import (
     is_valid_id,
     is_working_copy,
     load_fha_yaml,
-    newest_record_mtime,
+    record_freshness_snapshot,
     normalize_date,
     normalize_id,
     strip_link_wrapper,
@@ -157,7 +157,7 @@ configure_utf8_stdout()
 
 # ── CODE MAP ──────────────────────────────────────────────────────────────────
 #
-#  Index freshness helpers (newest_record_mtime imported from _lib)
+#  Index freshness helpers (record_freshness_snapshot imported from _lib)
 #    _index_is_fresh           - compare index.sqlite vs record mtimes
 #    _open_index               - open .cache/index.sqlite; returns None on failure
 #
@@ -283,10 +283,10 @@ def _index_is_fresh(archive_root: Path) -> bool:
         db_mtime = db_path.stat().st_mtime
     except OSError:
         return False
-    record_mtime = newest_record_mtime(archive_root)
-    if record_mtime != 0.0 and db_mtime < record_mtime:
+    snapshot = record_freshness_snapshot(archive_root)
+    if snapshot.newest != 0.0 and db_mtime < snapshot.newest:
         return False
-    return not record_manifest_is_stale(archive_root)
+    return not record_manifest_is_stale(archive_root, snapshot.manifest)
 
 
 def _open_index(archive_root: Path) -> sqlite3.Connection | None:

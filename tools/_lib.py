@@ -192,6 +192,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    get_roots                 - extract roots mapping from config
 #    resolve_path              - alias path ('photos/…') → absolute Path via fha.yaml
 #    path_to_alias             - absolute Path → alias path ('photos/…'), the inverse
+#    path_to_alias_mapper      - the same answer for a whole folder walk, one
+#                                 real-path lookup per folder instead of per file
 #    ASSET_ROOT_ALIASES        - photos/documents/inbox, the 3 remappable asset
 #                                 aliases (shared with serve.py's /root/ confinement
 #                                 and site.py's workbench hrefs)
@@ -628,6 +630,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #  Archive freshness
 #    _is_generated_companion   - a real `fha views` output under people/ (not a
 #                                 human file that shares its name)
+#    record_freshness_snapshot - ONE os.scandir walk of the record folders:
+#                                 the watermark, unreadable folders, and manifest
 #    newest_record_mtime       - max mtime of sources/people/notes .md + places.yaml
 #    newest_source_record_mtime - max mtime of source .md records only
 #    newest_person_record_mtime - max mtime of people/*.md only
@@ -4484,6 +4488,85 @@ def path_to_alias(path: str | Path, alias: str, fha_config: dict, archive_root: 
     return f'{alias}/{rel.as_posix()}' if str(rel) != '.' else alias
 
 
+def _is_reparse_entry(entry: os.DirEntry) -> bool:
+    """True when a listed name is a link of any kind, so its real path is not
+    its folder's real path plus its name.
+
+    On Windows the listing already carries each entry's reparse tag, so this
+    costs no extra call: a symlink, a junction, and every other reparse point
+    (a cloud-storage placeholder included) answer True. Elsewhere a symlink is
+    the only kind there is. A name that cannot be checked answers True, which
+    sends it the slow, exact way.
+    """
+    try:
+        if os.name == 'nt':
+            return bool(getattr(entry.stat(follow_symlinks=False), 'st_reparse_tag', 0))
+        return entry.is_symlink()
+    except OSError:
+        return True
+
+
+def path_to_alias_mapper(alias: str, fha_config: dict, archive_root: str | Path):
+    """`path_to_alias` for many files at once, without asking the disk about each one.
+
+    Checking whether the photo catalog is up to date names every photo under
+    the photos folder, and `path_to_alias` asks the operating system for each
+    photo's real path twice. On a library of 24,000 photos that was 6-15
+    seconds of every `fha photoindex`, `fha find`, `fha report` and `fha site`.
+    The real path of a plain file is its folder's real path plus the name the
+    folder lists it under, so this asks once per folder and builds the rest
+    from strings.
+
+    Returns `alias_of(path)`, which answers exactly what
+    `path_to_alias(path, alias, fha_config, archive_root)` would. Anything the
+    shortcut cannot vouch for goes the exact way instead: a name the folder
+    does not list as written (a different case on Windows, a file not there),
+    a symlink or other link, a folder that will not list. A folder reached
+    through a link is resolved like any other, so a photos root on another
+    drive, behind a junction or a symlink, maps as before.
+
+    One mapper per walk: it remembers each folder's listing, so a folder that
+    changes after it was first asked about would be answered from the old
+    listing. Callers make a new one each run.
+    """
+    root = resolve_path(alias, fha_config, archive_root).resolve()
+    folders: dict[str, tuple[str | None, Path, frozenset[str] | None]] = {}
+
+    def folder_info(folder: str) -> tuple[str | None, Path, frozenset[str] | None]:
+        info = folders.get(folder)
+        if info is not None:
+            return info
+        real = Path(folder).resolve()
+        try:
+            rel = real.relative_to(root).as_posix()
+        except ValueError:
+            prefix = None
+        else:
+            prefix = f'{alias}/' if rel == '.' else f'{alias}/{rel}/'
+        try:
+            with os.scandir(folder) as entries:
+                plain: frozenset[str] | None = frozenset(
+                    e.name for e in entries if not _is_reparse_entry(e))
+        except OSError:
+            plain = None
+        info = (prefix, real, plain)
+        folders[folder] = info
+        return info
+
+    def alias_of(path: str | Path) -> str:
+        folder, name = os.path.split(os.fspath(path))
+        if name in ('', '.', '..'):
+            return path_to_alias(path, alias, fha_config, archive_root)
+        prefix, real, plain = folder_info(folder)
+        if plain is None or name not in plain:
+            return path_to_alias(path, alias, fha_config, archive_root)
+        if prefix is None:
+            return (real / name).as_posix()
+        return prefix + name
+
+    return alias_of
+
+
 def external_asset_roots(fha_config: dict, archive_root: str | Path) -> set[str]:
     """Which of ASSET_ROOT_ALIASES (photos/documents/inbox) resolve OUTSIDE
     the archive itself (#124).
@@ -4852,10 +4935,11 @@ def open_index_db(
     # The manifest half catches exactly that case (a stored path missing from
     # a fresh listing) without disturbing what the watermark already caught
     # (a modified or newly-added file) - see record_manifest_is_stale.
-    stale = mtime is not None and (
-        newest_record_mtime(archive_root) > mtime
-        or record_manifest_is_stale(archive_root)
-    )
+    stale = False
+    if mtime is not None:
+        snapshot = record_freshness_snapshot(archive_root)
+        stale = (snapshot.newest > mtime
+                 or record_manifest_is_stale(archive_root, snapshot.manifest))
     if stale:
         if strict:
             print(
@@ -5461,6 +5545,9 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
             # of the broken setting is waiting.
             patterns = []
         is_ignored = photos_ignore_matcher(patterns)
+        # One real-path lookup per folder, not two per photo: the per-photo
+        # lookups were most of this check's time on a large library.
+        alias_of = path_to_alias_mapper('photos', fha_config, archive_root)
         # Directory mtimes are included (not just file mtimes) so that a deletion
         # or rename - which bumps the parent directory's mtime but touches no
         # remaining file - still makes the index look stale instead of silently
@@ -5512,7 +5599,7 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
                 # identity worth tracking here, only its mtime, already
                 # folded into max_mtime just above.
                 if p != Path(dirpath):
-                    current_photo_manifest[path_to_alias(p, 'photos', fha_config, archive_root)] = m
+                    current_photo_manifest[alias_of(p)] = m
 
         if unreadable_dirs:
             # Fail closed. There is no honest watermark for a folder nobody
@@ -21670,18 +21757,83 @@ def _is_generated_companion(path: Path, archive_root: Path) -> bool:
         rel_parts = path.relative_to(archive_root).parts
     except ValueError:
         return False
+    return _is_generated_companion_parts(rel_parts, path)
+
+
+def _is_generated_companion_parts(rel_parts, path) -> bool:
+    """`_is_generated_companion` once the archive-relative parts are known.
+
+    The freshness walk already knows them from the folders it went through,
+    so it asks here directly instead of paying for `relative_to` on every
+    one of thousands of files."""
     if not rel_parts or rel_parts[0] != 'people':
         return False
 
-    if path.name == 'sources-index.md':
+    name = rel_parts[-1]
+    if name == 'sources-index.md':
         if len(rel_parts) != 3 or rel_parts[1].lower() in ('stubs', 'connections'):
             return False
     else:
-        parsed = parse_filename(path)
+        # `parse_filename` finds the kind as `_{kind}` just before `_{P-id}`,
+        # so a name without that text cannot be one; most names are not, and
+        # are let go without parsing.
+        if not any(marker in name for marker in _GENERATED_COMPANION_MARKERS):
+            return False
+        parsed = parse_filename(name)
         if not parsed or parsed.get('kind') not in GENERATED_COMPANION_KINDS:
             return False
 
     return is_generated_file(path)
+
+
+_GENERATED_COMPANION_MARKERS = tuple(f'_{kind}_' for kind in sorted(GENERATED_COMPANION_KINDS))
+
+
+def _scan_md_entries(root, on_error=None):
+    """Yield (folder path under `root`, DirEntry) for each `.md` file under `root`.
+
+    The same files `walk_files(root, suffix='.md', on_error=...)` yields, in
+    the same order, with the same `on_error` calls: it follows `os.walk`'s
+    rules exactly (a folder symlink is listed but not entered, a Windows
+    junction is entered, a folder that will not list is reported and
+    skipped whole). It hands back the `os.scandir` entry rather than a
+    `Path`, so a freshness check reads each file's time from the folder
+    listing (free on Windows) and its archive-relative name from the folders
+    it walked through, with no `Path` arithmetic per file. The folder path is
+    POSIX-style, '' for `root` itself and 'a/b/' below it.
+    """
+    root = os.fspath(root)
+    if not os.path.isdir(root):
+        return
+    stack = [(root, '')]
+    while stack:
+        top, rel = stack.pop()
+        dirs = []
+        files = []
+        try:
+            with os.scandir(top) as entries:
+                for entry in entries:
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        is_dir = False
+                    if is_dir:
+                        dirs.append(entry)
+                    elif entry.name.lower().endswith('.md'):
+                        files.append(entry)
+        except OSError as error:
+            if on_error is not None:
+                on_error(error)
+            continue
+        for entry in files:
+            yield rel, entry
+        for entry in reversed(dirs):
+            try:
+                is_link = entry.is_symlink()
+            except OSError:
+                is_link = False
+            if not is_link:
+                stack.append((entry.path, f'{rel}{entry.name}/'))
 
 
 def _md_file_mtimes(dirs, keep=None) -> tuple[list[tuple[Path, float]], list[Path]]:
@@ -21715,11 +21867,12 @@ def _md_file_mtimes(dirs, keep=None) -> tuple[list[tuple[Path, float]], list[Pat
     on_error = unreadable_dir_recorder(unreadable)
     out: list[tuple[Path, float]] = []
     for d in dirs:
-        for p in walk_files(Path(d), suffix='.md', on_error=on_error):
+        for _rel, entry in _scan_md_entries(Path(d), on_error=on_error):
+            p = Path(entry.path)
             if keep is not None and not keep(p):
                 continue
             try:
-                mtime = p.stat().st_mtime
+                mtime = entry.stat().st_mtime
             except OSError:
                 continue
             out.append((p, mtime))
@@ -21772,12 +21925,77 @@ def _indexed_record_file(path: Path, archive_root: Path) -> bool:
     return not _is_generated_companion(path, archive_root)
 
 
+class RecordSnapshot(NamedTuple):
+    """One walk of the record folders, read every way the index's
+    freshness is asked about (`record_freshness_snapshot`)."""
+    newest: float               # `newest_record_mtime`
+    unreadable: list[Path]      # the folders that would not list
+    manifest: dict[str, float]  # `record_path_manifest`
+
+
+def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
+    """The record files the index reads, with their times, from one walk.
+
+    Every command that reads the index first checks that it is current, and
+    on a family archive of ten thousand records that check used to take
+    seconds: it walked the record folders twice (once for the newest time,
+    once for the list of files) and did `Path` arithmetic on every file.
+    This walks them once with `os.scandir`, takes each file's time from the
+    folder listing, and builds each archive-relative name from the folders
+    it went through. The files counted and the times read are exactly those
+    of `_md_file_mtimes` + `_indexed_record_file` + `_manifest_relpath`,
+    which `newest_record_mtime` and `record_path_manifest` used before;
+    `newest_record_mtime_with_unreadable_dirs` and `record_path_manifest`
+    are now views of this, so the watermark and the file list cannot
+    disagree about which files count.
+    """
+    archive_root = Path(archive_root)
+    unreadable: list[Path] = []
+    on_error = unreadable_dir_recorder(unreadable)
+    manifest: dict[str, float] = {}
+    for top in INDEXED_RECORD_DIRS:
+        for rel, entry in _scan_md_entries(archive_root / top, on_error=on_error):
+            name = entry.name
+            if top == 'places':
+                # A place page sits directly in places/ (`is_place_note_path`).
+                if rel:
+                    continue
+                path = Path(entry.path)
+                if not (is_place_note_path(path, archive_root)
+                        and is_place_page_file(path)):
+                    continue
+            elif top == 'people':
+                parts = ('people', *rel.split('/')[:-1], name)
+                if _is_generated_companion_parts(parts, entry.path):
+                    continue
+            try:
+                mtime = entry.stat().st_mtime
+            except OSError:
+                continue
+            manifest[f'{top}/{rel}{name}'] = mtime
+    newest = max(manifest.values(), default=0.0)
+    if unreadable:
+        newest = max(newest, time.time())
+    for extra in (archive_root / 'places' / 'places.yaml', archive_root / 'fha.yaml',
+                  # The old capture log is read into search_log; an index that
+                  # has not seen its newest lines is missing searches (#304).
+                  capture_log_path(archive_root)):
+        try:
+            mtime = extra.stat().st_mtime
+        except OSError:
+            continue
+        manifest[_manifest_relpath(extra, archive_root)] = mtime
+        if mtime > newest:
+            newest = mtime
+    return RecordSnapshot(newest, unreadable, manifest)
+
+
 def newest_record_mtime_with_unreadable_dirs(archive_root: Path) -> tuple[float, list[Path]]:
     """Same computation as `newest_record_mtime` (see its docstring for the
     full rationale - generated-companion exclusion, fha.yaml/places.yaml
     inclusion, the 'now' fail-closed rule) but also returns which of
     sources/, people/, notes/ (if any) could not be listed this walk - the
-    SAME walk (`_md_file_mtimes`), so the mtime watermark and the "which
+    SAME walk (`record_freshness_snapshot`), so the mtime watermark and the "which
     folder" diagnosis can never disagree about what happened.
 
     `newest_record_mtime` is a thin wrapper over this function, discarding
@@ -21787,26 +22005,8 @@ def newest_record_mtime_with_unreadable_dirs(archive_root: Path) -> tuple[float,
     to name the unreadable folder(s) - this one walk already builds that
     list, and `newest_record_mtime` was discarding it down to a bare float.
     """
-    dirs = [archive_root / d for d in INDEXED_RECORD_DIRS]
-    files, unreadable_dirs = _md_file_mtimes(
-        dirs, keep=lambda p: _indexed_record_file(p, archive_root))
-    max_mtime = max((mtime for _p, mtime in files), default=0.0)
-    if unreadable_dirs:
-        max_mtime = max(max_mtime, time.time())
-    for extra in (
-        archive_root / 'places' / 'places.yaml',
-        archive_root / 'fha.yaml',
-        # The old capture log is read into search_log; an index that has
-        # not seen its newest lines is missing searches (#304 review).
-        capture_log_path(archive_root),
-    ):
-        try:
-            mtime = extra.stat().st_mtime
-            if mtime > max_mtime:
-                max_mtime = mtime
-        except OSError:
-            pass
-    return max_mtime, unreadable_dirs
+    snapshot = record_freshness_snapshot(archive_root)
+    return snapshot.newest, snapshot.unreadable
 
 
 def newest_record_mtime(archive_root: Path) -> float:
@@ -21995,28 +22195,11 @@ def record_path_manifest(archive_root: str | Path) -> dict[str, float]:
 
     Does not itself decide fresh/stale, and does not persist anything - see
     `manifest_diff` for the comparison and `write_path_manifest` for storage.
-    Pays for its own walk independently of `newest_record_mtime` (both are
-    recomputed fresh on every call, no caching - matching how this codebase
-    has always answered this question) rather than trying to share one walk
-    across the two: the record tree is small enough on a family archive
-    (hundreds to low thousands of files) that doubling a walk already redone
-    on every single freshness check is not a cost worth the coupling.
-    Contrast `photoindex_status`, where the photos root can be tens of
-    thousands of files (#35/#41) and the manifest there is built as a
-    byproduct of the walk that function already does, not a second one.
+    A view of `record_freshness_snapshot`: a caller that also needs the
+    watermark (every freshness check does) takes the snapshot once and reads
+    both from it, rather than walking the record folders twice.
     """
-    archive_root = Path(archive_root)
-    dirs = [archive_root / d for d in INDEXED_RECORD_DIRS]
-    files, _unreadable = _md_file_mtimes(
-        dirs, keep=lambda p: _indexed_record_file(p, archive_root))
-    manifest = {_manifest_relpath(p, archive_root): m for p, m in files}
-    for extra in (archive_root / 'places' / 'places.yaml', archive_root / 'fha.yaml',
-                  capture_log_path(archive_root)):
-        try:
-            manifest[_manifest_relpath(extra, archive_root)] = extra.stat().st_mtime
-        except OSError:
-            pass
-    return manifest
+    return record_freshness_snapshot(archive_root).manifest
 
 
 def person_profile_path_manifest(archive_root: str | Path) -> dict[str, float]:
@@ -22451,7 +22634,8 @@ def manifest_has_changed(diff: dict[str, list[str]]) -> bool:
     return bool(diff['added'] or diff['removed'] or diff['modified'])
 
 
-def record_manifest_is_stale(archive_root: str | Path) -> bool:
+def record_manifest_is_stale(archive_root: str | Path,
+                             current: dict[str, float] | None = None) -> bool:
     """The #48 additive freshness check every `index.sqlite` reader ORs onto
     its existing mtime-watermark comparison (`open_index_db`,
     `find._index_is_fresh`, `doctor._index_freshness`): True when the stored
@@ -22462,10 +22646,15 @@ def record_manifest_is_stale(archive_root: str | Path) -> bool:
     manifest was written", not "is the index otherwise usable" (schema,
     corruption, ...) - callers already have their own checks for that and
     this must not duplicate or reorder them.
+
+    `current` is a `record_path_manifest` the caller already has (from the
+    `record_freshness_snapshot` it took for the watermark); without it the
+    record folders are walked here.
     """
     archive_root = Path(archive_root)
     stored = read_path_manifest(index_manifest_path(archive_root))
-    current = record_path_manifest(archive_root)
+    if current is None:
+        current = record_path_manifest(archive_root)
     return manifest_has_changed(manifest_diff(stored, current))
 
 
@@ -31988,6 +32177,64 @@ def find_source_record(
                 return None
             return rec
     return None
+
+
+def find_source_records(
+    archive_root: str | Path, source_ids, unreadable: list | None = None,
+) -> dict[str, dict | None]:
+    """`find_source_record` for many S-ids, walking `sources/` once.
+
+    `fha photoindex` looks up every source its photos are filed under. One
+    walk of the whole `sources/` tree per source was 20 seconds of every
+    photo scan on an archive with 250 photo sources and 7,000 records; one
+    walk for all of them takes a fraction of a second.
+
+    Returns {S-id as given: record or None}, each answer the one
+    `find_source_record` gives: the first matching file in walk order, None
+    when it is absent or will not parse. `unreadable` is filled as the
+    one-at-a-time calls sharing a list would have filled it: a folder the
+    walk could not open is reported when it came before some source's record
+    in the walk, or when a source was not found at all, because only then
+    could it have hidden a record that was asked for.
+    """
+    wanted: dict[str, list[str]] = {}
+    for sid in source_ids:
+        wanted.setdefault(normalize_id(sid), []).append(sid)
+    out: dict[str, dict | None] = {sid: None for sids in wanted.values() for sid in sids}
+    sources_dir = Path(archive_root) / 'sources'
+    if not wanted or not sources_dir.is_dir():
+        return out
+    # (folder, number of files the walk had yielded when it failed).
+    failed: list[tuple[Path, int]] = []
+
+    def note(err: OSError) -> None:
+        name = getattr(err, 'filename', None)
+        if name:
+            failed.append((Path(name), yielded))
+
+    first_path: dict[str, Path] = {}
+    last_hit = -1
+    yielded = 0
+    for p in walk_files(sources_dir, suffix='.md', on_error=note):
+        m = _SOURCE_RECORD_FILENAME_RE.search(p.name)
+        if m:
+            sid_norm = normalize_id(m.group(1))
+            if sid_norm in wanted and sid_norm not in first_path:
+                first_path[sid_norm] = p
+                last_hit = yielded
+        yielded += 1
+    if unreadable is not None:
+        missing = any(sid_norm not in first_path for sid_norm in wanted)
+        for folder, at in failed:
+            if (missing or at <= last_hit) and folder not in unreadable:
+                unreadable.append(folder)
+    for sid_norm, p in first_path.items():
+        rec = read_record(p)
+        if rec.get('parse_errors'):
+            rec = None
+        for sid in wanted[sid_norm]:
+            out[sid] = rec
+    return out
 
 
 def configure_utf8_stdout() -> None:

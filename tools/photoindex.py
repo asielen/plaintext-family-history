@@ -249,7 +249,7 @@ from _lib import (
     db_mtime,
     edtf_bounds,
     edtf_confidence as _edtf_confidence,
-    find_source_record,
+    find_source_records,
     fmt_id_display,
     format_edtf_error,
     format_exiftool_error,
@@ -279,6 +279,7 @@ from _lib import (
     is_attached_role,
     parse_media_filename,
     path_to_alias,
+    path_to_alias_mapper,
     person_profile_manifest_keys,
     person_profile_path_manifest,
     photo_date_markers_to_edtf as _keyword_to_edtf,
@@ -865,7 +866,7 @@ def _parsed_of_cached_path(path: str) -> ParsedName:
     return parse_media_filename(Path(_live_alias(path)).stem)
 
 
-def _select_group_primary(paths: list[str]) -> str:
+def _select_group_primary(paths: list[str], parsed_of=_parsed_of_cached_path) -> str:
     """The primary member of a variation group, from its cached path keys.
 
     Primary = a file with no variant/role/crop suffix at all (the plain scan),
@@ -883,9 +884,12 @@ def _select_group_primary(paths: list[str]) -> str:
     both break equal-confidence date ties by it. When they decided it
     separately they disagreed, and a group's primary and resolved date
     depended on which maintenance command ran last.
+
+    `parsed_of` lets a caller that has already parsed every path hand those
+    answers in, rather than have each path parsed again for every comparison.
     """
     live = [p for p in paths if not _is_missing_key(p)]
-    return select_variation_primary(live or paths, _parsed_of_cached_path)
+    return select_variation_primary(live or paths, parsed_of)
 
 
 def _group_date_fields(
@@ -1040,7 +1044,9 @@ def _index_is_fresh(archive_root: Path) -> bool:
     return not manifest_has_changed(manifest_diff(stored_people, current_people))
 
 
-def _load_face_tag_index(archive_root: Path) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+def _load_face_tag_index(
+    archive_root: Path, index_fresh: bool | None = None,
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """
     Load (face_tag -> {person_id}) and (name/variant -> {person_id}) maps from
     a fresh .cache/index.sqlite, for resolving the weaker two confidence tiers.
@@ -1050,9 +1056,14 @@ def _load_face_tag_index(archive_root: Path) -> tuple[dict[str, set[str]], dict[
     still works without it. Degrading the other two tiers to "find nothing"
     rather than crashing matches the rest of the suite's cache handling, and
     avoids writing weak matches from stale person metadata.
+
+    `index_fresh` is `_index_is_fresh`'s answer when the caller already has
+    it, so one rebuild asks once (each asking reads every person record).
     """
     db_path = archive_root / '.cache' / 'index.sqlite'
-    if not _index_is_fresh(archive_root):
+    if index_fresh is None:
+        index_fresh = _index_is_fresh(archive_root)
+    if not index_fresh:
         return {}, {}
     conn: sqlite3.Connection | None = None
     try:
@@ -1146,7 +1157,7 @@ def _load_face_regions_by_path(conn: sqlite3.Connection) -> dict[str, list[tuple
 _VIA_PRIORITY = {'pid-keyword': 0, 'source-people': 0, 'face-tag': 1, 'name-match': 2}
 
 
-def _load_alias_resolver(archive_root: Path) -> dict[str, str]:
+def _load_alias_resolver(archive_root: Path, index_fresh: bool | None = None) -> dict[str, str]:
     """Clash-aware {alias_lower -> canonical_id} map from a fresh .cache/index.sqlite.
 
     Mirrors `fha index`'s name resolution (`_resolve_map_from_aliases`): an alias
@@ -1155,8 +1166,12 @@ def _load_alias_resolver(archive_root: Path) -> dict[str, str]:
     table lives in index.sqlite, NOT the photos.sqlite connection the caller holds,
     so it is opened here. Returns {} when the index is absent/stale/unreadable -
     callers then resolve only bare P-id `people:` entries (no index needed).
+    `index_fresh` passes on an answer the caller already has, as in
+    `_load_face_tag_index`.
     """
-    if not _index_is_fresh(archive_root):
+    if index_fresh is None:
+        index_fresh = _index_is_fresh(archive_root)
+    if not index_fresh:
         return {}
     db_path = archive_root / '.cache' / 'index.sqlite'
     conn: sqlite3.Connection | None = None
@@ -1174,7 +1189,7 @@ def _load_alias_resolver(archive_root: Path) -> dict[str, str]:
 
 
 def _load_source_people(
-    conn: sqlite3.Connection, archive_root: Path,
+    conn: sqlite3.Connection, archive_root: Path, index_fresh: bool | None = None,
 ) -> tuple[dict[str, list[str]], list[Path]]:
     """
     Return ({source_id -> [person_id, ...]}, unreadable source folders).
@@ -1207,11 +1222,14 @@ def _load_source_people(
     }
     if not source_ids:
         return {}, []
-    alias_map = _load_alias_resolver(archive_root)
+    alias_map = _load_alias_resolver(archive_root, index_fresh)
     unreadable: list[Path] = []
     result: dict[str, list[str]] = {}
+    # One walk of sources/ for every source, not one walk per source: on an
+    # archive with hundreds of photo sources that was most of a scan's time.
+    records = find_source_records(archive_root, source_ids, unreadable=unreadable)
     for sid in source_ids:
-        rec = find_source_record(archive_root, sid, unreadable=unreadable)
+        rec = records[sid]
         if rec is None:
             continue
         pids = []
@@ -1282,10 +1300,11 @@ def _rebuild_photo_people(
     stale. Returns [] on a scan that saw everything.
     """
     index_fresh = _index_is_fresh(archive_root)
-    face_tags, names = _load_face_tag_index(archive_root)
+    face_tags, names = _load_face_tag_index(archive_root, index_fresh)
     keywords_by_path = _load_keywords_by_path(conn)
     face_regions_by_path = _load_face_regions_by_path(conn)
-    source_people, unreadable_source_dirs = _load_source_people(conn, archive_root)
+    source_people, unreadable_source_dirs = _load_source_people(
+        conn, archive_root, index_fresh)
 
     # source_id stored in the photos table uses normalize_id (lowercase).
     source_id_by_path: dict[str, str | None] = {
@@ -1413,7 +1432,7 @@ def _group_photos(conn: sqlite3.Connection) -> None:
         # both are shared with reconcile's `_recompute_group_fields` on purpose:
         # two implementations of one rule is what let a full scan and a
         # reconcile disagree about a group's date.
-        primary = _select_group_primary(paths)
+        primary = _select_group_primary(paths, parsed_by_path.__getitem__)
         best_edtf, date_conflict = _group_date_fields(
             [(p, edtf_by_path[p]) for p in paths], primary)
 
@@ -3084,11 +3103,12 @@ def _on_disk_aliases(
         if unreadable_dirs is not None else None
     )
     out: dict[str, Path] = {}
+    alias_of = path_to_alias_mapper('photos', fha_config, archive_root)
     for p in _iter_photo_files(
         photos_root, _photos_ignore_patterns(fha_config), on_error=on_error,
     ):
         try:
-            out[path_to_alias(p, 'photos', fha_config, archive_root)] = p
+            out[alias_of(p)] = p
         except OSError:
             continue
     return out
@@ -4849,6 +4869,7 @@ def run_scan(archive_root: Path, fha_config: dict, full: bool = False) -> Result
     alias_by_path: dict[Path, str] = {}
     stat_failures: list[Path] = []
     unreadable_dirs: list[tuple[str, Path]] = []
+    alias_of = path_to_alias_mapper('photos', fha_config, archive_root)
     for p in _iter_photo_files(
         photos_root, ignore,
         on_error=_unreadable_dir_recorder(fha_config, archive_root, unreadable_dirs),
@@ -4856,7 +4877,7 @@ def run_scan(archive_root: Path, fha_config: dict, full: bool = False) -> Result
         try:
             st = p.stat()
             on_disk[p] = (st.st_mtime, st.st_size)
-            alias_by_path[p] = path_to_alias(p, 'photos', fha_config, archive_root)
+            alias_by_path[p] = alias_of(p)
         except OSError:
             stat_failures.append(p)
 

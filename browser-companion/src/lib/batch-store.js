@@ -160,6 +160,11 @@
         L.user = null;
       },
       requeueSetAside(L) { return CB.requeueSetAside(L); },
+      // "Clear the records still to save". Refused before any change while a
+      // batch run holds the lease (applyIntent checks it, in the same turn).
+      // Only the records the owner was asked about (`keys`, as the panel
+      // counted them): never "everything", so a record queued meanwhile stays.
+      clearUnsaved(L, keys) { return CB.clearUnsaved(L, undefined, Array.isArray(keys) ? keys : []); },
       // A record saved by hand with Capture: in its ledger too, so a batch
       // never downloads it again.
       manual(L, out) { noteManual(L, out); },
@@ -215,6 +220,21 @@
       const prior = msg.id && (L.applied || []).find((a) => a.id === msg.id);
       if (prior) return { ok: true, L: view(L), results: prior.results, again: true };
       if (ops.every((o) => o[0] === 'get')) return { ok: true, L: view(L), results: ops.map(() => null) };
+      // Clearing the queue while a batch runs (in any window, this one's
+      // too) would pull records out from under it: refused. Checked here,
+      // one intent at a time with every lease change, so a Start pressed
+      // meanwhile cannot slip between the check and the change.
+      if (ops.some((o) => o[0] === 'clearUnsaved')) {
+        let cur;
+        try {
+          cur = (await deps.get(LEASE_KEY)) || null;
+        } catch (e) {
+          return storageError('read', e);
+        }
+        if (cur && cur.until > now()) {
+          return { ok: false, running: true, lease: cur, error: 'a batch is running' };
+        }
+      }
       currentSite = siteName;
       let results;
       try {

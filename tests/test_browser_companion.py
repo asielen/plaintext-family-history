@@ -1557,6 +1557,50 @@ class ArchiveReadmeTestCase(unittest.TestCase):
         self.assertIn('fha capture --ingest', text)
 
 
+class BatchListPageTestCase(unittest.TestCase):
+    """The list of records a batch still has to save only reads, and shows words.
+
+    The page opens from the Batch downloads box with links to every record
+    still waiting or set aside. Its titles come from web pages, so it must put
+    them on the page as text, and it must never ask a site anything. The node
+    tests (tests/test-batch-list.js) cover the behaviour; these are the
+    structural pins CI can run, since CI installs no node.
+    """
+
+    def test_the_page_and_its_scripts_ship_and_load_in_order(self) -> None:
+        html = (COMPANION / 'src' / 'batch-list.html').read_text(encoding='utf-8')
+        scripts = re.findall(r'<script src="([^"]+)"', html)
+        self.assertEqual(scripts, ['lib/capture-batch.js', 'lib/batch-list.js', 'batch-list.js'])
+        for rel in scripts:
+            self.assertTrue((COMPANION / 'src' / rel).is_file(), rel)
+        self.assertIn("chrome.runtime.getURL('src/batch-list.html')",
+                      (COMPANION / 'src' / 'batch.js').read_text(encoding='utf-8'))
+
+    def test_the_page_builds_no_markup_and_makes_no_request(self) -> None:
+        for rel in ('batch-list.js', 'lib/batch-list.js', 'batch-list.html'):
+            text = (COMPANION / 'src' / rel).read_text(encoding='utf-8')
+            for absent in ('innerHTML', 'insertAdjacentHTML', 'document.write', 'fetch(',
+                           'XMLHttpRequest', 'sendMessage'):
+                self.assertNotIn(absent, text, f'{rel}: {absent}')
+        lib = (COMPANION / 'src' / 'lib' / 'batch-list.js').read_text(encoding='utf-8')
+        self.assertIn("target: '_blank', rel: 'noopener noreferrer'", lib)
+
+    def test_clearing_a_queue_goes_through_the_one_writer_and_checks_the_run(self) -> None:
+        # "Clear the records still to save" must not race a run: the service
+        # worker checks the run lease in the same step as the change.
+        store = (COMPANION / 'src' / 'lib' / 'batch-store.js').read_text(encoding='utf-8')
+        self.assertIn("ops.some((o) => o[0] === 'clearUnsaved')", store)
+        self.assertIn("running: true", store)
+        batch = (COMPANION / 'src' / 'batch.js').read_text(encoding='utf-8')
+        self.assertIn("ops: [['clearUnsaved', keys]]", batch)
+        self.assertNotIn('clearUnsaved', (COMPANION / 'src' / 'batch-list.js').read_text(encoding='utf-8'))
+
+    def test_the_owner_readme_still_says_nothing_of_batches(self) -> None:
+        text = (COMPANION / 'README-ARCHIVE.md').read_text(encoding='utf-8')
+        self.assertNotIn('batch-list', text)
+        self.assertNotIn('Batch downloads', text)
+
+
 class SourceTypeVocabularyTestCase(unittest.TestCase):
     """The panel's own source_type picker must not lag `_lib.SOURCE_TYPES`.
 
