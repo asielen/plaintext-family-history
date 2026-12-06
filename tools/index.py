@@ -2982,6 +2982,14 @@ def upsert_source(
             # Drop this source's alias rows (its own id/stems and any on-demand
             # C-id aliases owned by it) so a renamed stem or removed citation
             # doesn't leave a stale resolution behind.
+            # What other files can call this source by, before the upsert:
+            # a name added or dropped changes which notes cite it, and this
+            # upsert re-reads only the source's own file (see below).
+            aliases_before = {
+                (row[0], row[1]) for row in conn.execute(
+                    "SELECT alias, kind FROM aliases WHERE canonical_id=? AND kind != 'claim'",
+                    (sid,))
+            }
             conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
             # Forward-safety: drop any transcript rows for this source so a future
             # transcript-indexing pass cannot leave stale FTS content behind.
@@ -2999,7 +3007,9 @@ def upsert_source(
             link_alias_map = _resolve_map_from_aliases(conn, record_types=('P', 'L'))
             _index_source(conn, found, archive_root, fha_config, link_alias_map,
                           recorder, rec=rec, survivors=_merge_survivors(conn),
-                          on_text_warning=recorder)
+                          # A transcript warning is one string, not a parse
+                          # error's four arguments: it only marks the index.
+                          on_text_warning=lambda _warning: warned.append(True))
             # Re-scan citations for the re-indexed source file (resolving stems),
             # with the map refreshed to include this source's reinserted stems.
             _index_citations_for_file(
@@ -3024,7 +3034,15 @@ def upsert_source(
             _index_events(conn, archive_root)
 
             _derive_relationships(conn)
-            if warned:
+            aliases_after = {
+                (row[0], row[1]) for row in conn.execute(
+                    "SELECT alias, kind FROM aliases WHERE canonical_id=? AND kind != 'claim'",
+                    (sid,))
+            }
+            # Notes elsewhere that use a name this source just gained (or
+            # lost) are not re-read here, so the next report must rebuild
+            # rather than trust the refresh shortcut.
+            if warned or aliases_after != aliases_before:
                 _note_index_may_warn(conn)
     finally:
         # See build_index's matching comment: `with conn:` never closes the

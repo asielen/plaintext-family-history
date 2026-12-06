@@ -918,6 +918,42 @@ class ReportRefreshTests(unittest.TestCase):
                 self.assertIn('is not valid UTF-8', self.refresh_stderr())
         self.assertEqual(self.may_warn(), '1')
 
+    def test_a_source_update_warns_about_its_transcript_and_does_not_fail(self) -> None:
+        # `fha index --source` hands upsert_source the four-argument parse
+        # error recorder; a transcript warning must not be passed to it.
+        (self.root / self.CENSUS_TEXT).write_bytes('Café on Main St.\n'.encode('cp1252'))
+        parse_errors = []
+
+        def on_parse_error(path, rel, line, message):
+            parse_errors.append(message)
+
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            status = index.upsert_source(self.root, self.config, 's-4f5f215e60',
+                                         on_parse_error=on_parse_error)
+        self.assertEqual(status, 'indexed')
+        self.assertIn('is not valid UTF-8', err.getvalue())
+        self.assertEqual(parse_errors, [])
+        self.assertEqual(self.may_warn(), '1')
+
+    def test_a_source_update_that_changes_its_names_makes_the_report_rebuild(self) -> None:
+        # Notes citing the source by a name it gained or lost are not re-read
+        # by the upsert, so the next report must not take the shortcut.
+        # A note cites the source by a name it does not have yet; the source
+        # then gains that name.
+        (self.root / 'notes' / 'census-reading.md').write_bytes(
+            b'# Reading the census\n\nSee [[hartleys-in-1880]].\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.refresh().data['mode'], 'targeted')
+        self.assertEqual(self.may_warn(), '0')
+        src = self.root / 'sources' / 'census' / '1880-census-fairview-hartley-household_s-4f5f215e60.md'
+        _edit(src, 'aliases: [s-4f5f215e60, 1880-census-fairview-hartley]',
+              'aliases: [s-4f5f215e60, 1880-census-fairview-hartley, hartleys-in-1880]')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(index.upsert_source(self.root, self.config, 's-4f5f215e60'), 'indexed')
+        self.assertEqual(self.may_warn(), '1')
+        self.assertEqual(self.refresh().data['mode'], 'full')
+        assert_matches_full_rebuild(self, self.root, self.config)
+
     def test_a_places_file_that_will_not_read_is_warned_about_every_time(self) -> None:
         (self.root / 'places' / 'places.yaml').write_bytes(b'name: not a list\n')
         for attempt in range(3):
