@@ -623,6 +623,17 @@
           '), so the batch did not start. Reload that page, then press Start.', 'warn');
         return null;
       }
+      // Reading the page asked the site a question of its own (her clippings
+      // on a Newspapers.com page) and was told to slow down: the break is
+      // counted and taken as the run takes one, and nothing more is asked.
+      if (r.slowDown) {
+        const slowSite = SITE_UI[r.slowSite] ? r.slowSite : siteName;
+        const slowL = {};
+        await slowDownBreak(slowSite, slowL);
+        say(siteName, breakLabel(slowSite, slowL.pacing.resumeReason) + '. Press Start after about ' +
+          fmtWhen(slowL.pacing.resumeAt) + '.', 'warn');
+        return null;
+      }
       const tabId = hooks.state.tabId;
       if (tabId !== r.tabId || !onSite(siteName, await hooks.getTab(tabId))) {
         say(siteName, 'The panel ended up on a page that is not on ' + name + ', so the batch did not start. ' +

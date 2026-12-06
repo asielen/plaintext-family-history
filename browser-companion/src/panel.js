@@ -211,6 +211,8 @@
     // (resetForNext), or null: what she typed and then saved is not lost to
     // a Re-read (formHoldsTyping).
     savedForm: null,
+    // The same, taken the moment Capture was pressed: what that Capture files.
+    captureTouched: null,
     // The answers still on their way for the page just read: its newspaper
     // clippings (loadNewspapers) and its FamilySearch image check. A batch
     // download waits for both before it presses Capture.
@@ -3833,6 +3835,9 @@
     const wantPageCopy = opts.batch && !state.ancPhoto ? true : pageCopyOn();
     const wantEvidence = opts.batch ? true : evidenceMode() === 'yes';
     const form = formSnapshot();
+    // What of hers this Capture files: what she types while it downloads is
+    // not in the bundle, so it is not "saved" (resetForNext, formHoldsTyping).
+    state.captureTouched = touchedValues();
     // Both controls off is NOT a refusal: it is the pointer-only capture
     // (§5.3's "none", TOOLING §13b case (c)) - page.html + an empty assets
     // list, which ingest files as a citation/link pointer stub
@@ -4203,9 +4208,10 @@
   // fail for every clipping); the automatic-saving box says "saved" only then.
   function resetForNext(saved = true) {
     state.autoSaved = saved;
-    // What she typed is in the bundle now: a Re-read that empties the form
-    // loses nothing of it (formHoldsTyping).
-    if (saved) state.savedForm = touchedValues();
+    // What she had typed when Capture was pressed is in the bundle now: a
+    // Re-read that empties the form loses nothing of it (formHoldsTyping).
+    // Anything typed since is not, and still counts as hers.
+    if (saved) state.savedForm = state.captureTouched || {};
     // Batch capture is the natural mode (§5.3): a research sitting yields a dozen
     // bundles. Clear the evidence so the next page starts fresh, but leave the
     // panel open and the settings intact. The form metadata (title/date/people/
@@ -4602,14 +4608,35 @@
       : { ok: false, error: 'could not read the page' };
   }
 
+  // Start on a batch whose site is the tab in front of her, not the panel's
+  // own: the Re-read page she would press, pressed for her (only when
+  // formHoldsTyping says it wipes nothing of hers). Like batchReadPage it
+  // waits for the site checks the read started (her clippings on the page,
+  // the FamilySearch image check), and says whether any of them was told to
+  // slow down - `slowDown`, `slowSite` - so the batch takes that break
+  // before it asks the site anything more.
+  async function batchReread() {
+    const r = await rescrape();
+    if (!r || !r.ok) return r;
+    for (const pending of [state.npReading, state.fsChecking]) {
+      try {
+        await pending;
+      } catch (e) {
+        /* said in the panel */
+      }
+    }
+    const slowDown = !!state.preflightSlowDown;
+    const slowSite = slowDown ? state.preflightSlowDownSite : null;
+    // Counted by the batch, never again by the next Capture of this page.
+    state.preflightSlowDown = false;
+    return Object.assign({}, r, { slowDown, slowSite });
+  }
+
   function batchHooks() {
     return {
       state, getTab, sendToTab, injectContent, queryActiveTab, seenItHeld, seenItAsk, describeSameImage,
       readPage: batchReadPage,
-      // Start on a batch whose site is the tab in front of her, not the
-      // panel's own: the Re-read page she would press, pressed for her
-      // (only when formHoldsTyping says it wipes nothing of hers).
-      reread: rescrape,
+      reread: batchReread,
       formHoldsTyping,
       capture: (expectKey) => runCapture({ batch: { expectKey } }),
       // The people a batch entry was queued for (a clipping found on

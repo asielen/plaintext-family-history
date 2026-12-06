@@ -3162,3 +3162,61 @@ test('Codex P2: Start during a Newspapers.com slow-down break says when it ends 
   assert.strictEqual(p.storage.batchLease, undefined);
   assert.strictEqual(p.storage.npBatchLedger.pacing.resumeAt, resumeAt);
 });
+
+test('Codex P2: notes typed while a Capture downloads are not in its bundle, so Start still will not wipe them', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const base = ancestrySite();
+  const p = await openPanel({ url: CALVIN, storage: Object.assign({}, ON, { fagBatchLedger: fagLedger(1) }),
+    respond: async (msg, tab) => {
+      if (msg.action === 'ancestryImage') await gate;
+      return base(msg, tab);
+    } });
+  quick(p);
+  const hand = p.$('btn-capture').fire('click');
+  await until(() => p.sent.some((m) => m.action === 'ancestryImage'), 'the image is downloading');
+  p.$('f-notes').value = 'Ask Aunt Ethel which Calvin this is';
+  await p.$('f-notes').fire('input');
+  release();
+  await hand;
+  await settle();
+  assert.strictEqual(p.written.length, 1, p.result());
+  assert.doesNotMatch(JSON.stringify(p.capJson(p.written[0])), /Aunt Ethel/, 'the notes came after Capture was pressed');
+  const front = p.openTab(FAG_CALVIN);
+  const sentBefore = p.sent.length;
+  await start(p, 'fag');
+  await settle();
+  assert.strictEqual(statusOf(p, 'fag'),
+    'Start would clear what you typed in the form. Save or clear it, then press Start.');
+  assert.strictEqual(p.$('f-notes').value, 'Ask Aunt Ethel which Calvin this is');
+  assert.ok(!p.sentTo.slice(sentBefore).includes(front.id), 'the tab in front was not read');
+  assert.deepStrictEqual(p.navigations, []);
+});
+
+test('Codex P2: a "slow down" met while Start reads the Newspapers.com page in front is counted, and nothing more is asked', async () => {
+  const np = npSite([{ ok: true, user: ME.username, more: false, nextCursor: null, clippings: [] }]);
+  const anc = ancestrySite();
+  const p = await openPanel({ url: NOTES_PAGE, storage: ON,
+    respond: (msg, tab) => {
+      if (msg.action === 'newspapersInfo') return { ok: false, slowDown: true, error: 'Newspapers.com answered HTTP 429' };
+      return /newspapers\.com/.test(tab.url) ? np(msg, tab) : anc(msg, tab);
+    } });
+  quick(p);
+  p.openTab(NP_A);
+  const sentBefore = p.sent.length;
+  const run = p.batchEl('np-start').fire('click');
+  await until(() => /slow down/.test(statusOf(p, 'np')), 'the break said');
+  const asked = p.sent.slice(sentBefore).map((m) => m.action);
+  const said = statusOf(p, 'np');
+  if (p.batchEl('np-pause').disabled === false) await p.batchEl('np-pause').fire('click');
+  await run;
+  await settle();
+  assert.ok(asked.includes('newspapersInfo'), 'the page in front was read');
+  assert.ok(!asked.includes('newspapersList'), 'the clippings list was not asked for');
+  assert.deepStrictEqual(p.navigations, []);
+  assert.match(said, /^Newspapers\.com asked us to slow down.*Press Start after about /);
+  const pacing = p.storage.npBatchLedger.pacing;
+  assert.strictEqual(pacing.rateEvents, 1);
+  assert.ok(pacing.resumeAt > Date.now() + 25 * 60 * 1000, 'the break was recorded');
+  assert.strictEqual(p.storage.batchLease, undefined);
+});
