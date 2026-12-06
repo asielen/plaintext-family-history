@@ -550,6 +550,7 @@ from _lib import (
     PROVISIONAL_VITAL_FIELDS,
     person_restricted_names,
     person_other_name_entries,
+    ExportPrivacy,
     export_privacy,
     person_withheld,
     public_source_sql,
@@ -6058,6 +6059,14 @@ class _SiteBuilder:
         # The owner's written stories this build gives a page (`_story_views`).
         self._stories_cache: dict[str, dict] | None = None
         self._newspapers_cache: list[str] | None = None
+        # `_newspaper_stories` per page folder: every person page asks for
+        # the same list, so it is built once per folder, not once a page.
+        self._newspaper_stories_cache: dict[Path, list[dict]] = {}
+        # The shared export reader's answer (`_lib.export_privacy`), read
+        # once a build: it reads every person and source record, and four
+        # pages ask (`_shared_export_privacy`). This builder's index and
+        # archive never change, so one answer holds for the whole build.
+        self._export_privacy_cache: ExportPrivacy | None = None
         # A source's `newspaper:` (SPEC §14), read from its record once.
         self._paper_names: dict[str, str] = {}
         # Which photos that are not sources reach a shared site (SPEC §21):
@@ -6071,6 +6080,9 @@ class _SiteBuilder:
         # Photo groups held back because a version belongs to a withheld
         # source (`_group_withheld`).
         self._withheld_groups: dict[str, bool] = {}
+        # The published source ids, lowercased, for `_group_withheld`: built
+        # on first use, after `prepare()` has settled `source_pages`.
+        self._published_lower: set[str] | None = None
         self._source_files_rows: list[str] = []
         self._source_files_spelled: set[str] | None = None
         self._source_files_canon: set[str] | None = None
@@ -6348,6 +6360,8 @@ class _SiteBuilder:
         # The files of the sources this snapshot withholds, read once on first
         # use by `_file_has_withheld_source` (see `_withheld_source_files`).
         self._withheld_files_cache: tuple[set[str], set[str]] | None = None
+        # The lowercased final names of those files (`_withheld_file_names`).
+        self._withheld_names_cache: set[str] | None = None
         # File names of withheld sources' `files:` entries that are not on
         # disk, and the photos already warned about for sharing one.
         self._missing_withheld_names: set[str] = set()
@@ -13818,7 +13832,9 @@ class _SiteBuilder:
                 rows = []
         if not rows:
             rows = [(key, None)]
-        published = {s.lower() for s in self.source_pages}
+        if self._published_lower is None:
+            self._published_lower = {s.lower() for s in self.source_pages}
+        published = self._published_lower
         held = False
         for path, sid in rows:
             if sid and str(sid).lower() not in published:
@@ -15112,6 +15128,8 @@ class _SiteBuilder:
         withheld = self._withheld_source_files()
         if withheld is None:
             return True
+        if not self._may_name_withheld_file(disk):
+            return False
         canon_keys, alias_keys = withheld
         canon = self._canonical_file(disk)
         if canon is not None and canon in canon_keys:
@@ -15129,6 +15147,44 @@ class _SiteBuilder:
         except (OSError, ValueError):
             pass
         return not keys.isdisjoint(alias_keys)
+
+    def _may_name_withheld_file(self, disk: Path) -> bool:
+        """Could the file at `disk` be one a withheld source lists? False
+        only when it surely is not, so `_file_has_withheld_source` can skip
+        resolving the real path of every picture on the site (tens of
+        thousands of disk lookups on a big archive) for the few that could.
+
+        Every key that test compares ends in the file's own name: the
+        canonical path, the root-alias spellings and the archive-relative
+        path are all the same file reached another way, and only a link can
+        change the last name on the way. So a file whose name, case folded,
+        is not the last name of any withheld key cannot match one, unless
+        it is itself a link, or its name is a form Windows rewrites when it
+        resolves it (a short `NAME~1.JPG` name, a trailing dot or space, a
+        `:stream` suffix), or a name outside plain ASCII, whose case the
+        disk may fold its own way. Those always take the full test. A hard
+        link under another name is not caught here, nor by the full test
+        (resolving a path never joins hard links); no fha tool makes one."""
+        name = disk.name
+        if (not name or name in ('.', '..') or '~' in name or ':' in name
+                or name[-1] in '. ' or not name.isascii()):
+            return True
+        if name.lower() in self._withheld_file_names():
+            return True
+        try:
+            return disk.is_symlink()
+        except OSError:
+            return True
+
+    def _withheld_file_names(self) -> set[str]:
+        """The last names, lowercased, of every key `_withheld_source_files`
+        holds (canonical paths and stored spellings both)."""
+        if self._withheld_names_cache is None:
+            canon_keys, alias_keys = self._withheld_source_files()
+            names = {os.path.basename(k).lower() for k in canon_keys}
+            names |= {posixpath.basename(k).lower() for k in alias_keys}
+            self._withheld_names_cache = names
+        return self._withheld_names_cache
 
     def _warn_if_moved_sealed(self, disk: Path) -> None:
         """A photo the shared build is publishing shares its file name with a
@@ -16511,7 +16567,7 @@ class _SiteBuilder:
         if self._whats_new_cache is not None:
             return self._whats_new_cache
         shared = not self.linked
-        privacy = export_privacy(self.conn, self.archive_root) if shared else None
+        privacy = self._shared_export_privacy() if shared else None
         carried = living_carried_to_survivors(self.conn) if shared else {}
         self._footnotes = None            # sources here are named links, not footnotes
         month_re = re.compile(r'^(\d{4})-(\d{2})')
@@ -19181,7 +19237,11 @@ class _SiteBuilder:
         source the site lists, oldest first, as [{'title', 'href', 'date',
         'paper'}], `paper` the newspaper it was printed in (`_paper_or_holder`).
         Held to the featured article's gates (`_public_newspapers`), so a
-        record naming someone living, even unnamed on its page, is not here."""
+        record naming someone living, even unnamed on its page, is not here.
+        Built once per page folder; each caller gets its own copy."""
+        cached = self._newspaper_stories_cache.get(page_dir)
+        if cached is not None:
+            return [dict(a) for a in cached]
         out = []
         for sid in self._public_newspapers():
             row = self.source_meta[sid]
@@ -19193,6 +19253,7 @@ class _SiteBuilder:
         out.sort(key=lambda a: a['sort'])
         for a in out:
             del a['sort']
+        self._newspaper_stories_cache[page_dir] = [dict(a) for a in out]
         return out
 
     def build_stories_index(self) -> None:
@@ -19300,6 +19361,19 @@ class _SiteBuilder:
             'portrait': self._profile_photo_href(chosen, page_dir),
         }
 
+    def _shared_export_privacy(self) -> ExportPrivacy:
+        """What the shared export reader withholds (`_lib.export_privacy`),
+        read once for this build. Each record file used to be read again
+        for every page that asked (the search file, the surname pages,
+        What's new, the newspaper list), which on a big archive was a
+        minute of a shared build. A builder belongs to one build of one
+        archive in one mode, so the answer cannot go stale: a later build,
+        or a build of another archive, has its own builder and reads it
+        afresh."""
+        if self._export_privacy_cache is None:
+            self._export_privacy_cache = export_privacy(self.conn, self.archive_root)
+        return self._export_privacy_cache
+
     def _public_newspapers(self) -> list[str]:
         """The newspaper records a relative may be pointed to from the home
         page, sorted by id: every source with `source_type: newspaper` and a
@@ -19312,7 +19386,7 @@ class _SiteBuilder:
         if self._newspapers_cache is not None:
             return self._newspapers_cache
         shared = not self.linked
-        privacy = export_privacy(self.conn, self.archive_root) if shared else None
+        privacy = self._shared_export_privacy() if shared else None
         public = ({r[0] for r in self.conn.execute(
             f'SELECT s.id FROM sources s WHERE {public_source_sql("s")}')} if shared else set())
         out = []
@@ -19995,7 +20069,7 @@ class _SiteBuilder:
         if self._index_entries is not None:
             return self._index_entries
         shared = not self.linked
-        privacy = export_privacy(self.conn, self.archive_root) if shared else None
+        privacy = self._shared_export_privacy() if shared else None
         carried = living_carried_to_survivors(self.conn) if shared else {}
         public_sources = {r[0] for r in self.conn.execute(
             f'SELECT s.id FROM sources s WHERE {public_source_sql("s")}')} if shared else set()
@@ -21030,7 +21104,7 @@ class _SiteBuilder:
         link anywhere. The linked preview and the workbench list everyone with
         a page."""
         shared = not self.linked
-        privacy = export_privacy(self.conn, self.archive_root) if shared else None
+        privacy = self._shared_export_privacy() if shared else None
         carried = living_carried_to_survivors(self.conn) if shared else {}
         found: list[tuple[str, str]] = []
         for pid in sorted(self.person_pages):
