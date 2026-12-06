@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.65",
-  "generated": "2026-12-05",
+  "generated": "2026-12-06",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1315,7 +1315,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "7cb01c3a78f44ec8541e7e050ef8dab84aa7e79efaef0d18b36c632c21e6e897",
+      "sha256": "98dd03b1f2dae94379ff9f02ee8e3e4fb4a6a7113d3aa669b32fff96eb31538e",
       "spec_version": "2.65",
       "src": "tools/serve.py"
     },
@@ -1581,7 +1581,7 @@
     {
       "path": ".fha/tools/templates/review.html",
       "category": "operating",
-      "sha256": "fa591d549a63f0d9bdc5949da00eb293e6cb4253280621bc952fa4c946c24d7c",
+      "sha256": "0ac7121520a600f79752f10314836c9541c178db8570ada2f520fb87dcdbf3d8",
       "spec_version": "2.65",
       "src": "tools/templates/review.html"
     },

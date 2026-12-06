@@ -46,11 +46,16 @@ Code map:
   _load_site_module         - import tools/site.py under a private name
   run_serve_preflight       - engine: archive/jinja/index/port checks -> Result
   ServeState                - shared per-process state (config, token, lock, dirs)
-  _memoized / _MEMO_TTL     - generic short-TTL cache for the three render-time
+  _memoized / _MEMO_TTL     - generic short-TTL cache for the render-time
                               memos below, guarded by state._memo_lock (NOT the
                               mutation lock - see _memoized's docstring)
-  snapshot_is_stale / ensure_snapshot / invalidate_snapshot - refresh-on-use
-  _cached_review_count / _cached_inbox_count / _counts - memoized queue counts
+  snapshot_is_stale / ensure_snapshot / invalidate_snapshot - refresh-on-use;
+                              the rebuild runs on a background thread
+                              (_build_loop / _build_once) into the folder not
+                              on show; _build_snapshot_pages is the build hook
+  _cached_review_data       - the review queue, kept until the next write
+  _cached_review_count / _cached_inbox_count / _counts - the servebar counts
+  _review_page              - one page of /review (next/previous links)
   _workbench_context        - the bar/CSRF/counts baked into every page
   gather_review / gather_inbox - the two serve-rendered pages' data
   VERBS + _verb_*           - the /api/run parity table (the one mutation door)
@@ -93,6 +98,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _lib import (  # noqa: E402
     PARKED_CLAIM_SQL,
     configure_utf8_stdout,
+    cooccur_dismissed_paths,
     ASSET_ROOT_ALIASES,
     EXIT_CLEAN,
     EXIT_FAILURE,
@@ -272,15 +278,21 @@ class ServeState:
     """Everything one serve process shares across request threads.
 
     The single `lock` serializes every mutation: a write, its reindex, and the
-    snapshot invalidation all happen while one thread holds it, and the snapshot
-    rebuild takes the same lock, so a rebuild can never interleave with a write
-    (contract SS5.6).
+    snapshot invalidation all happen while one thread holds it (contract
+    SS5.6). The page rebuild takes it only to check the index before it
+    starts and to switch the pages over when it ends; the build itself runs
+    on a background thread without it (`_build_once`), so a save is never
+    kept waiting minutes behind a rebuild on a large archive. A write that
+    lands during a build is counted (`write_gen`) and the pages it produced
+    are known not to include it, so the next round builds again; a build
+    that overlapped a full index rebuild is thrown away unseen.
 
-    `_memo_lock` is a SEPARATE, smaller lock guarding three short-TTL caches
+    `_memo_lock` is a SEPARATE, smaller lock guarding the short-TTL caches
     read on every page GET: the record-tree staleness probe (`_mtime_memo`)
-    and the review/inbox queue counts (`_review_count_memo`,
-    `_inbox_count_memo`) - see `_memoized`'s docstring for why these are not
-    just folded into `lock`. Each memo slot is `(monotonic_ts, value) | None`."""
+    and the inbox count (`_inbox_count_memo`) - see `_memoized`'s docstring
+    for why these are not just folded into `lock`. Each memo slot is
+    `(monotonic_ts, value) | None`. The review queue has its own cache,
+    `_review_memo`, kept until the next write (`_cached_review_data`)."""
 
     def __init__(self, archive_root: Path, fha_config: dict, port: int):
         self.archive_root = archive_root
@@ -289,15 +301,25 @@ class ServeState:
         self.csrf_token = secrets.token_hex(16)
         self.lock = threading.Lock()
         self.site_mod = _load_site_module()
-        self.snapshot_dir = archive_root / '.cache' / 'serve' / 'site'
-        self.marker = self.snapshot_dir / '.built'
+        # Two folders the pages are built into in turn (see `snapshot_dir`):
+        # a rebuild writes into the one not being shown, so the pages already
+        # built stay readable while a long rebuild runs. Which one is shown is
+        # kept in `.cache/serve/current` so the next session finds them.
+        serve_dir = archive_root / '.cache' / 'serve'
+        self._snapshot_dirs = (serve_dir / 'site', serve_dir / 'site-b')
+        self._current_pointer = serve_dir / 'current'
+        self._current = 0
+        try:
+            if self._current_pointer.read_text(encoding='utf-8').strip() == 'site-b':
+                self._current = 1
+        except OSError:
+            pass
         self.env = jinja2.Environment(
             loader=jinja2.FileSystemLoader(str(_TEMPLATES_DIR)),
             autoescape=jinja2.select_autoescape(['html']),
         )
         self._memo_lock = threading.Lock()
         self._mtime_memo: tuple[float, float] | None = None
-        self._review_count_memo: tuple[float, int] | None = None
         self._inbox_count_memo: tuple[float, int] | None = None
         # #48: the path-set snapshot inputs were built from, captured right
         # after a successful rebuild (see `ensure_snapshot`) so `snapshot_is_
@@ -324,6 +346,72 @@ class ServeState:
         # never under the mutation `lock` - a dialog can sit open for minutes
         # and must not block writes or page renders while it does.
         self.pick_lock = threading.Lock()
+        # The review queue, kept until serve writes something or what the
+        # queue is read from changes (`_cached_review_data`): (key, data).
+        self._review_memo: tuple[tuple, dict] | None = None
+        self._review_compute_lock = threading.Lock()
+        # Counts every write serve makes (`invalidate_snapshot`), so a cache
+        # or a build can tell whether a save landed since it started.
+        self.write_gen = 0
+        # The write count the pages on show were built from (None: not
+        # built by this session), and how many full index rebuilds serve has
+        # run (a build that overlaps one read a half-filled index).
+        self._snapshot_write_gen: int | None = None
+        self._full_reindexes = 0
+        # Background page builds (`ensure_snapshot`): one thread at a time.
+        self._build_cond = threading.Condition()
+        self._build_running = False
+        self._build_started_at = 0.0
+        self._build_started_mono = 0.0
+        self._last_build_result: Result | None = None
+        self._last_build_seconds: float | None = None
+        # The security token and port the pages on show were built with.
+        # Pages left by the previous session are shown at once (with this
+        # session's token put in) while fresh ones build; see `_adopt_pages`.
+        self.snapshot_token: str | None = None
+        self.snapshot_port: int | None = None
+        self.snapshot_built_on = ''
+        self._adopt_pages()
+
+    @property
+    def snapshot_dir(self) -> Path:
+        """The folder the pages on show are served from."""
+        return self._snapshot_dirs[self._current]
+
+    @property
+    def spare_snapshot_dir(self) -> Path:
+        """The other folder: where a rebuild writes while pages are on show."""
+        return self._snapshot_dirs[1 - self._current]
+
+    @property
+    def marker(self) -> Path:
+        """`.built`: these pages are current. Every save deletes it."""
+        return self.snapshot_dir / '.built'
+
+    def _adopt_pages(self) -> None:
+        """Take on the pages an earlier session finished building, if any.
+
+        `.session` (written beside the pages by every finished build, and
+        never deleted by a save) records the token and port they carry. With
+        it, those pages can be shown at once, the token swapped for this
+        session's (`_page_for_this_session`), while a fresh build runs: on a
+        large archive the workbench opens in seconds instead of after a
+        full rebuild."""
+        session_file = self.snapshot_dir / '.session'
+        try:
+            lines = session_file.read_text(encoding='utf-8').splitlines()
+            token = lines[0].strip()
+            port = int(lines[1].strip())
+            built_on = lines[2].strip() if len(lines) > 2 else ''
+        except (OSError, IndexError, ValueError):
+            return
+        if not re.fullmatch(r'[0-9a-f]{32}', token):
+            return
+        if not (self.snapshot_dir / 'index.html').is_file():
+            return
+        self.snapshot_token = token
+        self.snapshot_port = port
+        self.snapshot_built_on = built_on
 
     @property
     def site_title(self) -> str:
@@ -454,10 +542,11 @@ def _snapshot_input_manifest(state: ServeState) -> dict[str, float]:
     return manifest
 
 
-# TTL for the small render-time memos below (staleness probe + both queue
-# counts). A page GET can land seconds after a hand-edit made outside serve
-# (a text editor save, a git checkout) - the memo trades that gap for
-# collapsing every request within the window onto one real recompute. 1.0s
+# TTL for the small render-time memos below (staleness probes + the inbox
+# count; the review queue has its own cache, `_cached_review_data`). A page
+# GET can land seconds after a hand-edit made outside serve (a text editor
+# save, a git checkout) - the memo trades that gap for collapsing every
+# request within the window onto one real recompute. 1.0s
 # was picked to sit comfortably under a human's click-to-click cadence: a
 # reload right after your own edit still shows it (that path also goes
 # through `invalidate_snapshot`, which drops the memo immediately and does
@@ -467,8 +556,8 @@ _MEMO_TTL = 1.0
 
 
 def _memoized(state: ServeState, attr: str, compute) -> object:
-    """Generic TTL memo shared by the staleness probe and the review/inbox
-    counts (`_newest_input_mtime_cached`, `_cached_review_count`,
+    """Generic TTL memo shared by the staleness probes and the inbox count
+    (`_newest_input_mtime_cached`, `_snapshot_input_manifest_cached`,
     `_cached_inbox_count`). `attr` names one of ServeState's `_*_memo` slots
     (each `(monotonic_ts, value) | None`); `compute` is called with no
     arguments on a cache miss.
@@ -545,6 +634,10 @@ def snapshot_is_stale(state: ServeState) -> bool:
         return True
     if marker_session != state.csrf_token:
         return True
+    # A save that landed while these pages were being built is not in them
+    # (the build runs beside saves - see `ensure_snapshot`).
+    if state._snapshot_write_gen is not None and state._snapshot_write_gen != state.write_gen:
+        return True
     if datetime.date.fromtimestamp(built) != datetime.date.today():
         return True
     if _newest_input_mtime_cached(state) > built:
@@ -555,8 +648,11 @@ def snapshot_is_stale(state: ServeState) -> bool:
 
 def invalidate_snapshot(state: ServeState) -> None:
     """Delete the build marker so the next page GET rebuilds, and drop every
-    render-time memo (the staleness probe, the #48 manifest probe, and both
-    queue counts). Caller holds the lock.
+    render-time memo (the staleness probe, the #48 manifest probe, the review
+    queue and the inbox count), and count the write (`state.write_gen`), so
+    a build that was running when it landed is known not to include it.
+    Every write path serve has comes through here: /api/run, /api/upload and
+    /api/reindex. Caller holds the lock.
 
     Dropping the memos here (rather than letting the TTL expire on its own)
     matters for a write SERVE ITSELF just made: the record is already on disk
@@ -567,26 +663,49 @@ def invalidate_snapshot(state: ServeState) -> None:
         state.marker.unlink()
     except FileNotFoundError:
         pass
+    state.write_gen += 1
     with state._memo_lock:
         state._mtime_memo = None
         state._manifest_memo = None
-        state._review_count_memo = None
+        state._review_memo = None
         state._inbox_count_memo = None
 
 
-def ensure_snapshot(state: ServeState) -> Result | None:
-    """Rebuild the workbench snapshot if stale, holding the global lock so no
-    write interleaves the rebuild. Idempotent and cheap when fresh (a scandir
-    staleness probe, then return `None` - the common case, so most callers
-    need not thread anything through their hot path).
+# How long a page request waits for a page rebuild to finish before it shows
+# the pages it already has. A small archive rebuilds in a few seconds, well
+# inside this, so every page after a save is fresh exactly as before; a large
+# one (minutes) shows the pages it has, with a note, while the build runs on.
+_BUILD_WAIT_SECONDS = 20.0
+# Once a build has taken longer than this, later page requests do not wait
+# for the next one at all: waiting 20 seconds for a build known to take ten
+# minutes would only add 20 seconds to every page after every save.
+_SLOW_BUILD_SECONDS = 20.0
+# A build that ends with the pages already out of date again (a save landed
+# while it ran) starts over at once, but not forever.
+_MAX_BUILDS_PER_RUN = 3
+
+
+def ensure_snapshot(state: ServeState, wait: float | None = None) -> Result | None:
+    """Bring the workbench pages up to date if they are stale. Cheap when
+    they are fresh (a scandir staleness probe, then `None` - the common case,
+    so most callers need not thread anything through their hot path).
+
+    The rebuild runs on a background thread (`_build_loop`). The caller waits
+    for it up to `wait` seconds (default `_BUILD_WAIT_SECONDS`, or none at
+    all once a build has proved slow - `_build_wait`). A small archive's
+    build finishes well inside that, so the caller gets the build's Result
+    exactly as before. On a large archive, where a full rebuild takes
+    minutes, the caller gets a Result with status 'building' instead and
+    shows the pages it already has with a note (`_snapshot_building`); the
+    build carries on and the next page load after it finishes is fresh.
 
     Returns the `run_site` `Result` whenever a rebuild was actually
-    attempted, so a caller CAN tell success from a refusal/zero-pages
-    outcome and refuse the request instead of silently serving whatever
-    snapshot files are still sitting on disk from an earlier, now-stale
-    build (P2 codex finding, round 6, PR #30 - a genuine `run_site` failure,
-    e.g. `fha.yaml` edited into a bad state mid-session, used to just fall
-    through here with no signal at all).
+    attempted and finished, so a caller CAN tell success from a
+    refusal/zero-pages outcome and refuse the request instead of silently
+    serving whatever snapshot files are still sitting on disk from an
+    earlier, now-stale build (P2 codex finding, round 6, PR #30 - a genuine
+    `run_site` failure, e.g. `fha.yaml` edited into a bad state mid-session,
+    used to just fall through here with no signal at all).
 
     `run_serve_preflight` already refuses to start `fha serve` at all in
     working-copy mode - but the archive can transition into that mode
@@ -601,33 +720,136 @@ def ensure_snapshot(state: ServeState) -> Result | None:
     Result before trusting it to serve, for the identical reason."""
     if not snapshot_is_stale(state) and not state.pending_reindex:
         return None
-    # A page request never waits minutes on a long command run elsewhere
-    # (`fha index` in a terminal): it says who is busy instead.
-    with state.lock, heavy_run_lock_or_busy(state.archive_root, 'fha serve') as busy:
-        if busy:
-            # The pages already built keep being served (`_snapshot_busy`).
-            result = _heavy_busy_result(busy)
-            result.data.update({'status': 'busy', 'holder': busy})
-            return result
-        _catch_up_pending_reindex(state)
-        if not snapshot_is_stale(state):
-            return None   # another thread rebuilt while we waited
-        # A record edited outside serve (a text editor save, a git checkout)
-        # is exactly what makes `snapshot_is_stale` true in the first place -
-        # but `run_site` below only WARNS on a stale `.cache/index.sqlite`
-        # and still renders from its old rows (strict=False: a read-only
-        # caller gets a slightly stale answer rather than none). Without
-        # this, the rebuilt snapshot would be stamped fresh while quietly
-        # showing pre-edit data, and `_counts` just below would undercount
-        # the review/inbox queues the same way. Mirrors the same
-        # open-or-rebuild check `run_serve_preflight` already does at
-        # startup, just re-run here since the archive can go stale again at
-        # any point during a long-running session.
-        conn = open_index_db(state.archive_root, ('persons', 'sources', 'claims'), strict=True)
-        if conn is None:
-            _full_index_rebuild(state)
-        else:
-            conn.close()
+    if wait is None:
+        wait = _build_wait(state)
+    with state._build_cond:
+        if not state._build_running:
+            state._build_running = True
+            state._build_started_at = time.time()
+            state._build_started_mono = time.monotonic()
+            threading.Thread(target=_build_loop, args=(state,), daemon=True,
+                             name='fha-serve-build').start()
+        # Counted from when the build started, not from this request: once a
+        # build has run past the wait, every request is answered at once
+        # instead of each waiting its own `wait` seconds.
+        deadline = state._build_started_mono + wait
+        while state._build_running:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return Result(ok=True, exit_code=EXIT_CLEAN, data={
+                    'status': 'building', 'started': state._build_started_at})
+            state._build_cond.wait(remaining)
+        return state._last_build_result
+
+
+def _build_wait(state: ServeState) -> float:
+    """How long a page request waits for a rebuild (see the constants)."""
+    last = state._last_build_seconds
+    if last is not None and last > _SLOW_BUILD_SECONDS:
+        return 0.0
+    return _BUILD_WAIT_SECONDS
+
+
+def _build_loop(state: ServeState) -> None:
+    """The background build thread `ensure_snapshot` starts: build until the
+    pages are current, a build fails, or another command holds the archive.
+
+    The stop decision is taken under `_build_cond`, the same lock
+    `ensure_snapshot` starts a thread under, so a save that lands just as
+    the loop decides to stop always finds either this thread still running
+    (and is picked up by its next round) or no thread (and starts one)."""
+    result: Result | None = None
+    rounds = 0
+    try:
+        while True:
+            started = time.monotonic()
+            try:
+                result = _build_once(state)
+            except Exception as e:  # noqa: BLE001 - reported, never raised on a thread
+                traceback.print_exc()
+                result = Result(ok=False, exit_code=EXIT_FAILURE).add(
+                    'error', f'the workbench pages could not be rebuilt ({e}) - '
+                             'see the terminal fha serve runs in.')
+            status = result.data.get('status') if result is not None else None
+            if result is not None and result.ok and status not in ('busy', 'discarded'):
+                state._last_build_seconds = time.monotonic() - started
+            rounds += 1
+            with state._build_cond:
+                again = (rounds < _MAX_BUILDS_PER_RUN
+                         and (result is None or result.ok)
+                         and status not in ('busy', 'working-copy')
+                         and (snapshot_is_stale(state) or bool(state.pending_reindex)))
+                if not again:
+                    state._last_build_result = result
+                    state._build_running = False
+                    state._build_cond.notify_all()
+                    return
+    except BaseException:
+        with state._build_cond:
+            state._last_build_result = result
+            state._build_running = False
+            state._build_cond.notify_all()
+        raise
+
+
+def _build_once(state: ServeState) -> Result | None:
+    """One rebuild of the workbench pages; None when they turned out fresh.
+
+    Three steps. (1) Under `state.lock` and the heavy-run lock: index work a
+    busy save left behind, then the index freshness check (and a full index
+    rebuild if a record was edited outside serve). (2) Without `state.lock`:
+    the build itself, into the folder NOT on show, so the pages on show stay
+    whole and saves are never held up behind a long build. The heavy-run
+    lock stays held, so no other fha command rebuilds the index under it.
+    (3) Under `state.lock` again: switch to the new pages, or throw them
+    away if serve rebuilt the whole index while they were being written.
+
+    Holding the heavy-run lock across (2) without `state.lock` is safe
+    because every other use of it inside serve runs under `state.lock`, and
+    (3) releases it under `state.lock`: an inner use always ends first, which
+    is what its per-process re-entry count needs."""
+    held = contextlib.ExitStack()
+    with state.lock:
+        try:
+            busy = held.enter_context(heavy_run_lock_or_busy(state.archive_root, 'fha serve'))
+            if busy:
+                # The pages already built keep being served (`_snapshot_busy`).
+                held.close()
+                result = _heavy_busy_result(busy)
+                result.data.update({'status': 'busy', 'holder': busy})
+                return result
+            _catch_up_pending_reindex(state)
+            if not snapshot_is_stale(state):
+                held.close()
+                return None   # another build finished while this one waited
+            # A record edited outside serve (a text editor save, a git checkout)
+            # is exactly what makes `snapshot_is_stale` true in the first place -
+            # but `run_site` below only WARNS on a stale `.cache/index.sqlite`
+            # and still renders from its old rows (strict=False: a read-only
+            # caller gets a slightly stale answer rather than none). Without
+            # this, the rebuilt snapshot would be stamped fresh while quietly
+            # showing pre-edit data, and `_counts` just below would undercount
+            # the review/inbox queues the same way. Mirrors the same
+            # open-or-rebuild check `run_serve_preflight` already does at
+            # startup, just re-run here since the archive can go stale again at
+            # any point during a long-running session.
+            conn = open_index_db(state.archive_root, ('persons', 'sources', 'claims'), strict=True)
+            if conn is None:
+                _full_index_rebuild(state)
+            else:
+                conn.close()
+            write_gen = state.write_gen
+            full_reindexes = state._full_reindexes
+            # Build in place only when nothing is on show from this folder;
+            # otherwise into the other one, so the pages on show stay whole.
+            out_dir = state.spare_snapshot_dir if _pages_on_show(state) else state.snapshot_dir
+        except BaseException:
+            held.close()
+            raise
+
+    result: Result | None = None
+    discarded = False
+    try:
         review_count, inbox_count = _counts(state)
         ctx = {
             'port': state.port,
@@ -635,24 +857,89 @@ def ensure_snapshot(state: ServeState) -> Result | None:
             'review_count': review_count,
             'inbox_count': inbox_count,
         }
-        result = state.site_mod.run_site(
-            state.archive_root, state.snapshot_dir,
-            linked=True, workbench=True, workbench_context=ctx,
-        )
-        if result.ok and result.data.get('status') != 'working-copy':
-            state.snapshot_dir.mkdir(parents=True, exist_ok=True)
-            # First line: the building session's token (see snapshot_is_stale);
-            # second: a human-readable build time for anyone poking at .cache.
-            state.marker.write_text(f'{state.csrf_token}\n{time.time()}\n', encoding='utf-8')
-            state.pages_built_this_session = True
-            # #48: capture what this rebuild actually saw, so the NEXT
-            # staleness check can catch a deletion (see snapshot_is_stale /
-            # _snapshot_input_manifest). In-memory only - serve's snapshot is
-            # a third freshness scope with no cache file of its own to keep a
-            # manifest beside (unlike index.sqlite/photos.sqlite), and it is
-            # rebuilt from scratch every process start regardless.
-            state._snapshot_manifest = _snapshot_input_manifest(state)
-        return result
+        result = _build_snapshot_pages(state, out_dir, ctx)
+    finally:
+        # The heavy-run lock is let go under `state.lock` (see above),
+        # however the build ended.
+        with state.lock:
+            try:
+                discarded = state._full_reindexes != full_reindexes
+                if (not discarded and result is not None and result.ok
+                        and result.data.get('status') != 'working-copy'):
+                    _show_new_pages(state, out_dir, write_gen)
+            finally:
+                held.close()
+    if discarded:
+        # The index was emptied and refilled while these pages were read
+        # from it: some may be missing records. Never shown; the loop
+        # builds again.
+        return Result(ok=True, exit_code=EXIT_CLEAN, data={'status': 'discarded'})
+    return result
+
+
+def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int) -> None:
+    """Switch to the pages just built in `out_dir` and stamp them current.
+    Caller holds `state.lock`."""
+    _switch_to(state, out_dir)
+    # First line: the building session's token (see snapshot_is_stale);
+    # second: a human-readable build time for anyone poking at .cache.
+    state.marker.write_text(f'{state.csrf_token}\n{time.time()}\n', encoding='utf-8')
+    # The token and port these pages carry, kept through saves, so the next
+    # session can show them while it builds its own (`_adopt_pages`).
+    today = datetime.date.today().isoformat()
+    (out_dir / '.session').write_text(f'{state.csrf_token}\n{state.port}\n{today}\n',
+                                      encoding='utf-8')
+    state.snapshot_token = state.csrf_token
+    state.snapshot_port = state.port
+    state.snapshot_built_on = today
+    state.pages_built_this_session = True
+    state._snapshot_write_gen = write_gen
+    # #48: capture what this rebuild actually saw, so the NEXT
+    # staleness check can catch a deletion (see snapshot_is_stale /
+    # _snapshot_input_manifest). In-memory only - serve's snapshot is
+    # a third freshness scope with no cache file of its own to keep a
+    # manifest beside (unlike index.sqlite/photos.sqlite), and it is
+    # rebuilt from scratch every process start regardless.
+    state._snapshot_manifest = _snapshot_input_manifest(state)
+    with state._memo_lock:
+        state._mtime_memo = None
+        state._manifest_memo = None
+
+
+def _build_snapshot_pages(state: ServeState, out_dir: Path, ctx: dict) -> Result:
+    """Write every workbench page into `out_dir`: today a full linked,
+    workbench-mode `fha site` build.
+
+    THE HOOK for a targeted site build (#679): when `fha site` can rebuild
+    only the pages a change touched, call it here. `out_dir` is the folder
+    NOT on show (see `_build_once`), so a targeted build must start from a
+    copy of the pages on show (`state.snapshot_dir`), not from `out_dir`'s
+    older contents."""
+    return state.site_mod.run_site(
+        state.archive_root, out_dir,
+        linked=True, workbench=True, workbench_context=ctx,
+    )
+
+
+def _switch_to(state: ServeState, out_dir: Path) -> None:
+    """Show the pages in `out_dir` from now on, and remember that for the
+    next session. Caller holds `state.lock`."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    index = state._snapshot_dirs.index(out_dir)
+    if index != state._current:
+        # The old folder must never read as current again: its pages are
+        # rebuilt before they are shown next.
+        for name in ('.built', '.session'):
+            try:
+                (state.snapshot_dir / name).unlink()
+            except OSError:
+                pass
+        state._current = index
+    try:
+        state._current_pointer.parent.mkdir(parents=True, exist_ok=True)
+        state._current_pointer.write_text(out_dir.name + '\n', encoding='utf-8')
+    except OSError:
+        pass   # the next session builds afresh; nothing is lost
 
 
 def _full_index_rebuild(state: ServeState) -> Result:
@@ -660,6 +947,9 @@ def _full_index_rebuild(state: ServeState) -> Result:
     rebuild covers every save `pending_reindex` was holding, so a successful
     one settles them all: otherwise the next page load would run a second
     full rebuild, which takes minutes on a large archive."""
+    # Counted before it starts: a page build running beside it reads a
+    # half-filled index from here on (`_build_once` throws its pages away).
+    state._full_reindexes += 1
     build = index_mod.build_index(state.archive_root, state.fha_config)
     if getattr(build, 'ok', False):
         state.pending_reindex = []
@@ -722,58 +1012,164 @@ def _snapshot_busy(rebuild: Result | None) -> str | None:
     return None
 
 
-def _snapshot_is_this_sessions(state: ServeState) -> bool:
-    """True when the pages on disk were built by this serve session, so they
-    are fit to serve as they are while a rebuild waits. Pages an earlier
-    session left carry that session's security token (see
-    `snapshot_is_stale`), and every Apply on them would be refused.
+def _snapshot_building(rebuild: Result | None) -> bool:
+    """True when `ensure_snapshot` stopped waiting for a rebuild that is still
+    running (a large archive). Not a failure: the pages on show are served
+    with a note (`_building_page_note`), and /review and /inbox, which read
+    the index directly, are drawn as usual. A build whose pages were thrown
+    away (`_build_once`, 'discarded') counts too: nothing new is on show."""
+    return rebuild is not None and rebuild.data.get('status') in ('building', 'discarded')
 
-    Read from `state.pages_built_this_session`, never from the `.built`
-    marker: every save deletes the marker to force a rebuild, and a save
-    made while another command works must not hide the pages."""
-    return (state.pages_built_this_session
+
+def _pages_on_show(state: ServeState) -> bool:
+    """True when there are built pages fit to serve while a rebuild waits or
+    runs: pages this session built, or pages the previous session finished
+    and left with their `.session` note (`ServeState._adopt_pages`), whose
+    security token is swapped for this session's as they are sent
+    (`_page_for_this_session`). Pages with no such note are never served
+    as they are: every Apply on them would be refused.
+
+    Read from `state.pages_built_this_session` / `state.snapshot_token`,
+    never from the `.built` marker: every save deletes the marker to force a
+    rebuild, and a save must not hide the pages."""
+    return ((state.pages_built_this_session or state.snapshot_token is not None)
             and (state.snapshot_dir / 'index.html').is_file())
 
 
-def _busy_page_note(holder: str) -> bytes:
-    """The small notice put at the top of a built page served while another
-    long fha command keeps the workbench from rebuilding it."""
-    text = html_escape(f'Another fha command is working on this archive ({holder}). '
-                       'These pages may be out of date until it finishes; reload then.')
+def _page_for_this_session(state: ServeState, page: bytes) -> bytes:
+    """`page` as this session must send it: pages the previous session built
+    carry its security token and port, swapped here for this session's, so
+    their buttons work. Pages this session built are sent as they are."""
+    token = state.snapshot_token
+    if token and token != state.csrf_token:
+        page = page.replace(token.encode('ascii'), state.csrf_token.encode('ascii'))
+        if state.snapshot_port and state.snapshot_port != state.port:
+            page = page.replace(f'127.0.0.1:{state.snapshot_port}'.encode('ascii'),
+                                f'127.0.0.1:{state.port}'.encode('ascii'))
+    return page
+
+
+def _note_html(text: str) -> bytes:
+    """The small notice put at the top of a page that may be out of date."""
     return ('<p class="fha-busy-note" role="status" style="margin:0;padding:.5em 1em;'
             'background:#fff3cd;color:#3d2e00;font:14px/1.4 sans-serif">'
-            f'{text}</p>').encode('utf-8')
+            f'{html_escape(text)}</p>').encode('utf-8')
 
 
-def _with_busy_note(page: bytes, holder: str) -> bytes:
-    """`page` with `_busy_page_note` just inside <body> (or at the start)."""
-    note = _busy_page_note(holder)
+def _busy_page_note(holder: str) -> bytes:
+    """The notice on a built page served while another long fha command keeps
+    the workbench from rebuilding it."""
+    return _note_html(f'Another fha command is working on this archive ({holder}). '
+                      'These pages may be out of date until it finishes; reload then.')
+
+
+def _building_page_note(state: ServeState) -> bytes:
+    """The notice on a built page served while the workbench rebuilds its
+    pages in the background (a large archive takes minutes)."""
+    if state.pages_built_this_session or not state.snapshot_built_on:
+        when = 'They show the archive as it was before your latest change'
+    else:
+        when = f'They show the archive as it was on {state.snapshot_built_on}'
+    return _note_html('The workbench is rebuilding its pages, which can take a few minutes '
+                      f'on an archive this size. {when}; reload in a while to see it now. '
+                      'Review and Inbox are always up to date.')
+
+
+def _insert_note(page: bytes, note: bytes) -> bytes:
+    """`page` with `note` just inside <body> (or at the start)."""
     m = re.search(rb'<body[^>]*>', page, re.I)
     at = m.end() if m else 0
     return page[:at] + note + page[at:]
 
 
+def _with_busy_note(page: bytes, holder: str) -> bytes:
+    """`page` with `_busy_page_note` just inside <body> (or at the start)."""
+    return _insert_note(page, _busy_page_note(holder))
+
+
 # ── Page context + counts ───────────────────────────────────────────────────────
 
-def _cached_review_count(state: ServeState) -> int:
-    """Memoized review-queue count (see `_memoized`). `gather_review` runs a
-    full index query plus xref/cooccur detection - expensive enough that
-    paying for it on every GET (the servebar count) on top of a page that
-    already gathered the same items (the /review route itself) was 2-3x the
-    real cost of one page load. A caller that already has the items in hand
-    should pass its own count straight into `_workbench_context` instead of
-    coming through here - see that function's `review_count` parameter."""
-    def compute() -> int:
+def _review_inputs_key(state: ServeState) -> tuple:
+    """What the review queue was read from, cheaply: serve's write count and
+    the size and time of every file `gather_review` reads. Those are the
+    index (`.cache/index.sqlite` and its `-wal` journal, where a write lands
+    first), the dismissed-pairs file in both its homes, and fha.yaml.
+
+    A change made outside serve reaches the queue through the index: `fha
+    claim` in a terminal updates it, and a record edited by hand is indexed
+    by the next page load's freshness check (`ensure_snapshot`), so the key
+    moves either way. `gather_review` itself never refreshes the index, so
+    while the key holds still it would read exactly the same rows."""
+    root = state.archive_root
+    parts: list = [state.write_gen]
+    for path in (root / '.cache' / 'index.sqlite', root / '.cache' / 'index.sqlite-wal',
+                 *cooccur_dismissed_paths(root), root / 'fha.yaml'):
         try:
-            return len(gather_review(state)['items'])
-        except Exception:
-            return 0
-    return _memoized(state, '_review_count_memo', compute)
+            st = os.stat(path)
+        except OSError:
+            parts.append(None)
+            continue
+        # An empty journal is the same as none: SQLite makes one for any
+        # reader and deletes it when the last one closes, and a reader
+        # changes nothing.
+        parts.append((st.st_mtime_ns, st.st_size) if st.st_size else None)
+    return tuple(parts)
+
+
+def _cached_review_data(state: ServeState) -> dict:
+    """The review queue (`gather_review`), kept until serve writes something
+    or what the queue is read from changes (`_review_inputs_key`).
+
+    On a large archive one gather takes tens of seconds (xref and
+    co-occurrence detection over every claim). The old one-second memo meant
+    every page with the servebar count, /inbox included, paid that again;
+    now it is paid once after each change. One gather at a time: a second
+    caller waits for the first and takes its answer rather than starting the
+    same work over. The key is read BEFORE the gather, so a change that
+    lands during it leaves the stored key behind and the next caller gathers
+    again. A gather that fails is not kept."""
+    key = _review_inputs_key(state)
+    with state._memo_lock:
+        memo = state._review_memo
+        if memo is not None and memo[0] == key:
+            return memo[1]
+    with state._review_compute_lock:
+        key = _review_inputs_key(state)
+        with state._memo_lock:
+            memo = state._review_memo
+            if memo is not None and memo[0] == key:
+                return memo[1]
+        data = gather_review(state)
+        with state._memo_lock:
+            state._review_memo = (key, data)
+        return data
+
+
+def _cached_review_count(state: ServeState) -> int:
+    """The review-queue count for the servebar (`_cached_review_data`). A
+    caller that already has the items in hand should pass its own count
+    straight into `_workbench_context` instead of coming through here - see
+    that function's `review_count` parameter."""
+    try:
+        return len(_cached_review_data(state)['items'])
+    except Exception:
+        return 0
+
+
+def _peek_review_count(state: ServeState) -> int | None:
+    """The review count if it is already known, else None (never gathers)."""
+    with state._memo_lock:
+        memo = state._review_memo
+    if memo is not None and memo[0] == _review_inputs_key(state):
+        return len(memo[1]['items'])
+    return None
 
 
 def _cached_inbox_count(state: ServeState) -> int:
-    """Memoized inbox count - the `gather_inbox` counterpart of
-    `_cached_review_count` (see its docstring)."""
+    """Memoized inbox count (see `_memoized`). Unlike the review queue it
+    keeps only the short TTL: it is one listing of the inbox folder, as
+    cheap as any key that could tell it changed, and the browser companion
+    drops files there without telling serve."""
     def compute() -> int:
         try:
             return len(gather_inbox(state)['items'])
@@ -1084,6 +1480,70 @@ def gather_review(state: ServeState) -> dict:
                      'has_page': person_rows.get(pid, {}).get('has_page', False),
                      'stub': person_rows.get(pid, {}).get('stub', False)}
                     for pid, n in persons.items()],
+    }
+
+
+# How many review items one /review page draws. A large archive can have
+# twenty thousand waiting; drawn on one page that was a 77 MB page taking
+# minutes to render, and no browser handles it well.
+_REVIEW_PAGE_SIZE = 100
+
+
+def _requested_page(query: str) -> int:
+    """The `?page=` number of a /review request: 1 when absent or not a
+    whole number. A number past the end is brought back by `_review_page`."""
+    raw = (parse_qs(query).get('page') or ['1'])[0]
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 1
+
+
+def _review_page(data: dict, page: int, page_size: int | None = None) -> dict:
+    """One page of the review queue `gather_review` returned, for review.html.
+
+    Pages follow the page's "by source" order, the order he reads it in:
+    each source's items in turn, then the unsourced ones. So page 1, then
+    page 2, and so on, show exactly the full list, item for item; a source
+    whose items run over a page break is headed again on the next page.
+    Inside a page the items keep the queue's own order, and only the
+    sources and people this page's items belong to are passed on, which is
+    what keeps one page quick to draw (the template matches every item
+    against every source and person). With everything on one page the
+    template gets exactly what it got before paging.
+
+    `total_items` is the whole queue (the servebar count); `first`/`last`
+    number the items shown; `page`/`pages` drive the next/previous links."""
+    size = page_size or _REVIEW_PAGE_SIZE
+    items = data['items']
+    sources = data.get('sources') or []
+    rank = {s['id']: i for i, s in enumerate(sources)}
+    unsourced, unknown = len(rank), len(rank) + 1
+
+    def by_source(i: int) -> int:
+        group = items[i].get('group_source')
+        if group in rank:
+            return rank[group]
+        return unsourced if group == 'unsourced' else unknown
+
+    order = sorted(range(len(items)), key=by_source)   # stable: queue order within a source
+    total = len(items)
+    pages = max(1, -(-total // size))
+    page = min(max(1, page), pages)
+    picked = sorted(order[(page - 1) * size:page * size])
+    chunk = [items[i] for i in picked]
+    source_ids = {it.get('group_source') for it in chunk}
+    person_ids = {pid for it in chunk for pid in (it.get('group_persons') or [])}
+    return {
+        'items': chunk,
+        'remembered': data.get('remembered'),
+        'sources': [s for s in sources if s['id'] in source_ids],
+        'persons': [p for p in data.get('persons') or [] if p['id'] in person_ids],
+        'total_items': total,
+        'page': page,
+        'pages': pages,
+        'first': (page - 1) * size + 1 if chunk else 0,
+        'last': (page - 1) * size + len(chunk),
     }
 
 
@@ -2838,12 +3298,13 @@ class _Handler(BaseHTTPRequestHandler):
                     self._reject(503, f'fha serve could not refresh its view: '
                                       f'{_snapshot_failure_message(rebuild)}')
                     return
-                # This gather IS the servebar's review count - thread it
-                # through instead of letting _workbench_context trigger a
-                # second gather_review via the cache (see _render_page).
-                review_data = gather_review(self.state)
-                self._render_page('review.html', review_data, title='Review',
-                                  review_count=len(review_data['items']))
+                # The whole queue is gathered once per change and kept
+                # (`_cached_review_data`); one page of it is drawn. Its total
+                # IS the servebar's review count - threaded through.
+                review_data = _cached_review_data(self.state)
+                page = _review_page(review_data, _requested_page(parsed.query))
+                self._render_page('review.html', page, title='Review',
+                                  review_count=page['total_items'])
                 return
             if path == '/inbox':
                 rebuild = ensure_snapshot(self.state)
@@ -2861,6 +3322,7 @@ class _Handler(BaseHTTPRequestHandler):
             # Static snapshot file.
             rebuild = ensure_snapshot(self.state)
             busy = _snapshot_busy(rebuild)
+            building = _snapshot_building(rebuild)
             if _snapshot_rebuild_failed(rebuild) and not busy:
                 self._reject(503, f'fha serve could not refresh its view: '
                                   f'{_snapshot_failure_message(rebuild)}')
@@ -2870,22 +3332,35 @@ class _Handler(BaseHTTPRequestHandler):
             # scripts and pictures are served as they are, whoever built
             # them: /review and /inbox are drawn live and need them.
             is_page = resolved is None or resolved.suffix.lower() in ('.html', '.htm')
-            if busy and is_page and not _snapshot_is_this_sessions(self.state):
-                self._reject(503, f'Another fha command is working on this archive ({busy}). '
-                                  'The workbench pages are built once it is done: reload '
-                                  'this page when it finishes.')
+            if (busy or building) and is_page and not _pages_on_show(self.state):
+                if busy:
+                    self._reject(503, f'Another fha command is working on this archive ({busy}). '
+                                      'The workbench pages are built once it is done: reload '
+                                      'this page when it finishes.')
+                else:
+                    self._reject(503, 'The workbench is building its pages, which can take a '
+                                      'few minutes on an archive this size: reload this page '
+                                      'in a while. Review and Inbox work now: /review, /inbox.')
                 return
             if resolved is None:
                 self._not_found()
                 return
-            if busy and resolved.suffix.lower() in ('.html', '.htm'):
-                # The page as last built, marked as maybe out of date.
+            if is_page and (busy or building
+                            or (self.state.snapshot_token or self.state.csrf_token)
+                            != self.state.csrf_token):
+                # The page as last built, marked as maybe out of date, with
+                # this session's token in it.
                 try:
                     page = resolved.read_bytes()
                 except OSError:
                     self._not_found()
                     return
-                self._send(200, _with_busy_note(page, busy), 'text/html; charset=utf-8')
+                page = _page_for_this_session(self.state, page)
+                if busy:
+                    page = _with_busy_note(page, busy)
+                elif building:
+                    page = _insert_note(page, _building_page_note(self.state))
+                self._send(200, page, 'text/html; charset=utf-8')
                 return
             self._send_file(resolved)
         except Exception:  # noqa: BLE001 - never leak a traceback to the browser
@@ -3160,16 +3635,32 @@ class _Handler(BaseHTTPRequestHandler):
 
 # ── Serving loop + CLI ──────────────────────────────────────────────────────────
 
-def _first_snapshot(state: ServeState) -> None:
+def _first_snapshot(state: ServeState) -> bool:
     """Build the first snapshot up front so the first page render is instant.
 
     When another long fha command holds the archive, serve starts anyway and
     says so: the review and inbox pages work at once, and the built pages
-    come on the first page load after that command finishes."""
-    busy = _snapshot_busy(ensure_snapshot(state))
+    come on the first page load after that command finishes.
+
+    On a large archive the build takes minutes, so serve waits only
+    `_BUILD_WAIT_SECONDS` for it, then starts anyway and lets it finish in
+    the background: the pages the last session left are shown meanwhile,
+    with a note, or a "reload in a while" page when there are none. Returns
+    True when the build is still running."""
+    rebuild = ensure_snapshot(state)
+    busy = _snapshot_busy(rebuild)
     if busy:
         print(f'  Another fha command is working on this archive ({busy}); the '
               'workbench pages will be ready once it finishes.')
+    if not _snapshot_building(rebuild):
+        return False
+    if _pages_on_show(state):
+        print('  Building fresh pages in the background (a few minutes on an archive this '
+              'size). Until then you see the pages from your last session, marked as such.')
+    else:
+        print('  Building the workbench pages in the background (a few minutes on an '
+              'archive this size). Review and Inbox work now.')
+    return True
 
 
 def _resolved_port(args: argparse.Namespace) -> int:
@@ -3220,8 +3711,12 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     state = ServeState(archive_root, fha_config, port)
     httpd.state = state  # type: ignore[attr-defined]
 
-    _first_snapshot(state)
-    review_count, inbox_count = _counts(state)
+    building = _first_snapshot(state)
+    # While the pages build in the background the review count may still be
+    # being worked out (tens of seconds on a large archive): the banner does
+    # not wait for it, the servebar shows it once known.
+    review_count = _peek_review_count(state) if building else _cached_review_count(state)
+    inbox_count = _cached_inbox_count(state)
 
     url = f'http://127.0.0.1:{port}/'
     print('')
@@ -3230,7 +3725,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     print('  this machine only - no network, no auth')
     print('  linked view (unredacted - private; sharing still goes through '
           '`fha site --standalone`)')
-    print(f'  Review: {review_count}   Inbox: {inbox_count}')
+    print(f'  Review: {"still counting" if review_count is None else review_count}'
+          f'   Inbox: {inbox_count}')
     if pre.data.get('index_built'):
         print('  (rebuilt the search index first)')
     print('  stop: Ctrl-C (nothing is lost)')

@@ -62,14 +62,23 @@
     </li>
 {% endmacro %}
 
+{# Next/previous for a long queue (serve draws 100 items a page). #}
+{% macro pager() %}
+  <nav class="wb-pager" aria-label="Review pages">
+    <p class="ids">Showing {{ first }}&ndash;{{ last }} of {{ total_items }} &middot; page {{ page }} of {{ pages }}
+    {%- if page > 1 %} &middot; <a href="{{ root_prefix }}/review?page={{ page - 1 }}" rel="prev">&larr; Previous</a>{% endif %}
+    {%- if page < pages %} &middot; <a href="{{ root_prefix }}/review?page={{ page + 1 }}" rel="next">Next &rarr;</a>{% endif %}</p>
+  </nav>
+{% endmacro %}
+
 {% block content %}
 <article class="review">
   <h1>Review</h1>
-  <p class="ids">Waiting on your judgment - <span class="wb-count" data-wb-counts="review">{{ items|length }}</span> items,
+  <p class="ids">Waiting on your judgment - <span class="wb-count" data-wb-counts="review">{{ total_items|default(items|length) }}</span> items,
   read straight from the index. Nothing applies itself; every decision previews as a dry run
   first. Grouped by the record it belongs to - flip the toggle to see the same items by person.</p>
 
-  {% if items %}
+  {% if (pages|default(1)) > 1 %}{{ pager() }}{% endif %}{% if items %}
   <div class="wb-toggle" role="tablist" aria-label="Group review items">
     <button type="button" data-wb-view="source" class="active">By source</button>
     <button type="button" data-wb-view="person">By person</button>
@@ -121,7 +130,7 @@
     </div>
   </section>
   {% endif %}
-  {% else %}
+  {% if (pages|default(1)) > 1 %}{{ pager() }}{% endif %}{% else %}
   <p class="empty">Nothing waiting - the queue is clear. New suggestions land here as sources are
     processed and claims drafted.</p>
   {% endif %}
