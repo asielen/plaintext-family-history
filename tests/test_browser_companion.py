@@ -1585,6 +1585,16 @@ class BatchListPageTestCase(unittest.TestCase):
         lib = (COMPANION / 'src' / 'lib' / 'batch-list.js').read_text(encoding='utf-8')
         self.assertIn("target: '_blank', rel: 'noopener noreferrer'", lib)
 
+    def test_clearing_a_queue_goes_through_the_one_writer_and_checks_the_run(self) -> None:
+        # "Clear the records still to save" must not race a run: the service
+        # worker checks the run lease in the same step as the change.
+        store = (COMPANION / 'src' / 'lib' / 'batch-store.js').read_text(encoding='utf-8')
+        self.assertIn("ops.some((o) => o[0] === 'clearUnsaved')", store)
+        self.assertIn("running: true", store)
+        batch = (COMPANION / 'src' / 'batch.js').read_text(encoding='utf-8')
+        self.assertIn("ops: [['clearUnsaved']]", batch)
+        self.assertNotIn('clearUnsaved', (COMPANION / 'src' / 'batch-list.js').read_text(encoding='utf-8'))
+
     def test_the_owner_readme_still_says_nothing_of_batches(self) -> None:
         text = (COMPANION / 'README-ARCHIVE.md').read_text(encoding='utf-8')
         self.assertNotIn('batch-list', text)

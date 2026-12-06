@@ -284,4 +284,102 @@ test('the panel shows the button only with batch downloads switched on, and it o
   const html = read('batch-list.html');
   const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
   assert.deepStrictEqual(scripts, ['lib/capture-batch.js', 'lib/batch-list.js', 'batch-list.js']);
+  // The list page points to the clear button and has none of its own.
+  assert.match(html, /To clear these, use the button in the Batch downloads box\./);
+  assert.doesNotMatch(read('batch-list.js') + read('lib/batch-list.js'), /clearUnsaved/);
+});
+
+// ── "Clear the records still to save", in the panel ─────────────────────────
+
+const ANC_URL = 'https://www.ancestry.com/search/collections/90001/records/1000001';
+const answer = () => ({ ok: true, prefill: { url: ANC_URL, title: 'x', people: [] } });
+
+function mixedAncestry(pacing) {
+  const L = CB.newLedger(Date.parse('2026-11-01T00:00:00Z'));
+  const rec = (id) => ({ dbId: '90001', recordId: String(id) });
+  CB.addRecords('ancestry', L, [rec(1), rec(2), rec(3), rec(4), rec(5), rec(6)], 'file: a.ged');
+  CB.markDone(L, '90001:1', 'b1');
+  CB.markSetAside(L, '90001:3', 'no record at this address');
+  CB.markPartial(L, '90001:4', 'b4', 'saved without its image');
+  CB.markRetry(L, '90001:5', 'the page shows no record yet');
+  L.pacing = pacing || null;
+  return L;
+}
+
+test('the clear button is there only with the switch on, asks with the numbers, and "No" changes nothing', async () => {
+  for (const storage of [{}, { batchDownloads: false }]) {
+    const off = await openPanel({ url: ANC_URL, respond: answer, storage });
+    assert.strictEqual(off.batchEl('anc-clear'), undefined);
+  }
+  const p = await openPanel({ url: ANC_URL, respond: answer,
+    storage: { batchDownloads: true, ancBatchLedger: mixedAncestry() } });
+  for (const s of ['np', 'anc', 'fs', 'fag']) assert.ok(p.batchEl(s + '-clear'), s);
+  assert.strictEqual(p.batchEl('anc-clear').textContent, 'Clear the records still to save…');
+  assert.strictEqual(p.batchEl('anc-clear-ask').style.display, 'none');
+  const before = JSON.parse(JSON.stringify(p.storage.ancBatchLedger));
+  await p.batchEl('anc-clear').fire('click');
+  await settle();
+  assert.strictEqual(p.batchEl('anc-clear-ask').style.display, '');
+  assert.strictEqual(p.batchEl('anc-clear-question').textContent, 'Remove 3 waiting, 1 set aside and 1 saved in part ' +
+    'from the Ancestry queue? Records already saved are kept. Nothing in your archive or Downloads is touched.');
+  await p.batchEl('anc-clear-no').fire('click');
+  await settle();
+  assert.strictEqual(p.batchEl('anc-clear-ask').style.display, 'none');
+  assert.strictEqual(p.batchEl('anc-status').textContent, 'Nothing was cleared.');
+  assert.deepStrictEqual(p.storage.ancBatchLedger, before);
+  // Yes: the unsaved ones go, the done one stays, the reading copy is written.
+  await p.batchEl('anc-clear').fire('click');
+  await settle();
+  await p.batchEl('anc-clear-yes').fire('click');
+  await settle();
+  const L = p.storage.ancBatchLedger;
+  assert.deepStrictEqual(L.order, ['90001:1']);
+  assert.match(L.log[L.log.length - 1], /cleared 5 records not yet saved/);
+  assert.match(p.batchEl('anc-status').textContent, /^Cleared 5 records not yet saved\. 1 done, 0 to go\./);
+  assert.ok(p.downloads.some((d) => d.filename === 'fha-inbox/_ancestry-batch-ledger.json'));
+  // Nothing left: said, and no question asked.
+  await p.batchEl('anc-clear').fire('click');
+  await settle();
+  assert.strictEqual(p.batchEl('anc-clear-ask').style.display, 'none');
+  assert.match(p.batchEl('anc-status').textContent, /^Nothing to clear/);
+});
+
+test('the queue is never cleared while a batch runs, in this window or another', async () => {
+  // Another window holds the run.
+  const lease = { owner: 'another-window', site: 'findagrave', until: Date.now() + 5 * 60 * 1000 };
+  const p = await openPanel({ url: ANC_URL, respond: answer,
+    storage: { batchDownloads: true, ancBatchLedger: mixedAncestry(), batchLease: lease } });
+  await p.batchEl('anc-clear').fire('click');
+  await settle();
+  assert.strictEqual(p.batchEl('anc-clear-ask').style.display, 'none');
+  assert.match(p.batchEl('anc-status').textContent, /^A batch is running in another window\. Press Pause there/);
+  assert.strictEqual(p.storage.ancBatchLedger.order.length, 6);
+  // A question asked before the other window started: its "Yes" is refused too.
+  delete p.storage.batchLease;
+  await p.batchEl('anc-clear').fire('click');
+  await settle();
+  assert.strictEqual(p.batchEl('anc-clear-ask').style.display, '');
+  p.storage.batchLease = lease;
+  await p.batchEl('anc-clear-yes').fire('click');
+  await settle();
+  assert.match(p.batchEl('anc-status').textContent, /^A batch is running in another window/);
+  assert.strictEqual(p.storage.ancBatchLedger.order.length, 6);
+
+  // This window's own run, waiting out a "slow down" break.
+  const pacing = { sinceShort: 0, shortEvery: 40, rateEvents: 1, resumeAt: Date.now() + 60 * 60 * 1000,
+    resumeReason: 'ratelimit' };
+  const q = await openPanel({ url: ANC_URL, respond: answer,
+    storage: { batchDownloads: true, ancBatchLedger: mixedAncestry(pacing) } });
+  const run = q.batchEl('anc-start').fire('click');
+  await settle();
+  assert.strictEqual(q.batchEl('anc-clear').disabled, true);
+  await q.batchEl('anc-clear').fire('click');
+  await settle();
+  assert.match(q.batchEl('anc-status').textContent, /^A batch is running\. Press its Pause/);
+  assert.strictEqual(q.batchEl('anc-clear-ask').style.display, 'none');
+  await q.batchEl('anc-pause').fire('click');
+  await run;
+  await settle();
+  assert.strictEqual(q.storage.ancBatchLedger.order.length, 6);
+  assert.strictEqual(q.batchEl('anc-clear').disabled, false);
 });

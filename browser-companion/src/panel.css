@@ -267,6 +267,10 @@ details.batch-box > .stage-result:empty { display: none; }
 .batch-site > label.mini { flex: 1 1 100%; margin: 0; }
 .batch-site > label.mini input[type="file"] { display: block; margin-top: 4px; max-width: 100%; font-size: 13px; }
 .batch-site > button { font-size: 14px; min-height: 40px; padding: 8px 12px; }
+.batch-site > .batch-confirm { flex: 1 1 100%; padding: 10px 12px; border: 1px solid var(--warn);
+  border-radius: 6px; background: var(--panel); }
+.batch-site > .batch-confirm > p { margin: 0 0 8px; font-size: 15px; }
+.batch-site > .batch-confirm > button { font-size: 14px; min-height: 40px; padding: 8px 12px; margin: 0 8px 0 0; }
 .batch-site > button[data-batch$="-start"] {
   background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600;
 }
