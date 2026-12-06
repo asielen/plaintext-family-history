@@ -636,10 +636,11 @@ def _wants_top_level_help(argv: list[str]) -> bool:
 def _run(args) -> int | None:
     """Run a parsed command. A `--dry-run` writes nothing, so the scan
     caches `_lib` keeps in `.cache/` are read but not saved."""
-    if getattr(args, 'dry_run', False):
-        import _lib
-        _lib.keep_scan_caches_read_only()
-    return args.func(args)
+    if not getattr(args, 'dry_run', False):
+        return args.func(args)
+    import _lib
+    with _lib.scan_caches_read_only():
+        return args.func(args)
 
 def main(argv: list[str] | None = None) -> int:
     """

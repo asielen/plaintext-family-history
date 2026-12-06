@@ -12627,10 +12627,18 @@ _FILE_SCAN_CACHE_VERSION = 1
 _FILE_SCAN_CACHE_WRITES = [True]
 
 
-def keep_scan_caches_read_only() -> None:
-    """Read the scan caches but never save them for the rest of this run:
-    what a `--dry-run` calls before it does anything."""
+@contextlib.contextmanager
+def scan_caches_read_only():
+    """Inside this block the scan caches are read but never saved: what a
+    `--dry-run` runs in. Saving comes back on afterwards, so a process that
+    runs several commands (a test run, `fha serve`) keeps its caches."""
+    before = _FILE_SCAN_CACHE_WRITES[0]
     _FILE_SCAN_CACHE_WRITES[0] = False
+    try:
+        yield
+    finally:
+        _FILE_SCAN_CACHE_WRITES[0] = before
+
 # A file written this recently is read but not cached (FileScanCache).
 _FILE_SCAN_RACY_NS = 3_000_000_000
 

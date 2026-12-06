@@ -246,13 +246,14 @@ class MergedRecordScanTests(unittest.TestCase):
                 seen['merges'] = scan_person_merge_survivors(root)
                 return 0
 
-            try:
-                fha._run(argparse.Namespace(dry_run=True, func=preview))
-            finally:
-                _lib._FILE_SCAN_CACHE_WRITES[0] = True
+            fha._run(argparse.Namespace(dry_run=True, func=preview))
             self.assertEqual(sorted(p.name for p in (root / '.cache').iterdir()), before)
             self.assertEqual(seen['aliases'], [('s-000000000k', ['s-000000000m'])])
             self.assertIn('p-0000000004', seen['ids'])
+            # Saving comes back on for the next command in the same process
+            # (a test run, or `fha serve` running one command after another).
+            fha._run(argparse.Namespace(dry_run=False, func=preview))
+            self.assertTrue((root / '.cache' / 'id_scan.json').is_file())
 
     def test_link_writer_follows_a_merge_with_a_warm_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
