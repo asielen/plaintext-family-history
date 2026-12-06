@@ -2081,7 +2081,7 @@ fha report [--full] [--section NAME] [--root PATH]
 
 The session start screen, narrated by the `today` skill.
 
-**Steps.** (1) incremental `fha photoindex`; (2) `fha index` rebuild; (3) lint in report mode; (4) diff IDs/statuses against `.cache/last_report.json`; (5) assemble sections; (6) write the new snapshot. Output: markdown to stdout and `.cache/report_{date}.md`. `--full` ignores the snapshot; `--section` takes one key below.
+**Steps.** (1) bring the index up to date (`index.refresh_index`): re-read the records changed since the index last read them, as `fha index --changed` does, or rebuild it whole when that rule says so or when a rebuild would print a warning (the index's `meta.rebuild_may_warn` is not `0`: the last rebuild warned, or a targeted update since met a record that would not read), so the banner below is a full rebuild's; (2) incremental `fha photoindex`, which reads the index; (3) lint in report mode; (4) diff IDs/statuses against `.cache/last_report.json`; (5) assemble sections; (6) write the new snapshot. Output: markdown to stdout and `.cache/report_{date}.md`. `--full` ignores the snapshot; `--section` takes one key below.
 
 **Banner.** Above every section (and on filtered runs): the refresh's own warnings, then place-text escalations (below).
 

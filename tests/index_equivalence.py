@@ -54,6 +54,11 @@ def index_table_rows(db_path: str | Path) -> dict[str, list[tuple]]:
             if any(name == v + s for v in virtual for s in _FTS_SHADOW_SUFFIXES):
                 continue
             rows = [tuple(r) for r in conn.execute(f'SELECT * FROM "{name}"')]
+            if name == 'meta':
+                # Whether a rebuild might warn is not read from any record: a
+                # targeted update that met a warning keeps it at '1' until the
+                # next rebuild, on purpose (`index.refresh_index`).
+                rows = [r for r in rows if r[0] != index._MAY_WARN_KEY]
             out[name] = sorted(rows, key=_sort_key)
         return out
     finally:

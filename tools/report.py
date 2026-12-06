@@ -15,14 +15,16 @@ ARCHITECTURE OVERVIEW
 `fha report` is the one tool in the suite explicitly designed to call other
 tools' logic directly rather than treat them as black boxes ("call tool logic directly,
 not subprocess").  It imports `index`, `lint`,
-`photoindex`, and `cooccur` as modules and calls their `run_*`/`build_index`/
+`photoindex`, and `cooccur` as modules and calls their `run_*`/`refresh_index`/
 `_run_lint_core` entry points in-process.  Every other tool in this suite
 follows the "tools never import other tools" rule; report is the orchestrator
 that sits above that rule, not an exception to be copied elsewhere.
 
 Refresh sequence (TOOLING §15a step 1-3), run on every invocation regardless
 of `--full`/`--section` (the report's own freshness, not its diffing baseline):
-  1. `index.build_index(...)` - full index rebuild
+  1. `index.refresh_index(...)` - re-reads the records changed since the
+     index last read them, or rebuilds it whole when only that can be
+     trusted or a rebuild would print a warning (the archive notes)
   2. `photoindex.run_scan(..., full=False)` - incremental photo metadata
      refresh; runs *after* the index rebuild because it derives face-tag/
      name-variant matches from `.cache/index.sqlite` and should see this
@@ -2548,7 +2550,7 @@ def run_report(
     # photos/index regardless of report's own --full (which only controls
     # whether the snapshot diff baseline is used, not how fresh the caches are).
     #
-    # index.build_index runs *before* photoindex.run_scan: run_scan derives
+    # The index refresh runs *before* photoindex.run_scan: run_scan derives
     # its face-tag/name-variant photo-person matches from the current
     # .cache/index.sqlite (via _load_face_tag_index), so scanning against the
     # not-yet-rebuilt index would use a stale person/face-tag snapshot for
@@ -2563,7 +2565,12 @@ def run_report(
     # this session-start path - `fha report` is the one place the human
     # reliably looks (round-2 finding 16). Each message text already names
     # the file, the bad line, and the fix.
-    index_result = index.build_index(archive_root, fha_config)
+    #
+    # `refresh_index` re-reads only the records changed since the index last
+    # read them, and rebuilds everything when only that can be trusted or
+    # when a rebuild would print a warning, so the index and the notes are
+    # the ones a full rebuild gives (a rebuild took minutes on a big archive).
+    index_result = index.refresh_index(archive_root, fha_config)
     archive_notes = [m.text for m in index_result.messages]
     photo_scan_error: str | None = None
     photo_scan_notes: list[str] = []

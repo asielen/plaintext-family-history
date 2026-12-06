@@ -653,5 +653,132 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_equivalent()
 
 
+class ReportRefreshTests(unittest.TestCase):
+    """`fha report` brings the index up to date with `index.refresh_index`:
+    only the records changed since the index last read them, unless a full
+    rebuild would print a warning (the report shows it at the top, every
+    run, until the file is fixed). Each test checks the index against a
+    full rebuild and the warnings against the ones a rebuild gives."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp_class = tempfile.TemporaryDirectory()
+        cls.template = Path(cls._tmp_class.name) / 'archive'
+        shutil.copytree(REPO / 'example-archive', cls.template,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        (cls.template / LETTER_FILE).write_bytes(_LETTER.encode('utf-8'))
+        index.build_index(cls.template, load_fha_yaml(cls.template))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp_class.cleanup()
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / 'archive'
+        shutil.copytree(self.template, self.root)
+        self.config = load_fha_yaml(self.root)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def may_warn(self) -> str | None:
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            row = conn.execute('SELECT value FROM meta WHERE key=?',
+                               (index._MAY_WARN_KEY,)).fetchone()
+        finally:
+            conn.close()
+        return row[0] if row else None
+
+    def refresh(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return index.refresh_index(self.root, self.config)
+
+    def rebuild_messages(self) -> list[str]:
+        """What a full rebuild says now (it changes no row: same files)."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            return [m.text for m in index.build_index(self.root, self.config).messages]
+
+    def add_birth(self) -> None:
+        _edit(self.root / THOMAS_FILE, 'living: false\n', "living: false\nbirth: '1851'\n")
+
+    def break_letter(self) -> None:
+        _edit(self.root / LETTER_FILE, '- value: Margaret writes from Fairview',
+              '- value: [Margaret writes from Fairview')
+
+    def test_clean_archive_rereads_only_the_edited_record(self) -> None:
+        self.assertEqual(self.may_warn(), '0')
+        self.add_birth()
+        result = self.refresh()
+        self.assertEqual(result.data['mode'], 'targeted')
+        self.assertIn(THOMAS_FILE, result.data['reread'])
+        self.assertEqual(result.messages, [])
+        assert_matches_full_rebuild(self, self.root, self.config)
+
+    def test_nothing_changed_reads_nothing(self) -> None:
+        result = self.refresh()
+        self.assertTrue(result.data.get('nothing'), result.data)
+
+    def test_a_place_warning_repeats_on_every_refresh(self) -> None:
+        places = self.root / 'places' / 'places.yaml'
+        _edit(places, 'coords: [39.8, -95.6]', 'coords: "39.8, -95.6"')
+        first = self.refresh()       # places.yaml changed: a full rebuild
+        self.assertEqual(first.data['mode'], 'full')
+        self.assertTrue(first.messages)
+        self.assertEqual(self.may_warn(), '1')
+        again = self.refresh()       # nothing changed, and still the warning
+        self.assertEqual(again.data['mode'], 'full')
+        self.assertEqual([m.text for m in again.messages],
+                         [m.text for m in first.messages])
+
+    def test_a_broken_record_keeps_its_note_until_it_is_fixed(self) -> None:
+        self.break_letter()
+        first = self.refresh()
+        self.assertEqual(first.data['mode'], 'full')
+        texts = [m.text for m in first.messages]
+        self.assertTrue(any(LETTER_FILE in t for t in texts), texts)
+        self.assertEqual(texts, self.rebuild_messages())
+        again = self.refresh()       # unchanged since: the note is still shown
+        self.assertEqual([m.text for m in again.messages], texts)
+        # Fixed: a rebuild clears the note, and the next edit is targeted.
+        _edit(self.root / LETTER_FILE, '- value: [Margaret writes from Fairview',
+              '- value: Margaret writes from Fairview')
+        fixed = self.refresh()
+        self.assertEqual(fixed.messages, [])
+        self.assertEqual(self.may_warn(), '0')
+        self.add_birth()
+        self.assertEqual(self.refresh().data['mode'], 'targeted')
+        assert_matches_full_rebuild(self, self.root, self.config)
+
+    def test_a_write_command_that_meets_a_broken_record_marks_the_index(self) -> None:
+        # The record breaks and a write command's catch-up re-reads it; the
+        # report afterwards still gives the rebuild's note.
+        self.break_letter()
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.update_index(self.root, self.config, changed=True)
+        self.assertEqual(self.may_warn(), '1')
+        result = self.refresh()
+        self.assertEqual(result.data['mode'], 'full')
+        self.assertTrue(any(LETTER_FILE in m.text for m in result.messages))
+
+    def test_a_source_upsert_that_meets_a_broken_record_marks_the_index(self) -> None:
+        self.break_letter()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                index.upsert_source(self.root, self.config, 's-9w8v7t6s5r'), 'indexed')
+        self.assertEqual(self.may_warn(), '1')
+
+    def test_an_index_from_older_tools_is_rebuilt(self) -> None:
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            with conn:
+                conn.execute('DELETE FROM meta WHERE key=?', (index._MAY_WARN_KEY,))
+        finally:
+            conn.close()
+        self.assertEqual(self.refresh().data['mode'], 'full')
+        self.assertEqual(self.may_warn(), '0')
+
+
 if __name__ == '__main__':
     unittest.main()

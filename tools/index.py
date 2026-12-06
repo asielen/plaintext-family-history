@@ -550,6 +550,9 @@ CREATE INDEX IF NOT EXISTS idx_claim_persons_person_id ON claim_persons(person_i
 CREATE INDEX IF NOT EXISTS idx_source_files_source_id ON source_files(source_id);
 CREATE INDEX IF NOT EXISTS idx_source_people_source_id ON source_people(source_id);
 CREATE INDEX IF NOT EXISTS idx_source_people_person_id ON source_people(person_id);
+-- `fha report` asks for each lead's past searches, and the site for each
+-- person's: thousands of questions on a big archive.
+CREATE INDEX IF NOT EXISTS idx_search_log_person_id ON search_log(person_id);
 """
 
 # One home for the vocabulary: `_lib.SOCIAL_TIE_SUBTYPES` is both the set of
@@ -2733,11 +2736,23 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # build on the documented warnings exit path (§1: 1 = warnings only)
     # without failing it - the human must SEE that a hand-edited line was
     # skipped, a folder went unread, or a claims block was dropped.
+    warned = bool(place_warnings or roots_warnings or unreadable_warnings
+                  or parse_warnings)
+    # Kept in the index, so `fha report` knows whether a rebuild would say
+    # anything a targeted update cannot (`refresh_index`). A failed write
+    # leaves no answer, which reads as "might warn".
+    try:
+        conn = sqlite3.connect(str(db_path))
+        try:
+            with conn:
+                conn.execute('INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)',
+                             (_MAY_WARN_KEY, '1' if warned else '0'))
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
     return Result(
-        exit_code=(EXIT_WARNINGS
-                   if (place_warnings or roots_warnings or unreadable_warnings
-                       or parse_warnings)
-                   else EXIT_CLEAN),
+        exit_code=EXIT_WARNINGS if warned else EXIT_CLEAN,
         data={
             'mode': 'full',
             'schema_version': INDEX_SCHEMA_VERSION,
@@ -2905,6 +2920,15 @@ def upsert_source(
     if not _require_existing_index(cache_dir):
         return 'index_absent'
 
+    # A record that would not parse is a warning a full rebuild repeats, so
+    # the index remembers it (`_note_index_may_warn`) whoever the caller is.
+    warned: list[bool] = []
+
+    def recorder(*args) -> None:
+        warned.append(True)
+        if on_parse_error is not None:
+            on_parse_error(*args)
+
     conn = _get_db(cache_dir)
     try:
         with conn:
@@ -2946,7 +2970,7 @@ def upsert_source(
             # row-for-row equivalence contract, round-2 finding 8).
             link_alias_map = _resolve_map_from_aliases(conn, record_types=('P', 'L'))
             _index_source(conn, found, archive_root, fha_config, link_alias_map,
-                          on_parse_error, rec=rec, survivors=_merge_survivors(conn))
+                          recorder, rec=rec, survivors=_merge_survivors(conn))
             # Re-scan citations for the re-indexed source file (resolving stems),
             # with the map refreshed to include this source's reinserted stems.
             _index_citations_for_file(
@@ -2971,6 +2995,8 @@ def upsert_source(
             _index_events(conn, archive_root)
 
             _derive_relationships(conn)
+            if warned:
+                _note_index_may_warn(conn)
     finally:
         # See build_index's matching comment: `with conn:` never closes the
         # connection, and a leaked handle blocks later deletion/replacement
@@ -3022,6 +3048,63 @@ def upsert_source(
 # in tests/index_equivalence.py compares every table row by row.
 
 _TOOLS_FINGERPRINT_KEY = 'tools_fingerprint'
+
+# Whether a full rebuild might warn: '0' when the last one gave no warning
+# (no place-coordinate, roots:, folder, encoding or unreadable-record note)
+# and nothing read into the index since has met one, '1' otherwise. A
+# rebuild repeats its warnings every time until the file is fixed, while a
+# targeted update only meets the files it re-reads, so `fha report`
+# (`refresh_index`) skips the rebuild only while this says '0'.
+_MAY_WARN_KEY = 'rebuild_may_warn'
+
+
+def _note_index_may_warn(conn: sqlite3.Connection) -> None:
+    """Record, in the caller's transaction, that a full rebuild might warn."""
+    conn.execute('INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)',
+                 (_MAY_WARN_KEY, '1'))
+
+
+def _index_may_warn(db_path: Path) -> bool:
+    """Whether a full rebuild of this index might warn. True unless the
+    index says otherwise: an index from older tools, or one that cannot be
+    read, has no answer, and a rebuild is the safe guess."""
+    if not db_path.is_file():
+        return True
+    try:
+        conn = sqlite3.connect(str(db_path))
+    except sqlite3.Error:
+        return True
+    try:
+        row = conn.execute('SELECT value FROM meta WHERE key=?',
+                           (_MAY_WARN_KEY,)).fetchone()
+    except sqlite3.Error:
+        return True
+    finally:
+        conn.close()
+    return not row or row[0] != '0'
+
+
+def refresh_index(archive_root: Path, fha_config: dict) -> Result:
+    """Bring the index up to date for `fha report`, with the same warnings a
+    full rebuild would give, re-reading only what changed where that is safe.
+
+    A full rebuild repeats every warning on every run (a malformed place
+    coordinate, a `roots:` change that orphans files, a folder that will not
+    open, a file not saved as UTF-8, a record whose YAML will not parse), and
+    the report prints them at the top. So a full rebuild still runs while
+    the index says one might warn (`_index_may_warn`), and whenever the
+    targeted update itself warns, since its wording is not the rebuild's.
+    Otherwise `update_index(changed=True)` reads only the files added, edited
+    or deleted since the index last read them, and falls back to a full
+    rebuild by its own rules (places, fha.yaml, new tools, ...)."""
+    archive_root = Path(archive_root)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if not _index_may_warn(db_path):
+        result = update_index(archive_root, fha_config, changed=True)
+        if result.data.get('mode') == 'full' or not result.messages:
+            return result
+    return build_index(archive_root, fha_config)
+
 
 # Top-level record folders a targeted update re-reads, and what each holds.
 _TARGETED_KINDS = {'people': 'person', 'sources': 'source', 'notes': 'note',
@@ -3937,6 +4020,8 @@ def update_index(
             conn.rollback()
             conn.close()
             return full(need.reason)
+        if parse_warnings or undecodable:
+            _note_index_may_warn(conn)
         if dry_run:
             conn.rollback()
         else:
