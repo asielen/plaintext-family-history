@@ -198,13 +198,13 @@ class StaleIndexCauseTests(unittest.TestCase):
         # history). One `fha doctor` run must walk each record tree exactly
         # once, whether or not a folder turns out to be unreadable.
         calls: list[Path] = []
-        real = _lib.walk_files
+        real = _lib._scan_md_entries
 
         def spy(root, *a, **kw):
             calls.append(Path(root))
             return real(root, *a, **kw)
 
-        with unittest.mock.patch.object(_lib, 'walk_files', side_effect=spy):
+        with unittest.mock.patch.object(_lib, '_scan_md_entries', side_effect=spy):
             self._report(self.root / 'sources' / 'other')
         record_trees = (self.root / 'sources', self.root / 'people', self.root / 'notes')
         tree_calls = [p for p in calls if p in record_trees]

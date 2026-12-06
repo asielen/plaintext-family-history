@@ -106,7 +106,7 @@ from _lib import (
     is_valid_id,
     is_working_copy,
     load_fha_yaml,
-    newest_record_mtime_with_unreadable_dirs,
+    record_freshness_snapshot,
     normalize_id,
     parse_filename,
     parse_media_filename,
@@ -268,7 +268,7 @@ def _format_unreadable_dirs(unreadable: list[Path], archive_root: Path) -> list[
     archive to him has nothing more to say. So doctor names the folders.
 
     Pure formatting only - `unreadable` is `_index_freshness`'s own walk's
-    already-collected list (via `newest_record_mtime_with_unreadable_dirs`),
+    already-collected list (via `record_freshness_snapshot`),
     not a fresh walk of its own. This used to re-walk sources/people/notes a
     SECOND time from scratch just to recover this list (audit finding: the
     same duplicate-expensive-walk shape already fixed once in report.py's
@@ -320,12 +320,13 @@ def _index_freshness(archive_root: Path) -> tuple[str, str, list[str]]:
     if schema_status in {'unreadable', 'old-schema'}:
         return (schema_status, schema_detail, [])
 
-    record_mtime, unreadable = newest_record_mtime_with_unreadable_dirs(archive_root)
+    snapshot = record_freshness_snapshot(archive_root)
+    record_mtime, unreadable = snapshot.newest, snapshot.unreadable
     unreadable_dirs = _format_unreadable_dirs(unreadable, archive_root)
     if record_mtime != 0.0 and mtime < record_mtime:
         return ('stale', _fmt_delta(record_mtime - mtime), unreadable_dirs)
 
-    if record_manifest_is_stale(archive_root):
+    if record_manifest_is_stale(archive_root, snapshot.manifest):
         return ('stale', _fmt_delta(max(0.0, time.time() - mtime)), unreadable_dirs)
 
     return ('fresh', '', [])

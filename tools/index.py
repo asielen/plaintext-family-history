@@ -143,7 +143,7 @@ from _lib import (
     event_files,
     locate_claim_records,
     manifest_diff,
-    newest_record_mtime_with_unreadable_dirs,
+    record_freshness_snapshot,
     notes_fts_rowids_by_path,
     read_path_manifest,
 )
@@ -3427,12 +3427,13 @@ def _work_for_changes(
     it, from the path manifest: ({path: why}, full-rebuild reason or None)."""
     if stored is None:
         return {}, 'there is no record of which files the index last read'
-    _newest, unreadable = newest_record_mtime_with_unreadable_dirs(archive_root)
-    if unreadable:
+    # One walk gives both the folders that would not open and the files.
+    snapshot = record_freshness_snapshot(archive_root)
+    if snapshot.unreadable:
         # The files behind it would read as deleted, and be forgotten.
         return {}, (f'a folder could not be opened '
-                    f'({_archive_relative(unreadable[0], archive_root)})')
-    diff = manifest_diff(stored, record_path_manifest(archive_root))
+                    f'({_archive_relative(snapshot.unreadable[0], archive_root)})')
+    diff = manifest_diff(stored, snapshot.manifest)
     work: dict[str, str] = {}
     for rel in diff['added']:
         work[rel] = 'added since the last update'
