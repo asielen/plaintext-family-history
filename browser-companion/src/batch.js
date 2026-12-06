@@ -111,7 +111,9 @@
 //   queueFrom*             fill a queue from a file or a page she has open (a person's
 //                          sources, an Ancestry person's gallery)
 //   recordManual           a record saved by hand joins its ledger
-//   install                build the box and wire it (switch on only)
+//   install                build the box and wire it (switch on only), with the
+//                          button that opens the list of records still to save
+//                          (src/batch-list.html, lib/batch-list.js)
 
 (function () {
   const FHA = (window.FHA = window.FHA || {});
@@ -1166,6 +1168,28 @@
         'exactly as Capture would, into the download folder, and never twice. Records the archive already ' +
         'has (as the Seen It add-on knows) are skipped.',
     }, box);
+    // The list of records still to save (src/batch-list.html): waiting, set
+    // aside or saved in part, each a link to its own page. It opens in a tab
+    // of its own and only reads, so it may be opened while a batch runs.
+    const listBtn = tagged(el('button', { type: 'button', textContent: 'Open the list of records still to save' }, box),
+      'list');
+    const listSays = tagged(el('div', { className: 'stage-result' }, box), 'list-status');
+    const listFailed = (why) => {
+      listSays.textContent = 'Could not open the list (' + why + '). Close the panel, open it again and press again.';
+      listSays.className = 'stage-result error';
+    };
+    listBtn.addEventListener('click', () => {
+      listSays.textContent = '';
+      listSays.className = 'stage-result';
+      try {
+        chrome.tabs.create({ url: chrome.runtime.getURL('src/batch-list.html') }, () => {
+          const err = chrome.runtime.lastError;
+          if (err) listFailed(err.message || 'no reason given');
+        });
+      } catch (e) {
+        listFailed((e && e.message) || String(e));
+      }
+    });
     for (const siteName of Object.keys(SITE_UI)) {
       const site = SITE_UI[siteName];
       const u = (ui[siteName] = {});

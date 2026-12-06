@@ -405,7 +405,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "9974278e78eba309fcec31907b530370ba55a1a18c8a6fb1eda0c7e724bba988",
+      "sha256": "69144a752c51cbbaaedd68cf531bfcb1adeaff8a803850b0cb23f777ef7b5c63",
       "spec_version": "2.65",
       "src": "browser-companion/manifest.json"
     },
@@ -417,9 +417,23 @@
       "src": "browser-companion/src/background.js"
     },
     {
+      "path": ".fha/browser-companion/src/batch-list.html",
+      "category": "operating",
+      "sha256": "04a7839123e1bad51f5ca48f982b372496da285875b014d8240b4f43a0fc275a",
+      "spec_version": "2.65",
+      "src": "browser-companion/src/batch-list.html"
+    },
+    {
+      "path": ".fha/browser-companion/src/batch-list.js",
+      "category": "operating",
+      "sha256": "6452a2152b841fd56e426e5e0f22a4dc8df085e20ceea6b5af6fd9c447ed093a",
+      "spec_version": "2.65",
+      "src": "browser-companion/src/batch-list.js"
+    },
+    {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "7ce9f6f8ad61d85413001423346f6b903b741284c7d366475b9dda7aabaa39fd",
+      "sha256": "7303809ce2172d1a962975451514b1b49aadd7582e471d20caf73767083b2e73",
       "spec_version": "2.65",
       "src": "browser-companion/src/batch.js"
     },
@@ -443,6 +457,13 @@
       "sha256": "01f8ad501ad41a77ce7d4375ff25832869daf760cc44274a55b167e9e9e3b3c7",
       "spec_version": "2.65",
       "src": "browser-companion/src/lib/archiveorg-record.js"
+    },
+    {
+      "path": ".fha/browser-companion/src/lib/batch-list.js",
+      "category": "operating",
+      "sha256": "bd53e0d2cfd56ecde2ca35d59f060636cc8f0f963d094ec6fd350be1c33499e6",
+      "spec_version": "2.65",
+      "src": "browser-companion/src/lib/batch-list.js"
     },
     {
       "path": ".fha/browser-companion/src/lib/batch-sources.js",
@@ -580,7 +601,7 @@
     {
       "path": ".fha/browser-companion/src/panel.css",
       "category": "operating",
-      "sha256": "aa47ae03a2c9f6f9616fd3ec8c01775a8e829d22261b2823cd4e7467c3abd598",
+      "sha256": "85a19615b18e8d2798a8e1a3c12ee04a1b240499098acdf9971ae2f9b02b389d",
       "spec_version": "2.65",
       "src": "browser-companion/src/panel.css"
     },

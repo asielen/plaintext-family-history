@@ -334,6 +334,7 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
   const navigations = []; // { id, url } of every tabs.update
   const downloads = []; // chrome.downloads.download calls (the ledger's reading copy)
   const ports = []; // this panel's ports to the service worker
+  const opened = []; // the addresses of the tabs the panel opened (tabs.create)
   const chrome = {
     runtime: {
       id: EXT_ID,
@@ -366,9 +367,14 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
         }, 0);
       },
       connect: ({ name } = {}) => worker().connect(name, ports),
+      getURL: (rel) => 'chrome-extension://' + EXT_ID + '/' + String(rel).replace(/^\/+/, ''),
     },
     tabs: {
       query: (q, cb) => cb([active]),
+      create: (props, cb) => {
+        opened.push(props.url);
+        if (cb) setTimeout(() => cb({ id: 100 + opened.length, url: props.url }), 0);
+      },
       get: (id, cb) => {
         if (getHolds.has(id)) {
           const held = getHolds.get(id);
@@ -545,7 +551,7 @@ async function openPanel({ url, respond, host, seenIt, fullPage, fetch, storage,
   let nextTabId = 8;
   return {
     doc, $, tab, sent, sentTo, written, filed, writeFails, sendFails, external, fetched, ready,
-    storage: store, storageReads, navigations, downloads, window, chrome,
+    storage: store, storageReads, navigations, downloads, opened, window, chrome,
     get worker() { return worker(); },
     // A write the browser refuses: fn(key) gives the reason, or null.
     setStorageFault(fn) { prof.fault = fn; },

@@ -255,6 +255,8 @@ details#settings .hint code { background: #ece9e0; padding: 1px 5px; border-radi
 details.batch-box { margin: 0 18px 22px; border-top: 1px solid var(--line); padding-top: 12px; }
 details.batch-box > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 details.batch-box > .mini { margin: 8px 0 4px; }
+details.batch-box > button[data-batch="list"] { font-size: 14px; min-height: 40px; padding: 8px 12px; margin: 4px 0; }
+details.batch-box > .stage-result:empty { display: none; }
 .batch-site {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   margin: 12px 0 0; padding: 12px; background: var(--panel);

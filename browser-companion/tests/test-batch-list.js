@@ -1,0 +1,282 @@
+// The list of records a batch download still has to save (src/batch-list.html,
+// lib/batch-list.js), and the panel button that opens it.
+//
+// What it guards, in the owner's terms:
+//   - the list shows the records still waiting, the ones set aside with the
+//     reason the batch gave, and the ones saved without all their pictures;
+//     the ones already saved only when she asks;
+//   - each record's link opens that record's own page, rebuilt from its
+//     number, never an address stored with it;
+//   - a title read off a web page is shown as words, never run as markup;
+//   - an empty queue says "Nothing waiting";
+//   - the page reads no queue with batch downloads switched off, and the
+//     panel shows the button only with them switched on.
+//
+//   node --test browser-companion/tests/test-batch-list.js
+
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const CB = require('../src/lib/capture-batch.js');
+const BL = require('../src/lib/batch-list.js');
+const { openPanel, settle } = require('./panel-harness.js');
+
+const SRC = path.join(__dirname, '..', 'src');
+const read = (rel) => fs.readFileSync(path.join(SRC, rel), 'utf8');
+
+// ── a small page: elements that hold text and children, and nothing else ────
+// Setting innerHTML throws: the list must never build markup from strings.
+
+function makeEl(tag) {
+  const e = {
+    tagName: tag, children: [], listeners: {}, _text: '', className: '', checked: false, disabled: false,
+    get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+    set textContent(v) { this._text = String(v); this.children = []; },
+    get innerHTML() { throw new Error('innerHTML read'); },
+    set innerHTML(v) { throw new Error('innerHTML set: ' + v); },
+    get lastChild() { return this.children[this.children.length - 1] || null; },
+    appendChild(c) { this.children.push(c); return c; },
+    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; },
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+    all() { return this.children.flatMap((c) => [c, ...c.all()]); },
+  };
+  return e;
+}
+function makeDoc() {
+  const els = { 'batch-list': makeEl('div'), 'show-done': makeEl('input') };
+  return { els, getElementById: (id) => els[id] || null, createElement: (t) => makeEl(t) };
+}
+const links = (root) => root.all().filter((e) => e.tagName === 'a');
+const headings = (root, tag) => root.all().filter((e) => e.tagName === tag).map((e) => e.textContent);
+
+// ── the queues, as the batch leaves them in storage ─────────────────────────
+
+const ledger = (items) => ({ version: 1, created: '2026-11-01T00:00:00.000Z', items, order: Object.keys(items),
+  pacing: null, log: [] });
+
+function newspapers() {
+  return ledger({
+    501: { id: 501, url: 'https://www.newspapers.com/article/the-fairview-champion-hartley-wedding/501/',
+      title: 'Hartley wedding', persons: ['Margaret Hartley'], foundFor: ['Thomas Hartley'], state: 'queued', tries: 0 },
+    502: { id: 502, url: 'https://www.newspapers.com/article/x/502/', title: 'Fire at the mill',
+      state: 'failed', tries: 2, lastError: 'the clipping marks no area on its page' },
+    503: { id: 503, url: 'https://www.newspapers.com/article/x/503/', title: 'Obituary of Caleb Hartley',
+      state: 'partial', tries: 0, note: 'saved without the full page' },
+    504: { id: 504, url: 'https://www.newspapers.com/article/x/504/', title: 'Fair results', state: 'done',
+      bundle: 'fair-results-20261101' },
+    // A stored address that leads off the site: never a link.
+    505: { id: 505, url: 'https://elsewhere.example/article/x/505/', title: 'Odd address', state: 'queued', tries: 0 },
+  });
+}
+
+function ancestry() {
+  return ledger({
+    // The address stored is not the record's: the link is rebuilt from the ids.
+    '90001:1000001': { key: '90001:1000001', dbId: '90001', recordId: '1000001',
+      url: 'https://elsewhere.example/', title: '<img src=x onerror="alert(1)">1880 census & more',
+      persons: ['Calvin Hartley'], state: 'retry', tries: 1, lastError: 'the page shows no record yet',
+      setAsideBefore: 'Ancestry reported trouble with this record' },
+    'med:0a1b2c3d-0000-4000-8000-000000000001': { key: 'med:0a1b2c3d-0000-4000-8000-000000000001',
+      mediaId: '0a1b2c3d-0000-4000-8000-000000000001',
+      url: 'https://www.ancestry.com/mediaui-viewer/tree/1/person/2/media/0a1b2c3d-0000-4000-8000-000000000001',
+      title: '', state: 'queued', tries: 0 },
+    // An entry filed under another record's number: listed, with no link.
+    '90002:2000001': { key: '90002:2000001', dbId: '90002', recordId: '2000009', title: 'Mixed up',
+      state: 'queued', tries: 0 },
+  });
+}
+
+const familysearch = () => ledger({
+  'MXYZ-123': { fsId: 'mxyz-123', title: 'Ethel Hartley, death', state: 'queued', tries: 0 },
+});
+const findagrave = () => ledger({
+  900000001: { memorialId: '900000001', slug: 'harriet-hartley', title: 'Harriet Hartley', state: 'failed',
+    tries: 1, lastError: 'no memorial at this address' },
+});
+
+// ── the list itself ──────────────────────────────────────────────────────────
+
+test('records are grouped as waiting, set aside, saved in part and done, in the queue order', () => {
+  const s = BL.siteList(CB, 'newspapers', newspapers());
+  assert.deepStrictEqual(s.groups.waiting.map((r) => r.key), ['501', '505']);
+  assert.deepStrictEqual(s.groups.setAside.map((r) => r.key), ['502']);
+  assert.deepStrictEqual(s.groups.partial.map((r) => r.key), ['503']);
+  assert.deepStrictEqual(s.groups.done.map((r) => r.key), ['504']);
+  assert.deepStrictEqual(s.counts, { waiting: 2, setAside: 1, partial: 1, done: 1 });
+  const set = s.groups.setAside[0];
+  assert.strictEqual(set.tries, 2);
+  assert.strictEqual(set.lastError, 'the clipping marks no area on its page');
+  assert.strictEqual(s.groups.partial[0].note, 'saved without the full page');
+  // Who it was queued for: the people it was found for first, then the rest.
+  assert.deepStrictEqual(s.groups.waiting[0].people, ['Thomas Hartley', 'Margaret Hartley']);
+  // A record tried once and queued again at the end is still waiting.
+  assert.strictEqual(BL.siteList(CB, 'ancestry', ancestry()).groups.waiting.length, 3);
+});
+
+test('each link is the record’s own page, rebuilt from its number, never the address stored', () => {
+  const url = (site, L, key) => BL.siteList(CB, site, L).groups.waiting.concat(
+    BL.siteList(CB, site, L).groups.setAside).find((r) => r.key === key).url;
+  assert.strictEqual(url('ancestry', ancestry(), '90001:1000001'),
+    'https://www.ancestry.com/search/collections/90001/records/1000001');
+  assert.strictEqual(url('ancestry', ancestry(), 'med:0a1b2c3d-0000-4000-8000-000000000001'),
+    'https://www.ancestry.com/mediaui-viewer/tree/1/person/2/media/0a1b2c3d-0000-4000-8000-000000000001');
+  assert.strictEqual(url('ancestry', ancestry(), '90002:2000001'), null);
+  assert.strictEqual(url('newspapers', newspapers(), '501'),
+    'https://www.newspapers.com/article/the-fairview-champion-hartley-wedding/501/');
+  assert.strictEqual(url('newspapers', newspapers(), '505'), null);
+  assert.strictEqual(url('familysearch', familysearch(), 'MXYZ-123'),
+    'https://www.familysearch.org/ark:/61903/1:1:MXYZ-123');
+  assert.strictEqual(url('findagrave', findagrave(), '900000001'),
+    'https://www.findagrave.com/memorial/900000001/harriet-hartley');
+  // The same address the batch itself sends the tab to.
+  for (const [site, L] of [['ancestry', ancestry()], ['familysearch', familysearch()], ['findagrave', findagrave()]]) {
+    for (const key of L.order) {
+      const it = Object.assign({ key }, L.items[key]);
+      const batchWould = CB.SITES[site].keyOf(it) === key ? CB.SITES[site].urlOf(it) : null;
+      const row = BL.rowOf(CB, site, key, L.items[key]);
+      assert.strictEqual(row.url, batchWould, site + ' ' + key);
+    }
+  }
+});
+
+test('the page shows titles as words, links open in a new tab, done ones only on request', () => {
+  const doc = makeDoc();
+  const root = doc.els['batch-list'];
+  const lists = [BL.siteList(CB, 'newspapers', newspapers()), BL.siteList(CB, 'ancestry', ancestry())];
+  BL.render(doc, root, lists, false);
+  const all = links(root);
+  const census = all.find((a) => a.href === 'https://www.ancestry.com/search/collections/90001/records/1000001');
+  assert.ok(census);
+  assert.strictEqual(census.textContent, '<img src=x onerror="alert(1)">1880 census & more');
+  for (const a of all) {
+    assert.strictEqual(a.target, '_blank');
+    assert.match(a.rel, /\bnoopener\b/);
+    assert.match(a.href, /^https:\/\/www\.(newspapers|ancestry)\.com\//);
+  }
+  const text = root.textContent;
+  assert.match(text, /^Still to save: 5 records waiting, 1 set aside, 1 saved in part\. 1 already saved\./);
+  assert.match(text, /Why: the clipping marks no area on its page/);
+  assert.match(text, /Last time: the page shows no record yet/);
+  assert.match(text, /Set aside before: Ancestry reported trouble/);
+  assert.match(text, /What is missing: saved without the full page/);
+  assert.match(text, /Queued for: Thomas Hartley, Margaret Hartley/);
+  assert.match(text, /Tried 2 times/);
+  assert.match(text, /Ancestry photo or document med:0a1b2c3d/);
+  assert.doesNotMatch(text, /Fair results/);
+  assert.ok(!headings(root, 'h3').some((h) => /^Already saved/.test(h)));
+  BL.render(doc, root, lists, true);
+  assert.match(root.textContent, /Fair results/);
+  assert.ok(headings(root, 'h3').includes('Already saved (1)'));
+});
+
+test('an empty or missing queue says "Nothing waiting"', () => {
+  for (const L of [undefined, null, {}, ledger({}), 'not a ledger']) {
+    const s = BL.siteList(CB, 'familysearch', L);
+    assert.deepStrictEqual(s.counts, { waiting: 0, setAside: 0, partial: 0, done: 0 });
+  }
+  const doc = makeDoc();
+  const root = doc.els['batch-list'];
+  BL.render(doc, root, ['newspapers', 'ancestry', 'familysearch', 'findagrave'].map((s) => BL.siteList(CB, s)), false);
+  assert.match(root.textContent, /^Nothing waiting\./);
+  assert.deepStrictEqual(headings(root, 'h2'), ['Newspapers.com', 'Ancestry', 'FamilySearch', 'Find a Grave']);
+  assert.strictEqual(links(root).length, 0);
+});
+
+// ── the page, booted as the browser boots it ────────────────────────────────
+
+async function openListPage(storage) {
+  const doc = makeDoc();
+  const reads = [];
+  const listeners = [];
+  const store = JSON.parse(JSON.stringify(storage));
+  const chrome = {
+    runtime: {},
+    storage: {
+      onChanged: { addListener: (f) => listeners.push(f) },
+      local: {
+        get(keys, cb) {
+          const out = {};
+          if (Array.isArray(keys)) {
+            for (const k of keys) {
+              reads.push(k);
+              if (k in store) out[k] = JSON.parse(JSON.stringify(store[k]));
+            }
+          } else {
+            for (const [k, d] of Object.entries(keys)) {
+              reads.push(k);
+              out[k] = k in store ? store[k] : d;
+            }
+          }
+          setTimeout(() => cb(out), 0);
+        },
+      },
+    },
+  };
+  const window = { FHA: {} };
+  new Function('window', read('lib/capture-batch.js'))(window);
+  new Function('window', read('lib/batch-list.js'))(window);
+  new Function('window', 'document', 'chrome', read('batch-list.js'))(window, doc, chrome);
+  await settle();
+  return { doc, root: doc.els['batch-list'], reads, store, listeners };
+}
+
+test('the page lists every site’s queue from the add-on’s storage, and follows a running batch', async () => {
+  const p = await openListPage({ batchDownloads: true, npBatchLedger: newspapers(), ancBatchLedger: ancestry(),
+    fagBatchLedger: findagrave() });
+  assert.deepStrictEqual(headings(p.root, 'h2'), ['Newspapers.com', 'Ancestry', 'FamilySearch', 'Find a Grave']);
+  assert.match(p.root.textContent, /Harriet Hartley/);
+  assert.match(p.root.textContent, /FamilySearchNothing waiting\./);
+  // A batch saves the waiting FamilySearch record meanwhile.
+  p.store.fsBatchLedger = familysearch();
+  for (const f of p.listeners) f({ fsBatchLedger: { newValue: p.store.fsBatchLedger } }, 'local');
+  await settle();
+  assert.match(p.root.textContent, /Ethel Hartley, death/);
+  // "Also show the records already saved".
+  assert.doesNotMatch(p.root.textContent, /Fair results/);
+  p.doc.els['show-done'].checked = true;
+  for (const f of p.doc.els['show-done'].listeners.change) f({});
+  assert.match(p.root.textContent, /Fair results/);
+});
+
+test('switched off, the page reads no queue and says why', async () => {
+  for (const sw of [{}, { batchDownloads: false }, { batchDownloads: 'true' }]) {
+    const p = await openListPage(Object.assign({ npBatchLedger: newspapers() }, sw));
+    assert.deepStrictEqual(p.reads, ['batchDownloads']);
+    assert.match(p.root.textContent, /switched off in this browser/);
+    assert.strictEqual(links(p.root).length, 0);
+  }
+});
+
+test('no network: the list page and its library make no request and send no message', () => {
+  for (const rel of ['batch-list.js', 'lib/batch-list.js', 'batch-list.html']) {
+    const src = read(rel);
+    assert.doesNotMatch(src, /\bfetch\(|XMLHttpRequest|sendMessage|innerHTML|insertAdjacentHTML|document\.write/, rel);
+  }
+});
+
+// ── the panel's button ───────────────────────────────────────────────────────
+
+test('the panel shows the button only with batch downloads switched on, and it opens the list', async () => {
+  const url = 'https://www.ancestry.com/search/collections/90001/records/1000001';
+  const respond = () => ({ ok: true, prefill: { url, title: 'x', people: [] } });
+  for (const storage of [{}, { batchDownloads: false }, { batchDownloads: 'true' }]) {
+    const off = await openPanel({ url, respond, storage });
+    assert.strictEqual(off.batchEl('list'), undefined, JSON.stringify(storage));
+  }
+  const p = await openPanel({ url, respond, storage: { batchDownloads: true } });
+  const btn = p.batchEl('list');
+  assert.ok(btn);
+  assert.strictEqual(btn.textContent, 'Open the list of records still to save');
+  await btn.fire('click');
+  await settle();
+  assert.deepStrictEqual(p.opened, ['chrome-extension://fha-capture-extension/src/batch-list.html']);
+  assert.strictEqual(p.batchEl('list-status').textContent, '');
+  // The page it opens loads the scripts it needs, in order.
+  const html = read('batch-list.html');
+  const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepStrictEqual(scripts, ['lib/capture-batch.js', 'lib/batch-list.js', 'batch-list.js']);
+});
