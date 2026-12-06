@@ -93,6 +93,7 @@ How work on this repo is organised, so several agents (or people) can work at on
 - Fetch the remote before every dispatch and every verification, and confirm the local default branch equals the remote tip.
 - Parallel work collides on files, not on topics. Before dispatching several agents, map which files each one touches. Tasks that land in different functions of one file merge cleanly, but agree a merge order so rebases run one way.
 - Verify an agent's branch in a fresh worktree of that branch: rerun the tests and, where possible, reproduce the bug before and after the fix. Remove throwaway worktrees and fixtures afterwards.
+- Clean up as you go, not at the end: remove a throwaway worktree (`git worktree remove`) once its work is pushed or abandoned, and delete scratch files, logs and archive copies as soon as they have served their purpose. Copies of a whole archive are the big ones: make one per task, reuse it, delete it when the task ends. Every agent brief says so.
 
 **The install manifest.**
 
