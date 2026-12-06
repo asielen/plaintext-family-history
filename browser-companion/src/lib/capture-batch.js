@@ -957,8 +957,9 @@
   // the address lines dealt with go, each with the `#` note directly on top
   // of it (the comment lines immediately above, no blank line between): that
   // note was about that record. Every other note of his stays where it is: a
-  // file of notes alone, notes below the last address, a note parted from
-  // the addresses by a blank line. Each line not understood stays under a
+  // file of notes alone, the heading the file starts with, notes below the
+  // last address, a note parted from the addresses by a blank line. Each
+  // line not understood stays under a
   // `# not understood: <reason>` line (an earlier reason is replaced, never
   // stacked). Answers the text with the file's own line ending, the text as
   // it was when nothing changes, or null when nothing but blank space would
@@ -979,13 +980,17 @@
     const eol = /\r\n/.test(t) ? '\r\n' : '\n';
     const lines = t.split(/\r?\n/);
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
-    const isNote = (j) => j >= 0 && lines[j].trim().startsWith('#');
+    const isNote = (j) => j >= 0 && j < lines.length && lines[j].trim().startsWith('#');
     const why = new Map(bad.map((e) => [e.line - 1, e.error]));
+    // The notes the file starts with are its heading, never one address's
+    // note, even with no blank line before the first address.
+    let heading = 0;
+    while (isNote(heading)) heading++;
     const drop = new Set();
     for (const e of parsed.entries || []) {
       if (e.error) continue;
       drop.add(e.line - 1);
-      for (let j = e.line - 2; isNote(j); j--) drop.add(j);
+      for (let j = e.line - 2; j >= heading && isNote(j); j--) drop.add(j);
     }
     for (const i of why.keys()) {
       for (let j = i - 1; isNote(j); j--) if (lines[j].trim().startsWith(LIST_NOT_UNDERSTOOD)) drop.add(j);

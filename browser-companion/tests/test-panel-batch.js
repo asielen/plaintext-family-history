@@ -2834,7 +2834,8 @@ test('a list in the download folder is queued as the panel opens: deduped, Seen 
   // What is left of the list: the two lines to fix, each with its reason.
   const left = lists['batch-add-hartleys.txt'];
   assert.deepStrictEqual(left.split('\n').filter((l) => !l.startsWith('# not understood')), [
-    '# to look at again', 'https://www.familysearch.org/ark:/61903/3:1:S3HT-1234-567', 'not an address', '']);
+    '# found for the Hartleys', '', '# to look at again', 'https://www.familysearch.org/ark:/61903/3:1:S3HT-1234-567',
+    'not an address', '']);
   assert.strictEqual(left.split('\n').filter((l) => l.startsWith('# not understood: ')).length, 2);
   assert.strictEqual(lists['notes.txt'], 'not a list');
   assert.strictEqual(p.batchEl('lists-detail').children.length, 2);
@@ -2848,11 +2849,13 @@ test('a list in the download folder is queued as the panel opens: deduped, Seen 
 });
 
 test('a list whose every line is queued is removed, and the panel says so; a list of notes alone is kept (audit F2)', async () => {
-  const lists = { 'batch-add.txt': '# Calvin\n' + CALVIN + '\n', 'batch-add-notes.txt': '# nothing yet\n\n' };
+  const lists = { 'batch-add.txt': CALVIN + '\n# for Ethel\n' + ETHEL + '\n', 'batch-add-notes.txt': '# nothing yet\n\n',
+    'batch-add-top.txt': '# Hartleys of Fairview\n' + HARRIET + '\n' };
   const p = await openPanel({ url: CALVIN, respond: ancestrySite(), host: { lists }, storage: ON });
   await until(() => /^Added/.test(listsSay(p)), 'the list was added');
-  assert.deepStrictEqual(lists, { 'batch-add-notes.txt': '# nothing yet\n\n' });
-  assert.deepStrictEqual(p.storage.ancBatchLedger.order, ['90001:1000001']);
+  // The heading at the top of a list stays when its lines are queued (re-audit B).
+  assert.deepStrictEqual(lists, { 'batch-add-notes.txt': '# nothing yet\n\n', 'batch-add-top.txt': '# Hartleys of Fairview\n' });
+  assert.deepStrictEqual(p.storage.ancBatchLedger.order.sort(), ['90001:1000001', '90001:1000002', '90002:2000001']);
   assert.match(listsSay(p), /batch-add\.txt was emptied and removed\./);
   assert.match(listsSay(p), /Seen It did not answer/, 'Seen It absent: said, never guessed');
 });
@@ -2917,11 +2920,36 @@ test('without the archive connection: Check says how, and a picked list file is 
   await input.fire('change');
   await until(() => /^Added/.test(listsSay(p)), 'the picked lists were added');
   assert.match(listsSay(p), /^Added 2 records \(Ancestry 2\)\. Skipped 1 listed twice and 1 line not understood/);
-  assert.match(listsSay(p), /The panel cannot change batch-add\.txt, more\.json: the records added are listed below, and you can delete the file now\./);
+  // A picked file still holding a line not understood is kept (Codex PRRT_kwDOS6vm6c7AQPFT).
+  assert.match(listsSay(p), /The panel cannot change the files you pick: the records added are listed below\. Keep batch-add\.txt: fix or save its lines not understood \(listed below\) first\. You can delete more\.json now\./);
+  assert.doesNotMatch(listsSay(p), /delete batch-add\.txt|delete the file/);
   const detail = p.batchEl('lists-detail').children.map((li) => li.textContent);
   assert.ok(detail.some((d) => /not an address/.test(d)));
   assert.ok(detail.includes('Added: ' + ETHEL));
   assert.deepStrictEqual(p.storage.ancBatchLedger.order, ['90001:1000001', '90002:2000001']);
+  assert.deepStrictEqual(p.navigations, []);
+  // A JSON file that does not parse is kept too.
+  input.files = [{ name: 'broken.json', text: async () => '[{"url": ' }];
+  await input.fire('change');
+  await until(() => /broken\.json/.test(listsSay(p)), 'the broken file was said');
+  assert.match(listsSay(p), /Keep broken\.json/);
+  assert.doesNotMatch(listsSay(p), /delete/);
+});
+
+test('a list that names a person for a record already queued adds the name to it; one already saved says it cannot (Codex PRRT_kwDOS6vm6c7AQPFN)', async () => {
+  const L = ancLedger([CALVIN, ETHEL]);
+  L.items['90002:2000001'].state = 'done';
+  const lists = { 'batch-add.txt': CALVIN + ' | foundFor: Calvin Hartley\n' + ETHEL + ' | foundFor: Ethel Hartley\n' };
+  const p = await openPanel({ url: CALVIN, respond: ancestrySite(), host: { lists },
+    storage: Object.assign({}, ON, { ancBatchLedger: L }) });
+  await until(() => /^No new records/.test(listsSay(p)), 'the list was read');
+  const A = p.storage.ancBatchLedger;
+  assert.deepStrictEqual(A.items['90001:1000001'].foundFor, ['Calvin Hartley']);
+  assert.strictEqual(A.items['90001:1000001'].state, 'queued', 'its state is not reset');
+  assert.strictEqual(A.items['90002:2000001'].state, 'done');
+  assert.match(listsSay(p), /Skipped 2 already in the queue\./);
+  assert.match(listsSay(p), /1 record was saved before this list named a person for it, so that name is not ticked on it\./);
+  assert.deepStrictEqual(Object.keys(lists), []);
   assert.deepStrictEqual(p.navigations, []);
 });
 

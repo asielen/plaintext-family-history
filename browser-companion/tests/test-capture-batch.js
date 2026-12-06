@@ -1100,8 +1100,8 @@ test('parseBatchList: the JSON form, and a JSON file that is not a list', () => 
 test('remainingListText: only the lines not understood stay, each with its reason; comments go with their lines', () => {
   const left = CB.remainingListText(LIST, CB.parseBatchList(LIST, 'batch-add.txt'));
   const lines = left.split('\r\n');
-  assert.strictEqual(lines[0], '# not records', 'the owner’s comment above a line that stays is kept');
-  assert.ok(!left.includes('The Hartleys of Fairview'), 'a comment above lines that went goes with them');
+  assert.strictEqual(lines[0], '# The Hartleys of Fairview', 'the heading at the top of the list is kept');
+  assert.strictEqual(lines[2], '# not records', 'the owner’s comment above a line that stays is kept');
   assert.ok(!left.includes('records/1000001 |'), 'a queued line is taken out');
   assert.strictEqual(lines.filter((l) => l.startsWith(CB.LIST_NOT_UNDERSTOOD)).length, 5);
   assert.ok(left.includes('just some words'));
@@ -1109,7 +1109,7 @@ test('remainingListText: only the lines not understood stay, each with its reaso
   // Checked again: the reason is replaced, never stacked.
   assert.strictEqual(CB.remainingListText(left, CB.parseBatchList(left, 'batch-add.txt')), left);
   // Everything understood, its note with it: nothing is left.
-  const all = '# a note\nhttps://www.findagrave.com/memorial/9\n';
+  const all = 'https://www.findagrave.com/memorial/8\n# a note\nhttps://www.findagrave.com/memorial/9\n';
   assert.strictEqual(CB.remainingListText(all, CB.parseBatchList(all, 'batch-add.txt')), null);
   // JSON: the items not understood, each with the reason.
   const j = JSON.stringify([{ url: 'https://www.findagrave.com/memorial/9' }, { url: 'https://example.com/x', foundFor: 'Ann' }]);
@@ -1124,19 +1124,31 @@ test('remainingListText: his notes are kept, unless one sits directly on a line 
   // A file of notes alone, and notes below the last address, stay as written.
   const notes = '# only a note\n\n';
   assert.strictEqual(left(notes), notes);
-  const below = '# Calvin\nhttps://www.findagrave.com/memorial/9\n\n# still to find: Harriet’s grave\n';
+  const below = 'https://www.findagrave.com/memorial/8\n# Calvin\nhttps://www.findagrave.com/memorial/9\n\n' +
+    '# still to find: Harriet’s grave\n';
   assert.strictEqual(left(below), '# still to find: Harriet’s grave\n');
   // A note parted from the address by a blank line is his, not the address's.
   const parted = '# Hartley research, December\n\nhttps://www.findagrave.com/memorial/9\n';
   assert.strictEqual(left(parted), '# Hartley research, December\n');
   // A note directly above a queued line goes with it; the file is removed
   // only when nothing but blank space would be left.
-  assert.strictEqual(left('# for Calvin\n# and Ann\nhttps://www.findagrave.com/memorial/9\n\n\n'), null);
+  assert.strictEqual(left('https://www.findagrave.com/memorial/8\n# for Calvin\n# and Ann\n' +
+    'https://www.findagrave.com/memorial/9\n\n\n'), null);
   // Notes between lines that went and a line not understood keep their place.
-  const mixed = '# A\nhttps://www.findagrave.com/memorial/9\n# keep me\n\nnot an address\n# tail\n';
+  const mixed = 'https://www.findagrave.com/memorial/8\n# A\nhttps://www.findagrave.com/memorial/9\n# keep me\n\n' +
+    'not an address\n# tail\n';
   const why = CB.parseBatchList(mixed, 'batch-add.txt').entries.find((e) => e.error).error;
   assert.strictEqual(left(mixed), '# keep me\n\n' + CB.LIST_NOT_UNDERSTOOD + ' ' + why + '\nnot an address\n# tail\n');
   assert.strictEqual(left(left(mixed)), left(mixed), 'a second check changes nothing');
+});
+
+test('remainingListText: a heading at the top of a list stays, with or without a blank line under it (re-audit B)', () => {
+  const left = (t) => CB.remainingListText(t, CB.parseBatchList(t, 'batch-add.txt'));
+  assert.strictEqual(left('# Hartleys of Fairview\n# December\nhttps://www.findagrave.com/memorial/9\n'),
+    '# Hartleys of Fairview\n# December\n');
+  assert.strictEqual(left('# Hartleys of Fairview\n\nhttps://www.findagrave.com/memorial/9\n'), '# Hartleys of Fairview\n');
+  // A heading left alone is kept as it is at the next check.
+  assert.strictEqual(left('# Hartleys of Fairview\n'), '# Hartleys of Fairview\n');
 });
 
 test('parseBatchList: a JSON list of plain addresses is read as one of { url }', () => {

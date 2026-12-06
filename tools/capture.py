@@ -2314,7 +2314,7 @@ def _batch_list_name_ok(name) -> bool:
     so a list that is read can always be written back: a plain file name (no
     folder, drive or NUL) that starts with batch-add and ends in .txt/.json.
     Spaces, brackets and accents are fine (`batch-add (1).txt`)."""
-    return (isinstance(name, str) and bool(_BATCH_LIST_RE.match(name))
+    return (isinstance(name, str) and bool(_BATCH_LIST_RE.fullmatch(name))
             and not any(c in name for c in '/\\:\0') and Path(name).name == name)
 
 
@@ -2325,18 +2325,34 @@ def _batch_list_stamp(data: bytes) -> str:
 
 
 def _decode_batch_list(data: bytes) -> tuple[str, str | None]:
-    """A list's text, read exactly: UTF-8 (with or without a BOM), else
-    Windows text (cp1252, what Notepad saved for years), else Latin-1, which
-    reads any byte. Never a replacement character: a rewrite would write it
-    into his file. Answers (text, the encoding when not UTF-8)."""
-    try:
-        return data.decode('utf-8-sig'), None
-    except UnicodeDecodeError:
-        pass
-    try:
-        return data.decode('cp1252'), 'cp1252'
-    except UnicodeDecodeError:
-        return data.decode('latin-1'), 'latin-1'
+    """A list's text, read exactly, line by line: each line as UTF-8, and
+    only a line that is not UTF-8 as Windows text (cp1252, what Notepad and
+    PowerShell 5.1's Add-Content write), else Latin-1, which reads any byte.
+    Line by line because an agent appending Windows text to a UTF-8 list must
+    not garble the lines already there. Never a replacement character: a
+    rewrite would write it into his file. Answers (text, None when all UTF-8,
+    else 'cp1252', 'latin-1' or 'mixed')."""
+    if data.startswith(b'\xef\xbb\xbf'):
+        data = data[3:]
+    parts: list[str] = []
+    seen: set[str] = set()
+    for line in data.splitlines(keepends=True):
+        if line.isascii():  # the same in every one of them
+            parts.append(line.decode('ascii'))
+            continue
+        for enc in ('utf-8', 'cp1252', 'latin-1'):
+            try:
+                parts.append(line.decode(enc))
+            except UnicodeDecodeError:
+                continue
+            seen.add(enc)
+            break
+    if seen <= {'utf-8'}:
+        return ''.join(parts), None
+    other = seen - {'utf-8'}
+    if 'utf-8' in seen or len(other) > 1:
+        return ''.join(parts), 'mixed'
+    return ''.join(parts), other.pop()
 
 
 def _host_batch_lists(fha_config: dict) -> dict:
@@ -2398,8 +2414,6 @@ def _host_batch_list_rewrite(fha_config: dict, msg: dict) -> dict:
     text = msg.get('text')
     if text is not None and not isinstance(text, str):
         return {'ok': False, 'error': 'text must be a string or null'}
-    if text is not None and '�' in text:
-        return {'ok': False, 'error': f'the text for {name} holds a character that could not be read; it is left as it was'}
 
     def still_as_read() -> bool | None:
         try:
@@ -2416,6 +2430,11 @@ def _host_batch_list_rewrite(fha_config: dict, msg: dict) -> dict:
         if text is None or not text.strip():
             path.unlink()
             return {'ok': True, 'removed': True}
+        # A replacement character the list did not hold would be a letter
+        # lost in reading; one he already had in it is his.
+        replacement = chr(0xFFFD)
+        if text.count(replacement) > _decode_batch_list(path.read_bytes())[0].count(replacement):
+            return {'ok': False, 'error': f'the text for {name} holds a character that could not be read; it is left as it was'}
         fd, tmp = tempfile.mkstemp(prefix='.batch-add-', suffix='.tmp', dir=str(staging))
         try:
             with os.fdopen(fd, 'w', encoding='utf-8', newline='') as fh:

@@ -442,6 +442,33 @@ class HostBatchListTestCase(unittest.TestCase):
         g = self._read('batch-add-2.txt')
         self.assertEqual((g['text'], g.get('encoding')), ('# Müller\n', None))
 
+    def test_one_windows_line_in_a_utf8_list_leaves_the_rest_as_written(self) -> None:
+        # Re-audit A: PowerShell 5.1's Add-Content appends Windows text to a
+        # UTF-8 file. Reading the whole file as cp1252 turned "Großvater"
+        # into "GroÃŸvater", and the rewrite saved it that way.
+        path = self.staging / 'batch-add.txt'
+        path.write_bytes('# Großvater Müller\r\n'.encode('utf-8') + 'Müller line\n'.encode('cp1252')
+                         + 'last é'.encode('utf-8'))
+        f = self._read('batch-add.txt')
+        self.assertEqual(f['text'], '# Großvater Müller\r\nMüller line\nlast é')
+        self.assertEqual(f['encoding'], 'mixed')
+
+    def test_a_list_already_holding_a_replacement_character_can_be_trimmed(self) -> None:
+        # Re-audit C: refused only when the new text adds one.
+        path = self.staging / 'batch-add.txt'
+        path.write_bytes('# M�ller\none\n'.encode('utf-8'))
+        f = self._read('batch-add.txt')
+        r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'], 'text': '# M�ller\n'})
+        self.assertEqual(r, {'ok': True, 'written': True})
+        self.assertEqual(path.read_bytes(), '# M�ller\n'.encode('utf-8'))
+        f = self._read('batch-add.txt')
+        r = self._ask({'action': 'batchListRewrite', 'name': f['name'], 'stamp': f['stamp'],
+                       'text': '# M�ller �\n'})
+        self.assertFalse(r['ok'])
+
+    def test_a_name_ending_in_a_newline_is_not_a_list_name(self) -> None:
+        self.assertFalse(capture._batch_list_name_ok('batch-add.txt\n'))
+
     def test_a_replacement_character_is_never_written(self) -> None:
         path = self.staging / 'batch-add.txt'
         path.write_bytes(b'one\n')

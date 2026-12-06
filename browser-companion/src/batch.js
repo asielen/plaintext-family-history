@@ -1228,13 +1228,31 @@
           (bySite[e.site] = bySite[e.site] || []).push(e);
         }
       }
-      // Already in a queue, in any state (done ones included).
+      // Already in a queue, in any state (done ones included): not queued
+      // again. A person the list names for one still to save is added to it
+      // (`merge`, through the same queueing, which never resets its state),
+      // so the name is ticked when it is saved; one already saved cannot be
+      // ticked any more, and the panel says so.
       let inQueue = 0;
+      let savedNamed = 0;
       const fresh = {};
+      const merge = {};
       for (const siteName of Object.keys(bySite)) {
         const L = await refresh(siteName);
-        fresh[siteName] = bySite[siteName].filter((e) => !L.items[e.key]);
-        inQueue += bySite[siteName].length - fresh[siteName].length;
+        fresh[siteName] = [];
+        merge[siteName] = [];
+        for (const e of bySite[siteName]) {
+          const prev = L.items[e.key];
+          if (!prev) {
+            fresh[siteName].push(e);
+            continue;
+          }
+          inQueue++;
+          const had = Array.isArray(prev.foundFor) ? prev.foundFor : [];
+          if (!e.record.foundFor.some((n) => had.indexOf(n) < 0)) continue;
+          if (CB().isDone(prev)) savedNamed++;
+          else merge[siteName].push(e);
+        }
       }
       // Already in the archive: one question to Seen It for them all.
       let inArchive = 0;
@@ -1263,13 +1281,14 @@
       const addedLines = [];
       for (const siteName of Object.keys(fresh)) {
         const list = fresh[siteName];
-        if (!list.length) continue;
+        const send = list.concat(merge[siteName]);
+        if (!send.length) continue;
         const from = 'list: ' + names.slice(0, 200);
         const what = 'record list ' + names.slice(0, 200);
         const op = siteName === 'newspapers'
-          ? ['addFound', list.map((e) => ({ id: e.record.id, url: e.record.url, title: e.record.title,
+          ? ['addFound', send.map((e) => ({ id: e.record.id, url: e.record.url, title: e.record.title,
             persons: e.record.foundFor, foundFor: e.record.foundFor })), from, what]
-          : ['addRecords', list.map((e) => Object.assign({ persons: e.record.foundFor }, e.record)), from, what];
+          : ['addRecords', send.map((e) => Object.assign({ persons: e.record.foundFor }, e.record)), from, what];
         const [n] = await apply(siteName, null, [op], true);
         added[siteName] = n;
         inQueue += list.length - n;
@@ -1287,6 +1306,12 @@
       if (bad.length) skips.push(plural(bad.length, 'line', 'lines') + ' not understood (listed below)');
       if (skips.length) text += ' Skipped ' + (skips.length > 1 ? skips.slice(0, -1).join(', ') + ' and ' + skips[skips.length - 1] : skips[0]) + '.';
       if (total) text += ' Press Start to download them.';
+      if (savedNamed) {
+        text += savedNamed === 1
+          ? ' 1 record was saved before this list named a person for it, so that name is not ticked on it.'
+          : ' ' + savedNamed + ' records were saved before this list named a person for them, so those names are not ' +
+            'ticked on them.';
+      }
       text += seenNote;
       for (const s of skipped || []) text += ' ' + s.name + ' was not read: ' + s.reason + '.';
       if (canWrite) {
@@ -1310,7 +1335,17 @@
         if (left.length) text += ' ' + left.join(' ');
         listDetail(bad);
       } else {
-        if (total) text += ' The panel cannot change ' + names + ': the records added are listed below, and you can delete the file now.';
+        // A picked file can be deleted only once every line of it is dealt
+        // with; one still holding a line not understood (or not a list at
+        // all) is kept for her to fix.
+        const keep = parsed.filter(({ p }) => p.entries.some((e) => e.error)).map(({ f }) => f.name);
+        const done = parsed.filter(({ p }) => !p.entries.some((e) => e.error)).map(({ f }) => f.name);
+        text += ' The panel cannot change the files you pick' + (total ? ': the records added are listed below.' : '.');
+        if (keep.length) {
+          text += ' Keep ' + keep.join(', ') + ': fix or save ' + (keep.length === 1 ? 'its' : 'their') +
+            ' lines not understood (listed below) first.';
+        }
+        if (done.length) text += ' You can delete ' + done.join(', ') + ' now.';
         listDetail(bad.concat(addedLines));
       }
       listSay(text, bad.length || seenNote ? 'warn' : total ? 'ok' : '');
