@@ -953,3 +953,81 @@ test('addFoundClippings: any member\'s clipping found on Ancestry, only at an ad
   assert.strictEqual(L.items['303'].state, 'done');
   assert.strictEqual(CB.npClipUrl('https://www.newspapers.com/clip/303/x/'), 'https://www.newspapers.com/clip/303/x/');
 });
+
+// ── "Clear the records still to save" ───────────────────────────────────────
+
+function mixedLedger() {
+  const L = CB.newLedger(Date.parse('2026-11-01T00:00:00Z'));
+  CB.addRecords('ancestry', L, [anc('90001', '1'), anc('90001', '2'), anc('90001', '3'), anc('90001', '4'),
+    anc('90001', '5')], 'file: a.ged');
+  CB.markDone(L, '90001:1', 'b1');
+  CB.markRetry(L, '90001:2', 'the page shows no record yet');
+  CB.markSetAside(L, '90001:3', 'no record at this address');
+  CB.markPartial(L, '90001:4', 'b4', 'saved without its image');
+  L.pacing = { sinceShort: 3, shortEvery: 40, rateEvents: 1, resumeAt: Date.now() + 30 * 60 * 1000,
+    resumeReason: 'ratelimit' };
+  return L;
+}
+
+test('clearing the queue removes the waiting, set-aside and saved-in-part records, and keeps the done ones, the pacing and the log', () => {
+  const L = mixedLedger();
+  const pacing = clone(L.pacing);
+  const log = L.log.slice();
+  assert.deepStrictEqual(CB.unsavedCounts(L), { waiting: 2, setAside: 1, partial: 1, total: 4 });
+  const c = CB.clearUnsaved(L);
+  assert.deepStrictEqual(c, { waiting: 2, setAside: 1, partial: 1, total: 4, kept: 0 });
+  assert.deepStrictEqual(L.order, ['90001:1']);
+  assert.deepStrictEqual(Object.keys(L.items), ['90001:1']);
+  assert.strictEqual(L.items['90001:1'].state, 'done');
+  assert.deepStrictEqual(L.pacing, pacing);
+  assert.deepStrictEqual(L.log.slice(0, log.length), log);
+  assert.match(L.log[L.log.length - 1], /cleared 4 records not yet saved \(2 waiting, 1 set aside, 1 saved in part\)$/);
+  // The done record queued again stays done: never saved twice.
+  CB.addRecords('ancestry', L, [anc('90001', '1')], 'file: b.ged');
+  assert.strictEqual(CB.nextPending(L), null);
+  // Nothing left to clear: nothing changes, nothing logged.
+  const before = clone(L);
+  assert.deepStrictEqual(CB.clearUnsaved(L), { waiting: 0, setAside: 0, partial: 0, total: 0, kept: 0 });
+  assert.deepStrictEqual(L, before);
+});
+
+test('clearing the queue removes only the records the question counted, and never one saved since', () => {
+  const L = mixedLedger();
+  // Asked about 90001:2..5; then 90001:2 was saved and 90001:9 queued.
+  const asked = ['90001:2', '90001:3', '90001:4', '90001:5'];
+  CB.markDone(L, '90001:2', 'b2');
+  CB.addRecords('ancestry', L, [anc('90001', '9')], 'file: b.ged');
+  const c = CB.clearUnsaved(L, undefined, asked);
+  assert.deepStrictEqual(c, { waiting: 1, setAside: 1, partial: 1, total: 3, kept: 1 });
+  assert.deepStrictEqual(L.order, ['90001:1', '90001:2', '90001:9']);
+  assert.strictEqual(L.items['90001:2'].state, 'done');
+  assert.strictEqual(L.items['90001:9'].state, 'queued');
+  // An empty list clears nothing (never "everything").
+  assert.strictEqual(CB.clearUnsaved(L, undefined, []).total, 0);
+  assert.deepStrictEqual(L.order, ['90001:1', '90001:2', '90001:9']);
+});
+
+const ASKED = ['90001:2', '90001:3', '90001:4', '90001:5'];
+
+test('clearing the queue goes through the one writer, and is refused while a batch holds the run lease', async () => {
+  const mem = memory({ ancBatchLedger: mixedLedger() });
+  const store = STORE.create(mem.deps);
+  const lease = (action, owner) => store.handle({ type: 'fha-batch-lease', action, owner, site: 'ancestry' });
+  for (const owner of ['other-window', 'this-window']) {
+    assert.ok((await lease('claim', owner)).ok);
+    const before = clone(mem.data.ancBatchLedger);
+    const writes = mem.writes;
+    const r = await store.handle(intent('ancestry', [['clearUnsaved', ASKED]]));
+    assert.deepStrictEqual([r.ok, r.running, r.lease.owner], [false, true, owner]);
+    assert.deepStrictEqual(mem.data.ancBatchLedger, before);
+    assert.strictEqual(mem.writes, writes);
+    await lease('release', owner);
+  }
+  // With no list of records asked about, the store clears nothing.
+  const none = await store.handle(intent('ancestry', [['clearUnsaved']]));
+  assert.deepStrictEqual([none.ok, none.results[0].total, none.results[0].kept], [true, 0, 4]);
+  const r = await store.handle(intent('ancestry', [['clearUnsaved', ASKED]]));
+  assert.ok(r.ok);
+  assert.strictEqual(r.results[0].total, 4);
+  assert.deepStrictEqual(mem.data.ancBatchLedger.order, ['90001:1']);
+});

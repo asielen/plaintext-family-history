@@ -111,7 +111,11 @@
 //   queueFrom*             fill a queue from a file or a page she has open (a person's
 //                          sources, an Ancestry person's gallery)
 //   recordManual           a record saved by hand joins its ledger
-//   install                build the box and wire it (switch on only)
+//   askClear / clearQueue  "Clear the records still to save", asked first, never
+//                          while a batch runs
+//   install                build the box and wire it (switch on only), with the
+//                          button that opens the list of records still to save
+//                          (src/batch-list.html, lib/batch-list.js)
 
 (function () {
   const FHA = (window.FHA = window.FHA || {});
@@ -229,6 +233,9 @@
         u.pause.disabled = !active || active.site !== name;
         if (u.relist) u.relist.disabled = !!active;
         u.retry.disabled = !!active;
+        u.clear.disabled = !!active;
+        // A run starting withdraws a question about clearing its queue.
+        if (active) u.clearAsk.style.display = 'none';
       }
     }
 
@@ -1144,6 +1151,69 @@
       await apply(out.site, null, [['manual', out]], false);
     }
 
+    // ── clearing a queue ─────────────────────────────────────────────────────
+    // "Clear the records still to save" removes every record not yet saved
+    // (waiting, set aside, saved in part) from one site's queue. The done
+    // ones stay, so nothing is ever saved twice. Asked first, with the
+    // numbers; only "Yes, clear them" clears. Never while a batch runs, here
+    // or in another window: the service worker checks the run lease in the
+    // same step as the change (lib/batch-store.js), so a Start pressed
+    // meanwhile cannot slip in between.
+
+    const RUNNING_HERE = 'A batch is running. Press its Pause and wait until it has stopped, then press this again.';
+    const RUNNING_ELSEWHERE = 'A batch is running in another window. Press Pause there and wait until it has stopped, ' +
+      'then press this again.';
+
+    function unsavedWords(c) {
+      const parts = [];
+      if (c.waiting) parts.push(c.waiting + ' waiting');
+      if (c.setAside) parts.push(c.setAside + ' set aside');
+      if (c.partial) parts.push(c.partial + ' saved in part');
+      return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0] || '';
+    }
+
+    async function askClear(siteName) {
+      const u = ui[siteName];
+      u.clearAsk.style.display = 'none';
+      if (active) return say(siteName, RUNNING_HERE, 'warn');
+      const held = await lease('peek', siteName);
+      if (!held.ok) throw held.storage ? storageFailed('read', held.error) : new Error(held.error);
+      if (held.held) return say(siteName, RUNNING_ELSEWHERE, 'warn');
+      const L = await refresh(siteName);
+      const c = CB().unsavedCounts(L);
+      // Exactly the records counted in the question: "Yes" clears these and
+      // no others, so one queued while she reads it is never lost.
+      u.clearKeys = L.order.filter((k) => L.items[k] && !CB().isDone(L.items[k]));
+      if (!c.total) {
+        return say(siteName, 'Nothing to clear: no record is waiting, set aside or saved in part. ' +
+          countsLine(L.order && L.order.length ? L : null));
+      }
+      u.clearQuestion.textContent = 'Remove ' + unsavedWords(c) + ' from the ' + CB().SITES[siteName].name +
+        ' queue? Records already saved are kept. Nothing in your archive or Downloads is touched.';
+      u.clearAsk.style.display = '';
+      say(siteName, 'Answer the question below.');
+    }
+
+    async function clearQueue(siteName) {
+      const u = ui[siteName];
+      u.clearAsk.style.display = 'none';
+      if (active) return say(siteName, RUNNING_HERE, 'warn');
+      const keys = Array.isArray(u.clearKeys) ? u.clearKeys : [];
+      u.clearKeys = null;
+      const r = await ask({ type: 'fha-batch', site: siteName, ops: [['clearUnsaved', keys]] });
+      if (!r.ok) {
+        if (r.running) return say(siteName, r.lease && r.lease.owner === me ? RUNNING_HERE : RUNNING_ELSEWHERE, 'warn');
+        throw r.storage ? storageFailed('save', r.error) : new Error(r.error);
+      }
+      writeMirror(siteName, r.L);
+      const c = r.results[0];
+      const kept = c.kept ? c.kept + (c.kept === 1 ? ' record' : ' records') + ' added since you pressed Clear ' +
+        (c.kept === 1 ? 'was' : 'were') + ' kept. ' : '';
+      say(siteName, (c.total ? 'Cleared ' + c.total + ' record' + (c.total === 1 ? '' : 's') + ' not yet saved. '
+        : 'Nothing was cleared: the records counted were saved meanwhile. ') + kept + countsLine(r.L),
+      c.total ? 'ok' : '');
+    }
+
     // ── the box ──────────────────────────────────────────────────────────────
 
     function el(tag, props, parent) {
@@ -1166,6 +1236,28 @@
         'exactly as Capture would, into the download folder, and never twice. Records the archive already ' +
         'has (as the Seen It add-on knows) are skipped.',
     }, box);
+    // The list of records still to save (src/batch-list.html): waiting, set
+    // aside or saved in part, each a link to its own page. It opens in a tab
+    // of its own and only reads, so it may be opened while a batch runs.
+    const listBtn = tagged(el('button', { type: 'button', textContent: 'Open the list of records still to save' }, box),
+      'list');
+    const listSays = tagged(el('div', { className: 'stage-result' }, box), 'list-status');
+    const listFailed = (why) => {
+      listSays.textContent = 'Could not open the list (' + why + '). Close the panel, open it again and press again.';
+      listSays.className = 'stage-result error';
+    };
+    listBtn.addEventListener('click', () => {
+      listSays.textContent = '';
+      listSays.className = 'stage-result';
+      try {
+        chrome.tabs.create({ url: chrome.runtime.getURL('src/batch-list.html') }, () => {
+          const err = chrome.runtime.lastError;
+          if (err) listFailed(err.message || 'no reason given');
+        });
+      } catch (e) {
+        listFailed((e && e.message) || String(e));
+      }
+    });
     for (const siteName of Object.keys(SITE_UI)) {
       const site = SITE_UI[siteName];
       const u = (ui[siteName] = {});
@@ -1201,6 +1293,19 @@
         say(siteName, (n ? n + ' set-aside record' + (n === 1 ? ' is' : 's are') + ' queued again; press Start to try them. '
           : 'Nothing is set aside. ') + countsLine(L), n ? 'ok' : '');
       }));
+      u.clear = tagged(el('button', { type: 'button', textContent: 'Clear the records still to save…' }, sec),
+        site.short + '-clear');
+      u.clear.addEventListener('click', guarded(siteName, 'Counting the records not yet saved', () => askClear(siteName)));
+      u.clearAsk = tagged(el('div', { className: 'batch-confirm' }, sec), site.short + '-clear-ask');
+      u.clearAsk.style.display = 'none';
+      u.clearQuestion = tagged(el('p', {}, u.clearAsk), site.short + '-clear-question');
+      tagged(el('button', { type: 'button', textContent: 'Yes, clear them' }, u.clearAsk), site.short + '-clear-yes')
+        .addEventListener('click', guarded(siteName, 'Clearing', () => clearQueue(siteName)));
+      tagged(el('button', { type: 'button', textContent: 'No, keep them' }, u.clearAsk), site.short + '-clear-no')
+        .addEventListener('click', () => {
+          u.clearAsk.style.display = 'none';
+          say(siteName, 'Nothing was cleared.');
+        });
       u.start = tagged(el('button', { type: 'button', textContent: 'Start' }, sec), site.short + '-start');
       u.start.addEventListener('click', () => run(siteName));
       u.pause = tagged(el('button', { type: 'button', textContent: 'Pause' }, sec), site.short + '-pause');
