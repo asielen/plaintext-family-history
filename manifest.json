@@ -615,7 +615,7 @@
     {
       "path": ".fha/browser-companion/src/panel.js",
       "category": "operating",
-      "sha256": "e57ccf6de23f4b2983859cff0414e7761c20934ba00f6ec7f8b2be9dc4ca360d",
+      "sha256": "0493765de258d0c07ec7ca94647dc0fe4c5d03146b0bcf02745f4f1247309514",
       "spec_version": "2.65",
       "src": "browser-companion/src/panel.js"
     },

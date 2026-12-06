@@ -4787,8 +4787,7 @@
     });
     $('f-provisional').addEventListener('change', updateAssetStatus);
     $('btn-capture').addEventListener('click', capture);
-    // The click's answer is for a batch's Start only (batchHooks reread).
-    $('btn-rescrape').addEventListener('click', () => { rescrape(); });
+    $('btn-rescrape').addEventListener('click', rescrape);
     $('btn-open-original').addEventListener('click', openOriginal);
     $('btn-rescrape-file').addEventListener('click', rescrapeFile);
     $('btn-copy-cmd').addEventListener('click', () => copyCmd($('btn-copy-cmd')));
