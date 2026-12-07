@@ -845,7 +845,7 @@ class IngestTestCase(unittest.TestCase):
 
     def test_default_staging_when_unset(self) -> None:
         d = capture._resolve_staging_dir(None, {})
-        self.assertEqual(d, (Path('~/Downloads/fha-inbox').expanduser().resolve()))
+        self.assertEqual(d, (capture.downloads_dir() / 'fha-inbox').resolve())
 
     def test_missing_staging_dir_is_clean_noop(self) -> None:
         res = capture.run_ingest(self.archive, self.config,
