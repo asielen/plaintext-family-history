@@ -857,6 +857,33 @@ class PhotoFilingFolderTests(InboxFilingTestCase):
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertEqual(self._files(self.photos), ['_from-archive/scan.tif'])
 
+    def test_a_pattern_skipping_the_folders_files_is_refused(self) -> None:
+        # `_from-archive/*` skips the files inside the folder, not the folder:
+        # a photo filed there would never reach photo search or the site.
+        cfg = self.archive / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8') + "photos_ignore:\n  - '_from-archive/*'\n",
+                       encoding='utf-8')
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+        before = self._snapshot(self.tmp)
+
+        rc, _out, err = self._run(str(photo), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_ERRORS, err)
+        self.assertIn("'_from-archive/*'", err)
+        self.assertEqual(self._snapshot(self.tmp), before)
+
+    def test_dest_with_a_file_type_photos_ignore_still_files(self) -> None:
+        # `*.tif` skips a kind of file, not the folder --dest names.
+        cfg = self.archive / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8') + "photos_ignore:\n  - '*.tif'\n",
+                       encoding='utf-8')
+        scan = self._put(self.inbox / 'scan.tif', TIFF)
+
+        rc, _out, err = self._run(str(scan), '--type', 'photo', '--dest', 'Scans')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self._files(self.photos), ['Scans/scan.tif'])
+
     def test_a_default_folder_photos_ignore_skips_names_both_fixes(self) -> None:
         # No photos_filing_folder: line, so there is no line to fix or remove.
         cfg = self.archive / 'fha.yaml'

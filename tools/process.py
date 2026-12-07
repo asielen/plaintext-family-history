@@ -5816,11 +5816,12 @@ def _validate_dest_subpath(root: Path, dest: str, root_label: str,
             patterns = []  # a malformed photos_ignore is photoindex's to report
         if patterns:
             is_ignored = photos_ignore_matcher(patterns)
-            # Every folder down to --dest, then each file as it would be
-            # filed there (`file_names`): `Phone Backups/*` skips the files
-            # inside the folder, not the folder, and photoindex tests both.
+            # Every folder down to --dest, then a stand-in file inside it:
+            # `Phone Backups/*` skips the files inside the folder, not the
+            # folder. A stand-in, not the real file names, so a file-type
+            # pattern (`*.tif`) never blames a folder that is fine.
             planned = ['/'.join(parts[:i]) for i in range(1, len(parts) + 1)]
-            planned += ['/'.join(parts + [name]) for name in (file_names or [])]
+            planned.append('/'.join(parts + [_IGNORE_PROBE_NAME]))
             for folder in planned:
                 if is_ignored(folder):
                     match = next((pat for pat in patterns
@@ -5890,8 +5891,12 @@ def _photo_filing_folder(archive_root: Path, fha_config: dict,
         patterns = []  # a malformed photos_ignore is photoindex's to report
     if patterns:
         parts = folder.relative_to(photos_root).parts
-        for i in range(1, len(parts) + 1):
-            sub = '/'.join(parts[:i])
+        # Each folder down to it, then a stand-in file inside it, so a
+        # `_from-archive/*` pattern (it skips the files, not the folder) is
+        # caught while a file-type pattern (`*.tif`) is not.
+        planned = ['/'.join(parts[:i]) for i in range(1, len(parts) + 1)]
+        planned.append('/'.join(parts + (_IGNORE_PROBE_NAME,)))
+        for sub in planned:
             match = next((pat for pat in patterns if photos_ignore_matcher([pat])(sub)), None)
             if match is None:
                 continue
@@ -5908,6 +5913,11 @@ def _photo_filing_folder(archive_root: Path, fha_config: dict,
                 f'library, {skipped} Add a line `photos_filing_folder: FOLDER` to fha.yaml '
                 f'naming another folder, or change photos_ignore{dest_hint}. Nothing was moved.')
     return folder
+
+
+# A neutral file name standing in for "a photo filed in this folder" when
+# testing photos_ignore: no extension, so no file-type pattern matches it.
+_IGNORE_PROBE_NAME = 'fha-filing-check'
 
 
 def _filing_folder_shown(folder: Path, fha_config: dict, archive_root: Path) -> str:
