@@ -157,6 +157,7 @@ import yaml
 
 from _lib import (
     write_through_index,  # `places link` writes source records the index can re-read (#658)
+    index_after_write,    # set/note/edit-note: the index reads places.yaml itself (#699)
     PARKED_CLAIM_SQL,
     PLACE_DIVISION_WORDS,
     _names_a_county,
@@ -3687,20 +3688,22 @@ def _cmd_places_set(args: argparse.Namespace) -> int:
     history = getattr(args, 'history', None)
     if history is not None and [str(h).strip() for h in history] == ['-']:
         history = []   # lone `--history -` clears the list, same sentinel
-    return _emit_place_result(run_place_set(
+    dry_run = bool(getattr(args, 'dry_run', False))
+    return _emit_place_result(index_after_write(run_place_set(
         archive_root, args.place_id,
         coords=getattr(args, 'coords', None), aka=aka,
         history=history,
-        dry_run=bool(getattr(args, 'dry_run', False))))
+        dry_run=dry_run), archive_root, command='fha places set', dry_run=dry_run))
 
 
 def _cmd_places_note(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit_place_result(run_place_note(
+    dry_run = bool(getattr(args, 'dry_run', False))
+    return _emit_place_result(index_after_write(run_place_note(
         archive_root, args.place_id, args.text,
-        dry_run=bool(getattr(args, 'dry_run', False))))
+        dry_run=dry_run), archive_root, command='fha places note', dry_run=dry_run))
 
 
 def _cmd_places_page(args: argparse.Namespace) -> int:
@@ -3715,9 +3718,10 @@ def _cmd_places_edit_note(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    return _emit_place_result(run_place_edit_note(
+    dry_run = bool(getattr(args, 'dry_run', False))
+    return _emit_place_result(index_after_write(run_place_edit_note(
         archive_root, args.place_id, args.old_text, args.text,
-        dry_run=bool(getattr(args, 'dry_run', False))))
+        dry_run=dry_run), archive_root, command='fha places edit-note', dry_run=dry_run))
 
 
 # User-facing --help text (the module docstring stays developer-facing).

@@ -322,7 +322,7 @@ class GuardedCommandsTests(_ArchiveCase):
 
 
 class ScheduledRefreshTests(_ArchiveCase):
-    """A nightly `fha index --changed --no-wait` from Task Scheduler or cron
+    """A nightly `fha index --catch-up --no-wait` from Task Scheduler or cron
     has no one at the keyboard: a busy night must end at once with exit 3 and
     no question, and the setup help must print even while a run is busy."""
 
@@ -333,15 +333,17 @@ class ScheduledRefreshTests(_ArchiveCase):
             encoding='utf-8', timeout=60)
 
     def test_unattended_run_skips_a_busy_night_at_once(self) -> None:
-        holder = _start_holder(self.root, 'fha lint')
-        try:
-            run = self._fha('index', '--changed', '--no-wait')
-        finally:
-            _finish(holder)
-        self.assertEqual(run.returncode, _lib.EXIT_FAILURE)
-        self.assertIn('Nothing was done', run.stderr)
-        self.assertNotIn('Traceback', run.stderr)
-        self.assertEqual(run.stdout, '')
+        for flag in ('--catch-up', '--changed'):   # a task set up before --catch-up
+            with self.subTest(flag):
+                holder = _start_holder(self.root, 'fha lint')
+                try:
+                    run = self._fha('index', flag, '--no-wait')
+                finally:
+                    _finish(holder)
+                self.assertEqual(run.returncode, _lib.EXIT_FAILURE)
+                self.assertIn('Nothing was done', run.stderr)
+                self.assertNotIn('Traceback', run.stderr)
+                self.assertEqual(run.stdout, '')
 
     def test_schedule_help_prints_while_another_run_is_busy(self) -> None:
         holder = _start_holder(self.root, 'fha lint')
@@ -350,7 +352,7 @@ class ScheduledRefreshTests(_ArchiveCase):
         finally:
             _finish(holder)
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn('index --changed --no-wait', run.stdout)
+        self.assertIn('index --catch-up --no-wait', run.stdout)
         self.assertIn(str(self.root), run.stdout)
 
     def test_task_scheduler_boxes_are_filled_in(self) -> None:
@@ -358,7 +360,7 @@ class ScheduledRefreshTests(_ArchiveCase):
         root = Path('D:/Genealogy/Family Archive')
         text = index.schedule_help_text(root, windows=True)
         self.assertIn(f'Program/script:  "{root / "fha.cmd"}"', text)
-        self.assertIn('Add arguments:   index --changed --no-wait', text)
+        self.assertIn('Add arguments:   index --catch-up --no-wait', text)
         self.assertIn(f'Start in:        {root}\n', text)
         self.assertIn('Disable', text)
 
@@ -369,7 +371,7 @@ class ScheduledRefreshTests(_ArchiveCase):
         root = Path('/home/ann/Family Archive')
         text = index.schedule_help_text(root, windows=False, python_dir='/usr/local/bin')
         self.assertIn(f'cd {shlex.quote(str(root))} '
-                      '&& PATH=/usr/local/bin:"$PATH" ./fha index --changed --no-wait '
+                      '&& PATH=/usr/local/bin:"$PATH" ./fha index --catch-up --no-wait '
                       '>/dev/null 2>&1', text)
         self.assertIn('crontab -e', text)
 
@@ -607,34 +609,38 @@ class ServeSaveWhileBusyTests(_ArchiveCase):
 
     def test_a_save_skipped_while_busy_is_indexed_once_free(self) -> None:
         sid = 's-2b3c4d5e6f'
+        written = str(self.root / 'sources' / 'other' / f'a-note_{sid}.md')
         holder = _start_holder(self.root, 'fha index')
         try:
             result = self.serve.Result(ok=True, exit_code=0, data={'source_id': sid})
-            with mock.patch.object(self.serve.index_mod, 'upsert_source') as upsert, \
+            result.changed = [written]
+            with mock.patch.object(self.serve.index_mod, 'update_index') as update, \
                     mock.patch.object(self.serve.index_mod, 'build_index') as build:
                 self.serve._reindex_after(self.state, 'source.note', result)
-            upsert.assert_not_called()
+            update.assert_not_called()
             build.assert_not_called()
             self.serve.invalidate_snapshot(self.state)
         finally:
             _finish(holder)
 
         # The other run has finished, and its index looks fresh: it read the
-        # note's file after the save. The save must still be indexed.
+        # note's file after the save. The save must still be indexed, by one
+        # targeted update naming the file it wrote, never a full rebuild (#699).
         class _Conn:
             def close(self):
                 pass
 
+        done = self.serve.Result(ok=True, exit_code=0, data={'mode': 'targeted'})
         with mock.patch.object(self.serve, 'open_index_db', return_value=_Conn()), \
-                mock.patch.object(self.serve.index_mod, 'upsert_source',
-                                  return_value='indexed') as upsert, \
+                mock.patch.object(self.serve.index_mod, 'update_index',
+                                  return_value=done) as update, \
                 mock.patch.object(self.serve.index_mod, 'build_index') as build, \
                 mock.patch.object(self.state.site_mod, 'run_site', return_value=self.serve.Result(
                     ok=True, exit_code=0, data={'status': 'ok'})), \
                 mock.patch.object(self.serve, '_counts', return_value=(0, 0)):
             self.serve.ensure_snapshot(self.state)
-        upsert.assert_called_once()
-        self.assertEqual(str(upsert.call_args[0][2]).lower(), sid)
+        update.assert_called_once()
+        self.assertEqual(update.call_args.kwargs['paths'], [written])
         build.assert_not_called()
         self.assertEqual(self.state.pending_reindex, [])
 

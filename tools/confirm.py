@@ -104,8 +104,7 @@ survive - the same discipline as `fha claim` and `fha places geocode`. The `.md`
 files are archive truth, so claims/sources are located by scanning `sources/`
 directly; the write works even when `.cache/index.sqlite` is stale or absent.
 After a write the command line brings the index up to date itself
-(`_lib.index_after_write`, #658); a write to places/places.yaml still ends with
-the reminder to run `fha index`, since only a full rebuild reads places.
+(`_lib.index_after_write`, #658), places/places.yaml included (#699).
 
 CODE MAP
 --------

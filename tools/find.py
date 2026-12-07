@@ -120,6 +120,7 @@ from _lib import (
     place_page_search_text,
     read_places_registry,
     open_index_db,
+    print_index_pending_note,
     path_to_alias,
     PHOTO_EXTENSIONS,
     photoindex_status,
@@ -315,11 +316,14 @@ def _open_index(archive_root: Path) -> sqlite3.Connection | None:
         # Probe for a required table so empty/corrupt files fail fast here
         # rather than raising DatabaseError inside per-ID queries.
         conn.execute('SELECT 1 FROM persons LIMIT 1')
-        return conn
     except Exception:
         if conn is not None:
             conn.close()
         return None
+    # Records a quick update left for a full rebuild (#699): the answer
+    # still comes, with one line saying it may be out of date.
+    print_index_pending_note(archive_root)
+    return conn
 
 
 # ── Per-ID-type finders (index path) ─────────────────────────────────────────

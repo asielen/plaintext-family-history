@@ -106,8 +106,6 @@ from _lib import (  # noqa: E402
     EXIT_FAILURE,
     FhaConfigError,
     fmt_id_display,
-    id_type_of,
-    is_valid_id,
     is_working_copy,
     load_fha_yaml,
     load_site_module,
@@ -117,7 +115,6 @@ from _lib import (  # noqa: E402
     LOG_ENTRY_SPANS,
     manifest_diff,
     manifest_has_changed,
-    normalize_id,
     open_index_db,
     pip_command,
     read_text_exact,
@@ -223,9 +220,11 @@ def run_serve_preflight(archive_root: Path, *, port: int = DEFAULT_PORT) -> Resu
         return result
     result.data['fha_config'] = fha_config
 
-    # Rebuild the index when absent/stale so the first render and the review page
-    # have a query surface. open_index_db with strict=True returns None on a
-    # missing or stale db.
+    # Bring the index up to date when absent/stale so the first render and the
+    # review page have a query surface. open_index_db with strict=True returns
+    # None on a missing or stale db. A stale one is caught up with a targeted
+    # update; only an index that cannot be trusted at all (none, another
+    # schema, other tools) is rebuilt whole (#699).
     conn = open_index_db(archive_root, ('persons', 'sources', 'claims'), strict=True)
     if conn is None:
         # Starting up in a terminal, like any CLI command: wait its turn.
@@ -236,7 +235,7 @@ def run_serve_preflight(archive_root: Path, *, port: int = DEFAULT_PORT) -> Resu
                 result.data['status'] = 'stopped'
                 result.add('error', refused)
                 return result
-            build = index_mod.build_index(archive_root, fha_config)
+            build = index_mod.update_index(archive_root, fha_config, changed=True)
         result.data['index_built'] = True
         if not build.ok:
             result.ok = False
@@ -889,8 +888,8 @@ def _build_once(state: ServeState) -> Result | None:
             # any point during a long-running session.
             conn = open_index_db(state.archive_root, ('persons', 'sources', 'claims'), strict=True)
             if conn is None:
-                _full_index_rebuild(state)
-                # The index this build just rebuilt is not an outside change.
+                _index_catch_up(state)
+                # The index this build just updated is not an outside change.
                 manifest.update({k: v for k, v in _snapshot_input_manifest(state).items()
                                  if k.startswith('.cache/')})
             else:
@@ -1029,21 +1028,45 @@ def _full_index_rebuild(state: ServeState) -> Result:
     return build
 
 
+def _index_catch_up(state: ServeState, written=()) -> Result:
+    """Bring the index up to date after a save, the heavy-run lock held by
+    the caller: a targeted update (`index.update_index`) reads what the save
+    `written` and every record file changed since the index last read it,
+    places and fha.yaml included, in a second or two on a large archive.
+    What it cannot settle waits in the pending-rebuild log for the next full
+    `fha index` (#699). Only an index that cannot be trusted at all (none,
+    another schema, other tools) is rebuilt whole (`_full_index_rebuild`).
+    A success settles every save `pending_reindex` was holding, since the
+    update reads every changed file."""
+    try:
+        config = load_fha_yaml(state.archive_root)
+    except Exception:  # noqa: BLE001 - the settings serve started with still work
+        config = state.fha_config
+    with state.index_lock:
+        outcome = index_mod.update_index(
+            state.archive_root, config, changed=True, paths=list(written or ()),
+            allow_full_rebuild=False)
+    if outcome.data.get('fallback'):
+        return _full_index_rebuild(state)
+    if outcome.exit_code != EXIT_FAILURE:
+        state.pending_reindex = []
+    return outcome
+
+
 def _catch_up_pending_reindex(state: ServeState) -> None:
     """Do the reindex work saves had to skip while another long command held
     the archive (`state.pending_reindex`). Caller holds both locks.
 
-    One full rebuild when any skipped save needed one; otherwise one upsert
-    per source those saves named. Cleared only once it has run, so a failure
-    here is tried again on the next page load."""
+    One targeted update reads every file those saves wrote, and every other
+    record changed since. Cleared only once it has run, so a failure here is
+    tried again on the next page load."""
     pending = list(state.pending_reindex)
     if not pending:
         return
-    if all(policy == 'source' for policy, _data in pending):
-        for _policy, data in pending:
-            _reindex_after_locked(state, 'source', data)
-    else:
-        _full_index_rebuild(state)
+    written: list[str] = []
+    for _policy, data in pending:
+        written += [p for p in (data.get('changed') or []) if p not in written]
+    _index_catch_up(state, written)
     state.pending_reindex = []
 
 
@@ -2727,8 +2750,9 @@ def _echo_home_edit(kw):
     return '# notes/home.md is yours - same as editing it in any text editor'
 
 
-# key -> (schema, run, echo, reindex-policy). reindex: 'source' (upsert the
-# source named in Result.data, else full), 'full', or 'none'.
+# key -> (schema, run, echo, reindex-policy). reindex: 'source' or 'full' (a
+# targeted index update of what the save wrote, `_index_catch_up`; the two
+# names are kept for what the save touches), or 'none'.
 VERBS: dict[str, dict] = {
     'claim.review': {'schema': {'claim_id': 'str', 'claim_ids': 'list', 'status': 'str',
                                'value': 'str', 'date': 'str', 'claim_type': 'str',
@@ -2823,16 +2847,13 @@ VERBS: dict[str, dict] = {
 
 def _reindex_after(state: ServeState, verb: str, result: Result) -> None:
     """Post-write reindex policy (contract SS6). Caller holds the lock.
-    A source-scoped verb upserts the one source it named; else a full rebuild.
-    publish/index.rebuild need no extra reindex.
+    Every saving verb brings the index up to date with one targeted update
+    of what it wrote (`_index_catch_up`); publish/index.rebuild need no
+    extra reindex.
 
-    Reads ONLY `data['source_id']` - the canonical `S-…` id `run_claim` and
-    `run_confirm_cooccur` publish specifically for this reindexer to read.
-    (An earlier version also guessed at `data['source']`, but that key holds
-    the source record's file PATH, not an id - it never validated as an ID
-    and always fell through to a full rebuild anyway, so checking it bought
-    nothing but confusion. Keep this single-key read the day any other
-    'source'-scoped verb is added.)"""
+    Reads the save's `Result.changed` (the files it wrote); the update also
+    finds every record file changed since the index last read it, so a save
+    whose engine lists nothing is still read."""
     policy = VERBS[verb]['reindex']
     if policy == 'none':
         return
@@ -2842,8 +2863,7 @@ def _reindex_after(state: ServeState, verb: str, result: Result) -> None:
             # the other command may already have read this file, and then its
             # index looks fresh without the change (`state.pending_reindex`).
             state.pending_reindex.append((policy, {
-                key: result.get(key)
-                for key in ('source_id', 'marked_not_living', 'relationships_updated')}))
+                'changed': [str(p) for p in (getattr(result, 'changed', None) or [])]}))
             result.add('info', f'Saved. The search index catches up once the other '
                                f'fha command working on this archive finishes ({busy}).')
             return
@@ -2852,21 +2872,15 @@ def _reindex_after(state: ServeState, verb: str, result: Result) -> None:
 
 def _reindex_after_locked(state: ServeState, policy: str, result) -> None:
     """`_reindex_after`'s work, run with the heavy-run lock held. `result` is
-    the save's Result, or the plain dict `pending_reindex` kept of it."""
-    # Accepting a death can also mark the person as no longer living (#246),
-    # and accepting or rejecting a relationship claim can change a person's
-    # relationships: list: a person record changed, which a one-source upsert
-    # does not reread, so the workbench would show the old person until the
-    # next full build.
-    if (policy == 'source' and not result.get('marked_not_living')
-            and not result.get('relationships_updated')):
-        sid = result.get('source_id')
-        if sid and is_valid_id(sid) and id_type_of(normalize_id(sid)) == 'S':
-            outcome = index_mod.upsert_source(state.archive_root, state.fha_config, normalize_id(sid))
-            if outcome == 'indexed':
-                return
-        # Fall through to a full rebuild when we could not target a source.
-    _full_index_rebuild(state)
+    the save's Result.
+
+    Every save is read by one targeted update (`_index_catch_up`): the files
+    it wrote and anything else changed since, so a death that also marks the
+    person as no longer living (#246), or a relationship claim that rewrites
+    a person's relationships: list, is read with the source it came from.
+    No save waits on a full rebuild (#699): a place, home-page or process
+    save used to start one, minutes on a large archive."""
+    _index_catch_up(state, getattr(result, 'changed', None) or [])
 
 
 def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tuple[int, dict]:

@@ -22,6 +22,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -33,6 +34,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 EXAMPLE = ROOT / 'example-archive'
 
@@ -40,6 +42,7 @@ import serve  # noqa: E402
 import index as index_mod  # noqa: E402
 import process  # noqa: E402
 from _lib import load_fha_yaml, read_record  # noqa: E402
+from index_equivalence import assert_matches_full_rebuild, index_is_fresh  # noqa: E402
 
 
 def _tree_hash(root: Path) -> str:
@@ -1602,71 +1605,91 @@ class ProcessVerbCaptureTests(_ServeCase):
 
 
 class ReindexAfterTests(_ServeCase):
-    """Fix 6: `_reindex_after` reads ONLY `data['source_id']` (no `'source'`
-    key guess, which held a file PATH, not an id) - a source-scoped verb
-    upserts the one source it named; otherwise a full rebuild. `run_claim`
-    now publishes `source_id` (confirmed in this working tree's claim.py), so
-    this exercises the real verb end-to-end rather than a synthetic Result."""
+    """Every save brings the index up to date with one targeted update of
+    what it wrote (`serve._index_catch_up`), never a full rebuild (#699): a
+    place, home-page, person or process save used to start one, minutes on
+    a large archive, with the workbench waiting on it."""
 
-    def test_claim_review_upserts_the_named_source_not_a_full_rebuild(self):
+    def counting(self):
+        calls = {'update': [], 'full': 0}
+        orig_update, orig_build = index_mod.update_index, index_mod.build_index
+
+        def counting_update(*a, **kw):
+            calls['update'].append(kw)
+            return orig_update(*a, **kw)
+
+        def counting_build(*a, **kw):
+            calls['full'] += 1
+            return orig_build(*a, **kw)
+
+        serve.index_mod.update_index = counting_update
+        serve.index_mod.build_index = counting_build
+
+        def restore():
+            serve.index_mod.update_index = orig_update
+            serve.index_mod.build_index = orig_build
+        self.addCleanup(restore)
+        return calls
+
+    def assert_targeted(self, calls) -> None:
+        self.assertEqual(len(calls['update']), 1, calls)
+        self.assertEqual(calls['full'], 0)
+        self.assertTrue(index_is_fresh(self.root))
+        assert_matches_full_rebuild(self, self.root, self.config)
+
+    def test_claim_review_is_read_without_a_full_rebuild(self):
         row = self.a_suggested_claim()
         self.assertIsNotNone(row)
-        cid = row[0]
-        calls = {'upsert': [], 'full': 0}
-        orig_upsert, orig_build = index_mod.upsert_source, index_mod.build_index
-
-        def counting_upsert(archive_root, fha_config, sid):
-            calls['upsert'].append(sid)
-            return orig_upsert(archive_root, fha_config, sid)
-
-        def counting_build(archive_root, fha_config):
-            calls['full'] += 1
-            return orig_build(archive_root, fha_config)
-
-        serve.index_mod.upsert_source = counting_upsert
-        serve.index_mod.build_index = counting_build
-        try:
-            s, d, _h = self.post_run('claim.review', {'claim_id': cid, 'status': 'accepted'}, False)
-        finally:
-            serve.index_mod.upsert_source = orig_upsert
-            serve.index_mod.build_index = orig_build
+        calls = self.counting()
+        s, d, _h = self.post_run('claim.review', {'claim_id': row[0], 'status': 'accepted'}, False)
         self.assertEqual(s, 200)
         self.assertTrue(json.loads(d)['ok'])
-        self.assertEqual(len(calls['upsert']), 1)
-        self.assertEqual(calls['full'], 0)
+        self.assert_targeted(calls)
 
-    def test_missing_source_id_falls_back_to_full_rebuild(self):
-        # A synthetic Result with no source_id (e.g. an engine that has not
-        # been updated to publish it yet) must still reindex - just the slow
-        # way - rather than leave the index stale.
-        calls = {'upsert': 0, 'full': 0}
-        orig_upsert, orig_build = index_mod.upsert_source, index_mod.build_index
+    def test_a_save_that_names_no_source_is_still_read(self):
+        # A Result with no source_id and nothing in `changed` (an engine that
+        # does not list what it wrote): the update finds the edited file.
         orig_run_claim = serve.claim.run_claim
-
-        def counting_upsert(archive_root, fha_config, sid):
-            calls['upsert'] += 1
-            return orig_upsert(archive_root, fha_config, sid)
-
-        def counting_build(archive_root, fha_config):
-            calls['full'] += 1
-            return orig_build(archive_root, fha_config)
+        person = next((self.root / 'people').rglob('*.md'))
 
         def fake_run_claim(*a, **kw):
+            person.write_bytes(person.read_bytes() + b'\n')
             return serve.Result(ok=True, exit_code=serve.EXIT_CLEAN, data={'status': 'ok'})
 
-        serve.index_mod.upsert_source = counting_upsert
-        serve.index_mod.build_index = counting_build
         serve.claim.run_claim = fake_run_claim
-        try:
-            s, d, _h = self.post_run(
-                'claim.review', {'claim_id': 'C-0000000000', 'status': 'accepted'}, False)
-        finally:
-            serve.index_mod.upsert_source = orig_upsert
-            serve.index_mod.build_index = orig_build
-            serve.claim.run_claim = orig_run_claim
+        self.addCleanup(setattr, serve.claim, 'run_claim', orig_run_claim)
+        calls = self.counting()
+        s, d, _h = self.post_run(
+            'claim.review', {'claim_id': 'C-0000000000', 'status': 'accepted'}, False)
         self.assertEqual(s, 200)
         self.assertTrue(json.loads(d)['ok'])
-        self.assertEqual(calls['upsert'], 0)
+        self.assert_targeted(calls)
+
+    def test_place_and_person_saves_are_read_without_a_full_rebuild(self):
+        saves = (
+            ('place.note', {'place_id': 'l-7c1a9f4e22', 'text': 'The depot burned in 1901.'}),
+            ('place.set', {'place_id': 'l-7c1a9f4e22', 'aka': 'Fair View'}),
+            ('person.note', {'person_id': 'p-de957bcda1', 'section': 'research',
+                             'text': 'Check the 1885 state census.'}),
+            ('home.edit', {'text': 'Our family, from Fairview.'}),
+        )
+        for verb, args in saves:
+            with self.subTest(verb):
+                calls = self.counting()
+                s, d, _h = self.post_run(verb, args, False)
+                self.assertEqual(s, 200, d)
+                self.assertTrue(json.loads(d)['ok'], d)
+                self.assert_targeted(calls)
+
+    def test_an_index_from_other_tools_is_still_rebuilt_whole(self):
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        with conn:
+            conn.execute("UPDATE meta SET value='older' WHERE key='tools_fingerprint'")
+        conn.close()
+        calls = self.counting()
+        s, d, _h = self.post_run('person.note', {'person_id': 'p-de957bcda1',
+                                                 'section': 'research', 'text': 'x'}, False)
+        self.assertEqual(s, 200, d)
         self.assertEqual(calls['full'], 1)
 
 
