@@ -38,7 +38,7 @@ Run these from inside your archive folder. From anywhere else, add `--root` and 
 
 ```
 fha process "inbox/the-file-you-added.jpg"   # file one new inbox item
-fha process "inbox/Trip/IMG_0001.jpg" --type photo --dest "Trip"   # a photo, into a folder of your photo library
+fha process "inbox/Trip/IMG_0001.jpg" --type photo --dest "Trip"   # a photo, into a folder of your photo library (left off: _from-archive)
 fha report                    # the review queue and research leads
 fha report --section questions-to-ask   # before a call or visit: your open questions, by who to ask (their ask: line), most important first
 fha find --text "Rose Hartley"   # search everything

@@ -175,6 +175,8 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _rewrite_source_type_line - value-exact source_type: rewrite (the --type carry)
 #    _file_line_count          - refuse-rather-than-corrupt shape guard
 #    _validate_dest_subpath    - --dest containment (no absolutes, no '..', inside the root)
+#    _photo_filing_folder      - where a photo goes when no folder is named (photos_filing_folder:)
+#    _filing_folder_shown      - that folder as the owner reads it in output
 #    _refile_pick_entry        - choose which files: entry moves (never guesses)
 #    _photo_library_name       - the last-chance rename: restore the pre-processing name
 #    process_refile            - the engine: move + rename + keyword + record update
@@ -313,6 +315,12 @@ _DEFAULT_DOCUMENT_TYPE = 'other'
 # directory is plural by SPEC convention, the type singular (see _record_subdir).
 _PHOTO_DIR = 'photos'
 _PHOTO_SOURCE_TYPE = 'photo'
+
+# The photo-library folder a photo is filed into when no folder is named
+# (`--dest`), unless fha.yaml's `photos_filing_folder:` names another. One
+# folder keeps the library's top clean; the owner sorts from there in his
+# photo tool, and `fha reconcile` re-ties what he moves (SPEC §12.1).
+_PHOTO_FILING_FOLDER_DEFAULT = '_from-archive'
 
 # #109: where `_relocate_from_inbox` parks the ORIGINAL inbox file after
 # filing a copy into its documents/photos root - never deleted, so a human
@@ -1686,8 +1694,10 @@ def _relocate_from_inbox(
 
     `photo_dest_dir` is the folder of the photo library a photo is filed
     into, from `--dest` on a first filing (#275), already checked by
-    `_validate_dest_subpath`. Without it a photo is filed at the top of the
-    library, and the output says so on the live run as well as the dry run.
+    `_validate_dest_subpath`. Without it a photo is filed into the library's
+    filing folder (`_photo_filing_folder`: `_from-archive` unless fha.yaml
+    names another), and the output names that folder on the live run as
+    well as the dry run.
     `offer_dest` is True on the one path that takes `--dest`, so the output
     and the name-taken refusal point at it there and nowhere it would be
     refused. `taken_hint` is the fix `--more` offers instead when a photo's
@@ -1774,11 +1784,15 @@ def _relocate_from_inbox(
         kind = classify_asset(file_path, fha_config, archive_root,
                               source_type=source_type or _sidecar_hinted_source_type(sidecar))
     photos_root = resolve_path(_PHOTO_DIR, fha_config, archive_root)
+    # No folder named: the photo goes into the library's filing folder,
+    # checked here before anything moves (a bad setting refuses).
+    into_filing_folder = kind == 'photo' and photo_dest_dir is None
+    if into_filing_folder:
+        photo_dest_dir = _photo_filing_folder(archive_root, fha_config, offer_dest=offer_dest)
     if kind == 'photo':
-        dest_root = photo_dest_dir if photo_dest_dir is not None else photos_root
+        dest_root = photo_dest_dir
     else:
         dest_root = resolve_path('documents', fha_config, archive_root)
-    at_library_top = kind == 'photo' and photo_dest_dir is None
     new_path = dest_root / file_path.name
     if new_path.exists() and kind == 'photo' and name_if_taken and sidecar is None:
         new_path = dest_root / name_if_taken
@@ -1831,14 +1845,16 @@ def _relocate_from_inbox(
                 f'if it is not needed, and run this again. Nothing was moved.')
 
     # Where a photo lands is said in full on the dry run AND the live run:
-    # the photo library is the owner's to arrange, and a photo dropped loose
-    # at its top is a tidy-up he has to know about (#275).
+    # the photo library is the owner's to arrange, and a photo filed into
+    # the filing folder is one he may want to sort later.
     top_note = ''
-    if at_library_top and offer_dest:
-        top_note = (' (the top of your photo library - add --dest FOLDER to file it in a '
-                    f'folder instead, e.g. --dest {_dest_example(file_path, inbox_root, fha_config)})')
-    elif at_library_top:
-        top_note = ' (the top of your photo library)'
+    if into_filing_folder:
+        shown = _filing_folder_shown(dest_root, fha_config, archive_root)
+        top_note = f' (filed in {shown} in your photo library'
+        if offer_dest:
+            top_note += ('; add --dest FOLDER to file it elsewhere, e.g. '
+                         f'--dest {_dest_example(file_path, inbox_root, fha_config)}')
+        top_note += ')'
 
     if dry_run:
         where = (_rel(new_path, archive_root) if kind == 'photo'
@@ -1865,9 +1881,9 @@ def _relocate_from_inbox(
     # Nothing has been written yet, so any failure here (e.g. `processed/`
     # already exists as a plain file, not a folder - NotADirectoryError) can
     # refuse cleanly with inbox/ still guaranteed untouched.
-    # The same bookkeeping for a `--dest` folder this run creates in the
-    # photo library: a refused run must not leave an empty folder behind in
-    # a library that is the owner's to arrange (#275).
+    # The same bookkeeping for a `--dest` or filing folder this run creates
+    # in the photo library: a refused run must not leave an empty folder
+    # behind in a library that is the owner's to arrange (#275).
     created_dest_dirs: list[Path] = []
     probe = dest_root
     while (photo_dest_dir is not None and not probe.exists()
@@ -3868,9 +3884,10 @@ def process_bundle(
     Destination: two or more documents land together in the source's own
     folder, `documents/{type}/{slug}_{s-id}/` (SPEC §12.1), so a person
     browsing the drive sees one capture's files side by side; a single
-    document files flat in `documents/{type}/`. Photos go to the top of the
-    photos root, or to `photo_dest_dir`, the library folder `--dest` names
-    (#275), already checked by `_validate_dest_subpath`. The inbox bundle
+    document files flat in `documents/{type}/`. Photos go to
+    `photo_dest_dir`, the library folder `--dest` names (#275), already
+    checked by `_validate_dest_subpath`, else into the library's filing
+    folder (`_photo_filing_folder`). The inbox bundle
     folder itself goes away once emptied: the minted S-id, carried in every
     file's name or keyword, is what binds the assets.
 
@@ -3982,6 +3999,13 @@ def process_bundle(
             f'{folder.name} holds no photos - its files are filed with your documents - '
             'so drop --dest. Nothing was changed.')
 
+    # No folder named: the bundle's photos go into the library's filing
+    # folder, checked before anything moves (a bad setting refuses).
+    into_filing_folder = photo_dest_dir is None and any(
+        k == 'photo' for k in asset_kinds.values())
+    if into_filing_folder:
+        photo_dest_dir = _photo_filing_folder(archive_root, fha_config, offer_dest=offer_dest)
+
     source_type = stated_type or _DEFAULT_DOCUMENT_TYPE
     if stated_type is None and asset_kinds \
             and all(kind == 'photo' for kind in asset_kinds.values()):
@@ -4039,9 +4063,9 @@ def process_bundle(
             role, copy = _variation_role_copy(asset, is_primary, in_bundle=True)
             role = _hint_role(hint) or role
             copy = hint.get('copy') or copy
-            # Photos are never renamed; they go where --dest says, else to
-            # the top of the library (and the output says which).
-            dest = (photo_dest_dir if photo_dest_dir is not None else photos_root) / asset.name
+            # Photos are never renamed; they go where --dest says, else into
+            # the filing folder (and the output says which).
+            dest = photo_dest_dir / asset.name
             entry = {'file': path_to_alias(dest, _PHOTO_DIR, fha_config, archive_root),
                      'role': role, 'is_primary': is_primary}
             if copy:
@@ -4154,6 +4178,8 @@ def process_bundle(
     # The files the keyword goes into, so a safety-copy warning names the
     # right kind of file (PR #287).
     embed_targets = [item['dest'] for item in plan if item['embed']]
+    filing_shown = (_filing_folder_shown(photo_dest_dir, fha_config, archive_root)
+                    if into_filing_folder else '')
     if dry_run:
         if any(item['embed'] for item in plan):
             _open_backup(archive_root, fha_config, backup, embed_targets)
@@ -4173,9 +4199,9 @@ def process_bundle(
             else:
                 verb = 'rename + file'
             where = ''
-            if item['kind'] == 'photo' and photo_dest_dir is None:
-                where = (' (the top of your photo library - add --dest FOLDER to file it in '
-                         'a folder instead)' if offer_dest else ' (the top of your photo library)')
+            if item['kind'] == 'photo' and into_filing_folder:
+                where = f' (filed in {filing_shown} in your photo library'
+                where += ('; add --dest FOLDER to file it elsewhere)' if offer_dest else ')')
             print(f'[dry-run] Would {verb} {item["src"].name} -> '
                   f'{_rel(item["dest"], archive_root)}{where}')
         if attach is not None:
@@ -4196,8 +4222,9 @@ def process_bundle(
     keyword_warnings: list[str] = []
     undo_copies: list[Path] = []
     notes_text = notes_path.read_text(encoding='utf-8')
-    # A --dest folder this run creates in the photo library is removed again
-    # if the run rolls back: the library is the owner's to arrange.
+    # A --dest or filing folder this run creates in the photo library is
+    # removed again if the run rolls back: the library is the owner's to
+    # arrange.
     created_dest_dirs: list[Path] = []
     if photo_dest_dir is not None:
         probe = photo_dest_dir
@@ -4302,12 +4329,12 @@ def process_bundle(
                   f'(SOURCE: {sid} embedded)')
         else:
             print(f'Filed {item["src"].name} -> {_rel(item["dest"], archive_root)}')
-    if photo_dest_dir is None and any(item['kind'] == 'photo' for item in plan):
-        # Said on the live run, not only the dry run: loose photos at the top
-        # of the library are a tidy-up the owner has to know about (#275).
-        print('The photos are at the top of your photo library.'
+    if into_filing_folder:
+        # Said on the live run, not only the dry run: the owner sorts the
+        # filing folder in his photo tool, so he needs to know what is there.
+        print(f'The photos are filed in {filing_shown} in your photo library.'
               + (' Next time, add --dest FOLDER to file a bundle\'s photos into a folder '
-                 'of the library.' if offer_dest else ''))
+                 'of your choosing.' if offer_dest else ''))
     for warning in keyword_warnings:
         print(warning, file=sys.stderr)
     if attach is not None:
@@ -4845,10 +4872,11 @@ def _photo_primary_folder(
     """The photo-library folder a `--more` photo joins: its primary's own.
 
     The back of a photo filed into `photos/Cemetery Visit 2021/` belongs
-    beside it, not loose at the top of the library (PR #287 review). None
-    when the attachment is not a photo, when the primary is not in the
-    photo library, or when the primary sits at the library's top already -
-    then the relocation files at the top and says so.
+    beside it (PR #287 review), and so does the back of a photo at the top
+    of the library: the library's top itself is returned then, so the back
+    does not go into the filing folder away from its front. None when the
+    attachment is not a photo or the primary is not in the photo library;
+    then the relocation files it into the filing folder and says so.
     """
     if more_kind != 'photo':
         return None
@@ -4856,13 +4884,7 @@ def _photo_primary_folder(
     if not _filed_under(primary_path, photos_root, fha_config, archive_root,
                         root_label='photos root'):
         return None
-    folder = primary_path.parent
-    try:
-        if folder.resolve() == photos_root.resolve():
-            return None
-    except (OSError, RuntimeError):
-        return None
-    return folder
+    return primary_path.parent
 
 
 def _more_file_kind(
@@ -5726,7 +5748,7 @@ def _file_line_count(text: str) -> int:
 def _validate_dest_subpath(root: Path, dest: str, root_label: str,
                            fha_config: dict | None = None,
                            inbox_root: Path | None = None,
-                           file_names: list[str] | None = None) -> Path:
+                           what: str = '--dest') -> Path:
     """Validate a `--dest SUBPATH` and return the directory it names under `root`.
 
     Mirrors person.py's `_validate_into_folder` containment discipline: no
@@ -5736,26 +5758,33 @@ def _validate_dest_subpath(root: Path, dest: str, root_label: str,
     cannot see. A leading '{root_label}/' is forgiven (the natural spelling
     when copying a path out of a record). The directory need not exist yet -
     refile creates it.
+
+    `what` names the thing being checked in every refusal: `--dest` for the
+    flag, or the filing folder (`_photo_filing_folder`), whose refusals give
+    an fha.yaml line as their example instead of a flag.
     """
-    example = '--dest 1880s' if root_label == _PHOTO_DIR else '--dest census'
+    if what == '--dest':
+        example = '--dest 1880s' if root_label == _PHOTO_DIR else '--dest census'
+    else:
+        example = f'photos_filing_folder: {_PHOTO_FILING_FOLDER_DEFAULT}'
     raw = str(dest).strip().replace('\\', '/')
     if not raw:
         raise ProcessError(
-            f'--dest needs a folder path under the {root_label} root, e.g. {example}.')
+            f'{what} needs a folder path under the {root_label} root, e.g. {example}.')
     if Path(raw).is_absolute() or (len(raw) > 1 and raw[1] == ':'):
         raise ProcessError(
-            f'--dest {dest!r} is an absolute path - name a folder under the '
+            f'{what} {dest!r} is an absolute path. Name a folder under the '
             f'{root_label} root instead, e.g. {example}.')
     if raw.lower().startswith(root_label + '/'):
         raw = raw[len(root_label) + 1:]
     parts = [p for p in raw.strip('/').split('/') if p]
     if not parts or any(p in ('.', '..') for p in parts):
         raise ProcessError(
-            f'--dest {dest!r} does not name a folder under the {root_label} root - '
-            f'no ".." or "." steps, e.g. {example}.')
+            f'{what} {dest!r} does not name a folder under the {root_label} root ('
+            f'no ".." or "." steps), e.g. {example}.')
     if any(p != p.rstrip('. ') for p in parts):
         raise ProcessError(
-            f'--dest {dest!r} has a folder name ending in a dot or space - '
+            f'{what} {dest!r} has a folder name ending in a dot or space. '
             'Windows silently strips those on disk, so the record would name a '
             f'folder that does not exist. Drop the trailing character, e.g. {example}.')
     dest_dir = root.joinpath(*parts)
@@ -5769,13 +5798,13 @@ def _validate_dest_subpath(root: Path, dest: str, root_label: str,
         # instead of the clean message every other containment failure
         # already gets.
         raise ProcessError(
-            f'--dest {dest!r} does not resolve to a folder inside the '
-            f'{root_label} root - name a plain subfolder, e.g. {example}.')
+            f'{what} {dest!r} does not resolve to a folder inside the '
+            f'{root_label} root. Name a plain subfolder, e.g. {example}.')
     if inbox_root is not None and _is_under(dest_dir, inbox_root):
         # SPEC §12.4's example nests the inbox inside the photos root; a
         # folder of it (processed/ included) is not a library folder.
         raise ProcessError(
-            f'--dest {dest!r} is your inbox, not part of your photo library - name a '
+            f'{what} {dest!r} is your inbox, not part of your photo library. Name a '
             f'library folder instead, e.g. {example}. Nothing was moved.')
     if root_label == _PHOTO_DIR and fha_config is not None:
         # A photo filed under a `photos_ignore:` folder is one the catalog
@@ -5786,21 +5815,118 @@ def _validate_dest_subpath(root: Path, dest: str, root_label: str,
             patterns = []  # a malformed photos_ignore is photoindex's to report
         if patterns:
             is_ignored = photos_ignore_matcher(patterns)
-            # Every folder down to --dest, then each file as it would be
-            # filed there (`file_names`): `Phone Backups/*` skips the files
-            # inside the folder, not the folder, and photoindex tests both.
+            # Every folder down to --dest, then a stand-in file inside it:
+            # `Phone Backups/*` skips the files inside the folder, not the
+            # folder. A stand-in, not the real file names, so a file-type
+            # pattern (`*.tif`) never blames a folder that is fine.
             planned = ['/'.join(parts[:i]) for i in range(1, len(parts) + 1)]
-            planned += ['/'.join(parts + [name]) for name in (file_names or [])]
+            planned.append('/'.join(parts + [_IGNORE_PROBE_NAME]))
             for folder in planned:
                 if is_ignored(folder):
                     match = next((pat for pat in patterns
                                   if photos_ignore_matcher([pat])(folder)), folder)
                     raise ProcessError(
-                        f'--dest {dest!r} is inside a folder fha.yaml tells the photo catalog '
+                        f'{what} {dest!r} is inside a folder fha.yaml tells the photo catalog '
                         f'to skip (photos_ignore: {match!r}), so a photo filed there would '
                         'never be found by photo search, tagging or the site. Name another '
                         'folder, or take that pattern out of photos_ignore. Nothing was moved.')
     return dest_dir
+
+
+def _photo_filing_folder(archive_root: Path, fha_config: dict,
+                         offer_dest: bool = True) -> Path:
+    """The photo-library folder a photo is filed into when no folder is named.
+
+    Photos the archive files out of the inbox (or refiles into the library)
+    without `--dest` all go into one folder, `_from-archive` unless fha.yaml's
+    `photos_filing_folder:` names another, so they do not pile up loose at
+    the top of a library the owner arranges himself. The folder is checked
+    as `--dest` is (`_validate_dest_subpath`: relative, no `..`, inside the
+    library, not the inbox), and the folder itself must not be one
+    `photos_ignore:` skips. The files going into it are not checked against
+    `photos_ignore:`: a pattern such as `*.tif` skips a kind of file in the
+    catalog, which says nothing against the folder, and such a file was
+    always filed without a refusal. A bad folder refuses the filing with the
+    fix named rather than falling back to the top: a photo filed somewhere
+    he did not expect is harder to find than a refusal is to fix. The fix is
+    worded for whether fha.yaml has the line at all (a blank or missing key
+    means the default, and there is then no line to fix). A whole number
+    (`photos_filing_folder: 2024`) is read as that folder name. The folder
+    is not created here; the caller creates it when it files. `offer_dest`
+    is False for a caller that cannot pass `--dest` (the workbench), so the
+    refusal does not suggest it there.
+    """
+    raw = fha_config.get('photos_filing_folder') if isinstance(fha_config, dict) else None
+    is_set = not (raw is None or (isinstance(raw, str) and not raw.strip()))
+    value = raw if is_set else _PHOTO_FILING_FOLDER_DEFAULT
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    dest_hint = (', or add --dest FOLDER to choose a folder for this filing'
+                 if offer_dest else '')
+    if is_set:
+        fix = (f'Fix that line in fha.yaml (or remove it to use '
+               f'{_PHOTO_FILING_FOLDER_DEFAULT}){dest_hint}. Nothing was moved.')
+    else:
+        fix = ('Add a line `photos_filing_folder: FOLDER` to fha.yaml naming another '
+               f'folder of your photo library{dest_hint}. Nothing was moved.')
+    if not isinstance(value, str):
+        raise ProcessError(
+            f'photos_filing_folder: in fha.yaml must be one folder of your photo library, '
+            f'e.g. photos_filing_folder: {_PHOTO_FILING_FOLDER_DEFAULT}. {fix}')
+    photos_root = resolve_path(_PHOTO_DIR, fha_config, archive_root)
+    what = 'photos_filing_folder:' if is_set else 'the filing folder'
+    try:
+        # fha_config=None: photos_ignore is checked below, against the
+        # folder only.
+        folder = _validate_dest_subpath(
+            photos_root, value, _PHOTO_DIR, None,
+            inbox_root=resolve_path('inbox', fha_config, archive_root), what=what)
+    except ProcessError as e:
+        reason = str(e).removesuffix(' Nothing was moved.')
+        raise ProcessError(f'fha.yaml says {reason} {fix}' if is_set else f'{reason} {fix}') from e
+    try:
+        patterns = photos_ignore_patterns(fha_config)
+    except RuntimeError:
+        patterns = []  # a malformed photos_ignore is photoindex's to report
+    if patterns:
+        parts = folder.relative_to(photos_root).parts
+        # Each folder down to it, then a stand-in file inside it, so a
+        # `_from-archive/*` pattern (it skips the files, not the folder) is
+        # caught while a file-type pattern (`*.tif`) is not.
+        planned = ['/'.join(parts[:i]) for i in range(1, len(parts) + 1)]
+        planned.append('/'.join(parts + (_IGNORE_PROBE_NAME,)))
+        for sub in planned:
+            match = next((pat for pat in patterns if photos_ignore_matcher([pat])(sub)), None)
+            if match is None:
+                continue
+            skipped = (f"which photos_ignore: {match!r} in fha.yaml tells the photo catalog to "
+                       'skip, so photos filed there would never be found by photo search, '
+                       'tagging or the site.')
+            if is_set:
+                raise ProcessError(
+                    f'fha.yaml says photos_filing_folder: {value!r}, a folder {skipped} Name '
+                    f'another folder on that line, or change photos_ignore{dest_hint}. '
+                    'Nothing was moved.')
+            raise ProcessError(
+                f'The archive files photos into {_PHOTO_FILING_FOLDER_DEFAULT} in your photo '
+                f'library, {skipped} Add a line `photos_filing_folder: FOLDER` to fha.yaml '
+                f'naming another folder, or change photos_ignore{dest_hint}. Nothing was moved.')
+    return folder
+
+
+# A neutral file name standing in for "a photo filed in this folder" when
+# testing photos_ignore: no extension, so no file-type pattern matches it.
+_IGNORE_PROBE_NAME = 'fha-filing-check'
+
+
+def _filing_folder_shown(folder: Path, fha_config: dict, archive_root: Path) -> str:
+    """The filing folder as the owner reads it: its path inside the photo
+    library (`_from-archive`), whatever drive the library lives on."""
+    photos_root = resolve_path(_PHOTO_DIR, fha_config, archive_root)
+    try:
+        return folder.relative_to(photos_root).as_posix()
+    except ValueError:
+        return folder.name
 
 
 def _refile_pick_entry(entries: list[dict], file_name: str | None, record_name: str) -> dict:
@@ -6253,6 +6379,7 @@ def process_refile(
     # Plan the destination. Both directions compute everything - destination
     # directory, final name, record surgery - before any byte moves, so every
     # refusal happens with the archive untouched.
+    filing_note: str | None = None
     if to == _PHOTO_DIR:
         photos_root = resolve_path(_PHOTO_DIR, fha_config, archive_root)
         if not photos_root.is_dir():
@@ -6265,17 +6392,19 @@ def process_refile(
                 'on an external drive, plug it in, then re-run. (Refusing rather '
                 'than recreating the mount path on the local disk, which would '
                 'strand the file when the drive reconnects.)')
-        if not dest:
-            raise ProcessError(
-                '--dest is required when refiling into the photo library: fha '
-                'never invents photo-library organization - the folder choice is '
-                'yours. Name the subfolder the photo belongs in, e.g. '
-                '--dest 1880s or --dest "Family/Hartley".')
         new_name = _photo_library_name(src, entry)
-        dest_dir = _validate_dest_subpath(
-            photos_root, dest, _PHOTO_DIR, fha_config,
-            inbox_root=resolve_path('inbox', fha_config, archive_root),
-            file_names=[new_name])
+        if dest:
+            dest_dir = _validate_dest_subpath(
+                photos_root, dest, _PHOTO_DIR, fha_config,
+                inbox_root=resolve_path('inbox', fha_config, archive_root))
+        else:
+            # No folder named: the library's filing folder, as for a photo
+            # filed out of the inbox. The owner sorts it from there.
+            dest_dir = _photo_filing_folder(archive_root, fha_config)
+            filing_note = (f'The folder is {_filing_folder_shown(dest_dir, fha_config, archive_root)} '
+                           'in your photo library, where the archive files a photo when no '
+                           'folder is named; add --dest FOLDER to choose another, e.g. '
+                           '--dest 1880s.')
     else:
         documents_root = resolve_path('documents', fha_config, archive_root)
         if not documents_root.is_dir():
@@ -6454,6 +6583,8 @@ def process_refile(
         if not dest_dir.exists():
             print(f'[dry-run] Would create {_rel(dest_dir, archive_root)}/')
         print(f'[dry-run] Would move {stored_alias} -> {new_alias}')
+        if filing_note:
+            print(f'[dry-run] {filing_note}')
         if src.name != new_name:
             why = ('restoring its photo-library name' if to == _PHOTO_DIR
                    else 'renaming it into the {slug}_{S-id} grammar')
@@ -6839,6 +6970,8 @@ def process_refile(
     print('Next: run `fha photoindex` to refresh the photo catalog'
           + (' (this file is new to it).' if to == _PHOTO_DIR
              else ' (its old row clears on the next scan).'))
+    if filing_note:
+        print(filing_note)
     if to == _PHOTO_DIR:
         print(f'Your photo tool (Lightroom) does not know about this file yet - '
               f'import/synchronize {_rel(dest_dir, archive_root)}/ there.')
@@ -7047,7 +7180,7 @@ File a new document or photo into the archive with a permanent ID.
                                             (or --variants separate)
   fha process <photo> --dest "Cemetery Visit 2021"
                                             File an inbox photo into that folder of
-                                            your photo library (default: its top)
+                                            your photo library (default: _from-archive)
   fha process <file> --dry-run              Preview, write nothing
 
 Documents are renamed with their new ID (the old name is kept as provenance);
@@ -7067,18 +7200,6 @@ belongs in the photo library, or a photo that is really a record. The file is
 moved, renamed for its new root's rules, and the source record updated, all in
 one transaction. Reorganizing within a root is not this command: move files
 freely and run `fha reconcile`. Preview with --dry-run first."""
-
-
-def _dest_file_names(target: Path) -> list[str]:
-    """The photo names `--dest` would file, for the `photos_ignore:` check:
-    a bundle folder's pictures, a stub's companion files, or the file itself."""
-    if target.is_dir():
-        return sorted(p.name for p in target.iterdir() if p.is_file() and _is_photo_ext(p))
-    if _is_sidecar_path(target):
-        stem = target.name[:-len('.notes.md')]
-        return sorted(p.name for p in target.parent.iterdir()
-                      if p.is_file() and p.stem == stem and p != target)
-    return [target.name]
 
 
 def _triage_folder_refusal(
@@ -7193,10 +7314,11 @@ def build_process_refile_parser() -> argparse.ArgumentParser:
                    help='Which of the record\'s files to move, by name; needed '
                         'only when the record lists more than one')
     p.add_argument('--dest', metavar='SUBPATH',
-                   help='Destination folder under the target root. Required with '
-                        '--to photos (e.g. "1880s" or "Family/Hartley"); with '
-                        '--to documents it defaults to the source\'s own folder '
-                        'when it has one, otherwise documents/{type}/')
+                   help='Destination folder under the target root, e.g. "1880s" or '
+                        '"Family/Hartley". With --to photos it defaults to the photo '
+                        'library\'s filing folder (_from-archive, or fha.yaml\'s '
+                        'photos_filing_folder:); with --to documents it defaults to the '
+                        'source\'s own folder when it has one, otherwise documents/{type}/')
     p.add_argument('--type', metavar='TYPE', dest='new_type',
                    help='What kind of source this really is, e.g. census. Rewrites '
                         'source_type: and moves the record to sources/{type}/ in the '
@@ -7311,7 +7433,8 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
                    help='The folder of your photo library to file a photo into, '
                         'when filing it out of the inbox, e.g. '
                         '--dest "Cemetery Visit 2021". Without it the photo is '
-                        'filed at the top of the library. Also applies to the '
+                        'filed in the library\'s _from-archive folder (or the folder '
+                        'fha.yaml\'s photos_filing_folder: names). Also applies to the '
                         'photos of a notes.md bundle folder')
     p.add_argument('--people', metavar='p-ids',
                    help='Comma-separated p-ids of people in this photo, e.g. '
@@ -7511,8 +7634,7 @@ def _run_process(args: argparse.Namespace) -> int:
         try:
             photo_dest_dir = _validate_dest_subpath(
                 resolve_path(_PHOTO_DIR, fha_config, archive_root), dest, _PHOTO_DIR,
-                fha_config, inbox_root=resolve_path('inbox', fha_config, archive_root),
-                file_names=_dest_file_names(file_path))
+                fha_config, inbox_root=resolve_path('inbox', fha_config, archive_root))
         except ProcessError as e:
             print(f'ERROR: {e}', file=sys.stderr)
             return EXIT_ERRORS

@@ -337,13 +337,13 @@ class SharedPhotoTestCase(unittest.TestCase):
 
             # The picture: in the photo library, under its captured name, the
             # source's main image.
-            self.assertTrue((archive / 'photos' / photo_name).is_file())
+            self.assertTrue((archive / 'photos' / '_from-archive' / photo_name).is_file())
             by_role = {f['role']: f for f in meta['files']}
             # No copy of Ancestry's page: it lists other members (round 4).
             self.assertEqual(set(by_role), {'front', 'site-data'})
             self.assertEqual(Path(by_role['front']['file']).name, photo_name)
             self.assertTrue(by_role['front'].get('is_primary'))
-            self.assertEqual((archive / 'photos' / photo_name).read_bytes(),
+            self.assertEqual((archive / 'photos' / '_from-archive' / photo_name).read_bytes(),
                              (PHOTO_BUNDLE / photo_name).read_bytes())
 
             # The viewer's address, without how she got there, in the
@@ -475,7 +475,7 @@ class SharedPhotoTestCase(unittest.TestCase):
                 except process.ProcessError as e:
                     codes.append(str(e))
             if n == '1' and keyword_on_filed:
-                filed = archive / 'photos' / photo_name
+                filed = archive / 'photos' / '_from-archive' / photo_name
                 data = filed.read_bytes()
                 body = b'Exif\x00\x00SOURCE: S-xxxxxxxxxx'
                 app1 = b'\xff\xe1' + (len(body) + 2).to_bytes(2, 'big') + body
@@ -499,7 +499,7 @@ class SharedPhotoTestCase(unittest.TestCase):
             self.assertNotIn('destination already exists', codes[1])
             # One source, the filed photo untouched, the copy left for her.
             self.assertEqual(len(list((archive / 'sources').rglob('*.md'))), 1)
-            self.assertEqual([p.name for p in (archive / 'photos').iterdir()],
+            self.assertEqual([p.name for p in (archive / 'photos' / '_from-archive').iterdir()],
                              [f'ancestry-{PHOTO_MEDIA_ID}-photo.jpg'])
             self.assertTrue(bundle_dir.is_dir())
 
@@ -521,7 +521,7 @@ class SharedPhotoTestCase(unittest.TestCase):
             self.assertEqual(codes[0], EXIT_CLEAN)
             self.assertIn(f'is another version of the same Ancestry photo ({photo_name}), which is already filed '
                           f'as source {sid}; nothing was changed.', codes[1])
-            command = (f'`fha process "photos/{photo_name}" --more "{_rel_posix(bundle_dir / photo_name, archive)}" '
+            command = (f'`fha process "photos/_from-archive/{photo_name}" --more "{_rel_posix(bundle_dir / photo_name, archive)}" '
                        f'front:b`, then delete the folder {_rel_posix(bundle_dir, archive)}: its photo is then with '
                        f'source {sid}.')
             self.assertIn(command, codes[1])
@@ -533,17 +533,17 @@ class SharedPhotoTestCase(unittest.TestCase):
                                side_effect=lambda path, s_id, **k: keywords.__setitem__(Path(path).name, s_id)), \
                 mock.patch.object(process, '_run_exiftool_read_keywords',
                                   side_effect=lambda path: ([f'SOURCE: {sid}'] if Path(path).name == photo_name
-                                                            and Path(path).parent.name == 'photos' else [])), \
+                                                            and Path(path).parent.name == '_from-archive' else [])), \
                 mock.patch.object(process, '_run_exiftool_remove_source', return_value=None):
-            rc = process.attach_more(archive, load_fha_yaml(archive, strict=True), archive / 'photos' / photo_name,
+            rc = process.attach_more(archive, load_fha_yaml(archive, strict=True), archive / 'photos' / '_from-archive' / photo_name,
                                      bundle_dir / photo_name, 'front', 'b', dry_run=False)
         self.assertEqual(rc, EXIT_CLEAN)
         print_b = f'ancestry-{PHOTO_MEDIA_ID}-photo-b.jpg'
-        self.assertEqual(sorted(p.name for p in (archive / 'photos').iterdir()), sorted([photo_name, print_b]))
-        self.assertEqual((archive / 'photos' / print_b).read_bytes(), b'not a picture at all')
+        self.assertEqual(sorted(p.name for p in (archive / 'photos' / '_from-archive').iterdir()), sorted([photo_name, print_b]))
+        self.assertEqual((archive / 'photos' / '_from-archive' / print_b).read_bytes(), b'not a picture at all')
         self.assertEqual(keywords.get(print_b), sid)
         files = read_record(next((archive / 'sources').rglob('*.md')))['meta']['files']
-        self.assertIn({'file': f'photos/{print_b}', 'role': 'front', 'copy': 'b'},
+        self.assertIn({'file': f'photos/_from-archive/{print_b}', 'role': 'front', 'copy': 'b'},
                       [{k: f[k] for k in ('file', 'role', 'copy') if k in f} for f in files])
 
     def _file_named_photo_twice(self, name: str, first: bytes, second: bytes):
@@ -862,7 +862,7 @@ class SharedPhotoTestCase(unittest.TestCase):
 
             def keywords(path):
                 p = Path(path)
-                return [f'SOURCE: {sid}'] if sid and p.parent == library and p.name == photo_name else []
+                return [f'SOURCE: {sid}'] if sid and p.parent == library / '_from-archive' and p.name == photo_name else []
 
             def process_folder(n: str, picture: bytes | None):
                 staging = tmp / ('staging' + n)
@@ -899,7 +899,7 @@ class SharedPhotoTestCase(unittest.TestCase):
                 folder, refusal = process_folder('2', larger(b'second version'))
                 self.assertIn(f'front:b`, then delete the folder {_rel_posix(folder, archive)}', refusal)
                 self.assertEqual(follow(refusal), EXIT_CLEAN, refusal)
-                self.assertTrue((library / f'ancestry-{PHOTO_MEDIA_ID}-photo-b.jpg').is_file())
+                self.assertTrue((library / '_from-archive' / f'ancestry-{PHOTO_MEDIA_ID}-photo-b.jpg').is_file())
                 # Not deleted yet: processing it again says why, plainly.
                 try:
                     process.process_bundle(archive, config, folder, source_date=None, dry_run=False)
@@ -915,7 +915,7 @@ class SharedPhotoTestCase(unittest.TestCase):
                 folder3, refusal3 = process_folder('3', larger(b'third version'))
                 self.assertIn('front:c`', refusal3)
                 self.assertEqual(follow(refusal3), EXIT_CLEAN, refusal3)
-            self.assertEqual(sorted(p.name for p in library.iterdir()),
+            self.assertEqual(sorted(p.name for p in (library / '_from-archive').iterdir()),
                              sorted([photo_name, f'ancestry-{PHOTO_MEDIA_ID}-photo-b.jpg',
                                      f'ancestry-{PHOTO_MEDIA_ID}-photo-c.jpg']))
             files = read_record(next((archive / 'sources').rglob('*.md')))['meta']['files']

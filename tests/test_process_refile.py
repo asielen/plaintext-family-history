@@ -222,16 +222,62 @@ class ProcessRefileTestCase(unittest.TestCase):
         rec = read_record(record)
         self.assertEqual(rec['meta']['files'][0]['file'], 'photos/1880s/campaign-card.jpg')
 
-    def test_doc_to_photo_missing_dest_refused(self) -> None:
+    def test_doc_to_photo_without_dest_files_into_the_filing_folder(self) -> None:
+        # Without --dest the photo goes into the library's filing folder,
+        # `_from-archive` by default, never loose at the library's top.
+        self._install_photo_store()
+        asset, record = self._write_doc_source()
+
+        rc, out, err = self._run_captured([SID, '--to', 'photos'])
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertFalse(asset.exists())
+        moved = self.archive / 'photos' / '_from-archive' / 'campaign-card.jpg'
+        self.assertTrue(moved.is_file())
+        rec = read_record(record)
+        self.assertEqual(rec['meta']['files'][0]['file'],
+                         'photos/_from-archive/campaign-card.jpg')
+        self.assertIn('_from-archive in your photo library', out)
+        self.assertIn('--dest', out)
+
+    def test_doc_to_photo_without_dest_uses_the_setting(self) -> None:
+        self._install_photo_store()
+        self._write_doc_source()
+        cfg = self.archive / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8') + 'photos_filing_folder: Filed\n',
+                       encoding='utf-8')
+
+        rc, _out, err = self._run_captured([SID, '--to', 'photos'])
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertTrue((self.archive / 'photos' / 'Filed' / 'campaign-card.jpg').is_file())
+
+    def test_doc_to_photo_with_a_bad_setting_is_refused(self) -> None:
         self._install_photo_store()
         asset, _record = self._write_doc_source()
+        cfg = self.archive / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8') + 'photos_filing_folder: ../outside\n',
+                       encoding='utf-8')
+        before = self._snapshot_tree(self.archive)
 
         rc, _out, err = self._run_captured([SID, '--to', 'photos'])
 
         self.assertEqual(rc, EXIT_FAILURE)
+        self.assertIn('photos_filing_folder', err)
         self.assertIn('--dest', err)
-        self.assertIn('1880s', err)  # the message ships an example
         self.assertTrue(asset.exists(), 'a refusal must move nothing')
+        self.assertEqual(self._snapshot_tree(self.archive), before)
+
+    def test_doc_to_photo_dry_run_makes_no_filing_folder(self) -> None:
+        self._install_photo_store()
+        self._write_doc_source()
+        before = self._snapshot_tree(self.archive)
+
+        rc, out, err = self._run_captured([SID, '--to', 'photos', '--dry-run'])
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertIn('photos/_from-archive/campaign-card.jpg', out)
+        self.assertEqual(self._snapshot_tree(self.archive), before)
 
     def test_doc_to_photo_dest_escapes_refused(self) -> None:
         self._install_photo_store()

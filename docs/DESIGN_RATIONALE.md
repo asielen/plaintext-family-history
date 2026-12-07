@@ -39,6 +39,7 @@ Contents:
 29. A newspaper names its paper in a field of its own
 30. Who shares records: left out, not greyed out
 31. The family tree's step-family comes from the parent ties
+32. New photos go into one folder of the library
 
 ---
 
@@ -657,3 +658,18 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 - **Only children the dates prove were alive during the marriage**, the rule the family sentences use for "Stepmother of". Most children in a young archive have no dates, so the tree would leave out a widower's children; the tree draws the family, and the dashed boxes say how it is joined. It leaves out only a child the dates rule out.
 - **A middle husband's or wife's other family in the line.** Between two marriages it would read as part of the next one, so it sits in the row under the line.
+
+---
+
+## 32. New photos go into one folder of the library
+
+**The rule.** A photo the archive files into the photo library with no folder named goes into one folder, `_from-archive/` unless `fha.yaml`'s `photos_filing_folder:` names another (SPEC §12.1). `--dest` still chooses any folder, and a `--more` photo joins its primary's folder. A bad setting refuses the filing and names the fix. Tools never move a photo within the library once it is filed (refile's correction across the roots aside).
+
+**Why.** The library is the owner's, arranged in a photo program. Photos filed at its top pile up among the folders he made and are hard to tell apart from his own; one folder shows him what the archive added and leaves the top as he keeps it. He sorts from there in his photo program, and `fha reconcile` re-ties what he moves.
+
+**Rejected.**
+
+- **The library's top.** Loose photos pile up there with nothing to show which the archive filed.
+- **A folder per year or per inbox folder.** That invents an arrangement of a library the owner arranges himself.
+- **Moving the photos already at the top.** Tools never move a filed photo within the library; the owner moves them in his photo program.
+- **Falling back to the top when the setting is bad.** A photo filed somewhere he did not expect is harder to find than a refusal is to fix.
