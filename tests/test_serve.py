@@ -37,6 +37,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 EXAMPLE = ROOT / 'example-archive'
+THOMAS_PROFILE = ('people/040 Thomas Edward Hartley [Calvin + Ethel + Frances]/'
+                  'hartley__thomas_edward_p-de957bcda1.md')
 
 import serve  # noqa: E402
 import index as index_mod  # noqa: E402
@@ -1648,13 +1650,41 @@ class ReindexAfterTests(_ServeCase):
 
     def test_a_save_that_names_no_source_is_still_read(self):
         # A Result with no source_id and nothing in `changed` (an engine that
-        # does not list what it wrote): the update finds the edited file.
+        # does not list what it wrote): the update finds the edited record
+        # through the path manifest. The record is named, not the first file
+        # a folder walk returns: on Linux that was Thomas's generated view
+        # timeline, which the manifest does not watch by design (#37; `fha
+        # views` keeps its own rows), so an unlisted edit to it is not a
+        # record edit (the next test covers a listed one).
         orig_run_claim = serve.claim.run_claim
-        person = next((self.root / 'people').rglob('*.md'))
+        person = self.root / THOMAS_PROFILE
 
         def fake_run_claim(*a, **kw):
             person.write_bytes(person.read_bytes() + b'\n')
             return serve.Result(ok=True, exit_code=serve.EXIT_CLEAN, data={'status': 'ok'})
+
+        serve.claim.run_claim = fake_run_claim
+        self.addCleanup(setattr, serve.claim, 'run_claim', orig_run_claim)
+        calls = self.counting()
+        s, d, _h = self.post_run(
+            'claim.review', {'claim_id': 'C-0000000000', 'status': 'accepted'}, False)
+        self.assertEqual(s, 200)
+        self.assertTrue(json.loads(d)['ok'])
+        self.assert_targeted(calls)
+
+    def test_a_generated_companion_a_save_lists_is_read(self):
+        # A save that rewrites a generated view (outside the path manifest)
+        # and lists it in `changed`: the update reads it from that list.
+        orig_run_claim = serve.claim.run_claim
+        timeline = self.root / THOMAS_PROFILE.replace(
+            'hartley__thomas_edward_p-', 'hartley__thomas_edward_view_timeline_p-')
+        self.assertTrue(timeline.is_file())
+
+        def fake_run_claim(*a, **kw):
+            timeline.write_bytes(timeline.read_bytes() + b'\n- 1890 - a new line\n')
+            result = serve.Result(ok=True, exit_code=serve.EXIT_CLEAN, data={'status': 'ok'})
+            result.changed = [str(timeline)]
+            return result
 
         serve.claim.run_claim = fake_run_claim
         self.addCleanup(setattr, serve.claim, 'run_claim', orig_run_claim)
