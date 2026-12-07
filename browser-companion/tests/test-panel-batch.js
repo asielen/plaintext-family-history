@@ -2911,6 +2911,23 @@ test('lines an agent adds to a list while it is read are never lost: the list is
   assert.deepStrictEqual(Object.keys(lists), []);
 });
 
+test('a long picked list shows counts only, and at most ten lines not understood', async () => {
+  const p = await openPanel({ url: CALVIN, respond: ancestrySite(), storage: ON });
+  const good = [];
+  for (let i = 0; i < 40; i++) good.push('https://www.ancestry.com/discoveryui-content/view/' + (3000000 + i) + ':90003');
+  const bad = [];
+  for (let i = 0; i < 14; i++) bad.push('not an address ' + i);
+  const input = p.batchEl('lists-file');
+  input.files = [{ name: 'batch-add-long.txt', text: async () => good.concat(bad).join('\n') + '\n' }];
+  await input.fire('change');
+  await until(() => /^Added/.test(listsSay(p)), 'the long list was added');
+  assert.match(listsSay(p), /^Added 40 records \(Ancestry 40\)\./);
+  const detail = p.batchEl('lists-detail').children.map((li) => li.textContent);
+  assert.ok(!detail.some((d) => /ancestry\.com/.test(d)), 'no added address is listed');
+  assert.strictEqual(detail.length, 11, 'ten lines not understood, then a count of the rest');
+  assert.match(detail[10], /and 4 more/);
+});
+
 test('without the archive connection: Check says how, and a picked list file is queued and left for her to delete', async () => {
   const p = await openPanel({ url: CALVIN, respond: ancestrySite(), storage: ON });
   await p.batchEl('lists-check').fire('click');
@@ -2922,11 +2939,12 @@ test('without the archive connection: Check says how, and a picked list file is 
   await until(() => /^Added/.test(listsSay(p)), 'the picked lists were added');
   assert.match(listsSay(p), /^Added 2 records \(Ancestry 2\)\. Skipped 1 listed twice and 1 line not understood/);
   // A picked file still holding a line not understood is kept (Codex PRRT_kwDOS6vm6c7AQPFT).
-  assert.match(listsSay(p), /The panel cannot change the files you pick: the records added are listed below\. Keep batch-add\.txt: fix or save its lines not understood \(listed below\) first\. You can delete more\.json now\./);
+  assert.match(listsSay(p), /The panel cannot change the files you pick\. To have a list trimmed as its records are queued, put it in the download folder \(fha-inbox in your Downloads\) with a name starting batch-add, such as batch-add-hartleys\.txt\. Keep batch-add\.txt: fix or save its lines not understood \(listed below\) first\. You can delete more\.json now\./);
   assert.doesNotMatch(listsSay(p), /delete batch-add\.txt|delete the file/);
   const detail = p.batchEl('lists-detail').children.map((li) => li.textContent);
   assert.ok(detail.some((d) => /not an address/.test(d)));
-  assert.ok(detail.includes('Added: ' + ETHEL));
+  // What was added is a count, never a list of addresses (owner 2026-12-07).
+  assert.ok(!detail.some((d) => /^Added:/.test(d) || d.includes(ETHEL)));
   assert.deepStrictEqual(p.storage.ancBatchLedger.order, ['90001:1000001', '90002:2000001']);
   assert.deepStrictEqual(p.navigations, []);
   // A picked file of notes alone is kept: it is his (second re-audit 2).

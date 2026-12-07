@@ -1302,10 +1302,13 @@
       listsUi.status.className = 'stage-result' + (cls ? ' ' + cls : '');
     }
 
+    // Only lines that need her attention are listed (the ones not
+    // understood); what was added is a count in the status line, so a list
+    // of hundreds of addresses never fills the panel.
     function listDetail(lines) {
       const ul = listsUi.detail;
       ul.textContent = '';
-      const MAX = 200;
+      const MAX = 10;
       for (const line of lines.slice(0, MAX)) el('li', { textContent: line }, ul);
       if (lines.length > MAX) el('li', { textContent: '…and ' + (lines.length - MAX) + ' more.' }, ul);
       ul.style.display = lines.length ? '' : 'none';
@@ -1391,7 +1394,6 @@
       // list file is changed, and the next check queues what is left.
       const names = files.map((f) => f.name).join(', ');
       const added = {};
-      const addedLines = [];
       for (const siteName of Object.keys(fresh)) {
         const list = fresh[siteName];
         const send = list.concat(merge[siteName]);
@@ -1405,7 +1407,6 @@
         const [n] = await apply(siteName, null, [op], true);
         added[siteName] = n;
         inQueue += list.length - n;
-        for (const e of list) addedLines.push('Added: ' + e.address);
       }
       const total = Object.values(added).reduce((a, b) => a + b, 0);
       let text = total
@@ -1464,14 +1465,16 @@
           CB().remainingListText(f.text, p) !== null).map(({ f }) => f.name);
         const done = parsed.filter(({ f, p }) => !p.entries.some((e) => e.error) &&
           CB().remainingListText(f.text, p) === null).map(({ f }) => f.name);
-        text += ' The panel cannot change the files you pick' + (total ? ': the records added are listed below.' : '.');
+        text += ' The panel cannot change the files you pick. To have a list trimmed as its records are' +
+          ' queued, put it in the download folder (fha-inbox in your Downloads) with a name starting' +
+          ' batch-add, such as batch-add-hartleys.txt.';
         if (keep.length) {
           text += ' Keep ' + keep.join(', ') + ': fix or save ' + (keep.length === 1 ? 'its' : 'their') +
             ' lines not understood (listed below) first.';
         }
         if (notes.length) text += ' Keep ' + notes.join(', ') + ': ' + (notes.length === 1 ? 'it still holds' : 'they still hold') + ' your notes.';
         if (done.length) text += ' You can delete ' + done.join(', ') + ' now.';
-        listDetail(bad.concat(addedLines));
+        listDetail(bad);
       }
       listSay(text, bad.length || seenNote ? 'warn' : total ? 'ok' : '');
     }
