@@ -46,7 +46,7 @@ The archive is located only through `archive`. From it the helper reads:
   (external_links, citation) mark it filed with its S-id; a Find a Grave
   memorial a record cites is noted as fagidx: (linked, photos not captured);
 - the capture add-on's download folder: `capture_staging` here, else fha.yaml
-  `capture_staging:`, else ~/Downloads/fha-inbox, plus any `<that>-*` sibling
+  `capture_staging:`, else fha-inbox in the Downloads folder, plus any `<that>-*` sibling
   (chunk folders split off for filing).
 
 A page image (img:, fsimg:, page:) is counted only when a saved image backs
@@ -141,7 +141,7 @@ NAME_RE = re.compile(r'^seen-it-[a-z0-9]{1,16}\.json$')
 CHUNK_CHARS = 200_000  # at most 4 bytes each in UTF-8: under Chrome's 1 MB cap on a reply
 KNOWN_PAGE = 4000
 KNOWN_CACHE_SECONDS = 600
-DEFAULT_STAGING = '~/Downloads/fha-inbox'
+DEFAULT_STAGING_NAME = 'fha-inbox'
 
 SID_RE = re.compile(r'_(S-[0-9a-z]{10})\.json$', re.I)
 NP_ARTICLE_RE = re.compile(r'newspapers\.com/(?:article|clip)/(?:[^/]+/)?(\d+)')
@@ -471,7 +471,7 @@ def _known_folder(guid):
                     (ctypes.c_ubyte * 8)(*u.bytes[8:]))
         out = ctypes.c_wchar_p()
         if ctypes.windll.shell32.SHGetKnownFolderPath(
-                ctypes.byref(fid), 0, None, ctypes.byref(out)) != 0:
+                ctypes.byref(fid), 0x4000, None, ctypes.byref(out)) != 0:   # KF_FLAG_DONT_VERIFY
             return None
         try:
             return Path(out.value) if out.value else None
@@ -482,13 +482,17 @@ def _known_folder(guid):
 
 
 def downloads_dir() -> Path:
-    """The user's Downloads folder, where the browser saves files.
+    """The user's Windows Downloads folder (Chrome saves there unless told otherwise).
 
     On Windows a Downloads folder moved to another drive (Properties >
     Location) is not ~/Downloads, so ask Windows for the Known Folder. A home
     folder pointed somewhere other than the Windows profile (a test, a
     redirected HOME) wins, and so does ~/Downloads off Windows or when Windows
-    cannot answer."""
+    cannot answer. FHA_DOWNLOADS_DIR overrides all of it (the test suite
+    sets it so no test reads the real Downloads folder)."""
+    override = os.environ.get('FHA_DOWNLOADS_DIR')
+    if override:
+        return Path(override)
     home_downloads = Path('~/Downloads').expanduser()
     if sys.platform != 'win32':
         return home_downloads
@@ -501,14 +505,14 @@ def capture_staging(settings, fha_config):
     """The capture add-on's download folder, `~` expanded.
 
     The settings file wins, then fha.yaml `capture_staging:` (the same key
-    `fha capture --ingest` reads), then the default ~/Downloads/fha-inbox.
+    `fha capture --ingest` reads), then fha-inbox in the user's Downloads folder (`downloads_dir`).
     """
     value = settings.get('capture_staging') or fha_config.get('capture_staging')
     if value:
         return _expand(value)
     # The default follows the real Downloads folder (a moved Downloads on
     # Windows is not ~/Downloads), where the capture add-on saves.
-    return downloads_dir() / 'fha-inbox'
+    return downloads_dir() / DEFAULT_STAGING_NAME
 
 
 def scan_folders(settings, data_dir=None, use_yaml=True):

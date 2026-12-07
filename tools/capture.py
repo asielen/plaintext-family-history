@@ -1309,7 +1309,7 @@ def _ingest_bundle_folder(
 # Where the browser companion (and the bookmarklet / native host) drop staged
 # bundles when nothing reroutes the browser's downloads. `--ingest` sweeps from
 # here into the archive's real `inbox/` - the one sanctioned move at intake.
-_DEFAULT_STAGING = '~/Downloads/fha-inbox'
+_DEFAULT_STAGING_NAME = 'fha-inbox'   # inside the Downloads folder
 # Swept bundles are *parked* here, never hard-deleted (never-lose-the-human's-work).
 _INGESTED_DIRNAME = '.ingested'
 
@@ -1434,7 +1434,7 @@ def _resolve_staging_dir(staging_arg: str | None, fha_config: dict) -> Path:
         return Path(str(configured)).expanduser().resolve()
     # The default follows the real Downloads folder (a moved Downloads on
     # Windows is not ~/Downloads), where the add-on saves its bundles.
-    return (downloads_dir() / 'fha-inbox').resolve()
+    return (downloads_dir() / _DEFAULT_STAGING_NAME).resolve()
 
 
 def _iter_bundles(staging: Path) -> list[Path]:

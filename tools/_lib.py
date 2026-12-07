@@ -35927,7 +35927,7 @@ def _known_folder(guid):
                     (ctypes.c_ubyte * 8)(*u.bytes[8:]))
         out = ctypes.c_wchar_p()
         if ctypes.windll.shell32.SHGetKnownFolderPath(
-                ctypes.byref(fid), 0, None, ctypes.byref(out)) != 0:
+                ctypes.byref(fid), 0x4000, None, ctypes.byref(out)) != 0:   # KF_FLAG_DONT_VERIFY
             return None
         try:
             return Path(out.value) if out.value else None
@@ -35938,13 +35938,17 @@ def _known_folder(guid):
 
 
 def downloads_dir() -> Path:
-    """The user's Downloads folder, where the browser saves files.
+    """The user's Windows Downloads folder (Chrome saves there unless told otherwise).
 
     On Windows a Downloads folder moved to another drive (Properties >
     Location) is not ~/Downloads, so ask Windows for the Known Folder. A home
     folder pointed somewhere other than the Windows profile (a test, a
     redirected HOME) wins, and so does ~/Downloads off Windows or when Windows
-    cannot answer."""
+    cannot answer. FHA_DOWNLOADS_DIR overrides all of it (the test suite
+    sets it so no test reads the real Downloads folder)."""
+    override = os.environ.get('FHA_DOWNLOADS_DIR')
+    if override:
+        return Path(override)
     home_downloads = Path('~/Downloads').expanduser()
     if sys.platform != 'win32':
         return home_downloads

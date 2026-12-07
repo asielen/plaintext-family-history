@@ -4,6 +4,7 @@ On Windows a Downloads folder moved to another drive is not ~/Downloads, so
 `fha capture --ingest`, the batch list check and Seen It used to look in a
 folder that did not exist and never found the add-on's bundles or lists.
 """
+import os
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,20 @@ import seenit_host  # noqa: E402
 
 
 class DownloadsFolderTests(unittest.TestCase):
+
+    def setUp(self):
+        # conftest points FHA_DOWNLOADS_DIR at a scratch folder; these tests
+        # check the real lookup, so lift it for each test.
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop('FHA_DOWNLOADS_DIR', None)
+
+    def test_the_override_wins(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.environ['FHA_DOWNLOADS_DIR'] = d
+            self.assertEqual(_lib.downloads_dir(), Path(d))
+            self.assertEqual(seenit_host.downloads_dir(), Path(d))
 
     def test_off_windows_it_is_home_downloads(self):
         with mock.patch.object(sys, 'platform', 'linux'):

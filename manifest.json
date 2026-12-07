@@ -503,7 +503,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-json.js",
       "category": "operating",
-      "sha256": "14538c44a29d3304a50137795faaac73ffc6beefec3bd93b74c184633aabf949",
+      "sha256": "f93c40af80c26f25e4f977f1845b8ce6a898f3438a07249e2538c125f6246d74",
       "spec_version": "2.65",
       "src": "browser-companion/src/lib/capture-json.js"
     },
@@ -755,7 +755,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "dc77292fa0c9c277e7ceda98194691036066abedc2a03d874e5bf7d4e7e8bc00",
+      "sha256": "8f94e697f5ca553e2352d72dac72d3b86b77e0994b2e2053f27c48e099815c35",
       "spec_version": "2.65",
       "src": "tools/_lib.py"
     },
@@ -776,7 +776,7 @@
     {
       "path": ".fha/tools/capture.py",
       "category": "operating",
-      "sha256": "35171daec4b9a38a4d47a41854a1f23f813cfa6ad76f16a09af7d577ad69038f",
+      "sha256": "867840fea60d3cc7df745e7965d80ae82682a25cd647eb9c330f8b971e268362",
       "spec_version": "2.65",
       "src": "tools/capture.py"
     },
