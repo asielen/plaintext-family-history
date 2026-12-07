@@ -5748,7 +5748,6 @@ def _file_line_count(text: str) -> int:
 def _validate_dest_subpath(root: Path, dest: str, root_label: str,
                            fha_config: dict | None = None,
                            inbox_root: Path | None = None,
-                           file_names: list[str] | None = None,
                            what: str = '--dest') -> Path:
     """Validate a `--dest SUBPATH` and return the directory it names under `root`.
 
@@ -6397,8 +6396,7 @@ def process_refile(
         if dest:
             dest_dir = _validate_dest_subpath(
                 photos_root, dest, _PHOTO_DIR, fha_config,
-                inbox_root=resolve_path('inbox', fha_config, archive_root),
-                file_names=[new_name])
+                inbox_root=resolve_path('inbox', fha_config, archive_root))
         else:
             # No folder named: the library's filing folder, as for a photo
             # filed out of the inbox. The owner sorts it from there.
@@ -7204,18 +7202,6 @@ one transaction. Reorganizing within a root is not this command: move files
 freely and run `fha reconcile`. Preview with --dry-run first."""
 
 
-def _dest_file_names(target: Path) -> list[str]:
-    """The photo names `--dest` would file, for the `photos_ignore:` check:
-    a bundle folder's pictures, a stub's companion files, or the file itself."""
-    if target.is_dir():
-        return sorted(p.name for p in target.iterdir() if p.is_file() and _is_photo_ext(p))
-    if _is_sidecar_path(target):
-        stem = target.name[:-len('.notes.md')]
-        return sorted(p.name for p in target.parent.iterdir()
-                      if p.is_file() and p.stem == stem and p != target)
-    return [target.name]
-
-
 def _triage_folder_refusal(
     archive_root: Path, fha_config: dict, folder: Path, *, dest: str | None,
     source_type: str | None = None,
@@ -7648,8 +7634,7 @@ def _run_process(args: argparse.Namespace) -> int:
         try:
             photo_dest_dir = _validate_dest_subpath(
                 resolve_path(_PHOTO_DIR, fha_config, archive_root), dest, _PHOTO_DIR,
-                fha_config, inbox_root=resolve_path('inbox', fha_config, archive_root),
-                file_names=_dest_file_names(file_path))
+                fha_config, inbox_root=resolve_path('inbox', fha_config, archive_root))
         except ProcessError as e:
             print(f'ERROR: {e}', file=sys.stderr)
             return EXIT_ERRORS
