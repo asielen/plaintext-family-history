@@ -18,7 +18,7 @@ Nothing here is a disaster. Your archive is plain files, you have backups, and m
 
 ## Have the index catch up by itself every night (optional)
 
-**Why.** When you edit a record by hand (in Notepad, Obsidian or a file browser), search and the timelines see the change only once the index catches up. `fha index --changed` re-reads just the files added, edited or deleted since the last update, so it is quick. Your computer can run it every night for you.
+**Why.** When you edit a record by hand (in Notepad, Obsidian or a file browser), search and the timelines see the change only once the index catches up. `fha index --changed` re-reads just the files added, edited or deleted since the last update, so it is quick. Now and then a quick update leaves something for a full rebuild (two files with the same id, say), which takes minutes on a big archive; `fha lint` counts what is waiting. Your computer can run `fha index --catch-up` every night for you: it does the quick update, or the full rebuild when something is waiting for one, while you sleep.
 
 **The easy way.** Run `fha index --schedule-help` in your archive folder. It prints the steps below with your own archive's folder filled in. It sets nothing up itself.
 
@@ -31,7 +31,7 @@ Nothing here is a disaster. Your archive is plain files, you have backups, and m
 5. Choose **Start a program** and click **Next**.
 6. Fill in the three boxes, using your archive's folder in place of `D:\Genealogy\Family Archive`:
    - **Program/script:** `"D:\Genealogy\Family Archive\fha.cmd"` (with the quotation marks)
-   - **Add arguments:** `index --changed --no-wait`
+   - **Add arguments:** `index --catch-up --no-wait`
    - **Start in:** `D:\Genealogy\Family Archive` (no quotation marks)
 7. Click **Next**, then **Finish**.
 
@@ -40,14 +40,14 @@ If the computer is often off or asleep at that time, right-click the task in the
 **Mac or Linux (cron).** Open Terminal, run `crontab -e`, paste this line at the end with your archive's folder in place of the one shown, then save and close:
 
 ```
-30 2 * * * cd "/Users/you/Family Archive" && ./fha index --changed --no-wait >/dev/null 2>&1
+30 2 * * * cd "/Users/you/Family Archive" && ./fha index --catch-up --no-wait >/dev/null 2>&1
 ```
 
 That runs it every night at 2:30 a.m. If it never seems to run, use the line `fha index --schedule-help` prints instead: it also tells cron where your Python is. On a Mac, an archive in Documents or Desktop also needs cron to have Full Disk Access (System Settings, Privacy & Security, Full Disk Access; click **+**, press Command+Shift+G and type `/usr/sbin/cron`).
 
 **When another command is running.** `--no-wait` means that if another fha command is working on the archive at that moment (a website build you left running, say), the nightly run does nothing that night instead of waiting in line. The next night picks up every change.
 
-**How to check it ran.** Run `fha doctor`. Its `index` line says `fresh` when the index has caught up with your files. On Windows, the **Task Scheduler Library** also shows the task's **Last Run Result**: `(0x0)` means it ran; `(0x1)` means it ran but something in a record needs a look, and running `fha index` yourself names it; `(0x3)` means it was skipped or could not start, and running `fha index --changed --no-wait` yourself says why.
+**How to check it ran.** Run `fha doctor`. Its `index` line says `fresh` when the index has caught up with your files. On Windows, the **Task Scheduler Library** also shows the task's **Last Run Result**: `(0x0)` means it ran; `(0x1)` means it ran but something in a record needs a look, and running `fha index` yourself names it; `(0x3)` means it was skipped or could not start, and running `fha index --catch-up --no-wait` yourself says why. A task set up earlier with `--changed` still works; change it to `--catch-up` to have the full rebuild happen overnight too.
 
 **How to turn it off.** On Windows, right-click the task in the **Task Scheduler Library** and choose **Disable** (or **Delete**). On a Mac or Linux, run `crontab -e` and delete the line.
 

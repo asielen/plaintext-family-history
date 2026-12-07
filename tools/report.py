@@ -189,6 +189,7 @@ from _lib import (
     normalize_id,
     id_type_of,
     open_index_db,
+    index_pending_note,
     parse_questions,
     question_priority,
     question_state,
@@ -2572,6 +2573,11 @@ def run_report(
     # the ones a full rebuild gives (a rebuild took minutes on a big archive).
     index_result = index.refresh_index(archive_root, fha_config)
     archive_notes = [m.text for m in index_result.messages]
+    # Records a quick update left for a full rebuild (#699): the answers
+    # below may be out of date for them, so the report says so first.
+    pending_note = index_pending_note(archive_root)
+    if pending_note:
+        archive_notes.insert(0, pending_note)
     photo_scan_error: str | None = None
     photo_scan_notes: list[str] = []
     try:

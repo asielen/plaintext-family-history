@@ -117,11 +117,15 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
   fha index --changed --dry-run
                              List what would be re-read, and why
   fha index --source S-xxxx  Update just one source (older form)
-  fha index --schedule-help  Show how to have --changed run by itself every
+  fha index --catch-up       --changed, or a full rebuild when a quick update
+                             left something waiting for one (the nightly task)
+  fha index --schedule-help  Show how to have --catch-up run by itself every
                              night, with this archive's folder filled in
 
-A place, fha.yaml or a tools update still needs a full rebuild; a targeted
-update does one instead when it meets one, and says why.
+A quick update reads places and fha.yaml too. What it cannot settle (two
+files with one id, a folder that will not open) it notes for the next full
+rebuild and says so; `fha lint` counts what is waiting. Only an index from
+other tools, or none, is rebuilt whole at once.
 
 The commands that edit records (fha claim, person, confirm, source, event,
 process, stubs) update the index themselves as they write. Run
@@ -135,6 +139,7 @@ The index is a disposable cache, always rebuildable from your files.
 | `[id ...]` | Update just these records (person, source, claim or event ids) and the records that name them |
 | `--root` `PATH` | Archive root |
 | `--changed` | Update every record file added, edited or deleted since the last update |
+| `--catch-up` | Like --changed, but rebuild everything when an earlier quick update left something waiting for a full rebuild (for the nightly task) |
 | `--dry-run` | With ids or --changed: list what would be re-read and why, and change nothing |
 | `--source` `s-id` | Upsert only this source (incremental mode) |
 | `-v`, `--verbose` | Show progress, or with ids or --changed, each file re-read |

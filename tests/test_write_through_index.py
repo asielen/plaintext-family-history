@@ -351,19 +351,29 @@ class WriteCommandsKeepTheIndexFresh(_ArchiveCase):
         self.assert_fresh()
 
 
-class PlacesStayWithAFullRebuild(_ArchiveCase):
-    """places.yaml is read only by a full rebuild, which takes minutes on a
-    large archive: a place write keeps the reminder instead of starting one."""
+class PlacesAreReadWithoutAFullRebuild(_ArchiveCase):
+    """A place write is read by the index in the same run (#699): the place
+    list is read again whole, and the records naming a place whose names
+    changed with it, with no full rebuild (minutes on a large archive)."""
 
-    def test_confirm_place_keeps_the_reminder(self) -> None:
-        before = index_table_rows(self.root / '.cache' / 'index.sqlite')
+    def test_confirm_place_brings_the_index_up_to_date(self) -> None:
         rc, out = self.run_fha('confirm', 'place', CENSUS_RESIDENCE,
                                '--name', 'Fairview Township')
         self.assertNotEqual(rc, EXIT_FAILURE, out)
-        self.assertIn('run `fha index`', out)
-        self.assertNotIn(WRITE_THROUGH_DONE_TEXT, out)
-        self.assertEqual(before, index_table_rows(self.root / '.cache' / 'index.sqlite'))
-        self.assertFalse(index_is_fresh(self.root))
+        self.assertIn(WRITE_THROUGH_DONE_TEXT, out)
+        self.assertNotIn('run `fha index`', out)
+        assert_matches_full_rebuild(self, self.root, load_fha_yaml(self.root))
+
+    def test_places_note_and_set_bring_the_index_up_to_date(self) -> None:
+        for args in (('places', 'note', 'l-7c1a9f4e22', '--text', 'The depot burned in 1901.'),
+                     ('places', 'set', 'l-7c1a9f4e22', '--aka', 'Fair View')):
+            with self.subTest(args[1]):
+                rc, out = self.run_fha(*args)
+                self.assertNotEqual(rc, EXIT_FAILURE, out)
+                self.assertIn(WRITE_THROUGH_DONE_TEXT, out)
+                self.assertNotIn('run `fha index`', out)
+                self.assertTrue(index_is_fresh(self.root))
+        assert_matches_full_rebuild(self, self.root, load_fha_yaml(self.root))
 
 
 class NothingWaitsOrRebuilds(_ArchiveCase):

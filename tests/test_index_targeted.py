@@ -26,7 +26,10 @@ sys.path.insert(0, str(REPO / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import index  # noqa: E402
-from _lib import EXIT_FAILURE, index_manifest_path, load_fha_yaml  # noqa: E402
+from _lib import (  # noqa: E402
+    EXIT_FAILURE, index_manifest_path, load_fha_yaml, pending_rebuild_path,
+    pending_rebuild_read,
+)
 from index_equivalence import (  # noqa: E402
     assert_matches_full_rebuild, index_is_fresh, index_table_rows,
 )
@@ -265,15 +268,72 @@ class TargetedIndexTests(unittest.TestCase):
         self.assertIn('notes/questions.md', reread)
         self.assert_equivalent()
 
-    def test_place_edit_falls_back_to_a_full_rebuild(self) -> None:
+    # ── Places and settings, read without a full rebuild (#699) ─────────────
+
+    def test_place_edits_are_read_without_a_full_rebuild(self) -> None:
+        places = self.root / 'places/places.yaml'
+        edits = {
+            'alternate name added': ('alt_names: [Fairview City]',
+                                     'alt_names: [Fairview City, Fair View]'),
+            'coordinates moved': ('coords: [39.8, -95.6]', 'coords: [39.9, -95.5]'),
+            'place restricted': ('  kind: town\n', '  kind: town\n  restricted: true\n'),
+            'history added': ('    - {period: 1858/1861',
+                              "    - {period: 1870/1880, hierarchy: 'Fairview, Kansas'}\n"
+                              '    - {period: 1858/1861'),
+        }
+        for label, (old, new) in edits.items():
+            with self.subTest(label):
+                _edit(places, old, new)
+                result = self.update(changed=True)
+                self.assertEqual(result.data['mode'], 'targeted')
+                self.assertIn('places/places.yaml', result.data['reread'])
+                self.assertEqual(result.data['deferred'], {})
+                self.assert_equivalent()
+
+    def test_a_renamed_place_rereads_the_records_that_name_it(self) -> None:
+        # The letter's claim names "[[Fairview]]": after the rename that name
+        # means nothing, so the letter is read again, as a rebuild would.
+        _edit(self.root / 'places/places.yaml', '  name: Fairview\n',
+              '  name: Fairview Township\n')
+        result = self.update(changed=True)
+        self.assertIn(LETTER_FILE, result.data['reread'])
+        self.assertIn('it mentions', result.data['reread'][LETTER_FILE])
+        self.assert_equivalent()
+
+    def test_a_place_id_is_read_without_a_full_rebuild(self) -> None:
         _edit(self.root / 'places/places.yaml', 'alt_names: [Fairview City]',
               'alt_names: [Fairview City, Fair View]')
-        result = index.update_index(self.root, self.config, changed=True)
-        self.assertIn('places.yaml', result.data['fallback'])
-        self.assertEqual(result.data['mode'], 'full')
+        result = self.update('l-7c1a9f4e22')
+        self.assertEqual(result.data['reread']['places/places.yaml'], 'you named l-7c1a9f4e22')
         self.assert_equivalent()
-        result = index.update_index(self.root, self.config, ids=['l-7c1a9f4e22'])
-        self.assertIn('place', result.data['fallback'])
+
+    def test_a_place_page_edit_is_read_without_a_full_rebuild(self) -> None:
+        page = self.root / 'places/fairview_l-7c1a9f4e22.md'
+        page.write_bytes(page.read_bytes()
+                         + f'\nThe depot clock stopped in 1901; see [[{THOMAS}]].\n'.encode('utf-8'))
+        result = self.update(changed=True)
+        self.assertIn('places/fairview_l-7c1a9f4e22.md', result.data['reread'])
+        self.assert_equivalent()
+        page.unlink()
+        self.update(changed=True)
+        self.assert_equivalent()
+
+    def test_a_settings_edit_rereads_only_the_sources_whose_files_moved(self) -> None:
+        # fha.yaml reaches the index only through roots: (where each attached
+        # file is looked for). Moving the documents root re-reads the sources
+        # with documents, and their files now read as missing, as a rebuild
+        # finds them.
+        _edit(self.root / 'fha.yaml', '# fha.yaml', '# fha.yaml (edited)')
+        result = self.update(changed=True)
+        self.assertEqual(list(result.data['reread']), ['fha.yaml'])
+        self.assert_equivalent()
+        _edit(self.root / 'fha.yaml', '  documents: documents', '  documents: papers')
+        self.config = load_fha_yaml(self.root)
+        result = self.update(changed=True)
+        moved = [r for r, why in result.data['reread'].items() if 'roots:' in why]
+        self.assertTrue(moved)
+        self.assertTrue(all(r.startswith('sources/') for r in moved))
+        self.assert_equivalent()
 
     # ── Freshness, dry runs and refusals ─────────────────────────────────────
 
@@ -315,10 +375,91 @@ class TargetedIndexTests(unittest.TestCase):
         self.assertIn('tools have changed', result.data['fallback'])
         self.assertEqual(result.data['mode'], 'full')
 
-    def test_two_records_with_one_id_fall_back(self) -> None:
-        shutil.copy(self.root / CODY_FILE, self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md')
+    def test_two_records_with_one_id_wait_for_a_full_rebuild(self) -> None:
+        copy = 'people/stubs/avery__cody2_p-2bwevp9s1c.md'
+        shutil.copy(self.root / CODY_FILE, self.root / copy)
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: F\n# edited')
+        before = index_table_rows(self.root / '.cache' / 'index.sqlite')
         result = index.update_index(self.root, self.config, changed=True)
-        self.assertIn('share the id', result.data['fallback'])
+        self.assertIsNone(result.data['fallback'])
+        self.assertEqual(result.data['deferred'], {copy: index.PENDING_DUPLICATE})
+        # The rest of the update went ahead; the index still has Cody once.
+        self.assertIn(MARGARET_FILE, result.data['reread'])
+        after = index_table_rows(self.root / '.cache' / 'index.sqlite')
+        self.assertEqual([r for r in after['persons'] if r[0] == CODY],
+                         [r for r in before['persons'] if r[0] == CODY])
+        # Removing the original afterwards: the copy, noted earlier, is read
+        # on the next update, so Cody does not drop out of the index.
+        (self.root / CODY_FILE).unlink()
+        result = index.update_index(self.root, self.config, changed=True)
+        self.assertIn(copy, result.data['reread'])
+        self.assertEqual(result.data['deferred'], {})
+        self.assert_equivalent()
+
+    def test_waiting_copies_cost_no_extra_pass(self) -> None:
+        # Five copies wait for a full rebuild. A later save is read in one
+        # pass, however many wait (each used to cost a pass of its own).
+        stubs = sorted((self.root / 'people/stubs').glob('*_p-*.md'))[:5]
+        copies = []
+        for path in stubs:
+            copy = path.with_name('copy-' + path.name)
+            shutil.copy(path, copy)
+            copies.append(copy.relative_to(self.root).as_posix())
+        first = index.update_index(self.root, self.config, changed=True)
+        self.assertEqual(set(first.data['deferred']), set(copies))
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: F\n# edited')
+        real = index._apply_targeted
+        with mock.patch.object(index, '_apply_targeted', side_effect=real) as passes:
+            result = index.update_index(self.root, self.config, changed=True)
+        self.assertEqual(passes.call_count, 1)
+        self.assertEqual(set(result.data['deferred']), set(copies))
+        self.assertEqual(list(result.data['reread']), [MARGARET_FILE])
+
+    def test_a_waiting_copy_is_not_counted_as_read(self) -> None:
+        shutil.copy(self.root / CODY_FILE, self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md')
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: F\n# edited')
+        code, text = self.cli('--changed')
+        self.assertIn('Index updated: re-read 1 file(s).', text)
+
+    def test_catch_up_dry_run_says_it_would_rebuild(self) -> None:
+        shutil.copy(self.root / CODY_FILE, self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md')
+        self.cli('--changed')
+        db = self.root / '.cache' / 'index.sqlite'
+        before = db.read_bytes()
+        code, text = self.cli('--catch-up', '--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn('Would rebuild the whole index, because 1 record or file waits for '
+                      'one. Nothing was changed.', text)
+        self.assertEqual(db.read_bytes(), before)
+        self.assertTrue(pending_rebuild_path(self.root, 'index').is_file())
+
+    def test_a_full_rebuild_clears_what_was_waiting(self) -> None:
+        shutil.copy(self.root / CODY_FILE, self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md')
+        log = pending_rebuild_path(self.root, 'index')
+        index.update_index(self.root, self.config, changed=True)
+        self.assertTrue(log.is_file())
+        code, text = self.cli('--changed')
+        self.assertIn('waits for a full index rebuild', text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.build_index(self.root, self.config)
+        self.assertFalse(log.exists())
+
+    def test_catch_up_rebuilds_only_when_something_waits(self) -> None:
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: F\n# edited')
+        code, text = self.cli('--catch-up')
+        self.assertIn('Index updated', text)
+        shutil.copy(self.root / CODY_FILE, self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md')
+        self.cli('--changed')
+        log = pending_rebuild_path(self.root, 'index')
+        self.assertTrue(log.is_file())
+        code, text = self.cli('--catch-up')
+        self.assertIn('Rebuilt the whole index, because 1 record or file waited for one', text)
+        self.assertFalse(log.exists())
+        log.parent.mkdir(exist_ok=True)
+        log.write_bytes(b'garbage')   # damaged: read as everything waiting
+        code, text = self.cli('--catch-up')
+        self.assertIn('the list of what was waiting was damaged', text)
+        self.assertFalse(log.exists())
 
     def test_paths_a_command_wrote(self) -> None:
         # The call a write command makes: the files it just wrote, a
@@ -353,11 +494,14 @@ class TargetedIndexTests(unittest.TestCase):
         self.assertIn('Nothing was changed.', text)
 
     def test_cli_says_when_it_rebuilds_everything(self) -> None:
-        _edit(self.root / 'fha.yaml', '# fha.yaml', '# fha.yaml (edited)')
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        with conn:
+            conn.execute("UPDATE meta SET value='older' WHERE key='tools_fingerprint'")
+        conn.close()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             index._standalone_main(['--root', str(self.root), '--changed'])
-        self.assertIn('Rebuilt the whole index, because the settings file fha.yaml changed',
+        self.assertIn('Rebuilt the whole index, because the tools have changed',
                       out.getvalue())
 
     def cli(self, *args) -> tuple[int, str]:
@@ -369,9 +513,22 @@ class TargetedIndexTests(unittest.TestCase):
     # ── Review round (#663) ──────────────────────────────────────────────────
 
     def assert_falls_back(self, result, reason: str) -> None:
-        self.assertIsNotNone(result.data['fallback'], 'expected a full rebuild')
-        self.assertIn(reason, result.data['fallback'])
-        self.assert_equivalent()
+        """Two files hold one id (#699): the update finds the copy, leaves
+        the files involved as the index had them, notes them for the next
+        full rebuild instead of running one, and that rebuild clears the
+        note."""
+        self.assertIsNone(result.data['fallback'], 'expected no full rebuild')
+        self.assertTrue(any(reason in why for why in result.data['duplicates']),
+                        result.data['duplicates'])
+        deferred = result.data['deferred']
+        self.assertTrue(deferred)
+        self.assertEqual(set(deferred.values()), {index.PENDING_DUPLICATE})
+        log = pending_rebuild_path(self.root, 'index')
+        _header, entries = pending_rebuild_read(log)
+        self.assertEqual({e for e, _r in entries}, set(deferred))
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.build_index(self.root, self.config)
+        self.assertFalse(log.exists())
 
     def test_dry_run_leaves_the_index_file_untouched(self) -> None:
         # A preview must not touch the file `photoindex` and the freshness
@@ -382,7 +539,7 @@ class TargetedIndexTests(unittest.TestCase):
         self.update(MARGARET, dry_run=True)
         self.assertEqual((db.read_bytes(), db.stat().st_mtime_ns), before)
 
-    def test_a_copied_source_keeping_its_id_falls_back(self) -> None:
+    def test_a_copied_source_keeping_its_id_waits_for_a_full_rebuild(self) -> None:
         # A source record copied by hand as the start of a new one, its id
         # left in place: the index holds one of the two, and only a full
         # rebuild settles which, so the copy's edit must not take the
@@ -397,7 +554,7 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_falls_back(index.update_index(self.root, self.config, changed=True),
                                'two source records share the id s-3m7k9n2p4q')
 
-    def test_a_copied_person_keeping_its_id_falls_back(self) -> None:
+    def test_a_copied_person_keeping_its_id_waits_for_a_full_rebuild(self) -> None:
         text = (self.root / CODY_FILE).read_text(encoding='utf-8')
         (self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md').write_bytes(
             text.replace('Cody', 'Codie').encode('utf-8'))
@@ -406,7 +563,7 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_falls_back(index.update_index(self.root, self.config, changed=True),
                                'two person records share the id p-2bwevp9s1c')
 
-    def test_a_claim_id_in_two_sources_falls_back(self) -> None:
+    def test_a_claim_id_in_two_sources_waits_for_a_full_rebuild(self) -> None:
         roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
         block = roster[roster.index('- value: Member,'):roster.index('\n- value: Charley')]
         (self.root / 'sources/aaa').mkdir()
@@ -419,7 +576,7 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_falls_back(index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']),
                                'two source records hold the claim id c-4q2p9k3n7m')
 
-    def test_a_working_answer_id_in_two_files_falls_back(self) -> None:
+    def test_a_working_answer_id_in_two_files_waits_for_a_full_rebuild(self) -> None:
         q = self.root / 'notes/questions.md'
         q.write_bytes((q.read_text(encoding='utf-8') + (
             '\n## Q: When did the Hartleys settle in Fairview? (shared copy)\n'
@@ -664,7 +821,7 @@ class TargetedIndexTests(unittest.TestCase):
                          'it now holds h-3f2a8c1d04, which moved here')
         self.assert_equivalent()
 
-    def test_a_copied_id_in_other_yaml_forms_falls_back(self) -> None:
+    def test_a_copied_id_in_other_yaml_forms_waits_for_a_full_rebuild(self) -> None:
         # `id : s-…`, `"id": …` and a claim pasted as a flow mapping are the
         # same id to YAML, so the copy must be found in each form.
         roster = (self.root / ROSTER_FILE).read_text(encoding='utf-8')
@@ -719,7 +876,7 @@ class TargetedIndexTests(unittest.TestCase):
                 .replace('c-4q2p9k3n7m', 'c-4q2p9k3n7x').replace('c-4dx3aydmwk', 'c-4dx3aydmwx')
                 .replace('c-bfsjthr6sy', 'c-bfsjthr6sx').encode('utf-8'))
 
-    def test_a_copy_pasted_after_the_ids_were_noted_falls_back(self) -> None:
+    def test_a_copy_pasted_after_the_ids_were_noted_waits_for_a_full_rebuild(self) -> None:
         self._note_every_file()
         (self.root / 'sources/aaa').mkdir()
         (self.root / 'sources/aaa/roster copy.md').write_bytes(
@@ -728,7 +885,7 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_falls_back(index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']),
                                'two source records share the id s-3m7k9n2p4q')
 
-    def test_a_noted_copy_moved_to_another_folder_falls_back(self) -> None:
+    def test_a_noted_copy_moved_to_another_folder_waits_for_a_full_rebuild(self) -> None:
         # The copy is on disk (not yet indexed) when the ids are noted, then
         # moved: its new path was never noted, so it is read.
         (self.root / 'sources/other/roster copy.md').write_bytes(self._roster_copy())
@@ -739,7 +896,7 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_falls_back(index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']),
                                'two source records share the id s-3m7k9n2p4q')
 
-    def test_a_noted_file_edited_into_a_copy_falls_back(self) -> None:
+    def test_a_noted_file_edited_into_a_copy_waits_for_a_full_rebuild(self) -> None:
         # A file noted without the id gains it later: its time changed, so
         # it is read again.
         self._note_every_file()
@@ -750,7 +907,7 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_falls_back(index.update_index(self.root, self.config, ids=['s-3m7k9n2p4q']),
                                'two source records hold the claim id c-4q2p9k3n7m')
 
-    def test_a_file_written_with_a_copied_id_falls_back(self) -> None:
+    def test_a_file_written_with_a_copied_id_waits_for_a_full_rebuild(self) -> None:
         # The copy is the very file the command wrote.
         self._note_every_file()
         written = self.root / 'sources/other/roster-again_s-3m7k9n2p4q.md'
@@ -758,7 +915,7 @@ class TargetedIndexTests(unittest.TestCase):
         self.assert_falls_back(index.update_index(self.root, self.config, paths=[written]),
                                'two source records share the id s-3m7k9n2p4q')
 
-    def test_a_copied_person_after_the_ids_were_noted_falls_back(self) -> None:
+    def test_a_copied_person_after_the_ids_were_noted_waits_for_a_full_rebuild(self) -> None:
         self._note_every_file()
         text = (self.root / CODY_FILE).read_text(encoding='utf-8')
         (self.root / 'people/aaa').mkdir()
@@ -897,10 +1054,11 @@ def _files_declaring_by_reading(root: Path, top: str, ids) -> dict:
 
 class ReportRefreshTests(unittest.TestCase):
     """`fha report` brings the index up to date with `index.refresh_index`:
-    only the records changed since the index last read them, unless a full
-    rebuild would print a warning (the report shows it at the top, every
-    run, until the file is fixed). Each test checks the index against a
-    full rebuild and the warnings against the ones a rebuild gives."""
+    only the records changed since the index last read them, plus the files
+    a full rebuild would warn about, read again every time so the report
+    shows the rebuild's notes at the top until the file is fixed (#699: no
+    full rebuild for that). Each test checks the index against a full
+    rebuild and the warnings against the ones a rebuild gives."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -924,14 +1082,9 @@ class ReportRefreshTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def may_warn(self) -> str | None:
-        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
-        try:
-            row = conn.execute('SELECT value FROM meta WHERE key=?',
-                               (index._MAY_WARN_KEY,)).fetchone()
-        finally:
-            conn.close()
-        return row[0] if row else None
+    def warn_files(self) -> list[str] | None:
+        """The files the index says a full rebuild would warn about."""
+        return index._index_warn_files(self.root / '.cache' / 'index.sqlite')
 
     def refresh(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -950,7 +1103,7 @@ class ReportRefreshTests(unittest.TestCase):
               '- value: [Margaret writes from Fairview')
 
     def test_clean_archive_rereads_only_the_edited_record(self) -> None:
-        self.assertEqual(self.may_warn(), '0')
+        self.assertEqual(self.warn_files(), [])
         self.add_birth()
         result = self.refresh()
         self.assertEqual(result.data['mode'], 'targeted')
@@ -965,19 +1118,21 @@ class ReportRefreshTests(unittest.TestCase):
     def test_a_place_warning_repeats_on_every_refresh(self) -> None:
         places = self.root / 'places' / 'places.yaml'
         _edit(places, 'coords: [39.8, -95.6]', 'coords: "39.8, -95.6"')
-        first = self.refresh()       # places.yaml changed: a full rebuild
-        self.assertEqual(first.data['mode'], 'full')
+        first = self.refresh()       # places.yaml changed: read again, no rebuild
+        self.assertEqual(first.data['mode'], 'targeted')
         self.assertTrue(first.messages)
-        self.assertEqual(self.may_warn(), '1')
+        self.assertEqual(self.warn_files(), ['places/places.yaml'])
         again = self.refresh()       # nothing changed, and still the warning
-        self.assertEqual(again.data['mode'], 'full')
+        self.assertEqual(again.data['mode'], 'targeted')
         self.assertEqual([m.text for m in again.messages],
                          [m.text for m in first.messages])
+        self.assertEqual([m.text for m in again.messages], self.rebuild_messages())
+        assert_matches_full_rebuild(self, self.root, self.config)
 
     def test_a_broken_record_keeps_its_note_until_it_is_fixed(self) -> None:
         self.break_letter()
         first = self.refresh()
-        self.assertEqual(first.data['mode'], 'full')
+        self.assertEqual(first.data['mode'], 'targeted')
         texts = [m.text for m in first.messages]
         self.assertTrue(any(LETTER_FILE in t for t in texts), texts)
         self.assertEqual(texts, self.rebuild_messages())
@@ -988,7 +1143,7 @@ class ReportRefreshTests(unittest.TestCase):
               '- value: Margaret writes from Fairview')
         fixed = self.refresh()
         self.assertEqual(fixed.messages, [])
-        self.assertEqual(self.may_warn(), '0')
+        self.assertEqual(self.warn_files(), [])
         self.add_birth()
         self.assertEqual(self.refresh().data['mode'], 'targeted')
         assert_matches_full_rebuild(self, self.root, self.config)
@@ -999,27 +1154,28 @@ class ReportRefreshTests(unittest.TestCase):
         self.break_letter()
         with contextlib.redirect_stdout(io.StringIO()):
             index.update_index(self.root, self.config, changed=True)
-        self.assertEqual(self.may_warn(), '1')
+        self.assertEqual(self.warn_files(), [LETTER_FILE])
         result = self.refresh()
-        self.assertEqual(result.data['mode'], 'full')
+        self.assertEqual(result.data['mode'], 'targeted')
         self.assertTrue(any(LETTER_FILE in m.text for m in result.messages))
+        self.assertEqual([m.text for m in result.messages], self.rebuild_messages())
 
     def test_a_source_upsert_that_meets_a_broken_record_marks_the_index(self) -> None:
         self.break_letter()
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(
                 index.upsert_source(self.root, self.config, 's-9w8v7t6s5r'), 'indexed')
-        self.assertEqual(self.may_warn(), '1')
+        self.assertEqual(self.warn_files(), [LETTER_FILE])
 
     def test_an_index_from_older_tools_is_rebuilt(self) -> None:
         conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
         try:
             with conn:
-                conn.execute('DELETE FROM meta WHERE key=?', (index._MAY_WARN_KEY,))
+                conn.execute('DELETE FROM meta WHERE key=?', (index._WARN_FILES_KEY,))
         finally:
             conn.close()
         self.assertEqual(self.refresh().data['mode'], 'full')
-        self.assertEqual(self.may_warn(), '0')
+        self.assertEqual(self.warn_files(), [])
 
     # ── What a rebuild reads outside the record files ────────────────────────
 
@@ -1151,12 +1307,29 @@ class ReportRefreshTests(unittest.TestCase):
             self.refresh()
         return err.getvalue()
 
+    def test_a_file_not_saved_as_utf8_gets_the_rebuilds_note(self) -> None:
+        # A note and a person file saved in another encoding: the report's
+        # banner gives the full rebuild's words, on the refresh that meets
+        # them and every refresh after.
+        (self.root / 'notes' / 'farm.md').write_bytes('Café on Main St.\n'.encode('cp1252'))
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: F\n# Café')
+        path = self.root / MARGARET_FILE
+        path.write_bytes(path.read_text(encoding='utf-8').encode('cp1252'))
+        for attempt in range(2):
+            with self.subTest(attempt), contextlib.redirect_stderr(io.StringIO()):
+                result = self.refresh()
+                self.assertEqual(result.data['mode'], 'targeted')
+                texts = [m.text for m in result.messages]
+                self.assertTrue(any('not saved as UTF-8' in t for t in texts), texts)
+                self.assertEqual(sorted(texts), sorted(self.rebuild_messages()))
+        assert_matches_full_rebuild(self, self.root, self.config)
+
     def test_a_transcript_not_saved_as_utf8_is_warned_about_every_time(self) -> None:
         (self.root / self.CENSUS_TEXT).write_bytes('Café on Main St.\n'.encode('cp1252'))
         for attempt in range(3):
             with self.subTest(attempt):
                 self.assertIn('is not valid UTF-8', self.refresh_stderr())
-        self.assertEqual(self.may_warn(), '1')
+        self.assertEqual(self.warn_files(), [self.CENSUS])
 
     def test_a_source_update_warns_about_its_transcript_and_does_not_fail(self) -> None:
         # `fha index --source` hands upsert_source the four-argument parse
@@ -1173,26 +1346,29 @@ class ReportRefreshTests(unittest.TestCase):
         self.assertEqual(status, 'indexed')
         self.assertIn('is not valid UTF-8', err.getvalue())
         self.assertEqual(parse_errors, [])
-        self.assertEqual(self.may_warn(), '1')
+        self.assertEqual(self.warn_files(), [self.CENSUS])
 
-    def test_a_source_update_that_changes_its_names_makes_the_report_rebuild(self) -> None:
+    def test_a_source_update_that_changes_its_names_is_noted_for_a_full_rebuild(self) -> None:
         # Notes citing the source by a name it gained or lost are not re-read
-        # by the upsert, so the next report must not take the shortcut.
+        # by the upsert (`fha index --source`), so it notes the source for
+        # the next full rebuild instead of leaving the index quietly wrong.
         # A note cites the source by a name it does not have yet; the source
         # then gains that name.
         (self.root / 'notes' / 'census-reading.md').write_bytes(
             b'# Reading the census\n\nSee [[hartleys-in-1880]].\n')
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.refresh().data['mode'], 'targeted')
-        self.assertEqual(self.may_warn(), '0')
+        self.assertEqual(self.warn_files(), [])
         src = self.root / 'sources' / 'census' / '1880-census-fairview-hartley-household_s-4f5f215e60.md'
         _edit(src, 'aliases: [s-4f5f215e60, 1880-census-fairview-hartley]',
               'aliases: [s-4f5f215e60, 1880-census-fairview-hartley, hartleys-in-1880]')
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(index.upsert_source(self.root, self.config, 's-4f5f215e60'), 'indexed')
-        self.assertEqual(self.may_warn(), '1')
-        self.assertEqual(self.refresh().data['mode'], 'full')
-        assert_matches_full_rebuild(self, self.root, self.config)
+        _header, entries = pending_rebuild_read(pending_rebuild_path(self.root, 'index'))
+        self.assertEqual(entries, [(self.CENSUS, index.PENDING_NAMES)])
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.build_index(self.root, self.config)
+        self.assertFalse(pending_rebuild_path(self.root, 'index').exists())
 
     def test_a_places_file_that_will_not_read_is_warned_about_every_time(self) -> None:
         (self.root / 'places' / 'places.yaml').write_bytes(b'name: not a list\n')
@@ -1235,7 +1411,7 @@ class ReportRefreshTests(unittest.TestCase):
 
         with mock.patch('os.scandir', scandir):
             result = self.refresh()
-            self.assertEqual(result.data['mode'], 'full')
+            self.assertEqual(result.data['mode'], 'targeted')
             texts = [m.text for m in result.messages]
             self.assertTrue(any('could not be opened' in t for t in texts), texts)
             self.assertEqual(texts, self.rebuild_messages())

@@ -225,7 +225,9 @@ from _lib import (
     photos_ignore_matcher,
     photos_ignore_patterns,
     pending_rebuild_logs,
+    pending_rebuild_path,
     pending_rebuild_read,
+    INDEX_PENDING_TARGET,
     photo_reconcile_route,
     role_meaning,
     role_near_miss,
@@ -9164,7 +9166,7 @@ def _run_lint_core(
 #   E012, W131  keywords embedded in those files (`--with-exif`).
 #   W137        prose naming a file that is really on disk and unowned.
 _ALWAYS_KEPT_WITH_CHANGED = frozenset(
-    {'W123', 'W128', 'E011', 'E012', 'W131', 'W137', 'W204'})
+    {'W123', 'W128', 'E011', 'E012', 'W131', 'W137', 'W204', 'W205'})
 
 # Files that hold no record but that records anywhere depend on: a change to
 # one can change findings on records git does not see as changed (a mistyped
@@ -9746,6 +9748,9 @@ def run_lint(
     # about the archive as a whole, so `--changed` keeps it too.
     site_findings, site_notes = pending_site_rebuilds(archive_root)
     findings.extend(site_findings)
+    # W205: the same for the index, after quick updates (#699).
+    index_findings, index_notes = pending_index_rebuilds(archive_root)
+    findings.extend(index_findings)
 
     # Sort findings by severity then path
     findings.sort(key=lambda f: (f.code, f.path))
@@ -9795,7 +9800,7 @@ def run_lint(
         exit_code=exit_code,
         data={'n_errors': n_errors, 'n_warnings': n_warnings, 'progress': progress,
               'wc_note': wc_note, 'backlog': backlog, 'leads': leads, 'mintable': mintable,
-              'site_notes': site_notes,
+              'site_notes': site_notes, 'index_notes': index_notes,
               'changed_note': changed_note, 'timings': list(registry.timings.items())},
         messages=[finding_to_message(f) for f in findings],
         changed=changed,
@@ -9894,6 +9899,11 @@ def _cmd_lint(result: Result, archive_root: Path, use_json: bool = False,
         if site_notes:
             print('\nThe family site (informational, not errors):')
             for line in site_notes:
+                print(f'  - {line}')
+        index_notes = data.get('index_notes') or []
+        if index_notes:
+            print('\nThe search index (informational, not errors):')
+            for line in index_notes:
                 print(f'  - {line}')
 
     # --timings: once, after everything, on stderr so it never mixes into
@@ -10073,6 +10083,47 @@ def pending_site_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]]
             notes.append(f'Some pages of the family site in {out} are out of date ({what}); '
                          'run `fha site` when convenient.')
     return findings, notes
+
+
+# A nightly task set up before `--catch-up` runs `fha index --changed`, which
+# never does the full rebuild; this tells its owner how to have it done.
+_CATCH_UP_HINT = (' A nightly task that runs `fha index --changed` can run '
+                  '`fha index --catch-up` instead, to do this overnight.')
+
+
+def pending_index_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]]:
+    """W205: what quick index updates (`fha index --changed`, a write
+    command's catch-up, `fha report`, the workbench) left for a full
+    `fha index`, read from the index's pending-rebuild log
+    (`.cache/pending-rebuild-index.txt`, `_lib.pending_rebuild_*`), #699.
+
+    Returns (findings, notes), at W204's levels: fewer than
+    `PENDING_REBUILD_WARN_AT` records is a note that leaves the exit code
+    alone; from there a warning; from `PENDING_REBUILD_URGENT_AT` (or `*`)
+    a warning to rebuild now. A log that exists but cannot be read is a
+    warning that it is damaged (FAIL CLOSED: it never reads as "nothing
+    waiting"). No log, no word."""
+    path = pending_rebuild_path(archive_root, INDEX_PENDING_TARGET)
+    header, entries = pending_rebuild_read(path)
+    if not entries:
+        return [], []
+    n = len({entry for entry, _reason in entries})
+    everything = any(entry == '*' for entry, _reason in entries)
+    what = 'everything' if everything else f'{n} record{"s" if n != 1 else ""} or file{"s" if n != 1 else ""}'
+    if header.get(PENDING_REBUILD_DAMAGED):
+        return [Finding('W', 'W205', path, (
+            'The list of records waiting for a full index rebuild is damaged, so searches, '
+            'timelines and reports may be out of date: run `fha index` now.'))], []
+    if everything or n >= PENDING_REBUILD_URGENT_AT:
+        return [Finding('W', 'W205', path, (
+            f'The search index is well out of step with your files ({what} wait for a '
+            'full rebuild after quick updates): run `fha index` now.' + _CATCH_UP_HINT))], []
+    if n >= PENDING_REBUILD_WARN_AT:
+        return [Finding('W', 'W205', path, (
+            f'The search index is out of step with your files: {what} wait for a full '
+            'rebuild after quick updates. Run `fha index` soon.' + _CATCH_UP_HINT))], []
+    return [], [f'{what.capitalize()} wait{"s" if n == 1 else ""} for a full index rebuild '
+                'after quick updates; run `fha index` when convenient.' + _CATCH_UP_HINT]
 
 
 def _leads_to_check(registry: Registry) -> list[str]:

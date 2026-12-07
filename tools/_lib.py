@@ -650,10 +650,14 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #
 #    configure_utf8_stdout     - reconfigure stdout to UTF-8 (Windows cp1252 compat)
 #
-#  Pending rebuilds (`fha site --changed` now, the index later; lint W204)
+#  Pending rebuilds (`fha site --changed` and the index's quick updates; lint
+#  W204, W205)
 #    pending_rebuild_path / _read / _add / _clear / _logs - the per-target log
 #                                 of record IDs and paths a quick update left
 #                                 for the next full build (last section)
+#    INDEX_PENDING_TARGET / index_pending_count / index_pending_note /
+#    print_index_pending_note  - the index's log, and the one-line note a
+#                                 reader prints while it holds entries (#699)
 #
 #  Output helpers
 #    EXIT_CLEAN / EXIT_WARNINGS / EXIT_ERRORS / EXIT_FAILURE  - shared exit codes
@@ -4971,7 +4975,6 @@ def open_index_db(
         conn.row_factory = sqlite3.Row
         for table in required_tables:
             conn.execute(f'SELECT 1 FROM {table} LIMIT 1')
-        return conn
     except Exception:
         if conn is not None:
             conn.close()
@@ -4981,6 +4984,10 @@ def open_index_db(
             file=sys.stderr,
         )
         return None
+    # Records a quick update left for the next full rebuild (#699): the
+    # answer still comes, with one line saying it may be out of date.
+    print_index_pending_note(archive_root)
+    return conn
 
 
 def photos_ignore_patterns(fha_config: dict) -> list[str]:
@@ -33964,20 +33971,40 @@ def result_fail(
 # that edit records, the index catches up in the same run, so an agent can go
 # straight on to `fha views` or `fha find` without a "run fha index" detour.
 # The write has already landed when this runs, so nothing here may fail it or
-# make it wait: a missing or older index, a change only a full rebuild reads
-# (places, fha.yaml) and any error all leave the index stale with today's
-# "run `fha index`" reminder, and a busy archive leaves it stale with one line
-# saying how it catches up.
+# make it wait: a missing or older index and any error leave the index stale
+# with today's "run `fha index`" reminder, and a busy archive leaves it stale
+# with one line saying how it catches up. A place or settings change is read
+# like any record (#699); what the update cannot settle waits in the
+# pending-rebuild log for the next full `fha index`, and the line says so.
 
 WRITE_THROUGH_BUSY_TEXT = (
     'The index catches up when you run `fha index --changed` (another fha '
     'command is working on this archive).')
 WRITE_THROUGH_DONE_TEXT = 'The search index is up to date with this change.'
+WRITE_THROUGH_PENDING_TEXT = (
+    'The search index has read this change; some of it waits for a full '
+    '`fha index` (`fha lint` keeps count).')
 WRITE_THROUGH_STOPPED_TEXT = 'Stopped catching up the index; run `fha index --changed`.'
 
 # The record folders a targeted update reads; a write anywhere else (a photo,
 # a document file, the inbox, .cache) leaves the index as it was.
 _WRITE_THROUGH_DIRS = ('people', 'sources', 'notes', 'events')
+
+# The other files the index reads that a write command can change: the place
+# list, a place page, and the settings file.
+_WRITE_THROUGH_OTHER = ('places/places.yaml', 'fha.yaml')
+
+
+def _write_through_reads(rel: str) -> bool:
+    """Whether a targeted index update reads this written file."""
+    parts = rel.split('/')
+    if rel in _WRITE_THROUGH_OTHER:
+        return True
+    if not rel.lower().endswith('.md'):
+        return False
+    if parts[0] == 'places':
+        return len(parts) == 2   # a place page
+    return parts[0] in _WRITE_THROUGH_DIRS and len(parts) > 1
 
 
 def _write_through_rel(path: str | Path, archive_root: Path) -> str | None:
@@ -34030,13 +34057,13 @@ def write_through_index(archive_root: str | Path, command: str,
     path manifest then finds what changed, as `fha index --changed` does,
     which costs a walk of the record folders (seconds on a large archive).
     Returns (status, line to show or None, index warnings):
-      'updated'  the index has read what was written;
+      'updated'  the index has read what was written (the line says when
+                 some of it waits for a full rebuild, #699);
       'busy'     another heavy run holds the archive; the line says how the
                  index catches up;
       'skipped'  nothing to do here: no record file was written, there is no
-                 index yet, it is from older tools, or the change needs a
-                 full rebuild (places, fha.yaml). The caller's own reminder
-                 to run `fha index` stands;
+                 index yet, or it is from older tools. The caller's own
+                 reminder to run `fha index` stands;
       'unchanged' no record file had changed (`written=None` only);
       'stopped'  Ctrl+C during the update; the index is left stale and the
                  line says to run `fha index --changed`;
@@ -34055,13 +34082,8 @@ def write_through_index(archive_root: str | Path, command: str,
                 rels.discard(rel)
                 rels.update(p.relative_to(archive_root).as_posix()
                             for p in folder.rglob('*.md'))
-        records = sorted(r for r in rels if r.lower().endswith('.md')
-                         and r.split('/')[0] in _WRITE_THROUGH_DIRS and '/' in r)
-        needs_full = any(r == 'fha.yaml' or r.split('/')[0] == 'places' for r in rels)
-        if (written is not None and not records) or needs_full:
-            # A place or a settings change reaches every record, and a full
-            # rebuild takes minutes on a large archive: that waits for the
-            # owner's own `fha index`.
+        records = sorted(r for r in rels if _write_through_reads(r))
+        if written is not None and not records:
             return 'skipped', None, []
         db_path = archive_root / '.cache' / 'index.sqlite'
         status, _detail = sqlite_cache_schema_status(
@@ -34094,7 +34116,8 @@ def write_through_index(archive_root: str | Path, command: str,
         return 'skipped', None, []
     if data.get('nothing'):
         return 'unchanged', None, []
-    return 'updated', WRITE_THROUGH_DONE_TEXT, list(outcome.messages)
+    line = WRITE_THROUGH_PENDING_TEXT if data.get('deferred') else WRITE_THROUGH_DONE_TEXT
+    return 'updated', line, list(outcome.messages)
 
 
 def print_index_after_write(archive_root: str | Path, command: str, *,
@@ -35727,7 +35750,7 @@ def place_span_years(lo: int, hi: int) -> str:
 # so `fha lint` (W204) can say how much is waiting and a full build can clear
 # it. The log never holds what changed, only which records: it is a to-do
 # list, not a history. One file per target: `site-<hash of the output
-# folder>` for a site build (`site_changes`), and later `index` for the index.
+# folder>` for a site build (`site_changes`), and `index` for the index (#699).
 #
 # The file is plain text, so a person can read it:
 #     # fha pending rebuild: site
@@ -35841,3 +35864,48 @@ def pending_rebuild_logs(archive_root: str | Path, kind: str) -> list[Path]:
         return sorted(folder.glob(f'{PENDING_REBUILD_PREFIX}{kind}-*.txt'))
     except OSError:
         return []
+
+
+# The index's log (`.cache/pending-rebuild-index.txt`): what a targeted
+# update (`index.update_index`: `fha index --changed`, a write command's
+# catch-up, `fha report`, the workbench) could not settle on its own, for the
+# next full `fha index`, which clears it. Lint W205 reads it.
+INDEX_PENDING_TARGET = 'index'
+
+_INDEX_PENDING_NOTED = False
+
+
+def index_pending_count(archive_root: str | Path) -> tuple[int, bool]:
+    """(how many records or files wait for a full index rebuild, whether the
+    list is damaged). A damaged list counts as everything waiting."""
+    header, entries = pending_rebuild_read(
+        pending_rebuild_path(archive_root, INDEX_PENDING_TARGET))
+    return len({entry for entry, _reason in entries}), bool(header.get(PENDING_REBUILD_DAMAGED))
+
+
+def index_pending_note(archive_root: str | Path) -> str | None:
+    """One plain line for a command that answers from the index while some
+    records wait for a full rebuild, or None when nothing waits."""
+    count, damaged = index_pending_count(archive_root)
+    if damaged:
+        return ('The list of records waiting for a full index rebuild is damaged, so '
+                'some answers may be out of date: run `fha index`.')
+    if not count:
+        return None
+    what = f'{count} record{"s" if count != 1 else ""} or file{"s" if count != 1 else ""}'
+    return (f'{what} still wait{"s" if count == 1 else ""} for a full index rebuild, '
+            'so answers about them may be out of date: run `fha index` when convenient.')
+
+
+def print_index_pending_note(archive_root: str | Path) -> None:
+    """`index_pending_note` on stderr as a NOTE, once per run."""
+    global _INDEX_PENDING_NOTED
+    if _INDEX_PENDING_NOTED:
+        return
+    try:
+        note = index_pending_note(archive_root)
+    except Exception:  # noqa: BLE001 - a note must never stop a read
+        return
+    if note:
+        _INDEX_PENDING_NOTED = True
+        print(f'NOTE: {note}', file=sys.stderr)
