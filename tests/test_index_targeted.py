@@ -396,6 +396,43 @@ class TargetedIndexTests(unittest.TestCase):
         self.assertEqual(result.data['deferred'], {})
         self.assert_equivalent()
 
+    def test_waiting_copies_cost_no_extra_pass(self) -> None:
+        # Five copies wait for a full rebuild. A later save is read in one
+        # pass, however many wait (each used to cost a pass of its own).
+        stubs = sorted((self.root / 'people/stubs').glob('*_p-*.md'))[:5]
+        copies = []
+        for path in stubs:
+            copy = path.with_name('copy-' + path.name)
+            shutil.copy(path, copy)
+            copies.append(copy.relative_to(self.root).as_posix())
+        first = index.update_index(self.root, self.config, changed=True)
+        self.assertEqual(set(first.data['deferred']), set(copies))
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: F\n# edited')
+        real = index._apply_targeted
+        with mock.patch.object(index, '_apply_targeted', side_effect=real) as passes:
+            result = index.update_index(self.root, self.config, changed=True)
+        self.assertEqual(passes.call_count, 1)
+        self.assertEqual(set(result.data['deferred']), set(copies))
+        self.assertEqual(list(result.data['reread']), [MARGARET_FILE])
+
+    def test_a_waiting_copy_is_not_counted_as_read(self) -> None:
+        shutil.copy(self.root / CODY_FILE, self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md')
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: F\n# edited')
+        code, text = self.cli('--changed')
+        self.assertIn('Index updated: re-read 1 file(s).', text)
+
+    def test_catch_up_dry_run_says_it_would_rebuild(self) -> None:
+        shutil.copy(self.root / CODY_FILE, self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md')
+        self.cli('--changed')
+        db = self.root / '.cache' / 'index.sqlite'
+        before = db.read_bytes()
+        code, text = self.cli('--catch-up', '--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn('Would rebuild the whole index, because 1 record or file waits for '
+                      'one. Nothing was changed.', text)
+        self.assertEqual(db.read_bytes(), before)
+        self.assertTrue(pending_rebuild_path(self.root, 'index').is_file())
+
     def test_a_full_rebuild_clears_what_was_waiting(self) -> None:
         shutil.copy(self.root / CODY_FILE, self.root / 'people/stubs/avery__cody2_p-2bwevp9s1c.md')
         log = pending_rebuild_path(self.root, 'index')
@@ -1269,6 +1306,23 @@ class ReportRefreshTests(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.refresh()
         return err.getvalue()
+
+    def test_a_file_not_saved_as_utf8_gets_the_rebuilds_note(self) -> None:
+        # A note and a person file saved in another encoding: the report's
+        # banner gives the full rebuild's words, on the refresh that meets
+        # them and every refresh after.
+        (self.root / 'notes' / 'farm.md').write_bytes('Café on Main St.\n'.encode('cp1252'))
+        _edit(self.root / MARGARET_FILE, 'sex: F', 'sex: F\n# Café')
+        path = self.root / MARGARET_FILE
+        path.write_bytes(path.read_text(encoding='utf-8').encode('cp1252'))
+        for attempt in range(2):
+            with self.subTest(attempt), contextlib.redirect_stderr(io.StringIO()):
+                result = self.refresh()
+                self.assertEqual(result.data['mode'], 'targeted')
+                texts = [m.text for m in result.messages]
+                self.assertTrue(any('not saved as UTF-8' in t for t in texts), texts)
+                self.assertEqual(sorted(texts), sorted(self.rebuild_messages()))
+        assert_matches_full_rebuild(self, self.root, self.config)
 
     def test_a_transcript_not_saved_as_utf8_is_warned_about_every_time(self) -> None:
         (self.root / self.CENSUS_TEXT).write_bytes('Café on Main St.\n'.encode('cp1252'))

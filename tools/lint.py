@@ -10085,6 +10085,12 @@ def pending_site_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]]
     return findings, notes
 
 
+# A nightly task set up before `--catch-up` runs `fha index --changed`, which
+# never does the full rebuild; this tells its owner how to have it done.
+_CATCH_UP_HINT = (' A nightly task that runs `fha index --changed` can run '
+                  '`fha index --catch-up` instead, to do this overnight.')
+
+
 def pending_index_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]]:
     """W205: what quick index updates (`fha index --changed`, a write
     command's catch-up, `fha report`, the workbench) left for a full
@@ -10111,13 +10117,13 @@ def pending_index_rebuilds(archive_root: Path) -> tuple[list[Finding], list[str]
     if everything or n >= PENDING_REBUILD_URGENT_AT:
         return [Finding('W', 'W205', path, (
             f'The search index is well out of step with your files ({what} wait for a '
-            'full rebuild after quick updates): run `fha index` now.'))], []
+            'full rebuild after quick updates): run `fha index` now.' + _CATCH_UP_HINT))], []
     if n >= PENDING_REBUILD_WARN_AT:
         return [Finding('W', 'W205', path, (
             f'The search index is out of step with your files: {what} wait for a full '
-            'rebuild after quick updates. Run `fha index` soon.'))], []
+            'rebuild after quick updates. Run `fha index` soon.' + _CATCH_UP_HINT))], []
     return [], [f'{what.capitalize()} wait{"s" if n == 1 else ""} for a full index rebuild '
-                'after quick updates; run `fha index` when convenient.']
+                'after quick updates; run `fha index` when convenient.' + _CATCH_UP_HINT]
 
 
 def _leads_to_check(registry: Registry) -> list[str]:

@@ -2840,22 +2840,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     if unreadable_dirs:
         unreadable_warnings.append(_unreadable_folders_warning(unreadable_dirs, archive_root))
     if undecodable_files:
-        shown = ', '.join(
-            _archive_relative(p, archive_root) for p in undecodable_files[:5])
-        if len(undecodable_files) > 5:
-            shown += f' and {len(undecodable_files) - 5} more'
-        unreadable_warnings.append(
-            f'{len(undecodable_files)} file(s) are not saved as UTF-8 text, so '
-            f'nothing in them was indexed: {shown}. A note will not be found by '
-            '`fha find --text`; a research log or capture log that will not '
-            'decode loses the searches recorded in it; and a person or source '
-            'record that will not decode is absent from the index entirely - '
-            'off timelines, out of searches and exports, and not counted in any '
-            'report - until it can be read. The file itself is fine and nothing '
-            'was changed - it was written in an older encoding (a Windows editor '
-            'defaults to one, commonly cp1252). Re-save it as UTF-8, then run '
-            '`fha index` again.'
-        )
+        unreadable_warnings.append(_undecodable_files_warning(undecodable_files, archive_root))
 
     # One row per record that would not parse, in walk order, without repeating
     # a file that produced two errors (a broken frontmatter AND a broken claims
@@ -3303,6 +3288,27 @@ def _update_warn_files(conn: sqlite3.Connection, read, warned) -> None:
     _set_meta(conn, _WARN_FILES_KEY, json.dumps(sorted(new)))
 
 
+def _undecodable_files_warning(files, archive_root: Path) -> str:
+    """The rebuild's warning for files not saved as UTF-8 (`build_index`),
+    which a targeted update and `fha report` give word for word."""
+    files = list(files)
+    shown = ', '.join(_archive_relative(p, archive_root) for p in files[:5])
+    if len(files) > 5:
+        shown += f' and {len(files) - 5} more'
+    return (
+        f'{len(files)} file(s) are not saved as UTF-8 text, so '
+        f'nothing in them was indexed: {shown}. A note will not be found by '
+        '`fha find --text`; a research log or capture log that will not '
+        'decode loses the searches recorded in it; and a person or source '
+        'record that will not decode is absent from the index entirely - '
+        'off timelines, out of searches and exports, and not counted in any '
+        'report - until it can be read. The file itself is fine and nothing '
+        'was changed - it was written in an older encoding (a Windows editor '
+        'defaults to one, commonly cp1252). Re-save it as UTF-8, then run '
+        '`fha index` again.'
+    )
+
+
 def _unreadable_folders_warning(folders, archive_root: Path) -> str:
     """The rebuild's warning for folders that would not open (`build_index`)."""
     folders = list(folders)
@@ -3381,15 +3387,17 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
     places = [m for m in result.messages if m.path == 'places/places.yaml' and not m.code]
     parse = [m for m in result.messages if m.code]
     other = [m for m in result.messages if m not in places and m not in parse
-             and 'folder(s) could not be opened' not in m.text]
+             and 'folder(s) could not be opened' not in m.text
+             and 'are not saved as UTF-8 text' not in m.text]
+    # Files not saved as UTF-8: one note in the rebuild's words, the old
+    # capture log (which the update does not read) included.
+    undecodable = [archive_root / f for f in result.data.get('undecodable', [])]
     if capture in warn_files:
-        undecodable: list[Path] = []
         read_capture_log_lines(archive_root, undecodable_file_recorder(undecodable))
-        if undecodable:
-            other.append(Message(level='warning', text=(
-                f'{len(undecodable)} file(s) are not saved as UTF-8 text, so nothing in '
-                f'them was indexed: {capture}. Re-save each as UTF-8, then run '
-                '`fha index`.')))
+    undecodable = list(dict.fromkeys(undecodable))
+    if undecodable:
+        other.append(Message(level='warning',
+                             text=_undecodable_files_warning(undecodable, archive_root)))
     result.messages = (
         places
         + [Message(level='warning', text=format_roots_orphan_warning(item, archive_root),
@@ -4453,19 +4461,19 @@ def _apply_targeted(
     reread: dict[str, str] = {}
     for rel, why in work.items():
         kind, _why_not = _targeted_kind(rel)
-        if kind is None:
-            continue
+        if kind is None or rel in skip:
+            continue   # a file left waiting is not read, so not counted as read
         reread[rel] = why
-        if rel not in skip:
-            by_kind[kind].append(rel)
+        by_kind[kind].append(rel)
     for rels in by_kind.values():
         rels.sort()
     # Each file's time is taken BEFORE it is read: an edit landing mid-run
     # then leaves the file newer than the manifest says, so it reads stale.
-    # Only the files the manifest watches: a links-only file is not one.
+    # Only the files the manifest watches: a links-only file is not one. A
+    # file left waiting counts as read too: the pending log carries it.
     manifest: dict[str, float | None] = {
-        rel: _mtime_or_none(root / rel) for rel in reread
-        if _targeted_kind(rel)[0] != 'links'}
+        rel: _mtime_or_none(root / rel) for rel in work
+        if _targeted_kind(rel)[0] not in (None, 'links')}
     citation_paths: set[str] = set(by_kind['links'])
     deferred: dict[str, str] = {rel: PENDING_DUPLICATE for rel in sorted(skip)}
     read: set[str] = set(reread) - set(skip)
@@ -4751,6 +4759,39 @@ def _apply_targeted(
             'warned': warned, 'read': read, 'deferred': deferred}
 
 
+def _still_shared(archive_root: Path, rel: str) -> bool:
+    """Whether a file noted earlier for sharing an id with another file
+    still does: a person file whose (id, kind) another person file declares,
+    or a source whose id or one of whose claim ids another source declares.
+    Found from the noted id lines (`_files_declaring`), so it costs about a
+    folder listing. A file that is gone, or of another kind, answers False:
+    it is read again (forgotten, if gone), as before."""
+    path = archive_root / rel
+    if not path.is_file():
+        return False
+    kind = _targeted_kind(rel)[0]
+    if kind == 'person':
+        rec = _read_or_none(path)
+        ident = _person_file_identity(path, rec) if rec is not None else None
+        if not ident:
+            return False
+        for other in _files_declaring(archive_root, 'people', {ident[0]}, {rel}):
+            orec = _read_or_none(other)
+            if orec is not None and _person_file_identity(other, orec) == ident:
+                return True
+        return False
+    if kind == 'source':
+        sid, cids = _source_file_ids(path)
+        if not sid:
+            return False
+        for other in _files_declaring(archive_root, 'sources', {sid} | cids, {rel}):
+            osid, ocids = _source_file_ids(other)
+            if osid and (osid == sid or ocids & cids):
+                return True
+        return False
+    return False
+
+
 def _keep_waiting_people_private(conn: sqlite3.Connection, archive_root: Path,
                                  waiting) -> None:
     """FAIL CLOSED for a person file left waiting because another file holds
@@ -4921,21 +4962,26 @@ def _update_index(
     if not work and not citation_paths and not unreadable_records:
         data['nothing'] = True
         return Result(exit_code=EXIT_CLEAN, data=data)
+    skip: set[str] = set()
     if work:
-        # Files left out earlier for sharing an id are tried again whenever
-        # something changed: the other copy may be gone or renumbered now,
-        # and then this file must be read or its record goes missing.
+        # Files left out earlier for sharing an id are looked at again
+        # whenever something changed: the other copy may be gone or
+        # renumbered now, and then this file must be read or its record goes
+        # missing. One that still shares its id is left out from the start
+        # (`_still_shared`, a look at the noted id lines), so waiting copies
+        # never cost the update a second pass, however many there are.
         _header, waiting = pending_rebuild_read(
             pending_rebuild_path(archive_root, INDEX_PENDING_TARGET))
         for entry, why in waiting:
             if why == PENDING_DUPLICATE and _targeted_kind(entry)[0] in _TARGETED_KINDS.values():
+                if _still_shared(archive_root, entry):
+                    skip.add(entry)
                 work.setdefault(entry, 'it shared an id with another file when last read')
 
     parse_warnings: list[tuple[str, str, str]] = []
     undecodable: list[Path] = []
     printed: list[str] = []
     unreadable: list[Path] = list(unreadable_records)
-    skip: set[str] = set()
     duplicates: list[str] = []
     while True:
         del parse_warnings[:], undecodable[:], printed[:]
@@ -5015,12 +5061,10 @@ def _update_index(
                 for text in plan['place_warnings']]
     messages += [Message(level='warning', text=text, code=code, path=rel)
                  for rel, code, text in parse_warnings]
+    data['undecodable'] = [_archive_relative(p, archive_root) for p in undecodable]
     if undecodable:
-        shown = ', '.join(_archive_relative(p, archive_root) for p in undecodable[:5])
-        messages.append(Message(level='warning', text=(
-            f'{len(undecodable)} file(s) are not saved as UTF-8 text, so nothing in '
-            f'them was indexed: {shown}. Re-save each as UTF-8, then run '
-            '`fha index --changed`.')))
+        messages.append(Message(level='warning',
+                                text=_undecodable_files_warning(undecodable, archive_root)))
     folders = list(dict.fromkeys(unreadable))
     data['unreadable_dirs'] = [_archive_relative(p, archive_root) for p in folders]
     if folders:
@@ -5209,15 +5253,21 @@ def _run_index(args: argparse.Namespace) -> int:
 
     if getattr(args, 'catch_up', False):
         waiting, damaged = index_pending_count(archive_root)
-        if (waiting or damaged) and not getattr(args, 'dry_run', False):
+        if waiting or damaged:
+            plural = 's' if waiting != 1 else ''
+            if getattr(args, 'dry_run', False):
+                what = ('the list of what is waiting is damaged' if damaged else
+                        f'{waiting} record{plural} or file{plural} '
+                        f'wait{"s" if waiting == 1 else ""} for one')
+                print(f'Would rebuild the whole index, because {what}. Nothing was changed.')
+                return EXIT_CLEAN
             result = build_index(archive_root, fha_config,
                                  verbose=getattr(args, 'verbose', False))
             warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
             for m in result.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
             what = ('the list of what was waiting was damaged' if damaged else
-                    f'{waiting} record{"s" if waiting != 1 else ""} or '
-                    f'file{"s" if waiting != 1 else ""} waited for one')
+                    f'{waiting} record{plural} or file{plural} waited for one')
             print(f'Rebuilt the whole index, because {what}.')
             return result.exit_code
         args.changed = True

@@ -71,7 +71,12 @@ class PendingIndexLintTests(unittest.TestCase):
         findings, notes = self._lint(dup(1))
         self.assertEqual(findings, [])
         self.assertEqual(notes, ['1 record or file waits for a full index rebuild after '
-                                 'quick updates; run `fha index` when convenient.'])
+                                 'quick updates; run `fha index` when convenient.'
+                                 + lint._CATCH_UP_HINT])
+        # An owner whose nightly task predates --catch-up learns of it.
+        self.assertIn('`fha index --catch-up`', notes[0])
+        for n in (25, 200):
+            self.assertIn('`fha index --catch-up`', self._lint(dup(n))[0][0].message)
         findings, notes = self._lint(dup(24))
         self.assertEqual(findings, [])
         findings, notes = self._lint(dup(25))
