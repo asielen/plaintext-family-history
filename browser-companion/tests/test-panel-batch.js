@@ -2939,7 +2939,7 @@ test('without the archive connection: Check says how, and a picked list file is 
   await until(() => /^Added/.test(listsSay(p)), 'the picked lists were added');
   assert.match(listsSay(p), /^Added 2 records \(Ancestry 2\)\. Skipped 1 listed twice and 1 line not understood/);
   // A picked file still holding a line not understood is kept (Codex PRRT_kwDOS6vm6c7AQPFT).
-  assert.match(listsSay(p), /The panel cannot change the files you pick\. Keep batch-add\.txt: fix or save its lines not understood \(listed below\) first\. You can delete more\.json now\./);
+  assert.match(listsSay(p), /The panel cannot change the files you pick\. To have a list trimmed as its records are queued, put it in the download folder \(fha-inbox in your Downloads\) with a name starting batch-add, such as batch-add-hartleys\.txt\. Keep batch-add\.txt: fix or save its lines not understood \(listed below\) first\. You can delete more\.json now\./);
   assert.doesNotMatch(listsSay(p), /delete batch-add\.txt|delete the file/);
   const detail = p.batchEl('lists-detail').children.map((li) => li.textContent);
   assert.ok(detail.some((d) => /not an address/.test(d)));

@@ -1465,7 +1465,9 @@
           CB().remainingListText(f.text, p) !== null).map(({ f }) => f.name);
         const done = parsed.filter(({ f, p }) => !p.entries.some((e) => e.error) &&
           CB().remainingListText(f.text, p) === null).map(({ f }) => f.name);
-        text += ' The panel cannot change the files you pick.';
+        text += ' The panel cannot change the files you pick. To have a list trimmed as its records are' +
+          ' queued, put it in the download folder (fha-inbox in your Downloads) with a name starting' +
+          ' batch-add, such as batch-add-hartleys.txt.';
         if (keep.length) {
           text += ' Keep ' + keep.join(', ') + ': fix or save ' + (keep.length === 1 ? 'its' : 'their') +
             ' lines not understood (listed below) first.';

@@ -433,7 +433,7 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "ff645a9aa4aefb1c39ab43819a20d0800736324c42f000247c408064609c10cc",
+      "sha256": "bb8037acf5d34667f4bff13c2c9d1341fb51dc0e5558dbbf360acbdbb6d7204d",
       "spec_version": "2.65",
       "src": "browser-companion/src/batch.js"
     },
