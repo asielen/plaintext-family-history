@@ -151,7 +151,7 @@ The engine reads only the HTML it is given; it fetches nothing itself. A front e
 | `--asset FILE` | an image/document to stage, or the saved page HTML to read |
 | `--path PATH` | register a file that must stay exactly where it is (§2.6) |
 | `--note TEXT` | a note to record with `--path` (goes in the stub body) |
-| `--ingest [DIR]` | sweep staged bundles from `DIR` (default: `fha.yaml` `capture_staging:`, else `~/Downloads/fha-inbox`) into the inbox (§6) |
+| `--ingest [DIR]` | sweep staged bundles from `DIR` (default: `fha.yaml` `capture_staging:`, else `fha-inbox` in the Downloads folder) into the inbox (§6) |
 | `--host` / `--install-host [--browser B] [--extension-id ID] [--host-manifest-dir DIR]` | the native-messaging host and its one-time registration (§5.7) |
 | `--dry-run` | preview every write without touching disk |
 
@@ -317,7 +317,7 @@ Turns staged bundles (§3) into inbox shapes (§1).
 fha capture --ingest [DIR] [--dry-run]
 ```
 
-`DIR` is resolved in order: the argument, then `fha.yaml`'s `capture_staging:` (read as a plain path and `~`-expanded; it is not an archive root), then `~/Downloads/fha-inbox/`. For each bundle folder it finds:
+`DIR` is resolved in order: the argument, then `fha.yaml`'s `capture_staging:` (read as a plain path and `~`-expanded; it is not an archive root), then `fha-inbox/` in the user's Downloads folder (on Windows the Known Folder, so a Downloads folder moved to another drive is found; `~/Downloads` elsewhere). For each bundle folder it finds:
 
 1. **Read** `capture.json`, the scrape source, and the listed assets (§3).
 2. **Run the engine** (§2.1) with the scrape source as the HTML and the `capture.json` fields as explicit overrides, exactly as if a human had typed them. The recipe re-detects on the page (overruling a wrong `recipe_hint`), the human's `notes` become the stub body, and `people` carry through as name hints.

@@ -119,6 +119,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     EXIT_CLEAN,
+    downloads_dir,
     SEARCH_LOG_DDL,
     append_research_log_entry,
     SOURCE_CLASS_VALUES,
@@ -1431,7 +1432,9 @@ def _resolve_staging_dir(staging_arg: str | None, fha_config: dict) -> Path:
     configured = fha_config.get('capture_staging')
     if configured:
         return Path(str(configured)).expanduser().resolve()
-    return Path(_DEFAULT_STAGING).expanduser().resolve()
+    # The default follows the real Downloads folder (a moved Downloads on
+    # Windows is not ~/Downloads), where the add-on saves its bundles.
+    return (downloads_dir() / 'fha-inbox').resolve()
 
 
 def _iter_bundles(staging: Path) -> list[Path]:
@@ -2658,7 +2661,7 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
                    help='A note to record with --path (goes in the stub body)')
     p.add_argument('--ingest', nargs='?', const=True, default=False, metavar='DIR',
                    help='Sweep staged capture bundles from DIR (default: the '
-                        'capture_staging folder or ~/Downloads/fha-inbox) into the inbox')
+                        'capture_staging folder or fha-inbox in your Downloads folder) into the inbox')
     p.add_argument('--host', action='store_true',
                    help='Run as the browser native-messaging host (stdin/stdout '
                         'framed JSON); launched by the companion, not by hand')
