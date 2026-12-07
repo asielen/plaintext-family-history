@@ -503,7 +503,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-json.js",
       "category": "operating",
-      "sha256": "14538c44a29d3304a50137795faaac73ffc6beefec3bd93b74c184633aabf949",
+      "sha256": "f93c40af80c26f25e4f977f1845b8ce6a898f3438a07249e2538c125f6246d74",
       "spec_version": "2.65",
       "src": "browser-companion/src/lib/capture-json.js"
     },
@@ -755,7 +755,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "8c4e285d4e3b3eecb8f66382879af5939efe0521f9f4eca5cc4a48bdf99f1d9b",
+      "sha256": "8f94e697f5ca553e2352d72dac72d3b86b77e0994b2e2053f27c48e099815c35",
       "spec_version": "2.65",
       "src": "tools/_lib.py"
     },
@@ -776,7 +776,7 @@
     {
       "path": ".fha/tools/capture.py",
       "category": "operating",
-      "sha256": "e74584d2c0c07d7b7c956e32ea43103831069a5a84f0f1dbe212c91e714c3daa",
+      "sha256": "867840fea60d3cc7df745e7965d80ae82682a25cd647eb9c330f8b971e268362",
       "spec_version": "2.65",
       "src": "tools/capture.py"
     },
@@ -1928,7 +1928,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "b833ddd4c74398ef82e7bc2ece58652a6e96a2e127a5fba4d63363dec19f5eb1",
+      "sha256": "7268be035ae1f0082f9eb21e04503ebb8a2a0710da215bdc7d7bcf2aa9144761",
       "spec_version": "2.65"
     },
     {
@@ -1995,7 +1995,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "938f9af168f470482c0b08bd98121e089ea51960bf33302e5bc4378155784f6a",
+      "sha256": "d09fdc6d2acf17eec753b95edabcb630f8b531f8b85f1a26d3d985605058235a",
       "spec_version": "2.65",
       "src": "TOOLING.md"
     },

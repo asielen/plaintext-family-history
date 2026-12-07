@@ -35909,3 +35909,50 @@ def print_index_pending_note(archive_root: str | Path) -> None:
     if note:
         _INDEX_PENDING_NOTED = True
         print(f'NOTE: {note}', file=sys.stderr)
+
+
+def _known_folder(guid):
+    """A Windows Known Folder's path, or None when Windows cannot answer."""
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [('Data1', wintypes.DWORD), ('Data2', wintypes.WORD),
+                        ('Data3', wintypes.WORD), ('Data4', ctypes.c_ubyte * 8)]
+
+        u = uuid.UUID(guid)
+        fid = _GUID(u.time_low, u.time_mid, u.time_hi_version,
+                    (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+        out = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(
+                ctypes.byref(fid), 0x4000, None, ctypes.byref(out)) != 0:   # KF_FLAG_DONT_VERIFY
+            return None
+        try:
+            return Path(out.value) if out.value else None
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(out)
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def downloads_dir() -> Path:
+    """The user's Windows Downloads folder (Chrome saves there unless told otherwise).
+
+    On Windows a Downloads folder moved to another drive (Properties >
+    Location) is not ~/Downloads, so ask Windows for the Known Folder. A home
+    folder pointed somewhere other than the Windows profile (a test, a
+    redirected HOME) wins, and so does ~/Downloads off Windows or when Windows
+    cannot answer. FHA_DOWNLOADS_DIR overrides all of it (the test suite
+    sets it so no test reads the real Downloads folder)."""
+    override = os.environ.get('FHA_DOWNLOADS_DIR')
+    if override:
+        return Path(override)
+    home_downloads = Path('~/Downloads').expanduser()
+    if sys.platform != 'win32':
+        return home_downloads
+    profile = _known_folder('5E6C858F-0E22-4760-9AFE-EA3317B67173')   # FOLDERID_Profile
+    if profile is None or os.path.normcase(str(profile)) != os.path.normcase(str(Path.home())):
+        return home_downloads
+    return _known_folder('374DE290-123F-4565-9164-39C4925E467B') or home_downloads   # FOLDERID_Downloads

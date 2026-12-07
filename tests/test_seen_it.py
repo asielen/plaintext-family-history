@@ -73,7 +73,7 @@ class _TempHome(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name).resolve()
         self.conf = self.tmp / 'settings'
-        # `~` too: the default capture download folder is ~/Downloads/fha-inbox,
+        # `~` too: the default capture download folder is fha-inbox in Downloads,
         # and a test must never read the real one on the machine running it.
         env = {
             'HOME': str(self.tmp / 'home'),
@@ -84,7 +84,10 @@ class _TempHome(unittest.TestCase):
             'XDG_CONFIG_HOME': str(self.tmp / 'xdg-config'),
         }
         self._env = mock.patch.dict(os.environ, env)
+        # Home is redirected above, so the default lookup is the thing under
+        # test here: lift the suite-wide FHA_DOWNLOADS_DIR (conftest).
         self._env.start()
+        os.environ.pop('FHA_DOWNLOADS_DIR', None)
 
     def tearDown(self):
         self._env.stop()
@@ -760,7 +763,7 @@ class PrivacyGuard(unittest.TestCase):
     def test_helper_defaults_name_no_machine(self):
         src = HOST_PY.read_text(encoding='utf-8')
         self.assertNotIn('KNOWN_DEFAULTS', src)
-        self.assertEqual(host.DEFAULT_STAGING, '~/Downloads/fha-inbox')
+        self.assertEqual(host.DEFAULT_STAGING_NAME, 'fha-inbox')
 
     @unittest.skipUnless((ROOT / '.git').exists(), 'requires a git checkout')
     def test_a_data_folder_made_in_seen_it_is_never_committed(self):

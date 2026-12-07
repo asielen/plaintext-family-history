@@ -1372,7 +1372,7 @@ into a real record. It reads only the page you already have and never logs in.
 | `--asset` `FILE` | Asset to stage alongside the stub (an image, or the saved page HTML) |
 | `--path` `PATH` | Register a file that must stay exactly where it is (a photo library is never reorganized). Writes a pointer stub only; never moves, renames, or reads the file itself |
 | `--note` `TEXT` | A note to record with --path (goes in the stub body) |
-| `--ingest` `[DIR]` | Sweep staged capture bundles from DIR (default: the capture_staging folder or ~/Downloads/fha-inbox) into the inbox |
+| `--ingest` `[DIR]` | Sweep staged capture bundles from DIR (default: the capture_staging folder or fha-inbox in your Downloads folder) into the inbox |
 | `--host` | Run as the browser native-messaging host (stdin/stdout framed JSON); launched by the companion, not by hand |
 | `--install-host` | Register the native-messaging host manifest for the browser |
 | `--extension-id` `ID` | Companion extension id for --install-host allowed_origins |

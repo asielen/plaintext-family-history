@@ -1873,7 +1873,7 @@ Capture works from the page the human has open, in the human's own browser sessi
 
 **Assets:** (a) a downloadable image/document becomes the asset (an on-screen-only viewer image gets an interactive `provisional-image` fallback); (b) the record is the page → a self-contained single-file copy of the page, images and stylesheets inlined (TOOLING_INGESTION.md §2.3); (c) the page points elsewhere → citation + `external_links`, `asset_elsewhere: true`.
 
-**`fha capture --ingest [DIR] [--dry-run]`** sweeps staged `<slug>-<timestamp>-<token>/` bundles (`page.html`, optional `asset.*`, `capture.json`) through the same engine (stub byte-identical to paste) and parks each in `.ingested/`, never deleted. `DIR` defaults to `fha.yaml` `capture_staging:`, else `~/Downloads/fha-inbox`. Already-parked names are skipped; a malformed bundle is reported and left. Writes only to `inbox/`, so it works on a `WORKING_COPY` (TOOLING_INGESTION.md §6).
+**`fha capture --ingest [DIR] [--dry-run]`** sweeps staged `<slug>-<timestamp>-<token>/` bundles (`page.html`, optional `asset.*`, `capture.json`) through the same engine (stub byte-identical to paste) and parks each in `.ingested/`, never deleted. `DIR` defaults to `fha.yaml` `capture_staging:`, else `fha-inbox` in the user's Downloads folder (on Windows the Known Folder, which may have been moved off `~/Downloads`). Already-parked names are skipped; a malformed bundle is reported and left. Writes only to `inbox/`, so it works on a `WORKING_COPY` (TOOLING_INGESTION.md §6).
 
 ## 13c. `fha install` / `fha update-tools`: scaffolding & updating a private archive
 

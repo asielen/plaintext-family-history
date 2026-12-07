@@ -121,7 +121,7 @@
   }
 
   // The staging folder Chrome writes under Downloads. The default must match
-  // capture.py `_DEFAULT_STAGING`'s folder name, so the bare `fha capture
+  // capture.py `_DEFAULT_STAGING_NAME`, so the bare `fha capture
   // --ingest` sweeps exactly where a default-settings panel stages.
   const DEFAULT_FOLDER = 'fha-inbox';
 
