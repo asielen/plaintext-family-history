@@ -76,7 +76,7 @@ fha process refile s-xxxxxxxxxx --to photos --dest 1880s --dry-run
 fha process refile s-xxxxxxxxxx --to photos --dest 1880s
 ```
 
-`--dest` names the folder in your photo library where it belongs; that choice is always yours. Going the other way (`--to documents`), it asks first, because your photo program (Lightroom, say) will show the photo as missing afterward. Remove it from the catalog yourself; the tools never touch the catalog. Either way the file is renamed the way its new place expects, the source record is updated, and a dated note records the move. Afterward, run `fha photoindex`.
+`--dest` names the folder in your photo library where it belongs; that choice is always yours. Leave it off and the photo goes into `_from-archive`, the folder kept for photos the archive files, to sort from there. Going the other way (`--to documents`), it asks first, because your photo program (Lightroom, say) will show the photo as missing afterward. Remove it from the catalog yourself; the tools never touch the catalog. Either way the file is renamed the way its new place expects, the source record is updated, and a dated note records the move. Afterward, run `fha photoindex`.
 
 Moving files around within the documents or photos folder is a different thing: do that freely and see [I reorganized my documents or photos folder](#i-reorganized-my-documents-or-photos-folder).
 

@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the `fha` tools. To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.65, 2026-12-05 · companion to SPEC.md v2.65 (versions track the SPEC)**
+**Version 2.66, 2026-12-06 · companion to SPEC.md v2.66 (versions track the SPEC)**
 
 SPEC.md states *what* each tool must do; this doc states *how* (schemas, algorithms, commands, edge cases), enough to rebuild any tool in any language. The archive works by hand without the tools, and everything they generate is a disposable cache. A tooling change that affects the spec is made in SPEC.md too.
 
@@ -967,9 +967,9 @@ A file already in the photos root with a non-photo `--type` stays put; the outpu
 
 ### `--dest` for photos
 
-An inbox photo lands at the top of the library unless `--dest SUBPATH` names a library folder (`inbox/A/B/x.jpg --dest C` → `photos/C/x.jpg`; bundles too). Inbox folders are never mirrored.
-- Validated before anything moves: relative, no `..`, inside the library, not in a `photos_ignore:` folder (names the pattern). A created folder is removed on refusal. Refile uses the same check.
-- Without it, output says "top of the library" and names `--dest` (the workbench suppresses that advice).
+An inbox photo lands in the library's filing folder (`photos/_from-archive/`, or the folder `fha.yaml`'s `photos_filing_folder:` names, SPEC §12.1) unless `--dest SUBPATH` names a library folder (`inbox/A/B/x.jpg --dest C` → `photos/C/x.jpg`; bundles too). Inbox folders are never mirrored. Photos already at the library's top stay there; a `--more` photo joins its primary's folder, the top included.
+- Validated before anything moves: relative, no `..`, inside the library, not the inbox, not in a `photos_ignore:` folder (names the pattern). `photos_filing_folder:` gets the same check; a bad value refuses the filing, naming the fha.yaml line and `--dest`, and never falls back to the top. A folder the run created is removed on refusal or rollback. Refile uses the same check.
+- Without it, the output names the folder ("filed in _from-archive in your photo library") and `--dest` (the workbench suppresses that advice).
 - Refused on a document, a file not in the inbox (name `fha reconcile`), a pointer-only stub, a bundle with no photos, with `--more`, on a triage folder.
 
 ### Keywords
@@ -1069,7 +1069,7 @@ Runs the triage scorer (§15b), lists ranked candidates with signals, processes 
 Moves one of a source's files to the other root.
 1. Locate the record by s-id tree scan (not the index).
 2. File: the single non-derived entry, or `--file NAME` (`derived: true` files only when named). Already under the target root: refused toward `fha reconcile`.
-3. **Into photos:** `--dest` required (validated as above, created if absent). The file regains `original_filename`, else loses its `_{s-id}`/role/copy suffixes; then `SOURCE:` is embedded (no exiftool or non-photo format: warn, proceed).
+3. **Into photos:** into `--dest`, else the library's filing folder (both validated as above, created if absent; the output names the filing folder). The file regains `original_filename`, else loses its `_{s-id}`/role/copy suffixes; then `SOURCE:` is embedded (no exiftool or non-photo format: warn, proceed).
 4. **Into documents:** confirm `[y/N]` (breaks the catalog link) or `--yes`; non-interactive without `--yes` refuses. Renamed into §13 grammar, into `--dest`, else the source's own folder when it has one, else `documents/{type}/`. Keyword kept.
 5. **`--type TYPE`:** rewrites `source_type:` value-exactly and moves the record to `sources/{type}/`, planned first (collision at either end refuses, nothing changed). Required into documents while typed `photo` (refusal, also in `--dry-run`, names the flag with an example); `--type photo` there is honoured. The source's other documents-root files move to the new type's folder in the same transaction (SPEC §12.1): flat ones flat, ones in its own folder with that folder. Files in a folder the human made, files without the s-id in their name, and files another record also lists stay. A taken name at the new place refuses the whole refile.
 6. Rewrite the `file:` line value-exactly, append a dated provenance paragraph to `## Notes`, keep line endings. Transactional; `--dry-run` previews.
@@ -2276,7 +2276,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha source clear-keyword <s-id> --keyword … [--replace-with …]` (T C) | Clear or correct one embedded keyword on a source's documents-root file (§3d): the tool-mediated fix for a stray keyword `fha lint --with-exif` (W131) finds. Removes the EXACT on-file value (case-insensitive match against `--keyword`) from every keyword field; `--replace-with` corrects it (into every keyword field the file takes) instead of just clearing it. `--dry-run`. |
 | `fha lint` (T C) | After any batch of edits; the done-gate. Alias: **`fha check`**. Flags: `--with-exif`, fix modes (diff-previewed), `--timings`. Before a commit, `fha lint --changed` reports only on what changed since the last commit and the records it links to; a full `fha lint` stays the check before a release and after `fha update-tools`. |
 | `fha doctor` (T C) | "What's wrong with this archive?" After moves, migrations, weirdness. |
-| `fha process <file\|folder> [--type TYPE] [--dest SUB] [--more FILE ROLE[:copy]] [--physical-location HOLDER]` (T C) | Direct intake without the skill conversation; folder mode triages first. `--dest` picks the photo-library folder for an inbox photo (default: the library's top, said in the output); `--more` attaches a file to an existing source, filed and named with it (§6); a scanned document asks once who keeps the original (`--physical-location` answers ahead). |
+| `fha process <file\|folder> [--type TYPE] [--dest SUB] [--more FILE ROLE[:copy]] [--physical-location HOLDER]` (T C) | Direct intake without the skill conversation; folder mode triages first. `--dest` picks the photo-library folder for an inbox photo (default: `_from-archive`, or `photos_filing_folder:`, said in the output); `--more` attaches a file to an existing source, filed and named with it (§6); a scanned document asks once who keeps the original (`--physical-location` answers ahead). |
 | `fha process refile <s-id> --to photos\|documents [--file NAME] [--type TYPE] [--dest SUB] [--yes]` (T C) | Fix a filing decision: move one of a source's files ACROSS the asset roots, with the rename handled at the crossing, `SOURCE:` keyword embedded going into photos, inventory + Notes updated in one transaction. `--type` carries `source_type:` across too, moving the record to `sources/{type}/`; required into documents when the record is still typed `photo`. Photo→documents confirms first (the catalog will see the photo as missing). Within-root moves stay with `fha reconcile`. `--dry-run`. |
 | `fha packet <p-id>` (T C) | "Make grandma's packet." `--include-research/--include-restricted/--include-dna/--no-photos/--dry-run/--overwrite`. |
 | `fha report` (T C) | The raw report, un-narrated. `--full`, `--section`. |

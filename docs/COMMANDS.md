@@ -1294,7 +1294,7 @@ File a new document or photo into the archive with a permanent ID.
                                             (or --variants separate)
   fha process <photo> --dest "Cemetery Visit 2021"
                                             File an inbox photo into that folder of
-                                            your photo library (default: its top)
+                                            your photo library (default: _from-archive)
   fha process <file> --dry-run              Preview, write nothing
 
 Documents are renamed with their new ID (the old name is kept as provenance);
@@ -1311,7 +1311,7 @@ reviewing them come after, through the process-source and review-claims skills.
 | `--slug` `SLUG` | Explicit filename slug |
 | `--date` `DATE` | Source date, e.g. 1880, 1880-06-15, or 'about 1880' |
 | `--more` `FILE ROLE` | Attach FILE to the existing source as ROLE[:copy] |
-| `--dest` `SUBPATH` | The folder of your photo library to file a photo into, when filing it out of the inbox, e.g. --dest "Cemetery Visit 2021". Without it the photo is filed at the top of the library. Also applies to the photos of a notes.md bundle folder |
+| `--dest` `SUBPATH` | The folder of your photo library to file a photo into, when filing it out of the inbox, e.g. --dest "Cemetery Visit 2021". Without it the photo is filed in the library's _from-archive folder (or the folder fha.yaml's photos_filing_folder: names). Also applies to the photos of a notes.md bundle folder |
 | `--people` `p-ids` | Comma-separated p-ids of people in this photo, e.g. "p-de957bcda1,p-ab3c8f0e12". Writes each as a bare keyword in the photo file and populates the source record's people: list. Photos only; use `fha photoindex tag-person` to tag photos already processed. |
 | `--physical-location` `HOLDER` | Who keeps the paper original of a scanned document, e.g. "Aunt Ruth". It is recorded on the source with the current month as the date. Without it you are asked when filing a scan (press Enter to skip) |
 | `--variants` `{one,separate}` | When the photo has variations beside it (a back, a second print, a crop), process them as one source or as separate sources without being asked: the answer to the [one / separate / skip] question, for scripts and agents |
@@ -1338,7 +1338,7 @@ freely and run `fha reconcile`. Preview with --dry-run first.
 | `s-id` | The source whose file is filed in the wrong root, e.g. s-2b3c4d5e6f |
 | `--to` `{photos,documents}` | Which root the file belongs in |
 | `--file` `NAME` | Which of the record's files to move, by name; needed only when the record lists more than one |
-| `--dest` `SUBPATH` | Destination folder under the target root. Required with --to photos (e.g. "1880s" or "Family/Hartley"); with --to documents it defaults to the source's own folder when it has one, otherwise documents/{type}/ |
+| `--dest` `SUBPATH` | Destination folder under the target root, e.g. "1880s" or "Family/Hartley". With --to photos it defaults to the photo library's filing folder (_from-archive, or fha.yaml's photos_filing_folder:); with --to documents it defaults to the source's own folder when it has one, otherwise documents/{type}/ |
 | `--type` `TYPE` | What kind of source this really is, e.g. census. Rewrites source_type: and moves the record to sources/{type}/ in the same transaction; the source's other documents move to documents/{type}/ with it. Required with --to documents when the record is still typed photo, because a scan leaving the photo library is not a family photo any more |
 | `--yes` | Skip the photo-catalog confirmation (--to documents) |
 | `--dry-run` | Preview without writing |

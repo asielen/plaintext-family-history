@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.65, 2026-12-05**
+**Version 2.66, 2026-12-06**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -430,7 +430,8 @@ family_archive/              ← the root (default name; rename freely - nothing
   notes/obsidian/*.base      ←   ready-made Obsidian tables (Bases), Obsidian link mode only; written once, then the owner's
   notes/obsidian/canvas/*.canvas ←   generated family canvases, Obsidian link mode only; rebuilt each run
   ── assets (mappable elsewhere via fha.yaml; not git-pushed if local) ──
-  photos/{year}/             ← ASSET TREE: all photos, by year (§12.4 - often external)
+  photos/                    ← ASSET TREE: the photo library, arranged by its owner (§12.4, often
+                                 external); photos the archive files land in _from-archive/ (§12.1)
   documents/{type}/          ← ASSET TREE: scans, clippings, recordings, transcripts; one
                                  `{slug}_{s-id}/` folder per multi-file source (§12.1)
   inbox/                     ← STAGING: new scans/downloads before filing (§12.1; mappable)
@@ -466,6 +467,8 @@ The **plain-text core** (records, people, places, notes, the docs) is small and 
 **No asset ever lives inside a record folder.** All original files live in the asset trees; source records reference them in place by path. Subdividing asset trees (by type, then decade) is free; folders are projection.
 
 **Staging and filing.** New material (scanner output, downloads) lands in `inbox/`. **Filing** (taking a file from `inbox/` into the right asset tree) is the one sanctioned *move* of a file, performed by human or agent at intake. When `fha process` files an item it copies the file, byte for byte, into its asset tree and then moves the inbox original to `inbox/processed/`, under the same relative path it had in the inbox (less a leading triage folder named in `fha.yaml`'s `inbox_triage_dirs:`, §12.4). Nothing is deleted: removing the parked originals is the human's decision, made after a look. The "originals never move" rule applies from the moment a file is filed, except for the moves that keep a source's files in its own folder (below). One narrow correction is likewise sanctioned: **`fha process refile`** moves an already-filed original **across** the two asset roots when the original filing decision was wrong (a scan processed as a document that belongs in the photo library, or the reverse), updating the record's `files:` inventory and `## Notes` in the same transaction. It is a correction of filing, not a reorganization tool; moves *within* a root remain free (folders are projection) and are healed by `fha reconcile`.
+
+**Where a filed photo goes.** The photo library is arranged by its owner, usually in a photo tool such as Lightroom. A photo the archive files into it (out of the inbox, or by `fha process refile`) goes into the folder the human names (`--dest`), or else into one folder of the library kept for the purpose: `_from-archive/`, or the folder `fha.yaml`'s `photos_filing_folder:` names (§12.4). One folder keeps the library's top clean and shows the owner what the archive has added. A photo filed beside a source's photo (`--more`) goes into that photo's folder. Tools never move a photo after it is filed; the owner may move it anywhere, and `fha reconcile` re-ties the record.
 
 **Source stubs (the half-formed middle state).** Between "raw file in the inbox" and "fully processed Source" sits a deliberate intermediate: a **source stub**, an asset (or no asset at all) paired with rough, unprocessed notes capturing *why this matters and what it is*. A stub has two equally first-class origins: **created by hand** (the human drops a scan in the inbox and writes a plain notes file beside it ("Grandma's photo, that's her brother on the left, probably 1925, from Aunt Mary's album"), or jots a note with no asset yet at all) or **pre-filled by capture** (the browser companion; TOOLING.md §13b, designed in full in TOOLING_INGESTION.md). The format is identical; the only difference is who typed the notes.
 
@@ -553,6 +556,11 @@ backup:                      # optional: where `fha backup` writes its dated zip
 photos_ignore:               # optional: fnmatch patterns, relative to the photos root, that the
   - Flickr Export            # photo catalog (`fha photoindex`, TOOLING §9) skips entirely - for
   - '*.tif'                  # material inside the library that is not the archive's subject.
+photos_filing_folder: _from-archive   # optional: the folder of the photo library a photo is filed
+                              # into when no folder is named (§12.1). A path relative to the photos
+                              # root, inside it, not in a photos_ignore: folder; the default is
+                              # _from-archive. A value that breaks these rules stops photo filing
+                              # until it is fixed.
 ```
 
 The other keys, all optional:
@@ -607,7 +615,7 @@ site:                         # `fha site` presentation
                               #   any other `ALBUM:` keyword means nothing to the site
 ```
 
-**How a path resolves.** Every record path keeps the alias form (`photos/1880/…`); tools resolve the first segment through the mapping (absolute → used as-is, relative → joined to the archive root, missing → an internal folder of that name). Moving a library is a one-line edit and **no record changes**. The spec's internal structure (`photos/{year}`, `documents/{type}`) describes the tree *under each root*, wherever it lives.
+**How a path resolves.** Every record path keeps the alias form (`photos/1880/…`); tools resolve the first segment through the mapping (absolute → used as-is, relative → joined to the archive root, missing → an internal folder of that name). Moving a library is a one-line edit and **no record changes**. The spec's internal structure (`documents/{type}`, the photo library's `_from-archive/`) describes the tree *under each root*, wherever it lives; the rest of the photo library is the owner's own arrangement.
 
 - **Exclude with `photos_ignore:`, not by narrowing a root.** Alias paths are relative to the root, so narrowing `roots: photos` to a subfolder makes every `files:` entry already filed under that alias stop resolving. `photos_ignore:` excludes without moving the root. `fha lint`, `fha doctor` and `fha index` warn when a `roots:` change has orphaned filed entries (TOOLING §3).
 - **An external root has no internal placeholder.** An alias whose `roots:` value resolves outside the archive folder gets no internal `documents:`/`photos:`/`inbox:` folder, since it would never hold anything: `fha install` does not create one, and `fha update-tools` removes an installed one once the root goes external, but only while it is still empty (nothing inside but the scaffolding's own placeholder files, TOOLING §13c). A `roots:` value that renames the internal folder but keeps it inside the archive (`documents: archive-docs`) still names a real internal folder.

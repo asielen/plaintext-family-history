@@ -66,6 +66,15 @@
 #   - Phone Backups/*
 #   - '*.tif'
 #
+# ── Where the archive files new photos (optional) ──
+#   A photo filed out of the inbox without --dest goes into one folder of
+#   your photo library, _from-archive, so the top of the library stays tidy.
+#   Sort the photos from there in your photo program whenever you like; the
+#   archive never moves them again. To use another folder, name it here, as
+#   a path inside the photos folder.
+#
+# photos_filing_folder: _from-archive
+#
 # ── Inbox sorting folders (optional) ──
 #   When you file something out of the inbox, fha keeps the original in
 #   inbox/processed/, in the same subfolders it had in the inbox. If you sort

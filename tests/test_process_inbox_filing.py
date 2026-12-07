@@ -55,6 +55,8 @@ class InboxFilingTestCase(unittest.TestCase):
         self.inbox = self.tmp / 'inbox'
         for d in (self.photos, self.docs, self.inbox):
             d.mkdir()
+        # Where a photo filed with no --dest lands: the library's filing folder.
+        self.filed = self.photos / '_from-archive'
         (self.archive / 'fha.yaml').write_text(
             f'roots:\n  photos: {self.photos.as_posix()}\n'
             f'  documents: {self.docs.as_posix()}\n  inbox: {self.inbox.as_posix()}\n',
@@ -157,8 +159,8 @@ class MoreFollowsTheSourcesRootTests(InboxFilingTestCase):
                                   '--type', 'photo')
 
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertTrue((self.photos / 'snapshot.jpg').is_file())
-        self.assertEqual(self._files_entries(record)[1]['file'], 'photos/snapshot.jpg')
+        self.assertTrue((self.filed / 'snapshot.jpg').is_file())
+        self.assertEqual(self._files_entries(record)[1]['file'], 'photos/_from-archive/snapshot.jpg')
 
     def test_photo_source_still_takes_a_photo_back_into_the_library(self) -> None:
         # The reverse direction is unchanged: a photo source's back is a photo.
@@ -166,9 +168,9 @@ class MoreFollowsTheSourcesRootTests(InboxFilingTestCase):
         rc, _out, err = self._run(str(front))
         self.assertEqual(rc, EXIT_CLEAN, err)
         back = self._put(self.inbox / 'card-reverse.jpg', JPEG)
-        rc, _out, err = self._run(str(self.photos / 'card.jpg'), '--more', str(back), 'back')
+        rc, _out, err = self._run(str(self.filed / 'card.jpg'), '--more', str(back), 'back')
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertTrue((self.photos / 'card-reverse.jpg').is_file())
+        self.assertTrue((self.filed / 'card-reverse.jpg').is_file())
 
     def test_file_outside_every_root_and_the_inbox_names_the_inbox(self) -> None:
         primary, record, _sid = self._file_letter()
@@ -242,7 +244,7 @@ class MoreNamingTests(InboxFilingTestCase):
         sid = record.stem.split('_')[-1]
         note = self._put(self.docs / 'photos' / 'my-notes.md', b'# notes\n')
 
-        rc, _out, err = self._run(str(self.photos / 'IMG_0420.jpg'), '--more', str(note),
+        rc, _out, err = self._run(str(self.filed / 'IMG_0420.jpg'), '--more', str(note),
                                   'transcript')
 
         self.assertEqual(rc, EXIT_CLEAN, err)
@@ -659,16 +661,6 @@ class PhotoDestTests(InboxFilingTestCase):
         self.assertEqual(self._files(self.photos),
                          ['Beach Trip 2019/IMG_0001.jpg', 'Cemetery Visit 2021/IMG_0001.jpg'])
 
-    def test_without_dest_the_live_run_says_top_of_library_and_names_dest(self) -> None:
-        photo = self._put(self.inbox / 'Cemetery Visit 2021' / 'IMG_0001.jpg', JPEG)
-
-        rc, out, err = self._run(str(photo), '--type', 'photo')
-
-        self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertEqual(self._files(self.photos), ['IMG_0001.jpg'])  # the owner's default
-        self.assertIn('top of your photo library', out)
-        self.assertIn('--dest "Cemetery Visit 2021"', out)
-
     def test_dry_run_shows_the_full_destination(self) -> None:
         photo = self._put(self.inbox / 'Trip' / 'IMG_0002.jpg', JPEG)
         before = self._snapshot(self.tmp)
@@ -678,17 +670,6 @@ class PhotoDestTests(InboxFilingTestCase):
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertIn('lib-photos/Trips/1999/IMG_0002.jpg', out.replace('\\', '/'))
         self.assertEqual(self._snapshot(self.tmp), before)
-
-    def test_name_taken_refusal_suggests_dest(self) -> None:
-        self._put(self.photos / 'IMG_0001.jpg', JPEG)
-        photo = self._put(self.inbox / 'Beach Trip 2019' / 'IMG_0001.jpg', JPEG + b'2')
-
-        rc, _out, err = self._run(str(photo), '--type', 'photo')
-
-        self.assertEqual(rc, EXIT_ERRORS)
-        self.assertIn('destination already exists', err)
-        self.assertIn('--dest "Beach Trip 2019"', err)
-        self.assertTrue(photo.is_file())
 
     def test_refused_run_leaves_no_empty_dest_folder(self) -> None:
         photo = self._put(self.inbox / 'x.jpg', JPEG)
@@ -743,6 +724,191 @@ class PhotoDestTests(InboxFilingTestCase):
 
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertEqual(self._files(self.photos), ['Reunions/group.jpg'])
+
+
+class PhotoFilingFolderTests(InboxFilingTestCase):
+    """A photo filed without a folder named goes into one folder of the
+    library, `_from-archive` unless fha.yaml's `photos_filing_folder:` says
+    otherwise, so loose photos do not pile up at the library's top (SPEC
+    §12.1, §12.4)."""
+
+    def _set_filing_folder(self, value: str) -> None:
+        cfg = self.archive / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8') + f'photos_filing_folder: {value}\n',
+                       encoding='utf-8')
+
+    def test_a_single_photo_files_into_from_archive(self) -> None:
+        photo = self._put(self.inbox / 'Cemetery Visit 2021' / 'IMG_0001.jpg', JPEG)
+
+        rc, out, err = self._run(str(photo), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self._files(self.photos), ['_from-archive/IMG_0001.jpg'])
+        record = next((self.archive / 'sources' / 'photos').glob('*_s-*.md'))
+        self.assertEqual(self._files_entries(record)[0]['file'],
+                         'photos/_from-archive/IMG_0001.jpg')
+        self.assertIn('_from-archive in your photo library', out)
+        self.assertIn('--dest "Cemetery Visit 2021"', out)
+        self.assertNotIn('top of your photo library', out)
+
+    def test_a_bundles_photos_file_into_from_archive(self) -> None:
+        folder = self.inbox / 'Reunion'
+        self._put(folder / 'group.jpg', JPEG)
+        (folder / 'notes.md').write_text('---\ntitle: Reunion 1950\n---\nEveryone came.\n',
+                                         encoding='utf-8')
+
+        rc, out, err = self._run(str(folder))
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self._files(self.photos), ['_from-archive/group.jpg'])
+        self.assertIn('_from-archive in your photo library', out)
+        self.assertNotIn('top of your photo library', out)
+
+    def test_the_bundle_dry_run_names_the_folder_and_makes_nothing(self) -> None:
+        folder = self.inbox / 'Reunion'
+        self._put(folder / 'group.jpg', JPEG)
+        (folder / 'notes.md').write_text('---\ntitle: Reunion\n---\n', encoding='utf-8')
+        before = self._snapshot(self.tmp)
+
+        rc, out, err = self._run(str(folder), '--dry-run')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertIn('lib-photos/_from-archive/group.jpg', out.replace('\\', '/'))
+        self.assertIn('_from-archive in your photo library', out)
+        self.assertEqual(self._snapshot(self.tmp), before)
+
+    def test_the_dry_run_names_the_folder_and_makes_nothing(self) -> None:
+        photo = self._put(self.inbox / 'Trip' / 'IMG_0002.jpg', JPEG)
+        before = self._snapshot(self.tmp)
+
+        rc, out, err = self._run(str(photo), '--type', 'photo', '--dry-run')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertIn('lib-photos/_from-archive/IMG_0002.jpg', out.replace('\\', '/'))
+        self.assertEqual(self._snapshot(self.tmp), before)
+
+    def test_a_custom_filing_folder_is_used(self) -> None:
+        self._set_filing_folder('"Filed by the archive/New"')
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+
+        rc, out, err = self._run(str(photo), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self._files(self.photos), ['Filed by the archive/New/x.jpg'])
+        self.assertIn('Filed by the archive/New in your photo library', out)
+
+    def test_dest_still_wins(self) -> None:
+        self._set_filing_folder('Elsewhere')
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+
+        rc, _out, err = self._run(str(photo), '--type', 'photo', '--dest', 'C')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self._files(self.photos), ['C/x.jpg'])
+        self.assertFalse((self.photos / 'Elsewhere').exists())
+        self.assertFalse((self.photos / '_from-archive').exists())
+
+    def test_a_bad_setting_refuses_and_names_the_fix(self) -> None:
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+        for bad in ('../outside', (self.tmp / 'abs').as_posix(), 'C/..', '[a, b]'):
+            with self.subTest(setting=bad):
+                cfg = self.archive / 'fha.yaml'
+                saved = cfg.read_text(encoding='utf-8')
+                self._set_filing_folder(bad)
+                before = self._snapshot(self.tmp)
+                try:
+                    rc, _out, err = self._run(str(photo), '--type', 'photo')
+                finally:
+                    after = self._snapshot(self.tmp)
+                    cfg.write_text(saved, encoding='utf-8')
+                self.assertEqual(rc, EXIT_ERRORS)
+                self.assertIn('photos_filing_folder', err)
+                self.assertIn('fha.yaml', err)
+                self.assertIn('--dest', err)
+                self.assertEqual(after, before)
+
+    def test_a_setting_inside_a_photos_ignore_folder_is_refused(self) -> None:
+        cfg = self.archive / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8')
+                       + "photos_ignore:\n  - 'Flickr Export'\n"
+                       + 'photos_filing_folder: Flickr Export\n', encoding='utf-8')
+        folder = self.inbox / 'Reunion'
+        self._put(folder / 'group.jpg', JPEG)
+        (folder / 'notes.md').write_text('---\ntitle: Reunion\n---\n', encoding='utf-8')
+        before = self._snapshot(self.tmp)
+
+        rc, _out, err = self._run(str(folder))
+
+        self.assertEqual(rc, EXIT_ERRORS)
+        self.assertIn('photos_filing_folder', err)
+        self.assertIn('photos_ignore', err)
+        self.assertEqual(self._snapshot(self.tmp), before)
+
+    def test_a_refused_run_removes_the_folder_it_made(self) -> None:
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+        self.store.fail_paths.add(str(self.photos / '_from-archive' / 'x.jpg'))
+
+        rc, _out, _err = self._run(str(photo), '--type', 'photo')
+
+        self.assertNotEqual(rc, EXIT_CLEAN)
+        self.assertTrue(photo.is_file())
+        self.assertEqual(list(self.photos.iterdir()), [])
+
+    def test_a_rolled_back_bundle_removes_the_folder_it_made(self) -> None:
+        folder = self.inbox / 'Reunion'
+        self._put(folder / 'group.jpg', JPEG)
+        (folder / 'notes.md').write_text('---\ntitle: Reunion\n---\n', encoding='utf-8')
+        self.store.fail_paths.add(str(self.photos / '_from-archive' / 'group.jpg'))
+
+        rc, _out, _err = self._run(str(folder))
+
+        self.assertNotEqual(rc, EXIT_CLEAN)
+        self.assertTrue((folder / 'group.jpg').is_file())
+        self.assertEqual(list(self.photos.iterdir()), [])
+
+    def test_a_folder_already_there_is_kept_on_refusal(self) -> None:
+        (self.photos / '_from-archive').mkdir()
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+        self.store.fail_paths.add(str(self.photos / '_from-archive' / 'x.jpg'))
+
+        rc, _out, _err = self._run(str(photo), '--type', 'photo')
+
+        self.assertNotEqual(rc, EXIT_CLEAN)
+        self.assertTrue((self.photos / '_from-archive').is_dir())
+
+    def test_a_name_taken_in_the_folder_is_refused_plainly(self) -> None:
+        self._put(self.photos / '_from-archive' / 'IMG_0001.jpg', JPEG)
+        photo = self._put(self.inbox / 'Beach Trip 2019' / 'IMG_0001.jpg', JPEG + b'2')
+
+        rc, _out, err = self._run(str(photo), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_ERRORS)
+        self.assertIn('_from-archive/IMG_0001.jpg', err.replace('\\', '/'))
+        self.assertIn('already holds a file of that name there', err)
+        self.assertIn('--dest "Beach Trip 2019"', err)
+        self.assertTrue(photo.is_file())
+
+    def test_more_beside_a_photo_at_the_library_top_stays_beside_it(self) -> None:
+        # A photo already at the top of the library (filed there before this
+        # rule, or put there by hand) keeps its back beside it.
+        front = self._put(self.photos / 'old.jpg', JPEG)
+        rc, _out, err = self._run(str(front), '--type', 'photo')
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        back = self._put(self.inbox / 'old-back.jpg', JPEG)
+
+        rc, _out, err = self._run(str(front), '--more', str(back), 'back')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self._files(self.photos), ['old-back.jpg', 'old.jpg'])
+
+    def test_photos_already_at_the_top_are_not_moved(self) -> None:
+        self._put(self.photos / 'loose.jpg', JPEG)
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+
+        rc, _out, err = self._run(str(photo), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self._files(self.photos), ['_from-archive/x.jpg', 'loose.jpg'])
 
 
 class SafetyCopyWordingTests(InboxFilingTestCase):
@@ -901,13 +1067,13 @@ class ReviewFollowupTests(InboxFilingTestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             res = process.run_process(ns)
         self.assertTrue(res.ok)
-        self.assertIn('top of your photo library', out.getvalue())
+        self.assertIn('_from-archive in your photo library', out.getvalue())
         self.assertNotIn('--dest', out.getvalue())
 
     # L7: "skip" at the variation prompt puts the photo back
 
     def test_skip_at_the_variation_prompt_puts_the_photo_back(self) -> None:
-        self._put(self.photos / 'card-back.jpg', JPEG)  # an unprocessed back already filed
+        self._put(self.filed / 'card-back.jpg', JPEG)  # an unprocessed back already filed
         front = self._put(self.inbox / 'card.jpg', JPEG)
         saved = process._prompt
         process._prompt = lambda _msg: 'skip'
@@ -917,7 +1083,7 @@ class ReviewFollowupTests(InboxFilingTestCase):
             process._prompt = saved
         self.assertEqual(rc, EXIT_CLEAN)
         self.assertTrue(front.is_file(), 'the photo is back in the inbox')
-        self.assertFalse((self.photos / 'card.jpg').exists())
+        self.assertFalse((self.filed / 'card.jpg').exists())
         self.assertFalse((self.inbox / 'processed').exists())
         self.assertNotIn('is kept at', out)
         self.assertIn('back in the inbox', out)
@@ -1117,7 +1283,7 @@ class SecondReviewTests(InboxFilingTestCase):
         for name in ('notes.md', 'notes.txt', 'scan.pdf'):
             with self.subTest(name=name):
                 stray = self._put(self.photos / name, b'%PDF-1.4' if name.endswith('.pdf') else b'text')
-                rc, _out, err = self._run(str(self.photos / 'card.jpg'), '--more', str(stray),
+                rc, _out, err = self._run(str(self.filed / 'card.jpg'), '--more', str(stray),
                                           'transcript')
                 self.assertEqual(rc, EXIT_ERRORS, err)
                 self.assertIn('inbox', err)
@@ -1177,14 +1343,14 @@ class IntakeDefaultsTests(InboxFilingTestCase):
         card = self._put(self.inbox / 'Postcards' / 'card-02.tif', TIFF)
         rc, out, err = self._run(str(card), '--type', 'photo')
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertEqual(self._files(self.photos), ['card-02.tif'])
+        self.assertEqual(self._files(self.photos), ['_from-archive/card-02.tif'])
         self.assertNotIn('intake_defaults', out)
 
     def test_no_rules_keeps_todays_behaviour(self) -> None:
         card = self._put(self.inbox / 'Postcards' / 'card-03.tif', TIFF)
         rc, _out, err = self._run(str(card))
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertEqual(self._files(self.photos), ['card-03.tif'])
+        self.assertEqual(self._files(self.photos), ['_from-archive/card-03.tif'])
 
     def test_a_stub_hint_beats_the_default(self) -> None:
         self._set_yaml(self.RULE)
@@ -1208,10 +1374,10 @@ class IntakeDefaultsTests(InboxFilingTestCase):
         rc, _out, err = self._run(str(front))
         self.assertEqual(rc, EXIT_CLEAN, err)
         back = self._put(self.inbox / 'Postcards' / 'card-back-scan.tif', TIFF)
-        rc, out, err = self._run(str(self.photos / 'card.jpg'), '--more', str(back), 'back')
+        rc, out, err = self._run(str(self.filed / 'card.jpg'), '--more', str(back), 'back')
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertIn("type letter from intake_defaults 'Postcards/**'", out)
-        self.assertNotIn('card-back-scan.tif', self._files(self.photos))
+        self.assertFalse(any(f.endswith('card-back-scan.tif') for f in self._files(self.photos)))
         self.assertEqual(len(list(self.docs.rglob('*-back_s-*.tif'))), 1)
 
     def test_a_bundle_takes_the_default(self) -> None:
@@ -1258,7 +1424,7 @@ class IntakeDefaultsTests(InboxFilingTestCase):
         self.assertIn('intake_defaults', err)
         self.assertIn('postcrd', err)
         self.assertNotIn('Traceback', err)
-        self.assertEqual(self._files(self.photos), ['card-08.tif'])
+        self.assertEqual(self._files(self.photos), ['_from-archive/card-08.tif'])
 
     def test_doctor_names_a_malformed_rule(self) -> None:
         import doctor
@@ -1417,7 +1583,7 @@ class ThirdReviewTests(InboxFilingTestCase):
         self.assertEqual(len(list((self.docs / 'letter').glob('a_s-*.tif'))), 1)
         rc, _out, err = self._run(str(top))
         self.assertEqual(rc, EXIT_CLEAN, err)
-        self.assertIn('b.tif', self._files(self.photos))  # documented: top-level not matched
+        self.assertIn('_from-archive/b.tif', self._files(self.photos))  # documented: top-level not matched
 
     def test_unusable_patterns_are_warned_about(self) -> None:
         for pattern in ('inbox/Postcards/**', '/abs/Postcards', 'C:/Postcards', '../Postcards/**'):
@@ -1450,7 +1616,7 @@ class ThirdReviewTests(InboxFilingTestCase):
             record = next((self.archive / 'sources').rglob('*_s-*.md'))
             self.assertEqual(read_record(record)['meta']['source_type'], 'letter')
         else:
-            self.assertEqual(self._files(self.photos), ['front.tif'])
+            self.assertEqual(self._files(self.photos), ['_from-archive/front.tif'])
             record = next((self.archive / 'sources').rglob('*_s-*.md'))
             self.assertEqual(read_record(record)['meta']['source_type'], 'photo')
 
@@ -1531,7 +1697,7 @@ class ThirdReviewTests(InboxFilingTestCase):
         rc, _out, err = self._run(str(front))
         self.assertEqual(rc, EXIT_CLEAN, err)
         webp = self._put(self.photos / 'card-reverse.webp', b'RIFF')
-        rc, _out, err = self._run(str(self.photos / 'card.jpg'), '--more', str(webp), 'back')
+        rc, _out, err = self._run(str(self.filed / 'card.jpg'), '--more', str(webp), 'back')
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertEqual(len(self.store.read(webp)), 1)
 

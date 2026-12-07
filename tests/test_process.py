@@ -570,7 +570,7 @@ class ProcessTestCase(unittest.TestCase):
         rc = self._run([str(photo)])
         self.assertEqual(rc, EXIT_CLEAN)
         self.assertFalse(photo.exists())
-        moved = self.archive / 'photos' / 'scan.jpg'
+        moved = self.archive / 'photos' / '_from-archive' / 'scan.jpg'
         self.assertTrue(moved.exists())
         self.assertIn(str(moved), store.keywords)
 
@@ -612,7 +612,7 @@ class ProcessTestCase(unittest.TestCase):
 
         # (i) filed under its S-id in the correct root (photos: never renamed,
         # identity carried by the embedded SOURCE: keyword instead).
-        filed = self.archive / 'photos' / 'x.jpg'
+        filed = self.archive / 'photos' / '_from-archive' / 'x.jpg'
         self.assertTrue(filed.exists())
         self.assertEqual(filed.read_text(encoding='utf-8'), 'original photo bytes')
         keywords = store.read(filed)
@@ -632,7 +632,7 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(parked.read_text(encoding='utf-8'), 'original photo bytes')
         self.assertEqual(list((self.archive / 'inbox' / 'sub').iterdir()), [])
         record_files = read_record(record)['meta']['files']
-        self.assertEqual(record_files[0]['file'], 'photos/x.jpg')
+        self.assertEqual(record_files[0]['file'], 'photos/_from-archive/x.jpg')
 
     def test_inbox_processed_park_refuses_on_collision(self) -> None:
         # Design question 1: a same-named file already parked at the
@@ -789,7 +789,8 @@ class ProcessTestCase(unittest.TestCase):
         (self.archive / 'inbox').mkdir()
         incoming = self.archive / 'inbox' / 'portrait_1880.jpg'
         incoming.write_bytes(b'\xff\xd8\xff')
-        sibling = self.archive / 'photos' / 'portrait_1880-back.jpg'
+        sibling = self.archive / 'photos' / '_from-archive' / 'portrait_1880-back.jpg'
+        sibling.parent.mkdir()
         sibling.write_bytes(b'\xff\xd8\xff')
         self._install_prompt('one')
 
@@ -811,7 +812,7 @@ class ProcessTestCase(unittest.TestCase):
         self._install_prompt('one')
         rc = self._run([str(incoming)])
         self.assertEqual(rc, EXIT_CLEAN)
-        moved = self.archive / 'photos' / 'portrait_1880.jpg'
+        moved = self.archive / 'photos' / '_from-archive' / 'portrait_1880.jpg'
         self.assertTrue(moved.exists())
         self.assertEqual(store.read(moved), store.read(sibling))
         records = list((self.archive / 'sources' / 'photos').glob('*_s-*.md'))
@@ -1675,7 +1676,7 @@ class ProcessTestCase(unittest.TestCase):
         back.write_bytes(b'\xff\xd8\xff')
 
         self.assertEqual(self._run([str(front)]), EXIT_CLEAN)
-        filed_front = self.archive / 'photos' / 'inbox-front.jpg'
+        filed_front = self.archive / 'photos' / '_from-archive' / 'inbox-front.jpg'
         self.assertTrue(filed_front.exists())
         record = next((self.archive / 'sources' / 'photos').glob('*_s-*.md'))
 
@@ -1686,7 +1687,7 @@ class ProcessTestCase(unittest.TestCase):
         self._assert_inbox_holds_only_processed()
         self.assertTrue(self._parked_path(front).is_file())
         self.assertTrue(self._parked_path(back).is_file())
-        filed_back = self.archive / 'photos' / 'inbox-back.jpg'
+        filed_back = self.archive / 'photos' / '_from-archive' / 'inbox-back.jpg'
         self.assertTrue(filed_back.exists())
         self.assertEqual(len(store.read(filed_back)), 1)
         rec = read_record(record)
@@ -3408,7 +3409,7 @@ class ProcessTestCase(unittest.TestCase):
         self.assertIn('A reunion snapshot', records[0].read_text(encoding='utf-8'))
 
         # Photo moved to the photos root (kept its name) and carries SOURCE.
-        moved_photo = self.archive / 'photos' / 'reunion.jpg'
+        moved_photo = self.archive / 'photos' / '_from-archive' / 'reunion.jpg'
         self.assertTrue(moved_photo.exists())
         self.assertEqual(len(store.read(moved_photo)), 1)
         # Document renamed + filed under the documents root (same plural subdir
@@ -3980,9 +3981,9 @@ class ProcessTestCase(unittest.TestCase):
         record = next((self.archive / 'sources' / 'photos').glob('*_s-*.md'))
         rec = read_record(record)
         self.assertEqual(rec['meta']['source_type'], 'photo')
-        self.assertTrue((self.archive / 'photos' / 'front.jpg').exists())
-        self.assertTrue((self.archive / 'photos' / 'back.jpg').exists())
-        self.assertEqual(len(store.read(self.archive / 'photos' / 'front.jpg')), 1)
+        self.assertTrue((self.archive / 'photos' / '_from-archive' / 'front.jpg').exists())
+        self.assertTrue((self.archive / 'photos' / '_from-archive' / 'back.jpg').exists())
+        self.assertEqual(len(store.read(self.archive / 'photos' / '_from-archive' / 'front.jpg')), 1)
 
     def test_bundle_refuses_role_hint_for_missing_file(self) -> None:
         bundle = self.archive / 'inbox' / 'missing-hint-bundle'
@@ -4661,7 +4662,7 @@ class TypeFlagRoutingTests(unittest.TestCase):
         rc = self._run([str(photo)])
 
         self.assertEqual(rc, EXIT_CLEAN)
-        self.assertTrue((self.archive / 'photos' / 'portrait.jpg').is_file())
+        self.assertTrue((self.archive / 'photos' / '_from-archive' / 'portrait.jpg').is_file())
         records = list((self.archive / 'sources' / 'photos').glob('*_s-*.md'))
         self.assertEqual(len(records), 1)
         self.assertEqual(read_record(records[0])['meta']['source_type'], 'photo')
@@ -4685,7 +4686,7 @@ class TypeFlagRoutingTests(unittest.TestCase):
         rc = self._run([str(photo), '--type', 'photo'])
 
         self.assertEqual(rc, EXIT_CLEAN)
-        self.assertTrue((self.archive / 'photos' / 'portrait.jpg').is_file())
+        self.assertTrue((self.archive / 'photos' / '_from-archive' / 'portrait.jpg').is_file())
 
     def test_unknown_type_on_an_image_is_refused(self) -> None:
         photo = self.archive / 'inbox' / 'portrait.jpg'
@@ -4799,7 +4800,7 @@ class TypeFlagRoutingTests(unittest.TestCase):
         rc = self._run([str(bundle)])
 
         self.assertEqual(rc, EXIT_CLEAN)
-        self.assertTrue((self.archive / 'photos' / 'front.jpg').is_file())
+        self.assertTrue((self.archive / 'photos' / '_from-archive' / 'front.jpg').is_file())
         self.assertEqual(
             len(list((self.archive / 'sources' / 'photos').glob('*_s-*.md'))), 1)
 
