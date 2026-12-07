@@ -844,6 +844,70 @@ class PhotoFilingFolderTests(InboxFilingTestCase):
         self.assertIn('photos_ignore', err)
         self.assertEqual(self._snapshot(self.tmp), before)
 
+    def test_a_file_type_photos_ignore_skips_still_files_into_the_folder(self) -> None:
+        # `photos_ignore: ['*.tif']` (the documented example) skips .tif files
+        # in the catalog; it says nothing against the filing folder itself.
+        cfg = self.archive / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8') + "photos_ignore:\n  - '*.tif'\n",
+                       encoding='utf-8')
+        scan = self._put(self.inbox / 'scan.tif', TIFF)
+
+        rc, _out, err = self._run(str(scan), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self._files(self.photos), ['_from-archive/scan.tif'])
+
+    def test_a_default_folder_photos_ignore_skips_names_both_fixes(self) -> None:
+        # No photos_filing_folder: line, so there is no line to fix or remove.
+        cfg = self.archive / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8') + "photos_ignore:\n  - '_*'\n",
+                       encoding='utf-8')
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+        before = self._snapshot(self.tmp)
+
+        rc, _out, err = self._run(str(photo), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_ERRORS)
+        self.assertIn('_from-archive', err)
+        self.assertIn("'_*'", err)
+        self.assertIn('photos_filing_folder:', err)
+        self.assertIn('photos_ignore', err)
+        self.assertNotIn('Fix that line', err)
+        self.assertNotIn('remove it', err)
+        self.assertEqual(self._snapshot(self.tmp), before)
+
+    def test_a_setting_photos_ignore_skips_names_the_line(self) -> None:
+        cfg = self.archive / 'fha.yaml'
+        cfg.write_text(cfg.read_text(encoding='utf-8') + "photos_ignore:\n  - 'Skip*'\n"
+                       + 'photos_filing_folder: Skipped\n', encoding='utf-8')
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+
+        rc, _out, err = self._run(str(photo), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_ERRORS)
+        self.assertIn("photos_filing_folder: 'Skipped'", err)
+        self.assertIn("'Skip*'", err)
+        self.assertNotIn('remove it to use', err)
+
+    def test_a_year_number_setting_is_used(self) -> None:
+        self._set_filing_folder('2024')
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+
+        rc, _out, err = self._run(str(photo), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self._files(self.photos), ['2024/x.jpg'])
+
+    def test_a_bad_setting_refusal_gives_a_setting_example(self) -> None:
+        self._set_filing_folder('../outside')
+        photo = self._put(self.inbox / 'x.jpg', JPEG)
+
+        rc, _out, err = self._run(str(photo), '--type', 'photo')
+
+        self.assertEqual(rc, EXIT_ERRORS)
+        self.assertIn('e.g. photos_filing_folder: _from-archive', err)
+        self.assertNotIn('1880s', err)
+
     def test_a_refused_run_removes_the_folder_it_made(self) -> None:
         photo = self._put(self.inbox / 'x.jpg', JPEG)
         self.store.fail_paths.add(str(self.photos / '_from-archive' / 'x.jpg'))

@@ -1070,7 +1070,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "8d9720524c607a7e1fae462f7aba18542564d78381e13d88099f7c1ca25112e0",
+      "sha256": "73d61b13afb0002f6b19a4d18fc44159fcd7d42cd3677eaea5cefda8b400878f",
       "spec_version": "2.66",
       "src": "tools/process.py"
     },
@@ -1903,7 +1903,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "a5871ba1d0a352cb38a2de2654ebdf46d5a403d1d7af606cee0907b720c9fb4c",
+      "sha256": "9ba819641670dbb3ec28f7ce57ba2d8d413eae7a684a567545adccb7ec8b343d",
       "spec_version": "2.66"
     },
     {
@@ -1946,7 +1946,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "dd53184cb917111785f3a22636391798c155d9051493e21169a3e705616ce57c",
+      "sha256": "31583e5afc382093d52eec8ae2ef5497287e6b608075bbadd45e5eccec8a35e7",
       "spec_version": "2.66"
     },
     {
@@ -1988,14 +1988,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "637773c7aff608da728aa2c1f58f71b1c63c62837bc45191ba6c35915f4786fe",
+      "sha256": "6da109983dd3d215feeb6064627de5b5c91b7391973e7045c22a16d9085c311f",
       "spec_version": "2.66",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "660c4859d463b817d75c922ce3c676e65cb40dce729e4bcd5718a06d5fb1bef2",
+      "sha256": "4797b8c4506cb0a5ea777c6ee0895b4066c53dbd1bb017130121da0c8ed80ed9",
       "spec_version": "2.66",
       "src": "TOOLING.md"
     },
@@ -2039,7 +2039,7 @@
     {
       "path": "fha.yaml",
       "category": "skeleton",
-      "sha256": "0583d77375f74f3c932a9a11adf2a681b8a4f4098cb4e7a6c9e228d98cfb4cc6",
+      "sha256": "62cb9203a9e34bb770b9299fbbfbd6eed04c79ccb4f60afd1e1e7d768451dec6",
       "spec_version": "2.66",
       "src": "archive-template/fha.yaml"
     },

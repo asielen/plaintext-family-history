@@ -116,7 +116,7 @@ TOOLING*.md             tool design by concern: TOOLING.md (core; ships with eve
                         TOOLING_INTERFACE live in the project repo (read them there, don't
                         hunt the archive for them): https://github.com/asielen/plaintext-family-history
 photos/                 originals, read-only to you (except spec'd keyword writes via tools);
-                        arranged by the owner; tools file new photos into _from-archive/
+                        arranged by the owner; tools file new photos into _from-archive/ by default
                         NOTE: asset roots may live OUTSIDE this folder; resolve any
                         photos/ or documents/ path through fha.yaml roots first
 documents/{type}/       originals, read-only to you (same exception)
