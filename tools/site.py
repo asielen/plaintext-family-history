@@ -472,11 +472,8 @@ from _lib import (
     same_fact_records_disagree,
     fact_certainty,
     fact_evidence_key,
-    CERTAINTY_AGREE,
     CERTAINTY_DISAGREE,
-    CERTAINTY_ONE_RECORD,
     CERTAINTY_SETTLED,
-    CERTAINTY_WELL_SUPPORTED,
     source_original,
     ID_RE,
     spouse_parties,
@@ -1102,33 +1099,13 @@ def _long_date(iso: str | None) -> str:
     return f'{int(m.group(3))} {_MONTH_NAMES[int(m.group(2)) - 1]} {m.group(1)}'
 
 
-# How a fact's note marker reads to a screen reader, by `fact_certainty` level.
-_FACT_LEVEL_WORDS = {
-    CERTAINTY_WELL_SUPPORTED: 'well supported',
-    CERTAINTY_AGREE: 'records agree',
-    CERTAINTY_ONE_RECORD: 'one record',
-    CERTAINTY_DISAGREE: 'the records disagree',
+# The word after a Key fact's record numbers, by `fact_certainty` level
+# (#705). Only where it matters: a well-supported or single-record fact
+# has no word, so most facts stay as quiet as before.
+_FACT_WORDS = {
+    CERTAINTY_DISAGREE: 'records differ',
     CERTAINTY_SETTLED: 'settled',
 }
-
-_COUNT_WORDS = ('No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight',
-                'Nine', 'Ten')
-
-
-def _count_words(n: int) -> str:
-    """3 as 'Three', for the start of a fact's note; past ten, the digits."""
-    return _COUNT_WORDS[n] if 0 <= n < len(_COUNT_WORDS) else str(n)
-
-
-def _note_letter(n: int) -> str:
-    """The fact notes' markers for the n-th fact (from 0): a, b, ... z, then
-    aa, ab. Letters, so they never read as the numbered Sources list."""
-    letters = ''
-    n += 1
-    while n:
-        n, rem = divmod(n - 1, 26)
-        letters = chr(ord('a') + rem) + letters
-    return letters
 
 
 # ── The `restricted` marker (SPEC §19, §21) ────────────────────────────────────
@@ -8120,7 +8097,7 @@ class _SiteBuilder:
             # A claim reference cites its backing source (never a raw claim id in
             # the reading view). An unresolvable claim simply drops out.
             sid = self._claim_source(pid)
-            return self._cite_source(sid, page_dir) if sid else ''
+            return self._cite_claim(pid, sid, page_dir) if sid else ''
         if kind == 'E':
             # A link to an event record (SPEC §15a, §18: a cross-link, never a
             # citation). An event this build shows links to its page, named by
@@ -8847,8 +8824,10 @@ class _SiteBuilder:
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
             claims.append({
                 'type': c['type'],
-                # The row's anchor, which a person page's fact note links to (#705).
+                # The row's anchor, which a person page's record number links
+                # to, and the way back to the Key fact it came from (#705).
                 'row_id': self._claim_row_anchor(c['id']),
+                'back_html': self._row_back_html(c, about, page_dir),
                 'supports': _CLAIM_SUPPORTS.get(c['type'], _source_type_label(c['type'])),
                 'mark': self._claim_mark(c, pairs, about),
                 'used_on_html': self._markup(', '.join(self._person_link(pid, page_dir)
@@ -9711,6 +9690,14 @@ class _SiteBuilder:
         has_place_history = any(e.get('kind') == 'context'
                                 for group in timeline for e in group['entries'])
         sources = self._person_sources(pid, page_dir)
+        # The set-aside versions sit under their record in the Sources list,
+        # shown by its "All records, including set aside" filter (#705); a
+        # record the list does not hold gets a row of its own after it.
+        aside_by_sid = {g['sid']: g for g in set_aside}
+        for s in sources:
+            g = aside_by_sid.pop(s.get('sid'), None)
+            s['set_aside'] = g['versions'] if g else []
+        set_aside_only = list(aside_by_sid.values())
         family = self._person_family(pid, page_dir)
         photos = self._person_photos(pid, page_dir, _STRIP_MAX)
         related_photos = self._person_related_photos(pid, page_dir, photos, _STRIP_MAX)
@@ -9745,6 +9732,7 @@ class _SiteBuilder:
             'summary': summary,
             'fact_notes': fact_notes,
             'set_aside': set_aside,
+            'set_aside_only': set_aside_only,
             # The page header (#606): one line of years and age, the
             # owner's summary, and a page with almost nothing on it says so.
             'years': _chart_lifespan(vitals, ' to '),
@@ -10034,7 +10022,7 @@ class _SiteBuilder:
             years = self._claim_years(r['date_edtf'], r['date_min'])
             group = groups.setdefault((key, same), {
                 'kind': kind, 'icon': icon_name, 'words': words, 'years': [],
-                'dates': [], 'sources': [], 'first': len(groups)})
+                'dates': [], 'sources': [], 'cites': [], 'first': len(groups)})
             if years:
                 group['years'].extend(years)
             if r['date_edtf']:
@@ -10042,6 +10030,7 @@ class _SiteBuilder:
                                        str(r['date_edtf'])))
             if r['source_id'] and r['source_id'] not in group['sources']:
                 group['sources'].append(r['source_id'])
+                group['cites'].append((r['source_id'], r['id']))
 
         out = []
         for g in groups.values():
@@ -10052,7 +10041,7 @@ class _SiteBuilder:
                 'years': _role_years_words(g['dates']),
                 'detail': self._markup(self._value_html(g['words'], page_dir)) if g['words'] else '',
                 'source_html': self._markup(' '.join(
-                    self._source_link(sid, page_dir) for sid in g['sources'])),
+                    self._cite_claim(cid, sid, page_dir) for sid, cid in g['cites'])),
                 'sort': (lo is None, lo or 0, g['first']),
             })
         out.sort(key=lambda row: row['sort'])
@@ -10970,17 +10959,84 @@ class _SiteBuilder:
                     'ORDER BY position', (r['id'],)))))
         return rec
 
-    def _fact_notes(self, pid: str, summary: list[dict], page_dir: Path) -> list[dict]:
-        """The "Notes on the facts" under a person page (#705): for each key
-        fact the page shows, how firmly it is known and the records that say
-        so, each line the record's own words linked to that claim's row on
-        its source page. Each fact's citation in Key facts becomes a small
-        letter into its note, in amber when the records disagree.
+    def _claim_on_source_page(self, cid) -> str | None:
+        """The source whose page lists this claim as a row (#705), else None:
+        the claim's source has a page and the page shows the claim, under
+        the same filters as the page's "What this record says" table."""
+        cid = normalize_id(str(cid or ''))
+        cache = self.__dict__.setdefault('_claim_row_cache', {})
+        if cid in cache:
+            return cache[cid]
+        status_filter = '' if self.linked else "AND c.status = 'accepted'"
+        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        row = self.conn.execute(
+            f'SELECT c.source_id FROM claims c WHERE c.id = ? {status_filter} {living_filter}',
+            (cid,)).fetchone()
+        sid = normalize_id(str(row['source_id'])) if row and row['source_id'] else None
+        if sid is not None and (sid not in self.source_pages
+                                or (not self.linked and cid in self.restricted_claims)):
+            sid = None
+        cache[cid] = sid
+        return sid
 
-        Accepted records only, as the page's facts are; a version the owner
-        set aside (disputed or superseded) is counted, never shown, and
-        only when it disagrees with the fact. The shared site's filters
-        (`_person_vital_rows`) apply to every record a note names."""
+    def _row_back_html(self, c, about: list[str], page_dir: Path):
+        """On a source page, the link back from a claim's row to the Key
+        fact it supports on each person's page (#705), shown when a reader
+        arrives at the row from that page. Accepted vitals only, for people
+        with a page: those are what Key facts cite."""
+        if (c['status'] != 'accepted' or c['negated']
+                or c['type'] not in ('birth', 'death', 'marriage', 'baptism', 'burial')):
+            return ''
+        links = []
+        for pid in about:
+            if pid not in self.person_pages:
+                continue
+            href = html.escape(_rel_href(self.persons_dir / _page_filename(pid), page_dir)
+                               + f'#fact-{c["type"]}', quote=True)
+            name = self._person_link(pid, page_dir)
+            words = re.sub(r'<[^>]+>', '', name)
+            links.append(f'<a href="{href}">Back to {words}</a>')
+        return self._markup(' &middot; '.join(links)) if links else ''
+
+    def _claim_row_href(self, cid, page_dir: Path) -> str | None:
+        """The link to a claim's own row on its record's page, or None."""
+        sid = self._claim_on_source_page(cid)
+        if sid is None:
+            return None
+        return (_rel_href(self.sources_dir / _page_filename(sid), page_dir)
+                + '#' + self._claim_row_anchor(cid))
+
+    def _cite_claim(self, cid, sid, page_dir: Path) -> str:
+        """A record number for one claim (#705): on a person page, the
+        record's number in the Sources list, linking to the claim's own row
+        on the record's page, so a reader lands on the line that says it.
+        Anywhere the row is not on the page (a withheld record, a claim the
+        page does not show, no Sources list), the record as `_cite_source`
+        cites it."""
+        if self._footnotes is None or not cid:
+            return self._cite_source(sid, page_dir)
+        row_sid = self._claim_on_source_page(cid)
+        if row_sid is None or (sid and normalize_id(str(sid)) != row_sid):
+            return self._cite_source(sid, page_dir)
+        n = self._footnote_number(row_sid)
+        href = html.escape(self._claim_row_href(cid, page_dir), quote=True)
+        return f'<sup class="fn-ref"><a href="{href}">{n}</a></sup>'
+
+    def _fact_notes(self, pid: str, summary: list[dict], page_dir: Path) -> list[dict]:
+        """Record numbers and, where it matters, a word on each Key fact
+        (#705), and the "Notes on the facts" behind the words.
+
+        Each fact cites every record of the version the page shows, one
+        number per record, each linking to that claim's row on the record's
+        page. When the records differ, or a version that differed was set
+        aside, a word follows the numbers ("records differ", "settled") that
+        opens the fact's note; a well-supported or single-record fact has no
+        word and no note. Key facts only: no other part of the page carries
+        a word.
+
+        Accepted records only, as the page's facts are, under the shared
+        site's filters (`_person_vital_rows`). A version the owner set aside
+        counts only when its record has a page the reader can open."""
         vital_rows = [row for row in summary if row.get('vital') is not None]
         if not vital_rows:
             return []
@@ -10989,90 +11045,155 @@ class _SiteBuilder:
             accepted.setdefault(r['type'], []).append(self._certainty_record(r))
         set_aside: dict[str, list] = {}
         for r in self._person_vital_rows(pid, ('disputed', 'superseded')):
-            set_aside.setdefault(r['type'], []).append(self._certainty_record(r))
+            sid = normalize_id(str(r['source_id'] or ''))
+            if self.linked or sid in self.source_pages:
+                set_aside.setdefault(r['type'], []).append(self._certainty_record(r))
         notes = []
-        for n, row in enumerate(vital_rows):
+        for row in vital_rows:
             picked_row = row.pop('vital')
-            key = _note_letter(n)
-            picked = next((rec for rec in accepted.get(picked_row['type'], [])
+            ftype = picked_row['type']
+            picked = next((rec for rec in accepted.get(ftype, [])
                            if rec['id'] == picked_row['id']),
                           None) or self._certainty_record(picked_row)
-            found = fact_certainty(self.conn, picked, accepted.get(picked['type'], []),
-                                   set_aside.get(picked['type'], []))
-            amber = found['level'] == CERTAINTY_DISAGREE
-            words = _FACT_LEVEL_WORDS[found['level']]
-            row['source_html'] = self._markup(
-                f'<sup class="fact-ref{" fact-ref-conflict" if amber else ""}">'
-                f'<a href="#fact-{key}" id="fact-ref-{key}" aria-label="Note {key}: {words}">'
-                f'{key}</a></sup>')
-            notes.append(self._fact_note(key, row['label'], picked, found, page_dir))
+            found = fact_certainty(self.conn, picked, accepted.get(ftype, []),
+                                   set_aside.get(ftype, []))
+            row['fact'] = ftype
+            cites: list[str] = []
+            for rec in found['agreeing']:
+                cite = self._cite_claim(rec['id'], rec['source_id'], page_dir)
+                if cite and cite not in cites:
+                    cites.append(cite)
+            html_out = '<sup class="fn-sep">,</sup>'.join(cites)
+            word = _FACT_WORDS.get(found['level'])
+            if word:
+                note = self._fact_note(ftype, row['label'], picked, found, page_dir)
+                notes.append(note)
+                html_out += (f' <a class="fact-word fact-word-{found["level"]}" '
+                             f'href="#{note["id"]}" data-fact-note="{note["id"]}">{word}</a>')
+            row['source_html'] = self._markup(html_out)
         for row in summary:
             row.pop('vital', None)
         return notes
 
-    def _fact_note(self, key: str, label: str, picked: dict, found: dict,
+    def _fact_note(self, ftype: str, label: str, picked: dict, found: dict,
                    page_dir: Path) -> dict:
-        """One fact's note (see `_fact_notes`)."""
+        """One fact's note (see `_fact_notes`): for records that differ,
+        each version with its records and which one the page shows; for a
+        settled fact, the ruling, the record it rests on and the version
+        set aside."""
         level = found['level']
-        records = found['agreeing'] + found['disagreeing']
-        pieces = len({fact_evidence_key(rec) for rec in records})
-        on_year = ' on the year' if found['years_only'] else ''
-        if level == CERTAINTY_WELL_SUPPORTED:
-            head = ('Well supported. One original record, high confidence.'
-                    if found['pieces'] == 1
-                    else f'Well supported. {_count_words(found["pieces"])} records agree{on_year}.')
-        elif level == CERTAINTY_AGREE:
-            head = f'{_count_words(found["pieces"])} records agree{on_year}.'
-        elif level == CERTAINTY_ONE_RECORD:
-            head = 'One record.'
-        elif level == CERTAINTY_DISAGREE:
+        lines: list[str] = []
+        if level == CERTAINTY_DISAGREE:
+            records = [rec for v in found['versions'] for rec in v]
+            pieces = len({fact_evidence_key(rec) for rec in records})
             head = 'Two records disagree.' if pieces == 2 else 'The records disagree.'
+            for version in found['versions']:
+                lines.append(f'<span class="fact-version">{_escape(self._version_label(version))}'
+                             f'</span>: {self._version_records(version, page_dir)}.')
+            if found['mentions']:
+                lines.append('Also mentioned, with no date or place: '
+                             f'{self._version_records(found["mentions"], page_dir)}.')
+            shown = self._version_label(found['versions'][0])
+            tail = (f'The page shows {_escape(shown)}. ' if shown else '') + 'Not settled yet.'
         else:
             when = _long_date(found['settled_on'])
-            head = f'Settled{" " + when if when else ""}.'
-        lines = []
-        seen: dict[str, str] = {}
-        for rec in records:
-            line = self._fact_note_line(rec, page_dir)
-            ekey = fact_evidence_key(rec)
-            if ekey in seen:
-                line += f' (the same record as {seen[ekey]})'
+            proof = found['proof'] if found['proof'] in self.source_pages or (
+                self.linked and found['proof']) else ''
+            if proof:
+                href = html.escape(_rel_href(self.sources_dir / _page_filename(proof), page_dir),
+                                   quote=True)
+                by = f'<a href="{href}">a written argument</a>'
             else:
-                seen[ekey] = self._fact_note_title(rec)
-            lines.append(self._markup(line))
-        tail = ''
-        if level == CERTAINTY_DISAGREE:
-            uses = self._vital_when(picked)
-            place = self._place_label(picked['place_text'], picked['place_id'])
-            uses = ', '.join(x for x in (uses, place) if x)
-            tail = (f'The page uses {_escape(uses)}. ' if uses else '') + 'Not settled yet.'
-        elif level == CERTAINTY_SETTLED and found['proof'] and found['proof'] in self.source_pages:
-            href = html.escape(_rel_href(self.sources_dir / _page_filename(found['proof']), page_dir),
-                               quote=True)
-            tail = f'Concluded in <a href="{href}">a written argument</a>.'
-        n_aside = len(found['set_aside'])
-        if n_aside:
-            tail += (' ' if tail else '') + (
-                f'<a href="#set-aside">{_count_words(n_aside)} version{"s" if n_aside != 1 else ""} '
-                'set aside</a>, listed under Sources.')
-        return {'key': key, 'label': label, 'level': level, 'heading': head,
-                'amber': level == CERTAINTY_DISAGREE, 'lines': lines,
+                by = self._version_records([picked], page_dir)
+            aside = '; '.join(
+                f'{self._fact_note_title(rec)}: {_escape(self._version_label([rec]))}'
+                for rec in found['set_aside'])
+            head = (f'Settled{" " + when if when else ""}, by {by}'
+                    + (f' ({aside})' if aside else '') + '.')
+            n = len(found['set_aside'])
+            tail = (f'<a href="#set-aside">See {"it" if n == 1 else "them"} under Sources</a>, '
+                    'with every record.') if n else ''
+        return {'id': f'note-{ftype}', 'fact_id': f'fact-{ftype}', 'label': label,
+                'level': level, 'heading': self._markup(head),
+                'lines': [self._markup(line) for line in lines],
                 'tail': self._markup(tail) if tail else ''}
+
+    def _version_label(self, version: list) -> str:
+        """What one version of a fact says, the long way: "3 March 1840,
+        Easton, New York", "about 1840", "Fairview". The most exact record
+        gives the date, the first with a place the place."""
+        dated = next((r for r in version if r.get('date_edtf')), None)
+        placed = next((r for r in version if r.get('place_id') or r.get('place_text')), None)
+        when = _humanize_edtf(dated['date_edtf']) if dated else ''
+        where = self._place_label(placed['place_text'], placed['place_id']) if placed else ''
+        text = ', '.join(x for x in (when, where) if x)
+        return text[:1].upper() + text[1:]
+
+    def _version_records(self, version: list, page_dir: Path) -> str:
+        """The records of one version, each named once and linked to its
+        claim's row: "the 1850 census, Easton birth register". An index or
+        transcription made from another record says so, and that it counts
+        once; a record of low confidence only says so."""
+        parts: list[str] = []
+        seen: set[str] = set()
+        for rec in version:
+            sid = normalize_id(str(rec.get('source_id') or ''))
+            if sid in seen:
+                continue
+            seen.add(sid)
+            part = self._fact_note_line(rec, page_dir)
+            original = rec.get('original_source')
+            if original:
+                part += (f' (made from {self._fact_note_title({"source_id": original})}, '
+                         'counted once)')
+            if all(r.get('confidence') == 'low' for r in version
+                   if normalize_id(str(r.get('source_id') or '')) == sid):
+                part += ' (low confidence)'
+            parts.append(part)
+        return ', '.join(parts)
+
+    def _proof_for_ruling(self, pid: str, cid: str, ctype: str) -> str:
+        """The proof argument that set a version aside (#705), or '': a
+        proof-argument record holding an accepted claim of the same kind
+        about the person whose claim `contradicts:` the set-aside one, or
+        whose written argument cites it (`[[c-…]]`)."""
+        cid = normalize_id(str(cid))
+        for r in self.conn.execute(
+                "SELECT c.id, c.source_id, s.path FROM claims c "
+                "JOIN claim_persons cp ON c.id = cp.claim_id JOIN sources s ON s.id = c.source_id "
+                "WHERE cp.person_id = ? AND c.status = 'accepted' AND c.type = ? "
+                "AND s.source_type = 'proof-argument' ORDER BY c.id", (pid, ctype)):
+            sid = normalize_id(str(r['source_id']))
+            if not (self.linked or sid in self.source_pages):
+                continue
+            linked = self.conn.execute(
+                "SELECT 1 FROM claim_links WHERE rel = 'contradicts' AND "
+                "((claim_id = ? AND lower(target_id) = ?) OR (lower(claim_id) = ? AND target_id = ?))",
+                (r['id'], cid, cid, r['id'])).fetchone()
+            if linked:
+                return sid
+            path = str(r['path'] or '').replace('\\', '/').lower()
+            for c in self.conn.execute('SELECT token, path FROM citations WHERE kind = ?', ('C',)):
+                if (normalize_id(str(c['token'])) == cid
+                        and str(c['path'] or '').replace('\\', '/').lower() == path):
+                    return sid
+        return ''
 
     def _person_set_aside(self, pid: str, page_dir: Path) -> list[dict]:
         """The versions the owner reviewed and set aside (status disputed or
-        superseded) about a person, for the fold under the page's Sources
-        (#705): grouped by record, each in the record's words with the day it
-        was ruled on and a link to the written argument when one concludes
-        that fact. A relative who has a different date sees it was already
-        weighed, without it standing next to the facts.
+        superseded) about a person (#705), for the Sources list's "All
+        records, including set aside" filter and its no-script fold: grouped
+        by record, each in the record's words with the day it was ruled on
+        and "(why)" linking the proof argument that set it aside. A relative
+        who has a different date sees it was already weighed, without it
+        standing next to the facts.
 
         Only the person's own facts (`claim_subjects`), and on the shared
         site under the same filters as every published claim: never a
-        restricted claim, never a hard-restricted source, never a claim that
-        names a withheld person (`_NO_REDACTED_PERSON_SQL`); a record the
-        shared site withholds shows only as "Restricted". A never-reviewed
-        `suggested` claim is not set aside and never shows."""
+        restricted claim, never a claim that names a withheld person
+        (`_NO_REDACTED_PERSON_SQL`), and never one whose record has no page
+        a reader can open. A never-reviewed `suggested` claim is not set
+        aside and never shows. Returns [{'sid', 'record_html', 'versions'}]."""
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.value, c.date_edtf, c.date_min, c.source_id, "
@@ -11081,20 +11202,11 @@ class _SiteBuilder:
             "WHERE cp.person_id = ? AND c.status IN ('disputed', 'superseded') "
             f"AND COALESCE(c.negated, 0) = 0 {living_filter} "
             "ORDER BY COALESCE(c.date_min, '9999'), c.id", (pid,)).fetchall()
-        proofs: dict[str, str] = {}
-        for r in self.conn.execute(
-                "SELECT c.type, c.source_id FROM claims c "
-                "JOIN claim_persons cp ON c.id = cp.claim_id JOIN sources s ON s.id = c.source_id "
-                "WHERE cp.person_id = ? AND c.status = 'accepted' "
-                "AND s.source_type = 'proof-argument' ORDER BY c.id", (pid,)):
-            sid = normalize_id(str(r['source_id']))
-            if self.linked or sid in self.source_pages:
-                proofs.setdefault(r['type'], sid)
         groups: dict[str, dict] = {}
         for r in rows:
             sid = normalize_id(str(r['source_id'] or ''))
             if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
-                                    or self._source_hard_restricted(sid)):
+                                    or sid not in self.source_pages):
                 continue
             pairs = claim_role_pairs(
                 (p['person_id'], p['role']) for p in self.conn.execute(
@@ -11102,62 +11214,48 @@ class _SiteBuilder:
                     'ORDER BY position', (r['id'],)))
             if pid not in claim_subjects(r['type'], pairs):
                 continue
-            rec = dict(r)
-            withheld = not self.linked and sid not in self.source_pages
-            key = _RESTRICTED_FN if withheld else sid
-            if key not in groups:
-                head = self._fact_note_line({'source_id': sid, 'id': r['id'], 'value': ''},
-                                            page_dir, to_row=False)
-                groups[key] = {'record_html': self._markup(head), 'versions': []}
-            if withheld:
-                continue   # a withheld record's words stay home: its name only
+            if sid not in groups:
+                href = html.escape(_rel_href(self.sources_dir / _page_filename(sid), page_dir),
+                                   quote=True) if sid in self.source_pages else ''
+                title = self._fact_note_title({'source_id': sid})
+                groups[sid] = {'sid': sid, 'versions': [], 'record_html': self._markup(
+                    f'<a href="{href}">{title}</a>' if href else title)}
             words = ('' if not self.linked and self._claim_unworded(r['id'])
                      else self._value_words(r['value'])) or (r['date_edtf'] or '')
             item = f'&ldquo;{_escape(words)}&rdquo;' if words else _escape(
                 _CLAIM_SUPPORTS.get(r['type'], _source_type_label(r['type'])))
             when = _long_date(r['reviewed'])
-            item += f', set aside {when}' if when else ', set aside'
-            if r['type'] in proofs:
-                href = html.escape(_rel_href(self.sources_dir / _page_filename(proofs[r['type']]),
-                                             page_dir), quote=True)
+            item += (f', <span class="set-aside-word">set aside</span> {when}' if when
+                     else ', <span class="set-aside-word">set aside</span>')
+            proof = self._proof_for_ruling(pid, r['id'], r['type'])
+            if proof:
+                href = html.escape(_rel_href(self.sources_dir / _page_filename(proof), page_dir),
+                                   quote=True)
                 item += f' (<a href="{href}">why</a>)'
-            groups[key]['versions'].append(self._markup(item))
+            groups[sid]['versions'].append(self._markup(item))
         return list(groups.values())
 
     def _fact_note_title(self, rec: dict) -> str:
-        """The record's name as a note line shows it, escaped."""
+        """The record's name as a note shows it, escaped."""
         sid = normalize_id(str(rec.get('source_id') or ''))
         if not self.linked and sid not in self.source_pages:
             return 'a restricted record'
         row = self.source_meta.get(sid)
         return _escape((row['title'] if row is not None else '') or fmt_id_display(sid))
 
-    def _fact_note_line(self, rec: dict, page_dir: Path, *, to_row: bool = True) -> str:
-        """One record in a fact's note: the record's name, linked to the
-        claim's row on its source page, and what the record says. A source
-        the shared site withholds shows as the one "restricted" entry in
-        Sources, with no name and no words. `to_row=False` links the record's
-        page only: a set-aside claim has no row on the shared site."""
+    def _fact_note_line(self, rec: dict, page_dir: Path) -> str:
+        """One record in a fact's note: its name, linked to the claim's row
+        on its record's page. A record the shared site withholds is the one
+        shared "Restricted" entry in Sources."""
         sid = normalize_id(str(rec.get('source_id') or ''))
         if not self.linked and sid not in self.source_pages:
             n = self._footnote_number(_RESTRICTED_FN)
             return f'<a href="#fn-{n}">{_RESTRICTED_LABEL}</a>'
         title = self._fact_note_title(rec)
-        if sid in self.source_pages:
+        href = self._claim_row_href(rec['id'], page_dir)
+        if href is None and sid in self.source_pages:
             href = _rel_href(self.sources_dir / _page_filename(sid), page_dir)
-            if to_row:
-                href += '#' + self._claim_row_anchor(rec['id'])
-            name = f'<a href="{html.escape(href, quote=True)}">{title}</a>'
-        else:
-            name = title
-        words = ('' if not self.linked and self._claim_unworded(rec['id'])
-                 else self._value_words(rec['value']))
-        if not words:
-            words = rec.get('date_edtf') or ''
-        line = f'{name}: &ldquo;{_escape(words)}&rdquo;' if words else name
-        if rec.get('confidence') == 'low':
-            line += ', low confidence'
-        return line
+        return f'<a href="{html.escape(href, quote=True)}">{title}</a>' if href else title
 
     # - graves to visit -
 
@@ -11997,7 +12095,7 @@ class _SiteBuilder:
                 'value': value_html,
                 'place': self._place_html(place_text, place_id, page_dir),
                 'place_redundant': mention is not None or named_by_link,
-                'source_html': self._markup(self._source_link(r['source_id'], page_dir)) if r['source_id'] else '',
+                'source_html': self._markup(self._cite_claim(r['id'], r['source_id'], page_dir)) if r['source_id'] else '',
                 'status': r['status'], 'confidence': r['confidence'] or '',
                 'unconfirmed': r['status'] == 'suggested',
                 'parked': r['reviewed'] or '',
@@ -12253,7 +12351,7 @@ class _SiteBuilder:
         return {
             'kind': 'family', 'date': ev['date_edtf'] or '(undated)', 'type': ev['type'],
             'sentence': self._markup(sentence),
-            'source_html': (self._markup(self._source_link(ev['source_id'], page_dir))
+            'source_html': (self._markup(self._cite_claim(ev.get('claim_id'), ev['source_id'], page_dir))
                             if ev['source_id'] else ''),
             'status': ev['status'], 'confidence': ev['confidence'] or '',
             'unconfirmed': ev['status'] == 'suggested',
@@ -12360,7 +12458,7 @@ class _SiteBuilder:
             if sid in self.source_pages:
                 href = html.escape(_rel_href(self.sources_dir / _page_filename(sid), page_dir), quote=True)
                 title = f'<a href="{href}">{title}</a>'
-            out.append({'num': self._footnotes[sid], 'html': self._markup(title)})
+            out.append({'num': self._footnotes[sid], 'html': self._markup(title), 'sid': sid})
         return out
 
     def _person_milestone_sources(self, pid: str) -> list[dict]:

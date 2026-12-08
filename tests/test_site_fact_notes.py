@@ -2,26 +2,32 @@
 test_site_fact_notes.py: how firmly each key fact on a person page is known
 (#705; TOOLING §7d, SPEC §21).
 
-What a relative sees: Key facts stay as quiet as before, each fact followed
-by a small letter, amber when the records disagree. Under the page, "Notes
-on the facts" says for each fact how it is known ("Well supported. Three
-records agree on the year.", "One record.", "Two records disagree.",
-"Settled 4 October 2026.") and lists each record in its own words, linked to
-that claim's row on the record's page.
+What a relative sees: each Key fact carries one record number per record
+that supports it, each linking to that claim's own row on the record's page
+(and the row links back). Only where it matters a word follows: "records
+differ" or "settled", which opens a small pop-up with the fact's note and
+links to it under "Notes on the facts": the versions with their records,
+the day it was settled and by what, what was set aside. Under Sources, a
+filter shows the versions set aside under their record.
 
 What must hold: the rule is `_lib.fact_certainty`, beside `fha compare`'s
-agree/disagree rule, so the page and the tool never tell two stories; two
-claims from one record, or an index and the original it was made from,
-count once; a low-confidence record never raises a fact; a version the
-owner set aside is counted, never shown; the shared site's anchors carry no
-claim id; a withheld source shows only as "Restricted".
+agree/disagree rule, so the page and the tool never tell two stories; every
+record is held against every other; a record with no date or place is not
+one that agrees; two claims from one record, or an index and the original
+it was made from, count once; a proof argument alone settles nothing; no
+word outside Key facts; the shared site's anchors carry no claim id; a
+withheld source is only the "Restricted" footnote, and a set-aside version
+from one never shows.
 
 Run: py -3.14 -m pytest tests/test_site_fact_notes.py
 """
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -151,20 +157,24 @@ class FactCertaintyRuleTests(unittest.TestCase):
         self.assertEqual(found['level'], _lib.CERTAINTY_ONE_RECORD)
 
 
-def _notes(page: str) -> str:
-    m = re.search(r'<ol class="fact-notes">(.*?)</ol>', page, re.S)
+def _key_facts(page: str) -> str:
+    m = re.search(r'<dl class="summary">(.*?)</dl>', page, re.S)
     return m.group(1) if m else ''
 
 
-def _note(page: str, key: str) -> str:
-    m = re.search(rf'<li id="fact-{key}"[^>]*>(.*?)</li>\s*(?=<li id="fact-|$)', _notes(page) + '\n',
-                  re.S)
+def _fact(page: str, ftype: str) -> str:
+    """One Key fact's dd."""
+    m = re.search(rf'<dt id="fact-{ftype}">.*?</dt>\s*<dd>(.*?)</dd>', page, re.S)
     return m.group(1) if m else ''
 
 
-def _fold(page: str) -> str:
-    m = re.search(r'<details class="set-aside" id="set-aside">(.*?)</details>', page, re.S)
+def _note(page: str, ftype: str) -> str:
+    m = re.search(rf'<li id="note-{ftype}"[^>]*>(.*?)<p class="fact-note-back">', page, re.S)
     return m.group(1) if m else ''
+
+
+def _row_links(dd: str) -> list[tuple[str, str]]:
+    return re.findall(r'<sup class="fn-ref"><a href="([^"]+)">(\d+)</a></sup>', dd)
 
 
 class FactNotesPageTests(base._Base):
@@ -183,7 +193,7 @@ class FactNotesPageTests(base._Base):
 
     def seed(self):
         """Thomas's birth from a register (3 March 1840) and an 1850 census
-        (about 1840), and an obituary that says 1838."""
+        (about 1840); an obituary source with no claim yet."""
         self.config(f'root_person: {THOMAS}\n')
         self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
         self.source(REGISTER, 'Easton birth register', date='1840')
@@ -192,76 +202,137 @@ class FactNotesPageTests(base._Base):
         self.dated('c-bbbbbbbbbb', CENSUS, '1840~', '1839-01-01', '1841-12-31')
         self.source(OBIT, 'Fairview Herald obituary', source_type='newspaper', date='1920')
 
-    def test_records_that_agree_are_named_and_linked_to_their_rows(self):
+    def proof(self, sid, title, body=''):
+        """A proof argument concluding Thomas was born 3 March 1840."""
+        self.source(sid, title, source_type='proof-argument')
+        if body:
+            path = self.root / f'sources/proof-argument/src_{sid}.md'
+            path.write_text(path.read_text(encoding='utf-8') + body, encoding='utf-8')
+        self.dated('c-' + sid[2:], sid, '1840-03-03', '1840-03-03', '1840-03-03')
+
+    def test_each_record_of_a_fact_has_its_number_linking_to_its_row(self):
         self.seed()
         self.build()
         page = self.person_page()
-        self.assertIn('<sup class="fact-ref"><a href="#fact-a"', page)
-        note = _note(page, 'a')
-        # Two medium-confidence originals agree; the census gives only the year.
-        self.assertIn('Well supported. Two records agree on the year.', note)
-        anchor = re.search(r'href="\.\./sources/s-aaaaaaaaaa\.html#(r-[0-9a-f]{8})"', note).group(1)
-        self.assertIn('Easton birth register</a>: &ldquo;birth 1840-03-03&rdquo;', note)
-        self.assertIn(f'<tr id="{anchor}"', self.page(f'sources/{REGISTER}.html'))
-        # The shared site names the row without the claim's id.
+        links = _row_links(_fact(page, 'birth'))
+        self.assertEqual([n for _href, n in links], ['1', '2'])
+        for href, sid in zip((h for h, _n in links), (REGISTER, CENSUS)):
+            target, anchor = href.split('#')
+            self.assertEqual(target, f'../sources/{sid}.html')
+            self.assertRegex(anchor, r'^r-[0-9a-f]{8}$')
+            self.assertIn(f'<tr id="{anchor}"', self.page(f'sources/{sid}.html'))
+        # The numbers are the Sources list's.
+        self.assertIn('<li id="fn-1"><a href="../sources/s-aaaaaaaaaa.html">Easton birth register', page)
+        # Two records that agree need no word and no note; no claim id shows.
+        self.assertNotIn('fact-word', page)
+        self.assertNotIn('Notes on the facts', page)
         self.assertNotIn('c-aaaaaaaaaa', page)
-        self.assertIn('<script src="../vendor/fha-facts.js" defer></script>', page)
-        self.assertLess(page.index('id="fact-notes"'), page.index('id="records"'))
+        # The row offers the way back to the fact.
+        row = self.page(f'sources/{REGISTER}.html')
+        self.assertIn(f'<span class="row-back"><a href="../persons/{THOMAS}.html#fact-birth">'
+                      'Back to Thomas Edward Hartley</a></span>', row)
 
-    def test_records_that_disagree_show_in_amber_and_say_what_the_page_uses(self):
+    def test_records_that_differ_get_a_word_and_a_note_by_version(self):
         self.seed()
         self.dated('c-eeeeeeeeee', OBIT, '1838', '1838-01-01', '1838-12-31', confidence='low')
         self.build()
         page = self.person_page()
-        self.assertIn('<sup class="fact-ref fact-ref-conflict"><a href="#fact-a"', page)
-        note = _note(page, 'a')
+        dd = _fact(page, 'birth')
+        self.assertIn('<a class="fact-word fact-word-disagree" href="#note-birth" '
+                      'data-fact-note="note-birth">records differ</a>', dd)
+        self.assertEqual(len(_row_links(dd)), 2)   # the version the page shows
+        note = _note(page, 'birth')
         self.assertIn('The records disagree.', note)
-        self.assertIn('Fairview Herald obituary</a>: &ldquo;birth 1838&rdquo;, low confidence', note)
-        self.assertIn('The page uses 1840-03-03. Not settled yet.', note)
+        self.assertRegex(note, r'<span class="fact-version">3 March 1840</span>: '
+                               r'<a href="\.\./sources/s-aaaaaaaaaa\.html#r-[0-9a-f]{8}">Easton birth register</a>, '
+                               r'<a href="[^"]+">1850 census</a>\.')
+        self.assertRegex(note, r'<span class="fact-version">1838</span>: <a href="[^"]+">'
+                               r'Fairview Herald obituary</a> \(low confidence\)\.')
+        self.assertIn('The page shows 3 March 1840. Not settled yet.', note)
+        self.assertIn('<script src="../vendor/fha-facts.js" defer></script>', page)
+        self.assertLess(page.index('id="fact-notes"'), page.index('id="records"'))
 
-    def test_a_version_set_aside_is_counted_not_shown(self):
+    def test_a_settled_fact_names_the_ruling_and_lists_the_version_set_aside(self):
         self.seed()
         self.dated('c-eeeeeeeeee', OBIT, '1838', '1838-01-01', '1838-12-31', status='disputed',
                    reviewed='2026-10-04')
         self.build()
         page = self.person_page()
-        note = _note(page, 'a')
-        self.assertIn('Settled 4 October 2026.', note)
-        self.assertIn('<a href="#set-aside">One version set aside</a>, listed under Sources.', note)
-        self.assertNotIn('1838', note)
-        self.assertNotIn('Fairview Herald', note)
-        self.assertNotIn('fact-ref-conflict', page)
-        # Under Sources, folded: the version, its record and the day it was ruled on.
-        fold = _fold(page)
-        self.assertLess(page.index('id="records"'), page.index('id="set-aside"'))
-        self.assertIn(f'<a href="../sources/{OBIT}.html">Fairview Herald obituary</a>', fold)
-        self.assertIn('&ldquo;birth 1838&rdquo;, set aside 4 October 2026', fold)
+        self.assertIn('>settled</a>', _fact(page, 'birth'))
+        note = _note(page, 'birth')
+        self.assertRegex(note, r'Settled 4 October 2026, by <a href="\.\./sources/s-aaaaaaaaaa\.html#r-'
+                               r'[0-9a-f]{8}">Easton birth register</a> \(Fairview Herald obituary: 1838\)\.')
+        self.assertIn('<a href="#set-aside">See it under Sources</a>', note)
+        # Under Sources: the filter, the version under its record, and the
+        # fold for a reader without script.
+        self.assertIn('<div class="sources-filter" hidden>', page)
+        self.assertIn('All records, including set aside', page)
+        only = re.search(r'<ul class="set-aside-rows set-aside-only">(.*?)</ul>\s*</li>', page, re.S).group(1)
+        self.assertIn(f'<a href="../sources/{OBIT}.html">Fairview Herald obituary</a>', only)
+        self.assertIn('&ldquo;birth 1838&rdquo;, <span class="set-aside-word">set aside</span> '
+                      '4 October 2026', only)
+        self.assertIn('<noscript>\n  <details class="set-aside" id="set-aside">', page)
 
-    def test_the_fold_links_the_written_argument_and_leaves_out_unreviewed_drafts(self):
+    def test_a_set_aside_version_sits_under_its_record_in_the_sources_list(self):
+        self.seed()
+        self.dated('c-ffffffffff', CENSUS, '1837', '1837-01-01', '1837-12-31', status='superseded',
+                   reviewed='2026-10-04')
+        self.build()
+        page = self.person_page()
+        census = re.search(r'<li id="fn-2">(.*?)</li>\s*(?:<li id="fn-|</ol>)', page, re.S).group(1)
+        self.assertIn('<ul class="set-aside-rows">', census)
+        self.assertIn('&ldquo;birth 1837&rdquo;', census)
+
+    def test_why_links_only_the_proof_that_set_it_aside(self):
         self.seed()
         self.dated('c-eeeeeeeeee', OBIT, '1838', '1838-01-01', '1838-12-31', status='superseded',
                    reviewed='2026-10-04')
         self.dated('c-ffffffffff', OBIT, '1837', '1837-01-01', '1837-12-31', status='suggested')
-        self.source(PROOF, 'Why Thomas was born in 1840', source_type='proof-argument')
-        self.dated('c-gggggggggg', PROOF, '1840-03-03', '1840-03-03', '1840-03-03')
+        self.proof('s-kkkkkkkkkk', 'An unrelated argument')
+        self.proof(PROOF, 'Why Thomas was born in 1840',
+                   body='\nThe obituary [[c-eeeeeeeeee]] is forty years late.\n')
+        rel = f'sources/proof-argument/src_{PROOF}.md'
+        self.conn.execute("INSERT INTO citations(token, kind, path, line) VALUES (?, 'C', ?, 12)",
+                          ('c-eeeeeeeeee', rel))
         self.build()
         page = self.person_page()
-        fold = _fold(page)
-        self.assertIn(f'set aside 4 October 2026 (<a href="../sources/{PROOF}.html">why</a>)', fold)
-        self.assertNotIn('1837', page)
-        self.assertIn('a written argument', _note(page, 'a'))
+        only = re.search(r'<ul class="set-aside-rows set-aside-only">(.*?)</ul>\s*</li>', page, re.S).group(1)
+        self.assertIn(f'set aside</span> 4 October 2026 (<a href="../sources/{PROOF}.html">why</a>)', only)
+        self.assertNotIn('s-kkkkkkkkkk.html">why', page)
+        self.assertNotIn('1837', page)   # a suggested claim is not set aside
 
-    def test_a_set_aside_version_from_a_hard_restricted_record_stays_home(self):
+    def test_a_proof_argument_alone_is_no_ruling(self):
         self.seed()
-        self.source(SEALED, 'Sealed adoption file', restricted=1)
-        self.dated('c-hhhhhhhhhh', SEALED, '1838', '1838-01-01', '1838-12-31', status='disputed',
-                   reviewed='2026-10-04')
+        self.proof(PROOF, 'Why Thomas was born in 1840')
         self.build()
         page = self.person_page()
-        self.assertNotIn('set-aside', page)
-        self.assertNotIn('Sealed adoption', page)
+        self.assertNotIn('fact-word', page)
+        self.assertEqual(len(_row_links(_fact(page, 'birth'))), 3)
 
-    def test_a_record_withheld_for_a_living_person_shows_only_as_restricted(self):
+    def test_a_record_with_no_date_or_place_is_not_a_record_that_agrees(self):
+        self.seed()
+        self.dated('c-eeeeeeeeee', OBIT, None, None, None)
+        self.build()
+        dd = _fact(self.person_page(), 'birth')
+        self.assertNotIn(OBIT, dd)
+
+    def test_an_index_and_the_original_it_was_made_from_count_once(self):
+        # The index names the original it was made from in its own record
+        # (`original.obtained:`), read from the file by the build.
+        self.seed()
+        self.source(INDEX, 'Easton register index', source_type='vital-record',
+                    extra=f'source_class: derivative\noriginal:\n  repository: Easton clerk\n'
+                          f'  obtained: "[[{REGISTER}]]"')
+        self.conn.execute("UPDATE sources SET source_class = 'derivative' WHERE id = ?", (INDEX,))
+        self.dated('c-gggggggggg', INDEX, '1840-03-03', '1840-03-03', '1840-03-03')
+        self.conn.execute("DELETE FROM claims WHERE id = 'c-bbbbbbbbbb'")
+        self.dated('c-eeeeeeeeee', OBIT, '1838', '1838-01-01', '1838-12-31')
+        self.build()
+        note = _note(self.person_page(), 'birth')
+        self.assertIn('Two records disagree.', note)
+        self.assertIn('Easton register index</a> (made from Easton birth register, counted once)', note)
+
+    def test_a_record_withheld_for_a_living_person_cites_only_the_restricted_footnote(self):
         self.seed()
         self.person(base.LIVE, 'Walter Livesey', living='true', sex='M')
         self.source(SEALED, 'Livesey family letter', source_type='letter')
@@ -269,35 +340,58 @@ class FactNotesPageTests(base._Base):
         self.claim('c-jjjjjjjjjj', SEALED, 'residence', '1990', [base.LIVE])
         self.build()
         page = self.person_page()
-        note = _note(page, 'a')
-        self.assertIn('Restricted - not included in this publication', note)
+        dd = _fact(page, 'birth')
+        n = re.search(r'<a href="#fn-(\d+)">\1</a>', dd).group(1)
+        self.assertIn(f'<li id="fn-{n}"><span class="redacted">Restricted', page)
         self.assertNotIn('Livesey', page)
 
-    def test_a_hard_restricted_record_is_left_out_of_the_note(self):
+    def test_a_set_aside_version_from_a_withheld_record_stays_off_the_page(self):
+        self.seed()
+        self.person(base.LIVE, 'Walter Livesey', living='true', sex='M')
+        self.source(SEALED, 'Livesey family letter', source_type='letter')
+        self.dated('c-hhhhhhhhhh', SEALED, '1838', '1838-01-01', '1838-12-31', status='disputed',
+                   reviewed='2026-10-04')
+        self.claim('c-jjjjjjjjjj', SEALED, 'residence', '1990', [base.LIVE])
+        self.build()
+        page = self.person_page()
+        self.assertNotIn('settled', _fact(page, 'birth'))
+        self.assertNotIn('set-aside', page)
+        self.assertNotIn('Restricted', page)
+
+    def test_a_hard_restricted_record_never_makes_a_fact_differ(self):
         self.seed()
         self.source(SEALED, 'Sealed adoption file', restricted=1)
         self.dated('c-hhhhhhhhhh', SEALED, '1838', '1838-01-01', '1838-12-31')
         self.build()
         page = self.person_page()
         self.assertNotIn('Sealed adoption', page)
-        self.assertNotIn('fact-ref-conflict', page)   # what may not show cannot disagree
-        self.assertNotIn('Restricted', _note(page, 'a'))
+        self.assertNotIn('fact-word', page)
 
     def test_the_owners_preview_names_the_row_by_its_claim(self):
         self.seed()
         out = self.root / 'linked'
         self.build(linked=True, out=out)
-        note = _note(self.person_page(out), 'a')
-        self.assertIn(f'sources/{REGISTER}.html#c-aaaaaaaaaa"', note)
+        dd = _fact(self.person_page(out), 'birth')
+        self.assertIn(f'../sources/{REGISTER}.html#c-aaaaaaaaaa"', dd)
         self.assertIn('<tr id="c-aaaaaaaaaa"', self.page(f'sources/{REGISTER}.html', out))
 
-    def test_each_fact_gets_its_own_letter(self):
+    def test_no_word_outside_key_facts_and_prose_cites_the_claims_row(self):
         self.seed()
-        self.dated('c-dddddddddd', REGISTER, '1901', '1901-01-01', '1901-12-31', ctype='death')
+        self.dated('c-eeeeeeeeee', OBIT, '1838', '1838-01-01', '1838-12-31')
+        path = next((self.root / 'people').glob(f'*_{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8')
+                        + '\n## Biography\n\nThomas was born in 1840. [[c-aaaaaaaaaa]]\n',
+                        encoding='utf-8')
         self.build()
         page = self.person_page()
-        self.assertIn('href="#fact-b"', page)
-        self.assertIn('<span class="fact-note-label">Died.</span> One record.', _note(page, 'b'))
+        outside = page.replace(_key_facts(page), '')
+        notes = re.search(r'<ul class="fact-notes">.*?</ul>\s*(?=<h2)', page, re.S).group(0)
+        outside = outside.replace(notes, '')
+        self.assertNotIn('fact-word', outside)
+        self.assertNotIn('records differ', outside)
+        self.assertNotIn('settled', outside.lower().replace('unsettled', ''))
+        bio = re.search(r'Thomas was born in 1840\.(.*?)</p>', page, re.S).group(1)
+        self.assertRegex(bio, r'<sup class="fn-ref"><a href="\.\./sources/s-aaaaaaaaaa\.html#r-[0-9a-f]{8}">1</a></sup>')
 
     def test_a_page_with_no_key_facts_has_no_notes(self):
         self.config(f'root_person: {THOMAS}\n')
@@ -306,6 +400,37 @@ class FactNotesPageTests(base._Base):
         page = self.person_page()
         self.assertNotIn('fact-notes', page)
         self.assertNotIn('fha-facts.js', page)
+
+
+class PopUpRulesTests(unittest.TestCase):
+    """The pop-up's open/close rules (`reduce` in vendor/fha-facts.js), run
+    in node: the pointer can cross the gap to the pop-up, a tap opens it
+    rather than jumping down the page, and Esc gives focus back."""
+
+    @classmethod
+    def setUpClass(cls):
+        if shutil.which('node') is None:
+            raise unittest.SkipTest('node is not installed')
+        r = subprocess.run(['node', str(ROOT / 'tests' / 'js' / 'facts_harness.js')],
+                           capture_output=True, text=True, check=True)
+        cls.out = json.loads(r.stdout)
+
+    def opens(self, name):
+        return [s['open'] for s in self.out[name]]
+
+    def test_the_pointer_can_reach_the_pop_up(self):
+        self.assertEqual(self.opens('mouse_crosses_the_gap'), ['note-birth'] * 4)
+        self.assertEqual(self.opens('mouse_leaves'), ['note-birth', 'note-birth', None])
+        self.assertGreaterEqual(self.out['delay'], 200)
+
+    def test_a_tap_opens_it_and_a_tap_elsewhere_closes_it(self):
+        self.assertEqual(self.opens('tap_opens_then_outside_closes'),
+                         [None, 'note-birth', 'note-birth', 'note-birth', None])
+
+    def test_escape_closes_it_and_gives_focus_back(self):
+        self.assertEqual(self.out['escape_returns_focus'][-1],
+                         {'open': None, 'closing': False, 'refocus': 'note-death'})
+        self.assertEqual(self.opens('focus_leaves'), ['note-death', None])
 
 
 if __name__ == '__main__':

@@ -63,7 +63,7 @@
   <p class="facts-head" id="key-facts">Key facts</p>
   <dl class="summary">
     {% for row in person.summary %}
-    <dt>{{ label_icon(row.label) }}{{ row.label }}</dt>
+    <dt{% if row.fact %} id="fact-{{ row.fact }}"{% endif %}>{{ label_icon(row.label) }}{{ row.label }}</dt>
     {%- if row.missing %}
     <dd><span class="empty">not recorded</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-fill="mtype={{ row.label }}">add</a>{% endif %}</dd>
@@ -562,39 +562,59 @@
   {% endif %}
 
   {% if person.fact_notes %}
-  {#- How firmly each key fact is known (#705): Key facts carries a small
-      letter per fact, in amber when the records disagree; the note says
-      why and names each record in its own words, linked to that claim's
-      row on the record's page. -#}
+  {#- How firmly a Key fact is known (#705), only where it matters: a fact
+      whose records differ, or whose differing version was set aside, ends
+      in a word ("records differ", "settled") that opens its note here. Key
+      facts only; the life story, timeline and roles carry no word. -#}
   <h2 id="fact-notes">Notes on the facts</h2>
-  <ol class="fact-notes">
+  <ul class="fact-notes">
     {% for n in person.fact_notes %}
-    <li id="fact-{{ n.key }}" class="fact-note fact-{{ n.level }}"><span class="fact-note-key">{{ n.key }}</span>
-      <p><span class="fact-note-label">{{ n.label }}.</span> {{ n.heading }} <a class="fact-note-back" href="#fact-ref-{{ n.key }}" aria-label="Back to {{ n.label }}">&uarr;</a></p>
+    <li id="{{ n.id }}" class="fact-note fact-{{ n.level }}">
+      <p><span class="fact-note-label">{{ n.label }}.</span> {{ n.heading }}</p>
       {% if n.lines %}<ul>{% for line in n.lines %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
       {% if n.tail %}<p class="fact-note-tail">{{ n.tail }}</p>{% endif %}
+      <p class="fact-note-back"><a href="#{{ n.fact_id }}">Back to {{ n.label }}</a></p>
     </li>
     {% endfor %}
-  </ol>
+  </ul>
   {% endif %}
 
   <h2 id="records">Sources</h2>
+  {% if person.set_aside %}
+  {#- The versions the owner weighed and set aside (#705). With script, a
+      filter shows them under their record in this list; without, they
+      sit in the fold below. A fact's note links here. -#}
+  <div class="sources-filter" hidden>
+    <label><input type="radio" name="sources-filter" value="used" checked> Used on this page</label>
+    <label><input type="radio" name="sources-filter" value="all"> All records, including set aside</label>
+  </div>
+  {% endif %}
   {% if person.sources %}
-  {{ sources_list(person.sources) }}
-  {% else %}
+  <ol class="footnotes">
+    {% for s in person.sources %}<li id="fn-{{ s.num }}">{{ s.html }}{% if s.set_aside %}
+      <ul class="set-aside-rows">{% for item in s.set_aside %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}</li>{% endfor %}
+  </ol>
+  {% elif not person.set_aside %}
   <p class="empty">No sources cite this person yet.</p>
   {% endif %}
+  {% if person.set_aside_only %}
+  <ul class="set-aside-rows set-aside-only">
+    {% for g in person.set_aside_only %}<li>{{ g.record_html }}
+      <ul>{% for item in g.versions %}<li>{{ item }}</li>{% endfor %}</ul></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% if person.set_aside %}
-  {#- The versions the owner weighed and set aside (#705), folded so they
-      never stand next to the facts; a fact's note links here. -#}
+  <noscript>
   <details class="set-aside" id="set-aside">
     <summary>Versions set aside</summary>
     <ul>
-      {% for g in person.set_aside %}<li>{{ g.record_html }}{% if g.versions %}
-        <ul>{% for item in g.versions %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}</li>
+      {% for g in person.set_aside %}<li>{{ g.record_html }}
+        <ul>{% for item in g.versions %}<li>{{ item }}</li>{% endfor %}</ul></li>
       {% endfor %}
     </ul>
   </details>
+  </noscript>
   {% endif %}
 
   {#- How to cite this page, and when its facts were last checked (#606).
