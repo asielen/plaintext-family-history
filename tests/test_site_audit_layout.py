@@ -271,3 +271,39 @@ class SwarmFitTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class MapLabelSideTests(unittest.TestCase):
+    """On a phone a place's name keeps its size while the map shrinks, so a
+    name to the right of a pin near the right edge was cut short ("Easto")."""
+
+    def _map(self, script):
+        r = subprocess.run(['node', '-e', 'const M = require(process.argv[1]);' + script,
+                            str(VENDOR / 'fha-map.js')],
+                           capture_output=True, text=True, encoding='utf-8')
+        if r.returncode:
+            raise AssertionError(r.stderr)
+        return json.loads(r.stdout)
+
+    def test_a_pin_on_the_right_has_its_name_on_its_left(self):
+        out = self._map('process.stdout.write(JSON.stringify(['
+                        'M.labelAnchor(900, 960), M.labelX(900, 960, 5),'
+                        'M.labelAnchor(100, 960), M.labelX(100, 960, 5)]));')
+        self.assertEqual(out, ['end', -8, 'start', 8])
+
+    def test_paper_does_not_keep_a_phone_s_word_size(self):
+        js = (VENDOR / 'fha-map.js').read_text(encoding='utf-8')
+        self.assertIn("addEventListener('beforeprint'", js)
+        self.assertIn("addEventListener('afterprint', fitWords)", js)
+
+
+class SwarmSettlesOnceTests(unittest.TestCase):
+
+    def test_a_still_chart_reuses_the_layout_that_sized_it(self):
+        # The 300-step layout ran twice for a reader who asks for less motion.
+        js = (VENDOR / 'fha-swarm.js').read_text(encoding='utf-8')
+        body = js[js.index('function draw(d3, box)'):]
+        self.assertEqual(body.count('layout(d3'), 1)
+        self.assertNotIn('sim.tick()', body)
+        self.assertIn('still ? settled', body)

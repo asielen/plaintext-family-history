@@ -60,6 +60,7 @@
   var WIDE_LAT = 40;       // the same for latitude
   var MAX_PIN = 12;        // px, the biggest pin
   var LABEL_ALL = 12;      // pins up to which every pin shows its name
+  var LABEL_RIGHT = 0.6;   // past this share of the width a name sits left of its pin
   var MERCATOR_LAT = 85;   // Mercator cannot show the poles
   var FAINT_MAX = 200;     // journeys past which no faint lines are drawn
   var FAINT_WIDTH = 1.5;   // px on screen, a faint journey line
@@ -413,13 +414,32 @@
     // The drawing shrinks to fit a phone; a place's name and number keep
     // their size on screen (the stylesheet multiplies by --map-px, the
     // drawing's units per screen pixel).
+    // Paper is sized by the stylesheet's own scale, never a phone's: a
+    // page printed from a phone would otherwise print its words too big.
     function fitWords() {
       var shown = svg.node().getBoundingClientRect().width;
       if (shown) svg.style('--map-px', (w / shown).toFixed(3));
     }
     fitWords();
-    if (typeof window !== 'undefined') window.addEventListener('resize', fitWords);
-    return {svg: svg, layer: layer, pins: svg.append('g'), projection: projection, path: path};
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', fitWords);
+      window.addEventListener('beforeprint', function () { svg.style('--map-px', null); });
+      window.addEventListener('afterprint', fitWords);
+    }
+    return {svg: svg, layer: layer, pins: svg.append('g'), projection: projection, path: path,
+            width: w};
+  }
+
+  /* Which side of its pin a place's name goes: a pin in the right part of
+     the drawing has its name to its left, so the name never runs off the
+     map's edge (on a phone the words keep their size while the drawing
+     shrinks, so a name on the right would be cut short: "Easto"). */
+  function labelAnchor(x, w) {
+    return x > w * LABEL_RIGHT ? 'end' : 'start';
+  }
+
+  function labelX(x, w, r) {
+    return labelAnchor(x, w) === 'end' ? -(r + 3) : r + 3;
   }
 
   function draw(d3, topojson, world, data, box, panel, reset, picker, years) {
@@ -474,7 +494,8 @@
     pins.append('title').text(function (d) { return d.name + ': ' + plural(d.events, 'event'); });
     pins.append('text')
       .attr('class', 'map-label')
-      .attr('x', function (d) { return pinRadius(d.events) + 3; })
+      .attr('x', function (d) { return labelX(projection([d.lon, d.lat])[0], VIEW_W, pinRadius(d.events)); })
+      .attr('text-anchor', function (d) { return labelAnchor(projection([d.lon, d.lat])[0], VIEW_W); })
       .attr('dy', '0.35em')
       .text(function (d) { return d.name; });
     svg.classed('map-few', places.length <= LABEL_ALL);
@@ -639,13 +660,16 @@
       g.append('text').attr('class', 'map-stop-number')
         .attr('y', -(pinRadius(1) + 4)).text(n.label);
       g.append('text').attr('class', 'map-label')
-        .attr('x', pinRadius(1) + 3).attr('dy', '0.35em').text(p.name);
+        .attr('x', labelX(xy[0], view.width, pinRadius(1)))
+        .attr('text-anchor', labelAnchor(xy[0], view.width))
+        .attr('dy', '0.35em').text(p.name);
     });
   }
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {bounds: bounds, projectionKind: projectionKind, fitTarget: fitTarget,
                       makeProjection: makeProjection, pinRadius: pinRadius,
+                      labelAnchor: labelAnchor, labelX: labelX,
                       stopYears: stopYears, stopText: stopText, journeySegments: journeySegments,
                       stopNumbers: stopNumbers, leftOutText: leftOutText,
                       pinYears: pinYears, shownBy: shownBy, yearText: yearText,

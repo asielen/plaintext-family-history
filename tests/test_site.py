@@ -3235,6 +3235,77 @@ class DerivativeCacheTests(_Base):
             self.assertIn('media/thumbs/', img)
             self.assertIn('loading="lazy"', img)
 
+    def test_a_strip_photo_with_no_small_copy_shows_the_large_one_and_says_so(self):
+        self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
+        self._image('photos/1880/family.png')
+        pconn = self._make_photos_db()
+        pconn.execute('INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
+                      ('photos/1880/family.png', 'g1', 1, 'Family'))
+        pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                      ('photos/1880/family.png', 'p-aaaaaaaaaa', 'pid-keyword'))
+        pconn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                      ('photos/1880/family.png', 'PUBLISH: Family Site'))
+        pconn.commit()
+        pconn.close()
+        self._make_photos_fresh()
+        real = site._SiteBuilder._derive
+
+        def no_small_copies(builder, src, dest, max_px=site._DERIVATIVE_MAX_PX, *a, **kw):
+            if max_px == site._THUMB_MAX_PX:
+                return False
+            return real(builder, src, dest, max_px, *a, **kw)
+
+        with unittest.mock.patch.object(site._SiteBuilder, '_derive', no_small_copies):
+            res = self._run(linked=False)
+        warn = [m for m in res['messages'] if 'could not build a small picture' in m]
+        self.assertTrue(warn, res['messages'])
+        self.assertTrue(all('a photo strip shows the larger picture instead' in m for m in warn), warn)
+        strip = self._read('persons/p-aaaaaaaaaa.html').split('<div class="photo-strip', 1)[1]
+        self.assertIn('media/people/', strip.split('</div>', 1)[0])
+
+    def test_files_with_no_role_are_named_by_type_and_numbered(self):
+        # A record whose files: list gives no role: used to show "Picture",
+        # "Picture", "File" with the same description on every picture.
+        self._seed_source('s-1111111111', 'Letter bundle', source_type='letter')
+        for name in ('letter-a', 'letter-b'):
+            self._image(f'documents/letter/{name}_s-1111111111.png', size=(400, 300))
+        pdf = self.archive_root / 'documents' / 'letter' / 'letter-c_s-1111111111.pdf'
+        pdf.write_bytes(b'%PDF-1.4 not a real pdf')
+        for name in ('letter-a_s-1111111111.png', 'letter-b_s-1111111111.png',
+                     'letter-c_s-1111111111.pdf'):
+            self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                              ('s-1111111111', f'documents/letter/{name}', None))
+        self._run(linked=False)
+        block = self._read('sources/s-1111111111.html').split('<ul class="files">', 1)[1]
+        block = block.split('</ul>', 1)[0]
+        self.assertIn('<span>Picture 1</span>', block)
+        self.assertIn('<span>Picture 2</span>', block)
+        self.assertRegex(block, r'[>\s]PDF[<\s]')
+        self.assertNotIn('letter-', re.sub(r'(href|src)="[^"]*"', '', block))
+        alts = re.findall(r'alt="([^"]*)"', block)
+        self.assertEqual(len(alts), len(set(alts)), alts)
+
+    def test_a_held_back_picture_with_no_role_is_named_without_its_file_name(self):
+        self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true')
+        self._seed_source('s-1111111111', 'Photo Source', source_type='photo')
+        self._image('photos/1880/larry-at-the-lake.png', size=(400, 300))
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-1111111111', 'photos/1880/larry-at-the-lake.png', None))
+        pconn = self._make_photos_db()
+        pconn.execute('INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
+                      ('photos/1880/larry-at-the-lake.png', 'g1', 1, ''))
+        pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                      ('photos/1880/larry-at-the-lake.png', 'p-aaaaaaaaaa', 'pid-keyword'))
+        pconn.commit()
+        pconn.close()
+        self._make_photos_fresh()
+        self._run(linked=False)
+        html = self._read('sources/s-1111111111.html')
+        block = html.split('<ul class="files">', 1)[1].split('</ul>', 1)[0]
+        self.assertIn('Picture', block)
+        self.assertIn('image kept in the archive', block)
+        self.assertNotIn('larry', html.lower().replace('living larry', ''))
+
     def test_the_linked_preview_neither_reads_nor_writes_saved_pictures(self):
         self._image('photos/1880/pic.png')
         self._photo_source('s-1111111111', 'photos/1880/pic.png')

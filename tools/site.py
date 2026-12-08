@@ -5313,6 +5313,45 @@ def _file_kind(role: str | None, copy: str | None) -> str:
     return kind
 
 
+def _file_word(path: str) -> str:
+    """What kind of file this is, in a plain word, for a file whose
+    record gives it no `role:`: 'Picture', 'PDF', 'Text', 'Recording',
+    else 'File'."""
+    suffix = Path(path).suffix.lower()
+    if suffix in _IMAGE_SUFFIXES:
+        return 'Picture'
+    if suffix in _RECORDING_SUFFIXES:
+        return 'Recording'
+    if suffix == '.pdf':
+        return 'PDF'
+    if suffix in ('.txt', '.md'):
+        return 'Text'
+    return 'File'
+
+
+def _name_files(entries: list[dict], shared: bool) -> None:
+    """Give each source-page file entry its `kind` in words and, on the
+    family site, use it as the file's name in the Files list. A file whose
+    record gives it no `role:` is named by its type ('Picture', 'PDF'),
+    numbered when several share one ('Picture 1', 'Picture 2'), so no two
+    read alike and no file name (which carries the record's id, or a
+    person's name) is ever shown. The owner's preview keeps the file name
+    as the label; its pictures are described the same way. A recording
+    held back keeps its fixed wording."""
+    words = [e.pop('_word', 'File') for e in entries]
+    counts: dict[str, int] = {}
+    for e, word in zip(entries, words):
+        if not e.get('kind'):
+            counts[word] = counts.get(word, 0) + 1
+    seen: dict[str, int] = {}
+    for e, word in zip(entries, words):
+        if not e.get('kind'):
+            seen[word] = seen.get(word, 0) + 1
+            e['kind'] = f'{word} {seen[word]}' if counts[word] > 1 else word
+        if shared and e.get('label') != _RECORDING_KEPT_LABEL:
+            e['label'] = e['kind']
+
+
 def _with_role_note(message: str, role_note: str | None) -> str:
     """Compose a fixed availability/status message with the file's own
     `_role_note` output (date/role/copy), so a degraded display path (an
@@ -10081,10 +10120,8 @@ class _SiteBuilder:
                 entry = self._recording_entry(sid, f, page_dir)
                 if self.linked:
                     entry['path'] = f['path']
-                elif entry['label'] != _RECORDING_KEPT_LABEL:
-                    # The family site names a file by what it is, never by
-                    # its file name (`_file_kind`).
-                    entry['label'] = _file_kind(f['role'], f['copy']) or 'Recording'
+                entry['kind'] = _file_kind(f['role'], f['copy'])
+                entry['_word'] = _file_word(f['path'])
                 entries.append(entry)
                 recordings.append({'path': f['path'], 'original_filename': f['original_filename'],
                                    'entry': entry})
@@ -10099,7 +10136,11 @@ class _SiteBuilder:
             if not self.linked and (self._is_living_tagged_photo(f['path'])
                                     or self._path_group_withheld(f['path'])):
                 entries.append({
-                    'label': _file_kind(f['role'], f['copy']) or 'Picture',
+                    # Named by what it is below (`_name_files`); never by
+                    # its file name, which may carry a name.
+                    'label': '',
+                    'kind': _file_kind(f['role'], f['copy']),
+                    '_word': 'Picture',
                     # A neutral note: the reason may be a sealed version of
                     # the same photo, or a person who is not living (a
                     # by-request relative), and the page must not say who or
@@ -10122,8 +10163,7 @@ class _SiteBuilder:
             # (which carries the record's id) and the `role:` key never show.
             # The owner's preview keeps the file name, to find the file by.
             entry['kind'] = _file_kind(f['role'], f['copy'])
-            if not self.linked:
-                entry['label'] = entry['kind'] or ('Picture' if is_image else 'File')
+            entry['_word'] = _file_word(f['path'])
             # Workbench: the archive-relative path drives the per-file 'open'
             # (OS editor via /api/open) affordance the wireframe specifies.
             entry['path'] = f['path']
@@ -10141,6 +10181,7 @@ class _SiteBuilder:
                 # An image is going into a shareable snapshot, past the
                 # living-person gate at the top of this loop.
                 self._warn_if_published_photo_went_unchecked()
+        _name_files(entries, shared=not self.linked)
         scans = [entry for _rank, entry in sorted(candidates, key=lambda c: c[0])]
         # Players are numbered in file order, so a link from another page
         # (`#play-rec-1-872`) always finds the same recording.
@@ -11820,10 +11861,10 @@ class _SiteBuilder:
 
     def _fn_ref(self, n: int, href: str, sid: str | None) -> str:
         """A record number (`.fn-ref`) as a link that says where it goes:
-        a screen reader's list of links reads "Source 1: 1880 U.S. Census,
-        Hartley household", not "1". The title is the one the Sources list
-        at the foot of the page shows; a withheld record (`sid` None) is
-        named only as restricted, as it is there. `href` is escaped."""
+        a screen reader's list of links reads "Source 1: 1880 U.S. Census -
+        Hartley household, Fairview, Kansas", not "1". The title is the one
+        the Sources list at the foot of the page shows; a withheld record (`sid`
+        None) is named only as restricted, as it is there. `href` is escaped."""
         row = self.source_meta.get(sid) if sid else None
         if row is not None:
             label = f"Source {n}: {row['title'] or fmt_id_display(sid)}"
@@ -15584,7 +15625,7 @@ class _SiteBuilder:
         self._warn_if_moved_sealed(resolved)
         dest = self._media_dest(path, 'thumbs')
         if not self._derive(resolved, dest, max_px=_THUMB_MAX_PX):
-            self.messages.append(f'WARNING: could not build a small picture for {path} (left out of its galleries)')
+            self.messages.append(f'WARNING: could not build a small picture for {path} (left out of its galleries; a photo strip shows the larger picture instead)')
             return None
         return _rel_href(dest, page_dir)
 
