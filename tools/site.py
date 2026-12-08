@@ -5621,27 +5621,47 @@ def _timeline_type_word(claim_type, has_mark: bool) -> str:
     return word
 
 
+def _shown_line(e: dict) -> tuple:
+    """Everything a reader sees on one of the person's own timeline lines
+    (person.html), except its record numbers: the drawn mark, the date as
+    printed, the kind word, the sentence, the place when the line adds it,
+    the age, the "listen" link, and the unconfirmed, parked and
+    low-confidence flags. Spacing aside, two lines with the same parts look
+    the same on the page."""
+    def words(v):
+        return ' '.join(str(v or '').split())
+    listen = e.get('listen')
+    listen = ((listen.get('href'), listen.get('audio_id'), listen.get('seconds'))
+              if listen else None)
+    unconfirmed = bool(e.get('unconfirmed'))
+    return (e.get('kind'), words(e.get('mark')), words(e.get('date')), words(e.get('type_word')),
+            words(e.get('value')), '' if e.get('place_redundant') else words(e.get('place')),
+            words(e.get('age_text')), listen, unconfirmed,
+            words(e.get('parked')) if unconfirmed else '',
+            e.get('confidence') == 'low' and not unconfirmed)
+
+
 def _merge_agreeing_lines(entries: list[dict]) -> list[dict]:
-    """A shared timeline says one thing once: a line right after one with
-    the same `same_as` key (`_SiteBuilder._timeline_same_key`: the same
-    sentence about the same people in the same roles, with the same type,
-    date, place, status and confidence) is dropped, and its source numbers
-    join the first line's ("1, 2"), each source once. Two records that word
-    an event differently, or name other people, stay two lines, so neither a
+    """A shared timeline says one thing once: a line right after one that
+    looks the same on the page (`_shown_line`: every visible part but the
+    record numbers) and is about the same people in the same roles
+    (`same_as`, `_SiteBuilder._timeline_people`) is dropped, and its source
+    numbers join the first line's ("1, 2"), each source once. Two lines a
+    reader could tell apart, by a word, a place, a date, a flag or a link,
+    stay two lines, and so do two that name other people, so neither a
     disagreement nor somebody else's event is ever hidden."""
     out: list[dict] = []
     for e in entries:
         prev = out[-1] if out else None
-        key = e.get('same_as')
-        if prev is not None and key is not None and prev.get('same_as') == key:
+        people = e.get('same_as')
+        if (prev is not None and people is not None and prev.get('same_as') == people
+                and _shown_line(prev) == _shown_line(e)):
             cites = prev.setdefault('cites', [])
             for sid, cite in e.get('cites') or []:
                 if cite and all(sid != s for s, _c in cites):
                     cites.append((sid, cite))
             a = prev.get('source_html') or ''
             prev['source_html'] = type(a)('<sup class="fn-sep">,</sup>'.join(c for _s, c in cites))
-            if not prev.get('listen'):
-                prev['listen'] = e.get('listen')
             continue
         out.append(e)
     return out
@@ -13353,7 +13373,7 @@ class _SiteBuilder:
                 'listen': self._listen_link(r['source_id'], r['anchor'], page_dir, players),
                 # The drawn mark for a birth, a marriage, a move and so on.
                 'mark': self._symbol_href(mark, page_dir) if mark else None,
-                'same_as': self._timeline_same_key(r, place_text, place_id, value_html),
+                'same_as': self._timeline_people(r['id']),
                 'cites': [(normalize_id(str(r['source_id'])), self._cite_claim(r['id'], r['source_id'], page_dir))]
                          if r['source_id'] else [],
             })
@@ -13364,23 +13384,14 @@ class _SiteBuilder:
                 group['entries'] = _merge_agreeing_lines(group['entries'])
         return groups
 
-    def _timeline_same_key(self, r, place_text, place_id, value_html) -> tuple:
-        """When two of a person's timeline lines tell the reader the same
-        thing: the same sentence (case and spacing aside), about the same
-        people in the same roles, with the same type and subtype, the same
-        written date (so the same precision), place, status and confidence.
-        A record that says "died of pneumonia at his home" and one that says
-        "killed by a fall at the depot" stay two lines, as do two deaths a
-        man reported as informant."""
-        place = (normalize_id(str(place_id)) if place_id
-                 else ' '.join(str(place_text or '').lower().split()))
-        people = tuple(sorted(
+    def _timeline_people(self, claim_id) -> tuple:
+        """Who a timeline line is about, and in what role: two lines that
+        read alike but are about other people (two deaths one man reported
+        as informant) are never merged (`_merge_agreeing_lines`)."""
+        return tuple(sorted(
             (normalize_id(str(x['person_id'])), str(x['role'] or '').strip().lower())
             for x in self.conn.execute(
-                'SELECT person_id, role FROM claim_persons WHERE claim_id = ?', (r['id'],))))
-        words = ' '.join(str(value_html).lower().split())
-        return (r['type'], r['subtype'] or '', r['date_edtf'] or '', place, words, people,
-                r['status'], r['confidence'] or '')
+                'SELECT person_id, role FROM claim_persons WHERE claim_id = ?', (claim_id,))))
 
     def _is_census_line(self, r) -> bool:
         """A census claim, or a residence claim from a census record: where

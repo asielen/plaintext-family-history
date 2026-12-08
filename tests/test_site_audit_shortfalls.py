@@ -385,28 +385,78 @@ class FilesListKeepsItsPlaceTests(unittest.TestCase):
 
 
 class OneLinePerEventTests(unittest.TestCase):
-    """A line repeated word for word by two records shows once, with both
-    numbers; anything a reader could tell apart stays its own line."""
+    """Two of a person's own timeline lines merge only when they look the
+    same on the page, record numbers aside, and are about the same people.
+    Checked against the person template's own line, so a part added to the
+    line later cannot be missed."""
 
-    def _line(self, key, *cites):
-        return {'kind': 'own', 'same_as': key, 'listen': None,
-                'cites': [(sid, f'<sup id="{a}">{sid}</sup>') for sid, a in cites],
-                'source_html': ''.join(f'<sup id="{a}">{sid}</sup>' for sid, a in cites)}
+    PEOPLE = (('p-de957bcda1', 'deceased'),)
+
+    @classmethod
+    def setUpClass(cls):
+        import jinja2
+        page = (TEMPLATES / 'person.html').read_text(encoding='utf-8')
+        own = page.split("{% elif e.kind == 'family' %}", 1)[1].split('{% else %}', 1)[1]
+        cls.template_line = re.split(r'\{% endif %\}\s*\{% endfor %\}', own, maxsplit=1)[0].strip()
+        cls.template = jinja2.Environment(autoescape=False).from_string(cls.template_line)
+
+    def entry(self, sid='s1', anchor='r1', **parts):
+        e = {'kind': 'own', 'mark': '../assets/symbols/mark-buried.svg',
+             'date': '<time datetime="1949-01-03">3 January 1949</time>', 'type_word': '',
+             'value': 'Buried', 'place': '<a href="../places/l-7c1a9f4e22.html">Fairview Cemetery</a>',
+             'place_redundant': False, 'age_text': '', 'listen': None, 'unconfirmed': False,
+             'parked': '', 'confidence': '', 'same_as': self.PEOPLE}
+        e.update(parts)
+        cite = f'<sup class="fn-ref"><a href="#{anchor}">{sid}</a></sup>'
+        e['cites'] = [(sid, cite)]
+        e['source_html'] = cite
+        return e
+
+    def shown(self, e) -> str:
+        return self.template.render(e={**e, 'source_html': ''})
+
+    # A pair for each part of the line: (what both lines share, what the
+    # second line has instead).
+    PARTS = {
+        'mark': ({}, {'mark': '../assets/symbols/mark-died.svg'}),
+        'date': ({}, {'date': '<time datetime="1949-01">January 1949</time>'}),
+        'type_word': ({}, {'type_word': 'burial'}),
+        'value': ({}, {'value': 'Buried beside his wife'}),
+        'place': ({}, {'place': '<a href="../places/l-7c1a9f4e22.html">St. Mark&#39;s Churchyard</a>'}),
+        'place_redundant': ({}, {'place_redundant': True}),
+        'age_text': ({}, {'age_text': 'age 108'}),
+        'listen': ({}, {'listen': {'href': '../sources/s2.html#play-rec-1-60', 'audio_id': 'rec-1',
+                                   'seconds': 60}}),
+        'unconfirmed': ({}, {'unconfirmed': True}),
+        'parked': ({'unconfirmed': True, 'parked': '2026-11-01'}, {'parked': '2026-12-01'}),
+        'confidence': ({}, {'confidence': 'low'}),
+    }
+
+    def test_every_part_of_the_line_is_checked(self):
+        used = set(re.findall(r'\be\.(\w+)', self.template_line)) - {'source_html', 'kind'}
+        self.assertEqual(used, set(self.PARTS))
+
+    def test_lines_a_reader_could_tell_apart_stay_apart(self):
+        for part, (both, other) in self.PARTS.items():
+            with self.subTest(part):
+                a = self.entry(**both)
+                b = self.entry('s2', 'r2', **{**both, **other})
+                self.assertNotEqual(self.shown(a), self.shown(b))
+                self.assertEqual(len(site._merge_agreeing_lines([a, b])), 2)
+
+    def test_a_line_about_other_people_stays_apart(self):
+        a = self.entry()
+        b = self.entry('s2', 'r2', same_as=(('p-agg57k0gwy', 'deceased'), ('p-de957bcda1', 'informant')))
+        self.assertEqual(self.shown(a), self.shown(b))
+        self.assertEqual(len(site._merge_agreeing_lines([a, b])), 2)
 
     def test_the_same_line_from_two_records_shows_once_with_each_number_once(self):
-        born = ('birth', '', '1840~', 'new york', 'born in new york', (), 'accepted', '')
-        out = site._merge_agreeing_lines([self._line(born, ('s1', 'r1')), self._line(born, ('s2', 'r2')),
-                                          self._line(born, ('s2', 'r3'))])
+        out = site._merge_agreeing_lines([self.entry('s1', 'r1'), self.entry('s2', 'r2', value='Buried '),
+                                          self.entry('s2', 'r3')])
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]['source_html'],
-                         '<sup id="r1">s1</sup><sup class="fn-sep">,</sup><sup id="r2">s2</sup>')
-
-    def test_lines_that_differ_in_anything_stay_apart(self):
-        born = ('birth', '', '1840~', 'new york', 'born in new york', (), 'accepted', '')
-        for i in range(len(born)):
-            other = born[:i] + ('x',) + born[i + 1:]
-            out = site._merge_agreeing_lines([self._line(born, ('s1', 'r1')), self._line(other, ('s2', 'r2'))])
-            self.assertEqual(len(out), 2, i)
+                         '<sup class="fn-ref"><a href="#r1">s1</a></sup><sup class="fn-sep">,</sup>'
+                         '<sup class="fn-ref"><a href="#r2">s2</a></sup>')
 
 
 class AboutThisRecordTests(unittest.TestCase):
@@ -463,6 +513,19 @@ class OneLinePerEventPageTests(base._Base):
         self.assertEqual(len([x for x in lines if 'pneumonia' in x]), 1)
         self.assertEqual(len([x for x in lines if 'railroad depot' in x]), 1)
 
+    def test_two_burial_places_at_one_place_id_stay_two_lines(self):
+        self.place('l-7c1a9f4e22', 'Fairview')
+        self.source('s-aaaaaaaaaa', 'Cemetery register', date='1949')
+        self.source('s-bbbbbbbbbb', 'Parish register', date='1949')
+        for cid, sid, where in (('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'Fairview Cemetery, Fairview, Kansas'),
+                                ('c-bbbbbbbbbb', 's-bbbbbbbbbb', "St. Mark's Churchyard, Fairview, Kansas")):
+            self.line(cid, sid, 'burial', '1949-01-03', [base.THOMAS], 'Buried', where)
+            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', ('l-7c1a9f4e22', cid))
+        lines = [x for x in self.timeline() if 'Buried' in x]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any('Fairview Cemetery' in x for x in lines))
+        self.assertTrue(any('Churchyard' in x for x in lines))
+
     def test_two_claims_from_one_record_give_one_number(self):
         self.source('s-aaaaaaaaaa', 'Birth register', date='1840')
         for cid in ('c-aaaaaaaaaa', 'c-bbbbbbbbbb'):
@@ -475,7 +538,7 @@ class OneLinePerEventPageTests(base._Base):
         self.source('s-aaaaaaaaaa', 'Birth register', date='1840')
         self.source('s-bbbbbbbbbb', '1850 census', source_type='census', date='1850')
         self.line('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'birth', '1840', [base.THOMAS], 'born in New York', 'New York')
-        self.line('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'birth', '1840', [base.THOMAS], 'Born in  new york', 'New York')
+        self.line('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'birth', '1840', [base.THOMAS], 'born in  New York', 'New York')
         lines = [x for x in self.timeline() if 'orn in' in x]
         self.assertEqual(len(lines), 1)
         self.assertEqual(len(set(self.numbers(lines[0]))), 2)
