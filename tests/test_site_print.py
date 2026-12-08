@@ -270,8 +270,20 @@ class PrintSiteTests(unittest.TestCase):
         # The 3.3in photo cap is for photos on a person or story page; a
         # record's scan is the record.
         block = _print_block(STYLES.read_text(encoding='utf-8'))
-        self.assertRegex(block, r'main \.scan-view img, main \.photo-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
+        self.assertRegex(block, r'main \.photo-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
         self.assertGreater(block.index('main .scan-view img'), block.index('main img:not(.person-portrait)'))
+
+    def test_a_record_says_what_it_is_before_its_scan(self):
+        # A relative held a sheet that was all scan, with the title on the
+        # next one: on paper the title comes first and the scan is capped so
+        # both fit on one Letter sheet.
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'article\.source\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column')
+        self.assertRegex(block, r'article\.source > \.page-kind, article\.source > h1\s*\{[^}]*order:\s*-1')
+        self.assertRegex(block, r'main \.scan-view img\s*\{[^}]*max-height:\s*7in !important')
+        src = (ROOT / 'tools' / 'templates' / 'source.html').read_text(encoding='utf-8')
+        self.assertIn('<p class="page-kind">', src)
+        self.assertRegex(src, r'\n  <h1>')   # a direct child of the article, so `order` reaches it
 
     def test_the_foot_of_the_sheet_keeps_with_the_page_and_explains_dates(self):
         # A foot alone on a sheet wasted a page; the dates link cannot be

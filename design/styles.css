@@ -1648,7 +1648,14 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
      record's scan or a photo's own page is the record, so it may take most
      of the sheet. */
   main img:not(.person-portrait) { max-height: 3.3in !important; width: auto; max-width: 100%; }
-  main .scan-view img, main .photo-frame img { max-height: 8.5in !important; }
+  main .photo-frame img { max-height: 8.5in !important; }
+  /* A record says what it is before its scan, on the same sheet: the kind
+     line and title move above the scan, and the scan is capped so both fit
+     on a Letter or A4 sheet under the site's name. */
+  article.source { display: flex; flex-direction: column; }
+  article.source > .page-kind, article.source > h1 { order: -1; }
+  article.source > h1 { margin-bottom: var(--space-4); break-after: avoid; }
+  main .scan-view img { max-height: 7in !important; }
   /* The family tree stays whole on its sheet with its heading; one taller
      than a sheet breaks between boxes, never through one. A tree wider than
      the paper is fitted by fha-site.js; without script it prints at full
