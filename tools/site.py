@@ -11830,12 +11830,9 @@ class _SiteBuilder:
     def _fact_note_line(self, rec: dict, page_dir: Path) -> str:
         """One record in a fact's note: its name, linked to the claim's row
         on its record's page. A record the shared site withholds is the one
-        shared "Restricted" entry in Sources, or on a page with no Sources
-        list (records-differ.html) the words "a restricted record"."""
+        shared "Restricted" entry in Sources."""
         sid = normalize_id(str(rec.get('source_id') or ''))
         if not self.linked and sid not in self.source_pages:
-            if self._footnotes is None:
-                return self._fact_note_title(rec)
             n = self._footnote_number(_RESTRICTED_FN)
             return f'<a href="#fn-{n}">{_RESTRICTED_LABEL}</a>'
         title = self._fact_note_title(rec)
@@ -17605,7 +17602,7 @@ class _SiteBuilder:
                     'note_href': f'{person_href}#note-{ftype}',
                     'note_text': f"The note on {name}'s page",
                     'versions': [{'label': self._version_label(v) or 'No date or place',
-                                  'records_html': self._markup(self._version_records(v, page_dir))}
+                                  'records_html': self._markup(self._differ_records(v, page_dir))}
                                  for v in versions],
                 })
             if facts:
@@ -17613,6 +17610,23 @@ class _SiteBuilder:
                     'person_html': self._markup(self._person_link(pid, page_dir)),
                     'facts': facts}))
         return [p for _key, p in sorted(people, key=lambda t: t[0])]
+
+    def _differ_records(self, version: list, page_dir: Path) -> str:
+        """One version's records on records-differ.html: the records a
+        reader can open as the fact's note names them (`_version_records`),
+        then, on the shared site, the withheld ones named once, "a
+        restricted record" or "restricted records", since this page has no
+        Sources list to number them in."""
+        if self.linked:
+            return self._version_records(version, page_dir)
+        hidden = {normalize_id(str(rec.get('source_id') or '')) for rec in version}
+        hidden -= set(self.source_pages)
+        shown = [rec for rec in version
+                 if normalize_id(str(rec.get('source_id') or '')) not in hidden]
+        parts = [self._version_records(shown, page_dir)] if shown else []
+        if hidden:
+            parts.append('a restricted record' if len(hidden) == 1 else 'restricted records')
+        return ', '.join(parts)
 
     def build_records_differ_page(self) -> None:
         """Write records-differ.html: every key fact whose records still

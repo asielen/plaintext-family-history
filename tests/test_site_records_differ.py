@@ -171,6 +171,19 @@ class RecordsDifferPageTests(base._Base):
         self.assertNotIn('Livesey', html)
         self.assertNotIn(SEALED, html)
 
+    def test_two_withheld_records_in_one_version_are_named_once(self):
+        self.seed()
+        self.person(LIVE, 'Walter Livesey', living='true', sex='M')
+        for sid, cid, rid in ((SEALED, 'c-hhhhhhhhhh', 'c-jjjjjjjjjj'),
+                              ('s-kkkkkkkkkk', 'c-kkkkkkkkkk', 'c-mmmmmmmmmm')):
+            self.source(sid, 'Livesey family letter', source_type='letter')
+            self.dated(cid, sid, '1838', '1838-01-01', '1838-12-31')
+            self.claim(rid, sid, 'residence', '1990', [LIVE])
+        self.build()
+        html = self.page()
+        self.assertIn('<span class="fact-version">1838</span>: restricted records.', html)
+        self.assertNotIn('a restricted record, a restricted record', html)
+
     def test_people_are_listed_by_name(self):
         self.differ()
         self.person(MARGARET, 'Margaret A. Cole', sex='F')
