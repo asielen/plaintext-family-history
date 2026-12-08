@@ -20575,6 +20575,9 @@ class _SiteBuilder:
             'years': _chart_lifespan(self._vitals_cached(chosen), ' to '),
             'sentence': sentence,
             'portrait': self._profile_photo_href(chosen, page_dir),
+            # No portrait: the drawn picture the person's own page shows.
+            'placeholder': (None if self._profile_photo_file(chosen) is not None
+                            else self._placeholder_href(chosen, page_dir)),
         }
 
     def _shared_export_privacy(self) -> ExportPrivacy:

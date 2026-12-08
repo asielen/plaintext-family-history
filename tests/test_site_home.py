@@ -285,7 +285,10 @@ class FeaturedPersonTests(_Home):
         self.assertIn('persons/p-aaaaaaaaaa.html', card)
         self.assertIn('Railroad bookkeeper in Fairview', card)
         self.assertIn('1840', card)
-        self.assertIn('No photo yet', card)
+        # No portrait: the drawn picture his own page shows.
+        self.assertIn('<img class="home-ancestor-photo portrait-placeholder" '
+                      f'src="assets/placeholders/{site.placeholder_picture(THOMAS, "M")}.svg" alt="">', card)
+        self.assertNotIn('No photo yet', card)
         self.assertNotIn('s-9999999999', card)   # a citation has nowhere to point here
 
     def test_a_linked_summary_keeps_its_links_outside_any_other_link(self):
