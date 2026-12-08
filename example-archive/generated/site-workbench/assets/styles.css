@@ -242,7 +242,10 @@ a:hover { color: var(--link-hover); text-decoration-color: currentColor; }
 
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
-hr { border: none; border-top: 1px solid var(--rule); margin: var(--space-6) 0; }
+/* A divider is a drawn rule (design/symbols/), in the height a plain line
+   and its margins would take, so it moves nothing; on paper, a plain line. */
+hr { height: 1.625rem; border: none; margin: calc(var(--space-6) - 0.8125rem) 0;
+     background: url(symbols/rule-beads.svg) center / auto 100% no-repeat; }
 
 em, i { font-style: italic; }
 strong, b { font-weight: 700; }
@@ -794,6 +797,35 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 .follow-play:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .page-kind { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0; }
 .page-kind + h1 { margin-top: var(--space-1); }
+
+/* Drawn symbols (design/symbols/; docs/DESIGN.md, "Symbols"). Decoration
+   only: each sits beside words that say the same thing, takes no room of its
+   own, and stays off paper. The page's symbol floats beside the first line
+   of its title, one title line tall. */
+.page-symbol { float: left; height: calc(var(--text-3xl) * 1.1); width: auto;
+               margin: 0 var(--space-3) 0 0; }
+.page-kind + .page-symbol, .page-kind + .page-symbol + h1 { margin-top: var(--space-1); }
+h1 > .page-symbol { float: none; display: inline-block; height: 0.8em; margin-right: 0.2em;
+                    vertical-align: -0.05em; }
+/* A timeline line with a mark (born, married, moved) shows it in place of
+   its bullet, so every line's words start in the same place. */
+.timeline li.tl-marked { list-style: none; position: relative; }
+.tl-mark { position: absolute; left: -1.35em; top: 0.1em; width: 1.15em; height: 1.15em; }
+/* The curtain hangs from the top edge of the home page's sheet, over its
+   top margin, on a screen wide enough to leave the title clear of it. */
+.home-curtain { display: block; position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+                width: min(32.5rem, 50%); height: auto; pointer-events: none; }
+@media (max-width: 48rem) { .home-curtain { display: none; } }
+@media (prefers-color-scheme: dark) {
+  /* The marks and the rule are drawn in dark ink; on the dark sheet they
+     are turned light, the red kept. */
+  :root:not([data-fha-light]) .tl-mark, :root:not([data-fha-light]) hr { filter: invert(1) hue-rotate(180deg); }
+}
+@media print {
+  .page-symbol, .tl-mark, .home-curtain { display: none !important; }
+  .timeline li.tl-marked { list-style: disc; }
+  hr { height: 0; background: none; border-top: 1px solid var(--rule); margin: var(--space-6) 0; }
+}
 .cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }
 .cite-copied { color: var(--muted); font-style: italic; }
 /* A wide table scrolls sideways inside its own box rather than the page. */

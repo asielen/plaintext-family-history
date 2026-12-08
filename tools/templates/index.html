@@ -12,11 +12,16 @@
     People, Places and Sources pages do that. Every name and count is one
     the site already shows. -#}
 <article class="home">
+  {#- A drawn curtain across the top of the sheet: decoration, off on a
+      phone and on paper. -#}
+  {% if curtain %}<img class="home-curtain" src="{{ curtain }}" alt="" aria-hidden="true">{% endif %}
 
   <div class="home-top">
     <div class="home-welcome">
       {% if hero.title %}<p class="page-kind home-family">{{ hero.title }}</p>{% endif %}
-      <h1>{{ site_title }}{% if workbench %}
+      {#- The welcome is a column, so the symbol sits inside the title's
+          first line rather than floating beside it. -#}
+      <h1>{% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}{{ site_title }}{% if workbench %}
         <a class="wb-fix" href="#" data-wb-open="tpl-edit-home" style="font-size:1rem;font-weight:400">edit intro&hellip;</a>{% endif %}</h1>
       {% if hero.tagline %}<p class="home-lede">{{ hero.tagline }}</p>{% endif %}
       {% if show_search %}

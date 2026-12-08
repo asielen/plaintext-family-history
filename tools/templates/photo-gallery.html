@@ -12,6 +12,7 @@
     Every tile has fixed dimensions, so the page does not jump as pictures
     load. -#}
 <article class="gallery-page" data-gallery="{{ gallery.id }}" data-page-size="{{ gallery.page_size }}">
+  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
   <h1>{{ 'Album' if gallery.kind == 'album' else 'Photos' }}: {{ gallery.title }}</h1>
   <p class="index-lede">{{ gallery.lede }}{% if gallery.page_href %} <a href="{{ gallery.page_href }}">Back to the page for {{ gallery.title }}</a>.{% endif %}</p>
   <div class="index-tools" data-index-tools hidden>

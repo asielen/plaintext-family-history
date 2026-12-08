@@ -208,6 +208,11 @@ CODE MAP
     _href_id, _index_plain, _index_count_text, _source_type_label: a link's
         id, the sort key and count line fha-index.js matches, a type's label
 
+  Drawn symbols (design/symbols/; the builder copies them, `_symbol_href`)
+    _PAGE_SYMBOLS: which page symbol each kind of page shows
+    record_tag: a source page's tag, from its source_type
+    timeline_mark: a timeline line's mark, from its claim or event type
+
   Source pages (census answers, SPEC §14)
     _census_fields             - one census year's data file (tools/census_fields/):
                                  each heading's group, code meanings and the claim
@@ -5822,6 +5827,112 @@ def _source_type_label(source_type) -> str:
     return text[:1].upper() + text[1:]
 
 
+# ── Drawn symbols (design/symbols/; docs/DESIGN.md, "Symbols") ──────────────
+#
+# Small ready-drawn pictures that ship with the tools: a framed charm for each
+# kind of page (page-*.svg), a paper tag for each kind of record (record-*.svg),
+# a mark for a life's events (mark-*.svg), five rules and a curtain. They are
+# decoration: each sits beside words that say the same thing, carries no text
+# and is hidden from screen readers. A page links the file as an image, and the
+# builder copies into the site only the ones its pages show (`_symbol_href`).
+
+_SYMBOLS_DIR = Path(__file__).resolve().parent.parent / 'design' / 'symbols'
+
+# The page symbol beside each kind of page's title, by the template that draws
+# it. A list of people, places or sources shows the symbol of what it lists.
+# A source page shows its record tag instead (`record_tag`).
+_PAGE_SYMBOLS = {
+    'index.html': 'page-home',
+    'person.html': 'page-person', 'people.html': 'page-person', 'born.html': 'page-person',
+    'family.html': 'page-family',
+    'source.html': 'page-source', 'sources.html': 'page-source',
+    'place.html': 'page-place', 'places.html': 'page-place',
+    'event.html': 'page-event', 'events.html': 'page-event',
+    'story.html': 'page-story', 'stories.html': 'page-story',
+    'photo.html': 'page-photo',
+    'photo-gallery.html': 'page-gallery', 'photos.html': 'page-gallery',
+    'map.html': 'page-map',
+    'graves.html': 'page-graves',
+    'charts.html': 'page-trees', 'related.html': 'page-trees',
+    'questions.html': 'page-questions',
+    'discoveries.html': 'page-discoveries',
+    'calendar.html': 'page-on-this-day',
+    'whats-new.html': 'page-what-s-new',
+    'search.html': 'page-search',
+    'statistics.html': 'page-numbers',
+    'surname.html': 'page-surnames',
+}
+
+# A source page's tag, by its `source_type` (SPEC §14's vocabulary). A type
+# with no tag of its own (dna, website, ephemera, or none) shows the general
+# source symbol.
+_RECORD_TAGS = {
+    'census': 'record-census',
+    'vital-record': 'record-birth-marriage-death',
+    'newspaper': 'record-newspaper',
+    'photo': 'record-photograph',
+    'interview': 'record-interview',
+    'letter': 'record-letter',
+    'military-record': 'record-military',
+    'land-record': 'record-will-or-deed',
+    'probate': 'record-will-or-deed',
+    'directory': 'record-book',
+    'book': 'record-book',
+    'artifact': 'record-keepsake',
+    'proof-argument': 'record-proof-argument',
+    'other': 'record-other',
+}
+
+# A timeline line's mark, by the claim type it shows (SPEC §8.2). A type not
+# listed keeps the plain bullet.
+_CLAIM_TYPE_MARKS = {
+    'birth': 'mark-born',
+    'baptism': 'mark-baptised',
+    'marriage': 'mark-married',
+    'residence': 'mark-moved',
+    'immigration': 'mark-sailed',
+    'occupation': 'mark-worked',
+    'census': 'mark-counted',
+    'military': 'mark-served',
+    'death': 'mark-died',
+    'burial': 'mark-buried',
+}
+
+# An event record's line, by the event's `kind:` among the words SPEC §15a
+# asks to be spelled one way.
+_EVENT_KIND_MARKS = {
+    'wedding': 'mark-married',
+    'baptism': 'mark-baptised',
+    'voyage': 'mark-sailed',
+    'funeral': 'mark-buried',
+}
+
+# The rule the stylesheet draws for a divider (`hr`), so every build copies it
+# with the stylesheet.
+_STYLESHEET_SYMBOLS = ('rule-beads.svg',)
+
+
+def record_tag(source_type, subtype=None) -> str:
+    """The symbol a source page shows beside its title: the tag for its
+    `source_type`, else the general source symbol. SPEC §14 files a passenger
+    list or other immigration record as `other` with `subtype: immigration`,
+    so that one subtype gets the passenger-list tag; every other subtype is
+    free text and is not read."""
+    kind = str(source_type or '').strip().lower()
+    if kind == 'other' and str(subtype or '').strip().lower() == 'immigration':
+        return 'record-passenger-list'
+    return _RECORD_TAGS.get(kind, 'page-source')
+
+
+def timeline_mark(claim_type=None, event_kind=None) -> str | None:
+    """The mark beside a timeline line, or None for a line that keeps its
+    plain bullet: by the claim's type, or for an event record's line by the
+    event's `kind:`. Both compare without regard to case."""
+    if event_kind is not None:
+        return _EVENT_KIND_MARKS.get(str(event_kind).strip().lower())
+    return _CLAIM_TYPE_MARKS.get(str(claim_type or '').strip().lower())
+
+
 # ── Census answers (SPEC §14, `## Household`) ───────────────────────────────
 #
 # A census source's page shows every answer the owner typed from the form: a
@@ -6937,6 +7048,8 @@ class _SiteBuilder:
         # to name under it (`_resolve_face_photo`).
         self._face_photo_source: dict[str, str | None] = {}
         self._face_name_maps: tuple[dict, dict] | None = None
+        # Each drawn symbol copied into assets/symbols/ once (`_symbol_href`).
+        self._symbol_files: dict[str, Path | None] = {}
         # `_provisional_vital` is asked up to four times per person page
         # (birth/death x date/place - PROVISIONAL_VITAL_FIELDS) and each ask
         # used to independently re-read and re-parse the same record file
@@ -9442,7 +9555,8 @@ class _SiteBuilder:
                                           'status', 'confidence')} for c in claims]}
         self._source_claim_counts[sid] = len(claims)
         self._write_page(self.sources_dir / _page_filename(sid), 'source.html',
-                         {'source': ctx, 'root_prefix': '..', 'linked': self.linked})
+                         {'source': ctx, 'root_prefix': '..', 'linked': self.linked,
+                          'page_symbol_stem': record_tag(source_type, subtype)})
 
     def _claim_mark(self, c, pairs, about: list[str]) -> str:
         """How one claim on a source page compares with the conclusion on
@@ -12674,6 +12788,7 @@ class _SiteBuilder:
                 value_html = self._markup(self._unworded_claim_html(r['id'], r['type'], page_dir))
                 mention = None
                 named_by_link = False
+            mark = timeline_mark(r['type'])
             entries.append({
                 'date': r['date_edtf'] or '(undated)', 'type': r['type'],
                 'value': value_html,
@@ -12687,6 +12802,8 @@ class _SiteBuilder:
                 'age_text': self._own_age_text(pid, r, own_birth, own_death),
                 # "listen": the minute this was said, when its recording plays.
                 'listen': self._listen_link(r['source_id'], r['anchor'], page_dir, players),
+                # The drawn mark for a birth, a marriage, a move and so on.
+                'mark': self._symbol_href(mark, page_dir) if mark else None,
             })
         if entries:
             groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
@@ -12993,11 +13110,13 @@ class _SiteBuilder:
                 self.conn, pid, {'id': '', 'type': 'event', 'date_edtf': ev['date_edtf'],
                                  'date_min': ev['date_min']},
                 own_birth, own_death, self._vital_subjects)
+        mark = timeline_mark(event_kind=view.kind or '')
         return {
             'kind': 'event', 'date': ev['date_edtf'] or '(undated)', 'type': ev['role'],
             'sentence': self._markup(sentence), 'source_html': self._markup(cites),
             'status': 'accepted', 'confidence': 'low' if all_low else '',
             'unconfirmed': False, 'parked': '', 'age_text': age,
+            'mark': self._symbol_href(mark, page_dir) if mark else None,
         }
 
     def _person_sources(self, pid: str, page_dir: Path) -> list[dict]:
@@ -19901,6 +20020,13 @@ class _SiteBuilder:
             fonts = src / 'fonts'
             if fonts.is_dir():
                 shutil.copytree(fonts, self.assets_dir / 'fonts', dirs_exist_ok=True)
+            # The rule the stylesheet draws for a divider goes with it; the
+            # other drawings come with the pages that show them (`_symbol_href`).
+            for name in _STYLESHEET_SYMBOLS:
+                f = src / 'symbols' / name
+                if f.is_file():
+                    (self.assets_dir / 'symbols').mkdir(exist_ok=True)
+                    shutil.copy2(f, self.assets_dir / 'symbols' / name)
             # Workbench mode ships the serve chrome's own stylesheet + script
             # into assets/ so the served pages (built here, plus serve's own
             # /review and /inbox which reference the same assets/ dir) stay
@@ -20908,6 +21034,8 @@ class _SiteBuilder:
         self._write_page(self.out_dir / 'index.html', 'index.html', {
             'surnames': surnames, 'discoveries': discoveries,
             'intro': intro, 'intro_raw': intro_raw, 'hero': hero, 'root_prefix': '.',
+            # The drawn curtain across the top of the home page.
+            'curtain': self._symbol_href('curtain', page_dir),
             'featured_person': self._featured_person(page_dir),
             'featured_article': featured_articles[0] if featured_articles else None,
             'featured_articles': (self._markup(_json_for_script(featured_articles))
@@ -22627,6 +22755,35 @@ class _SiteBuilder:
         except in the workbench, which shows the week instead."""
         return bool(self.show_calendar and not self.workbench)
 
+    def _symbol_href(self, stem: str, page_dir: Path) -> str | None:
+        """The link from a page in `page_dir` to one drawn symbol
+        (design/symbols/{stem}.svg), such as 'page-person' beside Ida Mae
+        Castle's name or 'mark-born' on her timeline.
+
+        The file is copied into assets/symbols/ the first time a page uses it,
+        and belongs to the pages that use it (`_memo`), so the site holds only
+        the symbols it shows and a `--changed` build drops one no page shows
+        any more. It is linked as an image rather than inlined, so the ids
+        inside one drawing (the person and family frames clip their pictures)
+        cannot clash with another's on the page. None when the file is
+        missing from the tools: the page then shows its words alone."""
+        def copy() -> Path | None:
+            src = _SYMBOLS_DIR / f'{stem}.svg'
+            dest = self.assets_dir / 'symbols' / src.name
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+            except OSError as e:
+                self.messages.append(
+                    f'WARNING: could not copy the drawing {src.name} into the site ({e}); '
+                    'the pages that use it show without it. Run `fha update-tools` to '
+                    'restore the tools\' drawings.')
+                return None
+            self._note_output(dest)
+            return dest
+        dest = self._memo(self._symbol_files, stem, copy)
+        return _rel_href(dest, page_dir) if dest else None
+
     def _write_page(self, path: Path, template: str, ctx: dict) -> None:
         """Render `template` with shared context and write it. Per-page failures
         are caught and reported so one bad page never aborts the whole build."""
@@ -22688,6 +22845,11 @@ class _SiteBuilder:
                 # halves of the milestone feature cannot drift apart.
                 full['provisional_vital_fields'] = ' '.join(sorted(PROVISIONAL_VITAL_FIELDS))
                 full.update(self.workbench_context)
+            # The drawn symbol beside the page's title (`_PAGE_SYMBOLS`); a
+            # source page names its record tag in `page_symbol_stem`.
+            stem = ctx.get('page_symbol_stem') or _PAGE_SYMBOLS.get(template)
+            if stem:
+                full['page_symbol'] = self._symbol_href(stem, path.parent)
             full.update(ctx)
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -22975,8 +23137,17 @@ class _SiteBuilder:
         for folder in (self.vendor_dir, self.assets_dir):
             if folder.is_dir():
                 for dirpath, _dirs, files in os.walk(folder):
-                    out.extend(_posix_rel(Path(dirpath) / n, self.out_dir) for n in files)
+                    out.extend(_posix_rel(Path(dirpath) / n, self.out_dir) for n in files
+                               if not self._page_owned_symbol(Path(dirpath) / n))
         return sorted(out)
+
+    def _page_owned_symbol(self, path: Path) -> bool:
+        """Is `path` a drawn symbol a page copied in (`_symbol_href`)? Such
+        a file belongs to the pages that show it, not to the tools' fixed
+        files, so a `--changed` build drops it once no page shows it. The
+        stylesheet's own rule stays a fixed file."""
+        return (path.parent == self.assets_dir / 'symbols'
+                and path.name not in _STYLESHEET_SYMBOLS)
 
     def site_decisions(self, stage: str) -> dict[str, dict[str, str]]:
         """The whole-site decisions, one entry per record: {category:

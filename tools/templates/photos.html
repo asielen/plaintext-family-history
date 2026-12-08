@@ -8,6 +8,7 @@
     kind filter and the sort; without it the list is complete. Every count
     is of photos the site shows. -#}
 <article class="index-page" data-index="photos" data-noun-one="gallery" data-noun="galleries">
+  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
   <h1>Photos</h1>
   <p class="index-lede">{{ '{:,}'.format(total) }} photo{{ '' if total == 1 else 's' }}, in a gallery for each person, place and event they belong to{% if kinds | selectattr('value', 'equalto', 'album') | list %} and in the family's albums{% endif %}. Each photo shows once in a gallery, with its back and other versions inside.</p>
   <div class="index-tools" data-index-tools hidden>

@@ -13,6 +13,7 @@
   {% if workbench %}
   <p class="wb-fix"><a href="#" data-wb-open="tpl-set-photo" data-wb-args='{{ {"person_id": person.display_id} | tojson }}'>{{ 'change photo' if person.portrait else 'set a profile photo' }}&hellip;</a></p>
   {% endif %}
+  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
   <h1>{{ person.name }}</h1>
   {% if workbench %}
   <div class="wb-record">
@@ -246,11 +247,11 @@
         {% if e.kind == 'context' %}
         <li class="tl-context"><span class="tl-label">Place history</span> {{ e.sentence }}</li>
         {% elif e.kind == 'event' %}
-        <li class="tl-event">{{ e.date }} - {{ e.sentence }} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
+        <li class="tl-event{% if e.mark %} tl-marked{% endif %}">{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" alt="" aria-hidden="true">{% endif %}{{ e.date }} - {{ e.sentence }} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% elif e.kind == 'family' %}
         <li class="tl-family">{{ e.date }} - {{ e.sentence }} {{ e.source_html }}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% else %}
-        <li>{{ e.date }} - {{ e.type }}: {{ e.value }}{% if e.place and not e.place_redundant %} at {{ e.place }}{% endif %} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
+        <li{% if e.mark %} class="tl-marked"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" alt="" aria-hidden="true">{% endif %}{{ e.date }} - {{ e.type }}: {{ e.value }}{% if e.place and not e.place_redundant %} at {{ e.place }}{% endif %} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% endif %}
         {% endfor %}
       </ul>

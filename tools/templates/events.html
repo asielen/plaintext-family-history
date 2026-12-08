@@ -6,6 +6,7 @@
     oldest first. Every row is on the page; vendor/fha-index.js filters,
     sorts and shows them 50 at a time. -#}
 <article class="index-page" data-index="events" data-sort-default="old" data-noun-one="event" data-noun="events">
+  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
   <h1>Events</h1>
   <p class="index-lede">The weddings, funerals, reunions and other days the family gathered, oldest first.</p>
   <div class="index-tools" data-index-tools hidden>

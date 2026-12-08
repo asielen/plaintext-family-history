@@ -40,6 +40,7 @@ Contents:
 30. Who shares records: left out, not greyed out
 31. The family tree's step-family comes from the parent ties
 32. New photos go into one folder of the library
+33. Drawn symbols mark the kind of page, record and event
 
 ---
 
@@ -673,3 +674,18 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **A folder per year or per inbox folder.** That invents an arrangement of a library the owner arranges himself.
 - **Moving the photos already at the top.** Tools never move a filed photo within the library; the owner moves them in his photo program.
 - **Falling back to the top when the setting is bad.** A photo filed somewhere he did not expect is harder to find than a refusal is to fix.
+
+---
+
+## 33. Drawn symbols mark the kind of page, record and event
+
+**The rule.** Each kind of page the site builds shows a small drawn symbol beside its title, a source page shows the tag for its `source_type` (the general source symbol when the type has none), and a person's timeline shows a mark beside a line whose claim type or event kind has one. The home page has a curtain, and a divider is a drawn rule. The drawings ship as SVG files in `design/symbols/`; a page links each as an image with empty alt text and `aria-hidden`, and a build copies in only the ones its pages show. None appears on paper or in the menu, and none takes room on a phone.
+
+**Why.** A relative opening a page should see at a glance what kind of page it is, without reading the small print, and a column of bare dates reads faster with a birth, a wedding and a move marked. The words stay the same, so a screen reader, a printout and a reader who ignores the drawings lose nothing. A mapping from the controlled vocabularies (page template, `source_type`, claim type, the event kinds SPEC asks to be spelled one way) needs no new field and no guessing from free text. Linked files keep each drawing's internal ids out of the page.
+
+**Rejected.**
+
+- **Inlining the SVG.** The person and family frames clip their pictures by id, and the same drawing twice on one page would repeat those ids.
+- **Reading free-text subtypes for more tags** (a gravestone, a church record). Reading free text means guessing, so only `subtype: immigration`, the one value SPEC §14 names, is read; the gravestone and church-record tags ship unused until the vocabulary has a word for them.
+- **Symbols in the menu.** Eleven more pictures widen the menu, which on a phone wraps to another line and pushes the page down.
+- **A mark on every timeline line.** A line with no mark keeps its bullet, and the lighter family rows keep the hollow bullet that tells them apart without colour.
