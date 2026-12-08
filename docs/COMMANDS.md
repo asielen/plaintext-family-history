@@ -1508,7 +1508,7 @@ Write down a suggestion you've decided to accept.
   fha confirm event <c-id|day> --title TEXT --subjects P-IDS|none [--kind TEXT]   (or: --dismiss)
   fha confirm discovery "<text>"
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
-  fha confirm draft <p-id|s-id|e-id|l-id>
+  fha confirm draft <p-id|s-id|e-id|l-id|story>
   fha confirm merge <p-merged> --into <p-survivor> --reason "<why>"
 
 Each verb writes one kind of decision you have made into the records: a
@@ -1633,11 +1633,11 @@ Log a search you ran for one person in notes/research-log.md
 
 ### `fha confirm draft`
 
-Accept AI-DRAFT prose markers in a person profile, a source record, an event record or a place page
+Accept AI-DRAFT prose markers in a person profile, a source record, an event record, a place page or a story
 
 | Argument | What it does |
 |---|---|
-| `p-id|s-id|e-id|l-id` | The person profile, source record (a proof argument), event record or place page whose drafts to accept. |
+| `p-id|s-id|e-id|l-id|story` | The person profile, source record (a proof argument), event record or place page whose drafts to accept, or a story in notes/narratives/ named by its file (its-name or notes/narratives/its-name.md). |
 | `--dry-run` | Preview the change without writing. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
