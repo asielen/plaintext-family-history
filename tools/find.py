@@ -146,7 +146,7 @@ from _lib import (
     recorded_surname,
     name_sound_words,
     translit,
-    vital_pick_key,
+    vital_pick_order,
     _person_frontmatter_all,
     alias_key_text,
     yaml_list_link_text,
@@ -3485,8 +3485,8 @@ def _best_sound_match(names: list[str], readings: list[list[dict]],
 def _sounds_like_years(conn: sqlite3.Connection, pids: list[str]) -> dict[str, str]:
     """A short "born about 1840, died 1923" for each person, from their own
     accepted birth (else baptism) and death (else burial) claims, the best
-    dated one of each (`vital_pick_key`, `claim_is_own_vital`: the same pick
-    the person page makes), else the provisional `birth:`/`death:` on the
+    dated one of each (`vital_pick_order`, `claim_is_own_vital`: the same
+    pick the person page makes), else the provisional `birth:`/`death:` on the
     record. Someone with neither gets no years. Only for telling two people
     of one name apart; no date is judged here."""
     picked: dict[tuple[str, str], str] = {}
@@ -3500,16 +3500,18 @@ def _sounds_like_years(conn: sqlite3.Connection, pids: list[str]) -> dict[str, s
                 FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id
                 WHERE cp.person_id IN ({','.join('?' * len(chunk))})
                   AND c.type IN ({','.join('?' * len(types))})
-                  AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0
-                  AND c.date_edtf IS NOT NULL AND c.date_edtf != ''""",
+                  AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0""",
             [*chunk, *types],
         ).fetchall()
-        for r in sorted(rows, key=vital_pick_key):
-            key = (r['person_id'], r['type'])
-            if key in picked:
-                continue
-            if claim_is_own_vital(conn, r['person_id'], r['id'], r['type'], subjects):
-                picked[key] = r['date_edtf']
+        # Undated records are weighed too, as on the page. The first row is
+        # the pick; when it gives no date, the next fact (a baptism for a
+        # birth) speaks instead, never another version's row.
+        rows = [r for r in rows
+                if claim_is_own_vital(conn, r['person_id'], r['id'], r['type'], subjects)]
+        first: dict[tuple[str, str], str] = {}
+        for r in sorted(rows, key=vital_pick_order(conn, rows)):
+            first.setdefault((r['person_id'], r['type']), r['date_edtf'] or '')
+        picked.update({k: v for k, v in first.items() if v})
     provisional = {}
     for start in range(0, len(pids), 500):
         chunk = pids[start:start + 500]

@@ -217,7 +217,8 @@ from _lib import (
     stronger_confidence,  # the better of two claim confidence words,    # add-only `+ second spouse` folder-name rule - shared with lint W103,
     sync_generated_view_rows,   # keep notes_fts/person_files in step with view writes/deletes,
     unreadable_dir_recorder,  # os.walk error seam - a shut folder is not an empty one,
-    vital_pick_key,       # which accepted vital is the node label: most exact first (#201),
+    vital_pick_key,       # the most exact of records that agree (#201),
+    vital_pick_order,     # which accepted vital is the headline: best-supported version first,
     walk_files,           # rglob replacement that HAS that error seam,
     write_generated_file,    # marker-guarded write shared with photoindex gallery,
     ID_RE,                # the one archive-ID pattern (any type; filtered to p-ids here),
@@ -1382,7 +1383,8 @@ def _collapse_timeline_rows(
         full; one that disagrees starts its own line, so a conflict stays in
         sight; so does a registered place against a written-out one
         (`_places_not_comparable`), and a negated record never folds. The
-        line shows the record the site would headline (`vital_pick_key`).
+        line shows its most exact record (`vital_pick_key`), the one the
+        site would headline for that version.
       - Residence and occupation: records about him (`claim_about_fact`) in a
         row, in date order, become a span ("1870 to 1880", to the latest date
         any of them gives) while they name exactly the same place
@@ -2075,9 +2077,10 @@ def _summary_when_where(row: sqlite3.Row, conn: sqlite3.Connection, sep: str = '
 def _summary_own_vital(
     conn: sqlite3.Connection, pid: str, types: tuple[str, ...], cache: dict,
 ) -> sqlite3.Row | None:
-    """The person's own most exact accepted, non-negated vital of the first
-    type in `types` that has one (`vital_pick_key`, `claim_is_own_vital`) -
-    the same pick the site's summary and the tree labels make."""
+    """The person's own best-supported accepted, non-negated vital of the
+    first type in `types` that has one (`vital_pick_order`,
+    `claim_is_own_vital`): the same pick the site's summary and the tree
+    labels make."""
     for ctype in types:
         rows = conn.execute(
             'SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.date_max, '
@@ -2088,7 +2091,7 @@ def _summary_own_vital(
             (pid, ctype)).fetchall()
         rows = [r for r in rows if claim_is_own_vital(conn, pid, r['id'], ctype, cache)]
         if rows:
-            return sorted(rows, key=vital_pick_key)[0]
+            return sorted(rows, key=vital_pick_order(conn, rows))[0]
     return None
 
 
@@ -2151,9 +2154,11 @@ def _summary_couple_claims(
             and claim_is_own_vital(conn, other, r['id'], ctype, cache)]
 
 
-def _summary_events(claims, ctype: str, breaks: list[str] = ()) -> list:
-    """One claim per distinct event of `ctype`, in date order, the most
-    exact claim (`vital_pick_key`) standing for each.
+def _summary_events(conn: sqlite3.Connection, claims, ctype: str,
+                    breaks: list[str] = ()) -> list:
+    """One claim per distinct event of `ctype`, in date order, the
+    best-supported claim (`vital_pick_order`, the page's pick) standing for
+    each.
 
     Records of one couple's marriage are ONE wedding unless a divorce falls
     between them (`breaks`, the divorce dates): a record saying "about 1923"
@@ -2161,13 +2166,16 @@ def _summary_events(claims, ctype: str, breaks: list[str] = ()) -> list:
     loosely, not a second one. An undated claim counts only when no claim is
     dated - it cannot say which wedding it means."""
     of_type = [c for c in claims if c['type'] == ctype]
+    # Weighed over every record of the couple, dated or not, as the site's
+    # family page weighs them, so both lead with the same record.
+    order = vital_pick_order(conn, of_type)
     dated = [c for c in of_type if c['date_min']]
     if not dated:
-        return sorted(of_type, key=vital_pick_key)[:1]
+        return sorted(of_type, key=order)[:1]
     groups: dict[int, list] = {}
     for c in dated:
         groups.setdefault(sum(1 for b in breaks if b and b <= c['date_min']), []).append(c)
-    return [sorted(groups[k], key=vital_pick_key)[0] for k in sorted(groups)]
+    return [min(groups[k], key=order) for k in sorted(groups)]
 
 
 def _summary_cite(source_ids: list[str]) -> str:
@@ -2196,7 +2204,7 @@ def _summary_region_body(conn: sqlite3.Connection, pid: str) -> str:
     # married, divorced and married again shows both weddings and the divorce
     # between them (SPEC §16). Records of one couple's marriage are one entry
     # unless a divorce falls between them (`_summary_events`), headed by the
-    # most exact (`vital_pick_key`).
+    # best-supported (`vital_pick_order`).
     entries: list[tuple[str, str]] = []
     for other, claims in _summary_kin(conn, pid, 'spouse'):
         link = _summary_person_link(conn, other)
@@ -2204,7 +2212,7 @@ def _summary_region_body(conn: sqlite3.Connection, pid: str) -> str:
             (d for d in _summary_couple_claims(conn, pid, other, 'divorce', cache)
              if d['date_min']),
             key=lambda d: d['date_min'])
-        weddings = _summary_events(claims, 'marriage', [d['date_min'] for d in divorces])
+        weddings = _summary_events(conn, claims, 'marriage', [d['date_min'] for d in divorces])
         if not weddings:
             # Known as a couple only from a relationship record: still say
             # so, and say they divorced if a record says that.
@@ -4318,10 +4326,10 @@ def _build_nodes_bulk(conn: sqlite3.Connection, pids: list[str]) -> dict[str, di
     label picks up a date from it.
 
     A person often has several accepted claims for one vital, a certificate
-    and a family memory say, and they can disagree. The most exact one labels
-    the node (`_lib.vital_pick_key`, #201: narrowest date, then confidence,
-    then claim id), the same pick the site makes, so the tree and the site
-    never show different dates for one person.
+    and a family memory say, and they can disagree. The version most records
+    support labels the node, then the most exact record in it
+    (`_lib.vital_pick_order`), the same pick the site makes, so the tree and
+    the site never show different dates for one person.
     """
     if not pids:
         return {}
@@ -4337,7 +4345,7 @@ def _build_nodes_bulk(conn: sqlite3.Connection, pids: list[str]) -> dict[str, di
 
     vitals_map: dict[str, dict] = {p: {'birth': None, 'death': None} for p in pids}
     subjects: dict[str, list[str] | None] = {}
-    for row in sorted(conn.execute(
+    rows = [row for row in conn.execute(
         f"""
         SELECT cp.person_id, c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.confidence
         FROM claims c JOIN claim_persons cp ON c.id = cp.claim_id
@@ -4347,11 +4355,12 @@ def _build_nodes_bulk(conn: sqlite3.Connection, pids: list[str]) -> dict[str, di
         ORDER BY c.id
         """,
         pids,
-    ).fetchall(), key=vital_pick_key):
-        if not claim_is_own_vital(
-                conn, row['person_id'], row['id'], row['type'], subjects):
-            continue
-        if vitals_map[row['person_id']][row['type']] is None:
+    ).fetchall() if claim_is_own_vital(conn, row['person_id'], row['id'], row['type'], subjects)]
+    seen: set[tuple[str, str]] = set()
+    for row in sorted(rows, key=vital_pick_order(conn, rows)):
+        # The first row is the pick, as on the site: never a later one.
+        if (row['person_id'], row['type']) not in seen:
+            seen.add((row['person_id'], row['type']))
             vitals_map[row['person_id']][row['type']] = row['date_edtf'] or None
 
     return {
@@ -7494,7 +7503,7 @@ _VITAL_COLS = ('c.id, c.source_id, c.date_edtf, c.date_min, c.date_max, '
 def _report_pick_vital(rp: _ReportPrivacy, pid: str, ctype: str):
     """The one claim a report prints for this person's birth, baptism, death
     or burial: accepted, a record OF this person, shown, and the best by the
-    rule the site and `fha views summary` use (`vital_pick_key`)."""
+    rule the site and `fha views summary` use (`vital_pick_order`)."""
     rows = rp.conn.execute(
         f'SELECT DISTINCT {_VITAL_COLS} FROM claims c '
         'JOIN claim_persons cp ON cp.claim_id = c.id '
@@ -7502,7 +7511,7 @@ def _report_pick_vital(rp: _ReportPrivacy, pid: str, ctype: str):
         'AND COALESCE(c.negated, 0) = 0', (pid, ctype)).fetchall()
     good = [r for r in rows
             if claim_is_own_vital(rp.conn, pid, r['id'], ctype) and rp.claim_shown(r['id'])]
-    return min(good, key=vital_pick_key) if good else None
+    return min(good, key=vital_pick_order(rp.conn, good)) if good else None
 
 
 def _report_place(rp: _ReportPrivacy, claim) -> str:
@@ -7647,7 +7656,7 @@ def _report_marriage(rp: _ReportPrivacy, subject: str, spouse: str):
         "AND c.type = 'marriage' AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0",
         (subject, spouse)).fetchall()
     good = [r for r in rows if rp.claim_shown(r['id'])]
-    return min(good, key=vital_pick_key) if good else None
+    return min(good, key=vital_pick_order(rp.conn, good)) if good else None
 
 
 def _report_children(rp: _ReportPrivacy, subject: str, spouse: str | None,

@@ -138,7 +138,7 @@ from _lib import (
     resolve_root_arg,
     spouse_parties,
     strip_generational_suffix,
-    vital_pick_key,
+    vital_pick_order,
 )
 
 configure_utf8_stdout()
@@ -501,12 +501,12 @@ def _load_vitals(
 ) -> dict[tuple[str, str], sqlite3.Row]:
     """The best public-safe accepted birth/death claim per (person_id, type).
 
-    "Best" is `_lib.vital_pick_key` (#201): the most exact date, then
-    confidence, then claim id - the same pick the site and `fha views` make,
-    so BIRT/DEAT match the dates the family sees on the site. The old rule
-    here, earliest `date_min`, systematically exported the vaguest date,
-    because an "about 1940" range starts before the certificate's
-    19 Jan 1941.
+    "Best" is `_lib.vital_pick_order`: the version most records support,
+    then the most exact record in it, then claim id: the same pick the
+    site and `fha views` make, so BIRT/DEAT match the dates the family sees
+    on the site. The old rule here, earliest `date_min`, systematically
+    exported the vaguest date, because an "about 1940" range starts before
+    the certificate's 19 Jan 1941.
 
     Filtering joins through `sources` here rather than later during emission so
     a restricted/DNA fact cannot leak as an event with the source pointer merely
@@ -551,12 +551,11 @@ def _load_vitals(
         list(pids),
     ).fetchall()
     subjects: dict[str, list[str] | None] = {}
+    rows = [r for r in rows
+            if (is_public is None or is_public(r))
+            and claim_is_own_vital(conn, r['person_id'], r['id'], r['type'], subjects)]
     out: dict[tuple[str, str], sqlite3.Row] = {}
-    for r in sorted(rows, key=vital_pick_key):
-        if is_public is not None and not is_public(r):
-            continue
-        if not claim_is_own_vital(conn, r['person_id'], r['id'], r['type'], subjects):
-            continue
+    for r in sorted(rows, key=vital_pick_order(conn, rows)):
         out.setdefault((r['person_id'], r['type']), r)
     return out
 
@@ -603,7 +602,9 @@ def _load_marriages(
     conn: sqlite3.Connection,
     is_public: 'Callable[[sqlite3.Row], bool] | None' = None,
 ) -> dict[frozenset[str], sqlite3.Row]:
-    """Accepted public-safe marriage claims keyed by spouse pair.
+    """Accepted public-safe marriage claims keyed by spouse pair: for each
+    couple, the record the site's family page and Married line lead with
+    (`_lib.vital_pick_order`), so MARR carries the same date.
 
     `is_public`, when given, rejects free-text-restricted and per-claim-restricted
     rows BEFORE the per-couple pick, so a restricted marriage claim cannot evict
@@ -611,7 +612,8 @@ def _load_marriages(
     """
     rows = conn.execute(
         f"""
-        SELECT c.id, c.type, c.date_edtf, c.place_id, c.place_text, c.source_id
+        SELECT c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.confidence,
+               c.place_id, c.place_text, c.source_id
         FROM claims c
         JOIN sources s ON s.id = c.source_id
         WHERE c.type = 'marriage' AND c.status = 'accepted'
@@ -619,14 +621,15 @@ def _load_marriages(
           AND {public_source_sql()}
         """
     ).fetchall()
-    out: dict[frozenset[str], sqlite3.Row] = {}
+    by_couple: dict[frozenset[str], list[sqlite3.Row]] = {}
     for r in rows:
         if is_public is not None and not is_public(r):
             continue
         persons = _spouse_persons_for_claim(conn, r['id'])
         if len(persons) >= 2:
-            out.setdefault(frozenset(persons), r)
-    return out
+            by_couple.setdefault(frozenset(persons), []).append(r)
+    return {key: min(group, key=vital_pick_order(conn, group))
+            for key, group in by_couple.items()}
 
 
 class _PlaceNames:
