@@ -323,7 +323,7 @@ class TranscriptionTests(_SourcePage):
                        'Say "hello" <b>to</b> all.\n')
         self.build()
         page = self.page('s-eeeeeeeeee')
-        self.assertIn('<h3>Letter</h3>', page)
+        self.assertIn('<h3 dir="auto">Letter</h3>', page)
         self.assertNotIn('# Letter', page)
         self.assertIn('<p>Dear sister,\n  The <strong>wheat</strong> is in '
                       '<span class="tr-mark">[illegible]</span> and <span class="tr-blank">____</span>.', page)
@@ -357,12 +357,14 @@ class TranscriptionTests(_SourcePage):
         self.seed_letter()
         self.file('s-eeeeeeeeee', 'documents/letters/deed_s-eeeeeeeeee.pdf', 'scan', data=b'%PDF-1.4\n')
         self.file('s-eeeeeeeeee', 'documents/letters/deed-transcript_s-eeeeeeeeee.txt', 'transcript',
-                  text='## Page 1\nKnow all men\n\n## Page 2\nWitness my hand\n')
+                  text='## Page 3\nKnow all men\n\n## Page 4\nWitness my hand\n\n## Seal\nL.S.\n')
         out = self.root / 'linked'   # the shared site keeps a PDF home
         self.build(linked=True, out=out)
         page = self.page('s-eeeeeeeeee', out=out)
-        self.assertRegex(page, r'id="tr-page-2" data-tr-page="1">Page 2 <a class="tr-page-link" '
-                               r'href="[^"]+\.pdf#page=2" target="_blank" rel="noopener">Open this page</a>')
+        # The heading's own number, not its place among the headings.
+        self.assertRegex(page, r'id="tr-page-2" data-tr-page="1" dir="auto">Page 4 <a class="tr-page-link" '
+                               r'href="[^"]+\.pdf#page=4" target="_blank" rel="noopener" lang="en" '
+                               r'dir="ltr">See this page</a>')
 
 
     def test_the_words_of_a_recording_that_may_not_play_stay_home(self):
@@ -416,8 +418,9 @@ class ReadAlongsideTests(_SourcePage):
 
     def test_a_heading_finds_its_page_by_the_label_the_record_gives_it(self):
         page = self.seed_pages(['p2056', 'p2055'], '## p. 2055\nDear sister\n\n## p. 2056\nYour Margaret\n')
-        self.assertRegex(page, r'id="tr-page-1" data-tr-page="0">p\. 2055 <a class="tr-page-link" '
-                               r'href="[^"]+" target="_blank" rel="noopener" data-scan-goto="1">')
+        self.assertRegex(page, r'id="tr-page-1" data-tr-page="0" dir="auto">p\. 2055 <a class="tr-page-link" '
+                               r'href="[^"]+" target="_blank" rel="noopener" lang="en" dir="ltr" '
+                               r'data-scan-goto="1">')
         self.assertIn('alt="Page 2, role: page \u00b7 copy: p2055"', page)
         self.assertIn('data-scan-goto="0">See this page</a>', page)
         self.assertIn('Read alongside the pages', page)
@@ -446,9 +449,9 @@ class TranscriptRenderTests(unittest.TestCase):
     def render(self, text, **kw):
         return site._transcript_to_html(text, **kw)
 
-    def test_an_ordered_list_keeps_the_numbers_written(self):
-        html, _ = self.render('1. Ruth\n3. Sam\n')
-        self.assertEqual(html, '<ol><li value="1">Ruth</li><li value="3">Sam</li></ol>')
+    def test_lines_numbered_from_one_are_an_ordered_list(self):
+        html, _ = self.render('1. Ruth\n2. Sam\n')
+        self.assertEqual(html, '<ol><li value="1">Ruth</li><li value="2">Sam</li></ol>')
 
     def test_a_table_takes_its_shape(self):
         html, _ = self.render('| Name | Age |\n|---|---|\n| Ruth | 4 |\n')
@@ -462,6 +465,29 @@ class TranscriptRenderTests(unittest.TestCase):
         html, pages = self.render('[00:00:01] Hello.\n[00:00:04] We came in 1920.\n\nThen the war.')
         self.assertEqual(html.count('<p>'), 2)
         self.assertEqual(pages, [])
+
+    def test_a_numbered_line_of_evidence_is_not_a_list(self):
+        for text in ('12. März 1890 schrieb er\nund dann kam er heim',
+                     '1850. We moved west\nThen the war came'):
+            html, _ = self.render(text)
+            self.assertEqual(html, '<p>' + text + '</p>', text)
+
+    def test_numbers_that_do_not_count_up_from_one_are_not_a_list(self):
+        html, _ = self.render('3. Ruth\n7. Sam\n')
+        self.assertEqual(html, '<p>3. Ruth\n7. Sam</p>')
+
+    def test_a_list_inside_a_paragraph_does_not_split_it(self):
+        html, _ = self.render('Signed by:\n1. Ruth\n2. Sam')
+        self.assertEqual(html, '<p>Signed by:\n1. Ruth\n2. Sam</p>')
+
+    def test_a_hash_before_a_number_or_lowercase_word_is_not_a_heading(self):
+        for text in ('# of children: 4', '# 12 Main St'):
+            html, _ = self.render(text)
+            self.assertEqual(html, '<p>' + text + '</p>', text)
+
+    def test_a_translations_page_headings_have_their_own_ids(self):
+        html, pages = self.render('## Page 1\nDear\n', id_prefix='tl')
+        self.assertIn('id="tl-page-1"', html)
 
     def test_a_dash_line_inside_a_paragraph_stays_text(self):
         html, _ = self.render('Signed\n- J. Smith')

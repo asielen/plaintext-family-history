@@ -381,7 +381,8 @@ class SidewaysPhotoTests(unittest.TestCase):
 FARM_BLOCK = '[Photo A] Grandma at the farm\n[Photo B] Grandma at the farm, a reprint\n[Back B] Easter 1931'
 FARM = {
     'farm-a.jpg': ('g-farm', 1, None, FARM_BLOCK, None, [MARK], [THOMAS], [], 'a',
-                   'Kept by Aunt Rose.\n\n[AI Analysis] A woman stands by a barn.'),
+                   'Kept by Aunt Rose.\n\n[AI Analysis]: A woman stands by a barn.\n\n'
+                   'Its roof is new.\n\nCousin Jo: 555-0100'),
     'farm-b.jpg': ('g-farm', 0, None, FARM_BLOCK, None, [], [], [], 'b'),
     'farm-b-back.jpg': ('g-farm', 0, 'back', FARM_BLOCK, None, [], [], [], 'b'),
     'torn.jpg': ('g-torn', 1, None, 'Clara [Back] at the shore', None, [MARK], [THOMAS], []),
@@ -419,14 +420,25 @@ class PhotoTextTests(_PhotoPages):
     def test_each_print_has_its_own_caption_line_named(self):
         html = self.photo_page('g-farm')
         self.assertIn('data-caption-for="1"', html)
-        self.assertIn('data-caption-for="2"', html)
+        self.assertIn('data-caption-for="2 3"', html)   # the back of b shows b's line
         self.assertIn('<span class="caption-of">Front (copy a): </span>Grandma at the farm<', html)
 
-    def test_the_ai_reading_shows_apart_marked_as_ai(self):
+    def test_the_ai_reading_stays_off_the_shared_site(self):
+        # photokin's AI block runs to the end of the comment, so a note the
+        # owner typed under it (a cousin's phone number) cannot be told apart:
+        # the shared site shows none of it.
         html = self.photo_page('g-farm')
+        self.assertNotIn('What an AI read in it', html)
+        self.assertNotIn('stands by a barn', html)
+        self.assertNotIn('555-0100', html)
+
+    def test_the_owners_preview_shows_the_ai_reading_apart_in_paragraphs(self):
+        out = self.root / '.cache' / 'site-linked'
+        _build(self.root, out, linked=True)
+        html = (out / 'photos' / site_mod.photo_page_name('g-farm')).read_text(encoding='utf-8')
         self.assertIn('What an AI read in it', html)
-        self.assertIn('A woman stands by a barn.', html)
-        self.assertNotIn('Kept by Aunt Rose', html)   # the owner's own note stays home
+        self.assertIn('<p>A woman stands by a barn.</p>', html)
+        self.assertNotIn('Kept by Aunt Rose', html)   # the owner's own note before it stays out
 
     def test_the_title_is_the_caption_not_its_label(self):
         self.assertIn('<h1>Grandma at the farm</h1>', self.photo_page('g-farm'))
@@ -473,10 +485,52 @@ class PhotoTextSplitTests(unittest.TestCase):
             {'index': 3, 'role': 'back-restored', 'copy': None, 'caption': block}])
         self.assertEqual(texts['written'], [{'label': None, 'text': 'June 1950', 'versions': [2, 3]}])
 
-    def test_a_label_naming_no_version_stays_with_the_photo_named(self):
+    def test_a_label_naming_no_version_stays_with_the_photo_named_in_plain_words(self):
         texts = site_mod._photo_texts([
             {'index': 1, 'role': 'front', 'copy': None, 'caption': '[Photo] Wedding\n[Envelope Back] To Rose'}])
-        self.assertEqual(texts['written'], [{'label': 'Envelope Back', 'text': 'To Rose', 'versions': [1]}])
+        self.assertEqual(texts['written'], [{'label': 'Envelope, back', 'text': 'To Rose', 'versions': [1]}])
+
+    def test_an_unlettered_print_beside_a_lettered_one_is_copy_a(self):
+        # x.jpg, x-back.jpg, xb.jpg, xb-back.jpg: photokin calls the first
+        # print "Photo A" and its back "Back A" (the letters on disk).
+        block = '[Photo A] At the fair\n[Photo B] At the fair, reprint\n[Back A] Ma 1931\n[Back B] Pa 1932'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': None, 'caption': block},
+            {'index': 2, 'role': 'back', 'copy': None, 'caption': block},
+            {'index': 3, 'role': 'front', 'copy': 'b', 'caption': block},
+            {'index': 4, 'role': 'back', 'copy': 'b', 'caption': block}])
+        self.assertEqual(texts['written'], [{'label': None, 'text': 'Ma 1931', 'versions': [2]},
+                                            {'label': None, 'text': 'Pa 1932', 'versions': [4]}])
+        self.assertEqual([(c['label'], c['text'], c['versions']) for c in texts['captions']],
+                         [(None, 'At the fair', [1]), (None, 'At the fair, reprint', [3])])
+
+    def test_a_bare_label_leaves_a_side_that_has_its_own_lettered_block(self):
+        block = '[Photo A] One\n[Photo B] Two\n[Back] Pencil note\n[Back B] Ink note'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': 'a', 'caption': block},
+            {'index': 2, 'role': 'front', 'copy': 'b', 'caption': block},
+            {'index': 3, 'role': 'back', 'copy': 'a', 'caption': block},
+            {'index': 4, 'role': 'back', 'copy': 'b', 'caption': block}])
+        self.assertEqual(texts['written'], [{'label': None, 'text': 'Pencil note', 'versions': [3]},
+                                            {'label': None, 'text': 'Ink note', 'versions': [4]}])
+
+    def test_a_back_shows_the_caption_of_its_own_print(self):
+        block = '[Photo A] One\n[Photo B] Two\n[Back B] Ink note'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': 'a', 'caption': block},
+            {'index': 2, 'role': 'front', 'copy': 'b', 'caption': block},
+            {'index': 3, 'role': 'back', 'copy': 'b', 'caption': block}])
+        self.assertEqual([c['for'] for c in texts['captions']], [[1], [2, 3]])
+
+    def test_only_photokins_own_labels_split_the_text(self):
+        sections, damaged = site_mod._photo_text_sections('[Photo courtesy of Aunt Rose] Picnic, 1950')
+        self.assertEqual((sections, damaged), ([(None, '[Photo courtesy of Aunt Rose] Picnic, 1950')], False))
+        sections, damaged = site_mod._photo_text_sections('[Note 2]\nFrom Rose\n[Black and White Back]\nStamp')
+        self.assertEqual(sections, [('Note 2', 'From Rose'), ('Black and White Back', 'Stamp')])
+
+    def test_an_ai_mark_mid_line_keeps_the_text_after_it(self):
+        sections, _ = site_mod._photo_text_sections('Porch, see [AI Analysis] notes below')
+        self.assertEqual(sections, [(None, 'Porch, see [AI Analysis] notes below')])
 
     def test_two_photos_on_one_scan_keep_their_numbers(self):
         texts = site_mod._photo_texts([
@@ -485,14 +539,15 @@ class PhotoTextSplitTests(unittest.TestCase):
                          [('Photo 1', 'Ruth'), ('Photo 2', 'Sam')])
 
     def test_an_old_ai_tail_in_the_caption_is_not_a_caption(self):
-        sections, damaged = site_mod._photo_text_sections('Porch\n[AI Analysis] A porch.')
+        sections, damaged = site_mod._photo_text_sections('Porch\n[AI Analysis on 1952-06-01]: A porch.')
         self.assertEqual((sections, damaged), ([(None, 'Porch')], False))
 
-    def test_the_ai_reading_is_only_the_marked_part(self):
+    def test_the_ai_reading_is_only_the_marked_part_in_paragraphs(self):
         ai = site_mod._photo_ai_text
-        self.assertEqual(ai('Mine.\n\nAI: A barn.'), 'A barn.')
-        self.assertEqual(ai('Mine only.'), '')
-        self.assertEqual(ai('[AI Analysis] Two men.'), 'Two men.')
+        self.assertEqual(ai('Mine.\n\nAI: A barn.'), ['A barn.'])
+        self.assertEqual(ai('Mine only.'), [])
+        self.assertEqual(ai('Mine.\n\n[AI Analysis]: Two men.\n\nA bakery.'), ['Two men.', 'A bakery.'])
+        self.assertEqual(ai('', 'Porch\n[AI Analysis]: Old reading.'), ['Old reading.'])
 
 
 class VersionWordsTests(unittest.TestCase):
