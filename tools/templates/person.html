@@ -2,6 +2,10 @@
 {% from "_icons.html" import icon, label_icon %}
 {% from "_page.html" import sources_list, cite_line %}
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
+{#- The foot of a printed person page (#707): whose page it is and when its
+    facts were last checked, so a handout passed on still says both. #}
+{% block print_note %}Printed from {{ site_title }}: {{ person.name }}{% if person.years %} ({{ person.years }}){% endif %}.
+  {%- if person.last_updated %} Facts last checked {{ person.last_updated_long or person.last_updated }}.{% endif %}{% endblock %}
 {% block content %}
 <article class="person">
   {% if person.portrait %}<img class="person-portrait" src="{{ person.portrait }}" alt="Portrait of {{ person.name }}">{% if person.portrait_note %}<p class="portrait-note">{{ person.portrait_note }}</p>{% endif %}
@@ -48,6 +52,11 @@
   {% if person.tags %}
   <ul class="tag-pills" aria-label="Tags">{% for t in person.tags[:3] %}<li class="tag-pill">{{ t }}</li>{% endfor %}</ul>
   {% endif %}
+
+  {#- A button for anyone who does not know the browser's Print menu (#707).
+      It stays hidden until fha-site.js shows it, so without script there is
+      no button that does nothing; the browser's own Print still works. #}
+  <p class="print-page" hidden><button type="button" class="print-button" data-fha-print><span class="print-button-label">{{ icon('print') }}Print this page</span></button></p>
 
   {% if person.thin and not workbench %}
   {#- A page with almost nothing on it still looks deliberate (#606). -#}
@@ -108,7 +117,7 @@
   {%- endif %}
   {%- if person.burial_visit %}{% set bv = person.burial_visit %}
   <p class="burial-visit">Buried at {{ bv.html }}{% if bv.hierarchy %}, {{ bv.hierarchy }}{% endif %}.
-    <a href="{{ bv.map_url }}">Map</a> &middot; <a href="{{ bv.directions_url }}">Directions</a></p>
+    <span class="screen-only"><a href="{{ bv.map_url }}">Map</a> &middot; <a href="{{ bv.directions_url }}">Directions</a></span></p>
   {%- endif %}
   {% if person.completeness %}
   {#- The workbench's completeness ring (TOOLING §12): one ring segment per
@@ -255,7 +264,7 @@
   {% if person.has_family_rows or person.lived %}
   <p class="note glance-note{% if person.has_family_rows %} timeline-legend{% endif %}">
     {%- if person.has_family_rows %}The lighter lines are events in the family around {{ person.name }}: the births, marriages and deaths of parents, brothers and sisters, husbands or wives, and children, while {{ person.name }} was alive. Ages are worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
-    {%- if person.lived %}{% if person.has_family_rows %} {% endif %}The list {% if person.timeline %}beside the timeline {% endif %}is where the records place {{ person.given }}, worked out from censuses and other dated records; a gap is years no record covers.{% endif %}</p>
+    {%- if person.lived %}{% if person.has_family_rows %} {% endif %}The list {% if person.timeline %}<span class="screen-only">beside the timeline</span><span class="print-only-inline">above the timeline</span> {% endif %}is where the records place {{ person.given }}, worked out from censuses and other dated records; a gap is years no record covers.{% endif %}</p>
   {% endif %}
   {% if person.life_map %}
   {#- The map of the places in the life (#606), turned on with

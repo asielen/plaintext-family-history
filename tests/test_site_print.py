@@ -54,6 +54,7 @@ def _print_block(css: str) -> str:
 def _hidden_selectors(block: str) -> list[str]:
     """Every selector in a print-block rule that sets `display: none`."""
     out = []
+    block = re.sub(r'/\*.*?\*/', '', block, flags=re.S)
     for sel, body in re.findall(r'([^{}]+)\{([^}]*)\}', block):
         if re.search(r'display:\s*none', body):
             out += [s.strip() for s in sel.split(',') if s.strip()]
@@ -104,6 +105,28 @@ class PrintHelperScriptTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, name + ': ' + r.stderr)
 
 
+class DatesLegendTests(unittest.TestCase):
+    LEGEND = '<p class="print-only print-dates">Dates: ...</p>'
+
+    def _page(self, body):
+        return f'<html><body><main>{body}\n  <div class="print-foot">\n    {self.LEGEND}\n  </div></main></body></html>'
+
+    def test_marked_dates_keep_the_legend(self):
+        for body in ('born 1840~', 'born 1840-03?', 'some time in the 193X years',
+                     'married 1871-02/1871-03', 'died 1920/..', 'died ../1920',
+                     'died [..1920]', 'born [1920..]'):
+            self.assertIn(self.LEGEND, site._drop_unneeded_dates_legend(self._page(body)), body)
+
+    def test_plain_dates_drop_the_legend(self):
+        for body in ('born 12 March 1840', 'lived 1880 to 1885', 'married 1871, lived 1880-1885',
+                     '<a href="x?y=1840~">a link</a>'):
+            self.assertNotIn(self.LEGEND, site._drop_unneeded_dates_legend(self._page(body)), body)
+
+    def test_a_page_without_a_legend_is_unchanged(self):
+        page = '<main>born 1840~</main>'
+        self.assertEqual(site._drop_unneeded_dates_legend(page), page)
+
+
 class PrintSiteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -132,6 +155,166 @@ class PrintSiteTests(unittest.TestCase):
             self.assertEqual(len(re.findall(r'<p class="print-only">Printed from [^<]+\.</p>', html)),
                              1, page.name)
 
+    def _person_pages(self):
+        pages = [p for p in self._pages() if '<article class="person">' in p.read_text(encoding='utf-8')]
+        self.assertGreater(len(pages), 3, 'the example site has too few person pages')
+        return pages
+
+    def test_person_page_offers_a_print_button_that_never_reaches_paper(self):
+        # #707: a relative who doesn't know the browser's Print menu gets a
+        # button, shown only once the script that makes it work has run, and
+        # the button itself stays off the handout.
+        for page in self._person_pages():
+            html = page.read_text(encoding='utf-8')
+            self.assertRegex(html, r'<p class="print-page" hidden><button type="button" class="print-button" '
+                                   r'data-fha-print><span class="print-button-label"><svg class="icon icon-print"[^>]*>.*?</svg>'
+                                   r'Print this page</span></button></p>')
+        self.assertIn('.print-page', _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8'))))
+        js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
+        self.assertIn('data-fha-print', js)
+        self.assertIn('window.print()', js)
+
+    def test_printed_person_page_names_the_person_and_the_checked_date(self):
+        # #707: the handout's foot says whose page it is and when its facts
+        # were last checked, so a sheet passed on still carries both.
+        dated = 0
+        for page in self._person_pages():
+            html = page.read_text(encoding='utf-8')
+            name = re.search(r'<h1>([^<]+)</h1>', html).group(1)
+            note = re.search(r'<p class="print-only">([^<]+)</p>', html).group(1)
+            self.assertTrue(note.startswith('Printed from '), page.name)
+            self.assertIn(': ' + name, note, page.name)
+            cite = re.search(r'Facts last checked (\d{4}-\d{2}-\d{2})\.', html[:html.index('class="print-only"')])
+            if cite:
+                dated += 1
+                self.assertIn('Facts last checked ' + site._long_date(cite.group(1)) + '.', note, page.name)
+        self.assertGreater(dated, 0, 'no example person page carries a last-checked date')
+
+    def test_wide_tables_and_photos_are_not_cut_on_paper(self):
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'\.table-scroll\s*\{[^}]*overflow:\s*visible')
+        self.assertRegex(block, r'(^|[\s,])img\s*,[^{]*\{[^}]*break-inside:\s*avoid')
+        # A photo takes at most about a third of the sheet, over the
+        # screen's own caps (an embedded photo's 30rem).
+        self.assertRegex(block, r'main img:not\(\.person-portrait\)\s*\{[^}]*max-height:\s*3\.3in !important')
+
+    def test_screen_only_parts_of_a_person_page_stay_off_paper(self):
+        # The "who shares records" bubbles say "click a bubble"; the family
+        # group sheet and Charts links lead nowhere on paper; an empty photo
+        # box is a placeholder; the build's own note means nothing to a
+        # relative, and the footer line already carries the cite line's facts.
+        # The cite line and the graves page's map note are off paper everywhere.
+        hidden = _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8')))
+        for sel in ('.swarm', '.ftree-links', '.portrait-empty', '.cite-page', '.graves-map-note',
+                    '.site-footer', '.screen-only', '.elsewhere',
+                    '.source-scan figcaption a[data-scan-full]', '.place-map:has(> iframe)'):
+            self.assertIn(sel, hidden)
+        self.assertRegex(_print_block(STYLES.read_text(encoding='utf-8')),
+                         r'\.print-only-inline\s*\{[^}]*display:\s*inline')
+        html = next(p for p in self._person_pages()
+                    if 'class="swarm"' in p.read_text(encoding='utf-8')).read_text(encoding='utf-8')
+        self.assertRegex(html, r'<div class="swarm"[^>]*>\s*<h3')     # its heading goes with it
+        self.assertIn('class="ftree-links"', html)
+
+    def test_life_at_a_glance_can_break_across_sheets(self):
+        # The grid does not split across pages, so a long timeline used to
+        # move whole to the next sheet and leave half a page empty.
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'\.glance\s*\{[^}]*display:\s*block')
+        # ...but each place on the strip, and each row of a place page's
+        # "Who was here" chart, stays whole, and the year scale keeps with it.
+        self.assertRegex(block, r'\.lived-strip li\s*\{[^}]*break-inside:\s*avoid')
+        self.assertRegex(block, r'\.who-row\s*\{[^}]*break-inside:\s*avoid')
+        self.assertRegex(block, r'\.who-axis\s*\{[^}]*break-after:\s*avoid')
+
+    def test_a_heading_never_ends_a_sheet(self):
+        # "Files" and "Who was here, when" sat alone at the foot of a sheet.
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'(^|\s)h2, h3, h4[^{]*\{[^}]*break-after:\s*avoid')
+
+    def test_the_other_children_row_has_no_bar_tying_it_to_one_parent(self):
+        # Harold's "His other children" hung under a stub bar beneath Ida,
+        # reading as hers; the caption says whose they are.
+        css = STYLES.read_text(encoding='utf-8')
+        self.assertRegex(css, r'\.ftree-extra \.ftree-stem\s*\{[^}]*display:\s*none')
+        self.assertRegex(css, r'\.ftree-extra \.ftree-kids\s*\{[^}]*border-top:\s*0')
+
+    def test_a_wide_family_tree_is_scaled_to_the_paper(self):
+        # A tree wider than the paper was cut at the right edge ("Har").
+        js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
+        before = js[js.index("'beforeprint'"):js.index("'afterprint'")]
+        restore = js[js.index('function restore'):js.index("'beforeprint'")]
+        self.assertIn(".ftree-scroll", before)
+        self.assertIn('style.zoom =', before)
+        self.assertIn("style.zoom = ''", restore)
+        # Never below a readable size: past the floor the tree wraps instead.
+        self.assertRegex(js, r'MIN_ZOOM = 0\.[89]')
+        self.assertIn("classList.add('ftree-print-wrap')", before)
+        css = STYLES.read_text(encoding='utf-8')
+        self.assertRegex(css, r'\.ftree-print-wrap \.ftree-hg\s*\{[^}]*flex-wrap:\s*wrap')
+        # Type stays full size on paper: no shrunken root.
+        self.assertNotRegex(_print_block(css), r'(^|\s)html\s*\{[^}]*font-size')
+
+    def test_a_second_beforeprint_starts_from_the_screen_state(self):
+        js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
+        before = js[js.index("'beforeprint'"):]
+        self.assertLess(before.index('restore();'), before.index("querySelectorAll('details"))
+        self.assertIn("addEventListener('afterprint', restore)", js)
+
+    def test_the_family_tree_is_not_cut_through_a_box(self):
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'\.ftree-view, \.ftree-node\s*\{[^}]*break-inside:\s*avoid')
+        self.assertRegex(block, r'\.ftree-scroll\s*\{[^}]*overflow:\s*visible')
+
+    def test_a_record_scan_may_fill_the_sheet(self):
+        # The 3.3in photo cap is for photos on a person or story page; a
+        # record's scan is the record.
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'main \.photo-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
+        self.assertGreater(block.index('main .scan-view img'), block.index('main img:not(.person-portrait)'))
+
+    def test_a_record_says_what_it_is_before_its_scan(self):
+        # A relative held a sheet that was all scan, with the title on the
+        # next one: on paper the title comes first and the scan is capped so
+        # both fit on one Letter sheet.
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        # Scoped to a source with a scan: a text-only source must stay a plain
+        # block, or Chrome moves the whole article past the header.
+        self.assertRegex(block, r'article\.source:has\(\.source-scan\)\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column')
+        self.assertNotRegex(block, r'article\.source\s*\{[^}]*display:\s*flex')
+        self.assertRegex(block, r'article\.source:has\(\.source-scan\) > h1\s*\{[^}]*order:\s*-1')
+        self.assertRegex(block, r'main \.scan-view img\s*\{[^}]*max-height:\s*7in !important')
+        src = (ROOT / 'tools' / 'templates' / 'source.html').read_text(encoding='utf-8')
+        self.assertIn('<p class="page-kind">', src)
+        self.assertRegex(src, r'\n  <h1>')   # a direct child of the article, so `order` reaches it
+
+    def test_the_foot_of_the_sheet_keeps_with_the_page_and_explains_dates(self):
+        # A foot alone on a sheet wasted a page; the dates link cannot be
+        # followed on paper, so a page that shows a marked date spells the
+        # marks out, and a page of plain dates doesn't carry the legend.
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'\.print-foot\s*\{[^}]*break-before:\s*avoid')
+        js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
+        self.assertIn("document.querySelector('main > .print-foot')", js)
+        legend = 'class="print-only print-dates">Dates: ~ means about;'
+        with_legend = without = 0
+        for page in self._pages():
+            html = page.read_text(encoding='utf-8')
+            main = html[html.index('<main>'):html.index('</main>')]
+            self.assertIn('<div class="print-foot">', main, page.name)
+            if legend in main:
+                with_legend += 1
+            else:
+                without += 1
+        self.assertGreater(with_legend, 0)
+        self.assertGreater(without, 0)
+        # The page that explains dates needs no legend at its foot.
+        self.assertNotIn(legend, (self.out1 / 'dates.html').read_text(encoding='utf-8'))
+
+    def test_printed_check_date_reads_as_words(self):
+        for page in self._person_pages():
+            note = re.search(r'<p class="print-only">([^<]+)</p>', page.read_text(encoding='utf-8')).group(1)
+            self.assertNotRegex(note, r'checked \d{4}-\d{2}-\d{2}', page.name)
 
     def test_calendar_keeps_its_all_months_heading_on_paper(self):
         # The whole year prints under "All months"; without that heading the
