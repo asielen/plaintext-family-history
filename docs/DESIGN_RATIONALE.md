@@ -222,6 +222,14 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 **Rejected.** Folding by `corroborates:` links: in a real archive about a third of linked clusters hold records whose years cannot overlap, so the links would hide conflicts (lint W174 reports them). Storing a "move" record: no source states a move, so it would be a fact with no evidence.
 
+### One shared timeline line when records spell a name differently
+
+**The rule.** On the shared site, two lines in a row on a person's timeline that look the same, record numbers aside, and are about the same people in the same roles are one line with each record's number. How the sentence writes the name it opens with does not keep them apart, when that name is one of the line's own people as their record gives it: "Thomas Hartley born about 1840 in New York" from one census and "Thomas E. Hartley born about 1840 in New York" from another are one line, numbered 1 and 2. This is the owner's decision. The line shows the wording of the first record that writes the person's name as the page title does, and otherwise the first record's wording. The owner's preview and the workbench keep one line per record.
+
+**Why.** Records spell a name the way the clerk heard it, and a relative reading two lines that differ only by a middle initial sees the same fact twice. The people on the claim decide who the name means, so two different people with similar names never share a line: a name counts only when it opens the sentence, is made of the words of that person's own recorded names, starts with a first name or its initial and ends with a surname written out. The wording shown is always one record's own, never a sentence the site put together.
+
+**Rejected.** Matching names by how alike they look: "Ethel Hartley" and "Edith Hartley" are close and are two women. Rewriting the merged line with the page title's name: it would show words no record holds. Setting aside every name in the sentence: "son of Edward Hartley" and "son of Thomas Hartley" name two fathers.
+
 ### Which record a page leads with
 
 **The rule.** When a person's accepted records of one fact disagree, every page, chart, view and export leads with the version the records best support, counted the way "how firmly a fact is known" counts them (SPEC §8.5), with a record that fits two versions counted for both. A version that gives a date always leads one that gives only a place. The more exact date decides only between records that agree, or between versions of equal weight. The owner's ruling needs no step of its own: a record he set aside is no longer accepted.

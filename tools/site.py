@@ -5649,15 +5649,20 @@ def _shown_line(e: dict) -> tuple:
     printed, the kind word, the sentence, the place when the line adds it,
     the age, the "listen" link, and the unconfirmed, parked and
     low-confidence flags. Spacing aside, two lines with the same parts look
-    the same on the page."""
+    the same on the page, but for how the sentence writes the name it opens
+    with when that is one of the line's own people (`value_key`)."""
     def words(v):
         return ' '.join(str(v or '').split())
     listen = e.get('listen')
     listen = ((listen.get('href'), listen.get('audio_id'), listen.get('seconds'))
               if listen else None)
     unconfirmed = bool(e.get('unconfirmed'))
+    # The sentence with the opening name set aside when it is the name of
+    # one of the line's own people (`_set_aside_opening_name`): "Thomas
+    # Hartley born ..." and "Thomas E. Hartley born ..." say the same thing.
+    sentence = e['value_key'] if e.get('value_key') is not None else e.get('value')
     return (e.get('kind'), words(e.get('mark')), words(e.get('date')), words(e.get('type_word')),
-            words(e.get('value')), '' if e.get('place_redundant') else words(e.get('place')),
+            words(sentence), '' if e.get('place_redundant') else words(e.get('place')),
             words(e.get('age_text')), listen, unconfirmed,
             words(e.get('parked')) if unconfirmed else '',
             e.get('confidence') == 'low' and not unconfirmed)
@@ -5671,13 +5676,25 @@ def _merge_agreeing_lines(entries: list[dict]) -> list[dict]:
     numbers join the first line's ("1, 2"), each source once. Two lines a
     reader could tell apart, by a word, a place, a date, a flag or a link,
     stay two lines, and so do two that name other people, so neither a
-    disagreement nor somebody else's event is ever hidden."""
+    disagreement nor somebody else's event is ever hidden.
+
+    The one difference that does not keep two lines apart is how the
+    sentence writes the name it opens with, when that name is one of the
+    line's own people and both lines are about the same people in the same
+    roles: "Thomas Hartley born about 1840" and "Thomas E. Hartley born
+    about 1840" are one line (owner's decision). The merged line shows the
+    wording of the first of its lines that writes the page's own person's
+    name as the page title does (`title_name`), and with none, the first
+    line's wording; either way the words are one record's own."""
     out: list[dict] = []
     for e in entries:
         prev = out[-1] if out else None
         people = e.get('same_as')
         if (prev is not None and people is not None and prev.get('same_as') == people
                 and _shown_line(prev) == _shown_line(e)):
+            if e.get('title_name') and not prev.get('title_name'):
+                prev['value'] = e['value']
+                prev['title_name'] = True
             cites = prev.setdefault('cites', [])
             for sid, cite in e.get('cites') or []:
                 if cite and all(sid != s for s, _c in cites):
@@ -5687,6 +5704,66 @@ def _merge_agreeing_lines(entries: list[dict]) -> list[dict]:
             continue
         out.append(e)
     return out
+
+
+def _name_word_fits(word: str, forms: set[str]) -> bool:
+    """True when one word of a sentence is one of `forms` (lower case), or
+    an initial ("E" or "E.") of one of them that is a whole word."""
+    w = word.casefold()
+    if w in forms:
+        return True
+    m = re.fullmatch(r'(\w)\.?', w)
+    return bool(m) and any(f[:1] == m.group(1) and len(f.rstrip('.')) > 1 for f in forms)
+
+
+def _opening_name(text: str, names: list[str]) -> int | None:
+    """Where a name of one person ends, when `text` (a timeline sentence as
+    HTML) opens with it, else None.
+
+    The name as a sentence writes it is free text the owner typed, so it is
+    read against the person's own recorded names (`names`: the record's
+    `name:` and its public `name_variants:`) and nothing else: a first word
+    of one of them, or its initial; then any words or initials of them; then
+    a last word of one of them, written out. "Thomas Hartley", "Thomas E.
+    Hartley" and "T. E. Hartley" all open with Thomas Edward Hartley's name;
+    "Edward Hartley" does not (it may be his father), nor does "Hartley"
+    alone, nor "Tom Hartley", which no record of his gives."""
+    split = [n.split() for n in names if str(n or '').strip()]
+    firsts = {_escape(p[0]).casefold() for p in split}
+    lasts = {_escape(p[-1]).casefold() for p in split if len(p) > 1}
+    every = {_escape(w).casefold() for p in split for w in p}
+    words = list(re.finditer(r'\S+', text[:400]))
+    if not words or text[:words[0].start()].strip():
+        return None
+    for k in range(min(len(words), 8), 1, -1):
+        run = [m.group() for m in words[:k]]
+        last = run[-1].rstrip(',;:')
+        if any('<' in w or '&' in w or w != w.rstrip(',;:') for w in run[:-1]):
+            continue
+        if (_name_word_fits(run[0], firsts)
+                and all(_name_word_fits(w, every) for w in run[1:-1])
+                and last.casefold() in lasts):
+            return words[k - 1].start() + len(last)
+    return None
+
+
+def _set_aside_opening_name(text: str, names_by_person: dict[str, list[str]]
+                            ) -> tuple[str, str, str] | None:
+    """(the sentence with its opening name replaced by a mark for whose it
+    is, that person's id, the name as written) when `text` opens with the
+    name of exactly one of `names_by_person` (`_opening_name`), else None.
+
+    `_merge_agreeing_lines` compares two lines by this, so two records that
+    spell one man's name differently but say the same thing read as one
+    line. A name that fits two of the line's people is left as written, so
+    it never stands for the wrong one."""
+    found = [(pid, end) for pid, names in sorted(names_by_person.items())
+             if (end := _opening_name(text, names)) is not None]
+    if len(found) != 1:
+        return None
+    pid, end = found[0]
+    start = len(text) - len(text.lstrip())
+    return f'\x00{pid}\x00' + text[end:], pid, text[start:end]
 
 
 def _drop_type_lead(value: str, claim_type) -> str:
@@ -7435,6 +7512,7 @@ class _SiteBuilder:
         self._family_kin = None
         self._close_family_memo: dict[str, dict] = {}   # `_close_family`, per person
         self._family_tie_memo: dict[str, set[str]] = {}
+        self._recorded_names_memo: dict[str, list[str]] = {}
         self._edge_ok_memo: dict[tuple, bool] = {}       # `_family_filters`' tie test
         self._family_life_cache: dict = {}   # person_life_dates, for the stepchild rule
         self._family_life_shown_cache: dict = {}   # the same, from shown records only
@@ -13387,6 +13465,12 @@ class _SiteBuilder:
             # close family (`_only_a_family_tie`).
             family_tie = (r['type'] == 'relationship'
                           and r['id'] in self._family_tie_claims(pid))
+            same_as = self._timeline_people(r['id'])
+            # The sentence with its opening name set aside, when that name is
+            # one of the line's own people, so two records spelling one name
+            # differently can be one line on a shared page.
+            aside = (None if self.linked else _set_aside_opening_name(
+                str(value_html), {p: self._recorded_names(p) for p, _role in same_as}))
             entries.append({
                 'date': self._date_html(r['date_edtf']), 'type': r['type'],
                 'type_word': _timeline_type_word(r['type'], bool(mark)),
@@ -13404,8 +13488,14 @@ class _SiteBuilder:
                 # The drawn mark for a birth, a marriage, a move and so on.
                 'mark': self._symbol_href(mark, page_dir) if mark else None,
                 'family_tie': family_tie,
-                'same_as': self._timeline_people(r['id']),
-                'cites': [(normalize_id(str(r['source_id'])), self._cite_claim(r['id'], r['source_id'], page_dir))]
+                'same_as': same_as,
+                'value_key': aside[0] if aside else None,
+                # The name written as the page title gives it: the wording a
+                # merged line prefers (`_merge_agreeing_lines`).
+                'title_name': bool(aside) and aside[1] == pid
+                              and same_name_key(aside[2]) == same_name_key(
+                                  str(self.person_meta[pid]['name'] or '')),
+                'cites':[(normalize_id(str(r['source_id'])), self._cite_claim(r['id'], r['source_id'], page_dir))]
                          if r['source_id'] else [],
             })
         if entries:
@@ -13425,6 +13515,19 @@ class _SiteBuilder:
                 'SELECT other_id, claim_id FROM relationships WHERE person_id = ?', (pid,))
                 if r['claim_id'] and r['other_id'] in family} if family else set()
         return self._family_tie_memo[pid]
+
+    def _recorded_names(self, pid: str) -> list[str]:
+        """A person's own recorded names, as a timeline sentence may open
+        with them (`_opening_name`): the record's `name:` and its public
+        `name_variants:` (`person_variants`), never a name kept private."""
+        if pid not in self._recorded_names_memo:
+            row = self.person_meta.get(pid)
+            names = [str(row['name'])] if row is not None and row['name'] else []
+            names += [str(v['variant']) for v in self.conn.execute(
+                'SELECT variant FROM person_variants WHERE person_id = ?', (pid,))
+                if v['variant']]
+            self._recorded_names_memo[pid] = names
+        return self._recorded_names_memo[pid]
 
     def _timeline_people(self, claim_id) -> tuple:
         """Who a timeline line is about, and in what role: two lines that

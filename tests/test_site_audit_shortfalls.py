@@ -458,6 +458,71 @@ class OneLinePerEventTests(unittest.TestCase):
                          '<sup class="fn-ref"><a href="#r1">s1</a></sup><sup class="fn-sep">,</sup>'
                          '<sup class="fn-ref"><a href="#r2">s2</a></sup>')
 
+    # How a sentence writes the name it opens with (owner's decision): one
+    # man's name spelled two ways is one line; anything else still splits.
+    NAMES = {'p-de957bcda1': ['Thomas Edward Hartley', 'T. E. Hartley']}
+
+    def named(self, sid, anchor, value, people=None, **parts):
+        aside = site._set_aside_opening_name(value, people or self.NAMES)
+        return self.entry(sid, anchor, value=value, value_key=aside[0] if aside else None,
+                          title_name=bool(aside) and aside[2] == 'Thomas Edward Hartley', **parts)
+
+    def test_the_ways_a_record_writes_his_name(self):
+        key = site._set_aside_opening_name('Thomas Hartley born about 1840', self.NAMES)[0]
+        for written in ('Thomas E. Hartley', 'Thomas Edward Hartley', 'T. E. Hartley', 'Thomas E Hartley',
+                        'thomas hartley'):
+            with self.subTest(written):
+                aside = site._set_aside_opening_name(f'{written} born about 1840', self.NAMES)
+                self.assertEqual(aside[0], key)
+                self.assertEqual(aside[2], written)
+        # Not his recorded name, or not where the sentence opens: left as written.
+        for value in ('Edward Hartley born about 1840', 'Hartley born about 1840',
+                      'Tom Hartley born about 1840', 'Thomas Cole born about 1840',
+                      'Born to Thomas Hartley about 1840', '<a href="x">Thomas Hartley</a> born'):
+            with self.subTest(value):
+                self.assertIsNone(site._set_aside_opening_name(value, self.NAMES))
+
+    def test_a_name_two_of_the_lines_people_share_is_left_as_written(self):
+        two = {**self.NAMES, 'p-075114a0f8': ['Thomas Hartley']}
+        self.assertIsNone(site._set_aside_opening_name('Thomas Hartley born about 1840', two))
+
+    def test_one_mans_name_spelled_two_ways_is_one_line(self):
+        out = site._merge_agreeing_lines([
+            self.named('s1', 'r1', 'Thomas Hartley buried'),
+            self.named('s2', 'r2', 'Thomas E. Hartley buried')])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]['value'], 'Thomas Hartley buried')
+        self.assertEqual(len(out[0]['cites']), 2)
+
+    def test_the_merged_line_prefers_the_name_as_the_page_title_gives_it(self):
+        out = site._merge_agreeing_lines([
+            self.named('s1', 'r1', 'Thomas E. Hartley buried'),
+            self.named('s2', 'r2', 'Thomas Edward Hartley buried'),
+            self.named('s3', 'r3', 'Thomas Hartley buried')])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]['value'], 'Thomas Edward Hartley buried')
+        self.assertEqual([s for s, _c in out[0]['cites']], ['s1', 's2', 's3'])
+
+    def test_a_name_spelled_differently_never_hides_another_difference(self):
+        for part, (both, other) in self.PARTS.items():
+            with self.subTest(part):
+                rest = {**both, **other}
+                words = 'Thomas E. Hartley ' + rest.pop('value', 'Buried').lower()
+                a = self.named('s1', 'r1', 'Thomas Hartley buried', **both)
+                b = self.named('s2', 'r2', words, **rest)
+                self.assertEqual(len(site._merge_agreeing_lines([a, b])), 2)
+        for words in ('Thomas E. Hartley buried beside his wife', 'Thomas E. Hartley, buried',
+                      'Edward Hartley buried'):
+            with self.subTest(words):
+                a = self.named('s1', 'r1', 'Thomas Hartley buried')
+                self.assertEqual(len(site._merge_agreeing_lines([a, self.named('s2', 'r2', words)])), 2)
+
+    def test_a_name_spelled_differently_about_other_people_stays_apart(self):
+        a = self.named('s1', 'r1', 'Thomas Hartley buried')
+        b = self.named('s2', 'r2', 'Thomas E. Hartley buried',
+                       same_as=(('p-agg57k0gwy', 'deceased'), ('p-de957bcda1', 'informant')))
+        self.assertEqual(len(site._merge_agreeing_lines([a, b])), 2)
+
 
 class AboutThisRecordTests(unittest.TestCase):
 
@@ -542,6 +607,85 @@ class OneLinePerEventPageTests(base._Base):
         lines = [x for x in self.timeline() if 'orn in' in x]
         self.assertEqual(len(lines), 1)
         self.assertEqual(len(set(self.numbers(lines[0]))), 2)
+
+    # His name spelled two ways by two records (owner's decision).
+
+    def two_births(self, first, second, *, date2='1840~', place2='New York', persons2=None,
+                   roles2=None):
+        self.source('s-aaaaaaaaaa', '1880 census', source_type='census', date='1880')
+        self.source('s-bbbbbbbbbb', '1850 census', source_type='census', date='1850')
+        self.line('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'birth', '1840~', [base.THOMAS], first, 'New York')
+        self.line('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'birth', date2, persons2 or [base.THOMAS], second,
+                  place2, roles=roles2)
+        return [x for x in self.timeline() if 'born' in x]
+
+    def test_his_name_spelled_two_ways_is_one_line_with_two_numbers(self):
+        lines = self.two_births('Thomas Hartley born about 1840 in New York',
+                                'Thomas E. Hartley born about 1840 in New York')
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(self.numbers(lines[0]), ['1', '2'])
+        self.assertIn('Thomas Hartley born about 1840', lines[0])
+
+    def test_the_owners_preview_keeps_a_line_per_record(self):
+        self.two_births('Thomas Hartley born about 1840 in New York',
+                        'Thomas E. Hartley born about 1840 in New York')
+        self.build(linked=True)
+        html = (self.out / 'persons' / f'{base.THOMAS}.html').read_text(encoding='utf-8')
+        self.assertEqual(len(re.findall(r'Hartley born about 1840', html)), 2)
+
+    def test_his_name_spelled_two_ways_with_anything_else_different_stays_two_lines(self):
+        first = 'Thomas Hartley born about 1840 in New York'
+        cases = {
+            'wording': dict(second='Thomas E. Hartley born about 1840 in New York City'),
+            'cause': dict(second='Thomas E. Hartley born about 1840 in New York, a twin'),
+            'date': dict(second='Thomas E. Hartley born about 1840 in New York', date2='1841~'),
+            'precision': dict(second='Thomas E. Hartley born about 1840 in New York', date2='1840'),
+            'place': dict(second='Thomas E. Hartley born about 1840', place2='Easton, New York'),
+            'another person': dict(second='Thomas E. Hartley born about 1840 in New York',
+                                   persons2=[base.THOMAS, base.MARGARET],
+                                   roles2={base.MARGARET: 'informant'}),
+        }
+        for what, case in cases.items():
+            with self.subTest(what):
+                self.tearDown()
+                self.setUp()
+                self.person(base.MARGARET, 'Margaret Cole')
+                self.assertEqual(len(self.two_births(first, **case)), 2)
+
+    def test_two_deaths_he_reported_with_his_name_spelled_two_ways_stay_two_lines(self):
+        self.person(base.MARGARET, 'Margaret Cole')
+        self.person(base.JOSEFA, 'Josefa Hartley')
+        self.source('s-aaaaaaaaaa', 'Death register', date='1918')
+        for cid, dead, words in (('c-aaaaaaaaaa', base.MARGARET, 'Thomas Hartley reported a death'),
+                                 ('c-bbbbbbbbbb', base.JOSEFA, 'Thomas E. Hartley reported a death')):
+            self.line(cid, 's-aaaaaaaaaa', 'death', '1918-10-12', [dead, base.THOMAS],
+                      words, 'Fairview', roles={dead: 'deceased', base.THOMAS: 'informant'})
+        self.assertEqual(len([x for x in self.timeline() if 'reported a death' in x]), 2)
+
+    def test_two_burials_in_one_town_with_his_name_spelled_two_ways_stay_two_lines(self):
+        self.place('l-7c1a9f4e22', 'Fairview')
+        self.source('s-aaaaaaaaaa', 'Cemetery register', date='1949')
+        self.source('s-bbbbbbbbbb', 'Parish register', date='1949')
+        for cid, sid, words, where in (
+                ('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'Thomas Hartley buried', 'Fairview Cemetery, Fairview, Kansas'),
+                ('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'Thomas E. Hartley buried',
+                 "St. Mark's Churchyard, Fairview, Kansas")):
+            self.line(cid, sid, 'burial', '1949-01-03', [base.THOMAS], words, where)
+            self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', ('l-7c1a9f4e22', cid))
+        self.assertEqual(len([x for x in self.timeline() if 'buried' in x]), 2)
+
+
+class ThomasBirthIsOneLineTests(unittest.TestCase):
+    """The example archive: the 1850 and 1880 censuses write Thomas's name
+    two ways, and his shared page says he was born about 1840 once."""
+
+    def test_one_birth_line_with_both_records(self):
+        html = (example_site(site)[0] / THOMAS).read_text(encoding='utf-8')
+        timeline = html.split('<div class="timeline">', 1)[1].split('</section>', 1)[0]
+        lines = [x for x in re.findall(r'<li[^>]*>(.*?)</li>', timeline, re.S)
+                 if 'born about 1840 in New York' in x]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(re.findall(r'class="fn-ref"><a[^>]*>(\d+)</a>', lines[0]), ['1', '2'])
 
 
 class BuiltStylesheetLeavesItsNotesOutTests(unittest.TestCase):
