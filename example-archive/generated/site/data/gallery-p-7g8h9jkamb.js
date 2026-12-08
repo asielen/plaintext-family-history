@@ -1,0 +1,1 @@
+window.FHA_GALLERY = {"items":[{"c":"Photo of Clara Mabel Frost","h":"../photos/photo-45c2bfdc55a8edb8.html","t":"../media/thumbs/ed1d66d3d238d343.jpg","w":"../media/people/ed1d66d3d238d343.jpg"}],"places":[],"v":1};
