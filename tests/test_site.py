@@ -15034,7 +15034,7 @@ class PersonPageHeadTests(_Base):
     """The top of a person's page (#606): who this was in the first screen.
     A line of years, age and other names under the title; the owner's own
     one-sentence summary; up to three tags; Key facts showing died or
-    buried, never both; a "No photo yet" box; an invitation when almost
+    buried, never both; a drawn picture where no photo is; an invitation when almost
     nothing is known; the page's own menu; and how to cite the page, with a
     date read from the records so two builds print the same page."""
 
@@ -15105,7 +15105,7 @@ class PersonPageHeadTests(_Base):
         html = self._read(f'persons/{self.PID}.html')
         self.assertIn('class="thin-invite"', html)
         self.assertIn('Almost nothing is recorded about Calvin yet', html)
-        self.assertIn('No photo yet', html)
+        self.assertIn('class="person-portrait portrait-placeholder"', html)
 
     def test_a_page_with_a_life_has_no_invitation(self):
         self._seed_life()

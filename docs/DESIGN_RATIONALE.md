@@ -40,7 +40,8 @@ Contents:
 30. Who shares records: left out, not greyed out
 31. The family tree's step-family comes from the parent ties
 32. New photos go into one folder of the library
-33. Drawn symbols mark the kind of page, record and event
+33. A person with no photo gets a drawn picture, chosen from the ID
+34. Drawn symbols mark the kind of page, record and event
 
 ---
 
@@ -677,7 +678,22 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ---
 
-## 33. Drawn symbols mark the kind of page, record and event
+## 33. A person with no photo gets a drawn picture, chosen from the ID
+
+**The rule.** A person page with no portrait shows one of five ready-drawn pictures that ship with the tools, in the version for the recorded sex (M or F) or the version for a sex not recorded. The design is the SHA-1 of the person's ID modulo five. A shared build gives a person it withholds the version for a sex not recorded. The picture is linked as an image file with empty alt text, and only the pictures the pages use are copied into the site. The tree squares and the calendar keep their monograms and plain names.
+
+**Why.** For most ancestors there is no photo, and a page of blank boxes reads as missing people. A picture worked out from the ID looks random across a family and stays the same for one person on every build and machine, with nothing to store. A picture tells no more than the page does. An image file keeps each drawing's internal ids (its clip paths and patterns) out of the page, where they could clash with other ids.
+
+**Rejected.**
+
+- **A picture drawn per person** (a birth-month mark, family colours). That is new drawing work and its own decision.
+- **Choosing by name, or by position in the tree.** A name changes with a correction and a position with a new relative, and the picture would change with them.
+- **Inlining the SVG.** The same drawing twice on one page repeats its ids, and an id that clashes sends a clip path or pattern to the wrong element.
+- **The pictures in the 38px tree square.** They do not read at that size.
+
+---
+
+## 34. Drawn symbols mark the kind of page, record and event
 
 **The rule.** Each kind of page the site builds shows a small drawn symbol beside its title, a source page shows the tag for its `source_type` (the general source symbol when the type has none), and a person's timeline shows a mark beside a line whose claim type or event kind has one. The home page has a curtain, and a divider is a drawn rule. The drawings ship as SVG files in `design/symbols/`; a page links each as an image with empty alt text and `aria-hidden`, and a build copies in only the ones its pages show. None appears on paper or in the menu, and none takes room on a phone.
 

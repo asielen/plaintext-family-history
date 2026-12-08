@@ -15,12 +15,15 @@
   {% if source.scans %}{% set first = source.scans[0] %}
   <div class="source-top{% if source.transcript %} has-text{% endif %}">
   <figure class="source-scan" data-scan>
-    <div class="scan-view" data-scan-view tabindex="0" aria-label="Scan of {{ source.title }}. Use the plus and minus keys to zoom.">
+    <div class="scan-view" data-scan-view tabindex="0" aria-label="Scan of {{ source.title }}. Use the plus and minus keys to zoom, and R to rotate.">
       <a href="{{ first.link_href }}" target="_blank" rel="noopener" data-scan-full><img src="{{ first.thumb_href }}" alt="Scan of {{ source.title }}{% if first.note %}, {{ first.note }}{% endif %}" data-scan-img></a>
     </div>
     <figcaption>
       <span class="scan-tools" data-scan-tools hidden>
         <span class="tool-group" role="group" aria-label="Zoom"><button type="button" data-zoom="out">Zoom out</button><button type="button" data-zoom="in">Zoom in</button></span>
+        {#- A scan taken sideways turns a quarter each press, on the page
+            only; the file is never changed. -#}
+        <span class="tool-group"><button type="button" data-rotate title="Turn the picture a quarter turn (key R). The file is not changed.">Rotate</button></span>
         {%- if source.scans | length > 1 %}
         <span class="tool-group" role="group" aria-label="Turn the pages"><button type="button" data-page-step="-1">Previous page</button><button type="button" data-page-step="1">Next page</button></span>
         {%- endif %}

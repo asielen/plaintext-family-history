@@ -707,6 +707,27 @@ _DERIVATIVE_MAX_PX = 1200
 _PROFILE_MAX_PX = 512
 _FACE_MAX_PX = 128   # a face crop is portrait-sized at most (calendar, trees)
 
+# A person with no photo gets one of five ready-drawn pictures on their page,
+# in the version for a man, a woman, or a person whose sex is not recorded
+# (design/placeholders/{design}-{version}.svg). The order is fixed: the
+# pictures were drawn and picked against it, so reordering it would give every
+# person in every archive a different picture.
+_PLACEHOLDER_DESIGNS = ('map', 'astrolabe', 'silhouette', 'theatre', 'hoop')
+
+
+def placeholder_picture(person_id: str, sex: str | None) -> str:
+    """Which picture a person with no photo gets: a file stem such as
+    'hoop-female'. The design comes from the SHA-1 of the person's ID, so
+    across a family it looks random while one person gets the same picture on
+    every build and every machine. `sex` is the record's `sex:` (SPEC §9,
+    M | F | intersex | unknown): M and F pick the man's and woman's versions,
+    and anything else, or nothing, the unfinished one drawn for a sex not
+    recorded. The ID is lowercased first, since IDs match without regard to
+    case (SPEC §10)."""
+    key = {'M': 'male', 'F': 'female'}.get(str(sex or '').strip().upper(), 'unknown')
+    n = int(hashlib.sha1(person_id.strip().lower().encode('utf-8')).hexdigest(), 16)
+    return f'{_PLACEHOLDER_DESIGNS[n % len(_PLACEHOLDER_DESIGNS)]}-{key}'
+
 # Saved web pictures (`_DerivativeCache`). Making a derivative means decoding the
 # full-size original - a 100 MB TIFF scan takes seconds - and the result depends
 # only on the original's bytes and the recipe below, so a rebuild reuses the copy
@@ -7044,6 +7065,8 @@ class _SiteBuilder:
         # lookup + derivative) and reused across their page and every tree node
         # they appear in. Value: the publishable image file, or None.
         self._profile_photo_cache: dict[str, Path | None] = {}
+        # Each placeholder picture copied into assets/ once (`_placeholder_href`).
+        self._placeholder_files: dict[str, Path | None] = {}
         # Who shows a face cut from a group photo, and which photo's source
         # to name under it (`_resolve_face_photo`).
         self._face_photo_source: dict[str, str | None] = {}
@@ -10388,6 +10411,9 @@ class _SiteBuilder:
             'alt_names': alt_names, 'tags': tags,
             'portrait': self._profile_photo_href(pid, page_dir),
             'portrait_note': self._portrait_note(pid, page_dir),
+            # No portrait: one of the ready-drawn pictures in its place.
+            'placeholder': (None if self._profile_photo_file(pid) is not None
+                            else self._placeholder_href(pid, page_dir)),
             # The workbench keeps the strip for its "+ add" links; every
             # page says the family in sentences.
             'family_strip': (self._person_family_strip(pid, page_dir)
@@ -16077,6 +16103,43 @@ class _SiteBuilder:
         f = self._profile_photo_file(pid)
         return self._asset_href(f, page_dir) if f else None
 
+    def _placeholder_href(self, pid: str, page_dir: Path) -> str | None:
+        """Ida Mae Castle has no photo, so her page shows a ready-drawn
+        picture where her portrait would be (`placeholder_picture`). Only
+        when there is no portrait: the caller asks after `_profile_photo_href`
+        comes back empty.
+
+        The version follows her recorded sex, except where a shared build
+        withholds the person (living, unknown or private), which gets the
+        version for a sex not recorded, so the picture tells no more than the
+        page does. The file is copied into assets/placeholders/ the first time
+        a page uses it, so the site holds only the pictures it shows, and is
+        linked as an image rather than inlined, so the ids inside one SVG
+        cannot clash with another's on the page. None when the picture is
+        missing from the tools (the page then keeps its "No photo yet" box)."""
+        meta = self.person_meta.get(pid)
+        sex = meta['sex'] if meta is not None else None
+        if meta is None or (not self.linked and self._person_is_redacted(meta)):
+            sex = None
+        stem = placeholder_picture(pid, sex)
+
+        def copy() -> Path | None:
+            src = Path(__file__).resolve().parent.parent / 'design' / 'placeholders' / f'{stem}.svg'
+            dest = self.assets_dir / 'placeholders' / src.name
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+            except OSError as e:
+                self.messages.append(
+                    f'WARNING: could not copy the picture {src.name} for people with no '
+                    f'photo ({e}); their pages say "No photo yet" instead. Run '
+                    '`fha update-tools` to restore the tools\' pictures.')
+                return None
+            self._note_output(dest)
+            return dest
+        dest = self._memo(self._placeholder_files, stem, copy)
+        return _rel_href(dest, page_dir) if dest else None
+
     def _resolve_asset_path(self, ref: str) -> Path | None:
         """Best-effort resolve a human-written photo reference to a file on disk:
         a path under a configured root, an archive-relative path, or a bare
@@ -17667,6 +17730,94 @@ class _SiteBuilder:
         self._page_label = 'questions.html'
         self._write_page(self.out_dir / 'questions.html', 'questions.html', {
             'questions': self._shared_questions(), 'root_prefix': '.',
+        })
+
+    # - where the records differ -
+
+    def _records_differ(self) -> list[dict]:
+        """Every key fact whose records still disagree, grouped by person,
+        for records-differ.html, so a relative can see where help is needed.
+
+        A fact is listed exactly when its Key facts row on the person's page
+        says "records differ": the same people (those with a page, merged
+        duplicates left out), the same facts (died or buried, never both;
+        one marriage), the same accepted records under the shared site's
+        filters (`_person_vital_rows`), and the same rule
+        (`_lib.fact_certainty`). A version set aside only ever settles a
+        fact, so it is not read here. The versions are listed oldest first,
+        never ranked: which one the person page leads with is that page's
+        business, and its note says so.
+
+        Returns [{'person_html', 'facts': [{'label', 'note_href',
+        'note_text', 'versions': [{'label', 'records_html'}]}]}], people by
+        name."""
+        page_dir = self.out_dir
+        self._footnotes = None   # records here are named links, not footnotes
+        people = []
+        for pid in sorted(self.person_pages):
+            meta = self.person_meta.get(pid)
+            if meta is None or meta['merged_into']:
+                continue
+            picked = self._person_picked_vitals(pid)
+            if 'death' in picked:
+                picked.pop('burial', None)
+            accepted: dict[str, list] = {}
+            for r in self._person_vital_rows(pid):
+                accepted.setdefault(r['type'], []).append(self._certainty_record(r))
+            name = html.unescape(re.sub(r'<[^>]+>', '', self._person_link(pid, page_dir)))
+            person_href = _rel_href(self.persons_dir / _page_filename(pid), page_dir)
+            facts = []
+            for ftype in _VITAL_ORDER:
+                if ftype not in picked:
+                    continue
+                records = accepted.get(ftype, [])
+                pick = next((rec for rec in records if rec['id'] == picked[ftype]['id']), None)
+                if pick is None:
+                    continue
+                found = fact_certainty(self.conn, pick, records)
+                if found['level'] != CERTAINTY_DISAGREE:
+                    continue
+                versions = sorted(found['versions'], key=lambda v: (
+                    min(str(r.get('date_min') or '9999') for r in v), self._version_label(v)))
+                facts.append({
+                    'label': ftype.capitalize(),
+                    'note_href': f'{person_href}#note-{ftype}',
+                    'note_text': f"The note on {name}'s page",
+                    'versions': [{'label': self._version_label(v) or 'No date or place',
+                                  'records_html': self._markup(self._differ_records(v, page_dir))}
+                                 for v in versions],
+                })
+            if facts:
+                people.append(((fold_accents(name).lower(), pid), {
+                    'person_html': self._markup(self._person_link(pid, page_dir)),
+                    'facts': facts}))
+        return [p for _key, p in sorted(people, key=lambda t: t[0])]
+
+    def _differ_records(self, version: list, page_dir: Path) -> str:
+        """One version's records on records-differ.html: the records a
+        reader can open as the fact's note names them (`_version_records`),
+        then, on the shared site, the withheld ones named once, "a
+        restricted record" or "restricted records", since this page has no
+        Sources list to number them in."""
+        if self.linked:
+            return self._version_records(version, page_dir)
+        hidden = {normalize_id(str(rec.get('source_id') or '')) for rec in version}
+        hidden -= set(self.source_pages)
+        shown = [rec for rec in version
+                 if normalize_id(str(rec.get('source_id') or '')) not in hidden]
+        parts = [self._version_records(shown, page_dir)] if shown else []
+        if hidden:
+            parts.append('a restricted record' if len(hidden) == 1 else 'restricted records')
+        return ', '.join(parts)
+
+    def build_records_differ_page(self) -> None:
+        """Write records-differ.html: every key fact whose records still
+        disagree, beside the Questions page in the menu. Written in every
+        build, and when nothing is unsettled it says so, because the menu
+        always links it."""
+        self._page_label = 'records-differ.html'
+        self._write_page(self.out_dir / 'records-differ.html', 'records-differ.html', {
+            'people': self._records_differ(), 'root_prefix': '.',
         })
 
     # - discoveries page -
@@ -20638,6 +20789,9 @@ class _SiteBuilder:
             'years': _chart_lifespan(self._vitals_cached(chosen), ' to '),
             'sentence': sentence,
             'portrait': self._profile_photo_href(chosen, page_dir),
+            # No portrait: the drawn picture the person's own page shows.
+            'placeholder': (None if self._profile_photo_file(chosen) is not None
+                            else self._placeholder_href(chosen, page_dir)),
         }
 
     def _shared_export_privacy(self) -> ExportPrivacy:
@@ -22717,7 +22871,7 @@ class _SiteBuilder:
         search is on, plus graves.html when anyone has a grave to list, plus
         calendar.html when the calendar is on (not in the workbench), plus
         statistics.html when statistics are on, plus questions.html when the
-        questions page is on, plus map.html when a place has a pin, plus
+        questions page is on, plus records-differ.html, plus map.html when a place has a pin, plus
         charts.html when anyone has a page, plus one
         page per surname and surnames/index.html, plus the indexes (people.html, places.html,
         sources.html, and events.html when an event is shown), plus charts.html
@@ -22735,6 +22889,8 @@ class _SiteBuilder:
                 + (1 if self.show_whats_new else 0)
                 + (1 if self.show_statistics else 0)
                 + (1 if self.show_questions else 0)
+                # records-differ.html
+                + 1
                 + (1 if self._map_data() else 0)
                 # one page per surname and surnames/index.html, which sends
                 # an old bookmark on to people.html
@@ -22930,6 +23086,7 @@ class _SiteBuilder:
             self.build_whats_new_page()
         if self.show_questions:
             self.build_questions_page()
+        self.build_records_differ_page()
         self.build_surname_pages()
         self.build_index_page()
         self.build_birth_period_pages()
@@ -23132,11 +23289,16 @@ class _SiteBuilder:
 
     def static_files(self) -> list[str]:
         """The tools' fixed files this build copied in (`_copy_vendor`,
-        `_copy_assets`), relative to the output folder."""
+        `_copy_assets`), relative to the output folder. The drawn pictures
+        for people with no photo are not among them: the page that shows one
+        owns it (`_placeholder_href`), so it goes when no page shows it."""
         out: list[str] = []
+        placeholders = self.assets_dir / 'placeholders'
         for folder in (self.vendor_dir, self.assets_dir):
             if folder.is_dir():
                 for dirpath, _dirs, files in os.walk(folder):
+                    if Path(dirpath) == placeholders:
+                        continue
                     out.extend(_posix_rel(Path(dirpath) / n, self.out_dir) for n in files
                                if not self._page_owned_symbol(Path(dirpath) / n))
         return sorted(out)
@@ -23275,7 +23437,7 @@ class _SiteBuilder:
                 self.out_dir / 'index.html', self.out_dir / 'discoveries.html',
                 self.out_dir / 'dates.html',
                 self.out_dir / 'graves.html', self.out_dir / 'map.html',
-                self.out_dir / 'questions.html',
+                self.out_dir / 'questions.html', self.out_dir / 'records-differ.html',
                 # Listed whether the calendar is on or off, so switching it
                 # off, or a person becoming private, removes the old page.
                 self.out_dir / 'calendar.html',

@@ -446,6 +446,16 @@ class ReadAlongsideTests(_SourcePage):
         self.assertIn('class="toggle alongside-toggle"', tools)
         self.assertNotIn('class="btn', tools)
 
+    def test_a_sideways_scan_can_be_turned_by_button_or_by_the_r_key(self):
+        page = self.seed_pages([None, None], '## Page 1\nDear sister\n\n## Page 2\nYour Margaret\n')
+        tools = page[page.index('data-scan-tools'):page.index('</figcaption>', page.index('data-scan-tools'))]
+        # The button sits with the scan's other buttons, which stay hidden
+        # until the script runs, so a page without script offers no Rotate.
+        self.assertIn('data-scan-tools hidden', page)
+        self.assertIn('<button type="button" data-rotate', tools)
+        self.assertIn('>Rotate</button>', tools)
+        self.assertRegex(page, r'data-scan-view tabindex="0" aria-label="[^"]*R to rotate')
+
     def test_without_labels_the_headings_take_the_pages_in_order(self):
         page = self.seed_pages([None, None], 'Dear sister\n\n[Page 1]\nOne\n\n[Page 2]\nTwo\n')
         self.assertIn('<span class="tr-mark">[Page 1]</span> <a class="tr-page-link"', page)
@@ -584,6 +594,45 @@ class SourceScriptTests(unittest.TestCase):
                                    's.arrowTurns(true, -1, 300, 500, 1500), '   # room left: pan
                                    's.arrowTurns(true, -1, 0, 500, 1500)]'),    # at the left edge: turn
                          [True, False, True, False, True])
+
+    def test_rotate_turns_a_quarter_each_press_and_comes_back_round(self):
+        self.assertEqual(self.node('[s.nextTurn(0), s.nextTurn(90), s.nextTurn(180), s.nextTurn(270)]'),
+                         [90, 180, 270, 0])
+
+    def test_a_picture_turned_on_its_side_gets_a_frame_of_its_turned_shape(self):
+        # turnedFit(turn, naturalWidth, naturalHeight): a tall 600 by 900
+        # census page turned a quarter is wide, so its frame is 900 wide by
+        # 600 tall, and the picture's own width (600, the frame's height once
+        # turned) is two thirds of the frame's width. A wide 1200 by 400
+        # page turned upright is a frame 400 wide by 1200 tall, the picture
+        # three times the frame's width. Upright or upside down the picture
+        # keeps its own frame; an unloaded picture is left alone.
+        self.assertEqual(self.node('[s.turnedFit(90, 600, 900), s.turnedFit(270, 1200, 400), '
+                                   's.turnedFit(0, 600, 900), s.turnedFit(180, 600, 900), '
+                                   's.turnedFit(90, 0, 0)]'),
+                         [{'ratio': '900 / 600', 'imgWidth': '66.6667%'},
+                          {'ratio': '400 / 1200', 'imgWidth': '300%'},
+                          None, None, None])
+
+
+class ScanFrameStyleTests(unittest.TestCase):
+
+    def test_a_picture_on_its_side_is_drawn_inside_its_frame_never_over_the_text(self):
+        # The frame takes the turned picture's shape and clips to it, and
+        # the picture is drawn turned in its middle, so nothing it holds
+        # spills past the frame onto the transcription beside it.
+        css = re.sub(r'/\*.*?\*/', '', (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8'),
+                     flags=re.S)
+        frame = re.search(r'\.scan-view\.is-sideways a\[data-scan-full\]\s*\{([^}]*)\}', css)
+        self.assertTrue(frame)
+        self.assertRegex(frame.group(1), r'position:\s*relative')
+        self.assertRegex(frame.group(1), r'overflow:\s*hidden')
+        self.assertRegex(frame.group(1), r'display:\s*block')
+        pic = re.search(r'\.scan-view\.is-sideways img\s*\{([^}]*)\}', css)
+        self.assertTrue(pic)
+        self.assertRegex(pic.group(1), r'position:\s*absolute')
+        self.assertRegex(pic.group(1), r'left:\s*50%')
+        self.assertRegex(pic.group(1), r'top:\s*50%')
 
 
 class NotesTests(_SourcePage):
