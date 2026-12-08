@@ -226,7 +226,7 @@ class GalleryTests(_Galleries):
         pages = sorted(i['h'] for i in items)
         self.assertEqual(pages, sorted('../photos/' + site_mod.photo_page_name(g)
                                        for g in ('g-family', 'g-barn')))
-        self.assertIn('<h1>Album: The Farm</h1>', self.page(f'galleries/{self.farm}.html'))
+        self.assertRegex(self.page(f'galleries/{self.farm}.html'), r'<h1>(?:<img class="page-symbol[^>]*>)?Album: The Farm</h1>')
 
     def test_an_album_photo_with_no_other_home_has_a_page(self):
         barn = self.page('photos/' + site_mod.photo_page_name('g-barn'))

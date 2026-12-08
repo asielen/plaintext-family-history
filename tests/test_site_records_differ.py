@@ -61,7 +61,7 @@ class RecordsDifferPageTests(base._Base):
         self.differ()
         self.build()
         html = self.page()
-        self.assertIn('<h1>Where the records differ</h1>', html)
+        self.assertRegex(html, r'<h1>(?:<img class="page-symbol[^>]*>)?Where the records differ</h1>')
         self.assertIn(f'<a href="persons/{THOMAS}.html">Thomas Edward Hartley</a>', html)
         self.assertIn('Birth', html)
         # Each version with the records behind it, each record opening its
