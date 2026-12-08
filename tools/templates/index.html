@@ -28,7 +28,7 @@
       <form class="site-search home-search" action="search.html" method="get" role="search" data-root=".">
         <label for="home-q" class="visually-hidden">Search this site</label>
         <input id="home-q" name="q" type="search" placeholder="Search a name, a town, a record" autocomplete="off">
-        <button type="submit" class="visually-hidden">Search</button>
+        <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
       </form>
       {% if examples %}<p class="home-examples">Try: {% for x in examples %}<a href="search.html?q={{ x | urlencode }}">{{ x }}</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
       {% endif %}

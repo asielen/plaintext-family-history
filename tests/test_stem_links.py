@@ -419,7 +419,7 @@ class StemFormArchiveTests(unittest.TestCase):
         # (#705), where a citation by record lands on the footnote. The
         # numbers, and everything else on the pages, are the same.
         row = re.compile(rb'(\.\./sources/s-[0-9a-z]{10}\.html)#r-[0-9a-f]{8}')
-        ref = re.compile(rb'<sup class="fn-ref"><a href="[^"]*">')
+        ref = re.compile(rb'<sup class="fn-ref"><a href="[^"]*"[^>]*>')
 
         def plain(page):
             return ref.sub(b'<sup class="fn-ref"><a>', row.sub(rb'\1', page or b''))

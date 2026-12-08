@@ -118,6 +118,47 @@
     return people;
   }
 
+  /* The part of the 900 by 640 box the chart needs, as [top, height]: the
+     settled bubbles and the drawn rings, with a little paper round them, so
+     a person with four small dots does not sit in a tall empty drawing. */
+  function extent(people) {
+    var top = CY - RINGS[RINGS.length - 1] - 8, bottom = CY + RINGS[RINGS.length - 1] + 8;
+    people.forEach(function (d) {
+      top = Math.min(top, d.y - d.r - 8);
+      bottom = Math.max(bottom, d.y + d.r + 8);
+    });
+    top = Math.max(0, Math.floor(top));
+    return [top, Math.min(H, Math.ceil(bottom)) - top];
+  }
+
+  /* The person's name in the middle circle, as up to three lines that fit
+     it: words are kept whole where they fit (about 14 letters a line) and a
+     long double-barrelled name breaks after its hyphen. A name that needs
+     more lines shows its first and last names only (the full name is the
+     page's title and the chart's label). The page shrinks a line that is
+     still too wide. */
+  function hubLines(name) {
+    var parts = [];
+    String(name || '').split(/\s+/).filter(Boolean).forEach(function (w) {
+      var bits = w.length > 14 ? w.replace(/-/g, '-|').split('|').filter(Boolean) : [w];
+      bits.forEach(function (b) { parts.push(b); });
+    });
+    var lines = [];
+    parts.forEach(function (w) {
+      var last = lines.length - 1;
+      var glue = last >= 0 && /-$/.test(lines[last]) ? '' : ' ';
+      if (last >= 0 && (lines[last] + glue + w).length <= 14) lines[last] += glue + w;
+      else lines.push(w);
+    });
+    var words = String(name || '').split(/\s+/).filter(Boolean);
+    if (lines.length > 3 && words.length > 2) return hubLines(words[0] + ' ' + words[words.length - 1]);
+    while (lines.length > 3) {
+      var a = lines.splice(lines.length - 2, 2);
+      lines.push(a[0] + (/-$/.test(a[0]) ? '' : ' ') + a[1]);
+    }
+    return lines;
+  }
+
   function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
 
   /* "3 shared sources, 1 photograph", as the list without script says it. */
@@ -165,8 +206,11 @@
     chart.hidden = false;
     box.querySelectorAll('.swarm-key, .swarm-size').forEach(function (el) { el.hidden = false; });
 
+    // The layout is the same every run, so it is settled once here to size
+    // the drawing, then played out on the page.
+    var box2 = extent(layout(d3, data.nodes));
     var svg = d3.select(chart).append('svg')
-      .attr('viewBox', '0 0 ' + W + ' ' + H)
+      .attr('viewBox', '0 ' + box2[0] + ' ' + W + ' ' + box2[1])
       .attr('role', 'group')
       .attr('aria-label', 'Who shares records with ' + data.name);
     var tip = document.createElement('div');
@@ -178,11 +222,17 @@
       .attr('class', 'swarm-ring').attr('cx', CX).attr('cy', CY).attr('r', function (d) { return d; });
     var hub = svg.append('g').attr('class', 'swarm-hub').attr('transform', 'translate(' + CX + ',' + CY + ')');
     hub.append('circle').attr('r', HUB);
-    var words = String(data.name || '').split(' ');
-    var lines = words.length > 1 ? [words.slice(0, -1).join(' '), words[words.length - 1]] : words;
+    var lines = hubLines(data.name);
+    var room = HUB * 2 - 16;
     lines.forEach(function (line, i) {
-      hub.append('text').attr('y', lines.length > 1 ? (i ? 13 : -4) : 4)
-        .attr('font-size', line.length > 15 ? 11 : 13).text(line);
+      var t = hub.append('text').attr('y', 4 + (i - (lines.length - 1) / 2) * 14)
+        .attr('font-size', 13).text(line);
+      var wide = t.node().getComputedTextLength ? t.node().getComputedTextLength() : 0;
+      if (wide > room) {
+        var size = Math.max(9, 13 * room / wide);
+        t.attr('font-size', size);
+        if (wide * size / 13 > room) t.attr('textLength', room).attr('lengthAdjust', 'spacingAndGlyphs');
+      }
     });
 
     var node = svg.append('g').selectAll('g').data(people).join('g')
@@ -246,7 +296,8 @@
   }
 
   var api = { GROUPS: GROUPS, FLOOR: FLOOR, RINGS: RINGS, W: W, H: H, HUB: HUB,
-              sized: sized, simulation: simulation, layout: layout, countsText: countsText,
+              sized: sized, simulation: simulation, layout: layout, extent: extent, hubLines: hubLines,
+              countsText: countsText,
               relText: relText, ariaLabel: ariaLabel, tipLines: tipLines,
               bubbleAttrs: bubbleAttrs, target: target };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

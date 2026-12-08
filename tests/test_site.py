@@ -446,9 +446,13 @@ class SourcePageTests(_Base):
         finally:
             site._PIL_AVAILABLE = original
         html = self._read('sources/s-1111111111.html')
+        # The family site names the file in words ('Front') and keeps the
+        # date in the note; the `role:` key itself never shows there.
         self.assertIn(
-            '26 February 1916 · role: front · image omitted (Pillow not installed)',
+            '26 February 1916 · image omitted (Pillow not installed)',
             html)
+        self.assertIn('Front', html)
+        self.assertNotIn('role: front', html)
 
     @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
     def test_failed_derivative_note_keeps_date_and_role(self):
@@ -468,8 +472,9 @@ class SourcePageTests(_Base):
             any('could not build a web image' in m for m in res['messages']), res['messages'])
         html = self._read('sources/s-1111111111.html')
         self.assertIn(
-            '26 February 1916 · role: front · image could not be processed',
+            '26 February 1916 · image could not be processed',
             html)
+        self.assertNotIn('role: front', html)
 
     def test_claims_table_value_scrubbed_but_workbench_prefill_keeps_raw(self):
         # #144 review finding 4: build_source_page passed the raw claim
@@ -2710,9 +2715,9 @@ class AssetTests(_Base):
         self._make_photos_fresh()
         self._run(linked=False)
         html = self._read('sources/s-1111111111.html')
-        self.assertIn(
-            '26 February 1916 · role: front · copy: b · image kept in the archive',
-            html)
+        self.assertIn('Front, copy b', html)
+        self.assertIn('26 February 1916 · image kept in the archive', html)
+        self.assertNotIn('pic.jpg', html.split('<ul class="files">', 1)[1].split('</ul>', 1)[0])
 
 
 def _age(path: Path, seconds: int = 3600) -> None:
@@ -3197,11 +3202,38 @@ class DerivativeCacheTests(_Base):
         self._make_photos_fresh()
         _, decoded = self._run_spied(linked=False)
         # Once for its web picture and once for its gallery tile's small
-        # picture, however many pages and galleries show it.
+        # picture, however many pages and galleries show it. A person's
+        # photo strip shows the small one.
         self.assertEqual(decoded, ['family.png', 'family.png'])
         for pid in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
-            self.assertIn('media/people/' + site.media_file_name('photos/1880/family.png'),
+            self.assertIn('media/thumbs/' + site.media_file_name('photos/1880/family.png'),
                           self._read(f'persons/{pid}.html'))
+
+    def test_a_photo_strip_loads_the_small_picture_and_waits_to_load_it(self):
+        # A person page with a dozen photos used to load every full-size web
+        # picture to draw nine-rem squares; the strip now shows the gallery's
+        # small copy, loaded as the reader scrolls to it, and opens the large
+        # one only when a photo is clicked.
+        self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
+        self._image('photos/1880/family.png')
+        pconn = self._make_photos_db()
+        pconn.execute('INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
+                      ('photos/1880/family.png', 'g1', 1, 'Family'))
+        pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                      ('photos/1880/family.png', 'p-aaaaaaaaaa', 'pid-keyword'))
+        pconn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)',
+                      ('photos/1880/family.png', 'PUBLISH: Family Site'))
+        pconn.commit()
+        pconn.close()
+        self._make_photos_fresh()
+        self._run(linked=False)
+        html = self._read('persons/p-aaaaaaaaaa.html')
+        strip = html.split('<div class="photo-strip', 1)[1].split('</div>', 1)[0]
+        imgs = re.findall(r'<img [^>]*>', strip)
+        self.assertTrue(imgs, strip)
+        for img in imgs:
+            self.assertIn('media/thumbs/', img)
+            self.assertIn('loading="lazy"', img)
 
     def test_the_linked_preview_neither_reads_nor_writes_saved_pictures(self):
         self._image('photos/1880/pic.png')
@@ -15180,7 +15212,7 @@ class PersonPageHeadAuditTests(_Base):
         self._run()
         html = self._read(f'persons/{self.PID}.html')
         summary = re.search(r'<p class="person-summary">(.*?)</p>', html, re.S).group(1)
-        num = re.search(r'<sup class="fn-ref"><a href="[^"]*">(\d+)<', summary).group(1)
+        num = re.search(r'<sup class="fn-ref"><a href="[^"]*"[^>]*>(\d+)<', summary).group(1)
         self.assertIn(f'<li id="fn-{num}">', html)
         self.assertIn('Railroad pay ledger', html.split('id="records"', 1)[1])
 

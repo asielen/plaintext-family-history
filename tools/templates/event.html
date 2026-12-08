@@ -25,7 +25,7 @@
           date order, this one in bold. Only events this site shows are
           listed, and nothing says how many are not. -#}
       <section class="event-series" aria-labelledby="series-head">
-        <p class="facts-head" id="series-head">Part of a series: {{ event.series.name }}</p>
+        <h2 class="facts-head" id="series-head">Part of a series: {{ event.series.name }}</h2>
         <ol class="series-list">
           {% for s in event.series.events %}<li{% if s.current %} class="series-this" aria-current="page"{% endif %}>{% if s.date %}<span class="series-date">{{ s.date }}</span> {% endif %}{{ s.html }}</li>
           {% endfor %}

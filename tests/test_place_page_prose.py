@@ -174,7 +174,7 @@ class SharedSiteTests(unittest.TestCase):
 
     def test_citations_are_numbered_footnotes(self):
         desc = _described(self.page)
-        self.assertIn('<sup class="fn-ref"><a href="../sources/s-4f5f215e60.html">1</a></sup>', desc)
+        self.assertRegex(desc, r'<sup class="fn-ref"><a href="\.\./sources/s-4f5f215e60\.html" aria-label="Source 1: [^"]+">1</a></sup>')
         self.assertIn('<li id="fn-1"><a href="../sources/s-4f5f215e60.html">1880 U.S. Census',
                       self.page)
 

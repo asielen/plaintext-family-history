@@ -410,6 +410,15 @@
       .attr('d', path(topojson.feature(world, world.objects.land)));
     layer.append('path').attr('class', 'map-borders')
       .attr('d', path(topojson.mesh(world, world.objects.countries, function (a, b) { return a !== b; })));
+    // The drawing shrinks to fit a phone; a place's name and number keep
+    // their size on screen (the stylesheet multiplies by --map-px, the
+    // drawing's units per screen pixel).
+    function fitWords() {
+      var shown = svg.node().getBoundingClientRect().width;
+      if (shown) svg.style('--map-px', (w / shown).toFixed(3));
+    }
+    fitWords();
+    if (typeof window !== 'undefined') window.addEventListener('resize', fitWords);
     return {svg: svg, layer: layer, pins: svg.append('g'), projection: projection, path: path};
   }
 
