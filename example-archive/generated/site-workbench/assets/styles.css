@@ -643,7 +643,24 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .photo-people li.is-lit { background: var(--surface); }
 .photo-people .index-line, .photo-claims .index-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 .photo-inscription { font-family: var(--font-serif); font-style: italic; margin: var(--space-3) 0; padding: var(--space-3);
-                     background: var(--surface); max-width: var(--measure-prose); }
+                     background: var(--surface); max-width: var(--measure-prose); white-space: pre-line; }
+/* A photo's caption, one line per copy with words of its own, and what is
+   written on it, one block per side (the side on screen lit). */
+.photo-caption { display: block; white-space: pre-line; }
+.photo-caption[hidden] { display: none; }
+.photo-caption .caption-of { font-style: normal; color: var(--ink-soft); }
+.photo-written { list-style: none; margin: 0; padding: 0; border-top: var(--rule-heavy); }
+.photo-written li { padding: var(--space-2) var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+.photo-written li.is-lit { background: var(--surface); }
+.photo-written li.is-lit .photo-inscription { background: var(--paper); }
+.photo-written .written-on { margin: 0; font-size: var(--text-sm); }
+.photo-written .written-on img { width: 2rem; height: 2rem; object-fit: cover; vertical-align: middle;
+                                 margin-right: var(--space-1); border-radius: var(--radius-sm, 2px); }
+.photo-written .written-label { color: var(--muted); }
+.photo-written .photo-inscription { margin: var(--space-2) 0; }
+.photo-written .written-view { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+.photo-ai { margin-top: var(--space-4); font-size: var(--text-sm); }
+.photo-ai summary { cursor: pointer; }
 .photo-strip-more { font-size: var(--text-sm); margin-top: var(--space-2); }
 
 /* A photo gallery: square tiles of one fixed size (the page never jumps as
@@ -708,9 +725,35 @@ ol.scan-pages img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-rad
                     background: var(--surface-sunken); display: block; }
 ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offset: 1px; }
 .source-text h2 { margin-top: 0; }
-.transcript { white-space: pre-wrap; font-family: var(--font-serif); font-size: var(--text-base);
+/* The page scrolls once: on a wide screen the scan stays in view beside a
+   long transcription instead of the text scrolling in a box of its own. */
+@media (min-width: 64rem) {
+  .source-top.has-text .source-scan { position: sticky; top: var(--space-3); align-self: start; }
+  .source-top.has-text .scan-view { max-height: calc(100vh - 10rem); }
+  .source-top.has-text ol.scan-pages { flex-wrap: nowrap; overflow-x: auto; padding-bottom: var(--space-1); }
+}
+/* A transcription: the transcriber's lines kept as typed, Markdown's shapes
+   given, the transcriber's own marks ("[illegible]", "____") set lightly
+   apart but never changed. */
+.transcript { font-family: var(--font-serif); font-size: var(--text-base);
               line-height: 1.6; max-width: var(--measure-prose); }
-.source-top .transcript { max-height: 80vh; overflow: auto; }
+.transcript p, .transcript li { white-space: pre-wrap; }
+.transcript p { margin: 0 0 var(--space-3); }
+.transcript h3, .transcript h4 { font-family: var(--font-sans); margin: var(--space-4) 0 var(--space-2); }
+.transcript .tr-page { font-size: var(--text-sm); color: var(--ink-soft); border-top: 1px solid var(--rule);
+                       padding-top: var(--space-2); margin-top: var(--space-4); }
+.transcript .tr-page-link { font-family: var(--font-sans); font-weight: 400; font-size: var(--text-xs); margin-left: var(--space-2); }
+.transcript .tr-mark, .transcript .tr-blank, .transcript .tr-time { font-family: var(--font-sans); font-size: 0.85em; color: var(--muted); }
+.transcript .tr-table td, .transcript .tr-table th { white-space: pre-wrap; padding: var(--space-1) var(--space-2);
+                                                     border-bottom: 1px solid var(--rule); text-align: start; }
+.transcript[dir="rtl"] { text-align: right; }
+.transcript .is-spoken { background: var(--surface); outline: 2px solid var(--surface); }
+.transcript .tr-page.is-reading { color: var(--ink); }
+.text-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin: 0 0 var(--space-3); }
+.text-switch { display: inline-flex; }
+.text-switch .btn[aria-pressed="true"], .text-tools [data-alongside][aria-pressed="true"] { font-weight: 700; }
+.follow-along { position: sticky; bottom: 0; background: var(--page); padding: var(--space-2) 0;
+                display: flex; gap: var(--space-3); align-items: center; font-size: var(--text-sm); margin: 0; z-index: 1; }
 .page-kind { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0; }
 .page-kind + h1 { margin-top: var(--space-1); }
 .cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }
@@ -1573,6 +1616,7 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .contribute, .page-menu,
   .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle, .lightbox,
+  .text-tools, .follow-along, .tr-page-link, .written-view,
   .gallery-map, .home-examples, [data-featured-another] { display: none !important; }
   .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
   .photo-viewport { background: none; }

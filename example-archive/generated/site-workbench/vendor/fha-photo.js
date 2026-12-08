@@ -6,7 +6,8 @@
  *
  *   - Versions: clicking Front, Back, Restored or Cropped shows that
  *     version in the large picture, with its own face boxes, and points
- *     "Full size" at it. "View the back" does the same for the back.
+ *     "Full size" at it. "View this side" under "Written on it" does the
+ *     same; the caption follows the version shown, and its writing is lit.
  *   - Zoom: "Zoom in" and "Zoom out" make the picture larger or smaller
  *     inside its frame (the frame scrolls); the face boxes grow with it,
  *     since they are drawn as fractions of the picture.
@@ -70,14 +71,40 @@
       if (full) full.href = target.querySelector('img').getAttribute('src');
       zoom = 1;
       applyZoom();
+      showWords(String(index));
       return true;
     }
+
+    /* The caption line of the version on screen (the main one's when this
+     * version has none of its own), and its block under "Written on it"
+     * lit, or a word that nothing is written on this side. */
+    var captions = Array.prototype.slice.call(page.querySelectorAll('[data-caption-for]'));
+    var written = Array.prototype.slice.call(page.querySelectorAll('[data-written-for]'));
+    var none = page.querySelector('[data-written-none]');
+    function owns(el, attr, index) {
+      return (' ' + el.getAttribute(attr) + ' ').indexOf(' ' + index + ' ') >= 0;
+    }
+    function showWords(index) {
+      if (captions.length > 1) {
+        var mine = captions.filter(function (c) { return owns(c, 'data-caption-for', index); })[0]
+          || captions[0];
+        captions.forEach(function (c) { c.hidden = c !== mine; });
+      }
+      var lit = false;
+      written.forEach(function (w) {
+        var on = owns(w, 'data-written-for', index);
+        w.classList.toggle('is-lit', on);
+        lit = lit || on;
+      });
+      if (none) none.hidden = lit || index === '1';
+    }
+    showWords('1');
 
     page.querySelectorAll('[data-show-version]').forEach(function (a) {
       a.addEventListener('click', function (ev) {
         if (showVersion(a.getAttribute('data-show-version'))) {
           ev.preventDefault();
-          if (viewport && viewport.scrollIntoView && a.closest('.photo-back')) {
+          if (viewport && viewport.scrollIntoView && a.closest('[data-written]')) {
             viewport.scrollIntoView({ block: 'nearest' });
           }
         }
