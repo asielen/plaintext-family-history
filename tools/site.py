@@ -3077,9 +3077,10 @@ _HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
 
 def _story_has_words(text: str) -> bool:
     """Whether a story's published prose has anything to read: a line that
-    is not blank, not a heading and not an HTML comment. Cutting drafts
-    keeps the `##` headings the drafts sat under, so a story still all
-    draft reads as headings alone, which is not a page."""
+    is not blank, not a heading and not an HTML comment. Cutting drafts and
+    private fences (`_cut_out`) drops the heading of a section left empty,
+    so a story still all draft or all private usually reads as nothing; a
+    heading kept above an emptied section is still not a page."""
     for line in _HTML_COMMENT_RE.sub('', text or '').splitlines():
         line = line.strip()
         if line and not line.startswith('#'):
@@ -19147,8 +19148,8 @@ class _SiteBuilder:
                 # the home page and every person it names. It waits, unlisted,
                 # until he accepts some of it (`fha confirm draft <story>`).
                 self.messages.append(
-                    f'{rel} has no accepted words yet, so it has no story page on the '
-                    'shared site until its drafts are accepted.')
+                    f'{rel} has nothing to show on the shared site yet (its drafts are not '
+                    'accepted, or it is all private), so it has no story page.')
                 continue
             slug = _story_slug(path.stem, used)
             used.add(slug)

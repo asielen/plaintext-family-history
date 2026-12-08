@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/records-to-get/SKILL.md",
       "category": "operating",
-      "sha256": "adc84d269d0bd7462987c294c0a9da986a45701936781409e2c9e2a0538317c6",
+      "sha256": "694ada6579ade04a3f08b8c529b92adaeb4b56204c90947cb741d8943fa9f448",
       "spec_version": "2.67",
       "src": ".claude/skills/records-to-get/SKILL.md"
     },
@@ -286,7 +286,7 @@
     {
       "path": ".claude/skills/records-to-get/SKILL.md",
       "category": "operating",
-      "sha256": "adc84d269d0bd7462987c294c0a9da986a45701936781409e2c9e2a0538317c6",
+      "sha256": "694ada6579ade04a3f08b8c529b92adaeb4b56204c90947cb741d8943fa9f448",
       "spec_version": "2.67"
     },
     {
@@ -1329,7 +1329,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "8c16ab8cb848210db992dc54f7f473e6df028bb5f9bc1180c568fce4397597f5",
+      "sha256": "984aaf51544fabbfd27d5e41c07c13890a4467a4966ad167d4d5c35af0757bac",
       "spec_version": "2.67",
       "src": "tools/site.py"
     },
@@ -1988,7 +1988,7 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "af9959bd937371b68af54c14023d0dd4fa895d55462ca5028ce51a6b9b8a9074",
+      "sha256": "6b38278f7c6efa08cca77e3e3909d96d3b77f7dbc9323c1e35d124404dc60837",
       "spec_version": "2.67",
       "src": "SPEC.md"
     },
