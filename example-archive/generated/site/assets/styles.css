@@ -1872,8 +1872,8 @@ main select:focus { border-bottom-color: var(--ink); }
   .print-only-inline { display: inline !important; }
   .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
   /* A wide table prints whole rather than cut at the scroll edge. A census
-     household fits the paper's width: its answers may wrap, in a smaller
-     size, rather than run off the edge. */
+     household fits the paper's width: its answers wrap onto a second line
+     rather than run off the edge. */
   .table-scroll { overflow: visible; }
   .household-table { width: 100%; }
   .household-table td, .household-table th { white-space: normal; padding-right: var(--space-2); }

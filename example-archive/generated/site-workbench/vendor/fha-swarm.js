@@ -202,13 +202,17 @@
     var data;
     try { data = JSON.parse(holder.textContent); } catch (e) { return; }
     if (!data.nodes || !data.nodes.length) return;
-    var people = sized(data.nodes);
     chart.hidden = false;
     box.querySelectorAll('.swarm-key, .swarm-size').forEach(function (el) { el.hidden = false; });
 
     // The layout is the same every run, so it is settled once here to size
-    // the drawing, then played out on the page.
-    var box2 = extent(layout(d3, data.nodes));
+    // the drawing. A reader who asks for less motion gets that settled
+    // picture as it is; anyone else sees the same layout played out from
+    // the start.
+    var still = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var settled = layout(d3, data.nodes);
+    var people = still ? settled : sized(data.nodes);
+    var box2 = extent(settled);
     var svg = d3.select(chart).append('svg')
       .attr('viewBox', '0 ' + box2[0] + ' ' + W + ' ' + box2[1])
       .attr('role', 'group')
@@ -281,18 +285,11 @@
         if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(d); }
       });
 
-    var sim = simulation(d3, people);
     function place() {
       node.attr('transform', function (d) { return 'translate(' + d.x + ',' + d.y + ')'; });
     }
-    var still = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (still) {
-      sim.stop();
-      for (var i = 0; i < 300; i++) sim.tick();
-      place();
-    } else {
-      sim.on('tick', place);
-    }
+    if (still) place();
+    else simulation(d3, people).on('tick', place);
   }
 
   var api = { GROUPS: GROUPS, FLOOR: FLOOR, RINGS: RINGS, W: W, H: H, HUB: HUB,
