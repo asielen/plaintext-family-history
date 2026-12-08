@@ -60,7 +60,6 @@
   var WIDE_LAT = 40;       // the same for latitude
   var MAX_PIN = 12;        // px, the biggest pin
   var LABEL_ALL = 12;      // pins up to which every pin shows its name
-  var LABEL_RIGHT = 0.6;   // past this share of the width a name sits left of its pin
   var MERCATOR_LAT = 85;   // Mercator cannot show the poles
   var FAINT_MAX = 200;     // journeys past which no faint lines are drawn
   var FAINT_WIDTH = 1.5;   // px on screen, a faint journey line
@@ -416,30 +415,77 @@
     // drawing's units per screen pixel).
     // Paper is sized by the stylesheet's own scale, never a phone's: a
     // page printed from a phone would otherwise print its words too big.
+    // When the words change size the names are put back on the side
+    // where they fit (`sideLabels`).
+    var refit = [];
     function fitWords() {
       var shown = svg.node().getBoundingClientRect().width;
       if (shown) svg.style('--map-px', (w / shown).toFixed(3));
+      refit.forEach(function (f) { f(); });
     }
     fitWords();
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', fitWords);
-      window.addEventListener('beforeprint', function () { svg.style('--map-px', null); });
+      window.addEventListener('beforeprint', function () {
+        svg.style('--map-px', null);
+        refit.forEach(function (f) { f(); });
+      });
       window.addEventListener('afterprint', fitWords);
     }
     return {svg: svg, layer: layer, pins: svg.append('g'), projection: projection, path: path,
-            width: w};
+            width: w, onFit: function (f) { refit.push(f); f(); }};
   }
 
-  /* Which side of its pin a place's name goes: a pin in the right part of
-     the drawing has its name to its left, so the name never runs off the
-     map's edge (on a phone the words keep their size while the drawing
-     shrinks, so a name on the right would be cut short: "Easto"). */
-  function labelAnchor(x, w) {
-    return x > w * LABEL_RIGHT ? 'end' : 'start';
+  /* Which side of its pin a place's name goes: the right, unless there
+     the name would run past the map's right edge or over another pin, and
+     on the left it would not. On a phone the words keep their size while
+     the drawing shrinks, so a name near the right edge was cut short
+     ("Easto"), and a name could run over the next town's pin. Only a name
+     that would be cut or would cover a pin moves, so two towns side by
+     side never turn their names towards each other. `x` is the pin's
+     position, `gap` the space between pin and name, `len` the name's
+     length, `w` the map's width and `others` the positions of the other
+     pins on the name's line, all in the drawing's units. */
+  function labelSide(x, gap, len, w, others) {
+    function covers(lo, hi) {
+      return (others || []).some(function (o) { return o >= lo - 3 && o <= hi + 3; });
+    }
+    var right = x + gap + len <= w && !covers(x + gap, x + gap + len);
+    var left = x - gap - len >= 0 && !covers(x - gap - len, x - gap);
+    return !right && left ? 'end' : 'start';
   }
 
-  function labelX(x, w, r) {
-    return labelAnchor(x, w) === 'end' ? -(r + 3) : r + 3;
+  /* Put each drawn name (`text.map-label` with its gap in `data-gap`) on
+     its side, measured as drawn: the pin's place on the map after any zoom
+     and the name's length at its current size. A name the page has not
+     shown yet is measured all the same, so it reads whole when it shows. */
+  function sideLabels(labels, w) {
+    var drawn = [];
+    labels.each(function () {
+      // The pin's place in the drawing's own units: its screen transform
+      // taken back through the map's (which holds the drawing's scale).
+      var pin = this.parentNode, map = this.ownerSVGElement;
+      var ps = pin && pin.getScreenCTM && pin.getScreenCTM();
+      var ms = map && map.getScreenCTM && map.getScreenCTM();
+      if (!ps || !ms || !this.getComputedTextLength) return;
+      var m = ms.inverse().multiply(ps);
+      var was = this.style.display;
+      this.style.display = 'inline';
+      var len = this.getComputedTextLength() * m.a;
+      var tall = (parseFloat(getComputedStyle(this).fontSize) || 14) * m.a;
+      this.style.display = was;
+      drawn.push({el: this, x: m.e, y: m.f, len: len, tall: tall,
+                  gap: +this.getAttribute('data-gap'), k: m.a});
+    });
+    drawn.forEach(function (d) {
+      var others = drawn.filter(function (o) {
+        return o !== d && Math.abs(o.y - d.y) < d.tall;
+      }).map(function (o) { return o.x; });
+      var side = labelSide(d.x, d.gap * d.k, d.len, w, others);
+      d.el.setAttribute('x', side === 'end' ? -d.gap : d.gap);
+      if (side === 'end') d.el.setAttribute('text-anchor', 'end');
+      else d.el.removeAttribute('text-anchor');
+    });
   }
 
   function draw(d3, topojson, world, data, box, panel, reset, picker, years) {
@@ -494,8 +540,8 @@
     pins.append('title').text(function (d) { return d.name + ': ' + plural(d.events, 'event'); });
     pins.append('text')
       .attr('class', 'map-label')
-      .attr('x', function (d) { return labelX(projection([d.lon, d.lat])[0], VIEW_W, pinRadius(d.events)); })
-      .attr('text-anchor', function (d) { return labelAnchor(projection([d.lon, d.lat])[0], VIEW_W); })
+      .attr('x', function (d) { return pinRadius(d.events) + 3; })
+      .attr('data-gap', function (d) { return pinRadius(d.events) + 3; })
       .attr('dy', '0.35em')
       .text(function (d) { return d.name; });
     svg.classed('map-few', places.length <= LABEL_ALL);
@@ -607,7 +653,9 @@
       numbers.selectAll('g').attr('transform', function (d) { return at([d.lon, d.lat], 1 / k); });
       faint.selectAll('path').attr('stroke-width', FAINT_WIDTH / k);
       focus.selectAll('path').attr('stroke-width', FOCUS_WIDTH / k);
-    });
+    }).on('end', relabel);
+    function relabel() { sideLabels(pins.select('text.map-label'), VIEW_W); }
+    view.onFit(relabel);
     svg.call(zoom);
     if (years) years.start(showYear);
     if (reset) {
@@ -660,16 +708,16 @@
       g.append('text').attr('class', 'map-stop-number')
         .attr('y', -(pinRadius(1) + 4)).text(n.label);
       g.append('text').attr('class', 'map-label')
-        .attr('x', labelX(xy[0], view.width, pinRadius(1)))
-        .attr('text-anchor', labelAnchor(xy[0], view.width))
+        .attr('x', pinRadius(1) + 3).attr('data-gap', pinRadius(1) + 3)
         .attr('dy', '0.35em').text(p.name);
     });
+    view.onFit(function () { sideLabels(view.pins.selectAll('text.map-label'), view.width); });
   }
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {bounds: bounds, projectionKind: projectionKind, fitTarget: fitTarget,
                       makeProjection: makeProjection, pinRadius: pinRadius,
-                      labelAnchor: labelAnchor, labelX: labelX,
+                      labelSide: labelSide,
                       stopYears: stopYears, stopText: stopText, journeySegments: journeySegments,
                       stopNumbers: stopNumbers, leftOutText: leftOutText,
                       pinYears: pinYears, shownBy: shownBy, yearText: yearText,
@@ -679,7 +727,8 @@
   }
 
   // A photo gallery's Map view draws on the same outline (fha-gallery.js).
-  window.FhaMap = {worldView: worldView, pinRadius: pinRadius, LABEL_ALL: LABEL_ALL};
+  window.FhaMap = {worldView: worldView, pinRadius: pinRadius, LABEL_ALL: LABEL_ALL,
+                   sideLabels: sideLabels};
 
   // The map under the timeline on a person's page.
   document.addEventListener('DOMContentLoaded', function () {

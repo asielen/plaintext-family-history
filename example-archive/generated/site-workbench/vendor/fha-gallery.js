@@ -343,7 +343,14 @@
       var state = index.parseHash(window.location.hash);
       var rows = listed(true);
       var tally = placeCounts(rows);
-      if (!view) view = api.worldView(d3, window.topojson, window.FHA_WORLD, places, box);
+      if (!view) {
+        view = api.worldView(d3, window.topojson, window.FHA_WORLD, places, box);
+        // A name near the right edge goes left of its pin, as on the
+        // family map, so a phone never cuts it short.
+        if (view.onFit && api.sideLabels) {
+          view.onFit(function () { api.sideLabels(view.pins.selectAll('text.map-label'), view.width); });
+        }
+      }
       view.pins.selectAll('*').remove();
       var points = Object.keys(tally.counts).map(function (p) {
         var xy = view.projection([data.places[p].lo, data.places[p].la]);
@@ -362,6 +369,7 @@
           .attr('transform', 'translate(' + pin.x + ',' + pin.y + ')');
         g.append('circle').attr('r', api.pinRadius(pin.count));
         g.append('text').attr('class', 'map-label').attr('x', api.pinRadius(pin.count) + 3)
+          .attr('data-gap', api.pinRadius(pin.count) + 3)
           .attr('dy', '0.35em').text(label + ' (' + pin.count + ')');
         function choose() { go(index, { place: state.place === key ? '' : key }); }
         g.on('click', choose);
@@ -369,6 +377,7 @@
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); }
         });
       });
+      if (api.sideLabels) api.sideLabels(view.pins.selectAll('text.map-label'), view.width);
       if (note) {
         while (note.firstChild) note.removeChild(note.firstChild);
         if (state.place) {
