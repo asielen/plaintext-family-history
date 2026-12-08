@@ -178,6 +178,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     index_after_write,
+    NARRATIVES_REL,
+    narrative_paths,
     claim_status as read_claim_status,
     ancestry_id_parts,
     same_external_id,
@@ -2010,11 +2012,12 @@ _AI_DRAFT_RE = re.compile(r'<!--(\s*)AI-DRAFT\b(.*?)-->', re.S)
 
 def _accept_draft_in_source(
     archive_root: Path, source_id: str, result: Result, *, dry_run: bool,
-    event: bool = False, place: bool = False,
+    event: bool = False, place: bool = False, narrative: Path | None = None,
 ) -> Result:
     """Accept the AI drafts in a source record's body (a proof argument),
     with `event` in an event record's body (its story, SPEC §15a), or with
-    `place` in a place's page (its description or history, SPEC §15).
+    `place` in a place's page (its description or history, SPEC §15), with
+    `narrative` in a story's file (SPEC §17e).
 
     He can mark a written argument, a drafted wedding story or the history
     of the family's house as his own once he has read it, the same way he
@@ -2024,7 +2027,13 @@ def _accept_draft_in_source(
     """
     sid = normalize_id(source_id)
     result.data['person_id'] = fmt_id_display(sid)
-    if place:
+    if narrative is not None:
+        # A story has no ID; its file name is how he names it (SPEC §17e).
+        record = narrative
+        result.data['person_id'] = narrative.stem
+        folder = narrative.parent
+        noun = 'story'
+    elif place:
         rows, error = read_places_registry(archive_root)
         if error is not None:
             # A typo in places.yaml must not read as "this is not a place":
@@ -2147,6 +2156,34 @@ def _accept_draft_in_source(
     return result
 
 
+def _narrative_file(archive_root: Path, name: str) -> Path | None:
+    """The story file `name` points at, or None.
+
+    A story (SPEC §17e) has no ID, so he names it by its file: the slug
+    (`records-we-are-looking-for`), the file name, or a path to the file in
+    `notes/narratives/`. A path into any other folder is not a story, so a
+    draft elsewhere is never accepted by mistake. An ID never reads as a
+    story name.
+    """
+    text = (name or '').strip()
+    if not text or is_valid_id(text):
+        return None
+    given = Path(text)
+    folder = Path(archive_root) / NARRATIVES_REL
+    if len(given.parts) > 1:
+        where = given if given.is_absolute() else Path(archive_root) / given
+        try:
+            if where.parent.resolve() != folder.resolve():
+                return None
+        except OSError:
+            return None
+    stem = given.name[:-3] if given.name.lower().endswith('.md') else given.name
+    for path in narrative_paths(archive_root):
+        if path.stem == stem:
+            return path
+    return None
+
+
 def run_accept_draft(
     archive_root: Path, *, person_id: str, dry_run: bool = False,
 ) -> Result:
@@ -2168,11 +2205,18 @@ def run_accept_draft(
     if is_valid_id(person_id) and id_type_of(person_id) == 'L':
         return _accept_draft_in_source(archive_root, person_id, result, dry_run=dry_run,
                                        place=True)
+    story = _narrative_file(archive_root, person_id)
+    if story is not None:
+        return _accept_draft_in_source(archive_root, '', result, dry_run=dry_run,
+                                       narrative=story)
     if not (is_valid_id(person_id) and id_type_of(person_id) == 'P'):
         return _fail(result, 'invalid-id',
-                     f'{person_id!r} is not a valid person, source, event or place ID. '
-                     'p-ids look like p-2b3c4d5e6f; s-ids look like s-2b3c4d5e6f; e-ids '
-                     'look like e-5h4rq3mh5j; l-ids look like l-7c1a9f4e22.')
+                     f'{person_id!r} is not a valid person, source, event or place ID, '
+                     'or the name of a story in notes/narratives/. p-ids look like '
+                     'p-2b3c4d5e6f; s-ids look like s-2b3c4d5e6f; e-ids look like '
+                     'e-5h4rq3mh5j; l-ids look like l-7c1a9f4e22; a story is named by '
+                     'its file, as records-we-are-looking-for or '
+                     'notes/narratives/records-we-are-looking-for.md.')
     pid = normalize_id(person_id)
     result.data['person_id'] = fmt_id_display(pid)
 
@@ -4603,10 +4647,12 @@ def _add_subcommands(subs: argparse._SubParsersAction, *, suppress_root: bool) -
 
     dr_p = subs.add_parser(
         'draft', help='Accept AI-DRAFT prose markers in a person profile, a source record, '
-                      'an event record or a place page')
-    dr_p.add_argument('person_id', metavar='p-id|s-id|e-id|l-id',
+                      'an event record, a place page or a story')
+    dr_p.add_argument('person_id', metavar='p-id|s-id|e-id|l-id|story',
                       help='The person profile, source record (a proof argument), event '
-                           'record or place page whose drafts to accept.')
+                           'record or place page whose drafts to accept, or a story in '
+                           'notes/narratives/ named by its file (its-name or '
+                           'notes/narratives/its-name.md).')
     dr_p.add_argument('--dry-run', action='store_true', dest='dry_run',
                       help='Preview the change without writing.')
     root_arg(dr_p)
@@ -4639,7 +4685,7 @@ Write down a suggestion you've decided to accept.
   fha confirm event <c-id|day> --title TEXT --subjects P-IDS|none [--kind TEXT]   (or: --dismiss)
   fha confirm discovery "<text>"
   fha confirm search <p-id> --repository NAME --result nil|partial|found|unavailable
-  fha confirm draft <p-id|s-id|e-id|l-id>
+  fha confirm draft <p-id|s-id|e-id|l-id|story>
   fha confirm merge <p-merged> --into <p-survivor> --reason "<why>"
 
 Each verb writes one kind of decision you have made into the records: a
