@@ -53,6 +53,24 @@ class WallCalendarTests(_Base):
         self.assertIn('<a href="calendar.html">See the whole year as a wall calendar.</a>',
                       self.page('index.html'))
 
+    def test_a_phone_gets_the_month_as_a_list_of_dated_lines(self):
+        # A day square on a phone is too narrow to read a name in, so each
+        # month also carries its days as a list, which a narrow screen shows
+        # in place of the grid.
+        self.seed_ada()
+        self.config(ON)
+        self.build()
+        html = self.page('calendar.html')
+        listed = html.split('<ul class="wall-list">', 1)[1].split('</ul>', 1)[0]
+        self.assertIn('<span class="wall-day">14 June</span>', listed)
+        self.assertIn('Ada', listed)
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'\.wall-list\s*\{\s*display:\s*none')
+        phone = css[css.index('@media screen and (max-width: 40rem)'):]
+        phone = phone[:phone.index('\n}\n')]
+        self.assertRegex(phone, r'\.wall-month,\s*\.wall-calendar \.wall-all\s*\{\s*display:\s*none')
+        self.assertRegex(phone, r'\.wall-list\s*\{\s*display:\s*block')
+
     def test_the_year_is_laid_out_with_events_in_their_day_cells(self):
         self.seed_ada()
         self.person(OTHER, 'Fern Example')
@@ -105,7 +123,7 @@ class WallCalendarTests(_Base):
             self.assertNotIn(f'({year})', html)
         # Nothing left to show, and nothing says how much was held back.
         self.assertIn('Nothing on file for June yet.', html)
-        body = html.split('<main>', 1)[1].split('</main>', 1)[0]
+        body = html.split('<main', 1)[1].split('</main>', 1)[0]
         # The words a reader sees, not the markup (a drawing's aria-hidden).
         words = re.sub(r'<[^>]+>', ' ', body)
         self.assertNotRegex(words, r'(?i)left off|hidden|withheld|private|living')

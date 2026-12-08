@@ -233,6 +233,13 @@ h4 { font-family: var(--font-sans);  font-weight: 700; font-size: var(--text-bas
 
 p { margin: 0 0 var(--space-4); max-width: var(--measure); }
 
+/* A long name or word (Konstantynopolitańska-Vanderhoeven, a pasted web
+   address) breaks onto the next line rather than pushing the page sideways
+   on a phone. A heading may break anywhere, so it never widens the column
+   it sits in. */
+main { overflow-wrap: break-word; }
+h1, h2, h3, h4 { overflow-wrap: anywhere; }
+
 /* Links are red with a quiet underline, so they read without relying on
    colour alone. */
 a { color: var(--link); text-decoration-line: underline; text-decoration-thickness: 1px;
@@ -241,6 +248,14 @@ a { color: var(--link); text-decoration-line: underline; text-decoration-thickne
 a:hover { color: var(--link-hover); text-decoration-color: currentColor; }
 
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* "Skip to the page": the first thing the Tab key reaches, shown only while
+   it has focus, in ink on paper at the top left. */
+.skip-link { position: absolute; z-index: 200; left: var(--space-2); top: var(--space-2);
+             padding: var(--space-2) var(--space-3); background: var(--paper); color: var(--ink);
+             border: 2px solid var(--ink); font-weight: 700; }
+.skip-link:not(:focus) { width: 1px; height: 1px; padding: 0; border: 0; margin: -1px;
+                         overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+main:focus { outline: none; }
 
 hr { border: none; border-top: 1px solid var(--rule); margin: var(--space-6) 0; }
 
@@ -323,7 +338,7 @@ main > :first-child, main > article > :first-child { margin-top: 0; }
    nicknames - small and quiet so the display name still leads. */
 .alt-names { margin: calc(-1 * var(--space-2)) 0 var(--space-3); color: var(--muted);
              font-style: italic; font-size: var(--text-sm); }
-.alt-names .alt-sep { color: var(--rule-strong); font-style: normal; }
+.alt-names .alt-sep { color: var(--muted); font-style: normal; }
 .kin-line { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .kin-line .ahnentafel-no { font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
 .kin-line .note { color: var(--muted); font-size: var(--text-sm); }
@@ -451,7 +466,9 @@ dl.meta dt, dl.meta dd, .summary dt, .summary dd {
 dl.meta dt, .summary dt { display: flex; gap: var(--space-2); align-items: baseline;
                           padding-right: var(--space-5); color: var(--muted); font-size: var(--text-sm);
                           font-weight: 400; font-style: normal; }
-dl.meta dt .icon, .summary dt .icon { align-self: center; }
+/* The icon sits on the label's first line, before the word, however many
+   lines the value beside it runs to. */
+dl.meta dt .icon, .summary dt .icon { align-self: flex-start; margin-top: calc((1lh - 1.125em) / 2); }
 @media (max-width: 32rem) {
   dl.meta, .summary { grid-template-columns: minmax(0, 1fr); }
   dl.meta dt, .summary dt { border-bottom: none; padding-bottom: 0; }
@@ -487,12 +504,16 @@ blockquote.citation cite { display: block; font-family: var(--font-sans); font-s
 .btn-primary:hover { color: var(--ink); }
 
 /* Search: the box at the top right of every page, and the results page. */
-.site-search { order: -1; align-self: flex-end; display: flex; align-items: center; gap: var(--space-3);
+/* It sits at the right edge of the sheet's width, not the window's, so on a
+   wide screen it lines up with the menu and the sheet under it. */
+.site-search { order: -1; align-self: center; width: 100%; max-width: var(--content-max);
+               display: flex; justify-content: flex-end; align-items: center; gap: var(--space-3);
                font-size: var(--text-xs); }
 .site-search input, .search-form input {
   font: inherit; color: var(--ink); background: var(--paper);
   border: 1px solid var(--rule-strong); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); }
-.site-search input { width: 14rem; max-width: 100%; }
+/* At least 16px: a phone zooms the whole page into a box set smaller. */
+.site-search input { width: 14rem; max-width: 100%; font-size: max(1rem, 16px); }
 .site-search button { font: inherit; color: var(--link); background: none; border: none; padding: 0; cursor: pointer;
   text-decoration: underline; text-underline-offset: 3px; }
 .site-search button:hover { color: var(--link-hover); }
@@ -508,8 +529,11 @@ ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--
    sheet, grouped under small bold headings. The highlighted one is tinted. */
 .site-search { position: relative; }
 .site-search input, .search-form input, .index-search input, .index-picker input {
-  border: none; border-bottom: 1px solid var(--rule-strong); border-radius: 0; background: transparent;
+  border: none; border-bottom: 1px solid var(--muted); border-radius: 0; background: transparent;
   font-family: var(--font-sans); color: var(--ink); padding: var(--space-1) 0; }
+/* The hint in an empty box and the box's line are read at AA in both
+   themes (the browser's own grey is not), so the box can be found. */
+::placeholder { color: var(--muted); opacity: 1; }
 .site-search input:focus, .search-form input:focus, .index-search input:focus, .index-picker input:focus {
   border-bottom-color: var(--ink); }
 .index-search, .index-picker { position: relative; }
@@ -541,7 +565,7 @@ ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--
 .index-filter a[aria-current="true"], .index-sort a[aria-current="true"] {
   color: var(--ink); font-weight: 700; text-decoration-color: var(--ink); }
 .index-picker { display: inline-flex; align-items: baseline; gap: var(--space-2); }
-.index-picker input { width: 14rem; max-width: 60vw; }
+.index-picker input { width: 14rem; max-width: 60vw; font-size: max(1rem, 16px); }
 .index-count { color: var(--muted); font-size: var(--text-sm); margin: var(--space-4) 0 var(--space-2); }
 ul.index-rows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 60rem; }
 ul.index-rows li { margin: 0; }
@@ -557,7 +581,7 @@ ul.index-rows li { margin: 0; }
 .index-embedded .index-count { margin-top: var(--space-2); }
 .index-az { font-family: var(--font-serif); font-size: var(--text-lg); display: flex; flex-wrap: wrap;
             gap: var(--space-1) var(--space-3); }
-.index-az span { color: var(--rule-strong); }
+.index-az span { color: var(--muted); }   /* a letter with no names: AA, unlinked */
 h2.index-letter { font-size: var(--text-xl); margin: var(--space-5) 0 var(--space-1); }
 .index-surnames { columns: 2 18rem; column-gap: var(--space-6); max-width: none; }
 .index-surnames li { break-inside: avoid; }
@@ -584,6 +608,7 @@ ul.place-kind-list .where, ul.place-kind-list .ct { color: var(--muted); font-si
 /* Files & photos */
 ul.files { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
 ul.files li { width: 10rem; }
+ul.files li.file-text { width: 100%; }
 img.thumb { max-width: 10rem; max-height: 10rem; border-radius: var(--radius-md);
             background: var(--surface-sunken); }
 .full-size-link { display: block; font-size: var(--text-xs); margin-top: var(--space-1); }
@@ -659,6 +684,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .photo-written .photo-inscription { margin: var(--space-2) 0; }
 .photo-written .written-view { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
 .photo-ai { margin-top: var(--space-4); font-size: var(--text-sm); }
+.photo-details h3 { font-family: var(--font-sans); font-size: var(--text-base); margin-top: var(--space-5); }
 .photo-ai summary { cursor: pointer; }
 .photo-strip-more { font-size: var(--text-sm); margin-top: var(--space-2); }
 
@@ -691,7 +717,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
    ground, its caption and plain-word controls under it. */
 .lightbox { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column;
             align-items: center; justify-content: center; gap: var(--space-3);
-            padding: var(--space-4); background: rgba(16, 16, 16, 0.94); color: #f2f1ee; }
+            padding: var(--space-4); background: #111; color: #f2f1ee; }
 .lightbox[hidden] { display: none; }
 .lightbox-figure { margin: 0; text-align: center; min-height: 0; }
 .lightbox-figure img { max-width: 92vw; max-height: 74vh; object-fit: contain; }
@@ -699,6 +725,9 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .lightbox-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline;
                   justify-content: center; margin: 0; }
 .lightbox a, .lightbox .btn { color: #f2f1ee; }
+/* Its words are big enough to tap on a phone. */
+.lightbox-tools a, .lightbox-tools .btn { display: inline-flex; align-items: center; min-height: 44px;
+                                          padding-inline: var(--space-2); margin-right: 0; }
 .lightbox .btn[disabled] { opacity: 0.5; }
 body.lightbox-open { overflow: hidden; }
 /* On a dark screen the page behind is near-black too: an opaque ground keeps
@@ -885,6 +914,8 @@ dl.people-named dt { font-weight: 400; }
 
 /* Inline states */
 .note     { display: block; color: var(--muted); font-size: var(--text-sm); }
+/* A table's caption stays a caption (over the table, not in its first row). */
+caption.note { display: table-caption; text-align: left; padding-bottom: var(--space-1); }
 .empty    { color: var(--muted); font-style: italic; }
 .redacted { color: var(--muted); font-style: italic; }
 mark      { background: color-mix(in srgb, var(--ochre) 32%, transparent); color: var(--ink); padding: 0 0.12em; }
@@ -906,7 +937,9 @@ mark      { background: color-mix(in srgb, var(--ochre) 32%, transparent); color
 /* Source citations: a small superscript number inline, jumping to the numbered
    Sources list at the foot of the page. IDs never appear in the reading view. */
 .fn-ref { font-family: var(--font-sans); font-weight: 700; font-style: normal; }
-.fn-ref a { text-decoration: none; }
+/* Its tap target reaches past the small number (padding pulled back by an
+   equal negative margin), so nothing on the line moves. */
+.fn-ref a { text-decoration: none; padding: 0.4em 0.3em; margin: 0 -0.3em; }
 ol.footnotes { font-size: var(--text-sm); color: var(--ink-soft); padding-left: 1.6em; }
 ol.footnotes li { margin: 0; padding: 0.3em 0; }
 ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -1111,7 +1144,10 @@ a.fha-name:hover { color: var(--accent); }
 .person-line .person-years { color: var(--ink); }
 .person-summary { font-family: var(--font-serif); font-size: var(--text-lg); line-height: var(--leading-prose);
                   max-width: var(--measure-prose); margin: var(--space-2) 0 var(--space-4); }
-.facts-head { font-weight: 700; margin: var(--space-5) 0 var(--space-2); }
+/* A small heading (h2 on a record page, so a screen reader can jump to it)
+   in the body face at body size. */
+.facts-head { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
+              line-height: var(--leading-body); margin: var(--space-5) 0 var(--space-2); }
 .facts-head + dl.summary { margin-top: 0; }
 /* Key facts and the family sentences side by side on a wide screen; the
    family sits on its own thick rule, one sentence a line. */
@@ -1277,6 +1313,7 @@ a.ftree-node:hover { border-color: var(--link); }
 .swarm-key li { display: inline-flex; align-items: center; gap: var(--space-2); }
 .swarm-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
 .swarm-list { columns: 2 18rem; font-size: var(--text-sm); }
+.swarm-list li { break-inside: avoid; }
 @media print { .swarm-tip { display: none; }
                .swarm-chart svg, .swarm-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 
@@ -1463,7 +1500,10 @@ ul.leaders .nm  { white-space: nowrap; }
 ul.leaders .dots { flex: 1 1 auto; border-bottom: 1px dotted var(--rule-strong); position: relative; top: -0.28em; }
 ul.leaders .ct  { font-variant-numeric: tabular-nums lining-nums; color: var(--muted); white-space: nowrap; }
 
-.index-list { columns: 2; column-gap: var(--space-6); }
+/* Two columns where there is room, one on a phone; a line is never split
+   between the two. */
+.index-list { columns: 2 16rem; column-gap: var(--space-6); }
+.index-list li { break-inside: avoid; }
 
 /* Ancestor fan chart (static, print-friendly). Each segment's fill is a branch
    colour lightened by generation - both set inline as --seg-color / --gen-fade,
@@ -1651,8 +1691,10 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 .map-pin circle { fill: var(--accent); fill-opacity: 0.85; stroke: var(--paper); stroke-width: 1.5; }
 .map-pin:hover circle, .map-pin:focus circle, .map-pin.is-active circle {
     fill-opacity: 1; stroke: var(--focus-ring); stroke-width: 3; }
-.map-label { display: none; font-family: var(--font-sans); font-size: 20px; fill: var(--ink);
-             paint-order: stroke; stroke: var(--paper); stroke-width: 3px; stroke-linejoin: round;
+/* A name stays about 14px on screen however small the map is drawn
+   (fha-map.js sets --map-px, the drawing's units per screen pixel). */
+.map-label { display: none; font-family: var(--font-sans); font-size: calc(14px * var(--map-px, 1.43)); fill: var(--ink);
+             paint-order: stroke; stroke: var(--paper); stroke-width: calc(2px * var(--map-px, 1.5)); stroke-linejoin: round;
              pointer-events: none; }
 .map-few .map-label, .map-pin:hover .map-label, .map-pin:focus .map-label,
 .map-pin.is-active .map-label { display: inline; }
@@ -1666,19 +1708,32 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 .map-journey.is-followed { stroke: var(--accent); stroke-opacity: 1; }
 .map-following .map-journeys { opacity: 0.35; }
 .map-arrow { fill: var(--accent); }
-.map-stop-number { font-family: var(--font-sans); font-size: 18px; font-weight: 700;
+.map-stop-number { font-family: var(--font-sans); font-size: calc(13px * var(--map-px, 1.38)); font-weight: 700;
                    fill: var(--ink); text-anchor: middle; paint-order: stroke;
-                   stroke: var(--paper); stroke-width: 3px; stroke-linejoin: round;
+                   stroke: var(--paper); stroke-width: calc(2px * var(--map-px, 1.5)); stroke-linejoin: round;
                    pointer-events: none; }
 .map-follow { font-size: var(--text-xs); margin-left: var(--space-1); }
 .map-journey-picker select { max-width: 100%; }
+/* A menu to choose from (the map's person, the Charts page's generations and
+   paper): the page's own type on a hairline, like the search boxes. */
+main select { font: inherit; color: var(--ink); background: var(--paper); border: 0;
+              border-bottom: 1px solid var(--muted); border-radius: 0; padding: var(--space-1) var(--space-1); }
+main select:focus { border-bottom-color: var(--ink); }
 /* The year slider under the map: what is later than its year is not drawn
    (so the keyboard skips it too); its year is always written beside it. */
 .map-pin.is-later, .map-journey.is-later { display: none; }
 .map-years { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
              margin: var(--space-3) 0; }
 .map-years label { flex-basis: 100%; }
-.map-years input[type="range"] { flex: 1 1 14rem; min-width: 0; accent-color: var(--accent); }
+/* The slider is a hairline with an ink dot, not the browser's heavy bar. */
+.map-years input[type="range"] { flex: 1 1 14rem; min-width: 0; height: 1.5rem; margin: 0;
+                                 appearance: none; -webkit-appearance: none; background: transparent; }
+.map-years input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: var(--muted); }
+.map-years input[type="range"]::-moz-range-track { height: 2px; background: var(--muted); }
+.map-years input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
+  width: 1rem; height: 1rem; margin-top: calc(1px - 0.5rem); border: 0; border-radius: 50%; background: var(--ink); }
+.map-years input[type="range"]::-moz-range-thumb { width: 1rem; height: 1rem; border: 0; border-radius: 50%;
+                                                   background: var(--ink); }
 .map-year-text { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 10rem; }
 .map-years .note { flex-basis: 100%; margin: 0; }
 
@@ -1705,12 +1760,15 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
    opened on screen, so it is left off paper. */
 
 .print-only, .print-only-inline { display: none; }
-/* "Print this page" on a person page: a real button, with a printer. */
-.print-button { display: inline-block; padding: var(--space-1) var(--space-3);
-                font: inherit; font-size: var(--text-sm); color: var(--ink); background: var(--surface);
-                border: 1px solid var(--rule-strong); border-radius: var(--radius-md); cursor: pointer; }
-.print-button-label { display: inline-flex; align-items: center; gap: var(--space-2); }
-.print-button:hover { border-color: var(--ink); }
+/* "Print this page" on a person page: a plain underlined word with a
+   printer before it, like every other control. */
+.print-button { display: inline-block; min-height: 24px; padding: 0; border: 0; background: none;
+                font: inherit; font-size: var(--text-sm); color: var(--ink-soft); cursor: pointer; }
+.print-button-label { display: inline-flex; align-items: center; gap: var(--space-2);
+                      text-decoration: underline; text-decoration-color: var(--rule-strong);
+                      text-underline-offset: 3px; }
+.print-button:hover { color: var(--ink); }
+.print-button:hover .print-button-label { text-decoration-color: var(--ink); }
 .print-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* A family tree too wide for the paper (fha-site.js sets the class while
    printing): the boxes narrow as on a phone and the marriage labels may
@@ -1743,6 +1801,17 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
 .wall-legend, .wall-more { font-size: var(--text-xs); margin: var(--space-2) 0; }
 .wall-face { width: 28px; height: 28px; object-fit: cover; vertical-align: middle;
              border: 1px solid var(--rule-strong); background: var(--surface-sunken); }
+/* On a phone, or with the text made large, a day's square is too narrow to
+   read a name in: each month is its dated lines instead. The grid stays for
+   a wide screen and for paper. */
+.wall-list { display: none; list-style: none; padding: 0; margin: var(--space-2) 0;
+             border-top: var(--rule-heavy); max-width: var(--measure); }
+.wall-list li { margin: 0; padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+.wall-list .wall-day { font-weight: 700; margin-right: var(--space-2); }
+@media screen and (max-width: 40rem) {
+  .wall-calendar .wall-month, .wall-calendar .wall-all { display: none; }
+  .wall-calendar .wall-list { display: block; }
+}
 
 /* Printing a chart (charts.html). The page sets data-paper and
    data-orient on <body> from the print preview, and each pair names its
@@ -1791,7 +1860,8 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .wb-add-hint, audio, .play-from, .contribute, .page-menu,
   .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle, .lightbox,
   .text-tools, .follow-along, .tr-page-link, .written-view,
-  .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link { display: none !important; }
+  .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link,
+  .skip-link, .photo-strip-more, .badge-legend-note { display: none !important; }
   /* Things that only make sense on a screen: the "who shares records"
      bubbles (click a bubble), the links to the family group sheet and the
      Charts page, the empty photo box and the drawn picture that stands in
@@ -1804,8 +1874,13 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
   .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
-  /* A wide table prints whole rather than cut at the scroll edge. */
+  /* A wide table prints whole rather than cut at the scroll edge. A census
+     household fits the paper's width: its answers wrap onto a second line
+     rather than run off the edge. */
   .table-scroll { overflow: visible; }
+  .household-table { width: 100%; }
+  .household-table td, .household-table th { white-space: normal; padding-right: var(--space-2); }
+  .household-table td.household-name { min-width: 0; }
   .photo-viewport { background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */

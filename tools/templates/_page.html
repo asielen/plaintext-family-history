@@ -28,7 +28,7 @@
 {%- endmacro %}
 
 {%- macro key_facts(rows, symbol=none) -%}
-<p class="facts-head" id="key-facts">Key facts</p>
+<h2 class="facts-head" id="key-facts">Key facts</h2>
 <dl class="summary">
   {%- for row in rows %}
   <dt>{{ label_mark(row.label, symbol) }}{{ row.label }}</dt><dd>{{ row.html }}</dd>
@@ -47,13 +47,13 @@
 <div class="photo-strip">
   {%- for p in photos %}
   <figure>
-    {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ p.caption or alt }}"></a>{% endif %}
+    {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ p.caption or alt }}" loading="lazy"></a>{% endif %}
     {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
   </figure>
   {%- endfor %}
 </div>
 {%- if gallery %}
-<p class="photo-strip-more"><a href="{{ gallery.href }}">See all {{ '{:,}'.format(gallery.count) }} photo{{ '' if gallery.count == 1 else 's' }}</a></p>
+<p class="photo-strip-more"><a href="{{ gallery.href }}">{% if gallery.count == 1 %}See the photo{% else %}See all {{ '{:,}'.format(gallery.count) }} photos{% endif %}</a></p>
 {%- endif %}
 {%- endmacro %}
 

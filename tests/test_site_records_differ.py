@@ -99,7 +99,7 @@ class RecordsDifferPageTests(base._Base):
         html = self.page()
         self.assertIn('class="empty"', html)
         self.assertIn('Nothing to look into just now', html)
-        self.assertNotIn('Thomas Edward Hartley</a>', html.split('<main>')[1])
+        self.assertNotIn('Thomas Edward Hartley</a>', html.split('<main', 1)[1])
 
     def test_a_settled_fact_is_not_listed(self):
         self.seed()

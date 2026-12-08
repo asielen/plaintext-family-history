@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Family map: The Hartley Family Archive</title>
+<title>Family map - The Hartley Family Archive</title>
+<link rel="icon" type="image/svg+xml" href="assets/symbols/page-home.svg">
 
 
 
@@ -13,6 +14,7 @@
 
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to the page</a>
 
 <header class="site-header">
   <a class="home-link" href="./index.html">The Hartley Family Archive</a>
@@ -31,11 +33,11 @@
   <form class="site-search" action="./search.html" method="get" role="search" data-root=".">
     <label for="site-q" class="visually-hidden">Search this site</label>
     <input id="site-q" name="q" type="search" placeholder="Find a name, place or record" autocomplete="off">
-    <button type="submit" class="visually-hidden">Search</button>
+    <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
   </form>
 </header>
 
-<main>
+<main id="main" tabindex="-1">
 
 <article class="family-map">
   <h1 class="has-symbol"><img class="page-symbol" src="assets/symbols/page-map.svg" width="37" height="42" alt="" aria-hidden="true">Family map</h1>
@@ -52,11 +54,11 @@
     <label for="fha-map-year">Show the family's places and moves up to the year:</label>
     <input type="range" id="fha-map-year" min="1850" max="1885" step="1" value="1885" aria-valuetext="Every year, up to 1885">
     <output for="fha-map-year" id="fha-map-year-text" class="map-year-text">Every year, up to 1885</output>
-    <button type="button" id="fha-map-play" class="map-play">Play the years</button>
-    <button type="button" id="fha-map-all" class="map-all">Show all</button>
+    <button type="button" id="fha-map-play" class="chart-word map-play">Play the years</button>
+    <button type="button" id="fha-map-all" class="chart-word map-all">Show all</button>
     <p class="note">A place shows from the first year a line reaches it; places no line reaches show only with every year.</p>
   </div>
-  <p><button type="button" id="fha-map-reset" class="map-reset" hidden>Reset the view</button></p>
+  <p><button type="button" id="fha-map-reset" class="chart-word map-reset" hidden>Reset the view</button></p>
 
   <h2>Places on the map</h2>
   
@@ -69,10 +71,10 @@
   
 </article>
 <script type="application/json" id="fha-map-data">{"version": 1, "places": [{"id": "l-hs0wwyd15z", "name": "Easton", "label": "Easton, Washington County, New York, USA", "lat": 43.03, "lon": -73.53, "href": "places/l-hs0wwyd15z.html", "events": 1, "people": [{"name": "Thomas Edward Hartley", "href": "persons/p-de957bcda1.html"}], "more_people": 0}, {"id": "l-7c1a9f4e22", "name": "Fairview", "label": "Fairview, Breton County, Kansas, USA", "lat": 39.8, "lon": -95.6, "href": "places/l-7c1a9f4e22.html", "events": 11, "people": [{"name": "Thomas Edward Hartley", "href": "persons/p-de957bcda1.html"}, {"name": "James Robert Bradford", "href": "persons/p-2b3c4d5e6f.html"}, {"name": "Louisa May Denton", "href": "persons/p-nf819w33dy.html"}], "more_people": 0}], "journeys": [{"name": "Thomas Edward Hartley", "href": "persons/p-de957bcda1.html", "life": "born 1840", "stops": [{"place": "l-hs0wwyd15z", "year_from": 1850, "year_to": 1850, "what": ["residence"]}, {"place": "l-7c1a9f4e22", "year_from": 1871, "year_to": 1885, "what": ["marriage", "residence", "occupation"]}], "undated": 0, "unplaced": 0}], "undated_total": 0, "unplaced_total": 0, "years": [1850, 1885]}</script>
-<script src="./vendor/d3.min.js"></script>
-<script src="./vendor/topojson-client.min.js"></script>
-<script src="./vendor/fha-world.js"></script>
-<script src="./vendor/fha-map.js"></script>
+<script src="./vendor/d3.min.js" defer></script>
+<script src="./vendor/topojson-client.min.js" defer></script>
+<script src="./vendor/fha-world.js" defer></script>
+<script src="./vendor/fha-map.js" defer></script>
 
 <div class="print-foot">
   <p class="print-only">Printed from The Hartley Family Archive.</p>

@@ -212,7 +212,7 @@ class HouseholdPrivacyTests(_SourcePage):
         # Three people shown, numbered as if nobody was left out.
         self.assertEqual(re.findall(r'id="(answers-\d+)"', page),
                          ['answers-1', 'answers-2', 'answers-3'])
-        main = page[page.index('<main>'):page.index('</main>')]
+        main = page[page.index('<main'):page.index('</main>')]
         self.assertNotRegex(main, r'(?i)left out|withheld|living person|private')
 
     def test_the_owners_preview_shows_everyone(self):
@@ -431,7 +431,8 @@ class ReadAlongsideTests(_SourcePage):
         self.assertRegex(page, r'id="tr-page-1" data-tr-page="0" dir="auto">p\. 2055 <a class="tr-page-link" '
                                r'href="[^"]+" target="_blank" rel="noopener" lang="en" dir="ltr" '
                                r'data-scan-goto="1">')
-        self.assertIn('alt="Page 2, role: page \u00b7 copy: p2055"', page)
+        # A page's picture is described in words, never by the `role:` key.
+        self.assertIn('alt="Page 2, page, copy p2055"', page)
         self.assertIn('data-scan-goto="0">See this page</a>', page)
         # The control sits with the scan's own buttons, which stay in view
         # beside the text on a wide screen; the script offers it only there.

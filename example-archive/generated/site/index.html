@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Hartley Family Archive</title>
+<link rel="icon" type="image/svg+xml" href="assets/symbols/page-home.svg">
 
 
 
@@ -13,6 +14,7 @@
 
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to the page</a>
 
 <header class="site-header">
   <a class="home-link" href="./index.html">The Hartley Family Archive</a>
@@ -31,14 +33,14 @@
   <form class="site-search" action="./search.html" method="get" role="search" data-root=".">
     <label for="site-q" class="visually-hidden">Search this site</label>
     <input id="site-q" name="q" type="search" placeholder="Find a name, place or record" autocomplete="off">
-    <button type="submit" class="visually-hidden">Search</button>
+    <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
   </form>
 </header>
 <div class="site-hero" aria-hidden="true">
     <img src="media/hero/1ceb77c8eb4574c2.jpg" alt="">
   </div>
 
-<main>
+<main id="main" tabindex="-1">
 <article class="home">
   <div class="home-top">
     <div class="home-welcome"><img class="home-curtain" src="assets/symbols/curtain.svg" width="520" height="82" alt="" aria-hidden="true">
@@ -48,7 +50,7 @@
       <form class="site-search home-search" action="search.html" method="get" role="search" data-root=".">
         <label for="home-q" class="visually-hidden">Search this site</label>
         <input id="home-q" name="q" type="search" placeholder="Search a name, a town, a record" autocomplete="off">
-        <button type="submit" class="visually-hidden">Search</button>
+        <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
       </form>
       <p class="home-examples">Try: <a href="search.html?q=Hartley">Hartley</a>, <a href="search.html?q=Bradford">Bradford</a>, <a href="search.html?q=Fairview">Fairview</a>, <a href="search.html?q=Easton">Easton</a></p>
       

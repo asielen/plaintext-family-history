@@ -146,14 +146,14 @@
   <section class="photo-details">
     <h2>Details</h2>
     {%- if kind or (photo.source and photo.source.repository) %}
-    <h4>The original</h4>
+    <h3>The original</h3>
     <dl class="meta">
       {%- if kind %}<dt>Kind</dt><dd>{{ kind[:1] | upper }}{{ kind[1:] }}</dd>{% endif %}
       {%- if photo.source and photo.source.repository %}<dt>Held by</dt><dd>{{ photo.source.repository }}</dd>{% endif %}
     </dl>
     {%- endif %}
     {%- if photo.date or photo.places %}
-    <h4>Date and place</h4>
+    <h3>Date and place</h3>
     <dl class="meta">
       {%- if photo.date %}<dt>Date</dt><dd>{{ photo.date }}</dd>{% endif %}
       {%- if photo.date_how %}<dt>How the date is known</dt><dd>{{ photo.date_how }}</dd>{% endif %}
@@ -161,7 +161,7 @@
     </dl>
     {%- endif %}
     {%- if photo.files %}
-    <h4>Scan and files</h4>
+    <h3>Scan and files</h3>
     <dl class="meta">
       {%- for f in photo.files %}<dt>{{ f.label }}</dt><dd>{% if f.name %}{{ f.name }}{% endif %}{% if f.name and f.size %}, {% endif %}{% if f.size %}{{ f.size }}{% endif %}{% if f.bytes and (f.name or f.size) %}, {% endif %}{% if f.bytes %}{{ f.bytes }}{% endif %}</dd>{% endfor %}
     </dl>
