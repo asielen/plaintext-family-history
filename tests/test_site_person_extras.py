@@ -216,7 +216,8 @@ class RolesPanelTests(_Person):
         self.seed_roles()
         self._run()
         panel = _roles_panel(self.page())
-        kinds = re.findall(r"<span class=\"role-kind\">(?:<svg.*?</svg>)?([^<]+)</span>", panel, re.S)
+        kinds = re.findall(r"<span class=\"role-kind\">(?:<svg.*?</svg>|<img[^>]*>)?([^<]+)</span>",
+                           panel, re.S)
         self.assertEqual(kinds, ['Education', 'Military', 'Occupation', 'Membership'])
         # Two records of one job are one row, from the first year to the last.
         self.assertIn('1874 to 1880', panel)
@@ -224,7 +225,8 @@ class RolesPanelTests(_Person):
         # The lodge reads as the organization, its value_org.
         self.assertIn('<span class="role-detail">Fairview Lodge No. 12</span>', panel)
         self.assertIn('1861 to 1864', panel)
-        self.assertIn('icon-education', panel)
+        # Schooling shows its drawn mark, the one its timeline line shows.
+        self.assertIn('mark-studied.svg', panel)
         self.assertIn('class="fn-ref"', panel)
 
     def test_off_without_page_sections(self):
@@ -337,7 +339,9 @@ class RolesPanelTests(_Person):
                           "WHERE id = 'c-1000000010'")
         self._run()
         panel = _roles_panel(self.page())
-        self.assertRegex(panel, r'<span class="role-kind"><svg.*?</svg>Occupation</span>')
+        # The occupation's mark, the one its timeline line shows.
+        self.assertRegex(panel, r'<span class="role-kind"><img class="icon icon-mark" '
+                                r'src="[^"]*mark-worked\.svg"[^>]*>Occupation</span>')
         self.assertIn('Plains Junction Railroad', panel)
 
 

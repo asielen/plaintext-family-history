@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import label_mark %}
 {% set f = family %}
 {% block title %}{{ f.title }} - {{ site_title }}{% endblock %}
 {% block content %}
@@ -15,13 +16,13 @@
 {%- endmacro %}
 <article class="family-group">
   <p class="page-kind">Family group</p>
-  <h1>{{ f.title }}</h1>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ f.title }}</h1>
   <dl class="summary family-facts">
     {%- if f.marriage.when or f.marriage.place %}
-    <dt>Married</dt>
+    <dt>{{ label_mark('Married', symbol) }}Married</dt>
     <dd>{{ f.marriage.when }}{% if f.marriage.when and f.marriage.place %}, {% endif %}{{ f.marriage.place }}{% if f.marriage.event %} (<a href="{{ f.marriage.event.href }}">{{ f.marriage.event.title }}</a>){% endif %}</dd>
     {%- endif %}
-    <dt>Children</dt>
+    <dt>{{ label_mark('Children', symbol) }}Children</dt>
     <dd>{{ f.children | length }}</dd>
   </dl>
 

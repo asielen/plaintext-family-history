@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import icon, label_icon %}
+{% from "_icons.html" import icon, label_icon, label_mark, mark_or_icon %}
 {% from "_page.html" import sources_list, cite_line %}
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
 {#- The foot of a printed person page (#707): whose page it is and when its
@@ -73,7 +73,7 @@
   <p class="facts-head" id="key-facts">Key facts</p>
   <dl class="summary">
     {% for row in person.summary %}
-    <dt{% if row.fact %} id="fact-{{ row.fact }}"{% endif %}>{{ label_icon(row.label) }}{{ row.label }}</dt>
+    <dt{% if row.fact %} id="fact-{{ row.fact }}"{% endif %}>{{ label_mark(row.label, symbol) }}{{ row.label }}</dt>
     {%- if row.missing %}
     <dd><span class="empty">not recorded</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-fill="mtype={{ row.label }}">add</a>{% endif %}</dd>
@@ -105,7 +105,7 @@
   <div class="roles-panel">
   <p class="facts-head">Roles</p>
   <ul class="roles-list">
-    {% for r in person.roles %}<li><span class="role-kind">{{ icon(r.icon) }}{{ r.kind }}</span>{% if r.years %}, <span class="role-years">{{ r.years }}</span>{% endif %}.{% if r.detail %} <span class="role-detail">{{ r.detail }}</span>{% endif %} {{ r.source_html }}</li>
+    {% for r in person.roles %}<li><span class="role-kind">{{ mark_or_icon(r.icon, symbol) }}{{ r.kind }}</span>{% if r.years %}, <span class="role-years">{{ r.years }}</span>{% endif %}.{% if r.detail %} <span class="role-detail">{{ r.detail }}</span>{% endif %} {{ r.source_html }}</li>
     {% endfor %}
   </ul>
   </div>
@@ -247,11 +247,11 @@
         {% if e.kind == 'context' %}
         <li class="tl-context"><span class="tl-label">Place history</span> {{ e.sentence }}</li>
         {% elif e.kind == 'event' %}
-        <li class="tl-event">{{ e.date }} - {{ e.sentence }} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
+        <li class="tl-event{% if e.mark %} tl-marked{% endif %}">{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}{{ e.date }} - {{ e.sentence }} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% elif e.kind == 'family' %}
         <li class="tl-family">{{ e.date }} - {{ e.sentence }} {{ e.source_html }}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% else %}
-        <li>{{ e.date }} - {{ e.type }}: {{ e.value }}{% if e.place and not e.place_redundant %} at {{ e.place }}{% endif %} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
+        <li{% if e.mark %} class="tl-marked"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}{{ e.date }} - {{ e.type }}: {{ e.value }}{% if e.place and not e.place_redundant %} at {{ e.place }}{% endif %} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% endif %}
         {% endfor %}
       </ul>

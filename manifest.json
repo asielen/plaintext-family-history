@@ -832,9 +832,373 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "f11aa4541ba726c8bae43ac0fbb0620cc780fc4da229add1358058e21a33d54e",
+      "sha256": "ec61b155b515354375896645a9a2c26e4531ef3174690e0e8162d13a605c7fc6",
       "spec_version": "2.69",
       "src": "design/styles.css"
+    },
+    {
+      "path": ".fha/design/symbols/curtain.svg",
+      "category": "operating",
+      "sha256": "feb843706cf50dafb9d2ed539c76294c5614a69074ecbcd4abb6be3f6af123fd",
+      "spec_version": "2.69",
+      "src": "design/symbols/curtain.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-baptised.svg",
+      "category": "operating",
+      "sha256": "87f3e374fe68c8a00fdf40691210079ab08efa40980ee3e55102caf52946e6e5",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-baptised.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-born.svg",
+      "category": "operating",
+      "sha256": "3f0112b55da01a7bf558444b2f889b03eab5103ba144a4b801d204cb6500b692",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-born.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-buried.svg",
+      "category": "operating",
+      "sha256": "18307157290bb5f68a5e7a4ebd0549d07285523e1f65fb4c473ad7f412546d02",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-buried.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-counted.svg",
+      "category": "operating",
+      "sha256": "486c975e2b0094fe283480ddafaaaaf22592349e36d2806a05a4fd5abd273796",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-counted.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-died.svg",
+      "category": "operating",
+      "sha256": "874e4cf864bc46a39072e847804e0833b4070d508e91af4dac770346335259ca",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-died.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-joined.svg",
+      "category": "operating",
+      "sha256": "0fdd15380a5e249eca47c58a83746ee365fa3472e0df871063dcb85d61e7d2ab",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-joined.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-married.svg",
+      "category": "operating",
+      "sha256": "b8afad9e636c8eec666de3006d07526a6521d354eb09cdd327a37b5c9756bbe0",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-married.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-moved.svg",
+      "category": "operating",
+      "sha256": "bd428e3fe7698500314c03eaf8bd04330903f8f56abea28cc2f8abc65499f3f3",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-moved.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-sailed.svg",
+      "category": "operating",
+      "sha256": "63e110a716ae2924aa75c7523912bd7ea0f4a045a34d5f2189b9030901ef39a1",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-sailed.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-served.svg",
+      "category": "operating",
+      "sha256": "3824105e1dc6bca27faaa9426e1dcb4dba20a7b6c0e3973dfb48f1ca7f55736f",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-served.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-studied.svg",
+      "category": "operating",
+      "sha256": "c97d4ded23d1e4c00d35d339e5363c27743d3a7f2276fe7cbbb3a21c0a72c210",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-studied.svg"
+    },
+    {
+      "path": ".fha/design/symbols/mark-worked.svg",
+      "category": "operating",
+      "sha256": "a4d485e326fb8952fce9aa5b2278614e8fd1662eead81ff19f069d5fb695441f",
+      "spec_version": "2.69",
+      "src": "design/symbols/mark-worked.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-discoveries.svg",
+      "category": "operating",
+      "sha256": "74b76b3bcd5aa3e6a1da123c69ff044c5e248f1a353acb1933f90cc93c7bf37b",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-discoveries.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-event.svg",
+      "category": "operating",
+      "sha256": "14087e115f5fde87e20e4a8fe06473a5eb50d8f9509b5bbbd92f73504ae4e98f",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-event.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-family.svg",
+      "category": "operating",
+      "sha256": "9db8e274aaacc8007463badc21a45d6a264e90db0429d69851ed0c72f62217f2",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-family.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-gallery.svg",
+      "category": "operating",
+      "sha256": "574a66ea64aee0fd40348e6cd3d507f26fe679132df278234dbe499f52e220ba",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-gallery.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-graves.svg",
+      "category": "operating",
+      "sha256": "cb67c7d06b08828ecc16a961899dc77b1bcf31fe5f9db5851072a05b9e0bf62f",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-graves.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-home.svg",
+      "category": "operating",
+      "sha256": "81c7696f550929e1dcab6a4a3ea9b516e3a5042b8878c0448605f1ab1e83b2a9",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-home.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-map.svg",
+      "category": "operating",
+      "sha256": "7c0c9d44c0a32e199435761675e6ee7e26a0887775014f4261b7655b05213e83",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-map.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-numbers.svg",
+      "category": "operating",
+      "sha256": "603df65c6a7fc810b25dbd94685747f254df896a0642c24a4cc399253e442f0c",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-numbers.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-on-this-day.svg",
+      "category": "operating",
+      "sha256": "d684309bac1b2153bdc0f90b26a5ad7f702203dc9a5f301793e85c0ddd56de15",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-on-this-day.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-person.svg",
+      "category": "operating",
+      "sha256": "f0be7f894120d494465d0464c0ef7cc71f96e294088f08c951a7150162674fd3",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-person.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-photo.svg",
+      "category": "operating",
+      "sha256": "8bd442e0d74534e0f6713df04be79699d8f5416bbcf40534b20541e91b5b6346",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-photo.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-place.svg",
+      "category": "operating",
+      "sha256": "f472fabe4637c1b914f92152e4554b4d23fab5f16f3624710bc91ed5683cdcae",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-place.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-questions.svg",
+      "category": "operating",
+      "sha256": "15c593bf646a92d9b43afb1365efbabdc92340bcde0109b0c282dda7d7ff6dcf",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-questions.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-search.svg",
+      "category": "operating",
+      "sha256": "69d2bc0b27c2e785cfa4096faba47bb018b8bef3284675416257387d42b697c1",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-search.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-source.svg",
+      "category": "operating",
+      "sha256": "61f1f3ed7198a2ced3a761ab6400a38acdb3b4a59c93a39b895c97a8e7172711",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-source.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-story.svg",
+      "category": "operating",
+      "sha256": "4be223c67f9bf7670560443a7be253ad87b9c6fc37cbe0623dcf09e9493e17e2",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-story.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-surnames.svg",
+      "category": "operating",
+      "sha256": "ee6f1da09450fd237251da40079c2376c8f2f039a69febb0c0ce9ecea0da68c8",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-surnames.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-trees.svg",
+      "category": "operating",
+      "sha256": "7c9bb50aab0246c87a35854928b267d440c256f7c6c9a591de9e398dbb88b3be",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-trees.svg"
+    },
+    {
+      "path": ".fha/design/symbols/page-what-s-new.svg",
+      "category": "operating",
+      "sha256": "745c675b557624bc972f770b353c3b710c3b49b0c29f0c118643c08a6b308578",
+      "spec_version": "2.69",
+      "src": "design/symbols/page-what-s-new.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-birth-marriage-death.svg",
+      "category": "operating",
+      "sha256": "28757ff2f3cc80c210421e0c02366ba274a92367f01abcef6a34ebf29bd740ec",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-birth-marriage-death.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-book.svg",
+      "category": "operating",
+      "sha256": "a6bdfa7098ef0a98f0145dcca2915a411cc4d5fa4dba9780bdb40cfdeabac22c",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-book.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-census.svg",
+      "category": "operating",
+      "sha256": "bf2e50f58c5e1daab5467244a0656b15e1accfe58e09b2e9bdcdd79e4bafb464",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-census.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-church-record.svg",
+      "category": "operating",
+      "sha256": "000cc4898fb52999de37a21ed9ac9736175df19500ae05b2cc8d3b2de75dfe1b",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-church-record.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-gravestone.svg",
+      "category": "operating",
+      "sha256": "d684fd4975662f0072fa66f3e6326b0e97e748c9a966454ed1dd9840d18a420d",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-gravestone.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-interview.svg",
+      "category": "operating",
+      "sha256": "42ed533bb7acdf6a224d3b9abd5f7baa6d9dc2848d2de0f38f620c7923faaa35",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-interview.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-keepsake.svg",
+      "category": "operating",
+      "sha256": "8e3d8be3ea141cd8ca79ebd2c4761650c1f3f652fe3b06694e37c8861d5cbd1c",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-keepsake.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-letter.svg",
+      "category": "operating",
+      "sha256": "36d4422481f9ee9b692e26bcf5b90a22d67b00d4b09a52f919c454de69601204",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-letter.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-military.svg",
+      "category": "operating",
+      "sha256": "eff24d85cc6a4c463f04691c5edb35fb8a00e853d34e2ee15f4aa342b3825b15",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-military.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-newspaper.svg",
+      "category": "operating",
+      "sha256": "e7cf704ea07ad6616125081b2a8117451d0af0f78e79f9a486d2ffa491346af9",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-newspaper.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-other.svg",
+      "category": "operating",
+      "sha256": "cd6abfc7c2310251e01aac7265fce01cc39c4e3f27644f6a367b98abf9a08e63",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-other.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-passenger-list.svg",
+      "category": "operating",
+      "sha256": "a7b932e6c65300433b04cf8a43d8422107a8cf3af92d63392d34107f382fbac0",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-passenger-list.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-photograph.svg",
+      "category": "operating",
+      "sha256": "9108b0077db7bed6b4ccbab012982a3ac8401472da616eabe17c79ee24f5a461",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-photograph.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-proof-argument.svg",
+      "category": "operating",
+      "sha256": "07b2794b53f10ec6fdd078d5df438ceb77d6015ce0ef30ec3c472250ddb1af65",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-proof-argument.svg"
+    },
+    {
+      "path": ".fha/design/symbols/record-will-or-deed.svg",
+      "category": "operating",
+      "sha256": "419cb1c77953e8d530351bc106c10ed258bf049e76feac2c6efb89eb29a4147a",
+      "spec_version": "2.69",
+      "src": "design/symbols/record-will-or-deed.svg"
+    },
+    {
+      "path": ".fha/design/symbols/rule-beads.svg",
+      "category": "operating",
+      "sha256": "08f665de293133334bd2f129a4b3c42a2f2cd7b732e2528bbe188d91bc287686",
+      "spec_version": "2.69",
+      "src": "design/symbols/rule-beads.svg"
+    },
+    {
+      "path": ".fha/design/symbols/rule-contour.svg",
+      "category": "operating",
+      "sha256": "8f6883927b1de90f4e10f0f55f4051af777e131077b8d850d09e30bfc107270c",
+      "spec_version": "2.69",
+      "src": "design/symbols/rule-contour.svg"
+    },
+    {
+      "path": ".fha/design/symbols/rule-lights.svg",
+      "category": "operating",
+      "sha256": "2935769dc6159c5682194f75d3f3116661621c1c565185721da055478e6fd2c9",
+      "spec_version": "2.69",
+      "src": "design/symbols/rule-lights.svg"
+    },
+    {
+      "path": ".fha/design/symbols/rule-moons.svg",
+      "category": "operating",
+      "sha256": "576aff91837f60edcd99ee4904e5e544d1dd5c96e90d5586a690860d6052075e",
+      "spec_version": "2.69",
+      "src": "design/symbols/rule-moons.svg"
+    },
+    {
+      "path": ".fha/design/symbols/rule-stitch.svg",
+      "category": "operating",
+      "sha256": "daa7f33025c94892cd3479711e221b66e5c38a894c88b131cdbd8ff3a2a18d31",
+      "spec_version": "2.69",
+      "src": "design/symbols/rule-stitch.svg"
     },
     {
       "path": ".fha/design/view.css",
@@ -846,7 +1210,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "1d7c0177bef24b0295f71e3034833ff5750b7d68d6f5552e60542e4a90c362c7",
+      "sha256": "393154c599131c091147966554d55794e7ae661858f593094281e86ce1dda47a",
       "spec_version": "2.69",
       "src": "docs/DESIGN.md"
     },
@@ -1434,7 +1798,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "ccb59a55fb515ce9d22f81aa258e3ecac5a39f135d7b9d1fe4464b1528085157",
+      "sha256": "72112ff070afea3cc47944b96f3924f2a995583c7f46f9962c4a1a30101c6e47",
       "spec_version": "2.69",
       "src": "tools/site.py"
     },
@@ -1462,7 +1826,7 @@
     {
       "path": ".fha/tools/templates/_icons.html",
       "category": "operating",
-      "sha256": "6f8940ec5590b2a9a4b36f83b8074d6433f4bd9792cde0dd7e5d143990997d48",
+      "sha256": "f18ebe7b8a429e8be92e6b2481da2634322e3c52eca0fc72bd654c925b6d4d86",
       "spec_version": "2.69",
       "src": "tools/templates/_icons.html"
     },
@@ -1476,9 +1840,16 @@
     {
       "path": ".fha/tools/templates/_page.html",
       "category": "operating",
-      "sha256": "b52ba4975d758c7d6efe4d6931b0cc86c251587e17325be7fd9ceb448b946f7c",
+      "sha256": "f02d4c0bfa9d8a961b3d44d59b0174fa525b904c99f538750b20cc19c912d8a3",
       "spec_version": "2.69",
       "src": "tools/templates/_page.html"
+    },
+    {
+      "path": ".fha/tools/templates/_page_symbol.html",
+      "category": "operating",
+      "sha256": "928e0de5759d0d5a06ce428264fe606f0021dd917a3e1fb901533dc21729000e",
+      "spec_version": "2.69",
+      "src": "tools/templates/_page_symbol.html"
     },
     {
       "path": ".fha/tools/templates/_pedigree_home.html",
@@ -1511,21 +1882,21 @@
     {
       "path": ".fha/tools/templates/born.html",
       "category": "operating",
-      "sha256": "4392020e59b73f6e7718c4dce09a0b667aeb0d15004e050f7018ea5549e40020",
+      "sha256": "d43794d37b80fda4fdd2c83dabe6c73c22e1c7fdbac19e072989f9427dea5180",
       "spec_version": "2.69",
       "src": "tools/templates/born.html"
     },
     {
       "path": ".fha/tools/templates/calendar.html",
       "category": "operating",
-      "sha256": "3dc472a61967ad425c33023a3e25cfeb916b92c7acbbeabcaa8410ccc39fa0d9",
+      "sha256": "74830316d35b0c5c20989bb3118b67a3d46eb97574c301dd3eedc72531107a96",
       "spec_version": "2.69",
       "src": "tools/templates/calendar.html"
     },
     {
       "path": ".fha/tools/templates/charts.html",
       "category": "operating",
-      "sha256": "af9ed016d74938a37653b478c335b4b80d629c66a37a6543cd6a5244330872a2",
+      "sha256": "b66f2610ca11e394425510e1c9893e8f6531fab5a6c402ca16c5fdc28de46b5b",
       "spec_version": "2.69",
       "src": "tools/templates/charts.html"
     },
@@ -1539,28 +1910,28 @@
     {
       "path": ".fha/tools/templates/discoveries.html",
       "category": "operating",
-      "sha256": "aa1fada1d0d37e4b5cfc975e371bd6f8030ff9339b264ce45f84d9692df622db",
+      "sha256": "932f7d7a9aad313c1be799e68d1fe1d29eef5c5037fc5dc11f288eb82a7e4498",
       "spec_version": "2.69",
       "src": "tools/templates/discoveries.html"
     },
     {
       "path": ".fha/tools/templates/event.html",
       "category": "operating",
-      "sha256": "84d9586fa975a139c31fa5e39757e77886e0fe91e3d4f4056f92a3af1c5c8dcc",
+      "sha256": "dcbd62d571f14f79212aa5f493b714932b4e454bde31539db6629ff13518921b",
       "spec_version": "2.69",
       "src": "tools/templates/event.html"
     },
     {
       "path": ".fha/tools/templates/events.html",
       "category": "operating",
-      "sha256": "a72be8d50ab1688dfaff45107c866972ecf0184845a4720a8c5bad21b5aba987",
+      "sha256": "17af3aeaa3e6c12a5631fc29afc928f27d347e97451fba689061734b4f5316a5",
       "spec_version": "2.69",
       "src": "tools/templates/events.html"
     },
     {
       "path": ".fha/tools/templates/family.html",
       "category": "operating",
-      "sha256": "8d66e6196b1f1515674b7eaf31cf393b4069561f9dafc50a0a8d0c4834bcf513",
+      "sha256": "bcabbe45793fc6707f8fda45c05ac895ac4018bf6b31816e7635731de2fb3704",
       "spec_version": "2.69",
       "src": "tools/templates/family.html"
     },
@@ -1574,7 +1945,7 @@
     {
       "path": ".fha/tools/templates/graves.html",
       "category": "operating",
-      "sha256": "d96eb3ca254779fa5437fc99714917df96f9c589282c2153788c3986a0ab39b0",
+      "sha256": "8c3b5c8d502714585ed886618825d8b4070dd6f34ae29e03a0a0f05c1ba43e84",
       "spec_version": "2.69",
       "src": "tools/templates/graves.html"
     },
@@ -1588,14 +1959,14 @@
     {
       "path": ".fha/tools/templates/index.html",
       "category": "operating",
-      "sha256": "136045041f5c800f6d2670b5ea39d9329d84776a23bf913399dc3490439200f9",
+      "sha256": "4f71d5b129e9b41893f0f39a3238d2daed303ce9f77ec9908646972e5f3d4cd0",
       "spec_version": "2.69",
       "src": "tools/templates/index.html"
     },
     {
       "path": ".fha/tools/templates/map.html",
       "category": "operating",
-      "sha256": "725d8b30f09e1412a182258281eaa86f7fdfc0e8d2518024025d624fb9ea6a38",
+      "sha256": "ab335cd21bf2721c48ed54f0ecec6575d8fe582526048afaf3d5daa64abe6735",
       "spec_version": "2.69",
       "src": "tools/templates/map.html"
     },
@@ -1630,21 +2001,21 @@
     {
       "path": ".fha/tools/templates/people.html",
       "category": "operating",
-      "sha256": "286ad4f62431d7352715fa34a90ce7109633eeeb207980e2c0361765e73e38fa",
+      "sha256": "bd78fefd5523aaccd67cd670c77be3ec59ead68d20ce10d7952a75244e534320",
       "spec_version": "2.69",
       "src": "tools/templates/people.html"
     },
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "e80a92aea2dde924c691330ca35684df3911fc3752ea56f8326ac32ed5f827ac",
+      "sha256": "782ced4a0e3801d42b5286ae2e28b3aa29c22025685bb7de048c48634c4b2dbb",
       "spec_version": "2.69",
       "src": "tools/templates/person.html"
     },
     {
       "path": ".fha/tools/templates/photo-gallery.html",
       "category": "operating",
-      "sha256": "e7b0174cc3da04e18f788267931792f113b47710eeb8a8b414b81bb1afbdd767",
+      "sha256": "58f21c17de97546aeb4f064a7cef2a1914322c19eb12242c8fe279585f1763eb",
       "spec_version": "2.69",
       "src": "tools/templates/photo-gallery.html"
     },
@@ -1658,42 +2029,42 @@
     {
       "path": ".fha/tools/templates/photos.html",
       "category": "operating",
-      "sha256": "347f55e3261e8a3d4f53aa5ce036ec5fa3acb0c11009f2e6117a557ee8e66c08",
+      "sha256": "b5811c865f0bd33b33ccc444b4e5031b834d95221ba25038b2e076dcba3907b1",
       "spec_version": "2.69",
       "src": "tools/templates/photos.html"
     },
     {
       "path": ".fha/tools/templates/place.html",
       "category": "operating",
-      "sha256": "388de97601a1b0e238e1bc1c04664d469be6dafcc185132783119dff0c0af111",
+      "sha256": "059a805f18ed688e19ec052e8fdd95bb986aed8c45e6ae15fab5e42bfbb67ded",
       "spec_version": "2.69",
       "src": "tools/templates/place.html"
     },
     {
       "path": ".fha/tools/templates/places.html",
       "category": "operating",
-      "sha256": "b8a541a7a4c94732d8770f437944c4910c1184a55059cfa9fae3d1b9b4d781b4",
+      "sha256": "bcb45835e707a48a341ede590227c5e103a24be091a2e78eb3e7cdc780e55dee",
       "spec_version": "2.69",
       "src": "tools/templates/places.html"
     },
     {
       "path": ".fha/tools/templates/questions.html",
       "category": "operating",
-      "sha256": "9a81d88833de4f3e41ab081731c0fcc1bfe2473ba48d2955223a3ce1ba79de0e",
+      "sha256": "45806a6492dccc313d71cf617279386932febec1e1b1ae5dcf8ec8983f872d3b",
       "spec_version": "2.69",
       "src": "tools/templates/questions.html"
     },
     {
       "path": ".fha/tools/templates/records-differ.html",
       "category": "operating",
-      "sha256": "714cd45f7060a11ff2de00a65f6b74109109a645f6238d532b99fc279c426640",
+      "sha256": "10b42a36e8fb833086646b2d88a1dcff1d79efd3ed4f76d35af1ca00b005d61d",
       "spec_version": "2.69",
       "src": "tools/templates/records-differ.html"
     },
     {
       "path": ".fha/tools/templates/related.html",
       "category": "operating",
-      "sha256": "7b71400c09feac1c8768a137f72e73d1b28ee016249f53620dad4e48d9cdc556",
+      "sha256": "d8e2a800231398b7ee9c5e56b236af429b1a44e0365d1ec6b228c3ada2441780",
       "spec_version": "2.69",
       "src": "tools/templates/related.html"
     },
@@ -1707,56 +2078,56 @@
     {
       "path": ".fha/tools/templates/search.html",
       "category": "operating",
-      "sha256": "c9551e02bf20bb213234fd3c23a2272ce7cef610e44f4388af6d1be6ad854d25",
+      "sha256": "b2fe26234fe5e286ebf5e5e32653decb0a068c75be77ea35a8a4dad1fe23946b",
       "spec_version": "2.69",
       "src": "tools/templates/search.html"
     },
     {
       "path": ".fha/tools/templates/source.html",
       "category": "operating",
-      "sha256": "b8c28a7f4d7e56184153328d259fc15ff827f19cb96265bb57a1bbb119818508",
+      "sha256": "fc07379e52c0d266c77e2e00a3a2f23bd88a65d6cff2610172021a98e17ecfd6",
       "spec_version": "2.69",
       "src": "tools/templates/source.html"
     },
     {
       "path": ".fha/tools/templates/sources.html",
       "category": "operating",
-      "sha256": "19690a19115f2814b00a4ae97a168bb9d534d79a0ef29df5b61ba549c76c597b",
+      "sha256": "79d8bb8143dd24945eb2ea4860eb8072eef25017f88c5a1e2fddb9b224cf7774",
       "spec_version": "2.69",
       "src": "tools/templates/sources.html"
     },
     {
       "path": ".fha/tools/templates/statistics.html",
       "category": "operating",
-      "sha256": "03caedffe52d86541e43349a68d156132236534f43263514f36db891a6eb08fa",
+      "sha256": "5fb4c8df4799f1fd894b22b9df07689731f8196cfa2a58cf870ab70e94486da2",
       "spec_version": "2.69",
       "src": "tools/templates/statistics.html"
     },
     {
       "path": ".fha/tools/templates/stories.html",
       "category": "operating",
-      "sha256": "a59cfb45fb0e0369f8d5663be05902c0a413994304e53694cb5e565df81ed2c2",
+      "sha256": "bb2582bef2801f4b6e5081b0d36df506ccc6cfafa239139c823eb3af623ce367",
       "spec_version": "2.69",
       "src": "tools/templates/stories.html"
     },
     {
       "path": ".fha/tools/templates/story.html",
       "category": "operating",
-      "sha256": "55118c0f6782d5e80e521234bf8238a4b5e671dbc6d81062eb2f9063a6b88140",
+      "sha256": "12291ddb9dc8f64ae7b010e2cae73cf254c2d47302727ab9d8a50eba318570af",
       "spec_version": "2.69",
       "src": "tools/templates/story.html"
     },
     {
       "path": ".fha/tools/templates/surname.html",
       "category": "operating",
-      "sha256": "ed9bc4bc949fd528b16120db2f14574a1376bb5264273658f65f7d94c52138c1",
+      "sha256": "cd37b1e9d5ed46270c41d57b2c9b253e3da7694159de43c35072aa436a4eaf41",
       "spec_version": "2.69",
       "src": "tools/templates/surname.html"
     },
     {
       "path": ".fha/tools/templates/surnames-moved.html",
       "category": "operating",
-      "sha256": "c2935b3908fb69601d9e5ed41c518c50a8790d46de8852a9134297bcc7c356e0",
+      "sha256": "b1fc6c6de5313c41be3f00472e1104875b7d2f293f306daa153039b08d13429e",
       "spec_version": "2.69",
       "src": "tools/templates/surnames-moved.html"
     },
@@ -1938,7 +2309,7 @@
     {
       "path": ".fha/tools/templates/whats-new.html",
       "category": "operating",
-      "sha256": "de9db4a004321d68cb7613a0082fc841121844b8b96a6e3e42f20f9816ee8b47",
+      "sha256": "edbe05a8cfb7b057de67b76b2281108418a5985a0df62f0e4a8ced4fa71f3b8a",
       "spec_version": "2.69",
       "src": "tools/templates/whats-new.html"
     },
@@ -2008,7 +2379,7 @@
     {
       "path": ".gitattributes",
       "category": "skeleton",
-      "sha256": "de9a2a4ca809da0b3e9ab2b300544839bc30a3c96c9925032496e0853903ba2b",
+      "sha256": "f847f6fe7c232e41a6d5b80c618e26425309e39dcaf2b3dbb8e9f6b0da40688e",
       "spec_version": "2.69",
       "src": "archive-template/.gitattributes"
     },
@@ -2065,7 +2436,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "29f3ca3a0ebadc678c0725bf818b083af39888b4a9458342b8b774a76309b032",
+      "sha256": "9ed48d13395ff35f8bfc82e4bbe03ddaba6e33d3e2e60de842dd5533a50ff78a",
       "spec_version": "2.69"
     },
     {
@@ -2114,7 +2485,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "4184b8246065e672a5c57e3ca9c6c5b59c9bef2e276b20e67f72b21dc12aee0b",
+      "sha256": "0becb5f843e92593b59c5ba3c03af9735406c3d3bfa42922dbcfc9b3562a6e98",
       "spec_version": "2.69",
       "src": "TOOLING.md"
     },

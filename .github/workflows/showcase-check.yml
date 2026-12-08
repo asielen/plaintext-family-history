@@ -80,9 +80,10 @@ jobs:
       - name: Fail if generated media or font files are untracked or deleted
         run: |
           # Binary contents are ignored above, but the *presence* of every
-          # derivative, and of every drawn picture for a person with no photo
-          # (assets/placeholders: `git diff` above does not see a new,
-          # untracked file), must be tracked. Otherwise a PR could reference a new
+          # derivative, of every drawn picture for a person with no photo
+          # (assets/placeholders) and of every drawn symbol a page shows
+          # (assets/symbols) must be tracked: `git diff` above does not see a
+          # new, untracked file. Otherwise a PR could reference a new
           # `media/foo.jpg` without committing the file and CI would pass with
           # broken images. Filter porcelain output to only added-but-untracked
           # (`??`) and deleted (` D`, `D `, `AD`, `RD`) entries: a re-encoded
@@ -91,7 +92,7 @@ jobs:
           presence=$(git status --porcelain -- \
                        example-archive/generated/site/media \
                        example-archive/generated/site/assets/fonts \
-                       example-archive/generated/site/assets/placeholders \
+                       example-archive/generated/site/assets/placeholders                        example-archive/generated/site/assets/symbols \
                        | grep -E '^(\?\?| D|D |AD|RD)' || true)
           if [ -n "$presence" ]; then
             echo "::error::Showcase media/font presence changed - files were added or removed without committing:"

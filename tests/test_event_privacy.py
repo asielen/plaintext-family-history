@@ -568,7 +568,7 @@ class SiteEventPageTests(_BuiltSite):
 
     def test_01_full_page_for_an_event_of_the_dead(self) -> None:
         page = self.event_page(E1)
-        self.assertIn('<h1>Hartley-Cole wedding</h1>', page)
+        self.assertRegex(page, r'<h1(?: class="has-symbol")?>(?:<img class="page-symbol[^>]*>)?Hartley-Cole wedding</h1>')
         self.assertIn(f'href="../persons/{THOMAS}.html">Thomas Hartley</a>', page)
         self.assertIn(f'href="../persons/{MARGARET}.html">Margaret Cole</a>', page)
         self.assertIn('married', page)

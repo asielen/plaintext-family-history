@@ -2,7 +2,7 @@
 {% block title %}Where the records differ - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="records-differ">
-  <h1>Where the records differ</h1>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Where the records differ</h1>
   {% if people %}
   <p>On these facts the family's records give different answers, and which one is right is not settled yet. If you know, or have a paper, a photo or a family story that bears on it, please say so.</p>
   {% for p in people %}

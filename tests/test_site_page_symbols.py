@@ -1,0 +1,563 @@
+"""test_site_page_symbols.py: small drawn symbols on the family site.
+
+What a relative sees: the People page opens with a small framed charm in the
+margin beside its title, a census page with a census tag, and Thomas Edward
+Hartley's timeline with a star beside his birth and two rings beside his
+wedding; his Key facts show the same star beside "Born". The home page has a
+curtain over its welcome. The symbols are decoration: the page still says
+what it is in words, a screen reader skips them, a title wraps exactly as it
+would without them, a phone gets none and paper gets none. Only the drawings
+a build's pages show are copied into the site (docs/DESIGN.md, "Symbols";
+TOOLING §12).
+"""
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_site import ROOT, _Base, site  # noqa: E402
+from test_site_person_extras import REG, THOMAS, _Person, _roles_panel  # noqa: E402
+
+SYMBOLS = ROOT / 'design' / 'symbols'
+TEMPLATES = ROOT / 'tools' / 'templates'
+STYLES = ROOT / 'design' / 'styles.css'
+
+PAGE_KINDS = ('home', 'person', 'family', 'source', 'place', 'event', 'story', 'photo',
+              'gallery', 'map', 'graves', 'trees', 'questions', 'discoveries', 'on-this-day',
+              'what-s-new', 'search', 'numbers', 'surnames')
+RECORD_KINDS = ('census', 'birth-marriage-death', 'letter', 'newspaper', 'photograph',
+                'interview', 'gravestone', 'book', 'will-or-deed', 'church-record',
+                'passenger-list', 'military', 'proof-argument', 'keepsake', 'other')
+MARKS = ('born', 'baptised', 'married', 'moved', 'sailed', 'worked', 'counted', 'served',
+         'died', 'buried', 'studied', 'joined')
+RULES = ('beads', 'contour', 'lights', 'moons', 'stitch')
+
+# An <img> that a screen reader skips (empty alt text and aria-hidden), with
+# the width and height that save its room before the file loads.
+DECORATION = (r'<img class="{cls}" src="([^"]+)" width="(\d+)" height="(\d+)" '
+              r'alt="" aria-hidden="true">')
+# A page's charm, or a source's record tag.
+PAGE_SYMBOL = r'page-symbol(?: record-tag)?'
+
+
+def _symbol_src(html: str, cls: str) -> list[str]:
+    return [m[0] for m in re.findall(DECORATION.format(cls=cls), html)]
+
+
+def _symbol_size(html: str, cls: str) -> list[tuple[int, int]]:
+    return [(int(w), int(h)) for _src, w, h in re.findall(DECORATION.format(cls=cls), html)]
+
+
+def _css() -> str:
+    """The stylesheet without its comments."""
+    return re.sub(r'/\*.*?\*/', '', STYLES.read_text(encoding='utf-8'), flags=re.S)
+
+
+def _media_blocks(css: str, query: str) -> list[str]:
+    """The text inside every `@media {query} { ... }` block, braces matched."""
+    blocks = []
+    for m in re.finditer(re.escape(f'@media {query}'), css):
+        open_at = css.index('{', m.end())
+        depth = 0
+        for i in range(open_at, len(css)):
+            depth += {'{': 1, '}': -1}.get(css[i], 0)
+            if depth == 0:
+                blocks.append(css[open_at + 1:i])
+                break
+    return blocks
+
+
+def _outside_media(css: str) -> str:
+    """The stylesheet's rules that apply at every width (no @media)."""
+    out, depth, i = [], 0, 0
+    for m in re.finditer(r'@media[^{]*\{', css):
+        if m.start() < i:
+            continue
+        out.append(css[i:m.start()])
+        depth, j = 1, m.end()
+        while depth:
+            depth += {'{': 1, '}': -1}.get(css[j], 0)
+            j += 1
+        i = j
+    out.append(css[i:])
+    return ''.join(out)
+
+
+class ShippedFilesTests(unittest.TestCase):
+
+    def test_all_fifty_two_drawings_ship_with_the_tools(self):
+        want = ({f'page-{k}.svg' for k in PAGE_KINDS} | {f'record-{k}.svg' for k in RECORD_KINDS}
+                | {f'mark-{k}.svg' for k in MARKS} | {f'rule-{k}.svg' for k in RULES}
+                | {'curtain.svg'})
+        self.assertEqual(len(want), 52)
+        self.assertEqual({f.name for f in SYMBOLS.iterdir()}, want)
+        # Every one ships into an archive with the tools.
+        import json
+        manifest = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))
+        listed = {p.rsplit('/', 1)[-1] for p in json.dumps(manifest).split('"')
+                  if p.startswith('design/symbols/')}
+        self.assertEqual(listed, want)
+
+    def test_no_drawing_has_a_line_ending(self):
+        # An archive kept in git on Windows would otherwise get CRLF on
+        # checkout, the file's checksum would stop matching the manifest, and
+        # every `fha update-tools` would back up all of them as "edited". With
+        # no line ending at all, no checkout can rewrite one.
+        for folder in (SYMBOLS, ROOT / 'design' / 'placeholders'):
+            for f in folder.iterdir():
+                with self.subTest(f.name):
+                    data = f.read_bytes()
+                    self.assertNotIn(b'\n', data)
+                    self.assertNotIn(b'\r', data)
+
+    def test_the_drawings_carry_no_words_and_no_script(self):
+        # The page says what it is in words; the drawing adds none.
+        for f in SYMBOLS.iterdir():
+            text = f.read_text(encoding='utf-8')
+            with self.subTest(f.name):
+                self.assertTrue(text.startswith('<svg'))
+                self.assertNotIn('<script', text)
+                self.assertNotIn('<text', text)
+                self.assertNotIn('<a ', text)
+
+    def test_every_symbol_the_tools_name_ships(self):
+        named = (set(site._PAGE_SYMBOLS.values()) | set(site._RECORD_TAGS.values())
+                 | set(site._CLAIM_TYPE_MARKS.values()) | set(site._EVENT_KIND_MARKS.values())
+                 | {'record-passenger-list', 'curtain'})
+        for stem in named:
+            self.assertTrue((SYMBOLS / f'{stem}.svg').is_file(), stem)
+
+    def test_every_page_symbol_has_a_kind_of_page(self):
+        # The home page's drawing is its curtain; a photo's page has the
+        # photo beside its title. Both charms ship for later use.
+        self.assertEqual({v for v in site._PAGE_SYMBOLS.values()},
+                         {f'page-{k}' for k in PAGE_KINDS if k not in ('home', 'photo')})
+
+    def test_which_pages_have_no_charm(self):
+        # A person's own page: beside a portrait the framed figure reads as a
+        # missing photo. The home page has its curtain; a photo page its
+        # photo; dates.html is a note on how dates are written.
+        for template in ('person.html', 'index.html', 'photo.html', 'dates.html'):
+            self.assertNotIn(template, site._PAGE_SYMBOLS)
+            self.assertNotIn('_page_symbol.html', (TEMPLATES / template).read_text(encoding='utf-8'))
+
+    def test_every_template_named_draws_its_symbol(self):
+        for template in site._PAGE_SYMBOLS:
+            text = (TEMPLATES / template).read_text(encoding='utf-8')
+            with self.subTest(template):
+                # The title's first child: one anchor on every page, whether
+                # or not a kind line sits above the title.
+                # The title is marked when, and only when, a charm is drawn.
+                self.assertIn('<h1{% if page_symbol %} class="has-symbol"{% endif %}>'
+                              '{% include "_page_symbol.html" %}', text)
+        partial = (TEMPLATES / '_page_symbol.html').read_text(encoding='utf-8')
+        self.assertIn('width="{{ page_symbol.width }}" height="{{ page_symbol.height }}" '
+                      'alt="" aria-hidden="true">', partial)
+
+    def test_the_differ_page_and_the_old_family_names_page(self):
+        self.assertEqual(site._PAGE_SYMBOLS['records-differ.html'], 'page-questions')
+        self.assertEqual(site._PAGE_SYMBOLS['surnames-moved.html'], 'page-surnames')
+
+
+class RecordTagTests(unittest.TestCase):
+    """A source page's tag, from SPEC §14's source_type vocabulary."""
+
+    def test_each_source_type_with_a_tag(self):
+        for source_type, tag in (
+                ('census', 'census'), ('vital-record', 'birth-marriage-death'),
+                ('newspaper', 'newspaper'), ('photo', 'photograph'),
+                ('interview', 'interview'), ('letter', 'letter'),
+                ('military-record', 'military'), ('land-record', 'will-or-deed'),
+                ('probate', 'will-or-deed'), ('directory', 'book'), ('book', 'book'),
+                ('artifact', 'keepsake'), ('proof-argument', 'proof-argument'),
+                ('other', 'other')):
+            self.assertEqual(site.record_tag(source_type), f'record-{tag}', source_type)
+
+    def test_a_type_with_no_tag_falls_back_to_the_source_symbol(self):
+        for source_type in ('dna', 'website', 'ephemera', '', None, 'scrapbook'):
+            self.assertEqual(site.record_tag(source_type), 'page-source', source_type)
+
+    def test_an_immigration_record_gets_the_passenger_list(self):
+        # SPEC §14: a passenger list is `other` with `subtype: immigration`.
+        self.assertEqual(site.record_tag('other', 'immigration'), 'record-passenger-list')
+        self.assertEqual(site.record_tag('Other', ' Immigration '), 'record-passenger-list')
+        self.assertEqual(site.record_tag('other', 'campaign card'), 'record-other')
+        self.assertEqual(site.record_tag('census', 'immigration'), 'record-census')
+
+    def test_case_does_not_matter(self):
+        self.assertEqual(site.record_tag(' Census '), 'record-census')
+
+
+class TimelineMarkTests(unittest.TestCase):
+
+    def test_each_claim_type_with_a_mark(self):
+        for claim_type, mark in (
+                ('birth', 'born'), ('baptism', 'baptised'), ('marriage', 'married'),
+                ('immigration', 'sailed'), ('occupation', 'worked'),
+                ('census', 'counted'), ('military', 'served'), ('death', 'died'),
+                ('burial', 'buried'), ('education', 'studied')):
+            self.assertEqual(site.timeline_mark(claim_type), f'mark-{mark}', claim_type)
+
+    def test_other_claim_types_keep_the_bullet(self):
+        # A residence says where someone lived, not that they moved there.
+        for claim_type in ('residence', 'relationship', 'event', 'note', 'name', 'divorce',
+                           '', None):
+            self.assertIsNone(site.timeline_mark(claim_type), claim_type)
+
+    def test_a_relationship_line_reads_the_roles_rule(self):
+        # A lodge membership and a job tie show the pictures Roles shows.
+        pid, org = 'p-1', 'p-2'
+        self.assertEqual(site.relationship_role_key('member-of', [(pid, 'member')], pid), 'member')
+        self.assertEqual(site.relationship_role_key('Member-of', [(pid, None)], pid), 'member')
+        self.assertEqual(site.relationship_role_key(
+            'employer', [(org, 'employer'), (pid, 'employee')], pid), 'occupation')
+        self.assertIsNone(site.relationship_role_key(
+            'employer', [(pid, 'employer'), (org, 'employee')], pid))
+        self.assertIsNone(site.relationship_role_key('parent-child', [(pid, 'child')], pid))
+        self.assertEqual(site.timeline_mark('relationship', role_key='member'), 'mark-joined')
+        self.assertEqual(site.timeline_mark('relationship', role_key='occupation'), 'mark-worked')
+        self.assertIsNone(site.timeline_mark('relationship', role_key=None))
+
+    def test_an_event_line_reads_the_event_kind(self):
+        self.assertEqual(site.timeline_mark(event_kind='wedding'), 'mark-married')
+        self.assertEqual(site.timeline_mark(event_kind='Baptism'), 'mark-baptised')
+        self.assertEqual(site.timeline_mark(event_kind='voyage'), 'mark-sailed')
+        self.assertEqual(site.timeline_mark(event_kind='funeral'), 'mark-buried')
+        self.assertIsNone(site.timeline_mark(event_kind='reunion'))
+        self.assertIsNone(site.timeline_mark(event_kind=''))
+
+
+class SitePageTests(_Base):
+
+    PID = 'p-de957bcda1'
+
+    def _copied(self) -> set[str]:
+        folder = self.out_dir / 'assets' / 'symbols'
+        return {f.name for f in folder.iterdir()} if folder.is_dir() else set()
+
+    def _seed_life(self):
+        self._seed_person(self.PID, 'Thomas Edward Hartley', surname='Hartley')
+        self._seed_source('s-4f5f215e60', '1880 census, the Hartley household',
+                          source_type='census', people=(self.PID,))
+        self._seed_claim('c-aaaaaaaaa1', 's-4f5f215e60', 'birth', 'Thomas born about 1840',
+                         date_edtf='1840~', persons=(self.PID,))
+        self._seed_claim('c-aaaaaaaaa2', 's-4f5f215e60', 'relationship', 'Thomas is a son',
+                         date_edtf='1880', persons=(self.PID,))
+
+    def test_a_list_page_shows_its_charm_and_a_person_page_none(self):
+        self._seed_life()
+        self._run()
+        people = self._read('people.html')
+        self.assertEqual(_symbol_src(people, 'page-symbol'), ['assets/symbols/page-person.svg'])
+        # The title says it holds a charm in its own class, not through :has().
+        self.assertRegex(people, r'<h1 class="has-symbol"><img class="page-symbol" [^>]*>People</h1>')
+        self.assertEqual(_symbol_size(people, 'page-symbol'), [(37, 42)])
+        copied = self.out_dir / 'assets' / 'symbols' / 'page-person.svg'
+        self.assertEqual(copied.read_bytes(), (SYMBOLS / 'page-person.svg').read_bytes())
+        html = self._read(f'persons/{self.PID}.html')
+        self.assertNotIn('page-symbol', html)
+        self.assertIn('<h1>Thomas Edward Hartley</h1>', html)
+
+    def test_a_source_page_shows_its_record_tag_and_its_kind_in_words(self):
+        self._seed_life()
+        self._run()
+        html = self._read('sources/s-4f5f215e60.html')
+        self.assertEqual(_symbol_src(html, 'page-symbol record-tag'),
+                         ['../assets/symbols/record-census.svg'])
+        # Half as tall again as a page's charm.
+        self.assertEqual(_symbol_size(html, 'page-symbol record-tag'), [(48, 62)])
+        self.assertIn('<p class="page-kind">Source, Census</p>', html)
+
+    def test_a_source_type_with_no_tag_shows_the_source_symbol(self):
+        self._seed_person(self.PID, 'Thomas Edward Hartley', surname='Hartley')
+        self._seed_source('s-7k2m9q4w1e', 'A family web page', source_type='website',
+                          people=(self.PID,))
+        self._run()
+        html = self._read('sources/s-7k2m9q4w1e.html')
+        self.assertEqual(_symbol_src(html, 'page-symbol'), ['../assets/symbols/page-source.svg'])
+        self.assertEqual(_symbol_size(html, 'page-symbol'), [(37, 42)])
+
+    def test_a_passenger_list_shows_its_own_tag(self):
+        self._seed_person(self.PID, 'Thomas Edward Hartley', surname='Hartley')
+        self._seed_source(
+            's-ge9ac9h64p', 'Passenger list, 1866', source_type='other', people=(self.PID,),
+            frontmatter=('---\nid: s-ge9ac9h64p\ntitle: Passenger list, 1866\n'
+                         'source_type: other\nsubtype: immigration\ncitation: "A list."\n'
+                         '---\n\n## Claims\n'))
+        self._run()
+        html = self._read('sources/s-ge9ac9h64p.html')
+        self.assertEqual(_symbol_src(html, PAGE_SYMBOL),
+                         ['../assets/symbols/record-passenger-list.svg'])
+
+    def test_timeline_lines_with_an_event_get_its_mark(self):
+        self._seed_life()
+        self._run()
+        timeline = self._timeline_part(self._read(f'persons/{self.PID}.html'))
+        born = re.search(r'<li class="tl-marked">' + DECORATION.format(cls='tl-mark')
+                         + r'1840~ - birth:', timeline)
+        self.assertIsNotNone(born, timeline)
+        self.assertEqual(born.group(1), '../assets/symbols/mark-born.svg')
+        self.assertEqual(_symbol_size(timeline, 'tl-mark'), [(15, 15)])
+        # A relationship has no mark and keeps its plain bullet.
+        self.assertIn('<li>1880 - relationship:', timeline)
+        self.assertEqual(len(_symbol_src(timeline, 'tl-mark')), 1)
+
+    def test_a_residence_line_keeps_its_bullet(self):
+        self._seed_life()
+        self._seed_source('s-ea61339378', 'A letter from Fairview', source_type='letter',
+                          people=(self.PID,))
+        self._seed_claim('c-aaaaaaaaa3', 's-ea61339378', 'residence', 'Thomas lived in Fairview',
+                         date_edtf='1885', place_text='Fairview', persons=(self.PID,))
+        self._run()
+        timeline = self._timeline_part(self._read(f'persons/{self.PID}.html'))
+        self.assertIn('<li>1885 - residence:', timeline)
+        self.assertNotIn('mark-moved', timeline)
+
+    def test_key_facts_show_the_timelines_marks(self):
+        # One picture per idea: "Born" in Key facts has the star his birth
+        # line has, not a second drawing of the same thing.
+        self._seed_life()
+        self._run()
+        html = self._read(f'persons/{self.PID}.html')
+        facts = html.split('id="key-facts"', 1)[1].split('</dl>', 1)[0]
+        self.assertIn('<img class="icon icon-mark" src="../assets/symbols/mark-born.svg" '
+                      'width="18" height="18" alt="" aria-hidden="true">Born</dt>', facts)
+        self.assertNotIn('icon-born', facts)
+
+    def test_a_places_key_facts_keep_line_icons_throughout(self):
+        # A place's rows (who was here, places within, its events) are not
+        # life events: no drawn mark among the line icons, whatever row a
+        # later build adds.
+        text = (TEMPLATES / 'place.html').read_text(encoding='utf-8')
+        self.assertIn('{% call key_facts(place.facts) %}', text)
+        self.assertNotIn('key_facts(place.facts, symbol)', text)
+
+    def test_the_home_page_has_the_curtain_and_no_charm(self):
+        self._seed_life()
+        self._run()
+        html = self._read('index.html')
+        self.assertEqual(_symbol_src(html, 'home-curtain'), ['assets/symbols/curtain.svg'])
+        self.assertEqual(_symbol_size(html, 'home-curtain'), [(520, 82)])
+        self.assertNotIn('page-symbol', html)
+        # It hangs over the welcome column, clear of the featured ancestor.
+        welcome = html.split('<div class="home-welcome">', 1)[1]
+        self.assertLess(welcome.index('home-curtain'), welcome.index('<h1'))
+
+    def test_index_pages_show_what_they_list(self):
+        self._seed_life()
+        self._run()
+        for page, stem in (('people.html', 'page-person'), ('sources.html', 'page-source'),
+                           ('places.html', 'page-place'), ('discoveries.html', 'page-discoveries'),
+                           ('records-differ.html', 'page-questions'),
+                           ('surnames/index.html', 'page-surnames')):
+            with self.subTest(page):
+                prefix = '../' if '/' in page else ''
+                self.assertEqual(_symbol_src(self._read(page), 'page-symbol'),
+                                 [f'{prefix}assets/symbols/{stem}.svg'])
+        self.assertNotIn('page-symbol', self._read('dates.html'))
+
+    def test_only_the_symbols_the_pages_show_are_copied(self):
+        self._seed_life()
+        self._run()
+        copied = self._copied()
+        self.assertIn('mark-born.svg', copied)
+        self.assertIn('record-census.svg', copied)
+        # Nothing here is a letter, a death or a voyage, and no page draws
+        # a rule.
+        for name in ('record-letter.svg', 'mark-died.svg', 'mark-sailed.svg', 'rule-beads.svg',
+                     'rule-moons.svg'):
+            self.assertNotIn(name, copied)
+        # Every copied drawing is shown on some page.
+        pages = ''.join(p.read_text(encoding='utf-8') for p in self.out_dir.rglob('*.html'))
+        for name in copied:
+            self.assertIn(f'assets/symbols/{name}', pages, name)
+
+    def test_a_transcripts_rule_is_a_plain_line(self):
+        # A transcript is evidence: its `---` is a plain rule, not a drawing.
+        self._seed_person(self.PID, 'Thomas Edward Hartley', surname='Hartley')
+        self._run()
+        self.assertIn('<hr>', site._transcript_to_html('Page one\n\n---\n\nPage two')[0])
+        css = _css()
+        self.assertNotIn('url(symbols/', css)
+        self.assertRegex(_outside_media(css),
+                         r'(?m)^hr \{ border: none; border-top: 1px solid var\(--rule\);')
+        self.assertFalse((self.out_dir / 'assets' / 'symbols').is_dir()
+                         and any((self.out_dir / 'assets' / 'symbols').glob('rule-*')))
+
+
+class RolesMarkTests(_Person):
+
+    def test_roles_show_the_timelines_marks(self):
+        # Every row under Roles carries a drawn mark, so the list never mixes
+        # drawings with line icons: his work, service, schooling and lodge.
+        self.thomas('roles')
+        self._seed_claim('c-1000000001', REG, 'occupation', 'bookkeeper', persons=(THOMAS,),
+                         date_edtf='1874')
+        self._seed_claim('c-1000000004', REG, 'military', 'Private, Co. K', persons=(THOMAS,),
+                         date_edtf='1862')
+        self._seed_claim('c-1000000005', REG, 'education', 'Fairview Academy',
+                         persons=(THOMAS,), date_edtf='1855')
+        self._seed_claim('c-1000000003', REG, 'relationship', 'Member, Fairview Lodge No. 12',
+                         persons=(THOMAS,), date_edtf='1882', subtype='member-of',
+                         roles={THOMAS: 'member'})
+        self._run()
+        panel = _roles_panel(self.page())
+        for stem, kind in (('mark-worked', 'Occupation'), ('mark-served', 'Military'),
+                           ('mark-studied', 'Education'), ('mark-joined', 'Membership')):
+            self.assertIn(f'<span class="role-kind"><img class="icon icon-mark" '
+                          f'src="../assets/symbols/{stem}.svg" width="18" height="18" alt="" '
+                          f'aria-hidden="true">{kind}</span>', panel)
+        self.assertNotIn('<svg', panel)
+
+    def test_a_membership_and_a_job_tie_show_one_picture_on_the_timeline(self):
+        # The lodge line on his timeline carries the badge his Roles row
+        # shows, and the railroad job the briefcase: one event, one picture.
+        self.thomas('roles')
+        self._seed_claim('c-1000000003', REG, 'relationship', 'Member, Fairview Lodge No. 12',
+                         persons=(THOMAS,), date_edtf='1882', subtype='member-of',
+                         roles={THOMAS: 'member'})
+        self._seed_claim('c-1000000010', REG, 'relationship', 'Worked for the railroad',
+                         persons=(THOMAS,), date_edtf='1870', subtype='employee',
+                         roles={THOMAS: 'employee'})
+        self._seed_claim('c-1000000011', REG, 'relationship', 'Son of the household',
+                         persons=(THOMAS,), date_edtf='1860', subtype='parent-child',
+                         roles={THOMAS: 'child'})
+        self._run()
+        page = self.page()
+        timeline = self._timeline_part(page)
+        mark = DECORATION.format(cls='tl-mark')
+        for stem, line in (('mark-joined', '1882 - relationship: Member, Fairview Lodge'),
+                           ('mark-worked', '1870 - relationship: Worked for the railroad')):
+            with self.subTest(stem):
+                found = re.search(r'<li class="tl-marked">' + mark + re.escape(line), timeline)
+                self.assertIsNotNone(found, timeline)
+                self.assertEqual(found.group(1), f'../assets/symbols/{stem}.svg')
+                self.assertIn(f'src="../assets/symbols/{stem}.svg"', _roles_panel(page))
+        # A family tie is no role and keeps its bullet.
+        self.assertIn('<li>1860 - relationship: Son of the household', timeline)
+
+
+def _print_blocks(css: str) -> list[str]:
+    """The text inside every `@media print { ... }` block, braces matched."""
+    return _media_blocks(css, 'print')
+
+
+class StylesheetTests(unittest.TestCase):
+
+    def test_the_symbols_stay_off_paper(self):
+        from test_site_print import _hidden_selectors
+        css = STYLES.read_text(encoding='utf-8')
+        hidden = [s for b in _print_blocks(css) for s in _hidden_selectors(b)]
+        for selector in ('.page-symbol', '.tl-mark', '.home-curtain'):
+            self.assertIn(selector, hidden)
+        # A handout's Key facts and Roles keep their marks, like the line
+        # icons they stand in for.
+        self.assertNotIn('.icon-mark', hidden)
+        self.assertFalse(any('icon-mark' in s for s in hidden))
+
+    def test_a_mark_prints_in_ink_from_a_dark_screen(self):
+        # Printing from a screen set to dark: the paper is white, so a Key
+        # facts or Roles mark must not stay turned light.
+        css = _css()
+        printed = ''.join(_print_blocks(css))
+        self.assertRegex(printed, r'(?m)^\s*\.icon-mark \{ filter: none !important; \}')
+        # The turning-light rules are for a screen only.
+        for block in _media_blocks(css, '(prefers-color-scheme: dark)'):
+            self.assertNotIn('icon-mark', block)
+            self.assertNotIn('tl-mark', block)
+        self.assertEqual(len(_media_blocks(css, 'screen and (prefers-color-scheme: dark)')), 1)
+
+    def test_charm_and_curtain_show_only_on_a_wide_screen(self):
+        # Off on a phone, a narrow window or with large text (rem, so text
+        # size counts); on a wide screen they hang in room no words use.
+        css = _css()
+        everywhere = _outside_media(css)
+        # From where the sheet's side padding (5vw, up to 4rem) is full: the
+        # 3rem tag, its 0.5rem gap and 0.5rem of paper beside it.
+        wide = ''.join(_media_blocks(css, '(min-width: 80rem)'))
+        self.assertIn('padding: var(--space-6) clamp(1rem, 5vw, 4rem) var(--space-7)', css)
+        self.assertNotIn('(min-width: 75rem)', css)
+        for cls in ('.page-symbol', '.home-curtain'):
+            with self.subTest(cls):
+                self.assertRegex(everywhere, r'(?m)^' + re.escape(cls) + r' \{ display: none; \}')
+                rule = re.search(r'(?m)^\s*' + re.escape(cls) + r' \{([^}]*)\}', wide).group(1)
+                self.assertIn('display: block', rule)
+                self.assertIn('position: absolute', rule)
+                # Nowhere else is it shown.
+                for block_rule in re.findall(re.escape(cls) + r'[^{,]*\{([^}]*)\}', everywhere):
+                    self.assertNotRegex(block_rule, r'display: (?!none)')
+
+    def test_the_charm_hangs_in_the_margin_beside_the_title(self):
+        css = _css()
+        wide = ''.join(_media_blocks(css, '(min-width: 80rem)'))
+        # The template marks the title; no :has(), which older browsers lack.
+        self.assertRegex(wide, r'h1\.has-symbol \{ position: relative; \}')
+        self.assertNotIn(':has(', css.split('.page-symbol { display: none; }', 1)[1]
+                         .split('.cite-copy', 1)[0])
+        rule = re.search(r'\.page-symbol \{([^}]*)\}', wide).group(1)
+        # Left of the title by a gap, centred on its first line, full size.
+        self.assertIn('right: calc(100% + var(--space-2))', rule)
+        self.assertIn('top: calc((1lh - var(--charm-h)) / 2)', rule)
+        self.assertIn('width: 2.6rem', rule)
+        self.assertIn('--charm-h: 2.6rem', rule)
+        self.assertIn('object-fit: contain', rule)
+        tag = re.search(r'\.page-symbol\.record-tag \{([^}]*)\}', wide).group(1)
+        self.assertIn('--charm-h: 3.9rem', tag)
+        self.assertIn('width: 3rem', tag)
+        self.assertIn('top: 0', tag)
+        # No second rule nudges it on pages with a kind line.
+        self.assertNotIn('.page-kind + .page-symbol', css)
+
+    def test_the_curtain_hangs_from_the_titles_left_edge(self):
+        wide = ''.join(_media_blocks(_css(), '(min-width: 80rem)'))
+        rule = re.search(r'\.home-curtain \{([^}]*)\}', wide).group(1)
+        self.assertIn('left: 0', rule)
+        self.assertNotIn('transform', rule)
+        self.assertIn('width: min(32.5rem, 100%)', rule)
+
+    def test_a_timeline_mark_sits_in_the_bullets_place(self):
+        rule = re.search(r'(?m)^\.tl-mark \{([^}]*)\}', _outside_media(_css())).group(1)
+        self.assertIn('position: absolute', rule)
+        self.assertIn('width: 0.9em', rule)
+        self.assertIn('height: 0.9em', rule)
+
+    def test_marks_are_turned_light_on_a_dark_screen(self):
+        dark = ''.join(_media_blocks(_css(), 'screen and (prefers-color-scheme: dark)'))
+        for cls in ('.tl-mark', '.icon-mark', '.home-curtain'):
+            self.assertRegex(dark, re.escape(cls) + r'[^{]*\{ filter: invert\(1\)')
+        # A charm keeps its colours, with a thin light edge for its outline.
+        self.assertRegex(dark, r'\.page-symbol \{\s*filter: drop-shadow\(0 0 0\.5px var\(--ink-soft\)\) '
+                               r'drop-shadow\(0 0 0\.5px var\(--ink-soft\)\); \}')
+
+
+class QuickRebuildTests(unittest.TestCase):
+    """`fha site --changed` on a copy of example-archive (test_site_changed)."""
+
+    def test_a_tag_no_page_shows_any_more_is_dropped(self):
+        from test_site_changed import _ArchiveCase
+
+        class Case(_ArchiveCase):
+            def runTest(self):
+                tag = self.out / 'assets' / 'symbols' / 'record-proof-argument.svg'
+                self.assertTrue(tag.is_file())
+                # Thomas's wedding line carries the wedding's mark.
+                thomas = (self.out / 'persons' / 'p-de957bcda1.html').read_text(encoding='utf-8')
+                self.assertIn('<li class="tl-event tl-marked"><img class="tl-mark" '
+                              'src="../assets/symbols/mark-married.svg"', thomas)
+                self.edit('sources/proofs/thomas-hartley-parentage_s-3p8v6n0d5t.md',
+                          'source_type: proof-argument', 'source_type: other')
+                self.changed_build()
+                self.assertFalse(tag.exists())
+                self.assert_matches_full()
+
+        result = unittest.TestResult()
+        Case().run(result)
+        self.assertEqual(result.errors + result.failures, [])
+
+
+if __name__ == '__main__':
+    unittest.main()

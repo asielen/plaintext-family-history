@@ -86,6 +86,19 @@ class FamilyGroupTests(_Base):
         self.assertIn('href="p-cccccccccc_p-jjjjjjjjjj.html">With Harriet Webb', page)
         self.assertIn('Last updated 4 March 2026.', page)
 
+    def test_married_shows_the_rings_the_person_pages_show(self):
+        # The marriage's own page draws "Married" with the two rings his and
+        # her Key facts and timeline lines show, not a second picture of it.
+        self._couple()
+        self._run(linked=False)
+        facts = self._read(PAGE).split('<dl class="summary family-facts">', 1)[1].split('</dl>', 1)[0]
+        self.assertIn('<dt><img class="icon icon-mark" src="../assets/symbols/mark-married.svg" '
+                      'width="18" height="18" alt="" aria-hidden="true">Married</dt>', facts)
+        self.assertNotIn('icon-married', facts)
+        # Children has no drawn mark and keeps its line icon.
+        self.assertRegex(facts, r'<dt><svg class="icon icon-people"[^>]*>.*?</svg>Children</dt>')
+        self.assertTrue((self.out_dir / 'assets' / 'symbols' / 'mark-married.svg').is_file())
+
     def test_the_sheet_links_the_family_in_a_chart(self):
         self._couple()
         self._run(linked=False)
@@ -102,7 +115,7 @@ class FamilyGroupTests(_Base):
             self.assertNotIn(leak, page)
         # Calvin and the grown daughter's Private row: two children, the
         # little boy and the by-request son not counted.
-        self.assertRegex(page, r'<dt>Children</dt>\s*<dd>2</dd>')
+        self.assertRegex(page, r'<dt>(?:<svg[^>]*><path[^>]*/></svg>)?Children</dt>\s*<dd>2</dd>')
         self.assertEqual(page.count('<span class="ftree-private">Private</span></td>'), 1)
         self._run(linked=True)
         page = self._read(PAGE)
@@ -274,7 +287,7 @@ class FamilyGroupTests(_Base):
         self._run(linked=False)
         page = self._read(PAGE)
         self.assertNotIn('Warren Hartley', page)
-        self.assertRegex(page, r'<dt>Children</dt>\s*<dd>0</dd>')
+        self.assertRegex(page, r'<dt>(?:<svg[^>]*><path[^>]*/></svg>)?Children</dt>\s*<dd>0</dd>')
 
     def test_parents_family_link_goes_up_a_generation(self):
         self._couple()

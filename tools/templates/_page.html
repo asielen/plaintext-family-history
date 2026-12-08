@@ -5,8 +5,11 @@
 
     crumbs(items)          the trail above the page type: [{'label', 'href'}],
                            a crumb with no href is plain words
-    key_facts(rows)        "Key facts" over a dl.summary of [{'label', 'html'}],
-                           each label with its icon; a caller block adds rows
+    key_facts(rows, symbol)
+                           "Key facts" over a dl.summary of [{'label', 'html'}],
+                           each label with its icon, or a life event's drawn
+                           mark (pass the page's `symbol`); a caller block
+                           adds rows
     page_menu(items)       the page's own menu, [(anchor, label)], drawn only
                            when it lists three sections or more
     photo_strip(photos, gallery, alt)
@@ -14,7 +17,7 @@
     sources_list(sources)  the numbered Sources list footnotes point into
     cite_line(title, site_title, last_updated)
                            how to cite the page, and when its facts were checked -#}
-{% from "_icons.html" import label_icon %}
+{% from "_icons.html" import label_mark %}
 
 {%- macro crumbs(items) -%}
 <nav class="crumbs" aria-label="Where this is">
@@ -24,11 +27,11 @@
 </nav>
 {%- endmacro %}
 
-{%- macro key_facts(rows) -%}
+{%- macro key_facts(rows, symbol=none) -%}
 <p class="facts-head" id="key-facts">Key facts</p>
 <dl class="summary">
   {%- for row in rows %}
-  <dt>{{ label_icon(row.label) }}{{ row.label }}</dt><dd>{{ row.html }}</dd>
+  <dt>{{ label_mark(row.label, symbol) }}{{ row.label }}</dt><dd>{{ row.html }}</dd>
   {%- endfor %}
   {%- if caller is defined %}{{ caller() }}{% endif %}
 </dl>

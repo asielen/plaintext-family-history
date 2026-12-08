@@ -13,6 +13,7 @@ Reuses the synthetic-index fixtures of tests/test_site_rings_calendar.py.
 """
 
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -105,7 +106,9 @@ class WallCalendarTests(_Base):
         # Nothing left to show, and nothing says how much was held back.
         self.assertIn('Nothing on file for June yet.', html)
         body = html.split('<main>', 1)[1].split('</main>', 1)[0]
-        self.assertNotRegex(body, r'(?i)left off|hidden|withheld|private|living')
+        # The words a reader sees, not the markup (a drawing's aria-hidden).
+        words = re.sub(r'<[^>]+>', ' ', body)
+        self.assertNotRegex(words, r'(?i)left off|hidden|withheld|private|living')
 
     def test_the_living_are_off_the_calendar_in_a_linked_preview_too(self):
         self.person(LIVE, 'Cleo Example', living='true')

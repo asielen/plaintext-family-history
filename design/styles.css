@@ -800,6 +800,58 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 .follow-play:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .page-kind { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0; }
 .page-kind + h1 { margin-top: var(--space-1); }
+
+/* Drawn symbols (design/symbols/; docs/DESIGN.md, "Symbols"). Decoration
+   only: each sits beside words that say the same thing, takes no room of its
+   own, and stays off paper.
+
+   A page's charm (or a source's record tag) is the title's first child and
+   hangs in the sheet's left margin beside the title's first line, so the
+   title wraps exactly as it would without it. Charms, tags and the home
+   page's curtain show only where the sheet's side padding is at its full
+   4rem: the widest symbol, the 3rem tag, plus its 0.5rem gap, plus 0.5rem of
+   paper to its left. The padding is 5vw up to 4rem, so that starts at 80rem;
+   in rem, so larger text hides them too. A charm is 2.6rem square, a tag
+   3rem by 3.9rem. The title that holds one is marked has-symbol by its
+   template, so its position does not depend on :has(). */
+.page-symbol { display: none; }
+@media (min-width: 80rem) {
+  h1.has-symbol { position: relative; }
+  .page-symbol { --charm-h: 2.6rem; display: block; position: absolute;
+                 right: calc(100% + var(--space-2)); top: calc((1lh - var(--charm-h)) / 2);
+                 width: 2.6rem; height: var(--charm-h);
+                 object-fit: contain; object-position: right center; }
+  /* The taller tag hangs from the top of the title's first line. */
+  .page-symbol.record-tag { --charm-h: 3.9rem; width: 3rem; top: 0; object-position: right top; }
+}
+/* A timeline line with a mark (born, married) shows it in the bullet's place:
+   its left edge where a bullet's is, so a long timeline keeps one clean edge. */
+.timeline li.tl-marked { list-style: none; position: relative; }
+.tl-mark { position: absolute; left: -1.08em; top: calc((1lh - 0.9em) / 2); width: 0.9em; height: 0.9em; }
+/* The curtain hangs from the top edge of the sheet over the home page's
+   welcome column, from the left edge its title and lede hang from, clear of
+   the featured ancestor beside it. */
+.home-welcome { position: relative; }
+.home-curtain { display: none; }
+@media (min-width: 80rem) {
+  .home-curtain { display: block; position: absolute; top: calc(-1 * var(--space-6)); left: 0;
+                  width: min(32.5rem, 100%); height: auto; pointer-events: none; }
+}
+@media screen and (prefers-color-scheme: dark) {
+  /* The marks and the curtain are drawn in dark ink; on the dark sheet they
+     are turned light, the red kept. A charm or tag keeps its colours and gets
+     a thin light edge, so its outline still reads. Screen only: paper is
+     white whatever the screen was set to, so a printed mark stays ink. */
+  :root:not([data-fha-light]) .tl-mark, :root:not([data-fha-light]) .icon-mark,
+  :root:not([data-fha-light]) .home-curtain { filter: invert(1) hue-rotate(180deg); }
+  :root:not([data-fha-light]) .page-symbol {
+    filter: drop-shadow(0 0 0.5px var(--ink-soft)) drop-shadow(0 0 0.5px var(--ink-soft)); }
+}
+@media print {
+  .page-symbol, .tl-mark, .home-curtain { display: none !important; }
+  .icon-mark { filter: none !important; }
+  .timeline li.tl-marked { list-style: disc; }
+}
 .cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }
 .cite-copied { color: var(--muted); font-style: italic; }
 /* A wide table scrolls sideways inside its own box rather than the page. */

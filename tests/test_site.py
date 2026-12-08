@@ -13278,7 +13278,7 @@ class TimelineFamilyRowsTests(_Base):
                          date_edtf='1890-04-02', persons=[G, self.M],
                          roles={G: 'deceased', self.M: 'informant'})
         tl = self._timeline()
-        line = re.search(r'<li>1890-04-02 - death:.*?</li>', tl, re.S).group(0)
+        line = re.search(r'<li[^>]*>(?:<img[^>]*>)?1890-04-02 - death:.*?</li>', tl, re.S).group(0)
         self.assertNotIn('tl-age', line)
         # Her own residence line still says how old she was.
         self.assertRegex(tl, r'lived in Fairview.*?aged 21 or 22')
@@ -13436,7 +13436,7 @@ class TimelineFamilyRowsTests(_Base):
         self._family()
         tl = self._timeline()
         self.assertRegex(tl, r'lived in Fairview.*?<span class="tl-age">aged 21 or 22</span>')
-        own_birth = re.search(r'<li>1871 - birth:.*?</li>', tl, re.S).group(0)
+        own_birth = re.search(r'<li[^>]*>(?:<img[^>]*>)?1871 - birth:.*?</li>', tl, re.S).group(0)
         self.assertNotIn('tl-age', own_birth)
 
     def test_half_sibling_word(self):
