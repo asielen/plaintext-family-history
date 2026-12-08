@@ -83,8 +83,8 @@ class DateWordingTests(unittest.TestCase):
     def test_an_open_bound_says_it_includes_its_day(self):
         for raw, words in (('[1880-09-30..]', 'on or after 30 September 1880'),
                            ('[..1880-09-30]', 'on or before 30 September 1880'),
-                           ('[1920..]', 'in or after 1920'),
-                           ('[..1880-03]', 'in or before March 1880'),
+                           ('[1920..]', 'after 1920'),
+                           ('[..1880-03]', 'before March 1880'),
                            ('[..1920]/1930', '1920 or earlier to 1930'),
                            ('1910/[1920..]', '1910 to 1920 or later')):
             with self.subTest(raw):
@@ -102,6 +102,9 @@ class DateWordingTests(unittest.TestCase):
         for raw in ('1850-21', '1850-02-30', '1950/1940'):
             with self.subTest(raw):
                 self.assertEqual(humanize_edtf(raw), raw)
+        # Lists and open intervals keep the shared reader's words.
+        self.assertEqual(humanize_edtf('[1870,1880]'), '1870 or 1880')
+        self.assertEqual(humanize_edtf('1920/..'), 'after 1920')
 
 
 class PlaceNoteStampTests(unittest.TestCase):

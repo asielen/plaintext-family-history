@@ -5474,6 +5474,11 @@ _MONTH_RANGE_RE = re.compile(r'(\d{4})-(\d{2})/(\d{4})-(\d{2})')
 _PLAIN_DATE_RE = re.compile(r'\d{4}(?:-\d{2}){0,2}')
 # "About, and not confirmed": `?~` and `~?` as typed, `%` as EDTF writes it.
 _BOTH_MARKS_RE = re.compile(r'(\d{4}(?:-\d{2}){0,2})(?:\?~|~\?|%)')
+# A date written as a calendar date, marks and all ("1850-21", "1850-02-30~"):
+# when it is not valid EDTF it is a slip, shown as typed. Lists and open
+# intervals (`[1870,1880]`, `1920/..`) are not this shape and keep the
+# shared reader's words.
+_CALENDAR_SHAPE_RE = re.compile(r'\d{4}(?:-\d{1,2}){0,2}[~?%]*')
 # One open side of SPEC §11's bracket convention: `[1880-09-30..]`, `[..1920]`.
 _OPEN_BOUND_RE = re.compile(r'\[(\.\.)?(\d{4}(?:-\d{2}){0,2})(\.\.)?\]')
 
@@ -5485,19 +5490,23 @@ def _humanize_edtf(edtf: str | None) -> str:
       - two months of one year read the way a person says them: the
         marriage notice that leaves it at "1871-02/1871-03" is "February or
         March 1871", and a longer stretch "February to May 1871";
-      - an open bound says it includes its day (SPEC §11): `[1880-09-30..]`
-        is "on or after 30 September 1880", `[..1920]` "in or before 1920";
+      - an open bound on a day says it includes that day (SPEC §11):
+        `[1880-09-30..]` is "on or after 30 September 1880" (a year or a
+        month keeps the shared "after 1920", "before March 1880"); in an
+        interval each open side reads "1920 or earlier", "1920 or later";
       - "about, not confirmed" (`1850?~`, `1850~?`, `1850%`) keeps both:
         "about 1850 (unconfirmed)";
-      - a date that is not valid EDTF (lint E014: "1850-21", "1850-02-30")
-        is shown as typed, never reworded into a date it does not say."""
+      - a calendar date that is not valid EDTF (lint E014: "1850-21",
+        "1850-02-30", "1950/1940") is shown as typed, never reworded into
+        a date it does not say."""
     raw = (edtf or '').strip()
     if not raw:
         return _lib_humanize_edtf(edtf)
     m = _BOTH_MARKS_RE.fullmatch(raw)
     if m and is_valid_edtf(m.group(1)):
         return f'about {_lib_humanize_edtf(m.group(1))} (unconfirmed)'
-    if not is_valid_edtf(raw):
+    if not is_valid_edtf(raw) and all(_CALENDAR_SHAPE_RE.fullmatch(part.strip())
+                                      for part in raw.split('/')):
         return raw
     m = _MONTH_RANGE_RE.fullmatch(raw)
     if m and m.group(1) == m.group(3):
@@ -5506,10 +5515,8 @@ def _humanize_edtf(edtf: str | None) -> str:
             word = ' or ' if hi == lo + 1 else ' to '
             return f'{_EDTF_MONTH_NAMES[lo]}{word}{_EDTF_MONTH_NAMES[hi]} {m.group(1)}'
     m = _OPEN_BOUND_RE.fullmatch(raw)
-    if m and bool(m.group(1)) != bool(m.group(3)):
-        side = 'before' if m.group(1) else 'after'
-        on = 'on' if m.group(2).count('-') == 2 else 'in'
-        return f'{on} or {side} {_lib_humanize_edtf(m.group(2))}'
+    if m and bool(m.group(1)) != bool(m.group(3)) and m.group(2).count('-') == 2:
+        return f'on or {"before" if m.group(1) else "after"} {_lib_humanize_edtf(m.group(2))}'
     if '/' in raw and '[' in raw:
         # An interval with an open side (`[..1900]/1910`): each side in
         # words ("1900 or earlier to 1910"), where the shared reader would
