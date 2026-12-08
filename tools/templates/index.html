@@ -36,7 +36,7 @@
         link inside a link is split apart by the browser. The picture and the
         name open the person's page; the line keeps its own links. -#}
     <div class="home-ancestor">
-      <a class="home-ancestor-photo-link" href="{{ fp.href }}" tabindex="-1" aria-hidden="true">{% if fp.portrait %}<img class="home-ancestor-photo" src="{{ fp.portrait }}" alt="">{% else %}<span class="home-ancestor-photo home-ancestor-none">No photo yet</span>{% endif %}</a>
+      <a class="home-ancestor-photo-link" href="{{ fp.href }}" tabindex="-1" aria-hidden="true">{% if fp.portrait %}<img class="home-ancestor-photo" src="{{ fp.portrait }}" alt="">{% elif fp.placeholder %}<img class="home-ancestor-photo portrait-placeholder" src="{{ fp.placeholder }}" alt="">{% else %}<span class="home-ancestor-photo home-ancestor-none">No photo yet</span>{% endif %}</a>
       <div class="home-ancestor-text">
         <span class="page-kind">Featured ancestor</span>
         <a class="home-ancestor-name" href="{{ fp.href }}">{{ fp.name }}{% if fp.years %}, {{ fp.years }}{% endif %}</a>
