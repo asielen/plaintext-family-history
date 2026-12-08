@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/records-to-get/SKILL.md",
       "category": "operating",
-      "sha256": "a95d71f875253fae920a66daa48b1041f02de88f8b5d33c39a99a0201dff2dca",
+      "sha256": "49ab489dc7bd528f16c504482da2c240e9c92fcf559ab6024b8d6d3bef24ecd0",
       "spec_version": "2.66",
       "src": ".claude/skills/records-to-get/SKILL.md"
     },
@@ -286,7 +286,7 @@
     {
       "path": ".claude/skills/records-to-get/SKILL.md",
       "category": "operating",
-      "sha256": "a95d71f875253fae920a66daa48b1041f02de88f8b5d33c39a99a0201dff2dca",
+      "sha256": "49ab489dc7bd528f16c504482da2c240e9c92fcf559ab6024b8d6d3bef24ecd0",
       "spec_version": "2.66"
     },
     {
@@ -1903,7 +1903,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "1e32ac800599f2806131161f92f12988b351194875395141516dccde5dd6efc8",
+      "sha256": "234e5c77caaabd4dac83af74df2e3428f53d9b25679cb77539eb8ebe59e164b6",
       "spec_version": "2.66"
     },
     {
@@ -1995,7 +1995,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "bce6dadf0a1f81ed6030b1af5a7ced7199afa2fa4a314741b8659c602fbcad74",
+      "sha256": "2abce7119b07c4bb4349711fb3e4ae7b6996d7e4d12c98d995a47c19b37b5d8b",
       "spec_version": "2.66",
       "src": "TOOLING.md"
     },
