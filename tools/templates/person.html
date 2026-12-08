@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import icon, label_mark, mark_or_icon %}
+{% from "_icons.html" import icon, label_icon, label_mark, mark_or_icon %}
 {% from "_page.html" import sources_list, cite_line %}
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
 {#- The foot of a printed person page (#707): whose page it is and when its
@@ -157,7 +157,7 @@
     {% set fs = person.family_strip or {} %}
     {% for grp, label, rel in [('parents','Parents','parent'), ('spouses','Spouse','spouse'), ('siblings','Siblings','sibling'), ('children','Children','child')] %}
     {% if fs[grp] or workbench %}
-    <div class="fs-group"><span class="fs-label">{{ label_mark(label, symbol) }} {{ label }}</span>
+    <div class="fs-group"><span class="fs-label">{{ label_icon(label) }} {{ label }}</span>
       <ul>{% for m in (fs[grp] or []) %}<li>{{ m }}</li>{% else %}{% if workbench %}<li><span class="empty">(none recorded)</span></li>{% endif %}{% endfor %}</ul>
       {% if workbench %}<a class="wb-add" href="#" data-wb-open="tpl-add-family" data-wb-args='{{ {"person_id": person.display_id, "relation_type": rel} | tojson }}' data-wb-fill="relation_type={{ rel }}">+ add</a>{% endif %}</div>
     {% endif %}
