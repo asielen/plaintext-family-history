@@ -104,7 +104,7 @@
       {%- if w.apart %}
       {#- Words read from a side the archive has no picture of (an envelope
           not scanned): named in plain words, with nothing to view. #}
-      <li>
+      <li data-written-for="{{ w.versions | join(' ') }}">
         <p class="written-on">{{ w.label }} <span class="written-label">(no picture of it here)</span></p>
         <blockquote class="photo-inscription">{{ w.text }}</blockquote>
       </li>

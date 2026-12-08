@@ -569,6 +569,13 @@ class SourceScriptTests(unittest.TestCase):
                           {'held': True, 'scroll': False}, {'held': True, 'scroll': False},
                           {'held': True, 'scroll': False}])
 
+    def test_a_turned_page_opens_at_its_start_not_where_the_last_was_left(self):
+        # turnScroll(dir, scrollWidth, clientWidth): forward opens at the left
+        # edge, back at the right, so one arrow press turns one page.
+        self.assertEqual(self.node('[s.turnScroll(1, 1500, 500), s.turnScroll(-1, 1500, 500), '
+                                   's.turnScroll(-1, 500, 500)]'),
+                         [0, 1000, 0])
+
     def test_the_arrow_keys_pan_a_zoomed_page_and_turn_at_its_edge(self):
         # arrowTurns(zoomed, dir, scrollLeft, clientWidth, scrollWidth)
         self.assertEqual(self.node('[s.arrowTurns(false, 1, 0, 500, 500), '    # not zoomed: turn

@@ -6259,9 +6259,10 @@ def _photo_texts(versions: list[dict]) -> dict:
     numbers a document's pages so; its first page is the main file), else a
     second picture on one scan, named, under the main one. A label with no
     letter ("[Back]") goes to every such side except one that has a lettered
-    block of its own ("[Back B]"). A label whose copy has no picture goes to
-    that side's other pictures, named; one whose side has none stays with
-    the main version, named in plain words. An unlabelled text is the
+    block of its own ("[Back B]"). A copy's side with no picture of its own
+    ("[Back B]", no scan of copy b's back) is named apart ("Back of copy b")
+    and goes with that copy's pictures; a side with no picture at all stays
+    with the main version, named in plain words. An unlabelled text is the
     photo's caption when the main version carries it too; one only a back or
     an attachment carries is that side's writing (an archive whose back file
     has its own caption), and a page's is that page's caption."""
@@ -6290,6 +6291,12 @@ def _photo_texts(versions: list[dict]) -> dict:
                 if p == want_part and (c == want_copy if want_copy else (p, c) not in lettered)]
         if hits:
             return hits, None, False
+        if want_copy and not _photo_caption_part(want_part):
+            # "[Back B]" and no scan of copy b's back: that copy's side the
+            # archive has no picture of, lit with the copy's own pictures.
+            prints = [i for i, (p, c) in slots.items() if c == want_copy and _photo_caption_part(p)]
+            words = _version_words(want_part, None)[0]
+            return prints or [main], f'{words} of copy {want_copy}', True
         same = [i for i, (p, _c) in slots.items() if p == want_part]
         if same:
             return same, _photo_label_words(label), False
@@ -6325,7 +6332,8 @@ def _photo_texts(versions: list[dict]) -> dict:
         if i not in entry['versions']:
             entry['versions'].append(i)
     caps = sorted(captions.values(), key=lambda e: (main not in e['versions'], min(e['versions'])))
-    wrote = sorted(written.values(), key=lambda e: min(e['versions']))
+    # The sides there are pictures of first, then those there are none of.
+    wrote = sorted(written.values(), key=lambda e: (bool(e.get('apart')), min(e['versions'])))
     for c in caps:
         c['for'] = list(c['versions'])
     for v in versions:

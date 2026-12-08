@@ -67,9 +67,17 @@
     return dir > 0 ? scrollLeft + clientWidth >= scrollWidth - 1 : scrollLeft <= 0;
   }
 
+  /* Where a zoomed page opens when turned (dir +1 forward, -1 back): at its
+   * left edge going forward, its right edge going back, so the next arrow
+   * press moves across it instead of turning again. */
+  function turnScroll(dir, scrollWidth, clientWidth) {
+    return dir < 0 ? Math.max(0, scrollWidth - clientWidth) : 0;
+  }
+
   if (typeof module === 'object' && module.exports) {
     module.exports = { lastAtOrBefore: lastAtOrBefore, sideBySide: sideBySide,
-                       nextFollow: nextFollow, arrowTurns: arrowTurns, ZOOMS: ZOOMS };
+                       nextFollow: nextFollow, arrowTurns: arrowTurns,
+                       turnScroll: turnScroll, ZOOMS: ZOOMS };
     return;
   }
 
@@ -99,8 +107,9 @@
     }
 
     /* Turn to page i; `byReader` when the reader turned it here (not the
-     * text being read), so the text can follow. */
-    function show(i, byReader) {
+     * text being read), so the text can follow; `dir` -1 when turning back
+     * (the page opens at its far edge). */
+    function show(i, byReader, dir) {
       if (!pages.length) return;
       var next = (i + pages.length) % pages.length;
       if (next === current && !byReader) return;
@@ -115,6 +124,8 @@
       });
       if (count) count.textContent = 'Page ' + (current + 1) + ' of ' + pages.length;
       zoom(step);   // the zoom stays as the pages turn
+      view.scrollTop = 0;
+      view.scrollLeft = turnScroll(dir || 1, view.scrollWidth, view.clientWidth);
       if (byReader) turned.forEach(function (f) { f(current); });
     }
 
@@ -125,7 +136,8 @@
     });
     fig.querySelectorAll('[data-page-step]').forEach(function (b) {
       b.addEventListener('click', function () {
-        show(current + Number(b.getAttribute('data-page-step')), true);
+        var by = Number(b.getAttribute('data-page-step'));
+        show(current + by, true, by);
       });
     });
     pages.forEach(function (a, n) {
@@ -139,7 +151,7 @@
         var dir = e.key === 'ArrowRight' ? 1 : -1;
         // Zoomed in, the frame scrolls across the page first.
         if (arrowTurns(step > 0, dir, view.scrollLeft, view.clientWidth, view.scrollWidth)) {
-          show(current + dir, true);
+          show(current + dir, true, dir);
           e.preventDefault();
         }
       }

@@ -568,17 +568,27 @@ class PhotoTextSplitTests(unittest.TestCase):
         self.assertEqual([(c['label'], c['for']) for c in texts['captions']],
                          [('Photo 1', [1]), ('Photo 2', [1])])
 
-    def test_a_side_with_pictures_is_never_said_to_have_none(self):
-        # "[Back A]" where the only back scanned is copy b's: the words are
-        # still shown beside the back there is, named, not as a missing side.
+    def test_a_copys_back_with_no_scan_is_its_own_line_lit_with_that_copy(self):
+        # "[Back B]" and no xb-back file: the words belong to copy b, shown as
+        # a side there is no picture of and lit when copy b is shown, never
+        # under copy a's back.
+        block = '[Photo A] One\n[Photo B] Two\n[Back A] Pencil\n[Back B] Ink'
         texts = site_mod._photo_texts([
-            {'index': 1, 'role': None, 'copy': None, 'caption': '[Photo A] One\n[Photo B] Two\n[Back A] Pencil'},
-            {'index': 2, 'role': None, 'copy': 'b', 'caption': ''},
-            {'index': 3, 'role': 'back', 'copy': 'b', 'caption': ''}])
-        self.assertEqual(texts['written'], [{'label': 'Back (copy a)', 'text': 'Pencil', 'versions': [3]}])
+            {'index': 1, 'role': None, 'copy': None, 'caption': block},
+            {'index': 2, 'role': None, 'copy': 'b', 'caption': block},
+            {'index': 3, 'role': 'back', 'copy': None, 'caption': block}])
+        self.assertEqual(texts['written'], [
+            {'label': None, 'text': 'Pencil', 'versions': [3]},
+            {'label': 'Back of copy b', 'text': 'Ink', 'versions': [2], 'apart': True}])
         texts = site_mod._photo_texts([
             {'index': 1, 'role': None, 'copy': None, 'caption': '[Photo] Wedding\n[Envelope Back] To Rose'}])
         self.assertTrue(texts['written'][0]['apart'])
+
+    def test_a_side_with_no_picture_is_lit_with_its_copy(self):
+        html = (ROOT / 'tools' / 'templates' / 'photo.html').read_text(encoding='utf-8')
+        self.assertIn('<li data-written-for="{{ w.versions | join(\' \') }}">\n'
+                      '        <p class="written-on">{{ w.label }} <span class="written-label">'
+                      '(no picture of it here)</span></p>', html)
 
     def test_an_old_ai_tail_in_the_caption_is_not_a_caption(self):
         sections, damaged = site_mod._photo_text_sections('Porch\n[AI Analysis on 1952-06-01]: A porch.')

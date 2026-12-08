@@ -777,7 +777,7 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
    box, and "Read alongside the text" a switch that shows when it is on. */
 .scan-tools { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .tool-group { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius-md); overflow: hidden; }
-.tool-group button, .toggle { font: inherit; font-size: var(--text-sm); color: var(--ink); background: none;
+.tool-group button, .toggle { font: inherit; font-size: var(--text-sm); font-style: normal; color: var(--ink); background: none;
                               border: 0; padding: var(--space-1) var(--space-3); cursor: pointer; }
 .tool-group button + button { border-left: 1px solid var(--rule); }
 .tool-group button:hover, .toggle:hover { background: var(--surface); }
