@@ -138,7 +138,7 @@ from _lib import (
     resolve_root_arg,
     spouse_parties,
     strip_generational_suffix,
-    vital_pick_key,
+    vital_pick_order,
 )
 
 configure_utf8_stdout()
@@ -501,12 +501,12 @@ def _load_vitals(
 ) -> dict[tuple[str, str], sqlite3.Row]:
     """The best public-safe accepted birth/death claim per (person_id, type).
 
-    "Best" is `_lib.vital_pick_key` (#201): the most exact date, then
-    confidence, then claim id - the same pick the site and `fha views` make,
-    so BIRT/DEAT match the dates the family sees on the site. The old rule
-    here, earliest `date_min`, systematically exported the vaguest date,
-    because an "about 1940" range starts before the certificate's
-    19 Jan 1941.
+    "Best" is `_lib.vital_pick_order`: the version most records support,
+    then the most exact record in it, then claim id: the same pick the
+    site and `fha views` make, so BIRT/DEAT match the dates the family sees
+    on the site. The old rule here, earliest `date_min`, systematically
+    exported the vaguest date, because an "about 1940" range starts before
+    the certificate's 19 Jan 1941.
 
     Filtering joins through `sources` here rather than later during emission so
     a restricted/DNA fact cannot leak as an event with the source pointer merely
@@ -551,12 +551,11 @@ def _load_vitals(
         list(pids),
     ).fetchall()
     subjects: dict[str, list[str] | None] = {}
+    rows = [r for r in rows
+            if (is_public is None or is_public(r))
+            and claim_is_own_vital(conn, r['person_id'], r['id'], r['type'], subjects)]
     out: dict[tuple[str, str], sqlite3.Row] = {}
-    for r in sorted(rows, key=vital_pick_key):
-        if is_public is not None and not is_public(r):
-            continue
-        if not claim_is_own_vital(conn, r['person_id'], r['id'], r['type'], subjects):
-            continue
+    for r in sorted(rows, key=vital_pick_order(conn, rows)):
         out.setdefault((r['person_id'], r['type']), r)
     return out
 

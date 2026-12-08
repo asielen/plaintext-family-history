@@ -174,8 +174,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 event (SPEC §21a); with EventPrivacyRules,
 #                                 event_privacy_rules, public_events (near the
 #                                 private-fence helpers)
-#    vital_pick_key          - which of a person's own accepted vitals is the
-#                                 headline: most exact date, then confidence (#201)
+#    vital_pick_order          - which of a person's own accepted vitals is the
+#                                 headline: the best-supported version, then
+#                                 the most exact record (`vital_pick_key`)
 #    social_parties            - who a friend/associate/neighbor claim says knew
 #                                 EACH OTHER; read by index
 #    CLAIM_ROLE_WORDS          - SPEC §8.3's closed list of roles: words (#260)
@@ -2013,8 +2014,10 @@ _VITAL_WIDE_TIER = 5   # wider still: "before 1900", long intervals
 
 
 def vital_pick_key(claim: Any) -> tuple[int, int, int, int, str]:
-    """Sort key for choosing which of a person's accepted vital claims is
-    the headline Born/Died/Married date (#201).
+    """Sort key for choosing the most exact of a person's accepted vital
+    claims (#201). Among records that agree it picks the headline
+    Born/Died/Married date; where records disagree, `vital_pick_order`
+    first puts the best-supported version ahead and this only breaks ties.
 
     A person often has several accepted claims for one event that disagree:
     a death certificate's "19 Jan 1941" beside a relative's memory of "about
@@ -2290,6 +2293,13 @@ def _evidence_weight(rec: Any) -> float:
     return 1.0
 
 
+def _record_says_something(rec: Any) -> bool:
+    """The record gives a date or a place for the fact. One that gives
+    neither only mentions it, and agrees with every version."""
+    return (claim_has_dates(rec.get('date_min'), rec.get('date_max'))
+            or bool(rec.get('place_id')) or bool(str(rec.get('place_text') or '').strip()))
+
+
 def _record_span_days(rec: Any) -> int | None:
     try:
         return _iso_day_number(rec['date_max']) - _iso_day_number(rec['date_min'])
@@ -2301,7 +2311,7 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
     """How firmly one key fact (birth, baptism, death, burial, marriage) is
     known, and the records that say so (#705; TOOLING §7d).
 
-    `picked` is the accepted record the page shows (`vital_pick_key`);
+    `picked` is the accepted record the page shows (`vital_pick_order`);
     `others` the person's other accepted records of the same type, and
     `set_aside` the records of that type the owner ruled against (status
     `disputed` or `superseded`). Each is a mapping with the fields
@@ -2347,10 +2357,6 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
             return rec.get('couple') == picked.get('couple')
         return True
 
-    def _says_something(rec: Any) -> bool:
-        return (claim_has_dates(rec.get('date_min'), rec.get('date_max'))
-                or bool(rec.get('place_id')) or bool(str(rec.get('place_text') or '').strip()))
-
     def _fits(version: list, rec: Any) -> bool:
         return not any(same_fact_records_disagree(conn, m, rec) for m in version)
 
@@ -2358,7 +2364,7 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
     for rec in others:
         if rec.get('id') == picked.get('id') or not _same_fact(rec):
             continue
-        (candidates if _says_something(rec) else mentions).append(rec)
+        (candidates if _record_says_something(rec) else mentions).append(rec)
     versions: list[list] = [[picked]]
     for rec in sorted(candidates, key=vital_pick_key):
         home = next((v for v in versions if _fits(v, rec)), None)
@@ -2402,6 +2408,204 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
         'years_only': pieces > 1 and exact < 2,
         'settled_on': settled_on, 'proof': proof,
     }
+
+
+# ── Which record a page shows for a key fact (#710) ───────────────────────────
+#
+# When two censuses say Thomas was born about 1840 and one low-confidence
+# obituary says 1838, the page, the charts and the exports lead with about
+# 1840: the version more records support, counted the way `fact_certainty`
+# counts them. Exactness only breaks a tie. The owner's ruling needs no
+# step of its own: a record he disputed or superseded is no longer
+# accepted, so it is never a candidate.
+
+def _version_support(version: list) -> float:
+    """How much one version of a fact rests on, counted as `fact_certainty`
+    counts it: each independent piece of evidence once (`fact_evidence_key`),
+    at its `_evidence_weight` (a low-confidence record adds nothing, a
+    derivative whose original is not in hand half). One high-confidence
+    record from an original source is enough on its own to call a fact
+    well supported, so it counts as two, the same bar."""
+    weights: dict[str, float] = {}
+    strong = False
+    for rec in version:
+        key = fact_evidence_key(rec)
+        weights[key] = max(weights.get(key, 0.0), _evidence_weight(rec))
+        if rec.get('confidence') == 'high' and rec.get('source_class') == 'original':
+            strong = True
+    total = sum(weights.values())
+    return max(total, 2.0) if strong else total
+
+
+def _row_field(row: Any, key: str) -> Any:
+    """One field of an index row or a plain mapping, None when it has none."""
+    try:
+        return row[key]
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+_VITAL_SUPPORT_FIELDS = ('id', 'type', 'date_min', 'date_max', 'place_id', 'place_text',
+                         'source_id', 'confidence', 'source_class', 'source_type')
+
+
+def _vital_support_records(conn: Any, rows: list) -> dict[str, dict]:
+    """Each claim's fields as `fact_certainty` reads them, read from the
+    index by claim id, so every caller weighs the same facts whatever
+    columns its own query selected. A claim the index does not hold (or no
+    index at all) is read from the caller's row."""
+    found: dict[str, dict] = {}
+    ids = sorted({str(_row_field(r, 'id') or '') for r in rows} - {''})
+    for start in range(0, len(ids) if conn is not None else 0, 500):
+        chunk = ids[start:start + 500]
+        try:
+            hits = conn.execute(
+                'SELECT c.id, c.type, c.date_min, c.date_max, c.place_id, c.place_text, '
+                'c.source_id, c.confidence, s.source_class, s.source_type '
+                'FROM claims c LEFT JOIN sources s ON s.id = c.source_id '
+                f'WHERE c.id IN ({",".join("?" * len(chunk))})', chunk).fetchall()
+        except sqlite3.Error:
+            break
+        for hit in hits:
+            found[normalize_id(str(hit[0]))] = dict(zip(_VITAL_SUPPORT_FIELDS, hit))
+    out: dict[str, dict] = {}
+    for r in rows:
+        cid = normalize_id(str(_row_field(r, 'id') or ''))
+        out[cid] = dict(found.get(cid) or {k: _row_field(r, k) for k in _VITAL_SUPPORT_FIELDS},
+                        id=cid)
+    return out
+
+
+def _index_source_obtained(conn: Any) -> Callable[[str], str]:
+    """A reader for the source an index, abstract or transcription was made
+    from (`original.obtained:`, SPEC Appendix A.6), for a caller holding only
+    the index: the archive is the folder above the index's `.cache/`, and
+    the derivative's own record file says. Takes the derivative's s-id;
+    '' when it names no source the archive holds, and for an index that is
+    not an archive's. The site's `_source_obtained` is the same reading."""
+    root = None
+    try:
+        main = next((r[2] for r in conn.execute('PRAGMA database_list').fetchall()
+                     if r[1] == 'main' and r[2]), None)
+        if main and Path(main).parent.name == '.cache':
+            root = Path(main).parent.parent
+    except (sqlite3.Error, AttributeError):
+        pass
+    cache: dict[str, str] = {}
+
+    def read(sid: str) -> str:
+        sid = normalize_id(str(sid or ''))
+        if root is None or not sid or sid in cache:
+            return cache.get(sid, '')
+        found = ''
+        try:
+            row = conn.execute('SELECT path FROM sources WHERE id = ?', (sid,)).fetchone()
+            info = (source_original(read_record(root / str(row[0])).get('meta') or {})
+                    if row and row[0] else None)
+            m = ID_RE.search(info['obtained']) if info else None
+            if m and m.group(1).lower() == 's':
+                other = normalize_id(m.group(0))
+                if other != sid and conn.execute(
+                        'SELECT 1 FROM sources WHERE id = ?', (other,)).fetchone():
+                    found = other
+        except Exception:   # an unreadable record is reported by lint, not here
+            found = ''
+        cache[sid] = found
+        return found
+    return read
+
+
+def vital_pick_order(conn: Any, rows: Any,
+                     obtained: Callable[[str], str] | None = None) -> Callable[[Any], tuple]:
+    """Sort key for choosing which of a person's accepted vital claims is
+    the headline Born/Died/Married date: the one every page, chart, view
+    and export shows (TOOLING §12 "Which claim gives a life date").
+
+    A relative reads the headline as the family's answer, so it has to be
+    the answer the records best support. In the example archive two
+    censuses put Thomas Edward Hartley's birth at about 1840; an obituary
+    saying 1838, marked low confidence, is more exact but weaker, and must
+    not lead his page, set the years under his name or date his charts.
+
+    The order, for one person's records of one fact:
+      1. The owner's ruling: a record he disputed or superseded is not
+         accepted, so callers never pass it.
+      2. The version with more evidence weight (`_version_support`, the way
+         `fact_certainty` counts it). Versions are made as `fact_certainty`
+         makes them: records that cannot be one event (`fha compare`'s rule,
+         `same_fact_records_disagree`) are two versions, and a marriage only
+         ever shares a version with records of the same couple.
+      3. Within a version, and between versions of equal weight, the most
+         exact record (`vital_pick_key`).
+    Records with neither a date nor a place come last: they say nothing to
+    show.
+
+    `rows` are the candidates after the caller's own filters (own vitals
+    only, publishable only), any index rows or mappings with an `id`; the
+    rest of what the weight needs is read from the index by claim id.
+    Rows may hold several types, and several people when each row carries
+    `person_id`; each person's facts are weighed apart. Weigh exactly the
+    rows the caller will pick from, so a withheld record never tips the
+    pick. `obtained` reads the source a derivative was made from (its s-id
+    -> the original's s-id or ''); by default it reads the derivative's
+    record file.
+
+    Returns a key for `sorted`/`min`: the first row of each type (and
+    person) is the pick. A row not passed in sorts after every one that was.
+    """
+    rows = list(rows)
+    recs = _vital_support_records(conn, rows)
+    reader = obtained or _index_source_obtained(conn)
+    couples: dict[str, frozenset] = {}
+    groups: dict[tuple[str, Any], dict[str, dict]] = {}
+    for r in rows:
+        cid = normalize_id(str(_row_field(r, 'id') or ''))
+        rec = recs[cid]
+        if (rec.get('source_class') or '') == 'derivative' and 'original_source' not in rec:
+            rec['original_source'] = reader(rec.get('source_id'))
+        if rec.get('type') == 'marriage' and 'couple' not in rec:
+            if cid not in couples:
+                pairs: list = []
+                if conn is not None:
+                    try:
+                        pairs = conn.execute(
+                            'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                            'ORDER BY position', (rec['id'],)).fetchall()
+                    except sqlite3.Error:
+                        pairs = []
+                couples[cid] = frozenset(spouse_parties(claim_role_pairs(
+                    (p[0], p[1]) for p in pairs)))
+            rec['couple'] = couples[cid]
+        person = normalize_id(str(_row_field(r, 'person_id') or ''))
+        groups.setdefault((person, rec.get('type')), {})[cid] = rec
+
+    ranks: dict[tuple[str, str], int] = {}
+    for (person, _ctype), by_id in groups.items():
+        versions: list[list] = []
+        quiet = []
+        for rec in sorted(by_id.values(), key=vital_pick_key):
+            if not _record_says_something(rec):
+                quiet.append(rec)
+                continue
+            home = next((v for v in versions
+                         if all(m.get('couple') == rec.get('couple')
+                                and not same_fact_records_disagree(conn, m, rec)
+                                for m in v)), None)
+            if home is None:
+                versions.append([rec])
+            else:
+                home.append(rec)
+        versions.sort(key=lambda v: (-_version_support(v), vital_pick_key(v[0])))
+        for n, version in enumerate(versions + [quiet]):
+            for rec in version:
+                ranks[(person, rec['id'])] = n
+    last = len(rows) + 1
+
+    def key(row: Any) -> tuple:
+        cid = normalize_id(str(_row_field(row, 'id') or ''))
+        person = normalize_id(str(_row_field(row, 'person_id') or ''))
+        return (ranks.get((person, cid), last), vital_pick_key(row))
+    return key
 
 
 # ── Event records (SPEC §15a) ─────────────────────────────────────────────────
@@ -31563,11 +31767,14 @@ def family_life_events(
     # the parked date: in his private preview the birth he accepted must not
     # hide behind an "unconfirmed" row. A dated record still comes first of
     # all, because an undated one cannot place the event or give an age.
+    # Among the accepted, the best-supported version leads, as on the page
+    # (`vital_pick_order`), so the ages count from the birth the page shows.
     def _own(person: str, ctype: str, rows: list[dict]) -> list[dict]:
-        return sorted((r for r in rows if r['type'] == ctype
-                       and claim_is_own_vital(conn, person, r['id'], ctype, cache)),
-                      key=lambda r: (_family_bound(r) is None, r['status'] != 'accepted',
-                                     vital_pick_key(r)))
+        own = [r for r in rows if r['type'] == ctype
+               and claim_is_own_vital(conn, person, r['id'], ctype, cache)]
+        order = vital_pick_order(conn, [r for r in own if r['status'] == 'accepted'])
+        return sorted(own, key=lambda r: (_family_bound(r) is None, r['status'] != 'accepted',
+                                          order(r)))
 
     # A will's "the late Caleb" is a death with no date; the burial register
     # that dates him 1877 still gives her page "Her father was buried".
@@ -32284,7 +32491,7 @@ def living_birthdays(conn: sqlite3.Connection, today: datetime.date, days: int =
 
     People are living or unknown (`person_is_living`, merges followed; a
     merged tombstone is skipped). The birth date is the person's own best
-    accepted, non-negated birth claim (`claim_is_own_vital`, `vital_pick_key`);
+    accepted, non-negated birth claim (`claim_is_own_vital`, `vital_pick_order`);
     only a plain date recorded to the day counts, since "June 1946" has no
     day to celebrate (`inexact` counts those people), and such a date is
     preferred over a surer but qualified one. Someone born more than
@@ -32299,16 +32506,17 @@ def living_birthdays(conn: sqlite3.Connection, today: datetime.date, days: int =
     # A date exact to the day ranks ahead of everything else, so a cousin
     # with a plain "1946-06-14" is still listed when a higher-confidence
     # "1946-06-14?" sits beside it; within each group the headline pick holds.
+    cache: dict[str, list[str] | None] = {}
+    rows = [r for r in rows if claim_is_own_vital(
+        conn, normalize_id(str(r['person_id'])), r['id'], 'birth', cache)]
+    order = vital_pick_order(conn, rows)
+
     def _rank(claim: Any) -> tuple:
         parts = calendar_date_parts(claim['date_edtf'])
-        return (0 if parts is not None and parts[2] is not None else 1,
-                vital_pick_key(claim))
+        return (0 if parts is not None and parts[2] is not None else 1, order(claim))
     best: dict[str, Any] = {}
-    cache: dict[str, list[str] | None] = {}
     for r in rows:
         pid = normalize_id(str(r['person_id']))
-        if not claim_is_own_vital(conn, pid, r['id'], 'birth', cache):
-            continue
         if pid not in best or _rank(r) < _rank(best[pid]):
             best[pid] = r
     names = {r['id']: (r['name'], r['status']) for r in conn.execute(
@@ -33633,8 +33841,8 @@ def _cf_age(birth: Any, event: Any) -> str | None:
 
 
 def _cf_best(conn: Any, pid: str, ctype: str, cache: dict) -> Any:
-    """The person's own best accepted claim of one type (vital_pick_key
-    order), or None. 'Own' means a record OF them, not of a relative the claim
+    """The person's own best accepted claim of one type (`vital_pick_order`,
+    the page's pick), or None. 'Own' means a record OF them, not of a relative the claim
     also names (claim_is_own_vital)."""
     rows = conn.execute(
         'SELECT DISTINCT c.id, c.source_id, c.type, c.date_edtf, c.date_min, c.date_max, '
@@ -33643,7 +33851,7 @@ def _cf_best(conn: Any, pid: str, ctype: str, cache: dict) -> Any:
         "WHERE cp.person_id = ? AND c.type = ? AND c.status = 'accepted' "
         'AND COALESCE(c.negated, 0) = 0', (pid, ctype)).fetchall()
     own = [r for r in rows if claim_is_own_vital(conn, pid, r['id'], ctype, cache)]
-    return min(own, key=vital_pick_key) if own else None
+    return min(own, key=vital_pick_order(conn, own)) if own else None
 
 
 def _cf_family(conn: Any, pid: str) -> dict[str, list[str]]:

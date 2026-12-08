@@ -444,6 +444,55 @@ class FactNotesPageTests(base._Base):
         self.assertIn(f'<sup class="fn-ref"><a href="../sources/{CENSUS}.html">2</a></sup>', bio)
         self.assertNotIn('href="#fn-', page)
 
+    def seed_outlier(self, census_status='accepted'):
+        """Thomas's birth from two censuses (about 1840) and a low-confidence
+        obituary that is more exact (12 March 1838)."""
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.source(CENSUS, '1850 census', source_type='census', date='1850')
+        self.dated('c-bbbbbbbbbb', CENSUS, '1840~', '1839-01-01', '1841-12-31',
+                   status=census_status, reviewed='2026-10-04')
+        self.source(CENSUS2, '1880 census', source_type='census', date='1880')
+        self.dated('c-cccccccccc', CENSUS2, '1840~', '1839-01-01', '1841-12-31',
+                   status=census_status, reviewed='2026-10-04')
+        self.source(OBIT, 'Fairview Herald obituary', source_type='newspaper', date='1920')
+        self.dated('c-eeeeeeeeee', OBIT, '1838-03-12', '1838-03-12', '1838-03-12',
+                   confidence='low')
+        self.dated('c-kkkkkkkkkk', OBIT, '1920', '1920-01-01', '1920-12-31', ctype='death')
+
+    def test_the_page_leads_with_the_version_more_records_support(self):
+        # The obituary is more exact but low confidence; the two censuses
+        # agree. The page, the years under the name and the charts lead with
+        # about 1840, and the note still lists the obituary.
+        self.seed_outlier()
+        self.build()
+        page = self.person_page()
+        dd = _fact(page, 'birth')
+        self.assertIn('records differ', dd)
+        self.assertNotIn('1838', dd)
+        self.assertEqual([h.split('#')[0] for h, _n in _row_links(dd)],
+                         [f'../sources/{CENSUS}.html', f'../sources/{CENSUS2}.html'])
+        note = _note(page, 'birth')
+        self.assertRegex(note, r'<span class="fact-version">12 March 1838</span>: <a href="[^"]+">'
+                               r'Fairview Herald obituary</a> \(low confidence\)\.')
+        self.assertIn('The page shows about 1840. Not settled yet.', note)
+        years = re.search(r'<span class="person-years">(.*?)</span>', page).group(1)
+        self.assertNotIn('1838', years)
+        self.assertIn('1840', years)
+        self.assertNotIn('1838', (self.out / 'data' / 'chart-data.js').read_text(encoding='utf-8'))
+
+    def test_the_owners_ruling_still_decides_what_the_page_shows(self):
+        # He set the two censuses aside: the obituary is now the only
+        # accepted version, so the page shows it, settled.
+        self.seed_outlier(census_status='disputed')
+        self.build()
+        page = self.person_page()
+        dd = _fact(page, 'birth')
+        self.assertIn('>settled</a>', dd)
+        self.assertEqual([h.split('#')[0] for h, _n in _row_links(dd)],
+                         [f'../sources/{OBIT}.html'])
+        self.assertIn('1838', re.search(r'<span class="person-years">(.*?)</span>', page).group(1))
+
     def test_a_page_with_no_key_facts_has_no_notes(self):
         self.config(f'root_person: {THOMAS}\n')
         self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
