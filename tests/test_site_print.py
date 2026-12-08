@@ -132,6 +132,44 @@ class PrintSiteTests(unittest.TestCase):
             self.assertEqual(len(re.findall(r'<p class="print-only">Printed from [^<]+\.</p>', html)),
                              1, page.name)
 
+    def _person_pages(self):
+        pages = [p for p in self._pages() if '<article class="person">' in p.read_text(encoding='utf-8')]
+        self.assertGreater(len(pages), 3, 'the example site has too few person pages')
+        return pages
+
+    def test_person_page_offers_a_print_button_that_never_reaches_paper(self):
+        # #707: a relative who doesn't know the browser's Print menu gets a
+        # button, shown only once the script that makes it work has run, and
+        # the button itself stays off the handout.
+        for page in self._person_pages():
+            html = page.read_text(encoding='utf-8')
+            self.assertIn('<p class="print-page" hidden><button type="button" class="btn btn-sm" '
+                          'data-fha-print>Print this page</button></p>', html, page.name)
+        self.assertIn('.print-page', _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8'))))
+        js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
+        self.assertIn('data-fha-print', js)
+        self.assertIn('window.print()', js)
+
+    def test_printed_person_page_names_the_person_and_the_checked_date(self):
+        # #707: the handout's foot says whose page it is and when its facts
+        # were last checked, so a sheet passed on still carries both.
+        dated = 0
+        for page in self._person_pages():
+            html = page.read_text(encoding='utf-8')
+            name = re.search(r'<h1>([^<]+)</h1>', html).group(1)
+            note = re.search(r'<p class="print-only">([^<]+)</p>', html).group(1)
+            self.assertTrue(note.startswith('Printed from '), page.name)
+            self.assertIn(': ' + name, note, page.name)
+            cite = re.search(r'Facts last checked ([^.<]+)\.', html[:html.index('class="print-only"')])
+            if cite:
+                dated += 1
+                self.assertIn('Facts last checked ' + cite.group(1) + '.', note, page.name)
+        self.assertGreater(dated, 0, 'no example person page carries a last-checked date')
+
+    def test_wide_tables_and_photos_are_not_cut_on_paper(self):
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'\.table-scroll\s*\{[^}]*overflow:\s*visible')
+        self.assertRegex(block, r'(^|[\s,])img\s*,[^{]*\{[^}]*break-inside:\s*avoid')
 
     def test_calendar_keeps_its_all_months_heading_on_paper(self):
         # The whole year prints under "All months"; without that heading the

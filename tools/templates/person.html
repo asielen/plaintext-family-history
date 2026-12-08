@@ -2,6 +2,10 @@
 {% from "_icons.html" import icon, label_icon %}
 {% from "_page.html" import sources_list, cite_line %}
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
+{#- The foot of a printed person page (#707): whose page it is and when its
+    facts were last checked, so a handout passed on still says both. #}
+{% block print_note %}Printed from {{ site_title }}: {{ person.name }}{% if person.years %} ({{ person.years }}){% endif %}.
+  {%- if person.last_updated %} Facts last checked {{ person.last_updated }}.{% endif %}{% endblock %}
 {% block content %}
 <article class="person">
   {% if person.portrait %}<img class="person-portrait" src="{{ person.portrait }}" alt="Portrait of {{ person.name }}">{% if person.portrait_note %}<p class="portrait-note">{{ person.portrait_note }}</p>{% endif %}
@@ -48,6 +52,11 @@
   {% if person.tags %}
   <ul class="tag-pills" aria-label="Tags">{% for t in person.tags[:3] %}<li class="tag-pill">{{ t }}</li>{% endfor %}</ul>
   {% endif %}
+
+  {#- A button for anyone who does not know the browser's Print menu (#707).
+      It stays hidden until fha-site.js shows it, so without script there is
+      no button that does nothing; the browser's own Print still works. #}
+  <p class="print-page" hidden><button type="button" class="btn btn-sm" data-fha-print>Print this page</button></p>
 
   {% if person.thin and not workbench %}
   {#- A page with almost nothing on it still looks deliberate (#606). -#}

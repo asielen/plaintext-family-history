@@ -80,7 +80,9 @@
 {% else %}
   <p>{{ footer_note }}</p>
 {% endif %}
-  <p class="print-only">Printed from {{ site_title }}.</p>
+  {#- On paper only: where the sheet came from. A page may say more (the
+      person page names the person and when the facts were last checked). #}
+  <p class="print-only">{% block print_note %}Printed from {{ site_title }}.{% endblock %}</p>
   {#- One short line to the reader's legend for the marks a date can carry
       (~ ? X / [..1920]), which lives on dates.html so it is written once.
       Every page links it, because `fha site` prints a date as the record

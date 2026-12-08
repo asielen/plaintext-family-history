@@ -1190,6 +1190,8 @@ a.ftree-node:hover { border-color: var(--link); }
 .glance { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: 0 var(--space-6);
           align-items: start; }
 @media (max-width: 40rem) { .glance { grid-template-columns: minmax(0, 1fr); } }
+/* No places to show: the timeline takes the full width, not the narrow column. */
+.glance > .timeline:first-child { grid-column: 1 / -1; }
 .lived-strip { list-style: none; margin: var(--space-2) 0; padding: 0; font-size: var(--text-sm); }
 .lived-strip li { padding: var(--space-2) 0 var(--space-2) var(--space-3); margin-bottom: var(--space-2);
                   border-left: 1px solid var(--rule-strong); }
@@ -1573,8 +1575,10 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .contribute, .page-menu,
   .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle, .lightbox,
-  .gallery-map, .home-examples, [data-featured-another] { display: none !important; }
+  .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link { display: none !important; }
   .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
+  /* A wide table prints whole rather than cut at the scroll edge. */
+  .table-scroll { overflow: visible; }
   .photo-viewport { background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
@@ -1608,7 +1612,8 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   svg.pedigree, svg.fan-chart { max-width: 100%; height: auto; }
   .fan-mode, .fan-mode + label { display: none; }
   h2, h3, summary.chart-title { break-after: avoid; }
-  figure, table tr, .ped-node, details.chart, .family-calendar-events li { break-inside: avoid; }
+  figure, img, table tr, .ped-node, details.chart, .family-calendar-events li { break-inside: avoid; }
+  h4, .facts-head { break-after: avoid; }
   .pedigree, .fan-chart, .ped-node { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .print-only { display: block !important; }
   .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }
