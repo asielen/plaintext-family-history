@@ -273,6 +273,16 @@ class PrintSiteTests(unittest.TestCase):
         self.assertRegex(block, r'main \.photo-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
         self.assertGreater(block.index('main .scan-view img'), block.index('main img:not(.person-portrait)'))
 
+    def test_a_turned_scan_prints_as_the_file_is(self):
+        # Rotate is for reading on the screen: on paper the scan comes out
+        # the way the file holds it, in its ordinary frame, never cut by the
+        # turned frame the screen drew for it.
+        block = re.sub(r'/\*.*?\*/', '', _print_block(STYLES.read_text(encoding='utf-8')), flags=re.S)
+        self.assertRegex(block, r'\.scan-view img\s*\{[^}]*transform:\s*none !important')
+        self.assertRegex(block, r'\.scan-view\.is-sideways img\s*\{[^}]*position:\s*static !important')
+        self.assertRegex(block, r'\.scan-view\.is-sideways a\[data-scan-full\]\s*\{[^}]*'
+                                r'aspect-ratio:\s*auto !important')
+
     def test_a_record_says_what_it_is_before_its_scan(self):
         # A relative held a sheet that was all scan, with the title on the
         # next one: on paper the title comes first and the scan is capped so

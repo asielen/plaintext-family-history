@@ -49,6 +49,9 @@
     {%- if questions_page_built %}
     <a href="{{ root_prefix }}/questions.html">Questions</a>
     {%- endif %}
+    {#- Every key fact whose records still disagree (records-differ.html,
+        written in every build). #}
+    <a href="{{ root_prefix }}/records-differ.html">Records differ</a>
   </nav>
   {%- if show_search %}
   {#- One box on every page (fha.yaml `site: search`, on unless false). It
