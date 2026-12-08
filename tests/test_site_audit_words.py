@@ -102,9 +102,29 @@ class DateWordingTests(unittest.TestCase):
         for raw in ('1850-21', '1850-02-30', '1950/1940'):
             with self.subTest(raw):
                 self.assertEqual(humanize_edtf(raw), raw)
-        # Lists and open intervals keep the shared reader's words.
-        self.assertEqual(humanize_edtf('[1870,1880]'), '1870 or 1880')
-        self.assertEqual(humanize_edtf('1920/..'), 'after 1920')
+        # Not dates the archive can read, with a slash or not a date at all:
+        # shown as typed, never turned into "12 to 25/1880".
+        for raw in ('12/25/1880', '2/3/1850', '1850/51', '1871-02/03',
+                    '<script>x</script>'):
+            with self.subTest(raw):
+                self.assertEqual(humanize_edtf(raw), raw)
+        # The open shapes and lists the site words on purpose keep their words
+        # (the roles panel reads them).
+        for raw, words in (('[1870,1880]', '1870 or 1880'), ('1920/..', 'after 1920'),
+                           ('../1920', 'before 1920'), ('[1920..]', 'after 1920'),
+                           ('[..1920]', 'before 1920'),
+                           ('[..1920]/1930', '1920 or earlier to 1930'),
+                           ('1880/[1920..]', '1880 to 1920 or later'),
+                           ('1880/1920', '1880 to 1920')):
+            with self.subTest(raw):
+                self.assertEqual(humanize_edtf(raw), words)
+
+    def test_a_date_that_is_not_one_is_escaped_on_the_page(self):
+        b = object.__new__(site._SiteBuilder)
+        b.linked = False
+        out = str(b._date_html('<script>x</script>'))
+        self.assertEqual(out, '&lt;script&gt;x&lt;/script&gt;')
+        self.assertNotIn('<time', str(b._date_html('12/25/1880')))
 
 
 class PlaceNoteStampTests(unittest.TestCase):

@@ -5532,11 +5532,15 @@ _MONTH_RANGE_RE = re.compile(r'(\d{4})-(\d{2})/(\d{4})-(\d{2})')
 _PLAIN_DATE_RE = re.compile(r'\d{4}(?:-\d{2}){0,2}')
 # "About, and not confirmed": `?~` and `~?` as typed, `%` as EDTF writes it.
 _BOTH_MARKS_RE = re.compile(r'(\d{4}(?:-\d{2}){0,2})(?:\?~|~\?|%)')
-# A date written as a calendar date, marks and all ("1850-21", "1850-02-30~"):
-# when it is not valid EDTF it is a slip, shown as typed. Lists and open
-# intervals (`[1870,1880]`, `1920/..`) are not this shape and keep the
-# shared reader's words.
-_CALENDAR_SHAPE_RE = re.compile(r'\d{4}(?:-\d{1,2}){0,2}[~?%]*')
+# The loose shapes the site words on purpose although `is_valid_edtf`
+# refuses them (the roles panel reads them): an open interval side
+# (`1920/..`, `../1920`), a bracketed bound inside an interval, and a list
+# (`[1870,1880]`, `{1870,1880}`). Anything else that is not valid EDTF
+# ("12/25/1880", "1850/51", "1850-02-30", stray text) is shown as typed.
+_LOOSE_PART = r'(?:\d{4}(?:-\d{2}){0,2}[~?%]?|\.\.|\[\.\.\d{4}(?:-\d{2}){0,2}\]|\[\d{4}(?:-\d{2}){0,2}\.\.\])'
+_WORDED_LOOSE_RE = re.compile(
+    _LOOSE_PART + r'/' + _LOOSE_PART
+    + r'|[\[{]\d{4}(?:-\d{2}){0,2}[~?]?(?:\s*,\s*\d{4}(?:-\d{2}){0,2}[~?]?)+[\]}]')
 # One open side of SPEC §11's bracket convention: `[1880-09-30..]`, `[..1920]`.
 _OPEN_BOUND_RE = re.compile(r'\[(\.\.)?(\d{4}(?:-\d{2}){0,2})(\.\.)?\]')
 
@@ -5554,17 +5558,20 @@ def _humanize_edtf(edtf: str | None) -> str:
         interval each open side reads "1920 or earlier", "1920 or later";
       - "about, not confirmed" (`1850?~`, `1850~?`, `1850%`) keeps both:
         "about 1850 (unconfirmed)";
-      - a calendar date that is not valid EDTF (lint E014: "1850-21",
-        "1850-02-30", "1950/1940") is shown as typed, never reworded into
-        a date it does not say."""
+      - anything that is not valid EDTF (lint E014: "1850-21", "12/25/1880",
+        "1850/51", stray text) is shown as typed, never reworded into a date
+        it does not say; only the loose shapes `_WORDED_LOOSE_RE` names
+        (open interval sides, lists) keep the shared reader's words."""
     raw = (edtf or '').strip()
     if not raw:
         return _lib_humanize_edtf(edtf)
     m = _BOTH_MARKS_RE.fullmatch(raw)
     if m and is_valid_edtf(m.group(1)):
         return f'about {_lib_humanize_edtf(m.group(1))} (unconfirmed)'
-    if not is_valid_edtf(raw) and all(_CALENDAR_SHAPE_RE.fullmatch(part.strip())
-                                      for part in raw.split('/')):
+    # A closed interval EDTF refuses ("1950/1940", backwards) is a slip too:
+    # only an open side or a list is a loose shape worth wording.
+    if not is_valid_edtf(raw) and not (_WORDED_LOOSE_RE.fullmatch(raw)
+                                       and ('..' in raw or raw[0] in '[{')):
         return raw
     m = _MONTH_RANGE_RE.fullmatch(raw)
     if m and m.group(1) == m.group(3):
