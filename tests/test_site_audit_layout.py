@@ -286,11 +286,37 @@ class MapLabelSideTests(unittest.TestCase):
             raise AssertionError(r.stderr)
         return json.loads(r.stdout)
 
-    def test_a_pin_on_the_right_has_its_name_on_its_left(self):
-        out = self._map('process.stdout.write(JSON.stringify(['
-                        'M.labelAnchor(900, 960), M.labelX(900, 960, 5),'
-                        'M.labelAnchor(100, 960), M.labelX(100, 960, 5)]));')
-        self.assertEqual(out, ['end', -8, 'start', 8])
+    def test_only_a_name_that_would_be_cut_or_cover_a_pin_moves_left(self):
+        # Easton, near the right edge on a phone: its name would run past
+        # the edge, so it goes left of its pin and reads whole.
+        self.assertEqual(self._map('process.stdout.write(JSON.stringify('
+                                   'M.labelSide(930, 8, 150, 960, [])));'), 'end')
+        # Columbus (x 500) and Pittsburgh (x 580) on one line. On a wide
+        # screen Columbus's name ends before Pittsburgh's pin: both names
+        # stay on the right, so they never point at each other.
+        wide = self._map('process.stdout.write(JSON.stringify(['
+                         'M.labelSide(500, 8, 60, 960, [580]), M.labelSide(580, 8, 70, 960, [500])]));')
+        self.assertEqual(wide, ['start', 'start'])
+        # On a phone the words are bigger in the drawing's units: Columbus's
+        # name would run over Pittsburgh's pin, so it goes left, away from
+        # Pittsburgh's name, and the two do not overprint.
+        phone = self._map('process.stdout.write(JSON.stringify(['
+                          'M.labelSide(500, 20, 200, 960, [580]), M.labelSide(580, 20, 230, 960, [500])]));')
+        self.assertEqual(phone, ['end', 'start'])
+        # A name with no room on either side stays on the right.
+        self.assertEqual(self._map('process.stdout.write(JSON.stringify('
+                                   'M.labelSide(20, 8, 200, 120, [])));'), 'start')
+
+    def test_every_map_places_its_names_by_measuring_them(self):
+        js = (VENDOR / 'fha-map.js').read_text(encoding='utf-8')
+        self.assertNotIn('LABEL_RIGHT', js)
+        # The family map, after a zoom and when the words change size, and
+        # the person life map.
+        self.assertIn(".on('end', relabel)", js)
+        self.assertIn("view.onFit(function () { sideLabels(view.pins.selectAll('text.map-label')", js)
+        gallery = (VENDOR / 'fha-gallery.js').read_text(encoding='utf-8')
+        self.assertIn("api.sideLabels(view.pins.selectAll('text.map-label'), view.width)", gallery)
+        self.assertIn(".attr('data-gap', api.pinRadius(pin.count) + 3)", gallery)
 
     def test_paper_does_not_keep_a_phone_s_word_size(self):
         js = (VENDOR / 'fha-map.js').read_text(encoding='utf-8')

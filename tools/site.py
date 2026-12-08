@@ -5348,6 +5348,7 @@ def _name_files(entries: list[dict], shared: bool) -> None:
         if not e.get('kind'):
             seen[word] = seen.get(word, 0) + 1
             e['kind'] = f'{word} {seen[word]}' if counts[word] > 1 else word
+            e['kind_by_type'] = True   # not from the record: a scan page's alt leaves it off
         if shared and e.get('label') != _RECORDING_KEPT_LABEL:
             e['label'] = e['kind']
 

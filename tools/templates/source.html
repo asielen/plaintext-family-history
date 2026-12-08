@@ -38,7 +38,7 @@
     </figcaption>
     {% if source.scans | length > 1 %}
     <ol class="scan-pages" aria-label="Pages">
-      {% for s in source.scans %}<li><a href="{{ s.link_href }}" target="_blank" rel="noopener" data-scan-page="{{ loop.index0 }}" data-src="{{ s.thumb_href }}"{% if loop.first %} aria-current="true"{% endif %}><img src="{{ s.thumb_href }}" alt="Page {{ loop.index }}{% if s.kind %}, {{ s.kind | lower }}{% endif %}" loading="lazy"></a></li>
+      {% for s in source.scans %}<li><a href="{{ s.link_href }}" target="_blank" rel="noopener" data-scan-page="{{ loop.index0 }}" data-src="{{ s.thumb_href }}"{% if loop.first %} aria-current="true"{% endif %}><img src="{{ s.thumb_href }}" alt="Page {{ loop.index }}{% if s.kind and not s.kind_by_type %}, {{ s.kind | lower }}{% endif %}" loading="lazy"></a></li>
       {% endfor %}
     </ol>
     {% endif %}

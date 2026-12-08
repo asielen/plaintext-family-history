@@ -3284,6 +3284,10 @@ class DerivativeCacheTests(_Base):
         self.assertNotIn('letter-', re.sub(r'(href|src)="[^"]*"', '', block))
         alts = re.findall(r'alt="([^"]*)"', block)
         self.assertEqual(len(alts), len(set(alts)), alts)
+        # A scan page already says its number: "Page 2", not "Page 2, picture 2".
+        html = self._read('sources/s-1111111111.html')
+        self.assertIn('alt="Page 2"', html)
+        self.assertNotRegex(html, r'alt="Page \d, picture')
 
     def test_a_held_back_picture_with_no_role_is_named_without_its_file_name(self):
         self._seed_person('p-aaaaaaaaaa', 'Living Larry', living='true')
