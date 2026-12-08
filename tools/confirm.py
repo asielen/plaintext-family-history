@@ -2173,13 +2173,18 @@ def _narrative_file(archive_root: Path, name: str) -> Path | None:
     if len(given.parts) > 1:
         where = given if given.is_absolute() else Path(archive_root) / given
         try:
-            if where.parent.resolve() != folder.resolve():
+            # Windows paths ignore case, so "Notes/Narratives/" is the folder.
+            if str(where.parent.resolve()).casefold() != str(folder.resolve()).casefold():
                 return None
         except OSError:
             return None
     stem = given.name[:-3] if given.name.lower().endswith('.md') else given.name
-    for path in narrative_paths(archive_root):
+    paths = narrative_paths(archive_root)
+    for path in paths:
         if path.stem == stem:
+            return path
+    for path in paths:
+        if path.stem.casefold() == stem.casefold():
             return path
     return None
 

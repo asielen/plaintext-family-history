@@ -1234,7 +1234,10 @@ class ConfirmArchiveTests(unittest.TestCase):
 
     def test_draft_accept_in_story_by_slug_file_name_and_path(self) -> None:
         for name in (self.STORY, f'{self.STORY}.md',
-                     f'notes/narratives/{self.STORY}.md'):
+                     f'notes/narratives/{self.STORY}.md',
+                     # Typed with other capitals, as Windows paths allow.
+                     'Records-We-Are-Looking-For',
+                     f'Notes/Narratives/{self.STORY}.MD'):
             with self.subTest(name=name):
                 path = self._seed_story()
                 before = path.read_text(encoding='utf-8')

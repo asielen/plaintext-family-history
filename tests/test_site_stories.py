@@ -142,6 +142,33 @@ class StoryPageTests(_Stories):
         self.assertNotIn('stories/broken.html', self.page(f'places/{FAIRVIEW}.html'))
         self.assertNotIn('broken', self.page('index.html'))
 
+    def test_a_story_still_all_draft_has_no_page_and_no_link(self):
+        # An AI drafted the whole story and he has not accepted it yet: the
+        # shared site would show a title over nothing, linked from the home
+        # page and every person it names. Headings stay when drafts are cut.
+        self.story('wanted', '## Kansas State Vital Records Office\n\n'
+                             f'[[{THOMAS}|Thomas Hartley]]: death certificate.\n\n'
+                             '<!-- AI-DRAFT 2026-12-07 claude-x - records-to-get -->\n\n'
+                             f'## FamilySearch Center\n\nA census page at [[{FAIRVIEW}]].\n\n'
+                             '<!-- AI-DRAFT 2026-12-07 claude-x - records-to-get -->\n',
+                   extra=f'people:\n  - "[[{THOMAS}|Thomas Hartley]]"\n')
+        res = self._run()
+        self.assertFalse(self.exists('stories/wanted.html'))
+        self.assertTrue(any('notes/narratives/wanted.md' in m for m in res['messages']),
+                        res['messages'])
+        for rel in ('index.html', f'people/{THOMAS}.html', f'places/{FAIRVIEW}.html'):
+            if self.exists(rel):
+                self.assertNotIn('wanted', self.page(rel), rel)
+        if self.exists('stories.html'):
+            self.assertNotIn('wanted', self.page('stories.html'))
+        self.assertEqual(res['pages'], len(list(self.out_dir.rglob('*.html'))))
+        # Once he accepts it, the page is built.
+        path = self.archive_root / 'notes' / 'narratives' / 'wanted.md'
+        path.write_text(path.read_text(encoding='utf-8').replace('AI-DRAFT', 'AI-ACCEPTED'),
+                        encoding='utf-8')
+        self._run()
+        self.assertIn('death certificate', self.page('stories/wanted.html'))
+
     def test_a_story_with_no_title_has_no_page_and_says_so(self):
         folder = self.archive_root / 'notes' / 'narratives'
         folder.mkdir(parents=True)

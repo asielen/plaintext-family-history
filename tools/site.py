@@ -3072,6 +3072,19 @@ _LINE_LINK_RE = re.compile(r'(!?)' + WIKILINK_RE.pattern)
 
 # A story's own `# Title` line: the page prints the title from `title:`.
 _STORY_TITLE_RE = re.compile(r'\A\s*#[ \t]+[^\n]*\n')
+_HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
+
+
+def _story_has_words(text: str) -> bool:
+    """Whether a story's published prose has anything to read: a line that
+    is not blank, not a heading and not an HTML comment. Cutting drafts
+    keeps the `##` headings the drafts sat under, so a story still all
+    draft reads as headings alone, which is not a page."""
+    for line in _HTML_COMMENT_RE.sub('', text or '').splitlines():
+        line = line.strip()
+        if line and not line.startswith('#'):
+            return True
+    return False
 
 
 def _story_slug(stem: str, used: set[str]) -> str:
@@ -19127,6 +19140,15 @@ class _SiteBuilder:
                 self.messages.append(
                     f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
                     'draft, then rebuild. Until then the story has no page on the site.')
+                continue
+            if dp and not _story_has_words(text):
+                # Every paragraph is still an unaccepted draft (or private):
+                # a shared page would be a title over nothing, linked from
+                # the home page and every person it names. It waits, unlisted,
+                # until he accepts some of it (`fha confirm draft <story>`).
+                self.messages.append(
+                    f'{rel} has no accepted words yet, so it has no story page on the '
+                    'shared site until its drafts are accepted.')
                 continue
             slug = _story_slug(path.stem, used)
             used.add(slug)
