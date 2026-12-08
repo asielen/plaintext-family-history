@@ -715,6 +715,12 @@ body.lightbox-open { overflow: hidden; }
              border-radius: var(--radius-md); text-align: center; }
 .scan-view img { display: block; max-width: 100%; margin: 0 auto; }
 .scan-view.is-zoomed img { margin: 0; }
+/* A scan turned on its side: its link becomes a frame of the turned shape
+   (fha-source.js sets its width and aspect-ratio) and the picture is drawn
+   turned in its middle, so it fills the frame and never spills past it. */
+.scan-view.is-sideways a[data-scan-full] { display: block; position: relative; overflow: hidden; margin: 0 auto; }
+.scan-view.is-sideways.is-zoomed a[data-scan-full] { margin: 0; }
+.scan-view.is-sideways img { position: absolute; left: 50%; top: 50%; margin: 0; }
 .scan-view:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .source-scan figcaption { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: baseline;
                           font-size: var(--text-sm); margin-top: var(--space-2); }
@@ -1785,6 +1791,13 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   article.source:has(.source-scan) > .page-kind, article.source:has(.source-scan) > h1 { order: -1; }
   article.source > h1 { margin-bottom: var(--space-4); break-after: avoid; }
   main .scan-view img { max-height: 7in !important; }
+  /* Rotate is for reading on the screen: on paper the scan prints the way
+     the file holds it, in its ordinary frame. */
+  .scan-view img { transform: none !important; }
+  .scan-view.is-sideways a[data-scan-full] { display: inline; width: auto !important; aspect-ratio: auto !important;
+                                             position: static; overflow: visible; }
+  .scan-view.is-sideways img { position: static !important; width: auto !important; max-width: 100% !important;
+                               margin: 0 auto; }
   /* The family tree stays whole on its sheet with its heading; one taller
      than a sheet breaks between boxes, never through one. A tree wider than
      the paper is fitted by fha-site.js; without script it prints at full

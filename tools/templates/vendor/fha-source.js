@@ -6,11 +6,13 @@
  * several pages turns with "Previous page" and "Next page", the small
  * pictures under it, or the left and right arrow keys (zoomed in, the
  * arrows move across the page first and turn it at its edge; the zoom
- * stays as the pages turn). On a wide screen, where the scan stays
- * in view beside the text, "See this page" beside a page heading turns the
- * scan to that page, and "Read alongside the text" (off until the reader
- * turns it on) turns the scan as the text is read and scrolls the text when
- * the scan is turned. On a narrow screen the scan sits above the text, so
+ * stays as the pages turn). "Rotate" or the R key turns a sideways scan a
+ * quarter turn at a time, inside its frame, and the turn stays as the
+ * pages turn; only the page shows it turned, never the file. On a wide
+ * screen, where the scan stays in view beside the text, "See this page"
+ * beside a page heading turns the scan to that page, and "Read alongside
+ * the text" (off until the reader turns it on) turns the scan as the text
+ * is read and scrolls the text when the scan is turned. On a narrow screen the scan sits above the text, so
  * "See this page" opens the page as it does without script and nothing
  * moves the reader. A record with a translation switches between the two.
  * A recording's transcription can "Follow along": the passage being spoken
@@ -22,7 +24,7 @@
  *
  * Without this script the page is complete: the picture and each page link
  * to their full-size copies, a page heading links to its page, both texts
- * show one under the other, the zoom buttons stay hidden, and every
+ * show one under the other, the zoom and turn buttons stay hidden, and every
  * person's answers are on the page. No network, no storage, no library.
  * Also loadable from node (module.exports), so the build's tests can check
  * which page or passage is being read, when the page is wide enough to read
@@ -74,10 +76,32 @@
     return dir < 0 ? Math.max(0, scrollWidth - clientWidth) : 0;
   }
 
+  /* "Rotate" turns the picture a quarter turn to the right each press, and
+   * the fourth press brings it back upright. Turns are in degrees. */
+  function nextTurn(turn) {
+    return (turn + 90) % 360;
+  }
+
+  /* A picture turned on its side (a quarter or three quarters) changes
+   * shape: a tall census page becomes wide. A CSS turn alone would leave the
+   * layout at the old shape, so the picture would spill over the text beside
+   * it. Instead the link around the picture becomes a frame of the turned
+   * shape (`ratio`, width over height, so its height follows its width as
+   * the zoom and the screen change), and the picture is drawn `imgWidth`
+   * wide inside it (as a share of the frame's width: its own width before
+   * turning is the frame's height), centred and turned. Null when the
+   * picture keeps its shape (upright or upside down) or is not loaded yet. */
+  function turnedFit(turn, naturalWidth, naturalHeight) {
+    if (turn % 180 === 0 || !naturalWidth || !naturalHeight) return null;
+    return { ratio: naturalHeight + ' / ' + naturalWidth,
+             imgWidth: Number((naturalWidth / naturalHeight * 100).toFixed(4)) + '%' };
+  }
+
   if (typeof module === 'object' && module.exports) {
     module.exports = { lastAtOrBefore: lastAtOrBefore, sideBySide: sideBySide,
                        nextFollow: nextFollow, arrowTurns: arrowTurns,
-                       turnScroll: turnScroll, ZOOMS: ZOOMS };
+                       turnScroll: turnScroll, nextTurn: nextTurn,
+                       turnedFit: turnedFit, ZOOMS: ZOOMS };
     return;
   }
 
@@ -95,16 +119,47 @@
     var count = fig.querySelector('[data-scan-count]');
     var step = 0;
     var current = 0;
+    var turn = 0;      // how far "Rotate" has turned the picture, in degrees
     var turned = [];   // who hears a turn the reader made in the viewer
     if (!view || !img) return null;
+    var frame = img.parentNode;   // the link to the full-size copy
     if (tools) tools.hidden = false;
 
+    /* Size the picture for the zoom step `to` and the reader's turn. On its
+     * side the picture sits turned inside a frame of its turned shape
+     * (turnedFit), so it fills the frame and never spills past it; the zoom
+     * then widens the frame. Only the page changes: the file stays as it is. */
     function zoom(to) {
       step = Math.max(0, Math.min(ZOOMS.length - 1, to));
-      img.style.width = (ZOOMS[step] * 100) + '%';
-      img.style.maxWidth = step ? 'none' : '';
+      var width = (ZOOMS[step] * 100) + '%';
+      var fit = turnedFit(turn, img.naturalWidth, img.naturalHeight);
       view.classList.toggle('is-zoomed', step > 0);
+      view.classList.toggle('is-sideways', !!fit);
+      if (fit) {
+        frame.style.width = width;
+        frame.style.aspectRatio = fit.ratio;
+        img.style.width = fit.imgWidth;
+        img.style.maxWidth = 'none';
+        img.style.transform = 'translate(-50%, -50%) rotate(' + turn + 'deg)';
+      } else {
+        frame.style.width = '';
+        frame.style.aspectRatio = '';
+        img.style.width = width;
+        img.style.maxWidth = step ? 'none' : '';
+        // Upside down keeps the shape, so a plain turn fits. A picture on
+        // its side that has not loaded yet shows upright until it has.
+        img.style.transform = turn === 180 ? 'rotate(180deg)' : '';
+      }
     }
+
+    function rotate() {
+      turn = nextTurn(turn);
+      zoom(step);
+      view.scrollTop = 0;
+      view.scrollLeft = 0;
+    }
+    // A new page keeps the turn; its shape is known once it has loaded.
+    img.addEventListener('load', function () { if (turn) zoom(step); });
 
     /* Turn to page i; `byReader` when the reader turned it here (not the
      * text being read), so the text can follow; `dir` -1 when turning back
@@ -123,7 +178,7 @@
         else p.removeAttribute('aria-current');
       });
       if (count) count.textContent = 'Page ' + (current + 1) + ' of ' + pages.length;
-      zoom(step);   // the zoom stays as the pages turn
+      zoom(step);   // the zoom and the turn stay as the pages turn
       view.scrollTop = 0;
       view.scrollLeft = turnScroll(dir || 1, view.scrollWidth, view.clientWidth);
       if (byReader) turned.forEach(function (f) { f(current); });
@@ -133,6 +188,9 @@
       b.addEventListener('click', function () {
         zoom(step + (b.getAttribute('data-zoom') === 'in' ? 1 : -1));
       });
+    });
+    fig.querySelectorAll('[data-rotate]').forEach(function (b) {
+      b.addEventListener('click', rotate);
     });
     fig.querySelectorAll('[data-page-step]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -147,6 +205,11 @@
       if (e.key === '+' || e.key === '=') { zoom(step + 1); e.preventDefault(); }
       else if (e.key === '-' || e.key === '_') { zoom(step - 1); e.preventDefault(); }
       else if (e.key === '0') { zoom(0); e.preventDefault(); }
+      // R turns the picture; Ctrl+R and the like stay the browser's.
+      else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        rotate();
+        e.preventDefault();
+      }
       else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && pages.length > 1) {
         var dir = e.key === 'ArrowRight' ? 1 : -1;
         // Zoomed in, the frame scrolls across the page first.
