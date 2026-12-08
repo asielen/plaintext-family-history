@@ -51,6 +51,7 @@ MARRIAGE_1898 = 'sources/vital-record/calvin-hartley-marriage-1898_s-fb2345678c.
 CENSUS_1880 = 'sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md'
 OBITUARY_1948 = 'sources/newspaper/fairview-gazette-hartley-obituary-1948_s-vme3hhkdm1.md'
 HOME = 'notes/home.md'
+LODGE_ROSTER = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
 PORTRAIT = 'sources/photos/thomas-hartley-studio-portrait_s-a4pr5tpsmt.md'
 
 
@@ -235,6 +236,18 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.changed_build()
         self.assert_matches_full()
 
+    def test_a_stub_page_follows_a_quick_build(self) -> None:
+        """Calvin is a stub with his own page; a corrected wedding date
+        reaches it in a quick build, as it would a curated person's."""
+        page = self.out / 'persons' / 'p-fa7541e871.html'
+        self.assertTrue(page.is_file())
+        self.edit(MARRIAGE_1898, 'date: 1898-04-22', 'date: 1898-04-23')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertIn('p:p-fa7541e871', result['rebuilt'])
+        self.assertIn('23 April 1898', page.read_text(encoding='utf-8'))
+        self.assert_matches_full()
+
     def test_biography_edited(self) -> None:
         self.edit(THOMAS, '# Thomas Edward Hartley\n', '# Thomas Edward Hartley\n\nHe kept bees.\n')
         result = self.changed_build()
@@ -246,7 +259,9 @@ class TestChangedBuildBattery(_ArchiveCase):
                   'Transcribed from a photocopy of the register page, checked twice.')
         result = self.changed_build()
         self.assert_targeted(result)
-        self.assertLess(len(result['rebuilt']), 15)
+        # The source page and the pages that cite it (Calvin, Harriet and
+        # their family, stubs included), never the whole site.
+        self.assertLess(len(result['rebuilt']), 30)
         self.assert_matches_full()
 
     def test_home_page_edited(self) -> None:
@@ -259,6 +274,16 @@ class TestChangedBuildBattery(_ArchiveCase):
     def test_person_renamed(self) -> None:
         """Every page that names him is rebuilt."""
         self.edit(CALVIN, 'name: Calvin George Hartley', 'name: Calvin G. Hartley')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assert_matches_full()
+
+    def test_a_renamed_stub_is_renamed_on_every_page_that_shares_a_record(self) -> None:
+        """Arthur Penrose shares records with people more than three family
+        steps away; their "who shares records" charts name him, so a quick
+        build rebuilds them too and matches a full build byte for byte."""
+        self.edit('people/stubs/penrose__arthur_p-scy53nxt2z.md',
+                  'name: Arthur', 'name: Arthur J.')
         result = self.changed_build()
         self.assert_targeted(result)
         self.assert_matches_full()
@@ -299,11 +324,23 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assertIn('s:s-zz11111111', result['rebuilt'])
         self.assert_matches_full()
     def test_source_deleted(self) -> None:
-        (self.root / MARRIAGE_1898).unlink()
+        (self.root / LODGE_ROSTER).unlink()
         result = self.changed_build()
         self.assert_targeted(result)
         self.assert_matches_full()
+        self.assertFalse((self.out / 'sources' / 's-3m7k9n2p4q.html').exists())
+
+    def test_deleting_the_only_marriage_record_ends_its_family_page(self) -> None:
+        """Calvin and Harriet both have pages, so their marriage has a family
+        page; with its one record gone the page goes, and pages not rebuilt
+        could still link to it, so every page is built."""
+        family = self.out / 'families' / 'p-8h9jkambne_p-fa7541e871.html'
+        self.assertTrue(family.is_file())
+        (self.root / MARRIAGE_1898).unlink()
+        self.assert_full(self.changed_build())
+        self.assert_matches_full()
         self.assertFalse((self.out / 'sources' / 's-fb2345678c.html').exists())
+        self.assertFalse(family.exists())
     def test_source_file_renamed(self) -> None:
         old = self.root / MARRIAGE_1898
         old.rename(old.with_name('calvin-harriet-marriage_s-fb2345678c.md'))
@@ -527,6 +564,103 @@ class TestChangedBuildRecordings(_InterviewCase):
         self.assert_privacy_waiting(result, 's-zz33333333', exact_for=['s-zz33333333'], withheld=QUOTE)
         self.assert_nowhere('<audio')
         self.assertFalse((self.out / 'media' / 's-zz33333333').exists())
+
+
+class TestChangedBuildBigRecord(_ArchiveCase):
+    """The lodge roster names 70 members besides Thomas and Charley Layng.
+    Each member's "who shares records" chart shows only the first 60 people,
+    so renaming the last member reaches the pages whose chart named him or
+    will, not all 70."""
+
+    MEMBERS = 70
+    ROSTER = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
+
+    @staticmethod
+    def member(n: int) -> tuple[str, str]:
+        return f'p-zz{n:08d}', f'Lodger {n:02d} Fairweather'
+
+    def prepare_archive(self) -> None:
+        lines = []
+        for n in range(1, self.MEMBERS + 1):
+            pid, name = self.member(n)
+            self.write(f'people/stubs/member__{n:02d}_{pid}.md', (
+                f'---\nid: {pid}\naliases: [{pid}, {name}]\nname: {name}\nsex: M\n'
+                f'living: false\ntier: stub\n---\n\n# {name}\n'))
+            lines.append(f'  - "[[{pid}|{name}]]"\n')
+        self.edit(self.ROSTER, '  - "[[p-ajnng40q36|Charley Layng]]"\n',
+                  '  - "[[p-ajnng40q36|Charley Layng]]"\n' + ''.join(lines))
+
+    def test_renaming_one_member_rebuilds_only_the_charts_that_name_him(self) -> None:
+        pid, name = self.member(self.MEMBERS)
+        self.edit(f'people/stubs/member__{self.MEMBERS:02d}_{pid}.md',
+                  f'name: {name}', 'name: Lodger 71 Fairweather')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assert_matches_full()
+        people = [k for k in result['rebuilt'] if k.startswith('p:')]
+        self.assertLess(len(people), 20, people)
+
+    def test_renaming_a_member_every_chart_shows_reaches_them_all(self) -> None:
+        pid, name = self.member(1)
+        self.edit(f'people/stubs/member__01_{pid}.md', f'name: {name}', 'name: Lodger 00 Fairweather')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assert_matches_full()
+        for n in range(2, self.MEMBERS + 1):
+            self.assertIn(f'p:{self.member(n)[0]}', result['rebuilt'])
+
+    def member_file(self, n: int) -> str:
+        return f'people/stubs/member__{n:02d}_{self.member(n)[0]}.md'
+
+    def assert_no_dead_person_links(self) -> None:
+        dead = set()
+        for rel, data in site_files(self.out).items():
+            if not rel.endswith('.html'):
+                continue
+            for pid in re.findall(rb'persons/(p-[0-9a-z]+)\.html', data):
+                if not (self.out / 'persons' / f'{pid.decode()}.html').is_file():
+                    dead.add((rel, pid.decode()))
+        self.assertEqual(sorted(dead)[:5], [])
+
+    def merge(self, gone: int, into: int, link: bool = False) -> None:
+        """After a merge every page is what a full build writes (the "not
+        ready to share" note aside, when the merge is held for the privacy
+        check): no chart still links to the merged-away page."""
+        target = self.member(into)[0]
+        target = f'"[[{target}]]"' if link else target
+        self.edit(self.member_file(gone), 'tier: stub\n',
+                  f'tier: stub\nmerged_into: {target}\n')
+        self.assert_targeted(self.changed_build())
+        got = {k: v for k, v in site_files(self.out).items()
+               if k != site_changes.NOT_READY_FILE}
+        want = full_build_files(site, self.root, self.out, linked=self.linked)
+        self.assertEqual(site_differences(got, want), [])
+        self.assert_no_dead_person_links()
+
+    def test_merging_an_early_member_into_a_late_one(self) -> None:
+        self.merge(3, 68)
+
+    def test_merging_a_late_member_into_an_early_one(self) -> None:
+        self.merge(68, 3)
+
+    def test_merging_written_as_a_link(self) -> None:
+        self.merge(3, 68, link=True)
+
+    def test_a_member_whose_file_is_deleted_leaves_every_chart(self) -> None:
+        (self.root / self.member_file(70)).unlink()
+        self.changed_build()
+        self.assert_matches_full()
+        self.assert_no_dead_person_links()
+
+    def test_a_member_marked_living_waits_for_the_full_build(self) -> None:
+        pid, name = self.member(3)
+        self.edit(self.member_file(3), 'living: false', 'living: true')
+        self.assert_privacy_waiting(self.changed_build(), pid, exact_for=[pid], withheld=name)
+
+    def test_a_restricted_member_waits_for_the_full_build(self) -> None:
+        pid, name = self.member(68)
+        self.edit(self.member_file(68), 'living: false', 'living: false\nrestricted: by-request')
+        self.assert_privacy_waiting(self.changed_build(), pid, exact_for=[pid], withheld=name)
 
 
 class TestChangedBuildKinship(_ArchiveCase):

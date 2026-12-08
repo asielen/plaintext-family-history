@@ -13,8 +13,8 @@ What must hold, from TOOLING §12 and docs/DESIGN_RATIONALE.md §35:
 - the home page's family lines put the home person's own name first among
   names that tie on the count;
 - a search with one slip of the keys offers "Did you mean ...?";
-- a shared question naming an ancestor who has died and has no page of
-  their own is published, a question that is held back says why in the
+- a shared question naming an ancestor who has died and is still a stub
+  is published with her name linked to her page, a question that is held back says why in the
   build, and the Questions and "Records differ" pages offer a way to answer;
 - the menu leaves out a page with nothing on it;
 - a place's History never opens with the day a note was typed;
@@ -218,8 +218,9 @@ class ExampleSiteTests(unittest.TestCase):
     def test_the_home_persons_own_name_leads_the_family_lines(self):
         html = self.page('index.html')
         lines = _between(html, 'id="family-lines"', '</ul>')
-        self.assertIn('surnames/hartley.html', lines)
-        self.assertLess(lines.index('surnames/hartley.html'), lines.index('surnames/bradford.html'))
+        # With every person the site shows counted, the Hartleys lead on
+        # their own numbers as well as being the home person's name.
+        self.assertEqual(re.findall(r'surnames/([a-z-]+)\.html', lines)[0], 'hartley')
 
     def test_discoveries_read_the_day_in_words_and_set_the_links_apart(self):
         html = self.page('discoveries.html')
@@ -236,12 +237,16 @@ class ExampleSiteTests(unittest.TestCase):
         self.assertNotIn('2026-06-12:', text)
 
     def test_surname_page_for_one_person_says_it_once(self):
-        html = self.page('surnames/hartley.html')
+        # Ida Mae Castle is the one Castle on the site.
+        html = self.page('surnames/castle.html')
         text = _words(html)
-        self.assertNotIn('from 1840 to 1840', text)
+        self.assertIn('1 person on this site carries this name, from 1881 to 1962.', text)
         self.assertNotIn('Most often found in', text)
-        self.assertIn('b. abt. 1840', text)
         self.assertNotIn('data-index-count', html)
+        # Thomas's estimated birth year is never printed as a span of one year.
+        text = _words(self.page('surnames/hartley.html'))
+        self.assertNotIn('from 1840 to 1840', text)
+        self.assertIn('b. abt. 1840', text)
 
     def test_menu_leaves_out_records_differ_when_nothing_differs(self):
         for rel in ('index.html', f'persons/{THOMAS_EA}.html'):
@@ -315,13 +320,16 @@ class QuestionsTests(base._Base):
     def page(self, rel='questions.html'):
         return (self.out / rel).read_text(encoding='utf-8')
 
-    def test_a_question_about_an_ancestor_with_no_page_is_shared(self):
+    def test_a_question_about_a_stub_is_shared_and_links_her_page(self):
         self.config('site:\n  questions_page: true\n')
         self.questions(('Who were Margaret A. Cole\'s parents?', [THOMAS, STUB]))
         res = self.build()
         text = _words(self.page())
         self.assertIn("Who were Margaret A. Cole's parents?", text)
         self.assertIn('Margaret A. Cole', text.split('About', 1)[1])
+        # A stub has a page of her own on the shared site (TOOLING §12).
+        about = self.page().split('About', 1)[1]
+        self.assertIn(f'persons/{STUB}.html">Margaret A. Cole</a>', about)
         self.assertIn('>Questions</a>', self.page('index.html'))
         self.assertFalse(any('left off the Questions page' in m
                              for m in res['messages'] + res['notes']))
@@ -443,7 +451,8 @@ class NearMatchTests(unittest.TestCase):
         box = self.near('Hartly')['box']
         self.assertEqual(box[0]['lead'], 'Did you mean Hartley?')
         self.assertEqual(box[0]['group'], 'People')
-        self.assertEqual(box[0]['text'], 'Thomas Edward Hartley')
+        # The Hartleys in the list's own order, the first of eight leading.
+        self.assertEqual(box[0]['text'], 'Ada Jane Hartley')
         self.assertEqual([o['lead'] for o in box[1:] if o.get('lead')], [])
 
     def test_a_short_word_is_never_taken_for_a_slip(self):

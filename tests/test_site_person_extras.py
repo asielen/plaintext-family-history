@@ -507,6 +507,9 @@ class ElsewhereTests(_Person):
         self.thomas()
         self.ids(wikitree='Hartley-6084', familysearch='KWCD-4PQ', findagrave='900000001',
                  ancestry='382013742308/192837465')
+        # One dated line, so the page has a timeline to sit above.
+        self._seed_claim('c-2000000009', REG, 'occupation', 'Farmer', date_edtf='1880',
+                         persons=(THOMAS,))
         self._run()
         line = self.elsewhere()
         for url in ('https://www.wikitree.com/wiki/Hartley-6084',

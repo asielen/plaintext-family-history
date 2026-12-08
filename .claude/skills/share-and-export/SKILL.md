@@ -74,7 +74,7 @@ Any of: "export this for my aunt", "share the tree with my family", "send grandm
 
    I've been putting our family history together, and I've made a small website of it that you can open on your own computer: [how you're sharing it: the attached folder, a USB stick, or a link].
 
-   If you have old photos, letters or papers, or you remember a story about someone in it, I would love to hear about it. Each person's page has a "Tell me what you know" link that starts an email to me with that person's name already filled in. You can also just reply to this email.
+   If you have old photos, letters or papers, or you remember a story about someone in it, I would love to hear about it. The site has a page of questions we are still trying to answer, and a page of facts where our records disagree; each has a "Tell me what you know" link that starts an email to me. You can also just reply to this email.
 
    If someone in the family tells a good story, record it on your phone and send me the recording. Their voice is worth keeping too.
 
@@ -84,7 +84,7 @@ Any of: "export this for my aunt", "share the tree with my family", "send grandm
    [your name]
    ```
 
-   The middle paragraph about the link is kept only when `site: contact_email` is set in `fha.yaml`; otherwise it reads "You can reply to this email with anything you know." When it is not set, mention once that `contact_email` would add the link to every page (`docs/CUSTOMIZING_SITE.md`). A reply that comes back is saved into `inbox/` as a `.notes.md` file and goes to `process-source`.
+   The sentence about the links is kept only when `site: contact_email` is set in `fha.yaml` and the site has a Questions page (`site: questions_page: true`) or a "Where the records differ" page with something on it; name only the pages the site has. Otherwise the paragraph ends "You can reply to this email with anything you know." When `contact_email` is not set, mention once that it would add "Tell me what you know" links to those two pages (`docs/CUSTOMIZING_SITE.md`); person and photo pages never carry one. A reply that comes back is saved into `inbox/` as a `.notes.md` file and goes to `process-source`.
 
 ## Guardrails
 

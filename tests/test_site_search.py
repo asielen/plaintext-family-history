@@ -474,11 +474,13 @@ class ContentTests(_Base):
         self.assertEqual(data['fold']['pairs'][0], ['tsch', 'ch'])
         self.assertEqual(data['fold']['chars']['ł'], 'l')
 
-    def test_a_stub_has_no_entry_on_the_shared_site(self):
+    def test_a_stub_has_an_entry_on_the_shared_site(self):
+        # A stub has a page, so search finds them; a living stub stays out
+        # (tests/test_site_stub_pages.py).
         self.seed_couple()
         self.person(STUB, 'Ann Price', tier='stub')
         self.build()
-        self.assertIsNone(self.person_entry('Ann Price'))
+        self.assertEqual(self.person_entry('Ann Price')['href'], f'persons/{STUB}.html')
 
     def test_data_is_sorted_and_byte_identical(self):
         self.seed_couple()

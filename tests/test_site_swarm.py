@@ -233,19 +233,20 @@ class SwarmCountTests(_SwarmBase):
 class SwarmLinkTests(_SwarmBase):
 
     def test_a_bubble_links_only_a_page_the_site_built(self):
+        # A stub has a page like anyone the shared site shows, so its bubble
+        # opens it; the links come from the pages the build wrote.
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')
         self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
         self._seed_person('p-cccccccccc', 'Charley Layng', surname='Layng', tier='stub')
         self._seed_source('s-1111111111', '1880 census', people=(T, W, 'p-cccccccccc'))
         self._run(linked=False)
-        self.assertFalse((self.out_dir / 'persons' / 'p-cccccccccc.html').exists())
+        self.assertTrue((self.out_dir / 'persons' / 'p-cccccccccc.html').exists())
         nodes = self._by_name()
         self.assertEqual(nodes['Margaret Cole']['u'], f'{W}.html')
-        self.assertIsNone(nodes['Charley Layng']['u'])
+        self.assertEqual(nodes['Charley Layng']['u'], 'p-cccccccccc.html')
         listing = self._noscript_list()
         self.assertIn(f'<a href="{W}.html">Margaret Cole</a>', listing)
-        self.assertIn('<li>Charley Layng: 1 shared source</li>', listing)
-        self.assertNotIn('p-cccccccccc.html', self._read(f'persons/{T}.html'))
+        self.assertIn('<a href="p-cccccccccc.html">Charley Layng</a>', listing)
 
 
 class SwarmPrivacyTests(_SwarmBase):
@@ -333,9 +334,15 @@ class SwarmLabelJsTests(_SwarmBase):
         self._spouses(T, W)
         self._seed_source('s-1111111111', '1880 census', people=(T, W, 'p-cccccccccc'))
         self._run(linked=False)
+        # Every bubble the shared site draws has a page now; the script still
+        # handles one with none, so the data is given one here.
+        nodes = self._swarm()['nodes']
+        for node in nodes:
+            if node['n'] == 'Charley Layng':
+                node['u'] = None
         out = _node('process.stdout.write(JSON.stringify(S.sized(input).map(d => ['
                     'd.n, S.bubbleAttrs(d), S.tipLines(d), S.ariaLabel(d), S.target(d)])));',
-                    self._swarm()['nodes'])
+                    nodes)
         by = {row[0]: row[1:] for row in out}
         attrs, tip, label, target = by['Charley Layng']
         self.assertEqual(attrs['tabindex'], 0)

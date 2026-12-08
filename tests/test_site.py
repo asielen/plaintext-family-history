@@ -1626,10 +1626,15 @@ class PersonRedactionTests(_Base):
         self._run(linked=True)
         self.assertTrue((self.out_dir / 'persons' / 'p-aaaaaaaaaa.html').exists())
 
-    def test_stub_person_never_gets_page(self):
+    def test_stub_person_gets_a_page_like_anyone(self):
+        # A stub follows the same rules as a curated person: a page when
+        # dead, none when living (tests/test_site_stub_pages.py).
         self._seed_person('p-aaaaaaaaaa', 'Stubby', tier='stub')
-        self._run(linked=True)
-        self.assertFalse((self.out_dir / 'persons' / 'p-aaaaaaaaaa.html').exists())
+        self._seed_person('p-bbbbbbbbbb', 'Living Stubby', tier='stub', living='true')
+        for linked in (True, False):
+            self._run(linked=linked)
+            self.assertTrue((self.out_dir / 'persons' / 'p-aaaaaaaaaa.html').exists())
+            self.assertEqual((self.out_dir / 'persons' / 'p-bbbbbbbbbb.html').exists(), linked)
 
     def test_linked_shows_living_person_data(self):
         # Inverse of redaction: in --linked, a living person keeps their real
@@ -6012,6 +6017,11 @@ class TreeJsonConfidenceTests(_Base):
         # on Gus's page, Carl sits under her in the explorer. Fading either,
         # or printing the key, would say Pat's parentage is weak.
         self._seed_living_family()
+        # Dated births give Carl and Gus more than family ties, so neither
+        # page is the short "almost nothing is recorded" one: both draw
+        # their charts.
+        self._born('p-aaaaaaaaaa', '1990-05-01')
+        self._born('p-cccccccccc', '1930-02-11')
         self.conn.execute(
             "UPDATE claims SET confidence = 'low' WHERE id IN (SELECT claim_id FROM relationships"
             " WHERE person_id = 'p-bbbbbbbbbb' AND other_id = 'p-cccccccccc')")
@@ -7713,22 +7723,20 @@ class HomePedigreeTests(_Base):
         self.assertIn('ped-branch-2', ped)     # Known Mother's line - genuinely derived
         self.assertNotIn('ped-branch-1', ped)  # Unknown Parent's line - defaulted, no evidence
 
-    def test_stub_ancestor_renders_unlinked_plain_name(self):
-        # docs/CUSTOMIZING_SITE.md's click-through promise is qualified to
-        # ancestors that already have a page in this build (#152 review fix,
-        # doc wording only - `_chart_entry` already behaved this way; this
-        # locks the behavior in so the corrected doc text keeps matching
-        # it). A stub-tier ancestor gets no page outside workbench, so
-        # `_chart_entry` renders them as a plain, unlinked name - never a
-        # dead or guessed link.
+    def test_stub_ancestor_links_their_page(self):
+        # docs/CUSTOMIZING_SITE.md's click-through promise covers ancestors
+        # with a page in this build, and a stub ancestor has one like anyone
+        # the build may show, so `_chart_entry` links them.
         self._seed_person('p-aaaaaaaaaa', 'Hub Person')
         self._seed_person('p-bbbbbbbbbb', 'Stub Ancestor', tier='stub')
         self._seed_rel('p-aaaaaaaaaa', 'parent', 'p-bbbbbbbbbb')
         self._seed_rel('p-bbbbbbbbbb', 'child', 'p-aaaaaaaaaa')
         self._seed_home()
-        self._run(linked=True)
-        ped = self._pedigree_section(self._read('charts.html'))
-        self.assertIn('<span class="ped-name">Stub Ancestor</span>', ped)
+        for linked in (True, False):
+            self._run(linked=linked)
+            ped = self._pedigree_section(self._read('charts.html'))
+            self.assertIn('Stub Ancestor', ped)
+            self.assertIn('p-bbbbbbbbbb.html', ped)
 
     def test_axis_label_and_caption_present(self):
         self._seed_person('p-aaaaaaaaaa', 'Hub Person')

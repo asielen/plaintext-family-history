@@ -188,14 +188,16 @@ class SharedEventTests(unittest.TestCase):
             self.assertNotIn('<iframe', page)
             self.assertNotIn('openstreetmap.org/export/embed', page)
 
-    def test_a_person_with_no_page_still_has_a_relationship(self):
+    def test_a_stub_is_linked_with_her_relationship(self):
+        # Margaret is a stub: she has a page like anyone the site shows.
         table = _section(self.wedding, 'who-was-there')
         rows = [_text(r) for r in re.findall(r'<tr>(.*?)</tr>', table, re.S)][1:]
         margaret = next(r for r in rows if r.startswith('Margaret A. Cole'))
-        # One phrase with the note in brackets, never "wife No page yet".
-        self.assertIn("Thomas Edward Hartley's wife (no page yet)", margaret)
+        self.assertIn("Thomas Edward Hartley's wife", margaret)
+        self.assertNotIn('no page yet', margaret)
+        self.assertIn('persons/p-cd795c61e0.html">Margaret A. Cole</a>', table)
         self.assertNotIn('Not in the tree', self.wedding)
-        self.assertEqual(_text(_facts(self.r1962)['Who']), '2 people, none with a page, see who')
+        self.assertEqual(_text(_facts(self.r1962)['Who']), '2 people, see who')
 
     def test_the_source_count_leaves_out_the_restricted_line(self):
         # The funeral's only record is withheld: its Sources list holds the
@@ -207,7 +209,7 @@ class SharedEventTests(unittest.TestCase):
         facts = _facts(self.wedding)
         self.assertEqual(_text(facts['When']), 'February or March 1871')
         self.assertIn('l-7c1a9f4e22.html">Fairview</a>', facts['Where'])
-        self.assertTrue(_text(facts['Who']).startswith('2 people, 1 with a page'))
+        self.assertEqual(_text(facts['Who']), '2 people, see who')
         count = int(re.match(r'(\d+) record', _text(facts['Sources'])).group(1))
         self.assertEqual(count, _section(self.wedding, 'records').count('<li id="fn-'))
 
@@ -218,7 +220,7 @@ class SharedEventTests(unittest.TestCase):
         thomas = next(r for r in rows if r.startswith('Thomas Edward Hartley'))
         self.assertIn('Spouse', thomas)
         margaret = next(r for r in rows if r.startswith('Margaret A. Cole'))
-        self.assertIn('no page yet', margaret)        # a stub, in the tree
+        self.assertNotIn('no page yet', margaret)     # a stub has a page
 
     def test_a_living_relative_is_not_in_the_table_or_the_count(self):
         # The funeral names Carol and Alex, both living unknown.

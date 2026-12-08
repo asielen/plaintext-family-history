@@ -45,8 +45,12 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - person pages: everyone a seed reaches (for a source, everyone its
     claims, `people:` or interview `speakers:` named before or after, merged
     ids followed), their family within three steps (the family tree shows
-    grandparents, grandchildren and step-families with their years) and all
-    their ancestors (the "line to the home person", the descendant charts);
+    grandparents, grandchildren and step-families with their years), all
+    their ancestors (the "line to the home person", the descendant charts)
+    and, for a changed person, everyone whose "who shares records" chart
+    named them last build, and everyone who shares a record with them
+    before or after (only those whose chart names them now, its first
+    `_SWARM_CAP`, when the change was a rename that kept their records);
     every person page when a family tie, the home person, an Ancestry tree
     number or `notes/research-log.md` changed;
   - source pages: the changed sources, and every source whose claims or
@@ -84,6 +88,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -530,7 +535,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
 
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
                       places=places, events=events,
-                      all_people=all_people, all_places=all_places)
+                      all_people=all_people, all_places=all_places, units=units)
     # Prose that links a record by name or ID ([[p-…]]) shows its name, or
     # stops linking when its page goes.
     cited = {**(old_reach.get('cited_by') or {})}
@@ -562,11 +567,12 @@ def _id_in_name(rel: str, kind: str) -> str | None:
 def _expand(builder, changed_people: set[str], changed_sources: set[str],
             old_reach: dict, new_reach: dict, *, places: set[str] = frozenset(),
             events: set[str] = frozenset(), all_people: bool = False,
-            all_places: bool = False) -> set[str]:
+            all_places: bool = False, units: dict | None = None) -> set[str]:
     """The unit keys ('s:'/'p:'/'l:'/'e:' + id) of the record pages the
     changed people, sources, places and events reach (see the module
     docstring)."""
     conn = builder.conn
+    units = units or {}
     people = set(changed_people)
     changed_sources = set(changed_sources)
     changed_places = {normalize_id(str(lid)) for lid in places}
@@ -613,6 +619,48 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
             if parent not in persons:
                 persons.add(parent)
                 stack.append(parent)
+    # A person's "who shares records" chart names people on the same
+    # records and photographs, however far apart in the family. Every chart
+    # that named a changed person last build is rebuilt (the page's build
+    # record, `units[...]['swarm']`), whatever that person shares now: a
+    # merged-away, deleted or newly withheld person shares nothing now but
+    # must leave those charts. A person who is shown before and after and
+    # shares the same people (a rename) reaches only the charts that name
+    # them now as well (`_swarm_rows`, the page's own order and cap). Any
+    # other change (a merge, a page that came or went, different records)
+    # reaches every chart of everyone they shared with before or share with
+    # now, since it can move people in or out of the cap and change "and N
+    # more". A page with no such record is rebuilt.
+    if changed_people:
+        people_of, sources_of = builder._shared_record_people()
+        cap = getattr(sys.modules[type(builder).__module__], '_SWARM_CAP', None)
+        old_sources = old_reach.get('sources') or {}
+        named_by: dict[str, set[str]] = {}
+        for key, rec in units.items():
+            if key.startswith('p:'):
+                for other in rec.get('swarm') or ():
+                    named_by.setdefault(other, set()).add(key[2:])
+        seeds = set(changed_people) | {builder._merge_survivor(p) for p in changed_people}
+        for pid in seeds:
+            persons |= named_by.get(pid, set())
+            now = set(builder._shared_photo_counts(pid))
+            for sid in sources_of.get(pid, ()):
+                now.update(people_of.get(sid, ()))
+            before: set[str] = set()
+            for reach in old_sources.values():
+                if pid in reach[0]:
+                    before.update(reach[0])
+            now.discard(pid)
+            before.discard(pid)
+            row = builder.person_meta.get(pid)
+            steady = (cap is not None and pid in builder.person_pages
+                      and f'p:{pid}' in units and before == now
+                      and row is not None and not row['merged_into'])
+            for other in (now | before) - persons:
+                stored = (units.get(f'p:{other}') or {}).get('swarm')
+                if (not steady or stored is None
+                        or pid in {r[0] for r in builder._swarm_rows(other)[:cap]}):
+                    persons.add(other)
     if all_people:
         persons |= builder.person_pages
     if all_places:

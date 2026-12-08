@@ -358,13 +358,15 @@ class FeaturedPersonTests(_Home):
         warned = [m for m in res['messages'] if 'site.featured_person' in m]
         self.assertIn("home person's nearest ancestor who has died", warned[0])
 
-    def test_a_stub_choice_has_no_page_to_open(self):
+    def test_a_stub_can_be_featured_and_opens_her_page(self):
+        # A stub has a page like anyone the shared site shows.
         self._seed_person('p-ffffffffff', 'Stub Stan', tier='stub', surname='Stan')
         self._config('  featured_person: p-ffffffffff\n')
         res = self._run()
-        self.assertNotIn('Stub Stan', self.card())
-        self.assertTrue(any('site.featured_person' in m and 'no page' in m
-                            for m in res['messages']))
+        self.assertIn('Stub Stan', self.card())
+        self.assertIn('persons/p-ffffffffff.html', self.card())
+        self.assertFalse(any('site.featured_person' in m for m in res['messages']),
+                         res['messages'])
 
     def test_no_one_to_feature_leaves_the_card_out(self):
         self._seed_person(LIVE, 'Living Larry', living='true', surname='Larry')

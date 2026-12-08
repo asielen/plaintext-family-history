@@ -1263,27 +1263,39 @@ class W197CodeResolvesThroughTheRecordTests(unittest.TestCase):
 
 
 class W194RelatedNeedsAPageTests(unittest.TestCase):
-    """A marked photo tied only to a stub has nowhere to show: the shared
-    site builds no stub page, so W194 says so (Codex P2 on #622, round 7)."""
+    """A marked photo tied only to someone with no page on the shared site
+    has nowhere to show, so W194 says so (Codex P2 on #622, round 7). A stub
+    who has died has a page like anyone else; a living stub has none. Asked
+    both ways lint decides: through the site's own build, and from the
+    records when there is no index."""
 
-    def test_a_photo_tied_only_to_a_stub_has_no_home(self):
+    def _check(self, *, drop_index: bool) -> str:
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             _fixture(root)
-            stub = 'p-1717171717'
-            tep._person(root, stub, 'Stub Person')
-            path = next((root / 'people').glob(f'*_{stub}.md'))
-            path.write_text(path.read_text(encoding='utf-8').replace('tier: curated', 'tier: stub'),
-                            encoding='utf-8')
+            stub, living = 'p-1717171717', 'p-1818181818'
+            tep._person(root, stub, 'Ethel Hartley')
+            tep._person(root, living, 'Amy Tillman', living='true')
+            for pid in (stub, living):
+                path = next((root / 'people').glob(f'*_{pid}.md'))
+                path.write_text(path.read_text(encoding='utf-8').replace(
+                    'tier: curated', 'tier: stub'), encoding='utf-8')
             index_mod.build_index(root, load_fha_yaml(root))
             _build_catalog(root, {
                 'stub-house': ([], ['PUBLISH: Family Site', f'RELATED: {stub}'], None),
+                'living-house': ([], ['PUBLISH: Family Site', f'RELATED: {living}'], None),
                 'thomas-house': ([], ['PUBLISH: Family Site', f'RELATED: {THOMAS}'], None)})
-            w194 = ' '.join(f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
+            if drop_index:
+                (root / '.cache' / 'index.sqlite').unlink()
+            return ' '.join(f.message for f in lint._run_lint_core(root, load_fha_yaml(root))[0]
                             if f.code == 'W194')
-            self.assertIn('stub-house.jpg', w194)
-            self.assertNotIn('thomas-house.jpg', w194)
 
+    def test_a_photo_tied_only_to_a_living_stub_has_no_home(self):
+        for drop_index in (False, True):
+            w194 = self._check(drop_index=drop_index)
+            self.assertIn('living-house.jpg', w194, drop_index)
+            self.assertNotIn('stub-house.jpg', w194, drop_index)
+            self.assertNotIn('thomas-house.jpg', w194, drop_index)
 
 if __name__ == '__main__':
     unittest.main()
