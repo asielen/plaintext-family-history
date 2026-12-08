@@ -19120,19 +19120,11 @@ class _SiteBuilder:
                 return 'close', words
         return 'family', words
 
-    def _person_shared_records(self, pid: str, page_dir: Path) -> dict | None:
-        """The Family section's chart of everyone who shares records with
-        the person, or None when nobody does.
-
-        Each person named in the same records (`_shared_record_people`) or
-        tagged in the same photographs (`_shared_photo_counts`) is one
-        bubble, sized by the two counts together and coloured by how they
-        are related (`_swarm_group`). A shared build leaves out everyone its
-        charts leave out (`_tree_card_kind` is not 'shown': living, unknown,
-        restricted or by-request people, SPEC §21) with no trace. The
-        owner's preview draws everyone. The chart holds the `_SWARM_CAP`
-        people who share the most and says how many more there are. A
-        bubble links a page only when the person has one here."""
+    def _swarm_rows(self, pid: str) -> list[tuple[str, str, int, int]]:
+        """Everyone the "who shares records" chart may draw for the person,
+        as (id, name, shared sources, shared photos), in the chart's order:
+        most shared first, then by name. The chart draws the first
+        `_SWARM_CAP`."""
         people_of, sources_of = self._shared_record_people()
         src: dict[str, int] = {}
         for sid in sources_of.get(pid, ()):
@@ -19147,9 +19139,31 @@ class _SiteBuilder:
                 continue
             name = self._shown_row(meta)['name'] or fmt_id_display(other)
             rows.append((other, name, src.get(other, 0), pho.get(other, 0)))
+        rows.sort(key=lambda r: (-(r[2] + r[3]), -r[2], fold_accents(r[1]).casefold(), r[0]))
+        return rows
+
+    def _person_shared_records(self, pid: str, page_dir: Path) -> dict | None:
+        """The Family section's chart of everyone who shares records with
+        the person, or None when nobody does.
+
+        Each person named in the same records (`_shared_record_people`) or
+        tagged in the same photographs (`_shared_photo_counts`) is one
+        bubble, sized by the two counts together and coloured by how they
+        are related (`_swarm_group`). A shared build leaves out everyone its
+        charts leave out (`_tree_card_kind` is not 'shown': living, unknown,
+        restricted or by-request people, SPEC §21) with no trace. The
+        owner's preview draws everyone. The chart holds the `_SWARM_CAP`
+        people who share the most and says how many more there are. A
+        bubble links a page only when the person has one here.
+
+        The ids the chart names are kept with the page's build record
+        (`_unit['swarm']`), so a `--changed` build rebuilds only the charts
+        that named a changed person or will (`site_changes._expand`)."""
+        rows = self._swarm_rows(pid)
+        if self._unit is not None:
+            self._unit['swarm'] = [r[0] for r in rows[:_SWARM_CAP]]
         if not rows:
             return None
-        rows.sort(key=lambda r: (-(r[2] + r[3]), -r[2], fold_accents(r[1]).casefold(), r[0]))
         nodes = []
         for other, name, n_src, n_pho in rows[:_SWARM_CAP]:
             group, words = self._swarm_group(pid, other)
@@ -23807,6 +23821,8 @@ class _SiteBuilder:
                 'reads': sorted(unit['reads']),
                 'walks': sorted(unit['walks']),
             }
+            if 'swarm' in unit:
+                rec['swarm'] = unit['swarm']
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
             self._recordings_without_ffmpeg = recordings_before

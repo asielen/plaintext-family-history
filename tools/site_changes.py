@@ -45,8 +45,10 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - person pages: everyone a seed reaches (for a source, everyone its
     claims, `people:` or interview `speakers:` named before or after, merged
     ids followed), their family within three steps (the family tree shows
-    grandparents, grandchildren and step-families with their years) and all
-    their ancestors (the "line to the home person", the descendant charts);
+    grandparents, grandchildren and step-families with their years), all
+    their ancestors (the "line to the home person", the descendant charts)
+    and, for a changed person, everyone whose "who shares records" chart
+    named them last build or names them now (its first `_SWARM_CAP`);
     every person page when a family tie, the home person, an Ancestry tree
     number or `notes/research-log.md` changed;
   - source pages: the changed sources, and every source whose claims or
@@ -84,6 +86,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -530,7 +533,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
 
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
                       places=places, events=events,
-                      all_people=all_people, all_places=all_places)
+                      all_people=all_people, all_places=all_places, units=units)
     # Prose that links a record by name or ID ([[p-…]]) shows its name, or
     # stops linking when its page goes.
     cited = {**(old_reach.get('cited_by') or {})}
@@ -562,11 +565,12 @@ def _id_in_name(rel: str, kind: str) -> str | None:
 def _expand(builder, changed_people: set[str], changed_sources: set[str],
             old_reach: dict, new_reach: dict, *, places: set[str] = frozenset(),
             events: set[str] = frozenset(), all_people: bool = False,
-            all_places: bool = False) -> set[str]:
+            all_places: bool = False, units: dict | None = None) -> set[str]:
     """The unit keys ('s:'/'p:'/'l:'/'e:' + id) of the record pages the
     changed people, sources, places and events reach (see the module
     docstring)."""
     conn = builder.conn
+    units = units or {}
     people = set(changed_people)
     changed_sources = set(changed_sources)
     changed_places = {normalize_id(str(lid)) for lid in places}
@@ -613,15 +617,24 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
             if parent not in persons:
                 persons.add(parent)
                 stack.append(parent)
-    # A person's "who shares records" chart names everyone on the same
+    # A person's "who shares records" chart names people on the same
     # records and photographs, however far apart in the family: a changed
-    # person's name and ties reach those pages too.
+    # person reaches every chart that named them last time (the page's build
+    # record, `units[...]['swarm']`) or names them now (`_swarm_rows`, the
+    # page's own order and cap). A page with no such record is rebuilt.
     if changed_people:
         people_of, sources_of = builder._shared_record_people()
+        cap = getattr(sys.modules[type(builder).__module__], '_SWARM_CAP', None)
         for pid in changed_people:
+            sharers = set(builder._shared_photo_counts(pid))
             for sid in sources_of.get(pid, ()):
-                persons.update(people_of.get(sid, ()))
-            persons.update(builder._shared_photo_counts(pid))
+                sharers.update(people_of.get(sid, ()))
+            sharers.discard(pid)
+            for other in sharers - persons:
+                before = (units.get(f'p:{other}') or {}).get('swarm')
+                if (before is None or pid in before or cap is None
+                        or pid in {r[0] for r in builder._swarm_rows(other)[:cap]}):
+                    persons.add(other)
     if all_people:
         persons |= builder.person_pages
     if all_places:

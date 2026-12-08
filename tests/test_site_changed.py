@@ -566,6 +566,50 @@ class TestChangedBuildRecordings(_InterviewCase):
         self.assertFalse((self.out / 'media' / 's-zz33333333').exists())
 
 
+class TestChangedBuildBigRecord(_ArchiveCase):
+    """The lodge roster names 70 members besides Thomas and Charley Layng.
+    Each member's "who shares records" chart shows only the first 60 people,
+    so renaming the last member reaches the pages whose chart named him or
+    will, not all 70."""
+
+    MEMBERS = 70
+    ROSTER = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
+
+    @staticmethod
+    def member(n: int) -> tuple[str, str]:
+        return f'p-zz{n:08d}', f'Lodger {n:02d} Fairweather'
+
+    def prepare_archive(self) -> None:
+        lines = []
+        for n in range(1, self.MEMBERS + 1):
+            pid, name = self.member(n)
+            self.write(f'people/stubs/member__{n:02d}_{pid}.md', (
+                f'---\nid: {pid}\naliases: [{pid}, {name}]\nname: {name}\nsex: M\n'
+                f'living: false\ntier: stub\n---\n\n# {name}\n'))
+            lines.append(f'  - "[[{pid}|{name}]]"\n')
+        self.edit(self.ROSTER, '  - "[[p-ajnng40q36|Charley Layng]]"\n',
+                  '  - "[[p-ajnng40q36|Charley Layng]]"\n' + ''.join(lines))
+
+    def test_renaming_one_member_rebuilds_only_the_charts_that_name_him(self) -> None:
+        pid, name = self.member(self.MEMBERS)
+        self.edit(f'people/stubs/member__{self.MEMBERS:02d}_{pid}.md',
+                  f'name: {name}', 'name: Lodger 71 Fairweather')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assert_matches_full()
+        people = [k for k in result['rebuilt'] if k.startswith('p:')]
+        self.assertLess(len(people), 20, people)
+
+    def test_renaming_a_member_every_chart_shows_reaches_them_all(self) -> None:
+        pid, name = self.member(1)
+        self.edit(f'people/stubs/member__01_{pid}.md', f'name: {name}', 'name: Lodger 00 Fairweather')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assert_matches_full()
+        for n in range(2, self.MEMBERS + 1):
+            self.assertIn(f'p:{self.member(n)[0]}', result['rebuilt'])
+
+
 class TestChangedBuildKinship(_ArchiveCase):
     """Source pages say how each person named is related to the home person."""
 
