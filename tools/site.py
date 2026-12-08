@@ -5621,25 +5621,25 @@ def _timeline_type_word(claim_type, has_mark: bool) -> str:
     return word
 
 
-# A person has one birth, one death and one burial: two records of it that
-# agree on the date and place are one line, whatever their wording.
-_ONCE_IN_A_LIFE = frozenset({'birth', 'baptism', 'christening', 'death', 'burial', 'cremation'})
-
-
 def _merge_agreeing_lines(entries: list[dict]) -> list[dict]:
-    """A shared timeline says an event once: a line right after one with the
-    same `same_as` key (`_SiteBuilder._timeline_same_key`: kind, date, place)
-    is dropped and its source numbers join the first line's ("1,2"). A
-    relative read "born about 1840 in New York" three times in a row, once
-    per record. Lines whose date or place differ never merge."""
+    """A shared timeline says one thing once: a line right after one with
+    the same `same_as` key (`_SiteBuilder._timeline_same_key`: the same
+    sentence about the same people in the same roles, with the same type,
+    date, place, status and confidence) is dropped, and its source numbers
+    join the first line's ("1, 2"), each source once. Two records that word
+    an event differently, or name other people, stay two lines, so neither a
+    disagreement nor somebody else's event is ever hidden."""
     out: list[dict] = []
     for e in entries:
         prev = out[-1] if out else None
         key = e.get('same_as')
         if prev is not None and key is not None and prev.get('same_as') == key:
-            a, b = prev.get('source_html') or '', e.get('source_html') or ''
-            if b and str(b) not in str(a):
-                prev['source_html'] = (type(a)(f'{a}<sup class="fn-sep">,</sup>{b}') if a else b)
+            cites = prev.setdefault('cites', [])
+            for sid, cite in e.get('cites') or []:
+                if cite and all(sid != s for s, _c in cites):
+                    cites.append((sid, cite))
+            a = prev.get('source_html') or ''
+            prev['source_html'] = type(a)('<sup class="fn-sep">,</sup>'.join(c for _s, c in cites))
             if not prev.get('listen'):
                 prev['listen'] = e.get('listen')
             continue
@@ -6348,7 +6348,9 @@ def _record_kind_words(source_class: str | None, information: set[str]) -> str:
     says came from people who were there."; empty when neither is known."""
     kind = {'original': 'The original record.',
             'derivative': 'A copy or index of the original record.',
-            'authored': "Someone's written account, put together from other records."
+            # An interview, a memoir or a compiled family history: the line
+            # after says whether the teller saw it, so this one does not.
+            'authored': "Someone's own account."
             }.get(str(source_class or '').strip().lower(), '')
     known = {i for i in information if i in ('primary', 'secondary')}
     if known == {'primary'}:
@@ -13352,6 +13354,8 @@ class _SiteBuilder:
                 # The drawn mark for a birth, a marriage, a move and so on.
                 'mark': self._symbol_href(mark, page_dir) if mark else None,
                 'same_as': self._timeline_same_key(r, place_text, place_id, value_html),
+                'cites': [(normalize_id(str(r['source_id'])), self._cite_claim(r['id'], r['source_id'], page_dir))]
+                         if r['source_id'] else [],
             })
         if entries:
             groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
@@ -13360,19 +13364,23 @@ class _SiteBuilder:
                 group['entries'] = _merge_agreeing_lines(group['entries'])
         return groups
 
-    @staticmethod
-    def _timeline_same_key(r, place_text, place_id, value_html) -> tuple:
-        """What makes two of a person's timeline lines one event told by two
-        records: the same kind, the same written date and the same place,
-        and for anything but a once-in-a-life event (a birth, a death) the
-        same words too, since two jobs in one year are two lines. A date or a
-        place that differs keeps the records apart, so a disagreement always
-        shows."""
+    def _timeline_same_key(self, r, place_text, place_id, value_html) -> tuple:
+        """When two of a person's timeline lines tell the reader the same
+        thing: the same sentence (case and spacing aside), about the same
+        people in the same roles, with the same type and subtype, the same
+        written date (so the same precision), place, status and confidence.
+        A record that says "died of pneumonia at his home" and one that says
+        "killed by a fall at the depot" stay two lines, as do two deaths a
+        man reported as informant."""
         place = (normalize_id(str(place_id)) if place_id
                  else ' '.join(str(place_text or '').lower().split()))
-        words = None if (r['type'] or '') in _ONCE_IN_A_LIFE else str(value_html)
-        return (r['type'], r['date_edtf'] or '', place, words, r['status'],
-                r['confidence'] or '')
+        people = tuple(sorted(
+            (normalize_id(str(x['person_id'])), str(x['role'] or '').strip().lower())
+            for x in self.conn.execute(
+                'SELECT person_id, role FROM claim_persons WHERE claim_id = ?', (r['id'],))))
+        words = ' '.join(str(value_html).lower().split())
+        return (r['type'], r['subtype'] or '', r['date_edtf'] or '', place, words, people,
+                r['status'], r['confidence'] or '')
 
     def _is_census_line(self, r) -> bool:
         """A census claim, or a residence claim from a census record: where

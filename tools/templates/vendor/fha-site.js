@@ -114,12 +114,28 @@
     var row = b.closest('[hidden]');
     if (row) row.hidden = false;
     // A chart that has not arrived yet (a slow line, a click right after
-    // the page shows) is fetched first, so the paper gets the map, not its list.
+    // the page shows) is fetched first, so the paper gets the map, not its
+    // list. A second press while waiting does nothing more, and after
+    // WAIT_MS the page prints what it has: a file that never arrives does
+    // not leave the button waiting.
+    var WAIT_MS = 8000;
+    var label = b.innerHTML;
+    var waiting = false;
     b.addEventListener('click', function () {
+      if (waiting) return;
       if (!window.fhaWhenChartsLoaded || window.FHA_LAZY_LOADED) { window.print(); return; }
-      var was = b.innerHTML;
+      waiting = true;
       b.textContent = 'Getting the map and charts ready to print…';
-      window.fhaWhenChartsLoaded(function () { b.innerHTML = was; window.print(); });
+      var timer = null;
+      function go() {
+        if (!waiting) return;
+        waiting = false;
+        if (timer !== null) window.clearTimeout(timer);
+        b.innerHTML = label;
+        window.print();
+      }
+      timer = window.setTimeout(go, WAIT_MS);
+      window.fhaWhenChartsLoaded(go);
     });
   });
 

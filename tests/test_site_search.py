@@ -13,8 +13,8 @@ private record, and no count of who was left out.
 
 Builds a synthetic .cache/index.sqlite from index.py's DDL, the way
 tests/test_site_rings_calendar.py does. Temp fixtures only. The JavaScript
-half is checked with node where node is installed (CI has none, so those
-tests skip there).
+half is checked with node where node is installed (CI's runner has it; a
+machine without node skips those tests).
 """
 
 import importlib.util

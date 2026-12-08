@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 from example_site import example_site  # noqa: E402
 import _lib  # noqa: E402
+import test_site_search as base  # noqa: E402
 
 if 'fha_site' in sys.modules:
     site = sys.modules['fha_site']
@@ -102,7 +103,7 @@ const lazy = [el({type: 'fha/lazy', 'data-src': 'vendor/d3.min.js', 'data-near':
               el({type: 'fha/lazy', 'data-src': 'vendor/fha-map.js', 'data-near': '.person-map'})];
 const button = el({}); button.innerHTML = '<span>Print this page</span>'; button.textContent = 'Print this page';
 global.window = { addEventListener: (t, f) => on('w', t, f), print() { printed++; },
-                  setTimeout: (f, ms) => setTimeout(f, ms) };
+                  setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => clearTimeout(t) };
 global.document = { readyState: 'loading', addEventListener: (t, f) => on('d', t, f),
   dispatchEvent: e => fire('d', e.type, e),
   createElement: () => { const s = el({}); return s; },
@@ -185,6 +186,35 @@ class ChartScriptsWaitForTheWordsTests(unittest.TestCase):
         got = _site_js('fire("w", "beforeprint"); inserted[1].fireEl("load");'
                        'button.fireEl("click"); out(printed);')
         self.assertEqual(got, 1)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_a_second_press_while_waiting_prints_once_and_the_label_comes_back(self):
+        got = _site_js(
+            'button.fireEl("click"); button.fireEl("click");'
+            'inserted[inserted.length - 1].fireEl("load");'
+            'setTimeout(() => { const first = [printed, button.innerHTML];'
+            '  button.fireEl("click"); out([first, printed, button.innerHTML]); }, 200);')
+        first, printed, label = got
+        self.assertEqual(first, [1, '<span>Print this page</span>'])
+        self.assertEqual(printed, 2)          # a later press prints again, once
+        self.assertEqual(label, '<span>Print this page</span>')
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_a_chart_that_never_arrives_does_not_hold_the_page_back(self):
+        # The wait is cut short at about eight seconds: the stand-in clock
+        # runs any wait of a second or more at once, and says how long it was.
+        got = _site_js(
+            'const waits = []; const real = window.setTimeout;'
+            'window.setTimeout = (f, ms) => { if (ms >= 1000) { waits.push(ms); return real(f, 0); }'
+            '  return real(f, ms); };'
+            'window.clearTimeout = () => {};'
+            'button.fireEl("click");'
+            'setTimeout(() => out([printed, button.innerHTML, waits, !!window.FHA_LAZY_LOADED]), 100);')
+        printed, label, waits, loaded = got
+        self.assertEqual(printed, 1)
+        self.assertEqual(label, '<span>Print this page</span>')
+        self.assertTrue(any(5000 <= w <= 10000 for w in waits), waits)
+        self.assertFalse(loaded)              # the map never came; the page printed anyway
 
     def test_the_chart_scripts_draw_when_they_arrive_late(self):
         # A script added after the page was read never hears DOMContentLoaded.
@@ -355,37 +385,100 @@ class FilesListKeepsItsPlaceTests(unittest.TestCase):
 
 
 class OneLinePerEventTests(unittest.TestCase):
-    """Thomas's birth showed once per record that gives it."""
+    """A line repeated word for word by two records shows once, with both
+    numbers; anything a reader could tell apart stays its own line."""
 
-    def _line(self, key, cite):
-        return {'kind': 'own', 'same_as': key, 'source_html': cite, 'listen': None}
+    def _line(self, key, *cites):
+        return {'kind': 'own', 'same_as': key, 'listen': None,
+                'cites': [(sid, f'<sup id="{a}">{sid}</sup>') for sid, a in cites],
+                'source_html': ''.join(f'<sup id="{a}">{sid}</sup>' for sid, a in cites)}
 
-    def test_records_that_agree_make_one_line_with_every_number(self):
-        a = ('birth', '1840~', 'new york', None, 'accepted', '')
-        out = site._merge_agreeing_lines([self._line(a, '<sup>1</sup>'), self._line(a, '<sup>2</sup>'),
-                                          self._line(a, '<sup>2</sup>')])
+    def test_the_same_line_from_two_records_shows_once_with_each_number_once(self):
+        born = ('birth', '', '1840~', 'new york', 'born in new york', (), 'accepted', '')
+        out = site._merge_agreeing_lines([self._line(born, ('s1', 'r1')), self._line(born, ('s2', 'r2')),
+                                          self._line(born, ('s2', 'r3'))])
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0]['source_html'], '<sup>1</sup><sup class="fn-sep">,</sup><sup>2</sup>')
+        self.assertEqual(out[0]['source_html'],
+                         '<sup id="r1">s1</sup><sup class="fn-sep">,</sup><sup id="r2">s2</sup>')
 
-    def test_a_different_date_or_place_stays_its_own_line(self):
-        born = ('birth', '1840~', 'new york', None, 'accepted', '')
-        other_year = ('birth', '1841', 'new york', None, 'accepted', '')
-        other_place = ('birth', '1840~', 'ohio', None, 'accepted', '')
-        out = site._merge_agreeing_lines([self._line(born, '1'), self._line(other_year, '2'),
-                                          self._line(other_place, '3')])
-        self.assertEqual([e['source_html'] for e in out], ['1', '2', '3'])
+    def test_lines_that_differ_in_anything_stay_apart(self):
+        born = ('birth', '', '1840~', 'new york', 'born in new york', (), 'accepted', '')
+        for i in range(len(born)):
+            other = born[:i] + ('x',) + born[i + 1:]
+            out = site._merge_agreeing_lines([self._line(born, ('s1', 'r1')), self._line(other, ('s2', 'r2'))])
+            self.assertEqual(len(out), 2, i)
 
-    def test_two_jobs_in_one_year_stay_two_lines(self):
-        clerk = ('occupation', '1880', 'fairview', 'clerk', 'accepted', '')
-        farmer = ('occupation', '1880', 'fairview', 'farmer', 'accepted', '')
-        self.assertEqual(len(site._merge_agreeing_lines([self._line(clerk, '1'), self._line(farmer, '2')])), 2)
 
-    def test_thomas_is_born_once_on_his_page(self):
-        html = (example_site(site)[0] / THOMAS).read_text(encoding='utf-8')
-        timeline = html.split('<div class="timeline">', 1)[1].split('</div>', 1)[0]
-        births = re.findall(r'<li[^>]*>.*?born about 1840.*?</li>', timeline, re.S)
-        self.assertEqual(len(births), 1)
-        self.assertEqual(len(re.findall(r'class="fn-ref"', births[0])), 2)
+class AboutThisRecordTests(unittest.TestCase):
+
+    def test_an_interview_by_someone_who_was_there_is_not_called_secondhand(self):
+        words = site._record_kind_words('authored', {'primary'})
+        self.assertEqual(words, "Someone's own account. What it says came from people who were there.")
+        for teller in ({'secondary'}, {'primary', 'secondary'}, set()):
+            self.assertTrue(site._record_kind_words('authored', teller).startswith("Someone's own account."))
+            self.assertNotIn('other records', site._record_kind_words('authored', teller))
+
+
+class OneLinePerEventPageTests(base._Base):
+    """The same rule on a built person page."""
+
+    def setUp(self):
+        super().setUp()
+        self.config(f'root_person: {base.THOMAS}\n')
+        self.person(base.THOMAS, 'Thomas Edward Hartley', sex='M')
+
+    def line(self, cid, sid, ctype, date, persons, words, place, roles=None):
+        self.claim(cid, sid, ctype, date, persons, roles=roles)
+        self.conn.execute('UPDATE claims SET value = ?, place_text = ? WHERE id = ?', (words, place, cid))
+
+    def timeline(self) -> list[str]:
+        self.build()
+        html = (self.out / 'persons' / f'{base.THOMAS}.html').read_text(encoding='utf-8')
+        timeline = html.split('<div class="timeline">', 1)[1]
+        return re.findall(r'<li[^>]*>(.*?)</li>', timeline.split('</section>', 1)[0], re.S)
+
+    def numbers(self, line: str) -> list[str]:
+        return re.findall(r'class="fn-ref"><a[^>]*>(\d+)</a>', line)
+
+    def test_two_deaths_he_reported_stay_two_lines(self):
+        self.person(base.MARGARET, 'Margaret Cole')
+        self.person(base.JOSEFA, 'Josefa Hartley')
+        self.source('s-aaaaaaaaaa', 'Death register', date='1918')
+        for cid, dead in (('c-aaaaaaaaaa', base.MARGARET), ('c-bbbbbbbbbb', base.JOSEFA)):
+            self.line(cid, 's-aaaaaaaaaa', 'death', '1918-10-12', [dead, base.THOMAS],
+                      'died of influenza', 'Fairview', roles={dead: 'deceased', base.THOMAS: 'informant'})
+        lines = [x for x in self.timeline() if 'influenza' in x]
+        # One line per death, each pointing at its own claim on the record.
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(len({re.search(r'#(r-[0-9a-f]+)', x).group(1) for x in lines}), 2)
+
+    def test_records_that_tell_it_differently_stay_two_lines(self):
+        self.source('s-aaaaaaaaaa', 'Death certificate', date='1918')
+        self.source('s-bbbbbbbbbb', 'Obituary', source_type='newspaper', date='1918')
+        self.line('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'death', '1918-10-12', [base.THOMAS],
+                  'died of pneumonia at his home', 'Fairview')
+        self.line('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'death', '1918-10-12', [base.THOMAS],
+                  'killed by a fall at the railroad depot', 'Fairview')
+        lines = self.timeline()
+        self.assertEqual(len([x for x in lines if 'pneumonia' in x]), 1)
+        self.assertEqual(len([x for x in lines if 'railroad depot' in x]), 1)
+
+    def test_two_claims_from_one_record_give_one_number(self):
+        self.source('s-aaaaaaaaaa', 'Birth register', date='1840')
+        for cid in ('c-aaaaaaaaaa', 'c-bbbbbbbbbb'):
+            self.line(cid, 's-aaaaaaaaaa', 'birth', '1840', [base.THOMAS], 'born in New York', 'New York')
+        lines = [x for x in self.timeline() if 'born in New York' in x]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(len(self.numbers(lines[0])), 1)
+
+    def test_the_same_sentence_from_two_records_is_one_line_with_two_numbers(self):
+        self.source('s-aaaaaaaaaa', 'Birth register', date='1840')
+        self.source('s-bbbbbbbbbb', '1850 census', source_type='census', date='1850')
+        self.line('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'birth', '1840', [base.THOMAS], 'born in New York', 'New York')
+        self.line('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'birth', '1840', [base.THOMAS], 'Born in  new york', 'New York')
+        lines = [x for x in self.timeline() if 'orn in' in x]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(len(set(self.numbers(lines[0]))), 2)
 
 
 class BuiltStylesheetLeavesItsNotesOutTests(unittest.TestCase):
