@@ -310,7 +310,7 @@ class PrintSiteTests(unittest.TestCase):
         with_legend = without = 0
         for page in self._pages():
             html = page.read_text(encoding='utf-8')
-            main = html[html.index('<main>'):html.index('</main>')]
+            main = html[html.index('<main'):html.index('</main>')]
             self.assertIn('<div class="print-foot">', main, page.name)
             if legend in main:
                 with_legend += 1

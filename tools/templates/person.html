@@ -70,7 +70,7 @@
   {% if person.summary or person.family_sentences or person.roles %}<div class="person-facts">{% endif %}
   {% if person.summary %}
   <div class="person-facts-main">
-  <p class="facts-head" id="key-facts">Key facts</p>
+  <h2 class="facts-head" id="key-facts">Key facts</h2>
   <dl class="summary">
     {% for row in person.summary %}
     <dt{% if row.fact %} id="fact-{{ row.fact }}"{% endif %}>{{ label_mark(row.label, symbol) }}{{ row.label }}</dt>
@@ -95,7 +95,7 @@
   {% if person.family_sentences or person.roles %}<div class="person-facts-side">{% endif %}
   {% if person.family_sentences %}
   <div class="family-sentences">
-  <p class="facts-head">Family</p>
+  <h2 class="facts-head">Family</h2>
   {% for s in person.family_sentences %}<p>{{ s }}</p>
   {% endfor %}</div>
   {% endif %}
@@ -103,7 +103,7 @@
   {#- The roles panel (#606), turned on with `page_sections: roles`: what
       the person did, one row per kind with its years and one line. -#}
   <div class="roles-panel">
-  <p class="facts-head">Roles</p>
+  <h2 class="facts-head">Roles</h2>
   <ul class="roles-list">
     {% for r in person.roles %}<li><span class="role-kind">{{ mark_or_icon(r.icon, symbol) }}{{ r.kind }}</span>{% if r.years %}, <span class="role-years">{{ r.years }}</span>{% endif %}.{% if r.detail %} <span class="role-detail">{{ r.detail }}</span>{% endif %} {{ r.source_html }}</li>
     {% endfor %}
@@ -310,7 +310,7 @@
   <div class="photo-strip">
     {% for p in person.photos %}
     <figure>
-      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ p.caption or person.name }}"></a>{% endif %}
+      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ p.caption or person.name }}" loading="lazy"></a>{% endif %}
       {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
     </figure>
     {% endfor %}
@@ -323,14 +323,14 @@
   <div class="photo-strip photo-strip-related">
     {% for p in person.related_photos %}
     <figure>
-      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ p.caption or ('Connected to ' ~ person.given) }}"></a>{% endif %}
+      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ p.caption or ('Connected to ' ~ person.given) }}" loading="lazy"></a>{% endif %}
       {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
     </figure>
     {% endfor %}
   </div>
   {%- endif %}
   {%- if person.gallery %}
-  <p class="photo-strip-more"><a href="{{ person.gallery.href }}">See all {{ '{:,}'.format(person.gallery.count) }} photo{{ '' if person.gallery.count == 1 else 's' }}</a></p>
+  <p class="photo-strip-more"><a href="{{ person.gallery.href }}">{% if person.gallery.count == 1 %}See the photo{% else %}See all {{ '{:,}'.format(person.gallery.count) }} photos{% endif %}</a></p>
   {%- endif %}
   {% endif %}
 
@@ -638,15 +638,15 @@
 </article>{% if person.has_play %}
 {% include "_recording_script.html" %}{% endif %}
 {%- if person.shared_records or person.life_map %}
-<script src="{{ root_prefix }}/vendor/d3.min.js"></script>
+<script src="{{ root_prefix }}/vendor/d3.min.js" defer></script>
 {%- endif %}
 {%- if person.shared_records %}
-<script src="{{ root_prefix }}/vendor/fha-swarm.js"></script>
+<script src="{{ root_prefix }}/vendor/fha-swarm.js" defer></script>
 {%- endif %}
 {%- if person.life_map %}
-<script src="{{ root_prefix }}/vendor/topojson-client.min.js"></script>
-<script src="{{ root_prefix }}/vendor/fha-world.js"></script>
-<script src="{{ root_prefix }}/vendor/fha-map.js"></script>
+<script src="{{ root_prefix }}/vendor/topojson-client.min.js" defer></script>
+<script src="{{ root_prefix }}/vendor/fha-world.js" defer></script>
+<script src="{{ root_prefix }}/vendor/fha-map.js" defer></script>
 {%- endif %}
 {%- if person.fact_notes or person.set_aside %}
 <script src="{{ root_prefix }}/vendor/fha-facts.js" defer></script>

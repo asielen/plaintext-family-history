@@ -32443,10 +32443,16 @@ def wall_line_html(ev: dict, person=None) -> str:
             f"{moved} ({ev['year']}){review}")
 
 
-def wall_month_html(year: int, entry: dict, person=None) -> str:
+def wall_month_html(year: int, entry: dict, person=None, day_list: bool = False) -> str:
     """One month's grid, legend and lists as HTML. The family site's wall
     calendar calls this too, with `person` set, so both calendars lay a month
-    out the same way."""
+    out the same way.
+
+    `day_list` (the family site): the month's days also as a list of dated
+    lines (`wall-list`), every event in day order, which a phone shows in
+    place of the grid, whose squares are too narrow to read a name in. The
+    grid's own "All of" list is then marked `wall-all`, so a phone does not
+    show the same lines twice."""
     month = entry['month']
     name = calendar.month_name[month]
     out = ['<section class="wall-month-block">', f'<h2>{name} {year}</h2>',
@@ -32468,13 +32474,25 @@ def wall_month_html(year: int, entry: dict, person=None) -> str:
                             f'{len(events) - WALL_LINES_PER_DAY} more</span>')
             out.append('<td>' + ''.join(cell) + '</td>')
         out.append('</tr>')
-    out += ['</tbody>', '</table>', f'<p class="wall-legend">{WALL_LEGEND}</p>']
+    out += ['</tbody>', '</table>']
+    if day_list and entry['days']:
+        out.append('<ul class="wall-list">')
+        for day in sorted(entry['days']):
+            for ev in entry['days'][day]:
+                out.append(f'<li><span class="wall-day">{day} {name}</span> '
+                           f'{wall_line_html(ev, person)}</li>')
+        out.append('</ul>')
+    out.append(f'<p class="wall-legend">{WALL_LEGEND}</p>')
     if any(len(v) > WALL_LINES_PER_DAY for v in entry['days'].values()):
+        if day_list:
+            out.append('<div class="wall-all">')
         out.append(f'<p class="wall-more">All of {name}:</p><ul>')
         for day in sorted(entry['days']):
             for ev in entry['days'][day]:
                 out.append(f'<li>{day} {name}: {wall_line_html(ev, person)}</li>')
         out.append('</ul>')
+        if day_list:
+            out.append('</div>')
     if entry['month_only']:
         out.append(f'<p class="wall-more">Also in {name}, day not recorded:</p><ul>')
         out += [f'<li>{wall_line_html(ev, person)}</li>' for ev in entry['month_only']]

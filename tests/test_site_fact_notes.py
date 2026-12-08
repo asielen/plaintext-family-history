@@ -175,7 +175,7 @@ def _note(page: str, ftype: str) -> str:
 
 
 def _row_links(dd: str) -> list[tuple[str, str]]:
-    return re.findall(r'<sup class="fn-ref"><a href="([^"]+)">(\d+)</a></sup>', dd)
+    return re.findall(r'<sup class="fn-ref"><a href="([^"]+)"[^>]*>(\d+)</a></sup>', dd)
 
 
 class FactNotesPageTests(base._Base):
@@ -342,7 +342,9 @@ class FactNotesPageTests(base._Base):
         self.build()
         page = self.person_page()
         dd = _fact(page, 'birth')
-        n = re.search(r'<a href="#fn-(\d+)">\1</a>', dd).group(1)
+        n = re.search(r'<a href="#fn-(\d+)"[^>]*>\1</a>', dd).group(1)
+        # Its link is named only as restricted, as the Sources list names it.
+        self.assertIn(f'aria-label="Source {n}: Restricted', dd)
         self.assertIn(f'<li id="fn-{n}"><span class="redacted">Restricted', page)
         self.assertNotIn('Livesey', page)
 
@@ -392,7 +394,7 @@ class FactNotesPageTests(base._Base):
         self.assertNotIn('records differ', outside)
         self.assertNotIn('settled', outside.lower().replace('unsettled', ''))
         bio = re.search(r'Thomas was born in 1840\.(.*?)</p>', page, re.S).group(1)
-        self.assertRegex(bio, r'<sup class="fn-ref"><a href="\.\./sources/s-aaaaaaaaaa\.html#r-[0-9a-f]{8}">1</a></sup>')
+        self.assertRegex(bio, r'<sup class="fn-ref"><a href="\.\./sources/s-aaaaaaaaaa\.html#r-[0-9a-f]{8}"[^>]*>1</a></sup>')
 
     def test_a_row_goes_back_only_to_a_fact_key_facts_shows(self):
         # Key facts shows died or buried, never both, and one marriage: a
@@ -441,7 +443,7 @@ class FactNotesPageTests(base._Base):
         self.build()
         page = self.person_page()
         bio = re.search(r'Thomas was counted in 1850\.(.*?)</p>', page, re.S).group(1)
-        self.assertIn(f'<sup class="fn-ref"><a href="../sources/{CENSUS}.html">2</a></sup>', bio)
+        self.assertRegex(bio, rf'<sup class="fn-ref"><a href="\.\./sources/{CENSUS}\.html"[^>]*>2</a></sup>')
         self.assertNotIn('href="#fn-', page)
 
     def seed_outlier(self, census_status='accepted'):

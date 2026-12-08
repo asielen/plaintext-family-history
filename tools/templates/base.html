@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ site_title }}{% endblock %}</title>
+{#- The tab's small picture: the home page's framed charm (`favicon`,
+    copied into assets/symbols/ like any drawn symbol), so the site's tabs
+    and bookmarks show the family's own mark rather than a blank globe. #}
+{% if favicon %}<link rel="icon" type="image/svg+xml" href="{{ favicon }}">{% endif %}
 {% block head %}{% endblock %}
 {% if workbench %}<meta name="fha-csrf" content="{{ csrf_token }}">{% endif %}
 {% if workbench %}<meta name="fha-provisional" content="{{ provisional_vital_fields }}">{% endif %}
@@ -15,6 +19,9 @@
 {% if workbench %}<link rel="stylesheet" href="{{ root_prefix }}/assets/workbench.css">{% endif %}
 </head>
 <body{% block body_attrs %}{% endblock %}>
+{#- The first stop for the keyboard: straight to the page itself, past the
+    menu and the search box. It shows only while it has focus. #}
+<a class="skip-link" href="#main">Skip to the page</a>
 {% if workbench %}{% include "workbench/_servebar.html" %}{% endif %}
 <header class="site-header">
   <a class="home-link" href="{{ root_prefix }}/index.html">{{ site_title }}</a>
@@ -63,14 +70,16 @@
   <form class="site-search" action="{{ root_prefix }}/search.html" method="get" role="search" data-root="{{ root_prefix }}">
     <label for="site-q" class="visually-hidden">Search this site</label>
     <input id="site-q" name="q" type="search" placeholder="Find a name, place or record" autocomplete="off">
-    <button type="submit" class="visually-hidden">Search</button>
+    {#- Enter sends the words; the button is kept for screen readers, out
+        of the Tab order, where its hidden box would hide the focus ring. #}
+    <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
   </form>
   {%- endif %}
 </header>
 {#- The banner: a page may put a photograph here, and the white sheet (main)
     rides up over its foot. The home page fills it from site.hero. #}
 {% block banner %}{% endblock %}
-<main>
+<main id="main" tabindex="-1">
 {% block content %}{% endblock %}
 {#- The foot of a printed sheet, inside main so it stays with the page's
     last lines and never lands alone on a sheet of its own (the site footer

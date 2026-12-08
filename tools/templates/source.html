@@ -16,7 +16,7 @@
   <div class="source-top{% if source.transcript %} has-text{% endif %}">
   <figure class="source-scan" data-scan>
     <div class="scan-view" data-scan-view tabindex="0" aria-label="Scan of {{ source.title }}. Use the plus and minus keys to zoom, and R to rotate.">
-      <a href="{{ first.link_href }}" target="_blank" rel="noopener" data-scan-full><img src="{{ first.thumb_href }}" alt="Scan of {{ source.title }}{% if first.note %}, {{ first.note }}{% endif %}" data-scan-img></a>
+      <a href="{{ first.link_href }}" target="_blank" rel="noopener" data-scan-full><img src="{{ first.thumb_href }}" alt="Scan of {{ source.title }}{% if first.kind %}, {{ first.kind | lower }}{% endif %}" data-scan-img></a>
     </div>
     <figcaption>
       <span class="scan-tools" data-scan-tools hidden>
@@ -38,7 +38,7 @@
     </figcaption>
     {% if source.scans | length > 1 %}
     <ol class="scan-pages" aria-label="Pages">
-      {% for s in source.scans %}<li><a href="{{ s.link_href }}" target="_blank" rel="noopener" data-scan-page="{{ loop.index0 }}" data-src="{{ s.thumb_href }}"{% if loop.first %} aria-current="true"{% endif %}><img src="{{ s.thumb_href }}" alt="Page {{ loop.index }}{% if s.note %}, {{ s.note }}{% endif %}" loading="lazy"></a></li>
+      {% for s in source.scans %}<li><a href="{{ s.link_href }}" target="_blank" rel="noopener" data-scan-page="{{ loop.index0 }}" data-src="{{ s.thumb_href }}"{% if loop.first %} aria-current="true"{% endif %}><img src="{{ s.thumb_href }}" alt="Page {{ loop.index }}{% if s.kind and not s.kind_by_type %}, {{ s.kind | lower }}{% endif %}" loading="lazy"></a></li>
       {% endfor %}
     </ol>
     {% endif %}
@@ -248,9 +248,9 @@
         <audio id="{{ f.audio_id }}" controls preload="metadata"><source src="{{ f.audio_href }}" type="{{ f.audio_type }}">Your browser cannot play this recording. <a href="{{ f.audio_href }}">Download it</a>.</audio>
         <figcaption>{{ f.label }}{% if f.note %} <span class="note">{{ f.note }}</span>{% endif %}{% if workbench and f.path %} <a class="wb-fix" href="#" data-wb-open-file="{{ f.path }}">open</a>{% endif %}</figcaption>
       </figure>
-    </li>{% else %}<li>
+    </li>{% else %}<li{% if not f.thumb_href %} class="file-text"{% endif %}>
       {% if f.thumb_href %}
-      <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.thumb_href }}" alt="{{ f.label }}"></a>
+      <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.thumb_href }}" alt="{{ source.title }}{% if f.kind %} ({{ f.kind | lower }}){% endif %}" loading="lazy"></a>
       <span>{{ f.label }}</span>
       <a class="full-size-link" href="{{ f.link_href }}" target="_blank" rel="noopener">full size</a>
       {% elif f.link_href %}<a href="{{ f.link_href }}" target="_blank" rel="noopener">{{ f.label }}</a>

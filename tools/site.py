@@ -1140,7 +1140,7 @@ def _drop_unneeded_dates_legend(page: str) -> str:
     m = _DATES_LEGEND_RE.search(page)
     if not m:
         return page
-    start = page.find('<main>')
+    start = page.find('<main')
     body = page[start if start >= 0 else 0:m.start()]
     words = html.unescape(re.sub(r'<script\b.*?</script>|<style\b.*?</style>|<[^>]+>', ' ',
                                  body, flags=re.S))
@@ -5264,7 +5264,8 @@ def _rel_href(target: Path, page_dir: Path) -> str:
         return target.resolve().as_uri()
 
 
-def _role_note(role: str | None, copy: str | None, date_edtf: str | None = None) -> str | None:
+def _role_note(role: str | None, copy: str | None, date_edtf: str | None = None,
+               shared: bool = False) -> str | None:
     """Plain-language annotation for one source-page file entry: its `files:`
     entry's optional per-file `date:` (SPEC §14, #123) first, then its
     `role:`, then - when set - its `copy:` letter (SPEC §14's `copy: b`/`c`/`d`
@@ -5284,15 +5285,72 @@ def _role_note(role: str | None, copy: str | None, date_edtf: str | None = None)
     second hand-rolled version of the same formatting living in this module.
     Moved into `_lib.py` (#123 follow-up, Codex review on PR #149) so this
     module no longer has to import the whole `photoindex` tool just to reach
-    one date formatter."""
+    one date formatter.
+
+    `shared`: the family site names the file by its role in words instead
+    (`_file_kind`), so the note keeps only the date."""
     parts: list[str] = []
     if date_edtf:
         parts.append(_humanize_edtf(date_edtf))
-    if role:
+    if role and not shared:
         parts.append(f'role: {role}')
-    if copy:
+    if copy and not shared:
         parts.append(f'copy: {copy}')
     return ' · '.join(parts) if parts else None
+
+
+def _file_kind(role: str | None, copy: str | None) -> str:
+    """What a source's file is, in words, for the family site's Files list
+    and a picture's description: its `role:` as written, hyphens read as
+    spaces and the first letter capitalised ('Front', 'Page 2',
+    'Transcript'), then its copy letter ('Front, copy b'). '' when the
+    file has neither. The site shows this in place of the file name, which
+    carries the record's id."""
+    kind = ' '.join(str(role or '').replace('-', ' ').replace('_', ' ').split())
+    kind = kind[:1].upper() + kind[1:]
+    if copy:
+        kind = f'{kind}, copy {copy}' if kind else f'Copy {copy}'
+    return kind
+
+
+def _file_word(path: str) -> str:
+    """What kind of file this is, in a plain word, for a file whose
+    record gives it no `role:`: 'Picture', 'PDF', 'Text', 'Recording',
+    else 'File'."""
+    suffix = Path(path).suffix.lower()
+    if suffix in _IMAGE_SUFFIXES:
+        return 'Picture'
+    if suffix in _RECORDING_SUFFIXES:
+        return 'Recording'
+    if suffix == '.pdf':
+        return 'PDF'
+    if suffix in ('.txt', '.md'):
+        return 'Text'
+    return 'File'
+
+
+def _name_files(entries: list[dict], shared: bool) -> None:
+    """Give each source-page file entry its `kind` in words and, on the
+    family site, use it as the file's name in the Files list. A file whose
+    record gives it no `role:` is named by its type ('Picture', 'PDF'),
+    numbered when several share one ('Picture 1', 'Picture 2'), so no two
+    read alike and no file name (which carries the record's id, or a
+    person's name) is ever shown. The owner's preview keeps the file name
+    as the label; its pictures are described the same way. A recording
+    held back keeps its fixed wording."""
+    words = [e.pop('_word', 'File') for e in entries]
+    counts: dict[str, int] = {}
+    for e, word in zip(entries, words):
+        if not e.get('kind'):
+            counts[word] = counts.get(word, 0) + 1
+    seen: dict[str, int] = {}
+    for e, word in zip(entries, words):
+        if not e.get('kind'):
+            seen[word] = seen.get(word, 0) + 1
+            e['kind'] = f'{word} {seen[word]}' if counts[word] > 1 else word
+            e['kind_by_type'] = True   # not from the record: a scan page's alt leaves it off
+        if shared and e.get('label') != _RECORDING_KEPT_LABEL:
+            e['label'] = e['kind']
 
 
 def _with_role_note(message: str, role_note: str | None) -> str:
@@ -7892,7 +7950,7 @@ class _SiteBuilder:
         self._note_external(resolved)
         if not resolved.is_file():
             return entry
-        role_note = _role_note(f['role'], f['copy'], f['date_edtf'])
+        role_note = _role_note(f['role'], f['copy'], f['date_edtf'], shared=True)
         if not self._ffmpeg_path():
             self._recordings_without_ffmpeg += 1
             entry['note'] = _with_role_note(
@@ -8914,7 +8972,7 @@ class _SiteBuilder:
             # Every record number opens the record: its page here, or the
             # claim's own row on it where the claim is known (`_cite_claim`).
             # Only the shared "Restricted" note stays on this page.
-            return f'<sup class="fn-ref"><a href="{page or f"#fn-{n}"}">{n}</a></sup>'
+            return self._fn_ref(n, page or f'#fn-{n}', None if restricted else sid)
         if restricted:
             return f'<span class="redacted">{_RESTRICTED_LABEL}</span>'
         title = _escape(in_display or row['title'] or fmt_id_display(sid))
@@ -9119,7 +9177,7 @@ class _SiteBuilder:
         unpresentable (#123 follow-up, Codex review on PR #149: this used to
         replace the whole note with a fixed message on each of these paths)."""
         label = Path(asset_rel).name
-        role_note = _role_note(role, copy, date_edtf)
+        role_note = _role_note(role, copy, date_edtf, shared=not self.linked)
         try:
             resolved = resolve_path(asset_rel, self.fha_config, self.archive_root)
         except Exception:
@@ -9370,7 +9428,7 @@ class _SiteBuilder:
         indexed facts about it are still known and worth showing."""
         resolved = resolve_path(asset_rel, self.fha_config, self.archive_root)
         dest = self._media_dest(asset_rel, normalize_id(sid))
-        role_note = _role_note(role, copy, date_edtf)
+        role_note = _role_note(role, copy, date_edtf, shared=True)   # standalone only
         if self._derive(resolved, dest):
             href = _rel_href(dest, page_dir)
             return {'label': Path(asset_rel).name, 'note': role_note,
@@ -10063,6 +10121,8 @@ class _SiteBuilder:
                 entry = self._recording_entry(sid, f, page_dir)
                 if self.linked:
                     entry['path'] = f['path']
+                entry['kind'] = _file_kind(f['role'], f['copy'])
+                entry['_word'] = _file_word(f['path'])
                 entries.append(entry)
                 recordings.append({'path': f['path'], 'original_filename': f['original_filename'],
                                    'entry': entry})
@@ -10077,13 +10137,18 @@ class _SiteBuilder:
             if not self.linked and (self._is_living_tagged_photo(f['path'])
                                     or self._path_group_withheld(f['path'])):
                 entries.append({
-                    'label': Path(f['path']).name,
+                    # Named by what it is below (`_name_files`); never by
+                    # its file name, which may carry a name.
+                    'label': '',
+                    'kind': _file_kind(f['role'], f['copy']),
+                    '_word': 'Picture',
                     # A neutral note: the reason may be a sealed version of
                     # the same photo, or a person who is not living (a
                     # by-request relative), and the page must not say who or
                     # why - only that the picture stays home.
                     'note': _with_role_note('image kept in the archive',
-                                            _role_note(f['role'], f['copy'], f['date_edtf'])),
+                                            _role_note(f['role'], f['copy'], f['date_edtf'],
+                                                       shared=True)),
                     'link_href': None,
                     'thumb_href': None,
                     'path': f['path'],
@@ -10093,6 +10158,13 @@ class _SiteBuilder:
             if entry is None:   # standalone image needing a derivative
                 entry = self._standalone_image_entry(
                     sid, f['path'], f['role'], f['copy'], f['date_edtf'], page_dir)
+            is_image = Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES
+            # What the file is, in words: a picture's description, and on the
+            # family site the file's name in the list, where the file name
+            # (which carries the record's id) and the `role:` key never show.
+            # The owner's preview keeps the file name, to find the file by.
+            entry['kind'] = _file_kind(f['role'], f['copy'])
+            entry['_word'] = _file_word(f['path'])
             # Workbench: the archive-relative path drives the per-file 'open'
             # (OS editor via /api/open) affordance the wireframe specifies.
             entry['path'] = f['path']
@@ -10100,7 +10172,6 @@ class _SiteBuilder:
             # transcription's page heading finds its page of the scan by it.
             entry['copy'] = f['copy']
             entries.append(entry)
-            is_image = Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES
             if is_image and entry.get('thumb_href'):
                 # The record's own main image first: without it, a record
                 # repaired by `fha source set-primary` still showed its back
@@ -10111,6 +10182,7 @@ class _SiteBuilder:
                 # An image is going into a shareable snapshot, past the
                 # living-person gate at the top of this loop.
                 self._warn_if_published_photo_went_unchecked()
+        _name_files(entries, shared=not self.linked)
         scans = [entry for _rank, entry in sorted(candidates, key=lambda c: c[0])]
         # Players are numbered in file order, so a link from another page
         # (`#play-rec-1-872`) always finds the same recording.
@@ -11786,7 +11858,21 @@ class _SiteBuilder:
             return self._cite_source(sid, page_dir)
         n = self._footnote_number(row_sid)
         href = html.escape(self._claim_row_href(cid, page_dir), quote=True)
-        return f'<sup class="fn-ref"><a href="{href}">{n}</a></sup>'
+        return self._fn_ref(n, href, row_sid)
+
+    def _fn_ref(self, n: int, href: str, sid: str | None) -> str:
+        """A record number (`.fn-ref`) as a link that says where it goes:
+        a screen reader's list of links reads "Source 1: 1880 U.S. Census -
+        Hartley household, Fairview, Kansas", not "1". The title is the one
+        the Sources list at the foot of the page shows; a withheld record (`sid`
+        None) is named only as restricted, as it is there. `href` is escaped."""
+        row = self.source_meta.get(sid) if sid else None
+        if row is not None:
+            label = f"Source {n}: {row['title'] or fmt_id_display(sid)}"
+        else:
+            label = f'Source {n}: {_RESTRICTED_LABEL}'
+        return (f'<sup class="fn-ref"><a href="{href}" aria-label="{html.escape(label, quote=True)}">'
+                f'{n}</a></sup>')
 
     def _fact_notes(self, pid: str, summary: list[dict], page_dir: Path) -> list[dict]:
         """Record numbers and, where it matters, a word on each Key fact
@@ -15370,7 +15456,10 @@ class _SiteBuilder:
             self.messages.append(f'WARNING: could not build a web image for {row["path"]} (omitted from photo strip)')
             return None
         href = _rel_href(dest, page_dir)
-        return {'href': href, 'full_href': href, 'caption': caption, 'page_href': page}
+        # The strip draws each picture about 9rem wide: it loads the small
+        # copy a gallery tile uses, and the large one only when opened.
+        thumb = self._photo_thumb(row['path'], page_dir)
+        return {'href': thumb or href, 'full_href': href, 'caption': caption, 'page_href': page}
 
     # - photo pages (TOOLING §12, "Photo pages") -
 
@@ -15537,7 +15626,7 @@ class _SiteBuilder:
         self._warn_if_moved_sealed(resolved)
         dest = self._media_dest(path, 'thumbs')
         if not self._derive(resolved, dest, max_px=_THUMB_MAX_PX):
-            self.messages.append(f'WARNING: could not build a small picture for {path} (left out of its galleries)')
+            self.messages.append(f'WARNING: could not build a small picture for {path} (left out of its galleries; a photo strip shows the larger picture instead)')
             return None
         return _rel_href(dest, page_dir)
 
@@ -21331,7 +21420,8 @@ class _SiteBuilder:
                                if self._calendar_event_is_shown(ev)]})
         self._write_page(self.out_dir / 'calendar.html', 'calendar.html', {
             'root_prefix': '.', 'year': year,
-            'months': [self._markup(wall_month_html(year, m, person)) for m in months]})
+            'months': [self._markup(wall_month_html(year, m, person, day_list=True))
+                       for m in months]})
 
     def _calendar_event_is_shown(self, ev: dict) -> bool:
         """May this calendar event appear on this build's home page?
@@ -23062,6 +23152,8 @@ class _SiteBuilder:
                 full['page_symbol'] = {
                     'src': href, 'width': width, 'height': height,
                     'cls': 'page-symbol record-tag' if kind == 'record' else 'page-symbol'}
+            # The tab's picture on every page (base.html): the home charm.
+            full['favicon'] = self._symbol_href('page-home', path.parent)
             # A life event's mark beside its label in Key facts and Roles
             # (`_icons.html`: `mark_or_icon`, `label_mark`), the same one the timeline shows.
             full['symbol'] = functools.partial(self._symbol_href, page_dir=path.parent)

@@ -227,7 +227,7 @@ class SharedFairviewTests(unittest.TestCase):
         self.assertRegex(timeline, r'<div class="tl-group tl-group-context">\s*<h3>1850s</h3>')
 
     def test_citations_are_numbered_in_page_order(self):
-        first = re.search(r'<sup class="fn-ref"><a href="[^"]*">(\d+)<', self.page).group(1)
+        first = re.search(r'<sup class="fn-ref"><a href="[^"]*"[^>]*>(\d+)<', self.page).group(1)
         self.assertEqual(first, '1')
         self.assertIn('<li id="fn-1">', _section(self.page, 'records'))
 
@@ -494,7 +494,7 @@ class TimelineLineTests(unittest.TestCase):
 
     def test_footnotes_are_numbered_in_the_order_a_reader_meets_them(self):
         first_seen = []
-        for n in re.findall(r'<sup class="fn-ref"><a href="[^"]*">(\d+)<', self.page):
+        for n in re.findall(r'<sup class="fn-ref"><a href="[^"]*"[^>]*>(\d+)<', self.page):
             if int(n) not in first_seen:
                 first_seen.append(int(n))
         self.assertEqual(first_seen, sorted(first_seen))
