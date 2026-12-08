@@ -13042,7 +13042,7 @@ class VendoredLibraryTests(_Base):
     LICENCES = VENDOR / 'licenses'
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
-    OWN_CODE = {'fha-charts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-save-chart.js',
+    OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-save-chart.js',
                 'fha-relate.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
                 'fha-tree.js', 'tree-adapter.js'}
 
@@ -15180,7 +15180,7 @@ class PersonPageHeadAuditTests(_Base):
         self._run()
         html = self._read(f'persons/{self.PID}.html')
         summary = re.search(r'<p class="person-summary">(.*?)</p>', html, re.S).group(1)
-        num = re.search(r'href="#fn-(\d+)"', summary).group(1)
+        num = re.search(r'<sup class="fn-ref"><a href="[^"]*">(\d+)<', summary).group(1)
         self.assertIn(f'<li id="fn-{num}">', html)
         self.assertIn('Railroad pay ledger', html.split('id="records"', 1)[1])
 

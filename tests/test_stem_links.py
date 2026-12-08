@@ -415,7 +415,16 @@ class StemFormArchiveTests(unittest.TestCase):
         self.assertEqual(self.claims['lint'], self.ids['lint'])
 
     def test_claim_form_website_pages_are_the_same(self):
-        differ = [k for k in self.ids['site'] if self.claims['site'].get(k) != self.ids['site'][k]]
+        # A citation by claim lands on that claim's row on the record's page
+        # (#705), where a citation by record lands on the footnote. The
+        # numbers, and everything else on the pages, are the same.
+        row = re.compile(rb'(\.\./sources/s-[0-9a-z]{10}\.html)#r-[0-9a-f]{8}')
+        ref = re.compile(rb'<sup class="fn-ref"><a href="[^"]*">')
+
+        def plain(page):
+            return ref.sub(b'<sup class="fn-ref"><a>', row.sub(rb'\1', page or b''))
+        differ = [k for k in self.ids['site']
+                  if plain(self.claims['site'].get(k)) != plain(self.ids['site'][k])]
         self.assertEqual(differ, [])
 
     def test_claim_form_wikitree_is_the_same(self):

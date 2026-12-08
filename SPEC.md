@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.67, 2026-12-07**
+**Version 2.68, 2026-12-07**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -261,6 +261,8 @@ The silence is never left unsaid: tooling reports every accepted birth claim tha
 Status is *review state*; confidence is *evidence quality*, **required on every claim**. A hearsay claim can be `accepted` (as what was said) while remaining `low` confidence (as what happened). Rubric: `high` = first-person/primary with specific date and place, ideally corroborated · `medium` = single source with moderate specificity · `low` = hearsay, vague time/place, or unresolved speaker. **Tooling defaults confidence from `source_type`** (vital-record → high, census/newspaper → medium, interview hearsay → low) and only asks the human when the source class is ambiguous; the human can always override. Tentative identification ("a John Smith who may be ours") is expressed as low confidence + a working answer (§17), never a separate mechanism.
 
 The full evidence-analysis vocabulary of the field (Mills, *Evidence Explained*) is an optional extension: Appendix A.3.
+
+**How firmly a key fact is known is worked out, never stored.** For a person's birth, baptism, death, burial and marriage, tools read the accepted claims for the fact together, holding each against every other with `fha compare`'s rule (TOOLING §7d), and say which of five it is: *records disagree* (the claims make more than one version), *settled* (one version, and a version that disagreed is now `disputed` or `superseded`), *well supported* (one `high` claim from an `original` source, or agreeing claims from independent sources worth two between them), *one record*, or *records agree* (several, not enough to be well supported). A claim with neither a date nor a place mentions the fact without confirming it and counts for nothing. Sources are independent unless they are one source, or an index, abstract or transcription and the original its `original.obtained:` names (Appendix A.6), which count as one. A `derivative` source whose original is not in hand counts half, and a `low` claim adds nothing: other people's trees copy each other. A proof argument (§14) counts as support; only a version set aside settles a fact. Nothing is entered for this; the answer always names the records it rests on, so a reader can judge them. The shared site says it only on a person's Key facts, and only where it matters: a word after the fact's record numbers, "records differ" or "settled", opening a note on the versions and the ruling. The life story, timeline, roles and stories carry no word.
 
 ### 8.6 Confirmed absences
 
@@ -1326,6 +1328,8 @@ Generated output that leaves the archive falls into two categories with differen
 - `unknown` is treated as living. Stubs default to `unknown`.
 - A living person's birth date or birthday is never in public output, not even as a day and month with no year: not on a page or calendar, in the search file, in the family-tree data, or in any export. The owner's private list of living relatives' coming birthdays (`fha calendar --birthdays`, TOOLING §7b) prints only to his own terminal, and no public output reads it.
 - In a shared site's family trees, a living or unknown adult is drawn as a card reading "Private" with nothing else on it, so the tree keeps its shape; a living person not known to be an adult is left out. The relationship line and family-tree number may be worked out through ties to people the page does not show; those people are never named.
+
+**Public output, claims by review status.** A shared site states only `accepted` claims as facts. A version the owner reviewed and set aside (`disputed` or `superseded`) about a person is listed under its record in that person's sources, shown only when the reader asks for every record, with the day it was ruled on, so a relative can see it was already weighed; it never stands next to the facts, and every rule in this section applies to it as to any claim. One whose record the shared site withholds is left out. A `suggested` claim, reviewed or not, is never published.
 
 **Public output, restricted material (mandatory):**
 - Anything carrying `restricted` (a source, a claim, a person, a name, or an event record) is never included in any public output, except that a photo the owner placed by hand still shows where it was placed (below). A restricted source's claim contributions (dates, vitals) may appear only if an unrestricted co-source also establishes the same fact independently; a restricted claim, person, or name is withheld (a restricted name is rendered as the person's unrestricted display name). A claim naming a restricted person in any part is withheld whole, whatever else it names.
