@@ -54,7 +54,8 @@ class FontTests(unittest.TestCase):
         for u in urls:
             u = u.strip('\'"')
             with self.subTest(u):
-                self.assertTrue(u.startswith('fonts/'), u)
+                # A font, or the drawn rule `hr` uses (design/symbols/).
+                self.assertTrue(u.startswith(('fonts/', 'symbols/')), u)
                 self.assertTrue((DESIGN / u).is_file(), u)
 
     def test_every_font_file_is_used(self):
