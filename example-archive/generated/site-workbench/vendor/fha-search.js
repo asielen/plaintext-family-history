@@ -17,7 +17,10 @@
  * names (fold(), driven by the table in the data file), so "Kowalsky" finds
  * Kowalski. Every word typed must start some word of an entry; a person can
  * also be found by a married partner's surname, ranked below a match on
- * their own names. Results are built with text nodes only, never as HTML.
+ * their own names. When that finds nothing at all, nearMatches() looks for
+ * people and places a slip of the keys away ("Hartly", "Margret Cole") and
+ * the page offers them under "Did you mean Hartley?". Results are built
+ * with text nodes only, never as HTML.
  *
  * Also loadable from node (module.exports), so the build's tests can check
  * that fold() and search() agree with the Python side. */
@@ -166,6 +169,108 @@
     };
   }
 
+  /* How many one-letter slips (a letter added, dropped or changed, or two
+   * letters side by side swapped) turn `a` into `b`; max + 1 as soon as it
+   * is plainly more than `max`. */
+  function slips(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    var before = null;
+    var prev = [];
+    for (var j = 0; j <= b.length; j++) prev.push(j);
+    for (var i = 1; i <= a.length; i++) {
+      var cur = [i];
+      var low = i;
+      for (j = 1; j <= b.length; j++) {
+        var v = Math.min(prev[j] + 1, cur[j - 1] + 1,
+                         prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (before && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+          v = Math.min(v, before[j - 2] + 1);
+        }
+        cur.push(v);
+        if (v < low) low = v;
+      }
+      if (low > max) return max + 1;
+      before = prev;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+
+  /* How many slips a typed word may carry: one in a word of four letters
+   * or more, two in one of eight or more, none in a shorter word, where one
+   * letter makes a different name. */
+  function slipsAllowed(word) {
+    return word.length >= 8 ? 2 : (word.length >= 4 ? 1 : 0);
+  }
+
+  /* The word of `name` as it is written that folds to `token`, so "Did you
+   * mean" shows "Hartley", not the folded "hartlei". */
+  function writtenWord(name, token, table) {
+    var parts = String(name || '').split(/[\s,()]+/);
+    for (var i = 0; i < parts.length; i++) {
+      var f = fold(parts[i], table);
+      if (f.length === 1 && f[0] === token) return parts[i];
+    }
+    return null;
+  }
+
+  /* When search() finds nothing at all: the people and places whose names
+   * are a slip or two from what was typed, so "Hartly" finds the Hartleys
+   * and "Margret Cole" finds Margaret Cole. Every word typed must start a
+   * word of the name or be that close to one. Nearest first, then in the
+   * list's own order. `words` is the query as the best match spells it
+   * ("Hartley"), for "Did you mean Hartley?". Null when nothing is that
+   * close. It runs only after a search that found nothing, so a search that
+   * finds something costs nothing more. */
+  function nearMatches(data, query) {
+    var table = data && data.fold;
+    if (!data || !longEnough(query, table)) return null;
+    var typed = plain(query, table).split(/[^a-z0-9]+/).filter(Boolean);
+    var words = queryWords(query, table).map(function (forms) { return forms[0]; });
+    if (!words.length || words.length !== typed.length ||
+        words.some(function (w) { return !w; })) return null;
+    var spelled = null;
+    function near(list) {
+      var hits = [];
+      (list || []).forEach(function (entry, order) {
+        var own = tokensOf(entry.t);
+        var total = 0;
+        var fixes = [];
+        for (var i = 0; i < words.length; i++) {
+          var max = slipsAllowed(words[i]);
+          var best = max + 1;
+          var bestTok = null;
+          for (var j = 0; j < own.length && best > 0; j++) {
+            var d = own[j].indexOf(words[i]) === 0 ? 0 : slips(words[i], own[j], max);
+            if (d < best) { best = d; bestTok = own[j]; }
+          }
+          if (best > max) return;
+          total += best;
+          fixes.push(bestTok);
+        }
+        if (!total) return;
+        var out = {};
+        for (var key in entry) {
+          if (key !== 't' && key !== 'm') out[key] = entry[key];
+        }
+        hits.push({ total: total, order: order, entry: out, fixes: fixes });
+      });
+      hits.sort(function (a, b) { return (a.total - b.total) || (a.order - b.order); });
+      if (hits.length && (!spelled || hits[0].total < spelled.total)) {
+        var first = hits[0];
+        spelled = { total: first.total, text: typed.map(function (w, i) {
+          return (first.fixes[i] && writtenWord(first.entry.name, first.fixes[i], table)) || w;
+        }).join(' ') };
+      }
+      return hits.map(function (h) { return h.entry; });
+    }
+    var found = { people: near(data.people), places: near(data.places),
+                  sources: [], events: [], organizations: [] };
+    if (!found.people.length && !found.places.length) return null;
+    found.words = spelled.text;
+    return found;
+  }
+
   /* The site's lists as one object for search(): the names, places and
    * events of data/search-data.js (window.FHA_SEARCH) and the records of
    * data/sources-data.js (window.FHA_SOURCES), whichever have loaded.
@@ -191,10 +296,16 @@
   function suggestions(data, query) {
     if (!data || !longEnough(query, data.fold)) return [];
     var found = search(data, query);
+    // Nothing found: offer the names a slip away, under "Did you mean ...?".
+    var near = KINDS.some(function (kind) { return found[kind].length; })
+      ? null : nearMatches(data, query);
+    if (near) found = near;
     var out = [];
     KINDS.forEach(function (kind) {
       found[kind].slice(0, SUGGEST_LIMITS[kind]).forEach(function (entry, i) {
-        out.push({ kind: kind, group: i === 0 ? GROUP_TITLES[kind] : null,
+        var title = i === 0 ? GROUP_TITLES[kind] : null;
+        if (near && !out.length) title = 'Did you mean ' + near.words + '?';
+        out.push({ kind: kind, group: title,
                    text: entry.name || entry.title, detail: detailOf(entry, kind),
                    href: entry.href });
       });
@@ -222,8 +333,8 @@
     return parts.join(', ');
   }
 
-  var api = { fold: fold, search: search, collect: collect, suggestions: suggestions,
-              detailOf: detailOf, longEnough: longEnough };
+  var api = { fold: fold, search: search, nearMatches: nearMatches, collect: collect,
+              suggestions: suggestions, detailOf: detailOf, longEnough: longEnough };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   window.FhaSearch = api;
@@ -484,6 +595,22 @@
       any = true;
       results.appendChild(group(GROUP_TITLES[kind], found[kind], kind));
     });
+    var near = any ? null : nearMatches(data, query);
+    if (near) {
+      // A slip of the keys: say what she probably meant, then show it.
+      var guess = el('p', 'search-near');
+      guess.appendChild(document.createTextNode('Nothing on this site is spelled "' +
+        query.trim() + '". Did you mean '));
+      var again = el('a', null, near.words);
+      again.href = 'search.html?q=' + encodeURIComponent(near.words);
+      guess.appendChild(again);
+      guess.appendChild(document.createTextNode('?'));
+      results.appendChild(guess);
+      KINDS.forEach(function (kind) {
+        if (near[kind].length) results.appendChild(group(GROUP_TITLES[kind], near[kind], kind));
+      });
+      return;
+    }
     if (!any) {
       var p = el('p', 'empty');
       p.appendChild(document.createTextNode('Nothing on this site matches "' + query.trim() +

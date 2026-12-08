@@ -42,6 +42,7 @@ Contents:
 32. New photos go into one folder of the library
 33. A person with no photo gets a drawn picture, chosen from the ID
 34. Drawn symbols mark the kind of page, record and event
+35. The shared site writes dates in words
 
 ---
 
@@ -716,3 +717,14 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **A charm beside the title in the text column.** It took the title's room: a long name wrapped onto another line, and on a phone the charm sat alone on its own line. It now hangs in the margin, or is not shown.
 - **A charm on a person's page.** Beside a real portrait the framed figure reads as "photo missing", and beside a drawn placeholder it is a second likeness.
 - **A drawn rule in a transcription.** A transcription is evidence, so its `---` stays a plain line. The rules ship unused until authored prose can draw one.
+
+## 35. The shared site writes dates in words
+
+**The rule.** Every date a record gives reads in words on a shared build: "about 1840", "February or March 1871", "June 1880", "12 May 1842". One reader does it (site.py's `_humanize_edtf`, which is `_lib.humanize_edtf` with two months of one year said the short way), the same one the place timeline, the roles panel and the printed header already use. The stored form stays in the page's markup, and `dates.html` still explains it. The owner's own builds (the linked preview and the workbench) print the stored form, which is what he types and edits.
+
+**Why.** The relatives reading the site never learned the archive's notation. "1840~" as the first fact on a page reads as a typing error, and a screen reader says "tilde". The same page already said "b. abt. 1840" in its header, so one fact was written two ways a few lines apart, which makes a careful reader think the records disagree. SPEC §11 governs how a record stores a date, not how a page shows it.
+
+**Rejected.**
+
+- **The stored form everywhere, with the "How to read the dates" page beside it.** It asks every relative to learn a notation to read a birth year, and the explanation is a click away from the fact it explains.
+- **A second, site-only reader for dates.** Two readers drift apart, and then the place timeline and the person timeline would word the same wedding differently.

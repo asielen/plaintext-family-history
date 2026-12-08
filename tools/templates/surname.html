@@ -7,7 +7,7 @@
 <article class="surname">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ display }}</h1>
   {% if also %}<p class="note">Also written {{ also | join(', ') }}.</p>{% endif %}
-  <p>{{ count }} {{ 'person' if count == 1 else 'people' }} on this site {{ 'carries' if count == 1 else 'carry' }} this name{% if first and last %}, from {{ first }} to {{ last }}{% endif %}.</p>
+  <p>{{ count }} {{ 'person' if count == 1 else 'people' }} on this site {{ 'carries' if count == 1 else 'carry' }} this name{% if first and last and first != last %}, from {{ first }} to {{ last }}{% endif %}.</p>
   {% if places %}
   <p>Most often found in: {% for pl in places %}{{ pl.html }} ({{ pl.count }} {{ 'person' if pl.count == 1 else 'people' }}){{ ', ' if not loop.last }}{% endfor %}</p>
   {% endif %}
@@ -21,7 +21,9 @@
     {% for p in people %}<li class="index-row"><span class="index-year">{{ p.years }}</span><span class="index-main">{{ p.html }}{% if p.kin or p.place %}<span class="index-line">{{ p.kin }}{% if p.kin and p.place %}, {% endif %}{% if p.place %}born in {{ p.place }}{% endif %}</span>{% endif %}</span></li>
     {% endfor %}
   </ul>
-  <p class="index-count" data-index-count aria-live="polite"></p>
+  {#- The count under the list repeats the line above it until the list
+      runs past one screenful. -#}
+  {% if people | length > 50 %}<p class="index-count" data-index-count aria-live="polite"></p>{% endif %}
   <p class="index-more"><a href="#" class="btn" data-index-more hidden>Show 50 more</a></p>
   </section>
 

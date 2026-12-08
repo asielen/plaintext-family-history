@@ -527,7 +527,8 @@ from _lib import (
     kinship_answer, kinship_relatives,
     resolve_root_generation,
     root_generation_seed_position,
-    humanize_edtf as _humanize_edtf,
+    humanize_edtf as _lib_humanize_edtf,
+    _EDTF_MONTH_NAMES,
     id_type_of,
     is_genetic_parent_subtype,
     is_known_adult,
@@ -558,6 +559,7 @@ from _lib import (
     path_to_alias,
     person_section_is_unfilled,
     photoindex_status,
+    PHOTO_EXTENSIONS,
     photos_ignore_matcher,
     photos_ignore_patterns,
     pip_command,
@@ -5447,6 +5449,82 @@ def _role_years_words(dates: list[tuple[str, str, str]]) -> str:
     return lo if lo == hi else f'{lo} to {hi}'
 
 
+_MONTH_RANGE_RE = re.compile(r'(\d{4})-(\d{2})/(\d{4})-(\d{2})')
+
+
+def _humanize_edtf(edtf: str | None) -> str:
+    """A date in words for the site: `_lib.humanize_edtf`, except that two
+    months of one year read the way a person says them. The marriage notice
+    that leaves it at "1871-02/1871-03" reads "February or March 1871" and
+    a longer stretch "February to May 1871", where the shared wording says
+    "February 1871 to March 1871". Kept to the site so the archive's own
+    generated pages, which the owner edits beside, do not change."""
+    m = _MONTH_RANGE_RE.fullmatch((edtf or '').strip())
+    if m and m.group(1) == m.group(3):
+        lo, hi = int(m.group(2)), int(m.group(4))
+        if 1 <= lo < hi <= 12:
+            word = ' or ' if hi == lo + 1 else ' to '
+            return f'{_EDTF_MONTH_NAMES[lo]}{word}{_EDTF_MONTH_NAMES[hi]} {m.group(1)}'
+    return _lib_humanize_edtf(edtf)
+
+
+# Record types whose wording is a sentence that already says what happened
+# ("Thomas Hartley born about 1840", "Ethel Hartley is a child of ..."): a
+# timeline line of one of these needs no "birth:" in front of it. A job, a
+# census, a service record or a name is often a bare phrase ("bookkeeper"),
+# so its line keeps the type word unless a drawn mark already shows it.
+_SENTENCE_CLAIM_TYPES = frozenset({'birth', 'baptism', 'marriage', 'death', 'burial',
+                                   'residence', 'relationship', 'event', 'note'})
+
+
+def _timeline_type_word(claim_type, has_mark: bool) -> str:
+    """The type word a timeline line opens with ("occupation"), or '' when
+    the line's drawn mark or its sentence-shaped wording already says it.
+    A relative reads "June 1880 - bookkeeper" beside the worked mark, not
+    "occupation: ... occupation: bookkeeper"."""
+    word = str(claim_type or '').strip().lower()
+    if has_mark or word in _SENTENCE_CLAIM_TYPES:
+        return ''
+    return word
+
+
+def _drop_type_lead(value: str, claim_type) -> str:
+    """A claim value with a leading "Thomas Hartley - occupation:" taken off
+    when the word after the dash is the claim's own type, which the line
+    already says; anything else is returned as written. The same shape
+    `_role_detail_words` takes off for the roles panel, read here without
+    the person's names, since a place's timeline line may be about anyone."""
+    word = str(claim_type or '').strip()
+    if not word:
+        return value
+    m = re.match(r'[^:\n]{1,80}?\s[-\u2013\u2014]\s' + re.escape(word) + r'\s*:\s*', value, re.I)
+    if m and m.end() < len(value):
+        return value[m.end():]
+    return value
+
+
+_DISCOVERY_DATE_RE = re.compile(r'^(\s*(?:[-*+]|#{2,3})\s+)(\d{4}-\d{2}-\d{2})(?=\s*[:.,]?\s)')
+# A space before each link, so a picture (`![[photo.jpg|A visit]]`) is not
+# read as a sentence ending in "!" and a link after it.
+_DISCOVERY_TRAILING_LINKS_RE = re.compile(r'([.!?)])((?:\s+\[\[[^\[\]]+\]\])+)\s*$')
+
+
+def _discovery_line_words(line: str) -> str:
+    """One line of `notes/discoveries.md` as a shared page shows it: the
+    day it opens with in words ("3 July 2026: Proved ..."), and the record
+    links after its last sentence set off as "See: Thomas Edward Hartley ·
+    the proof argument", so two names side by side never read as one. The
+    file keeps its own form; only the page's reading changes."""
+    m = _DISCOVERY_DATE_RE.match(line)
+    if m and _long_date(m.group(2)):
+        line = m.group(1) + _long_date(m.group(2)) + line[m.end():]
+    m = _DISCOVERY_TRAILING_LINKS_RE.search(line)
+    if m:
+        links = re.findall(r'\[\[[^\[\]]+\]\]', m.group(2))
+        line = line[:m.start()] + m.group(1) + ' See: ' + ' · '.join(links)
+    return line
+
+
 def _role_detail_words(value: str, claim_type: str, names: list[str]) -> str:
     """A roles-panel row's detail from a claim's `value` (#606): the words
     after a leading label the row already says, so "Thomas Hartley -
@@ -6622,6 +6700,20 @@ def _photo_mailto(email: str, title: str) -> str:
             f"&body={_urlquote(body, safe='')}")
 
 
+def _question_mailto(email: str, heading: str) -> str:
+    """The "Tell me what you know" link under a question on the Questions
+    page: a ready-written email to the keeper, as on a person's page, with
+    the question in the subject so he knows which one the answer is for."""
+    subject = f'About the question: {heading}'
+    body = ('Question: ' + heading + '\r\n\r\n'
+            'What do you know, or what do you remember hearing?\r\n\r\n\r\n'
+            'How do you know? (a paper, a photo, a family story)\r\n\r\n\r\n'
+            'Your name and how you are related:\r\n')
+    return (f"mailto:{_urlquote(email, safe='@')}"
+            f"?subject={_urlquote(subject, safe='')}"
+            f"&body={_urlquote(body, safe='')}")
+
+
 def _picture_size(path: Path) -> tuple[int, int] | None:
     """The width and height in pixels of a picture file as it is seen
     upright (a photo stored sideways, Exif Orientation 5 to 8, swaps them),
@@ -6757,6 +6849,10 @@ class _SiteBuilder:
         # the working views already show open questions on person pages.
         questions_on, questions_warning = _site_switch(site_cfg, 'questions_page')
         self.show_questions = questions_on and not linked
+        # Both lists, worked out once per build: their pages and the menu
+        # (which leaves out a page with nothing on it) read the same answer.
+        self._shared_questions_cache: list[dict] | None = None
+        self._records_differ_cache: list[dict] | None = None
         # The "What's new" page: off unless fha.yaml says `whats_new: true`.
         self.show_whats_new, whats_new_warning = _site_switch(site_cfg, 'whats_new')
         self._whats_new_cache: tuple[list[dict], bool] | None = None
@@ -8498,6 +8594,7 @@ class _SiteBuilder:
         """
         status, _lag = photoindex_status(self.archive_root, self.fha_config)
         self.photos_status = status
+        self._warn_photo_pages_left_out(status)
         if status == 'stale':
             # Out of date is not unknown: the tags it holds were true at the
             # last scan, so the living-person gate still asks it. Only a tag
@@ -8518,6 +8615,41 @@ class _SiteBuilder:
         except sqlite3.DatabaseError:
             self.photos_conn = None
             self.photos_status = 'unreadable'
+
+    def _warn_photo_pages_left_out(self, status: str) -> None:
+        """Say plainly when the photos are left off the site because the
+        photo catalog cannot be used. Every catalog-driven part (the Photos
+        page, each photo's page, the galleries, the photo strips) reads a
+        fresh catalog only, so one photo moved since the last `fha photoindex`
+        used to cost the whole Photos section with nothing said about it.
+        Nothing is rebuilt automatically: the line names the command.
+
+        Said only when there is something to lose: a catalog that exists
+        (out of date, unreadable or from older tools), or, with no catalog at
+        all, a photos folder holding at least one photo."""
+        if status == 'fresh' or status not in _PHOTO_CATALOG_TROUBLE:
+            return
+        if status == 'absent' and not self._photos_root_has_a_photo():
+            return
+        self.messages.append(
+            f'WARNING: {_PHOTO_CATALOG_TROUBLE[status]}, so this site was built without '
+            'its photo section: no Photos page, no page for each photo, no galleries, and '
+            'no row of photos on the people and place pages. Run `fha photoindex`, then '
+            '`fha site` again, to put them back.')
+
+    def _photos_root_has_a_photo(self) -> bool:
+        """Does the photos root hold at least one photo file? Stops at the
+        first one, so a large library costs one short walk."""
+        try:
+            root = resolve_path('photos', self.fha_config, self.archive_root)
+        except Exception:  # noqa: BLE001 - an unusable root has no photos to lose
+            return False
+        if not root.is_dir():
+            return False
+        for _dirpath, _dirs, files in os.walk(root):
+            if any(Path(f).suffix.lower() in PHOTO_EXTENSIONS for f in files):
+                return True
+        return False
 
     def close(self) -> None:
         """Close any auxiliary connection this build opened (the index
@@ -9504,7 +9636,7 @@ class _SiteBuilder:
                 'used_on_html': self._markup(', '.join(self._person_link(pid, page_dir)
                                                        for pid in about)),
                 'value': value,
-                'date': c['date_edtf'] or '',
+                'date': self._date_html(c['date_edtf']),
                 'place': self._place_html(c['place_text'], c['place_id'], page_dir),
                 'persons_html': self._markup(persons_html), 'status': c['status'],
                 'confidence': c['confidence'] or '',
@@ -9562,7 +9694,7 @@ class _SiteBuilder:
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
             'source_type': source_type, 'citation': citation,
             'kind_line': f'Source, {_source_type_label(source_type)}' if source_type else 'Source',
-            'date': row['date_edtf'] or '', 'repository': row['repository'] or '',
+            'date': self._date_html(row['date_edtf']), 'repository': row['repository'] or '',
             # `repository:` is where the record is kept or was found
             # (an archive, a website, "family collection"), for a newspaper
             # as for anything else: never the paper it was printed in, which
@@ -10348,7 +10480,9 @@ class _SiteBuilder:
             'gallery': self._gallery_link(eid, page_dir),
             # The owner's written stories that mention this event (SPEC §17e).
             'stories': self._story_links(self._stories_mentioning('events', eid), page_dir),
-            'last_updated': max(last_reviewed) if last_reviewed else None,
+            # "Facts last checked 12 June 2026", the day in words.
+            'last_updated': (_long_date(max(last_reviewed)) or max(last_reviewed)
+                             if last_reviewed else None),
         }
         self._write_page(self.events_dir / _page_filename(eid), 'event.html',
                          {'event': ctx, 'root_prefix': '..'})
@@ -10421,11 +10555,18 @@ class _SiteBuilder:
         # accepted-only, so an unconfirmed claim never reaches it) and
         # the Timeline (both marks). `.get` on the summary row because a
         # missing/provisional row carries no 'confidence' key at all.
-        has_qa_badges = (
-            any(row_out.get('confidence') == 'low' for row_out in summary)
-            or any(e['unconfirmed'] or e['confidence'] == 'low'
-                   for group in timeline for e in group['entries'])
-        )
+        # Which labels the page shows, so the note under "Life at a glance"
+        # explains only those: an entry marked unconfirmed shows that label
+        # in place of low confidence (person.html).
+        entries = [e for group in timeline for e in group['entries']]
+        qa_labels = {
+            'low': (any(row_out.get('confidence') == 'low' for row_out in summary)
+                    or any(not e.get('unconfirmed') and e.get('confidence') == 'low'
+                           for e in entries)),
+            'unconfirmed': any(e.get('unconfirmed') for e in entries),
+            'parked': any(e.get('unconfirmed') and e.get('parked') for e in entries),
+        }
+        has_qa_badges = qa_labels['low'] or qa_labels['unconfirmed']
         has_place_history = any(e.get('kind') == 'context'
                                 for group in timeline for e in group['entries'])
         sources = self._person_sources(pid, page_dir)
@@ -10540,7 +10681,7 @@ class _SiteBuilder:
             'recordings': recordings, 'quote': quote,
             'has_play': bool(recordings or (quote and quote['play'])
                              or any(e.get('listen') for g in timeline for e in g['entries'])),
-            'has_qa_badges': has_qa_badges,
+            'has_qa_badges': has_qa_badges, 'qa_labels': qa_labels,
             'has_family_rows': any(e.get('kind') == 'family'
                                    for group in timeline for e in group['entries']),
             'has_place_history': has_place_history,
@@ -11644,11 +11785,36 @@ class _SiteBuilder:
 
     def _vital_when(self, r: sqlite3.Row) -> str:
         """When a picked vital happened, as the summary box shows it: the
-        structured date, else the record's own words ("Spring of the flood
-        year"). The graves list uses the same, so the two never disagree."""
-        return r['date_edtf'] or (
-            '' if not self.linked and self._claim_unworded(r['id'])
-            else self._value_words(r['value']))
+        structured date (`_date_html`), else the record's own words ("Spring
+        of the flood year"). The graves list uses the same, so the two never
+        disagree."""
+        if r['date_edtf']:
+            return self._date_html(r['date_edtf'])
+        return ('' if not self.linked and self._claim_unworded(r['id'])
+                else self._value_words(r['value']))
+
+    def _date_html(self, edtf: str | None):
+        """A record's date as a reader of the shared site sees it: in words
+        ("about 1840", "February or March 1871", "12 May 1842"), read by the
+        one humanizer the place timeline and the roles panel use
+        (`_lib.humanize_edtf`), with the stored form kept in the markup (a
+        `<time datetime>` for a plain date, a `title` for a marked one) so
+        nothing the record says is lost. A relative who never learned the
+        archive's notation should not meet "1840~" as the first fact on a
+        page. The owner's own builds (`--linked`, the workbench) keep the
+        stored form, which is what he edits. '' for no date."""
+        raw = str(edtf or '').strip()
+        if not raw:
+            return ''
+        if self.linked:
+            return raw
+        words = _humanize_edtf(raw)
+        if words == raw:
+            return self._markup(_escape(raw))
+        if re.fullmatch(r'\d{4}(?:-\d{2}){0,2}', raw):
+            return self._markup(f'<time datetime="{raw}">{_escape(words)}</time>')
+        return self._markup(f'<span class="date-words" title="{html.escape(raw, quote=True)}">'
+                            f'{_escape(words)}</span>')
 
     # - how firmly each key fact is known (#705) -
 
@@ -12163,9 +12329,9 @@ class _SiteBuilder:
                 # A structured date reads "buried 1901"; with none, the
                 # record's own words stand alone (they are a sentence, and
                 # "buried Ada was buried ..." would read as nonsense).
-                'burial_date': burial['date_edtf'] or '',
+                'burial_date': self._date_html(burial['date_edtf']),
                 'burial_words': '' if burial['date_edtf'] else self._vital_when(burial),
-                'death_date': (death['date_edtf'] or '') if death is not None else '',
+                'death_date': self._date_html(death['date_edtf']) if death is not None else '',
                 'death_words': ('' if death is None or death['date_edtf']
                                 else self._vital_when(death)),
                 'source_html': (self._markup(self._source_link(burial['source_id'], page_dir))
@@ -12838,7 +13004,7 @@ class _SiteBuilder:
             # from the text `_timeline_value_html` actually renders.
             # A link in the value ("clerk for [[p-…|John Smith]]") is set
             # aside as a slot first, so the scrub cannot break it (#668).
-            held_text, held = _hold_value_links(r['value'] or '')
+            held_text, held = _hold_value_links(_drop_type_lead(r['value'] or '', r['type']))
             value_text = _scrub_internal_encoding(held_text)
             mention = _place_mention_span(value_text, place_label)
             place_linkable = bool(place_id) and place_id in self.place_pages
@@ -12871,7 +13037,8 @@ class _SiteBuilder:
             else:
                 mark = timeline_mark(r['type'])
             entries.append({
-                'date': r['date_edtf'] or '(undated)', 'type': r['type'],
+                'date': self._date_html(r['date_edtf']), 'type': r['type'],
+                'type_word': _timeline_type_word(r['type'], bool(mark)),
                 'value': value_html,
                 'place': self._place_html(place_text, place_id, page_dir),
                 'place_redundant': mention is not None or named_by_link,
@@ -13131,7 +13298,7 @@ class _SiteBuilder:
         if ev['age'] is not None:
             sentence += f' {_escape(subject)} was {_escape(age_phrase(ev["age"]))}.'
         return {
-            'kind': 'family', 'date': ev['date_edtf'] or '(undated)', 'type': ev['type'],
+            'kind': 'family', 'date': self._date_html(ev['date_edtf']), 'type': ev['type'],
             'sentence': self._markup(sentence),
             'source_html': (self._markup(self._cite_claim(ev.get('claim_id'), ev['source_id'], page_dir))
                             if ev['source_id'] else ''),
@@ -13166,13 +13333,16 @@ class _SiteBuilder:
 
     def _event_timeline_entry(self, pid: str, ev: dict, page_dir: Path,
                               own_birth: dict | None, own_death: dict | None) -> dict:
-        """One event line: "1871-02/1871-03 - event: Hartley-Cole wedding at
-        Fairview", linking the event's page, citing every record the page
+        """One event line: "February or March 1871 - Hartley-Cole wedding at
+        Fairview" ("attended ..." for a guest), linking the event's page, citing every record the page
         lists, with her age when the dates allow it."""
         view: PublicEvent = ev['view']
         link = self._event_link(ev['eid'], page_dir)
         place = self._event_place_html(view, page_dir)
-        sentence = f'{_escape(ev["role"])}: {link}' + (f' at {place}' if place else '')
+        # The event's own title says what it was ("Hartley-Cole wedding");
+        # a guest's line says they were there.
+        sentence = (link if ev['role'] == 'event' else f'{_escape(ev["role"])} {link}') + (
+            f' at {place}' if place else '')
         # The event's records, then the record behind each of its claims (a
         # claim's source with no page of its own reads as the restricted
         # footnote, as on the line the claim would otherwise have had).
@@ -13193,7 +13363,7 @@ class _SiteBuilder:
                 own_birth, own_death, self._vital_subjects)
         mark = timeline_mark(event_kind=view.kind or '')
         return {
-            'kind': 'event', 'date': ev['date_edtf'] or '(undated)', 'type': ev['role'],
+            'kind': 'event', 'date': self._date_html(ev['date_edtf']), 'type': ev['role'],
             'sentence': self._markup(sentence), 'source_html': self._markup(cites),
             'status': 'accepted', 'confidence': 'low' if all_low else '',
             'unconfirmed': False, 'parked': '', 'age_text': age,
@@ -13973,7 +14143,7 @@ class _SiteBuilder:
             out['when'] = when[:4] if when else ''
             return out
         r = sorted(rows, key=self._vital_order(rows))[0]
-        out['when'] = r['date_edtf'] or ''
+        out['when'] = self._date_html(r['date_edtf'])
         out['place'] = self._place_html(r['place_text'], r['place_id'], page_dir)
         ids = {normalize_id(str(x['id'])) for x in rows}
         for eid in sorted(self.event_views):
@@ -16003,7 +16173,9 @@ class _SiteBuilder:
                               'bytes': format_size(v['bytes']) if v['bytes'] else None})
         ctx = {
             'title': title, 'caption': caption, 'versions': versions, 'face_count': face_count,
-            'people': people, 'unknown': unknown, 'date': date, 'date_how': date_how,
+            'people': people, 'unknown': unknown, 'date_how': date_how,
+            # The record's date comes from its source page, already in words.
+            'date': date if date_how == "The record's date" else self._date_html(date),
             'places': places, 'captions': texts['captions'], 'written': texts['written'],
             'ai': ai,
             'source': ({**source, 'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir)}
@@ -17343,10 +17515,11 @@ class _SiteBuilder:
             # source page's claims table. A baptism naming a living godparent
             # shows whose it was instead of its wording, and the people list
             # leaves him out rather than labelling him.
-            value = self._value_html(c['value'], page_dir)
+            value = self._value_html(_drop_type_lead(c['value'] or '', c['type']), page_dir)
             if not self.linked and self._claim_unworded(c['id']):
                 value = str(self._unworded_claim_html(c['id'], c['type'], page_dir))
-            text = f'{_escape(c["type"] or "")}: {value}'
+            word = _timeline_type_word(c['type'], False)
+            text = f'{_escape(word)}: {value}' if word else value
             at = self._row_place_html(c['place_id'], lid, page_dir)
             if at:
                 text += f' at {at}'
@@ -17364,7 +17537,13 @@ class _SiteBuilder:
         for eid in event_ids:
             view = self.event_views[eid]
             date, lo, hi = self._event_date(view)
-            text = f'{_escape(view.kind)}: {self._event_link(eid, page_dir)}'
+            # "Hartley-Cole wedding" already says it was a wedding; a title
+            # that does not name its kind keeps the kind in front.
+            title_words = re.findall(r'\w+', str(view.title or '').casefold())
+            kind = str(view.kind or '').strip()
+            text = (self._event_link(eid, page_dir)
+                    if not kind or kind.casefold() in title_words
+                    else f'{_escape(kind)}: {self._event_link(eid, page_dir)}')
             at = self._row_place_html(view.place, lid, page_dir)
             if at:
                 text += f' at {at}'
@@ -17498,7 +17677,13 @@ class _SiteBuilder:
         notes_entries: list[dict] = []
         notes_raw = str(row['notes'] or '').strip()
         if notes_raw:
-            notes_html = prose_html(notes_raw)
+            # `fha places note` opens each note with the day it was typed
+            # ("2026-06-12: A fictional town ..."). That day belongs to the
+            # research, not to the town's history, so a shared page shows
+            # the note without it; dated history is the `history:` list.
+            shown = notes_raw if self.linked else '\n\n'.join(
+                re.sub(r'^\d{4}-\d{2}-\d{2}:\s*', '', e) for e in split_log_entries(notes_raw))
+            notes_html = prose_html(shown)
             if self.workbench:
                 notes_entries = [{'html': prose_html(e), 'raw': e}
                                  for e in split_log_entries(notes_raw)]
@@ -17570,7 +17755,8 @@ class _SiteBuilder:
             'sources': sources, 'photos': photos,
             'gallery': self._gallery_link(lid, page_dir),
             'page_file': prose['page_file'],
-            'last_updated': self._place_last_reviewed(claim_rows),
+            'last_updated': (_long_date(self._place_last_reviewed(claim_rows))
+                             or self._place_last_reviewed(claim_rows)),
             # Workbench-only prefills (template gates on `workbench`): the
             # current values in exactly the plain shapes the edit modals and
             # `fha places set` speak - "lat, lon", one alias per line (a
@@ -17674,13 +17860,21 @@ class _SiteBuilder:
         A relative should see only what he chose to share and never a living
         person's name, so a question is dropped whole when anything it names
         is withheld: its home file is the research file of a person with no
-        page here, a person in `refs:` has no page here (living, unknown,
-        restricted, by-request, or not in the archive), a source in `refs:`
-        has no page, a ref is not an ID, or its heading names a withheld
-        person or record in any link form. Only the heading and the
-        people and sources in `refs:` are published: the working answer, its
-        basis and `context:` never are. Sorted by heading, then file, so a
-        rebuild is byte-identical."""
+        page here, a person in `refs:` the shared site may not name (living,
+        unknown, restricted, by-request, merged away, or not in the archive:
+        `_question_person_withheld`), a source in `refs:` has no page, a ref
+        is not an ID, or its heading names a withheld person or record in any
+        link form. A person who has died and is not private but has no page
+        of their own (a stub) is named in plain words, as every other page
+        names them: open questions are mostly about exactly those thinly
+        recorded ancestors. Only the heading and the people and sources in
+        `refs:` are published: the working answer, its basis and `context:`
+        never are. Each question held back gets one build line naming it and
+        why, so the owner is never left wondering where it went. Worked out
+        once per build. Sorted by heading, then file, so a rebuild is
+        byte-identical."""
+        if self._shared_questions_cache is not None:
+            return self._shared_questions_cache
         undecodable: list[Path] = []
         page_dir = self.out_dir
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
@@ -17691,17 +17885,27 @@ class _SiteBuilder:
                 continue
             if (info.get('share') or '').strip().lower() != 'family':
                 continue
+            home = info.get('file') or ''
+
+            def held(why: str) -> None:
+                # The owner's own terminal: the heading may name anyone.
+                self.messages.append(
+                    f'NOTE: the question "{info["heading"].strip()}" ({home}) is marked '
+                    f'`share: family` but is left off the Questions page: {why}')
+
             if self._question_origin_is_by_request(info):
+                held('it is kept in the research file of someone who asked to be left out.')
                 continue
             # A question kept in a person's research file is about that
             # person: if her page is withheld (living, unknown, private), the
             # question stays home too. A file whose owner cannot be read
             # from its name stays home as well (fail closed).
-            home = info.get('file') or ''
             if home != 'notes/questions.md':
                 parsed = parse_filename(Path(home))
                 if (parsed is None or parsed.get('id_type') != 'P'
                         or normalize_id(parsed['id_str']) not in self.person_pages):
+                    held('it is kept in the research file of someone who has no page on '
+                         'the shared site.')
                     continue
             # Every ref must be a recognisable ID; a ref written as a
             # wikilink is read for the ID inside it, and anything else
@@ -17710,6 +17914,8 @@ class _SiteBuilder:
             for raw in info['refs']:
                 ids = [normalize_id(m) for m in _BARE_ID_RE.findall(raw)]
                 if not ids:
+                    held(f'its refs: line holds "{raw}", which is not a record ID. Write '
+                         'each ref as an ID such as [p-de957bcda1], then build again.')
                     ref_ids = None
                     break
                 ref_ids.extend(ids)
@@ -17718,32 +17924,46 @@ class _SiteBuilder:
             refs = list(dict.fromkeys(ref_ids))
             people = [r for r in refs if r.startswith('p-')]
             sources = [r for r in refs if r.startswith('s-')]
-            if any(p not in self.person_pages or self._person_is_by_request(
-                    p, question_origin=info.get('file')) for p in people):
+            why = next((w for w in (self._question_person_withheld(p, home) for p in people)
+                        if w), '')
+            if why:
+                held(why)
                 continue
-            if any(s not in self.source_pages for s in sources):
+            missing = next((s for s in sources if s not in self.source_pages), None)
+            if missing:
+                held(f'the record {fmt_id_display(missing)} it names is not on the shared site.')
                 continue
             if any(not self._question_claim_is_shareable(r) for r in refs
                    if r.startswith('c-')):
+                held('a fact it names is private, or its record or someone it names is '
+                     'not on the shared site.')
                 continue
             # The heading may name people or records in any link form
             # (`[[p-…]]`, a markdown link to the person's file, a bare ID).
-            # Any person or record without a page here keeps it home, and so
-            # does a rendered "Living Person" or "Restricted" label: even the
-            # label tells relatives something private exists.
+            # Anyone or anything the shared site may not name keeps it home,
+            # and so does a rendered "Living Person" or "Restricted" label:
+            # even the label tells relatives something private exists.
             heading_ids = {normalize_id(m) for m in _BARE_ID_RE.findall(info['heading'])}
-            if any((h.startswith('p-') and h not in self.person_pages)
-                   or (h.startswith('s-') and h not in self.source_pages)
-                   or (h.startswith('c-') and not self._question_claim_is_shareable(h))
-                   for h in heading_ids):
+            why = next((w for w in (self._question_person_withheld(h, home)
+                                    for h in sorted(heading_ids) if h.startswith('p-')) if w), '')
+            if why or any((h.startswith('s-') and h not in self.source_pages)
+                          or (h.startswith('c-') and not self._question_claim_is_shareable(h))
+                          for h in heading_ids):
+                held(why or 'its heading names a record or fact that is not on the shared site.')
                 continue
             heading_html = _inline_html(info['heading'], render)
             if _LIVING_LABEL in heading_html or _RESTRICTED_LABEL in heading_html:
+                held('its heading names someone who is living or private.')
                 continue
             found.append((info['heading'], info['file'], {
                 'heading_html': self._markup(heading_html),
                 'people': self._markup(', '.join(render(p) for p in people)),
                 'sources': self._markup(', '.join(render(s) for s in sources)),
+                # A relative who knows the answer gets a ready-written email,
+                # as on a person's page, when fha.yaml names an address.
+                'reply_href': (_question_mailto(self.contact_email, html.unescape(
+                    re.sub(r'<[^>]+>', '', heading_html)).strip())
+                    if self.contact_email else None),
             }))
         for path in undecodable:
             try:
@@ -17755,12 +17975,42 @@ class _SiteBuilder:
                 'its questions are left off the questions page. Open it, save it again '
                 'as UTF-8, then run `fha site` again.')
         found.sort(key=lambda t: (t[0], t[1]))
-        return [q for _h, _f, q in found]
+        self._shared_questions_cache = [q for _h, _f, q in found]
+        return self._shared_questions_cache
+
+    def _question_person_withheld(self, pid: str, origin: str | None) -> str:
+        """Why a shared question may not name this person, in words for the
+        build line, or '' when it may. Someone with a page may be named
+        unless they asked to be left out (`restricted: by-request`, honoured
+        everywhere). Someone with no page may be named, in plain words, only
+        when the shared site names them that way everywhere else: in the
+        archive, not merged into another record, recorded as having died and
+        not marked private (`_person_is_redacted`)."""
+        meta = self.person_meta.get(pid)
+        if meta is None:
+            return f'it names {fmt_id_display(pid)}, which is not a person in the archive.'
+        name = meta['name'] or fmt_id_display(pid)
+        if pid not in self.person_pages:
+            if meta['merged_into']:
+                return (f'it names {name} ({fmt_id_display(pid)}), a record merged into '
+                        'another. Point the question at the record that was kept.')
+            if self._person_is_redacted(meta):
+                if pid in self.restricted_persons:
+                    return f'it names {name}, who is marked private.'
+                if (meta['living'] or '') == 'true':
+                    return f'it names {name}, who is living.'
+                return (f'it names {name}, who is not yet recorded as having died. If '
+                        f'they have, run `fha person set-living {fmt_id_display(pid)} false`, '
+                        'then build again.')
+        if self._person_is_by_request(pid, question_origin=origin):
+            return f'it names {name}, who asked to be left out.'
+        return ''
 
     def _question_claim_is_shareable(self, cid: str) -> bool:
         """True when a claim a shared question names may be pointed at: its
         record has a page here, neither the claim nor its record is marked
-        private, and everyone it names has a page. A question about a living
+        private, and everyone it names may be named on a shared question
+        (`_question_person_withheld`). A question about a living
         cousin's birth record stays home even when the heading never says her
         name. Its review status does not matter: the claim is never shown, and
         a conflict between two records he has not settled yet (lint E009's
@@ -17776,15 +18026,17 @@ class _SiteBuilder:
             return False
         if cid in self.restricted_claims or self._source_hard_restricted(row['source_id']):
             return False
-        return all(normalize_id(pid) in self.person_pages for pid in named)
+        return not any(self._question_person_withheld(normalize_id(pid), None) for pid in named)
 
     def build_questions_page(self) -> None:
         """Write questions.html: the open questions he marked `share: family`,
         so relatives can see what he is still trying to find out. Written even
-        when none qualify, because the nav link points at it."""
+        when none qualify, so an old link still opens it; the menu leaves it
+        out then (`_menu_flags`)."""
         self._page_label = 'questions.html'
         self._write_page(self.out_dir / 'questions.html', 'questions.html', {
             'questions': self._shared_questions(), 'root_prefix': '.',
+            'has_contact': bool(self.contact_email),
         })
 
     # - where the records differ -
@@ -17805,7 +18057,10 @@ class _SiteBuilder:
 
         Returns [{'person_html', 'facts': [{'label', 'note_href',
         'note_text', 'versions': [{'label', 'records_html'}]}]}], people by
-        name."""
+        name. Worked out once per build, before any page is written
+        (`generate`), since the menu on every page asks whether it is empty."""
+        if self._records_differ_cache is not None:
+            return self._records_differ_cache
         page_dir = self.out_dir
         self._footnotes = None   # records here are named links, not footnotes
         people = []
@@ -17845,8 +18100,12 @@ class _SiteBuilder:
             if facts:
                 people.append(((fold_accents(name).lower(), pid), {
                     'person_html': self._markup(self._person_link(pid, page_dir)),
+                    # The person page's own "Tell me what you know" email.
+                    'contribute_href': (contribution_mailto(self.contact_email, name, pid)
+                                        if self.contact_email and not self.linked else None),
                     'facts': facts}))
-        return [p for _key, p in sorted(people, key=lambda t: t[0])]
+        self._records_differ_cache = [p for _key, p in sorted(people, key=lambda t: t[0])]
+        return self._records_differ_cache
 
     def _differ_records(self, version: list, page_dir: Path) -> str:
         """One version's records on records-differ.html: the records a
@@ -17868,11 +18127,12 @@ class _SiteBuilder:
     def build_records_differ_page(self) -> None:
         """Write records-differ.html: every key fact whose records still
         disagree, beside the Questions page in the menu. Written in every
-        build, and when nothing is unsettled it says so, because the menu
-        always links it."""
+        build, and when nothing is unsettled it says so, so an old link
+        still opens it; the menu leaves it out then."""
         self._page_label = 'records-differ.html'
         self._write_page(self.out_dir / 'records-differ.html', 'records-differ.html', {
             'people': self._records_differ(), 'root_prefix': '.',
+            'has_contact': bool(self.contact_email) and not self.linked,
         })
 
     # - discoveries page -
@@ -17885,6 +18145,7 @@ class _SiteBuilder:
         page rather than a broken link from the home teaser."""
         self._page_label = 'discoveries.html'
         body, _entries = self._read_discoveries()
+        body = self._discovery_words(body)
         page_dir = self.out_dir
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
         # An `![[S-id|Cap]]` in discoveries prose renders as a `<figure>` on the
@@ -17905,6 +18166,15 @@ class _SiteBuilder:
         # The page that explains the marks needs no one-line legend on paper.
         self._write_page(self.out_dir / 'dates.html', 'dates.html',
                          {'root_prefix': '.', 'dates_legend': False})
+
+    def _discovery_words(self, text: str) -> str:
+        """Discoveries as a relative reads them (`_discovery_line_words`, a
+        shared build only): the day in words, the trailing links set apart.
+        Applied where a page shows them, so the What's new page still reads
+        each entry's stored day to put it in its month."""
+        if self.linked or not text:
+            return text
+        return '\n'.join(_discovery_line_words(ln) for ln in text.split('\n'))
 
     def _read_discoveries(self) -> tuple[str, list[str]]:
         """Read notes/discoveries.md and return (body_without_leading_H1,
@@ -20974,10 +21244,19 @@ class _SiteBuilder:
         the records first find them there, and its earliest year (the
         earliest birth, else the earliest death). Each opens its surname
         page. Built from `_surname_groups`, so a name only private people
-        carry is never here; the counts are of people the site shows."""
+        carry is never here; the counts are of people the site shows. Names
+        that tie on the count put the home person's own name first, then
+        `root_person`'s, so the Hartley archive never leaves out the Hartleys
+        because B, C and D come first in the alphabet."""
+        home = self._home_seed()
+        root = normalize_id(str(self.fha_config.get('root_person', '')))
+
+        def own_name_first(g) -> int:
+            return 0 if home and home in g['pids'] else (1 if root and root in g['pids'] else 2)
+
         groups = sorted(self._surname_groups(),
-                        key=lambda g: (-len(g['pids']), fold_accents(g['display']).lower(),
-                                       g['slug']))
+                        key=lambda g: (-len(g['pids']), own_name_first(g),
+                                       fold_accents(g['display']).lower(), g['slug']))
         lines = []
         for grp in groups[:_HOME_FAMILY_LINES]:
             vitals = [self._vitals_cached(pid) for pid in grp['pids']]
@@ -21137,7 +21416,7 @@ class _SiteBuilder:
             ]
 
         _body, entries = self._read_discoveries()
-        discoveries = [self._markup(_prose_to_html(chunk, render, embed, drop_private=not self.linked, keep_event=self._event_public))
+        discoveries = [self._markup(_prose_to_html(self._discovery_words(chunk), render, embed, drop_private=not self.linked, keep_event=self._event_public))
                        for chunk in entries]
 
         # Homepage intro: notes/home.md (markdown, human + AI curated) when present,
@@ -22887,7 +23166,8 @@ class _SiteBuilder:
             for pid in pids:
                 b = _search_year(vitals[pid].get('birth'))
                 d = _search_year(vitals[pid].get('death'))
-                years = f'{b}-{d}' if b and d else f'b. {b}' if b else f'd. {d}' if d else ''
+                # The years as the person's own page heads them ("b. abt. 1840").
+                years = _chart_lifespan(vitals[pid], ' to ')
                 name = self.person_meta[pid]['name'] or fmt_id_display(pid)
                 full = self._maiden_form(pid, name)
                 if full != name and pid in self.person_pages:
@@ -22904,6 +23184,9 @@ class _SiteBuilder:
             rows.sort(key=lambda r: r['sort'])
             places = [{'html': self._markup(self.render_token(fmt_id_display(lid), page_dir)),
                        'count': n} for lid, n in self._surname_places(pids)]
+            # "Most often" says nothing when no place has more than one.
+            if all(pl['count'] == 1 for pl in places):
+                places = []
             records, more_records = self._surname_records(pids, page_dir)
             self._write_page(page_dir / f'{grp["slug"]}.html', 'surname.html', {
                 'root_prefix': '..', 'linked': self.linked, 'display': grp['display'],
@@ -23020,8 +23303,11 @@ class _SiteBuilder:
                 # The "Map" item in every page's menu, only when map.html is built.
                 'has_map': self._map_data() is not None,
                 # Nav link to questions.html (base.html): only when this
-                # build writes that page, so the link never points nowhere.
-                'questions_page_built': self.show_questions,
+                # build writes that page and it lists a question, so the menu
+                # never sends a relative to an empty page (DESIGN principle 3).
+                'questions_page_built': self.show_questions and bool(self._shared_questions_cache),
+                # The same for records-differ.html, written in every build.
+                'has_records_differ': bool(self._records_differ_cache),
                 # The "Events" link in the header: only when events.html is built.
                 'has_events': bool(self.event_views),
                 # The "Photos" link: only when photos.html is built.
@@ -23098,6 +23384,12 @@ class _SiteBuilder:
             # tools, and changed tools always rebuild everything.
             self._copy_vendor()
             self._copy_assets()
+        # Every page's menu leaves out Questions and Records differ when
+        # they have nothing to show, so both lists are known before the
+        # first page is written.
+        if self.show_questions:
+            self._shared_questions()
+        self._records_differ()
         for sid in sorted(self.source_pages):
             self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
         if self._recordings_without_ffmpeg:

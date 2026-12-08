@@ -587,7 +587,7 @@ class SiteEventPageTests(_BuiltSite):
         self.assertNotIn(f'events/{E_FALLBACK}.html', self.files)
         thomas = self.page(f'persons/{THOMAS}.html')
         # The letter's residence claim, on a withheld event, is its own line.
-        self.assertIn('1910-04 - residence:', thomas)
+        self.assertIn('<time datetime="1910-04">April 1910</time> - ', thomas)
         self.assertNotIn(E_FALLBACK, thomas)
 
     def test_08_group_event_names_only_the_dead(self) -> None:
@@ -596,7 +596,7 @@ class SiteEventPageTests(_BuiltSite):
         self.assertIn(f'href="../persons/{THOMAS}.html"', page)
         self.assertNotIn('Livia', page)
         thomas = self.page(f'persons/{THOMAS}.html')
-        self.assertIn(f'attended: <a href="../events/{E8}.html">', thomas)
+        self.assertIn(f'attended <a href="../events/{E8}.html">', thomas)
 
     def test_13_damaged_draft_marker_drops_only_the_story(self) -> None:
         page = self.event_page(E13)
@@ -609,7 +609,7 @@ class SiteEventPageTests(_BuiltSite):
 
     def test_subject_timeline_has_one_line_in_place_of_the_records(self) -> None:
         thomas = self.page(f'persons/{THOMAS}.html')
-        self.assertIn(f'event: <a href="../events/{E1}.html">Hartley-Cole wedding</a>', thomas)
+        self.assertIn(f' - <a href="../events/{E1}.html">Hartley-Cole wedding</a>', thomas)
         self.assertNotIn(' - marriage:', thomas)     # the member claim is the event's line
 
     def test_page_count_includes_event_pages(self) -> None:

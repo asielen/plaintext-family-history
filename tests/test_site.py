@@ -739,7 +739,8 @@ class PersonPageTests(_Base):
                         'the low-confidence flag must sit in the summary block, ABOVE the legend')
         legend = html[legend_idx:]
         self.assertIn('low confidence', legend)
-        self.assertIn('unconfirmed', legend)   # both marks glossed together (see template comment)
+        # Only the marks this page uses are explained: no "unconfirmed" here.
+        self.assertNotIn('unconfirmed', legend)
         self.assertNotIn('below', legend)      # the wording must not assume the flag sits below it
 
     def test_badge_legend_appears_with_unconfirmed_only(self):
@@ -4998,8 +4999,8 @@ class TimelinePlaceHistoryTests(_Base):
         self._seed((1856, 1875))
         self._run(linked=True)
         page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertLess(page.index('1856 - residence'), page.index('From 1858'))
-        self.assertLess(page.index('From 1861'), page.index('1875 - residence'))
+        self.assertLess(page.index('1856 - '), page.index('From 1858'))
+        self.assertLess(page.index('From 1861'), page.index('1875 - '))
 
     def test_shared_site_shows_them_too_and_stays_the_same_build_to_build(self):
         # Place history names no people, so a shared page may carry it.
@@ -13278,7 +13279,8 @@ class TimelineFamilyRowsTests(_Base):
                          date_edtf='1890-04-02', persons=[G, self.M],
                          roles={G: 'deceased', self.M: 'informant'})
         tl = self._timeline()
-        line = re.search(r'<li[^>]*>(?:<img[^>]*>)?1890-04-02 - death:.*?</li>', tl, re.S).group(0)
+        line = re.search(r'<li[^>]*>(?:<img[^>]*>)?<time datetime="1890-04-02">2 April 1890</time> - Josiah Hartley died.*?</li>',
+                         tl, re.S).group(0)
         self.assertNotIn('tl-age', line)
         # Her own residence line still says how old she was.
         self.assertRegex(tl, r'lived in Fairview.*?aged 21 or 22')
@@ -13436,7 +13438,7 @@ class TimelineFamilyRowsTests(_Base):
         self._family()
         tl = self._timeline()
         self.assertRegex(tl, r'lived in Fairview.*?<span class="tl-age">aged 21 or 22</span>')
-        own_birth = re.search(r'<li[^>]*>(?:<img[^>]*>)?1871 - birth:.*?</li>', tl, re.S).group(0)
+        own_birth = re.search(r'<li[^>]*>(?:<img[^>]*>)?1871 - .*?</li>', tl, re.S).group(0)
         self.assertNotIn('tl-age', own_birth)
 
     def test_half_sibling_word(self):
@@ -15118,7 +15120,7 @@ class PersonPageHeadTests(_Base):
         html = self._read(f'persons/{self.PID}.html')
         cite = re.search(r'<p class="cite-page">(.*?)</p>', html, re.S).group(1)
         self.assertIn('"Thomas Hartley (1840 to 1941)."', cite)
-        self.assertIn('Facts last checked 2026-07-15.', cite)
+        self.assertIn('Facts last checked 15 July 2026.', cite)
 
     def test_the_page_menu_lists_only_sections_on_the_page(self):
         self._seed_person(self.PID, 'Thomas Hartley', surname='Hartley',
@@ -15195,8 +15197,8 @@ class PersonPageHeadAuditTests(_Base):
         self._run()
         cite = re.search(r'<p class="cite-page">(.*?)</p>',
                          self._read(f'persons/{self.PID}.html'), re.S).group(1)
-        self.assertIn('2026-01-05', cite)
-        self.assertNotIn('2026-11-30', cite)
+        self.assertIn('5 January 2026', cite)
+        self.assertNotIn('30 November 2026', cite)
 
     def test_an_unsourced_death_estimate_never_hides_a_proved_burial(self):
         self._seed_person(self.PID, 'Ezra Quill', surname='Quill', frontmatter_extra='death: 1901~')
