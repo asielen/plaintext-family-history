@@ -832,7 +832,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "ec61b155b515354375896645a9a2c26e4531ef3174690e0e8162d13a605c7fc6",
+      "sha256": "a166f648fb3dfbba77dbd7d6f88492d9ccd5cf16186b4bb53ed9d6ffca4cc525",
       "spec_version": "2.69",
       "src": "design/styles.css"
     },
@@ -1798,14 +1798,14 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "31ff5a59cf1eda8c1c22fd56a887ba2e3cd4c7645d8058e1dde88e7b5a6ffe09",
+      "sha256": "6e1d450b8a83820937589277d6e053716556c6ab37f54307d7b3f342b962e2bf",
       "spec_version": "2.69",
       "src": "tools/site.py"
     },
     {
       "path": ".fha/tools/site_changes.py",
       "category": "operating",
-      "sha256": "695f4b838d3e667b84aa94a8dda534cf2d0ff8203118d966168fffd1bf27a34f",
+      "sha256": "2abd4db762400ca86d1f7e340116d891a8af54f53cc8ae3a23684c30cebcc095",
       "spec_version": "2.69",
       "src": "tools/site_changes.py"
     },
@@ -2211,7 +2211,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-search.js",
       "category": "operating",
-      "sha256": "71905ddd22a4d2ffb51193652284ceb311a38d119121b19ec56e9974630cead7",
+      "sha256": "6e084d68c1dbe3cf92c3ffea171e9e6281ad87e406ffc700f23a682516a55a33",
       "spec_version": "2.69",
       "src": "tools/templates/vendor/fha-search.js"
     },
@@ -2430,13 +2430,13 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "e648c7af381c3cc0a76168e173ef7e10581438a3e60d8271c1175445ddf014b3",
+      "sha256": "7da07d02f5b12ee54eca57c2d591f97f92a6a79e786d4feab40b2fbfda7d0463",
       "spec_version": "2.69"
     },
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "ef21f956d1a3d27637fa72013648c732acb8d80ea6ce3f97fdd695c08e7a6965",
+      "sha256": "2d146d2e0af8033de4e730215e7e0806ad49f1a0d1cb436675e0f539b5d539a7",
       "spec_version": "2.69"
     },
     {
@@ -2485,7 +2485,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ee7238a76c8ba181253a377de455940b054e727a7faeda0438f766a03e9943d1",
+      "sha256": "9812917de0e517979f085e0430afac9e2a13fa197f6912f0988798efc7ef43d8",
       "spec_version": "2.69",
       "src": "TOOLING.md"
     },
