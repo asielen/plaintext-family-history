@@ -152,7 +152,8 @@ CODE MAP
                                  optional panels, off unless it says yes; search,
                                  on unless it says no)
     _site_contact_email        - fha.yaml `site: contact_email`: the address behind
-                                 each person page's "Tell me what you know" link
+                                 the Questions and Records differ pages' "Tell me
+                                 what you know" links
     _featured_min_words        - fha.yaml `site: featured_article_min_words`
     _ancestry_tree_setting     - fha.yaml `site: ancestry_tree`: the tree a bare
                                  Ancestry person number is in (SPEC A.7)
@@ -3300,7 +3301,7 @@ def _site_contact_email(site_cfg: dict) -> tuple[str | None, str | None]:
     if re.fullmatch(r'[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+', value):
         return value, None
     return None, (f'WARNING: fha.yaml site.contact_email {raw!r} does not look like an email '
-                  f'address, so the "Tell me what you know" link is left off. '
+                  f'address, so the "Tell me what you know" links are left off. '
                   f'Write it like  contact_email: name@example.com')
 
 
@@ -4073,12 +4074,15 @@ def _fan_years(dates: dict | None) -> str:
 
 
 def _invite_name(name: str) -> str:
-    """The name the thin-page invitation uses: the given name with any
-    quote marks around a nickname taken off, or the whole name when the given
-    name is a placeholder ("Unknown", "Infant") or missing."""
+    """The name the thin page's line uses: the given name with any quote
+    marks around a nickname taken off, or the whole name when the given name
+    is a placeholder ("Unknown", "Infant") or missing, or "this person" when
+    the record has no usable name at all."""
+    placeholders = ('unknown', 'infant', 'baby', 'child', 'stillborn')
     given = (bracket_given_name(name) or '').strip().strip('\'"“”‘’').strip()
-    if not given or given.casefold() in ('unknown', 'infant', 'baby', 'child', 'stillborn'):
-        return name
+    if not given or given.casefold() in placeholders:
+        whole = (name or '').strip()
+        return whole if whole and whole.casefold() not in placeholders else 'this person'
     return given
 
 
@@ -5252,11 +5256,15 @@ def _rehome_href(href: str, from_dir: Path, to_dir: Path) -> str:
 
 def _only_a_family_tie(entry: dict) -> bool:
     """True for a person-page timeline line that only records a family tie:
-    an undated relationship claim with no drawn mark (a membership or a job
-    tie has one, `timeline_mark`). It says what the family sentences say,
-    so it does not by itself lift a page out of #606's thin page."""
+    an undated relationship claim with no drawn mark that ties the person to
+    a relative the family sentences name (`family_tie`, set by
+    `_person_timeline`). It says what those sentences say, so it does not by
+    itself lift a page out of #606's thin page. Any other tie (enslaved by,
+    an employer, a word the family sentences do not read) is a fact the page
+    must keep."""
     return (entry.get('kind') == 'own' and entry.get('type') == 'relationship'
-            and not entry.get('date') and not entry.get('mark'))
+            and not entry.get('date') and not entry.get('mark')
+            and bool(entry.get('family_tie')))
 
 
 @functools.lru_cache(maxsize=200_000)
@@ -6828,20 +6836,6 @@ def _photo_title_from_people(people: list[dict]) -> str:
     return f'Photo of {", ".join(names[:-1])} and {names[-1]}'
 
 
-def _photo_mailto(email: str, title: str) -> str:
-    """The "I know who this is" link under an unidentified face on a photo
-    page: a ready-written email to the keeper, as "Tell me what you know"
-    is on a person's page (no form, no server)."""
-    subject = f'Who is in the photo "{title}"?'
-    body = ('Photo: ' + title + '\r\n\r\n'
-            'Who is the person not yet named, and where are they in the photo?\r\n\r\n\r\n'
-            'How do you know?\r\n\r\n\r\n'
-            'Your name and how you are related:\r\n')
-    return (f"mailto:{_urlquote(email, safe='@')}"
-            f"?subject={_urlquote(subject, safe='')}"
-            f"&body={_urlquote(body, safe='')}")
-
-
 def _question_mailto(email: str, heading: str) -> str:
     """The "Tell me what you know" link under a question on the Questions
     page: a ready-written email to the keeper, as on a person's page, with
@@ -6987,8 +6981,9 @@ class _SiteBuilder:
         # The search box at the top of every page: on unless fha.yaml says
         # `search: false` (TOOLING §12, "Search").
         self.show_search, search_warning = _site_switch(site_cfg, 'search', default=True)
-        # The "Tell me what you know" mailto at the foot of each person page of
-        # the shared build; never the linked preview or the workbench.
+        # The keeper's address behind "Tell me what you know" on the shared
+        # build's Questions and Records differ pages; person and photo pages
+        # ask nothing.
         self.contact_email, contact_warning = _site_contact_email(site_cfg)
         # The "Questions for the family" page: off unless fha.yaml says
         # `questions_page: true`, and only in a shared (standalone) build -
@@ -7295,6 +7290,7 @@ class _SiteBuilder:
         # The family graph the timeline's family rows read (`_family_events`).
         self._family_kin = None
         self._close_family_memo: dict[str, dict] = {}   # `_close_family`, per person
+        self._family_tie_memo: dict[str, set[str]] = {}
         self._edge_ok_memo: dict[tuple, bool] = {}       # `_family_filters`' tie test
         self._family_life_cache: dict = {}   # person_life_dates, for the stepchild rule
         self._family_life_shown_cache: dict = {}   # the same, from shown records only
@@ -10716,16 +10712,27 @@ class _SiteBuilder:
         timeline = self._person_timeline(pid, page_dir, {r['audio_id'] for r in recordings})
         # Where the person lived: the place strip beside the timeline.
         lived = self._person_places_lived(pid, page_dir)
+        # The stories and photographs the page shows (none takes a footnote).
+        written_stories = [
+            dict(link, years=_story_years(self._story_views()[slug]['date']))
+            for slug, link in zip(self._stories_mentioning('people', pid),
+                                  self._story_links(self._stories_mentioning('people', pid),
+                                                    page_dir))]
+        newspaper_stories = self._person_newspapers(pid, page_dir)
+        photos = self._person_photos(pid, page_dir, _STRIP_MAX)
+        related_photos = self._person_related_photos(pid, page_dir, photos, _STRIP_MAX)
         # A page with almost nothing on it (#606's thin page: a name and a
-        # relationship) shows the header, the family sentences and one
-        # invitation. A strip of places is something known: a person known
-        # only from censuses is not "almost nothing". An undated line that
-        # only records a family tie ("Ethel is a child of Thomas and
-        # Margaret") is not either: the family sentences already say it,
-        # and a tree brought in from another program gives most people
-        # nothing else. The workbench keeps every section for its editing
-        # links.
-        thin = not (biography_html or stories_html or lived
+        # relationship) shows the header, the family sentences, the family
+        # tree, the records and one plain line saying so. Anything else the
+        # page shows lifts it out: a biography, a story, a clipping, a
+        # photograph, a recording, a place on the strip or a timeline line.
+        # The one line that does not is an undated tie to a relative the
+        # family sentences already name ("Ethel is a child of Thomas and
+        # Margaret"), which is all a tree brought in from another program
+        # gives most people. The workbench keeps every section for its
+        # editing links.
+        thin = not (biography_html or stories_html or lived or written_stories
+                    or newspaper_stories or photos or related_photos or recordings
                     or any(not _only_a_family_tie(e) for g in timeline for e in g['entries']))
         short = thin and not self.workbench
         if short:
@@ -10764,8 +10771,6 @@ class _SiteBuilder:
             s['set_aside'] = g['versions'] if g else []
         set_aside_only = list(aside_by_sid.values())
         family = self._person_family(pid, page_dir)
-        photos = self._person_photos(pid, page_dir, _STRIP_MAX)
-        related_photos = self._person_related_photos(pid, page_dir, photos, _STRIP_MAX)
         vitals = self._vitals_cached(pid)
         # The Family section: one family tree with up to four views (#606, #612). The
         # old person-page charts (family chart, ancestor fan, "Where the
@@ -10808,7 +10813,7 @@ class _SiteBuilder:
             # spellings read "also recorded as".
             'alt_labelled': [a for a in alt_names if a.split(' ', 1)[0] in ('né', 'née', 'later')],
             'alt_plain': [a for a in alt_names if a.split(' ', 1)[0] not in ('né', 'née', 'later')],
-            'given': _invite_name(name),
+            'given': _invite_name(row['name'] or ''),
             'thin': thin,
             'last_updated': self._person_last_reviewed(pid),
             'last_updated_long': _long_date(self._person_last_reviewed(pid)),
@@ -10818,13 +10823,9 @@ class _SiteBuilder:
             # The owner's written stories that mention this person (SPEC §17e),
             # only those this build gives a page (`_story_views`), with their
             # years for the cards.
-            'written_stories': [
-                dict(link, years=_story_years(self._story_views()[slug]['date']))
-                for slug, link in zip(self._stories_mentioning('people', pid),
-                                      self._story_links(self._stories_mentioning('people', pid),
-                                                        page_dir))],
+            'written_stories': written_stories,
             # The newspaper clippings about this person (#606, "Stories").
-            'newspaper_stories': self._person_newspapers(pid, page_dir),
+            'newspaper_stories': newspaper_stories,
             # The roles panel beside Key facts and the map under the
             # timeline, when turned on and with something to show.
             'roles': roles,
@@ -10887,8 +10888,6 @@ class _SiteBuilder:
                 (pid,)
             ).fetchone()[0] if self.workbench else 0),
             'is_stub': (row['tier'] or '') == 'stub',
-            'contribute_href': (contribution_mailto(self.contact_email, name, pid)
-                                if self.contact_email and not self.linked else None),
             **self._person_research_ctx(pid, name),
         }
         self._write_page(self.persons_dir / _page_filename(pid), 'person.html',
@@ -13231,6 +13230,10 @@ class _SiteBuilder:
                 mark = timeline_mark(role_key=relationship_role_key(r['subtype'], pairs, pid))
             else:
                 mark = timeline_mark(r['type'])
+            # A tie to someone the family sentences name, read from the same
+            # close family (`_only_a_family_tie`).
+            family_tie = (r['type'] == 'relationship'
+                          and r['id'] in self._family_tie_claims(pid))
             entries.append({
                 'date': self._date_html(r['date_edtf']), 'type': r['type'],
                 'type_word': _timeline_type_word(r['type'], bool(mark)),
@@ -13247,10 +13250,22 @@ class _SiteBuilder:
                 'listen': self._listen_link(r['source_id'], r['anchor'], page_dir, players),
                 # The drawn mark for a birth, a marriage, a move and so on.
                 'mark': self._symbol_href(mark, page_dir) if mark else None,
+                'family_tie': family_tie,
             })
         if entries:
             groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
         return groups
+
+    def _family_tie_claims(self, pid: str) -> set[str]:
+        """The claims behind the person's ties to the close family the family
+        sentences name (`_close_family`): a parent, husband or wife, child,
+        brother or sister the page may show."""
+        if pid not in self._family_tie_memo:
+            family = self._close_family(pid)
+            self._family_tie_memo[pid] = {r['claim_id'] for r in self.conn.execute(
+                'SELECT other_id, claim_id FROM relationships WHERE person_id = ?', (pid,))
+                if r['claim_id'] and r['other_id'] in family} if family else set()
+        return self._family_tie_memo[pid]
 
     def _is_census_line(self, r) -> bool:
         """A census claim, or a residence claim from a census record: where
@@ -16374,10 +16389,6 @@ class _SiteBuilder:
         # photokin's block runs to the end of the comment, so a note the owner
         # typed after it (a cousin's phone number) would go out with it.
         ai = next((v['ai'] for v in versions if v['ai']), []) if self.linked else []
-        mailto =(_photo_mailto(self.contact_email, title)
-                  if unknown and self.contact_email and not self.linked else None)
-        for u in unknown:
-            u['mailto'] = mailto
         files = []
         for v in versions:
             size = _picture_size(resolve_path(v['path'], self.fha_config, self.archive_root))
@@ -18320,7 +18331,7 @@ class _SiteBuilder:
             if facts:
                 people.append(((fold_accents(name).lower(), pid), {
                     'person_html': self._markup(self._person_link(pid, page_dir)),
-                    # The person page's own "Tell me what you know" email.
+                    # "Tell me what you know" about this person, by email.
                     'contribute_href': (contribution_mailto(self.contact_email, name, pid)
                                         if self.contact_email and not self.linked else None),
                     'facts': facts}))

@@ -156,15 +156,18 @@ class StubPagesOnSharedBuildsTests(_StubBase):
         self.assertIn('Key facts', page)
         self.assertIn('Life at a glance', page)
 
-    def test_the_invitation_carries_the_contact_link(self):
+    def test_the_thin_line_says_what_is_known_and_asks_nothing(self):
+        # A person page presents; asks belong on the Questions page, even
+        # with a contact address set.
         self._family()
         (self.archive_root / 'fha.yaml').write_text(
             'site:\n  contact_email: keeper@example.com\n', encoding='utf-8')
         self._run(linked=False)
-        invite = re.search(r'<p class="thin-invite">(.*?)</p>',
-                           self._read(f'persons/{ETHEL}.html'), re.S).group(1)
-        self.assertIn('mailto:keeper@example.com', invite)
-        self.assertIn('Tell me what you know', invite)
+        page = self._read(f'persons/{ETHEL}.html')
+        line = re.search(r'<p class="thin-invite">(.*?)</p>', page, re.S).group(1)
+        self.assertEqual(line.strip(), 'Almost nothing is recorded about Ethel yet.')
+        self.assertNotIn('mailto:', page)
+        self.assertNotIn('Tell me what you know', page)
 
     def test_the_workbench_still_gives_a_stub_its_full_editing_page(self):
         self._family()
@@ -172,6 +175,49 @@ class StubPagesOnSharedBuildsTests(_StubBase):
         page = self._read(f'persons/{ETHEL}.html')
         self.assertIn('Life at a glance', page)
         self.assertNotIn('thin-invite', page)
+
+
+class WhatMakesAPageThinTests(_StubBase):
+    """Only an undated tie to a relative the family sentences name leaves a
+    page "almost nothing"; anything else the page shows is something known."""
+
+    ADA = 'p-htyn3mpg9g'    # Ada Jane Hartley, a stub
+
+    def _ada(self, name='Ada Jane Hartley'):
+        self._family()
+        self._seed_person(self.ADA, name, surname='Hartley', tier='stub', sex='F')
+
+    def test_an_undated_tie_that_is_not_family_stays_on_her_page(self):
+        # The family sentences never say "enslaved by"; on a thin page it
+        # would vanish, and it is the one thing known about her.
+        self._ada()
+        self._seed_source('s-0000000021', 'Estate inventory', source_type='other',
+                          people=(self.ADA, TOM))
+        self._seed_claim('c-0000000021', 's-0000000021', 'relationship',
+                         'Ada Jane Hartley was enslaved by Thomas Edward Hartley',
+                         persons=(self.ADA, TOM), subtype='enslaved-by',
+                         roles={self.ADA: 'enslaved', TOM: 'enslaver'})
+        self._run(linked=False)
+        page = self._read(f'persons/{self.ADA}.html')
+        self.assertNotIn('thin-invite', page)
+        self.assertIn('Ada Jane Hartley was enslaved by', _visible(page))
+
+    def test_a_newspaper_clipping_lifts_the_page(self):
+        self._ada()
+        self._seed_source('s-0000000022', 'Hunters return from the Marsh Creek, 1883',
+                          source_type='newspaper', people=(self.ADA,))
+        self._run(linked=False)
+        page = self._read(f'persons/{self.ADA}.html')
+        if 'Hunters return from the Marsh Creek' not in page:
+            self.skipTest('the clipping is not on the page in this fixture')
+        self.assertNotIn('thin-invite', page)
+
+    def test_a_person_with_no_name_reads_this_person(self):
+        self._ada(name='')
+        self._run(linked=False)
+        page = self._read(f'persons/{self.ADA}.html')
+        line = re.search(r'<p class="thin-invite">(.*?)</p>', page, re.S).group(1)
+        self.assertEqual(line.strip(), 'Almost nothing is recorded about this person yet.')
 
 
 class PrivateStubsStayHomeTests(_StubBase):

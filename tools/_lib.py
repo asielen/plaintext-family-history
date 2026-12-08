@@ -12328,8 +12328,8 @@ _CONTRIBUTION_BODY = (
 
 
 def contribution_mailto(email: str, name: str, pid: str) -> str:
-    """The link behind "Tell me what you know" on a person's page of the
-    shared site: a relative clicks it and a ready-written email opens,
+    """The link behind "Tell me what you know" beside a person on the shared
+    site's "Where the records differ" page: a relative clicks it and a ready-written email opens,
     addressed to the keeper, with the person's name and record number in the
     subject and the same questions the inbox notes form asks in the body. The
     keeper pastes the reply into `inbox/{anything}.notes.md`; its first line,

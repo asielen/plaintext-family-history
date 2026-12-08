@@ -1,12 +1,13 @@
 """
-test_site_contribute.py - the "Tell me what you know" link at the foot of
-each person page of the shared site (TOOLING §12, `site: contact_email`).
+test_site_contribute.py - the "Tell me what you know" email (TOOLING §12,
+`site: contact_email`).
 
-A cousin reading Margaret's page can answer in one click: the email opens
-addressed to the keeper, with her name and record number filled in and the
-same questions the inbox notes form asks, so the reply can be saved straight
-into the inbox. Expected text comes from the rule in the docs, not from the
-code's output. Temp fixtures only.
+On the Records differ page a cousin can answer in one click: the email opens
+addressed to the keeper, with the person's name and record number filled in
+and the same questions the inbox notes form asks, so the reply can be saved
+straight into the inbox. A person page itself asks nothing. Expected text
+comes from the rule in the docs, not from the code's output. Temp fixtures
+only.
 """
 
 import sys
@@ -54,35 +55,28 @@ class ContributionMailtoTests(unittest.TestCase):
         self.assertEqual(query['subject'], ['[p-cd795c61e0] Zoë "Zo" O\'Neil & Sons'])
 
 
-class ContributeLinkTests(rc._Base):
+class PersonPageAsksNothingTests(rc._Base):
+    """A person page presents what is known; it does not ask. With a contact
+    address set, the asks are on the Questions and Records differ pages
+    (tests/test_site_audit_words.py), never at the foot of a person page."""
+
     def seed(self):
         self.person(ME, 'Margaret Cole')
 
     def _page(self):
         return self.page(f'persons/{rc.site._page_filename(ME)}')
 
-    def test_shared_page_ends_with_the_link(self):
+    def test_a_contact_address_adds_no_ask_to_a_person_page(self):
         self.config(CFG)
         self.seed()
         self.build()
         html = self._page()
-        self.assertIn('class="contribute"', html)
-        self.assertIn('Tell me what you know', html)
-        href = _href(html)
-        self.assertTrue(href.startswith(f'mailto:{EMAIL}?subject=%5Bp-'), href)
-        query = urllib.parse.parse_qs(href.split('?', 1)[1])
-        self.assertEqual(query['subject'], [f'[{ME}] Margaret Cole'])
-        self.assertIn(f'About: Margaret Cole ({ME})', query['body'][0])
-        self.assertLess(len(href), 2000)
+        self.assertNotIn('class="contribute"', html)
+        self.assertNotIn('Tell me what you know', html)
+        self.assertNotIn('mailto:', html)
 
-    def test_no_setting_means_no_link(self):
-        self.config('')
-        self.seed()
-        res = self.build()
-        self.assertNotIn('contribute', self._page())
-        self.assertFalse(any('contact_email' in m for m in res['messages']))
-
-    def test_a_malformed_address_warns_once_and_adds_no_link(self):
+    def test_a_malformed_address_still_warns_once(self):
+        # The Questions and Records differ pages still use the address.
         self.config('site:\n  contact_email: not an address\n')
         self.seed()
         res = self.build()
@@ -90,21 +84,6 @@ class ContributeLinkTests(rc._Base):
         warnings = [m for m in res['messages'] if 'contact_email' in m]
         self.assertEqual(len(warnings), 1, res['messages'])
         self.assertIn('name@example.com', warnings[0])
-
-    def test_the_linked_preview_has_no_link(self):
-        self.config(CFG)
-        self.seed()
-        self.build(linked=True)
-        self.assertNotIn('contribute', self._page())
-
-    def test_a_living_person_has_no_page_so_no_link(self):
-        self.config(CFG)
-        self.person(rc.LIVE, 'Lena Cole', living='true')
-        self.seed()
-        self.build()
-        self.assertFalse((self.out / 'persons' / rc.site._page_filename(rc.LIVE)).exists())
-        for page in (self.out / 'persons').glob('*.html'):
-            self.assertNotIn(rc.LIVE, page.read_text(encoding='utf-8'))
 
     def test_rebuild_is_byte_identical(self):
         self.config(CFG)

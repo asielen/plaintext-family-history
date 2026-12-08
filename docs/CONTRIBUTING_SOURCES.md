@@ -46,7 +46,7 @@ grandma-rose-portrait/
 
 ### Method C: email
 
-If the family website has a "Tell me what you know" link at the bottom of a person's page, use it. It starts an email with the right name already in it. Answer the questions in your own words, attach any photos, and send it. You don't need the inbox folder for this.
+If the family website has a "Tell me what you know" link on its Questions page or its "Where the records differ" page, use it. It starts an email with the right name already in it. Answer the questions in your own words, attach any photos, and send it. You don't need the inbox folder for this.
 
 ---
 

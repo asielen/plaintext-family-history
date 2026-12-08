@@ -60,9 +60,9 @@
   <p class="print-page" hidden><button type="button" class="print-button" data-fha-print><span class="print-button-label">{{ icon('print') }}Print this page</span></button></p>
 
   {% if person.thin and not workbench %}
-  {#- A page with almost nothing on it still looks deliberate (#606). -#}
-  <p class="thin-invite">Almost nothing is recorded about {{ person.given }} yet. Know a date, a place or a story?
-    {%- if person.contribute_href %} <a href="{{ person.contribute_href }}">Tell me what you know</a>.{% endif %}</p>
+  {#- A page with almost nothing on it still looks deliberate (#606). It
+      says so plainly and asks nothing: asks belong on the Questions page. -#}
+  <p class="thin-invite">Almost nothing is recorded about {{ person.given }} yet.</p>
   {% endif %}
 
   {#- Key facts beside the family sentences and the roles panel on a wide
@@ -625,9 +625,6 @@
       read from the records, so two builds print the same page. -#}
   {{ cite_line(person.name ~ ((' (' ~ person.years ~ ')') if person.years else ''), site_title, person.last_updated_long or person.last_updated) }}
 
-  {%- if person.contribute_href %}
-  <aside class="contribute"><p>Do you have a story, a photo or a correction for {{ person.name }}? <a href="{{ person.contribute_href }}">Tell me what you know</a>.</p></aside>
-  {%- endif %}
 </article>{% if person.has_play %}
 {% include "_recording_script.html" %}{% endif %}
 {%- if person.shared_records or person.life_map %}

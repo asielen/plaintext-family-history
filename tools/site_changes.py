@@ -613,6 +613,15 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
             if parent not in persons:
                 persons.add(parent)
                 stack.append(parent)
+    # A person's "who shares records" chart names everyone on the same
+    # records and photographs, however far apart in the family: a changed
+    # person's name and ties reach those pages too.
+    if changed_people:
+        people_of, sources_of = builder._shared_record_people()
+        for pid in changed_people:
+            for sid in sources_of.get(pid, ()):
+                persons.update(people_of.get(sid, ()))
+            persons.update(builder._shared_photo_counts(pid))
     if all_people:
         persons |= builder.person_pages
     if all_places:

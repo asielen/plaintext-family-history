@@ -278,6 +278,16 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_targeted(result)
         self.assert_matches_full()
 
+    def test_a_renamed_stub_is_renamed_on_every_page_that_shares_a_record(self) -> None:
+        """Arthur Penrose shares records with people more than three family
+        steps away; their "who shares records" charts name him, so a quick
+        build rebuilds them too and matches a full build byte for byte."""
+        self.edit('people/stubs/penrose__arthur_p-scy53nxt2z.md',
+                  'name: Arthur', 'name: Arthur J.')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assert_matches_full()
+
     def test_home_person_renamed(self) -> None:
         """Every relationship line names the home person: the person pages
         are rebuilt, and the rest are noted for the next full build."""

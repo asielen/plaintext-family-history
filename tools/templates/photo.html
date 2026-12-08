@@ -87,7 +87,7 @@
       <li data-face="{{ p.face }}">{{ p.link_html }}{% if p.kin %}<span class="index-line">{{ p.kin }}</span>{% endif %}</li>
       {%- endfor %}
       {%- for u in photo.unknown %}
-      <li data-face="{{ u.face }}">Unidentified{% if u.mailto %}<span class="index-line"><a href="{{ u.mailto }}">I know who this is</a></span>{% endif %}</li>
+      <li data-face="{{ u.face }}">Unidentified</li>
       {%- endfor %}
     </ul>
     {%- if photo.face_count %}

@@ -219,12 +219,15 @@ class PhotoPageTests(_PhotoPages):
         self.assertIsNotNone(box, html)
         self.assertEqual(box.group(1), 'left:40.0%;top:25.0%;width:20.0%;height:30.0%')
 
-    def test_a_face_that_names_nobody_reads_unidentified_with_a_way_to_say_who(self):
+    def test_a_face_that_names_nobody_reads_unidentified_and_asks_nothing(self):
+        # A photo page presents the photo; asking a reader for help is the
+        # Questions page's job, even with a contact address set.
         html = self.photo_page('g-family')
         self.assertIn('face-box face-unknown', html)
         self.assertIn('<span class="face-name">Unidentified</span>', html)
-        self.assertIn('I know who this is', html)
-        self.assertIn('mailto:keeper@example.com?subject=', html)
+        self.assertIn('>Unidentified</li>', html)
+        self.assertNotIn('I know who this is', html)
+        self.assertNotIn('mailto:', html)
         self.assertNotIn('Mystery Guest', html)
 
     def test_a_region_that_is_not_a_face_is_not_boxed(self):
