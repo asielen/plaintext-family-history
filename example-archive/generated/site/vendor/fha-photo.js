@@ -6,7 +6,8 @@
  *
  *   - Versions: clicking Front, Back, Restored or Cropped shows that
  *     version in the large picture, with its own face boxes, and points
- *     "Full size" at it. "View the back" does the same for the back.
+ *     "Full size" at it. "View this side" under "Written on it" does the
+ *     same; the caption follows the version shown, and its writing is lit.
  *   - Zoom: "Zoom in" and "Zoom out" make the picture larger or smaller
  *     inside its frame (the frame scrolls); the face boxes grow with it,
  *     since they are drawn as fractions of the picture.
@@ -28,8 +29,16 @@
     return STEPS[Math.max(0, Math.min(STEPS.length - 1, at + dir))];
   }
 
+  /* Which caption lines to show under version `index`, given each line's
+   * versions ("1 3"): every line that belongs to it (two photos on one scan
+   * have two), none when none does; a photo with one line always shows it. */
+  function shownCaptions(fors, index) {
+    if (fors.length < 2) return fors.map(function () { return true; });
+    return fors.map(function (f) { return (' ' + f + ' ').indexOf(' ' + index + ' ') >= 0; });
+  }
+
   if (typeof module === 'object' && module.exports) {
-    module.exports = { nextZoom: nextZoom, STEPS: STEPS };
+    module.exports = { nextZoom: nextZoom, shownCaptions: shownCaptions, STEPS: STEPS };
     return;
   }
 
@@ -70,14 +79,41 @@
       if (full) full.href = target.querySelector('img').getAttribute('src');
       zoom = 1;
       applyZoom();
+      showWords(String(index));
       return true;
     }
+
+    /* The caption line of the version on screen (a back shows its own
+     * print's line; the page says which line goes with which version), or
+     * none; and its block under "Written on it" lit, or a word that nothing
+     * is written on this side. */
+    var captions = Array.prototype.slice.call(page.querySelectorAll('[data-caption-for]'));
+    var written = Array.prototype.slice.call(page.querySelectorAll('[data-written-for]'));
+    var none = page.querySelector('[data-written-none]');
+    function owns(el, attr, index) {
+      return (' ' + el.getAttribute(attr) + ' ').indexOf(' ' + index + ' ') >= 0;
+    }
+    var fors = captions.map(function (c) { return c.getAttribute('data-caption-for'); });
+    function showWords(index) {
+      var show = shownCaptions(fors, index);
+      captions.forEach(function (c, n) { c.hidden = !show[n]; });
+      var lit = false;
+      written.forEach(function (w) {
+        var on = owns(w, 'data-written-for', index);
+        w.classList.toggle('is-lit', on);
+        lit = lit || on;
+      });
+      // A page's words are its caption: it is not "nothing written".
+      var ownLine = fors.length > 1 && show.some(Boolean);
+      if (none) none.hidden = lit || ownLine || index === '1';
+    }
+    showWords('1');
 
     page.querySelectorAll('[data-show-version]').forEach(function (a) {
       a.addEventListener('click', function (ev) {
         if (showVersion(a.getAttribute('data-show-version'))) {
           ev.preventDefault();
-          if (viewport && viewport.scrollIntoView && a.closest('.photo-back')) {
+          if (viewport && viewport.scrollIntoView && a.closest('[data-written]')) {
             viewport.scrollIntoView({ block: 'nearest' });
           }
         }

@@ -27,8 +27,15 @@
         </div>
       {%- endfor %}
       </div>
-      {%- if photo.caption %}
-      <figcaption>{{ photo.caption }}</figcaption>
+      {#- What we say about the picture, read once (#704). A copy with words
+          of its own (photokin's "[Photo B]") has its own line, named; the
+          script shows only the line of the version on screen. #}
+      {%- if photo.captions %}
+      <figcaption>
+        {%- for c in photo.captions %}
+        <span class="photo-caption" data-caption-for="{{ c.for | join(' ') }}">{% if photo.captions | length > 1 or c.label %}<span class="caption-of">{% if c.label %}{{ c.label }}{% else %}{% for v in c.shown %}{{ v.label }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}: </span>{% endif %}{{ c.text }}</span>
+        {%- endfor %}
+      </figcaption>
       {%- endif %}
     </figure>
     <p class="photo-tools">
@@ -88,6 +95,41 @@
     {%- endif %}
     {%- endif %}
 
+    {#- What is written on the object: one block per side with words, the
+        same words on two sides once, naming both (#704). #}
+    {%- if photo.written %}
+    <h2>Written on it</h2>
+    <ul class="photo-written" data-written>
+      {%- for w in photo.written %}
+      {%- if w.apart %}
+      {#- Words read from a side the archive has no picture of (an envelope
+          not scanned): named in plain words, with nothing to view. #}
+      <li data-written-for="{{ w.versions | join(' ') }}">
+        <p class="written-on">{{ w.label }} <span class="written-label">(no picture of it here)</span></p>
+        <blockquote class="photo-inscription">{{ w.text }}</blockquote>
+      </li>
+      {%- else %}
+      <li data-written-for="{{ w.versions | join(' ') }}">
+        <p class="written-on">{% for v in w.shown %}<a href="#version-{{ v.index }}" data-show-version="{{ v.index }}"><img class="thumb" src="{{ v.href }}" alt="" loading="lazy">{{ v.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if w.label %} <span class="written-label">(the words of {{ w.label }})</span>{% endif %}</p>
+        <blockquote class="photo-inscription">{{ w.text }}</blockquote>
+        <p class="written-view"><a href="#version-{{ w.versions[0] }}" data-show-version="{{ w.versions[0] }}">View this side</a></p>
+      </li>
+      {%- endif %}
+      {%- endfor %}
+    </ul>
+    <p class="note" data-written-none hidden>Nothing is written on this side.</p>
+    {%- endif %}
+
+    {%- if photo.ai %}
+    <details class="photo-ai">
+      <summary>What an AI read in it</summary>
+      <p class="note">Written by an AI program from the picture, kept apart from what the family wrote. Only your own preview shows it: the shared site leaves it out.</p>
+      {%- for para in photo.ai %}
+      <p>{{ para }}</p>
+      {%- endfor %}
+    </details>
+    {%- endif %}
+
     {%- if photo.source and photo.source.claims %}
     <h2>What it shows as evidence</h2>
     <ul class="photo-claims">
@@ -98,14 +140,6 @@
     {%- endif %}
   </div>
   </div>
-
-  {%- if photo.back and photo.back.text %}
-  <section class="photo-back">
-    <h2>On the back</h2>
-    <blockquote class="photo-inscription">{{ photo.back.text }}</blockquote>
-    <p><a href="#version-{{ photo.back.index }}" data-show-version="{{ photo.back.index }}">View the back</a></p>
-  </section>
-  {%- endif %}
 
   {%- set kind = photo.source.subtype or photo.source.source_type if photo.source else '' %}
   {%- if kind or (photo.source and photo.source.repository) or photo.date or photo.places or photo.files %}
@@ -129,7 +163,7 @@
     {%- if photo.files %}
     <h4>Scan and files</h4>
     <dl class="meta">
-      {%- for f in photo.files %}<dt>{{ f.label }}</dt><dd>{% if f.name %}{{ f.name }}{% endif %}{% if f.name and f.size %}, {% endif %}{% if f.size %}{{ f.size }}{% endif %}</dd>{% endfor %}
+      {%- for f in photo.files %}<dt>{{ f.label }}</dt><dd>{% if f.name %}{{ f.name }}{% endif %}{% if f.name and f.size %}, {% endif %}{% if f.size %}{{ f.size }}{% endif %}{% if f.bytes and (f.name or f.size) %}, {% endif %}{% if f.bytes %}{{ f.bytes }}{% endif %}</dd>{% endfor %}
     </dl>
     {%- endif %}
   </section>

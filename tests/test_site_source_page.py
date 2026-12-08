@@ -311,9 +311,71 @@ class TranscriptionTests(_SourcePage):
                   text='Dear sister')
         self.build()
         page = self.page('s-eeeeeeeeee')
-        self.assertIn('<div class="transcript" lang="de">Liebe Schwester</div>', page)
+        self.assertIn('<div class="transcript" data-text-body="transcript" lang="de"><p>Liebe Schwester</p></div>',
+                      page)
         self.assertIn('<h2 id="translation">Translation</h2>', page)
         self.assertIn('Dear sister', page)
+
+    def test_the_transcription_reads_formatted_with_its_lines_and_marks_kept(self):
+        self.seed_letter()
+        self.file('s-eeeeeeeeee', 'documents/letters/letter-transcript_s-eeeeeeeeee.txt', 'transcript',
+                  text='# Letter\n\nDear sister,\n  The **wheat** is in [illegible] and ____.\n'
+                       'Say "hello" <b>to</b> all.\n')
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertIn('<h3 dir="auto">Letter</h3>', page)
+        self.assertNotIn('# Letter', page)
+        self.assertIn('<p>Dear sister,\n  The <strong>wheat</strong> is in '
+                      '<span class="tr-mark">[illegible]</span> and <span class="tr-blank">____</span>.', page)
+        self.assertIn('Say "hello" &lt;b&gt;to&lt;/b&gt; all.', page)   # never tidied, never HTML
+
+    def test_a_right_to_left_language_reads_right_to_left(self):
+        self.seed_letter()
+        path = self.root / 'sources/letter/src_s-eeeeeeeeee.md'
+        path.write_bytes(path.read_text(encoding='utf-8').replace(
+            'source_type: letter', 'source_type: letter\noriginal_language: yi').encode('utf-8'))
+        self.file('s-eeeeeeeeee', 'documents/letters/l-transcript_s-eeeeeeeeee.txt', 'transcript',
+                  text='טייערע שוועסטער')
+        self.build()
+        self.assertIn('lang="yi" dir="rtl"', self.page('s-eeeeeeeeee'))
+
+    def test_a_recordings_times_play_from_there_and_it_can_follow_along(self):
+        self.seed_letter()
+        self.file('s-eeeeeeeeee', 'documents/interviews/talk_s-eeeeeeeeee.mp3', 'recording')
+        self.file('s-eeeeeeeeee', 'documents/interviews/talk-transcript_s-eeeeeeeeee.txt', 'transcript',
+                  text='[00:01:05] We moved to Fairview.\n[01:10] The farm was small.\n')
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        page = self.page('s-eeeeeeeeee', out=out)
+        self.assertRegex(page, r'<a class="play-from tr-time" href="[^"]+#t=65" data-audio="rec-1" '
+                               r'data-t="65">\[00:01:05\]</a> We moved')
+        self.assertIn('data-t="70">[01:10]</a>', page)
+        self.assertIn('data-follow-play data-audio="rec-1"', page)
+        self.assertIn('id="fha-recording-script"', page)
+
+    def test_a_pdfs_page_headings_open_the_pdf_at_that_page(self):
+        self.seed_letter()
+        self.file('s-eeeeeeeeee', 'documents/letters/deed_s-eeeeeeeeee.pdf', 'scan', data=b'%PDF-1.4\n')
+        self.file('s-eeeeeeeeee', 'documents/letters/deed-transcript_s-eeeeeeeeee.txt', 'transcript',
+                  text='## Page 3\nKnow all men\n\n## Page 4\nWitness my hand\n\n## Seal\nL.S.\n')
+        out = self.root / 'linked'   # the shared site keeps a PDF home
+        self.build(linked=True, out=out)
+        page = self.page('s-eeeeeeeeee', out=out)
+        # The heading's own number, not its place among the headings.
+        self.assertRegex(page, r'id="tr-page-2" data-tr-page="1" dir="auto">Page 4 <a class="tr-page-link" '
+                               r'href="[^"]+\.pdf#page=4" target="_blank" rel="noopener" lang="en" '
+                               r'dir="ltr">See this page</a>')
+
+    def test_a_record_page_number_is_not_a_page_of_the_pdf(self):
+        # "p. 2055" is the register's own folio; the PDF holds two pages.
+        self.seed_letter()
+        self.file('s-eeeeeeeeee', 'documents/letters/deed_s-eeeeeeeeee.pdf', 'scan', data=b'%PDF-1.4\n')
+        self.file('s-eeeeeeeeee', 'documents/letters/deed-transcript_s-eeeeeeeeee.txt', 'transcript',
+                  text='## p. 2055\nKnow all men\n\n## p. 2056\nWitness my hand\n')
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        page = self.page('s-eeeeeeeeee', out=out)
+        self.assertEqual(re.findall(r'\.pdf#page=(\d+)', page), ['1', '2'])
 
     def test_the_words_of_a_recording_that_may_not_play_stay_home(self):
         self.seed_letter()
@@ -337,6 +399,191 @@ class TranscriptionTests(_SourcePage):
                           'VALUES (?,?,?,1)', ('s-eeeeeeeeee', 'documents/letters/letter_s-eeeeeeeeee.jpg', None))
         self.build()
         self.assertIn('Not transcribed yet.', self.page('s-eeeeeeeeee'))
+
+@unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
+class ReadAlongsideTests(_SourcePage):
+    """A long letter of several pages: each page heading in the transcription
+    finds its page of the scan, by the label the record gives the file, and
+    the reader may read with the scan turning beside the text (#704)."""
+
+    def seed_pages(self, copies, text, translation=None):
+        from PIL import Image
+        self.seed_couple()
+        self.source('s-eeeeeeeeee', 'Letter from Margaret', source_type='letter', date='1880')
+        self.birth('c-eeeeeeeeee', 's-eeeeeeeeee', MARGARET, '1845')
+        for n, copy in enumerate(copies):
+            rel = f'documents/letters/letter-{n}_s-eeeeeeeeee.jpg'
+            img = self.root / rel
+            img.parent.mkdir(parents=True, exist_ok=True)
+            Image.new('RGB', (60, 40), (20 * n, 90, 90)).save(img)
+            self.conn.execute('INSERT INTO source_files(source_id, path, role, copy) VALUES (?,?,?,?)',
+                              ('s-eeeeeeeeee', rel, 'page', copy))
+        self.file('s-eeeeeeeeee', 'documents/letters/letter-transcript_s-eeeeeeeeee.txt', 'transcript',
+                  text=text)
+        if translation:
+            self.file('s-eeeeeeeeee', 'documents/letters/letter-translation_s-eeeeeeeeee.txt',
+                      'translation', text=translation)
+        self.build()
+        return self.page('s-eeeeeeeeee')
+
+    def test_a_heading_finds_its_page_by_the_label_the_record_gives_it(self):
+        page = self.seed_pages(['p2056', 'p2055'], '## p. 2055\nDear sister\n\n## p. 2056\nYour Margaret\n')
+        self.assertRegex(page, r'id="tr-page-1" data-tr-page="0" dir="auto">p\. 2055 <a class="tr-page-link" '
+                               r'href="[^"]+" target="_blank" rel="noopener" lang="en" dir="ltr" '
+                               r'data-scan-goto="1">')
+        self.assertIn('alt="Page 2, role: page \u00b7 copy: p2055"', page)
+        self.assertIn('data-scan-goto="0">See this page</a>', page)
+        # The control sits with the scan's own buttons, which stay in view
+        # beside the text on a wide screen; the script offers it only there.
+        tools = page[page.index('data-scan-tools'):page.index('</figcaption>', page.index('data-scan-tools'))]
+        self.assertIn('data-alongside aria-pressed="false" hidden>Read alongside the text</button>', tools)
+        self.assertIn('data-page-step="-1">Previous page</button>', tools)
+        self.assertIn('data-page-step="1">Next page</button>', tools)
+        # Zoom and page turning are two groups of buttons, and reading
+        # alongside is a toggle, not a fifth link.
+        self.assertIn('<span class="tool-group" role="group" aria-label="Zoom">', tools)
+        self.assertIn('<span class="tool-group" role="group" aria-label="Turn the pages">', tools)
+        self.assertIn('class="toggle alongside-toggle"', tools)
+        self.assertNotIn('class="btn', tools)
+
+    def test_without_labels_the_headings_take_the_pages_in_order(self):
+        page = self.seed_pages([None, None], 'Dear sister\n\n[Page 1]\nOne\n\n[Page 2]\nTwo\n')
+        self.assertIn('<span class="tr-mark">[Page 1]</span> <a class="tr-page-link"', page)
+        self.assertIn('data-scan-goto="1">See this page</a>', page)
+
+    def test_a_text_with_no_page_headings_offers_no_reading_alongside(self):
+        page = self.seed_pages([None, None], 'Dear sister,\nthe wheat is in.\n')
+        self.assertNotIn('data-alongside', page)
+        self.assertNotIn('tr-page-link', page)
+
+    def test_a_translation_shares_the_pane_with_a_switch(self):
+        page = self.seed_pages([None, None], '## Page 1\nLiebe\n\n## Page 2\nDeine\n',
+                               translation='## Page 1\nDear\n\n## Page 2\nYours\n')
+        top = page[page.index('data-source-text'):page.index('</section>', page.index('data-source-text'))]
+        self.assertIn('data-show-text="translation"', top)
+        self.assertIn('<h2 id="translation" data-text-head>Translation</h2>', top)
+        self.assertEqual(page.count('<h2 id="translation"'), 1)
+        # One fixed heading; the switch under it does the choosing.
+        self.assertIn('<h2 id="transcription">Transcription and translation</h2>', top)
+        self.assertIn('role="group" aria-label="Which text to show"', top)
+        self.assertIn('data-show-text="transcript" aria-pressed="true"', top)
+
+
+class TranscriptRenderTests(unittest.TestCase):
+
+    def render(self, text, **kw):
+        return site._transcript_to_html(text, **kw)
+
+    def test_lines_numbered_from_one_are_an_ordered_list(self):
+        html, _ = self.render('1. Ruth\n2. Sam\n')
+        self.assertEqual(html, '<ol><li value="1">Ruth</li><li value="2">Sam</li></ol>')
+
+    def test_a_table_takes_its_shape(self):
+        html, _ = self.render('| Name | Age |\n|---|---|\n| Ruth | 4 |\n')
+        self.assertIn('<thead><tr><th>Name</th><th>Age</th></tr></thead><tbody><tr><td>Ruth</td>', html)
+
+    def test_page_headings_are_found_in_their_usual_spellings(self):
+        _, pages = self.render('## p. 2055\na\n\n## Page 3\nb\n\n[sheet 10]\nc\n\n## Folio 4v\nd\n\n## Chapter 2\ne\n')
+        self.assertEqual([p['key'] for p in pages], ['2055', '3', '10', '4v'])
+
+    def test_a_plain_whisper_transcript_reads_as_paragraphs(self):
+        html, pages = self.render('[00:00:01] Hello.\n[00:00:04] We came in 1920.\n\nThen the war.')
+        self.assertEqual(html.count('<p>'), 2)
+        self.assertEqual(pages, [])
+
+    def test_a_numbered_line_of_evidence_is_not_a_list(self):
+        for text in ('12. März 1890 schrieb er\nund dann kam er heim',
+                     '1850. We moved west\nThen the war came'):
+            html, _ = self.render(text)
+            self.assertEqual(html, '<p>' + text + '</p>', text)
+
+    def test_numbers_that_do_not_count_up_from_one_are_not_a_list(self):
+        html, _ = self.render('3. Ruth\n7. Sam\n')
+        self.assertEqual(html, '<p>3. Ruth\n7. Sam</p>')
+
+    def test_a_list_inside_a_paragraph_does_not_split_it(self):
+        html, _ = self.render('Signed by:\n1. Ruth\n2. Sam')
+        self.assertEqual(html, '<p>Signed by:\n1. Ruth\n2. Sam</p>')
+
+    def test_a_hash_before_a_number_or_lowercase_word_is_not_a_heading(self):
+        for text in ('# of children: 4', '# 12 Main St'):
+            html, _ = self.render(text)
+            self.assertEqual(html, '<p>' + text + '</p>', text)
+
+    def test_two_or_more_hashes_make_a_heading_whatever_it_starts_with(self):
+        for text, words in (('## 1891 Census', '1891 Census'), ('## 12 March 1890', '12 March 1890'),
+                            ('### 2. Item', '2. Item'), ('## «Brief»', '«Brief»')):
+            html, _ = self.render(text)
+            self.assertNotIn('##', html, text)
+            self.assertIn(words + '</h', html, text)
+        html, pages = self.render('## [sheet 10]\nc\n')
+        self.assertNotIn('##', html)
+        self.assertEqual([p['key'] for p in pages], ['10'])
+
+    def test_a_translations_page_headings_have_their_own_ids(self):
+        html, pages = self.render('## Page 1\nDear\n', id_prefix='tl')
+        self.assertIn('id="tl-page-1"', html)
+
+    def test_a_dash_line_inside_a_paragraph_stays_text(self):
+        html, _ = self.render('Signed\n- J. Smith')
+        self.assertEqual(html, '<p>Signed\n- J. Smith</p>')
+
+    def test_a_page_label_compares_however_it_is_written(self):
+        key = site._page_match_key
+        self.assertEqual(key('p2055'), key('p. 2055'))
+        self.assertEqual(key('Page 3'), '3')
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class SourceScriptTests(unittest.TestCase):
+
+    def test_the_page_being_read_is_the_last_heading_above_the_line(self):
+        script = ('const s = require(process.argv[1]);'
+                  'console.log(JSON.stringify([s.lastAtOrBefore([-300, 100, 900], 250), '
+                  's.lastAtOrBefore([10, 20], 5), s.lastAtOrBefore([0, 65, 70], 66)]));')
+        r = subprocess.run(['node', '-e', script, str(SOURCE_JS)], capture_output=True,
+                           text=True, check=True)
+        self.assertEqual(json.loads(r.stdout), [1, -1, 1])
+
+    def node(self, expr):
+        script = 'const s = require(process.argv[1]); console.log(JSON.stringify(' + expr + '));'
+        r = subprocess.run(['node', '-e', script, str(SOURCE_JS)], capture_output=True,
+                           text=True, check=True)
+        return json.loads(r.stdout)
+
+    def test_reading_alongside_is_offered_only_where_the_scan_stays_beside_the_text(self):
+        # A phone (390px) has the scan above the text: turning it would do
+        # nothing the reader can see, so the page links open the page instead.
+        self.assertEqual(self.node('[s.sideBySide(390, 16), s.sideBySide(1023, 16), '
+                                   's.sideBySide(1024, 16), s.sideBySide(1200, 20)]'),
+                         [False, False, True, False])
+
+    def test_following_along_stops_once_the_reader_scrolls_away(self):
+        # nextFollow(held, readerScrolled, offScreen) -> {held, scroll}
+        self.assertEqual(self.node('[s.nextFollow(false, false, false), '   # on screen: nothing to do
+                                   's.nextFollow(false, false, true), '     # the words moved on: follow
+                                   's.nextFollow(false, true, true), '      # the reader scrolled away: stop
+                                   's.nextFollow(true, false, true), '      # and stay stopped
+                                   's.nextFollow(true, false, false)]'),    # even when it comes back
+                         [{'held': False, 'scroll': False}, {'held': False, 'scroll': True},
+                          {'held': True, 'scroll': False}, {'held': True, 'scroll': False},
+                          {'held': True, 'scroll': False}])
+
+    def test_a_turned_page_opens_at_its_start_not_where_the_last_was_left(self):
+        # turnScroll(dir, scrollWidth, clientWidth): forward opens at the left
+        # edge, back at the right, so one arrow press turns one page.
+        self.assertEqual(self.node('[s.turnScroll(1, 1500, 500), s.turnScroll(-1, 1500, 500), '
+                                   's.turnScroll(-1, 500, 500)]'),
+                         [0, 1000, 0])
+
+    def test_the_arrow_keys_pan_a_zoomed_page_and_turn_at_its_edge(self):
+        # arrowTurns(zoomed, dir, scrollLeft, clientWidth, scrollWidth)
+        self.assertEqual(self.node('[s.arrowTurns(false, 1, 0, 500, 500), '    # not zoomed: turn
+                                   's.arrowTurns(true, 1, 0, 500, 1500), '      # zoomed, room right: pan
+                                   's.arrowTurns(true, 1, 1000, 500, 1500), '   # at the right edge: turn
+                                   's.arrowTurns(true, -1, 300, 500, 1500), '   # room left: pan
+                                   's.arrowTurns(true, -1, 0, 500, 1500)]'),    # at the left edge: turn
+                         [True, False, True, False, True])
 
 
 class NotesTests(_SourcePage):
