@@ -366,6 +366,16 @@ class TranscriptionTests(_SourcePage):
                                r'href="[^"]+\.pdf#page=4" target="_blank" rel="noopener" lang="en" '
                                r'dir="ltr">See this page</a>')
 
+    def test_a_record_page_number_is_not_a_page_of_the_pdf(self):
+        # "p. 2055" is the register's own folio; the PDF holds two pages.
+        self.seed_letter()
+        self.file('s-eeeeeeeeee', 'documents/letters/deed_s-eeeeeeeeee.pdf', 'scan', data=b'%PDF-1.4\n')
+        self.file('s-eeeeeeeeee', 'documents/letters/deed-transcript_s-eeeeeeeeee.txt', 'transcript',
+                  text='## p. 2055\nKnow all men\n\n## p. 2056\nWitness my hand\n')
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        page = self.page('s-eeeeeeeeee', out=out)
+        self.assertEqual(re.findall(r'\.pdf#page=(\d+)', page), ['1', '2'])
 
     def test_the_words_of_a_recording_that_may_not_play_stay_home(self):
         self.seed_letter()
@@ -425,10 +435,16 @@ class ReadAlongsideTests(_SourcePage):
         self.assertIn('data-scan-goto="0">See this page</a>', page)
         # The control sits with the scan's own buttons, which stay in view
         # beside the text on a wide screen; the script offers it only there.
-        tools = page[page.index('data-scan-tools'):page.index('</span>', page.index('data-scan-tools'))]
+        tools = page[page.index('data-scan-tools'):page.index('</figcaption>', page.index('data-scan-tools'))]
         self.assertIn('data-alongside aria-pressed="false" hidden>Read alongside the text</button>', tools)
         self.assertIn('data-page-step="-1">Previous page</button>', tools)
         self.assertIn('data-page-step="1">Next page</button>', tools)
+        # Zoom and page turning are two groups of buttons, and reading
+        # alongside is a toggle, not a fifth link.
+        self.assertIn('<span class="tool-group" role="group" aria-label="Zoom">', tools)
+        self.assertIn('<span class="tool-group" role="group" aria-label="Turn the pages">', tools)
+        self.assertIn('class="toggle alongside-toggle"', tools)
+        self.assertNotIn('class="btn', tools)
 
     def test_without_labels_the_headings_take_the_pages_in_order(self):
         page = self.seed_pages([None, None], 'Dear sister\n\n[Page 1]\nOne\n\n[Page 2]\nTwo\n')
@@ -447,7 +463,8 @@ class ReadAlongsideTests(_SourcePage):
         self.assertIn('data-show-text="translation"', top)
         self.assertIn('<h2 id="translation" data-text-head>Translation</h2>', top)
         self.assertEqual(page.count('<h2 id="translation"'), 1)
-        self.assertIn('<h2 id="transcription" data-text-title>Transcription</h2>', top)
+        # One fixed heading; the switch under it does the choosing.
+        self.assertIn('<h2 id="transcription">Transcription and translation</h2>', top)
         self.assertIn('role="group" aria-label="Which text to show"', top)
         self.assertIn('data-show-text="transcript" aria-pressed="true"', top)
 
@@ -493,6 +510,16 @@ class TranscriptRenderTests(unittest.TestCase):
             html, _ = self.render(text)
             self.assertEqual(html, '<p>' + text + '</p>', text)
 
+    def test_two_or_more_hashes_make_a_heading_whatever_it_starts_with(self):
+        for text, words in (('## 1891 Census', '1891 Census'), ('## 12 March 1890', '12 March 1890'),
+                            ('### 2. Item', '2. Item'), ('## «Brief»', '«Brief»')):
+            html, _ = self.render(text)
+            self.assertNotIn('##', html, text)
+            self.assertIn(words + '</h', html, text)
+        html, pages = self.render('## [sheet 10]\nc\n')
+        self.assertNotIn('##', html)
+        self.assertEqual([p['key'] for p in pages], ['10'])
+
     def test_a_translations_page_headings_have_their_own_ids(self):
         html, pages = self.render('## Page 1\nDear\n', id_prefix='tl')
         self.assertIn('id="tl-page-1"', html)
@@ -531,16 +558,25 @@ class SourceScriptTests(unittest.TestCase):
                                    's.sideBySide(1024, 16), s.sideBySide(1200, 20)]'),
                          [False, False, True, False])
 
-    def test_following_along_leaves_the_page_alone_after_the_reader_scrolls(self):
-        quiet = self.node('s.QUIET_MS')
-        # Just scrolled: no jump, even with the passage off screen.
-        self.assertEqual(self.node(f'[s.mayFollow(10000, 10000 - {quiet} + 1, -50, 10, 800), '
-                                   # Quiet for long enough, passage off screen: follow.
-                                   f's.mayFollow(10000, 10000 - {quiet}, -50, 10, 800), '
-                                   # Passage still on screen: no need to move.
-                                   's.mayFollow(99999, 0, 100, 300, 800), '
-                                   's.mayFollow(99999, 0, 700, 900, 800)]'),
-                         [False, True, False, True])
+    def test_following_along_stops_once_the_reader_scrolls_away(self):
+        # nextFollow(held, readerScrolled, offScreen) -> {held, scroll}
+        self.assertEqual(self.node('[s.nextFollow(false, false, false), '   # on screen: nothing to do
+                                   's.nextFollow(false, false, true), '     # the words moved on: follow
+                                   's.nextFollow(false, true, true), '      # the reader scrolled away: stop
+                                   's.nextFollow(true, false, true), '      # and stay stopped
+                                   's.nextFollow(true, false, false)]'),    # even when it comes back
+                         [{'held': False, 'scroll': False}, {'held': False, 'scroll': True},
+                          {'held': True, 'scroll': False}, {'held': True, 'scroll': False},
+                          {'held': True, 'scroll': False}])
+
+    def test_the_arrow_keys_pan_a_zoomed_page_and_turn_at_its_edge(self):
+        # arrowTurns(zoomed, dir, scrollLeft, clientWidth, scrollWidth)
+        self.assertEqual(self.node('[s.arrowTurns(false, 1, 0, 500, 500), '    # not zoomed: turn
+                                   's.arrowTurns(true, 1, 0, 500, 1500), '      # zoomed, room right: pan
+                                   's.arrowTurns(true, 1, 1000, 500, 1500), '   # at the right edge: turn
+                                   's.arrowTurns(true, -1, 300, 500, 1500), '   # room left: pan
+                                   's.arrowTurns(true, -1, 0, 500, 1500)]'),    # at the left edge: turn
+                         [True, False, True, False, True])
 
 
 class NotesTests(_SourcePage):

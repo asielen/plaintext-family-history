@@ -727,8 +727,13 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 /* The page scrolls once: on a wide screen the scan stays in view beside a
    long transcription instead of the text scrolling in a box of its own. */
 @media (min-width: 64rem) {
-  .source-top.has-text .source-scan { position: sticky; top: var(--space-3); align-self: start; }
-  .source-top.has-text .scan-view { max-height: calc(100vh - 10rem); }
+  /* The pinned scan fits the screen exactly: its tools and pages take
+     their room and the picture's frame the rest. */
+  .source-top.has-text .source-scan { position: sticky; top: var(--space-3); align-self: start;
+                                      display: flex; flex-direction: column;
+                                      max-height: calc(100vh - 2 * var(--space-3)); }
+  .source-top.has-text .scan-view { max-height: none; flex: 0 1 auto; min-height: 8rem; }
+  .source-top.has-text .source-scan figcaption, .source-top.has-text ol.scan-pages { flex: none; }
   .source-top.has-text ol.scan-pages { flex-wrap: nowrap; overflow-x: auto; padding-bottom: var(--space-1); }
 }
 /* A transcription: the transcriber's lines kept as typed, Markdown's shapes
@@ -751,12 +756,16 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 .transcript[dir="rtl"] p, .transcript[dir="rtl"] li, .transcript[dir="rtl"] td,
 .transcript[dir="rtl"] th, .transcript[dir="rtl"] h3, .transcript[dir="rtl"] h4 { unicode-bidi: plaintext; }
 /* What is being read or heard now: a quiet tint and a bar at its edge,
-   plain in both light and dark. */
+   plain in both light and dark. In the text the tint and bar sit just
+   outside the words (shadows, not padding), so lighting a passage never
+   re-wraps its lines. */
 .transcript .is-spoken, .transcript .tr-page.is-reading, .photo-written li.is-lit {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent); }
-.transcript .is-spoken { padding-left: var(--space-2); }
-.transcript .tr-page.is-reading { color: var(--ink); padding-left: var(--space-2); }
+  background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.transcript .is-spoken, .transcript .tr-page.is-reading {
+  box-shadow: -0.5rem 0 0 0 color-mix(in srgb, var(--accent) 12%, transparent),
+              calc(-0.5rem - 3px) 0 0 0 var(--accent); }
+.photo-written li.is-lit { box-shadow: inset 3px 0 0 var(--accent); }
+.transcript .tr-page.is-reading { color: var(--ink); }
 .text-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin: 0 0 var(--space-3); }
 .text-switch { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius-md); overflow: hidden; }
 .text-switch button { font: inherit; font-size: var(--text-sm); color: var(--ink); background: none;
@@ -764,7 +773,19 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 .text-switch button + button { border-left: 1px solid var(--rule); }
 .text-switch button[aria-pressed="true"] { background: var(--surface); font-weight: 700; }
 .text-switch button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.alongside-toggle[aria-pressed="true"] { font-weight: 700; }
+/* The scan's tools: zoom and page turning each a pair of buttons in one
+   box, and "Read alongside the text" a switch that shows when it is on. */
+.scan-tools { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.tool-group { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius-md); overflow: hidden; }
+.tool-group button, .toggle { font: inherit; font-size: var(--text-sm); color: var(--ink); background: none;
+                              border: 0; padding: var(--space-1) var(--space-3); cursor: pointer; }
+.tool-group button + button { border-left: 1px solid var(--rule); }
+.tool-group button:hover, .toggle:hover { background: var(--surface); }
+.tool-group button:focus-visible, .toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.toggle { border: 1px solid var(--rule); border-radius: 999px; display: inline-flex; align-items: center; gap: var(--space-2); }
+.toggle::before { content: ""; width: 0.75rem; height: 0.75rem; border-radius: 50%; border: 2px solid var(--muted); }
+.toggle[aria-pressed="true"] { border-color: var(--accent); font-weight: 700; }
+.toggle[aria-pressed="true"]::before { background: var(--accent); border-color: var(--accent); }
 .follow-along { position: sticky; bottom: 0; background: var(--page); padding: var(--space-2) 0;
                 display: flex; gap: var(--space-3); align-items: center; font-size: var(--text-base); margin: 0; z-index: 1; }
 .follow-along input { width: 1.25rem; height: 1.25rem; margin: 0; }

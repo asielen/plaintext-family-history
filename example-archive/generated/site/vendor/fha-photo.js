@@ -29,8 +29,16 @@
     return STEPS[Math.max(0, Math.min(STEPS.length - 1, at + dir))];
   }
 
+  /* Which caption lines to show under version `index`, given each line's
+   * versions ("1 3"): every line that belongs to it (two photos on one scan
+   * have two), none when none does; a photo with one line always shows it. */
+  function shownCaptions(fors, index) {
+    if (fors.length < 2) return fors.map(function () { return true; });
+    return fors.map(function (f) { return (' ' + f + ' ').indexOf(' ' + index + ' ') >= 0; });
+  }
+
   if (typeof module === 'object' && module.exports) {
-    module.exports = { nextZoom: nextZoom, STEPS: STEPS };
+    module.exports = { nextZoom: nextZoom, shownCaptions: shownCaptions, STEPS: STEPS };
     return;
   }
 
@@ -85,18 +93,19 @@
     function owns(el, attr, index) {
       return (' ' + el.getAttribute(attr) + ' ').indexOf(' ' + index + ' ') >= 0;
     }
+    var fors = captions.map(function (c) { return c.getAttribute('data-caption-for'); });
     function showWords(index) {
-      if (captions.length > 1) {
-        var mine = captions.filter(function (c) { return owns(c, 'data-caption-for', index); })[0];
-        captions.forEach(function (c) { c.hidden = c !== mine; });
-      }
+      var show = shownCaptions(fors, index);
+      captions.forEach(function (c, n) { c.hidden = !show[n]; });
       var lit = false;
       written.forEach(function (w) {
         var on = owns(w, 'data-written-for', index);
         w.classList.toggle('is-lit', on);
         lit = lit || on;
       });
-      if (none) none.hidden = lit || index === '1';
+      // A page's words are its caption: it is not "nothing written".
+      var ownLine = fors.length > 1 && show.some(Boolean);
+      if (none) none.hidden = lit || ownLine || index === '1';
     }
     showWords('1');
 

@@ -4,17 +4,19 @@
  * For a relative reading a record: the scan at the top zooms in and out
  * with two buttons or the + and - keys (0 puts it back), and a record of
  * several pages turns with "Previous page" and "Next page", the small
- * pictures under it, or the left and right arrow keys (zoomed in or not:
- * the zoom stays as the pages turn). On a wide screen, where the scan stays
+ * pictures under it, or the left and right arrow keys (zoomed in, the
+ * arrows move across the page first and turn it at its edge; the zoom
+ * stays as the pages turn). On a wide screen, where the scan stays
  * in view beside the text, "See this page" beside a page heading turns the
  * scan to that page, and "Read alongside the text" (off until the reader
  * turns it on) turns the scan as the text is read and scrolls the text when
  * the scan is turned. On a narrow screen the scan sits above the text, so
  * "See this page" opens the page as it does without script and nothing
- * moves the reader. A record with a translation switches between the two,
- * the heading saying which is shown. A recording's transcription can
- * "Follow along": the passage being spoken is lit, and kept in view unless
- * the reader has just scrolled. "Copy the citation" puts the citation on
+ * moves the reader. A record with a translation switches between the two.
+ * A recording's transcription can "Follow along": the passage being spoken
+ * is lit and kept in view, until the reader scrolls it away; then it stays
+ * put until they press Play, tick the box again or choose "Back to the
+ * words". "Copy the citation" puts the citation on
  * the clipboard. On a census page, opening a person's answers from the
  * household table unfolds them.
  *
@@ -24,12 +26,12 @@
  * person's answers are on the page. No network, no storage, no library.
  * Also loadable from node (module.exports), so the build's tests can check
  * which page or passage is being read, when the page is wide enough to read
- * alongside, and when following along may scroll.
+ * alongside, when an arrow key turns the page, and when following along
+ * scrolls.
  */
 (function () {
   var ZOOMS = [1, 1.5, 2, 3, 4];
   var WIDE_REM = 64;          // the width at which the scan stays beside the text
-  var QUIET_MS = 6000;        // after the reader scrolls, following along leaves the page alone
 
   /* The last of `marks` (ascending numbers: heading tops, or the times in a
    * recording) at or before `at`; -1 when `at` comes before them all. */
@@ -48,16 +50,26 @@
     return widthPx >= WIDE_REM * (remPx || 16);
   }
 
-  /* May following along scroll to the passage being spoken? Only when the
-   * reader has not scrolled for a while and the passage has left the screen. */
-  function mayFollow(now, lastReaderMove, top, bottom, screenHeight) {
-    if (now - lastReaderMove < QUIET_MS) return false;
-    return top < 0 || bottom > screenHeight;
+  /* Following along, as the passage being spoken changes or moves: `held`
+   * once the reader has scrolled it off the screen (they are reading
+   * elsewhere, so nothing pulls them back), `scroll` when the words have
+   * simply moved on past the screen. */
+  function nextFollow(held, readerScrolled, offScreen) {
+    if (held || (offScreen && readerScrolled)) return { held: true, scroll: false };
+    return { held: false, scroll: offScreen };
+  }
+
+  /* Does an arrow key (dir +1 right, -1 left) turn the page? Always when
+   * not zoomed; zoomed, only once the picture is moved to that edge, so the
+   * arrows first move across it. */
+  function arrowTurns(zoomed, dir, scrollLeft, clientWidth, scrollWidth) {
+    if (!zoomed) return true;
+    return dir > 0 ? scrollLeft + clientWidth >= scrollWidth - 1 : scrollLeft <= 0;
   }
 
   if (typeof module === 'object' && module.exports) {
     module.exports = { lastAtOrBefore: lastAtOrBefore, sideBySide: sideBySide,
-                       mayFollow: mayFollow, ZOOMS: ZOOMS, QUIET_MS: QUIET_MS };
+                       nextFollow: nextFollow, arrowTurns: arrowTurns, ZOOMS: ZOOMS };
     return;
   }
 
@@ -123,8 +135,14 @@
       if (e.key === '+' || e.key === '=') { zoom(step + 1); e.preventDefault(); }
       else if (e.key === '-' || e.key === '_') { zoom(step - 1); e.preventDefault(); }
       else if (e.key === '0') { zoom(0); e.preventDefault(); }
-      else if (e.key === 'ArrowRight' && pages.length > 1) { show(current + 1, true); e.preventDefault(); }
-      else if (e.key === 'ArrowLeft' && pages.length > 1) { show(current - 1, true); e.preventDefault(); }
+      else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && pages.length > 1) {
+        var dir = e.key === 'ArrowRight' ? 1 : -1;
+        // Zoomed in, the frame scrolls across the page first.
+        if (arrowTurns(step > 0, dir, view.scrollLeft, view.clientWidth, view.scrollWidth)) {
+          show(current + dir, true);
+          e.preventDefault();
+        }
+      }
     });
     // Zoomed in, a click on the picture zooms; not zoomed, it opens the
     // full-size copy as the link says.
@@ -142,7 +160,6 @@
    * Translation switch and "Read alongside the text". */
   function sideText(section, scan) {
     var tools = section.querySelector('[data-text-tools]');
-    var title = section.querySelector('[data-text-title]');
     var body = section.querySelector('[data-text-body="transcript"]');
     var translation = section.querySelector('[data-text="translation"]');
     var switches = Array.prototype.slice.call(section.querySelectorAll('[data-show-text]'));
@@ -151,14 +168,13 @@
       tools.hidden = false;
       translation.hidden = true;
       var head = translation.querySelector('[data-text-head]');
-      if (head) head.hidden = true;   // the section's own heading says which
+      if (head) head.hidden = true;   // the section's heading names both
       switches.forEach(function (b) {
         b.addEventListener('click', function () {
           var which = b.getAttribute('data-show-text');
           switches.forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
           if (body) body.hidden = which !== 'transcript';
           translation.hidden = which !== 'translation';
-          if (title) title.textContent = which === 'translation' ? 'Translation' : 'Transcription';
           onTextChange.forEach(function (f) { f(); });
         });
       });
@@ -236,27 +252,41 @@
   }
 
   /* "Follow along" under a recording's transcription: off until turned on,
-   * then the passage being spoken is lit, and scrolled into view when it
-   * leaves the screen, unless the reader has just scrolled. */
+   * then the passage being spoken is lit and scrolled into view as the
+   * words move on, until the reader scrolls it away. Then nothing moves
+   * the page until they press Play, tick the box again or choose "Back to
+   * the words" in the bar. */
   function follow(bar) {
     var play = bar.querySelector('[data-follow-play]');
     var player = document.getElementById(play.getAttribute('data-audio'));
     if (!player) return;
     bar.hidden = false;
     var box = bar.querySelector('[data-follow-toggle]');
+    var back = bar.querySelector('[data-follow-back]');
     var times = Array.prototype.slice.call(
       document.querySelectorAll('.transcript a.tr-time[data-audio="' + player.id + '"]'));
     var marks = times.map(function (a) { return Number(a.getAttribute('data-t')); });
     var lit = null;
-    var readerMoved = 0;
-    ['wheel', 'touchmove', 'keydown'].forEach(function (type) {
-      window.addEventListener(type, function () { readerMoved = Date.now(); }, { passive: true });
+    var held = false;
+    var readerScrolled = false;
+    ['wheel', 'touchmove'].forEach(function (type) {
+      window.addEventListener(type, function () { readerScrolled = true; }, { passive: true });
     });
-    play.addEventListener('click', function () {
-      if (player.paused) player.play(); else player.pause();
+    window.addEventListener('keydown', function (e) {
+      if (/^(Arrow|Page|Home|End| )/.test(e.key)) readerScrolled = true;
     });
-    player.addEventListener('play', function () { play.textContent = 'Pause'; });
-    player.addEventListener('pause', function () { play.textContent = 'Play'; });
+    function offScreen(el) {
+      var r = el.getBoundingClientRect();
+      return r.bottom < 0 || r.top > window.innerHeight - bar.getBoundingClientRect().height;
+    }
+    function resume() {
+      held = false;
+      readerScrolled = false;
+      if (back) back.hidden = true;
+    }
+    function bringBack() {
+      if (lit) lit.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
     function light() {
       var at = box.checked ? lastAtOrBefore(marks, player.currentTime) : -1;
       var block = at >= 0 ? (times[at].closest('p, li, td') || times[at]) : null;
@@ -265,15 +295,27 @@
         lit = block;
         if (lit) lit.classList.add('is-spoken');
       }
-      if (!lit) return;
-      var r = lit.getBoundingClientRect();
-      var foot = bar.getBoundingClientRect().height;
-      if (mayFollow(Date.now(), readerMoved, r.top, r.bottom, window.innerHeight - foot)) {
-        lit.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      }
+      if (!lit) { if (back) back.hidden = true; return; }
+      var away = offScreen(lit);
+      var next = nextFollow(held, readerScrolled, away);
+      held = next.held;
+      if (!away) readerScrolled = false;   // reading along: a scroll here was not a leaving
+      if (back) back.hidden = !(held && away);
+      if (next.scroll) { readerScrolled = false; bringBack(); }
     }
+    play.addEventListener('click', function () {
+      resume();
+      if (player.paused) player.play(); else player.pause();
+    });
+    player.addEventListener('play', function () { play.textContent = 'Pause'; });
+    player.addEventListener('pause', function () { play.textContent = 'Play'; });
     player.addEventListener('timeupdate', light);
-    box.addEventListener('change', function () { readerMoved = 0; light(); });
+    box.addEventListener('change', function () { resume(); light(); });
+    if (back) back.addEventListener('click', function (e) {
+      e.preventDefault();
+      resume();
+      bringBack();
+    });
   }
 
   function citation() {

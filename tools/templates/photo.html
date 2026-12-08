@@ -101,7 +101,7 @@
     <h2>Written on it</h2>
     <ul class="photo-written" data-written>
       {%- for w in photo.written %}
-      {%- if w.label %}
+      {%- if w.apart %}
       {#- Words read from a side the archive has no picture of (an envelope
           not scanned): named in plain words, with nothing to view. #}
       <li>
@@ -110,7 +110,7 @@
       </li>
       {%- else %}
       <li data-written-for="{{ w.versions | join(' ') }}">
-        <p class="written-on">{% for v in w.shown %}<a href="#version-{{ v.index }}" data-show-version="{{ v.index }}"><img class="thumb" src="{{ v.href }}" alt="" loading="lazy">{{ v.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+        <p class="written-on">{% for v in w.shown %}<a href="#version-{{ v.index }}" data-show-version="{{ v.index }}"><img class="thumb" src="{{ v.href }}" alt="" loading="lazy">{{ v.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if w.label %} <span class="written-label">(the words of {{ w.label }})</span>{% endif %}</p>
         <blockquote class="photo-inscription">{{ w.text }}</blockquote>
         <p class="written-view"><a href="#version-{{ w.versions[0] }}" data-show-version="{{ w.versions[0] }}">View this side</a></p>
       </li>

@@ -488,7 +488,7 @@ class PhotoTextSplitTests(unittest.TestCase):
     def test_a_label_naming_no_version_stays_with_the_photo_named_in_plain_words(self):
         texts = site_mod._photo_texts([
             {'index': 1, 'role': 'front', 'copy': None, 'caption': '[Photo] Wedding\n[Envelope Back] To Rose'}])
-        self.assertEqual(texts['written'], [{'label': 'Envelope, back', 'text': 'To Rose', 'versions': [1]}])
+        self.assertEqual(texts['written'], [{'label': 'Envelope, back', 'text': 'To Rose', 'versions': [1], 'apart': True}])
 
     def test_an_unlettered_print_beside_a_lettered_one_is_copy_a(self):
         # x.jpg, x-back.jpg, xb.jpg, xb-back.jpg: photokin calls the first
@@ -537,6 +537,48 @@ class PhotoTextSplitTests(unittest.TestCase):
             {'index': 1, 'role': 'front', 'copy': None, 'caption': '[Photo 1] Ruth\n[Photo 2] Sam'}])
         self.assertEqual([(c['label'], c['text']) for c in texts['captions']],
                          [('Photo 1', 'Ruth'), ('Photo 2', 'Sam')])
+
+    def test_photokins_numbered_photos_go_to_their_pages(self):
+        # photokin's group block for doc-page1.jpg, doc-page2.jpg, doc-back.jpg
+        # (its test_per_page_captions.py): the first page is the main file.
+        block = '[Photo 1] Filed at the courthouse.\n[Photo 2] Second sheet.\n[Back] Postal stamp.'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': block},
+            {'index': 2, 'role': 'page-2', 'copy': None, 'caption': block},
+            {'index': 3, 'role': 'back', 'copy': None, 'caption': block}])
+        self.assertEqual([(c['label'], c['text'], c['for']) for c in texts['captions']],
+                         [(None, 'Filed at the courthouse.', [1]), (None, 'Second sheet.', [2])])
+        self.assertEqual(texts['written'], [{'label': None, 'text': 'Postal stamp.', 'versions': [3]}])
+
+    def test_each_pages_own_caption_is_that_pages(self):
+        # photokin 0.5's per-page captions: every page file holds its own words.
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': 'Dearest Nan,'},
+            {'index': 2, 'role': 'page-2', 'copy': None, 'caption': 'The crossing took eleven days.'},
+            {'index': 3, 'role': 'page-3', 'copy': None, 'caption': 'Your loving nephew, Will'}])
+        self.assertEqual([(c['text'], c['for']) for c in texts['captions']],
+                         [('Dearest Nan,', [1]), ('The crossing took eleven days.', [2]),
+                          ('Your loving nephew, Will', [3])])
+        self.assertEqual(texts['written'], [])
+
+    def test_two_photos_on_one_scan_both_show_under_it(self):
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': '[Photo 1] Ruth\n[Photo 2] Sam'},
+            {'index': 2, 'role': 'back', 'copy': None, 'caption': '[Photo 1] Ruth\n[Photo 2] Sam'}])
+        self.assertEqual([(c['label'], c['for']) for c in texts['captions']],
+                         [('Photo 1', [1]), ('Photo 2', [1])])
+
+    def test_a_side_with_pictures_is_never_said_to_have_none(self):
+        # "[Back A]" where the only back scanned is copy b's: the words are
+        # still shown beside the back there is, named, not as a missing side.
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': '[Photo A] One\n[Photo B] Two\n[Back A] Pencil'},
+            {'index': 2, 'role': None, 'copy': 'b', 'caption': ''},
+            {'index': 3, 'role': 'back', 'copy': 'b', 'caption': ''}])
+        self.assertEqual(texts['written'], [{'label': 'Back (copy a)', 'text': 'Pencil', 'versions': [3]}])
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': '[Photo] Wedding\n[Envelope Back] To Rose'}])
+        self.assertTrue(texts['written'][0]['apart'])
 
     def test_an_old_ai_tail_in_the_caption_is_not_a_caption(self):
         sections, damaged = site_mod._photo_text_sections('Porch\n[AI Analysis on 1952-06-01]: A porch.')
@@ -598,6 +640,18 @@ class PhotoScriptTests(unittest.TestCase):
         r = subprocess.run(['node', '-e', script, str(PHOTO_JS)], capture_output=True,
                            text=True, check=True)
         self.assertEqual(json.loads(r.stdout), [1, 1.5, 4, 2])
+
+    def test_every_caption_line_of_the_version_shown_is_shown(self):
+        # Two photos on one scan (both lines on version 1), a page of its
+        # own (version 2), a back with no line (3), and a photo of one line.
+        script = ('const p = require(process.argv[1]);'
+                  'const f = ["1", "1", "2"];'
+                  'console.log(JSON.stringify([p.shownCaptions(f, "1"), p.shownCaptions(f, "2"), '
+                  'p.shownCaptions(f, "3"), p.shownCaptions(["1"], "3")]));')
+        r = subprocess.run(['node', '-e', script, str(PHOTO_JS)], capture_output=True,
+                           text=True, check=True)
+        self.assertEqual(json.loads(r.stdout), [[True, True, False], [False, False, True],
+                                                [False, False, False], [True]])
 
 
 if __name__ == '__main__':
