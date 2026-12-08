@@ -731,7 +731,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 36. A page's words come before its charts
 
-**The rule.** The person, family map and gallery pages list their chart and map scripts (D3, topojson-client, the world outline, the swarm and map drawings) as `<script type="fha/lazy">` tags. `vendor/fha-site.js`, which every page loads, adds them in the order listed when a section they draw comes within a screen of view, or once the page has finished loading and the browser is idle. The stylesheet ships as written, comments and all.
+**The rule.** The person, family map and gallery pages list their chart and map scripts (D3, topojson-client, the world outline, the swarm and map drawings) as `<script type="fha/lazy">` tags. `vendor/fha-site.js`, which every page loads, adds them in the order listed when a section they draw comes within a screen of view, or once the page has finished loading and the browser is idle. The built stylesheet leaves out its notes (`/* … */`), a quarter of its size; `design/styles.css` keeps them, and the copy says where they are.
 
 **Why.** Those scripts are about 450 KB, three times the stylesheet. Loaded with the page, they share a slow line with the stylesheet, which holds every word off the screen until it arrives: a person page at 400 kbit/s stays blank for about eleven seconds instead of five. `defer` changes when a script runs, not when it downloads. A browser does not fetch a script of a type it does not know, so the words paint first, and plain script tags added later still work from `file://`. Loading on idle as well as on approach means a chart is drawn before most readers reach it or print, without their doing anything.
 
@@ -740,4 +740,6 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **`defer` or `async` alone.** Both still download at once and compete with the stylesheet.
 - **Loading the charts only when scrolled to.** A reader who prints straight away would get the lists, not the charts.
 - **A module loader or `import()`.** Module scripts are refused from `file://`, where a USB-stick copy of the site lives.
-- **Stripping the stylesheet's comments as it is copied.** It would save a quarter of its size, but the copy on a shared site is the only explanation of its rules a future reader with just that site would have.
+- **Shipping the stylesheet with its notes.** Every word waits for the stylesheet, and its notes are a quarter of it. A future reader with only a shared site loses the notes, but the archive that built it has them in `design/styles.css`, and the built copy's first line says so. (The owner chose this in December 2026.)
+- **Minifying the stylesheet further.** Taking out spaces and line breaks too would save little more once a server compresses it, and would leave a reader of the built copy a wall of text.
+- **Printing only when the charts are in.** A browser's own Print takes its picture of the page as soon as `beforeprint` ends, and no page can make it wait; so `beforeprint` starts the scripts and the person page's own Print button waits for them, saying so. A page printed from the browser's menu in the first seconds on a slow line still prints the lists.

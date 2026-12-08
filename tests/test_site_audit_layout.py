@@ -130,11 +130,12 @@ class PageMarkupTests(unittest.TestCase):
             self.assertEqual(m.group(1), n)
 
     def test_a_record_number_is_easy_to_tap(self):
-        # 24px wide: on each side half of 24px less half the digit, pulled
-        # back by an equal margin so the line does not move.
-        self.assertIn('--fn-pad: max(0.3em, calc(12.5px - 0.5ch))', CSS)
-        self.assertRegex(CSS, r'\.fn-ref a\s*\{[^}]*padding:\s*0\.4em var\(--fn-pad\);'
-                              r'\s*margin:\s*0 calc\(-1 \* var\(--fn-pad\)\)')
+        # 24px wide: a hair back from the digit and the rest to its right,
+        # pulled back by an equal margin so the line does not move.
+        self.assertIn('--fn-reach: calc(24.25px - 1ch - var(--fn-back))', CSS)
+        self.assertRegex(CSS, r'\.fn-ref a\s*\{[^}]*padding:\s*var\(--fn-pad-y\) var\(--fn-reach\) '
+                              r'var\(--fn-pad-y\) var\(--fn-back\);'
+                              r'\s*margin:\s*0 calc\(-1 \* var\(--fn-reach\)\) 0 calc\(-1 \* var\(--fn-back\)\)')
 
     def test_key_facts_family_and_roles_are_headings(self):
         for rel in ('persons/p-2b3c4d5e6f.html', 'places/l-7c1a9f4e22.html'):

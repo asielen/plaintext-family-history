@@ -85,7 +85,7 @@
     {%- if source.newspaper %}
     <dt>{{ icon('source') }}Newspaper</dt><dd>{{ source.newspaper }}</dd>{% endif %}
     {% if source.repository %}<dt>{{ icon('archive') }}{{ source.repository_label }}</dt><dd>{{ source.repository }}</dd>{% endif %}
-    {% if source.reliability %}<dt>{{ icon('research') }}Reliability</dt><dd>{{ source.reliability }}</dd>{% endif %}
+    {% if source.reliability %}<dt>{{ icon('research') }}{{ source.reliability_label }}</dt><dd>{{ source.reliability }}</dd>{% endif %}
     {% if source.places %}<dt>{{ icon('place') }}{{ 'Place' if source.places | length == 1 else 'Places' }}</dt><dd>{{ source.places | join(', ') }}</dd>{% endif %}
     {%- if source.events %}
     <dt>{{ icon('event') }}{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}

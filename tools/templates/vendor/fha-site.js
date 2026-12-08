@@ -5,7 +5,7 @@
  * their section comes near or once the page has finished loading.
  *
  * For someone printing a page: a "Print this page" button where a page
- * offers one, and charts and sections folded shut on screen are opened so
+ * offers one, which first waits for a chart still on its way, and charts and sections folded shut on screen are opened so
  * they reach the paper, a family tree wider than the paper is scaled to
  * fit, and a chart zoomed or dragged on screen prints whole. All of it is
  * put back afterwards. The interactive descendant explorer is left
@@ -75,6 +75,15 @@
   }
   if (document.readyState === 'complete') whenIdle();
   else window.addEventListener('load', whenIdle);
+  // Printing asks for them too. The browser takes its picture of the page
+  // as soon as beforeprint ends, so a chart still on its way prints as its
+  // list; the "Print this page" button below waits for them instead.
+  window.addEventListener('beforeprint', start);
+  window.fhaWhenChartsLoaded = function (cb) {
+    if (window.FHA_LAZY_LOADED) { cb(); return; }
+    document.addEventListener('fha:lazy-loaded', function () { window.setTimeout(cb, 50); }, { once: true });
+    start();
+  };
 })();
 
 (function () {
@@ -104,7 +113,14 @@
   document.querySelectorAll('[data-fha-print]').forEach(function (b) {
     var row = b.closest('[hidden]');
     if (row) row.hidden = false;
-    b.addEventListener('click', function () { window.print(); });
+    // A chart that has not arrived yet (a slow line, a click right after
+    // the page shows) is fetched first, so the paper gets the map, not its list.
+    b.addEventListener('click', function () {
+      if (!window.fhaWhenChartsLoaded || window.FHA_LAZY_LOADED) { window.print(); return; }
+      var was = b.innerHTML;
+      b.textContent = 'Getting the map and charts ready to print…';
+      window.fhaWhenChartsLoaded(function () { b.innerHTML = was; window.print(); });
+    });
   });
 
   // The foot of a printed sheet (.print-foot) keeps with the page's last

@@ -236,7 +236,7 @@ p { margin: 0 0 var(--space-4); max-width: var(--measure); }
 /* A long name or word (Konstantynopolitańska-Vanderhoeven, a pasted web
    address) breaks onto the next line rather than pushing the page sideways
    on a phone. A heading breaks only a word longer than its whole line, so
-   "Wilhelmina" stays whole; min-width: 0 keeps a heading in a flex or grid
+   "Chastina" stays whole; min-width: 0 keeps a heading in a flex or grid
    row from being widened by such a word. */
 main { overflow-wrap: break-word; }
 h1, h2, h3, h4 { overflow-wrap: break-word; min-width: 0; }
@@ -613,9 +613,9 @@ ul.place-kind-list .where, ul.place-kind-list .ct { color: var(--muted); font-si
 ul.files { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
 ul.files li { width: 10rem; }
 ul.files li.file-text { width: 100%; }
-/* A Files tile's width and height on the tag are its drawn size, so the list
-   keeps its place while it loads; the height follows the width. */
-img.thumb { height: auto; max-width: 10rem; max-height: 10rem; border-radius: var(--radius-md);
+/* A picture tile's width and height on the tag (a Files tile, a photo strip) are
+   its drawn size, so the list keeps its place while it loads. */
+img.thumb { height: auto; object-fit: contain; max-width: 10rem; max-height: 10rem; border-radius: var(--radius-md);
             background: var(--surface-sunken); }
 .full-size-link { display: block; font-size: var(--text-xs); margin-top: var(--space-1); }
 /* A family recording: a full-width player in the Files list, and a small
@@ -943,14 +943,19 @@ mark      { background: color-mix(in srgb, var(--ochre) 32%, transparent); color
 /* Source citations: a small superscript number inline, jumping to the numbered
    Sources list at the foot of the page. IDs never appear in the reading view. */
 .fn-ref { font-family: var(--font-sans); font-weight: 700; font-style: normal; }
-/* Its tap target is at least 24px square: padding around the small number,
-   pulled back by an equal negative margin, so the line's height and words
-   do not move (`ch` is the digit's own width). In a run of numbers ("1,2")
-   each one after the first stands off by just enough that two targets
-   never overlap. */
-.fn-ref { --fn-pad: max(0.3em, calc(12.5px - 0.5ch)); }
-.fn-ref a { text-decoration: none; padding: 0.4em var(--fn-pad); margin: 0 calc(-1 * var(--fn-pad)); }
-.fn-sep + .fn-ref a { margin-left: calc(var(--fn-pad) - 0.15em); }
+/* Its tap target is at least 24px square: padding pulled back by an equal
+   negative margin, so the line's height and words do not move (`ch` is the
+   digit's width). It reaches back only a hair (0.2em) past the number, so
+   it never covers the word before it, often a place's link, and runs
+   right; at a phone's edge it stays inside the sheet's padding. In a run
+   ("1, 2") a number after the first starts 24px after the one before, the
+   least that keeps two 24px targets apart. */
+.fn-ref { --fn-back: 0.2em; --fn-reach: calc(24.25px - 1ch - var(--fn-back));
+          --fn-pad-y: max(0.4em, calc(12px - 0.45em)); }
+.fn-ref a { text-decoration: none;
+            padding: var(--fn-pad-y) var(--fn-reach) var(--fn-pad-y) var(--fn-back);
+            margin: 0 calc(-1 * var(--fn-reach)) 0 calc(-1 * var(--fn-back)); }
+.fn-sep + .fn-ref a { margin-left: calc(24px - 1ch - 0.4em); }
 ol.footnotes { font-size: var(--text-sm); color: var(--ink-soft); padding-left: 1.6em; }
 ol.footnotes li { margin: 0; padding: 0.3em 0; }
 ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -1017,10 +1022,11 @@ table.claims .date-cell .date-words { white-space: normal; }
 /* On a phone a wide table scrolls sideways inside its own box. */
 @media (max-width: 40rem) { table.claims { display: block; overflow-x: auto; } }
 /* The statistics page: a short table is only as wide as its words, so its
-   few columns read across without a gap; its bars are a quiet grey, as
-   red is kept for links and conflict marks. */
+   few columns read across without a gap; its bars are the muted grey of a
+   caption (at least 3:1 on the page in light, dark and print), as red is
+   kept for links and conflict marks. */
 table.stats-table { width: auto; min-width: min(100%, 22rem); }
-.stats-chart .stats-bar { fill: var(--rule-strong); fill-opacity: 1; }
+.stats-chart .stats-bar { fill: var(--muted); fill-opacity: 1; }
 
 /* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the Map row in Key facts
    beside it always works). */
@@ -1836,7 +1842,7 @@ main select:focus { border-bottom-color: var(--ink); }
   .wall-calendar .wall-list { display: block; }
 }
 /* A month with no dated day shows no empty grid on the screen; a month with
-   nothing on file is one quiet line under the months that have events.
+   nothing on file is one quiet line, still in its place in the year.
    Paper keeps every month's grid. */
 @media screen {
   .wall-calendar .wall-no-days .wall-month { display: none; }

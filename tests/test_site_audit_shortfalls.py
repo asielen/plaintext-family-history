@@ -4,7 +4,7 @@ the December 2026 site audit found still letting a reader down (TOOLING §12,
 docs/DESIGN.md).
 
 A relative on a slow line waited eleven seconds for a person page's first
-words; the research labels under a name printed; "Wilhelmina" broke in the
+words; the research labels under a name printed; a given name broke in the
 middle on a phone; the wall calendar drew twelve empty grids; the statistics
 bars were solid red under full-width tables; two record numbers' tap targets
 overlapped; a source's Files list jumped as its pictures arrived, having no
@@ -19,7 +19,10 @@ read from the built example site, the stylesheet and the scripts.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -43,6 +46,7 @@ CSS = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
 TEMPLATES = ROOT / 'tools' / 'templates'
 VENDOR = TEMPLATES / 'vendor'
 THOMAS = 'persons/p-de957bcda1.html'
+HAS_NODE = shutil.which('node') is not None
 
 
 def _print_css() -> str:
@@ -51,6 +55,67 @@ def _print_css() -> str:
 
 def _screen_css() -> str:
     return '\n'.join(re.findall(r'@media screen\s*\{(.*?)\n\}', CSS, flags=re.S))
+
+
+def _themes() -> dict[str, str]:
+    """The stylesheet's three sets of colour tokens: light (`:root`), dark
+    and paper."""
+    light = re.search(r'\n:root\s*\{(.*?)\n\}', CSS, re.S).group(1)
+    dark = re.search(r'prefers-color-scheme: dark\)\s*\{\s*html:root\s*\{(.*?)\}', CSS, re.S).group(1)
+    paper = re.search(r'@media print\s*\{.*?\n  html:root\s*\{(.*?)\}', CSS, re.S).group(1)
+    return {'light': light, 'dark': dark, 'print': light + paper}
+
+
+def _token(block: str, name: str, theme: str) -> str:
+    found = re.findall(re.escape(name) + r':\s*(#[0-9a-fA-F]{3,6})', block)
+    if not found:
+        raise AssertionError(f'{name} not set in the {theme} theme')
+    return found[-1]
+
+
+def _contrast(a: str, b: str) -> float:
+    def lum(c):
+        c = c.lstrip('#')
+        if len(c) == 3:
+            c = ''.join(x * 2 for x in c)
+        vals = [int(c[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        vals = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in vals]
+        return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _site_js(script: str) -> object:
+    """Run vendor/fha-site.js in node against a small stand-in page: two
+    lazy chart scripts and a Print button, then `script`, which writes its
+    answer with out(...)."""
+    prelude = r'''
+const L = {}; const on = (k, t, f) => (L[k + t] = L[k + t] || []).push(f);
+const fire = (k, t, e) => (L[k + t] || []).slice().forEach(f => f(e || {type: t}));
+const inserted = []; let printed = 0;
+function el(attrs) { return { attrs, listeners: {}, getAttribute(n) { return this.attrs[n]; },
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+  fireEl(t) { (this.listeners[t] || []).forEach(f => f({type: t})); },
+  closest() { return null; },
+  get parentNode() { return { insertBefore(s) { inserted.push(s); } }; } }; }
+const lazy = [el({type: 'fha/lazy', 'data-src': 'vendor/d3.min.js', 'data-near': '.person-map'}),
+              el({type: 'fha/lazy', 'data-src': 'vendor/fha-map.js', 'data-near': '.person-map'})];
+const button = el({}); button.innerHTML = '<span>Print this page</span>'; button.textContent = 'Print this page';
+global.window = { addEventListener: (t, f) => on('w', t, f), print() { printed++; },
+                  setTimeout: (f, ms) => setTimeout(f, ms) };
+global.document = { readyState: 'loading', addEventListener: (t, f) => on('d', t, f),
+  dispatchEvent: e => fire('d', e.type, e),
+  createElement: () => { const s = el({}); return s; },
+  querySelector: () => null,
+  querySelectorAll: sel => sel.indexOf('fha/lazy') >= 0 ? lazy : sel === '[data-fha-print]' ? [button] : [] };
+const out = v => process.stdout.write(JSON.stringify(v));
+require(process.argv[1]);
+'''
+    r = subprocess.run(['node', '-e', prelude + script, str(VENDOR / 'fha-site.js')],
+                       capture_output=True, text=True, encoding='utf-8')
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout)
 
 
 def _lazy(html: str) -> list[tuple[str, str]]:
@@ -89,13 +154,37 @@ class ChartScriptsWaitForTheWordsTests(unittest.TestCase):
         self.assertNotIn('<script src="{{ root_prefix }}/vendor/d3.min.js"', gallery)
         self.assertIn('data-src="{{ root_prefix }}/vendor/fha-map.js" data-near=".gallery-page"', gallery)
 
-    def test_the_site_script_loads_them_in_order_when_near_or_idle(self):
-        js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
-        self.assertIn("querySelectorAll('script[type=\"fha/lazy\"][data-src]')", js)
-        self.assertIn('new IntersectionObserver', js)
-        self.assertIn('s.async = false;', js)          # in the order listed
-        self.assertIn("window.addEventListener('load', whenIdle)", js)
-        self.assertIn("new Event('fha:lazy-loaded')", js)
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_nothing_loads_until_asked_then_in_the_order_listed(self):
+        got = _site_js('const before = inserted.length; fire("w", "beforeprint");'
+                       'out([before, inserted.map(s => s.src), inserted.map(s => s.async)]);')
+        self.assertEqual(got, [0, ['vendor/d3.min.js', 'vendor/fha-map.js'], [False, False]])
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_they_start_once_the_page_has_loaded(self):
+        got = _site_js('fire("w", "load"); setTimeout(() => out(inserted.length), 400);')
+        self.assertEqual(got, 2)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_print_button_waits_for_the_charts_and_says_so(self):
+        got = _site_js(
+            'button.fireEl("click");'
+            'const waiting = [printed, button.textContent, inserted.length];'
+            'inserted[inserted.length - 1].fireEl("load");'
+            'setTimeout(() => out([waiting, printed, button.innerHTML, window.FHA_LAZY_LOADED]), 200);')
+        waiting, printed, label, loaded = got
+        self.assertEqual(waiting[0], 0)                     # not printed yet
+        self.assertIn('ready to print', waiting[1])         # and says why
+        self.assertEqual(waiting[2], 2)                     # the charts were asked for
+        self.assertEqual(printed, 1)
+        self.assertEqual(label, '<span>Print this page</span>')
+        self.assertTrue(loaded)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_once_the_charts_are_in_the_button_prints_at_once(self):
+        got = _site_js('fire("w", "beforeprint"); inserted[1].fireEl("load");'
+                       'button.fireEl("click"); out(printed);')
+        self.assertEqual(got, 1)
 
     def test_the_chart_scripts_draw_when_they_arrive_late(self):
         # A script added after the page was read never hears DOMContentLoaded.
@@ -109,12 +198,12 @@ class ChartScriptsWaitForTheWordsTests(unittest.TestCase):
         self.assertIn("document.addEventListener('fha:lazy-loaded'", gallery)
 
 
-class ResearchLabelsStayOffPaperTests(unittest.TestCase):
+class ResearchLabelsAreTheOwnersTests(unittest.TestCase):
 
-    def test_the_tags_under_a_name_do_not_print(self):
-        self.assertRegex(_print_css(), r'\.tag-pills[^{}]*\{\s*display:\s*none !important')
-        # On screen they stay (whether they show is the owner's call).
-        self.assertRegex(CSS, r'\nul\.tag-pills\s*\{[^}]*display:\s*flex')
+    def test_a_relative_never_sees_the_research_tags(self):
+        html = (example_site(site)[0] / THOMAS).read_text(encoding='utf-8')
+        self.assertNotIn('tag-pill', html)
+        self.assertNotIn('brick-wall', html)
 
 
 class LongNamesBreakOnlyWhenTheyMustTests(unittest.TestCase):
@@ -170,7 +259,16 @@ class QuietStatisticsTests(unittest.TestCase):
         svg = site._stats_bar_svg([('1800s', 68), ('1900s', 74)], 74, 'Age at death', ' years')
         self.assertNotIn('--accent', svg)
         self.assertEqual(svg.count('<rect class="stats-bar"'), 2)
-        self.assertRegex(CSS, r'\.stats-chart \.stats-bar\s*\{\s*fill:\s*var\(--rule-strong\)')
+
+    def test_a_bar_stands_out_3_to_1_on_screen_dark_and_paper(self):
+        # A bar is a shape that carries the number (WCAG 1.4.11): at least
+        # 3:1 against the page in every theme the stylesheet has.
+        token = re.search(r'\.stats-chart \.stats-bar\s*\{\s*fill:\s*var\((--[\w-]+)\)', CSS).group(1)
+        self.assertNotEqual(token, '--accent')
+        for name, block in _themes().items():
+            with self.subTest(name):
+                ratio = _contrast(_token(block, token, name), _token(block, '--paper', name))
+                self.assertGreaterEqual(ratio, 3.0, f'{name}: {ratio:.2f}')
 
     def test_a_table_is_only_as_wide_as_its_words(self):
         tpl = (TEMPLATES / 'statistics.html').read_text(encoding='utf-8')
@@ -183,7 +281,8 @@ class RecordNumbersDoNotOverlapTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.html = (example_site(site)[0] / THOMAS).read_text(encoding='utf-8')
+        cls.out = example_site(site)[0]
+        cls.html = (cls.out / THOMAS).read_text(encoding='utf-8')
 
     def test_numbers_side_by_side_are_one_run_with_commas(self):
         # Prose, roles and event lines said "3 6"; a run is "3,6" everywhere,
@@ -191,8 +290,18 @@ class RecordNumbersDoNotOverlapTests(unittest.TestCase):
         self.assertNotRegex(self.html, r'</a></sup>\s+<sup class="fn-ref">')
         self.assertRegex(self.html, r'</a></sup><sup class="fn-sep">,</sup><sup class="fn-ref">')
 
-    def test_a_number_after_the_first_in_a_run_stands_off(self):
-        self.assertRegex(CSS, r'\.fn-sep \+ \.fn-ref a\s*\{\s*margin-left:\s*calc\(var\(--fn-pad\) - 0\.15em\)')
+    def test_no_page_puts_two_numbers_side_by_side_without_a_comma(self):
+        # A place's timeline said "4 5", its two targets overlapping.
+        for page in sorted(self.out.rglob('*.html')):
+            with self.subTest(page.name):
+                self.assertNotRegex(page.read_text(encoding='utf-8'),
+                                    r'</a></sup>\s+<sup class="fn-ref">')
+
+    def test_a_number_reaches_back_less_than_the_space_before_it(self):
+        # The target starts a hair before the number (0.2em, about 2.5px),
+        # less than the 4.5px between a place's link and its number, so a tap
+        # on the end of "Fairview" opens the place, not the footnote.
+        self.assertRegex(CSS, r'\.fn-ref\s*\{\s*--fn-back:\s*0\.2em;')
 
     def test_a_prose_run_reads_with_commas(self):
         cite = '<sup class="fn-ref"><a href="x.html" aria-label="Source 1: A">1</a></sup>'
@@ -231,8 +340,76 @@ class FilesListKeepsItsPlaceTests(unittest.TestCase):
                 self.assertIn('loading="lazy"', img)
         self.assertGreater(seen, 0)
 
-    def test_the_height_follows_the_width(self):
-        self.assertRegex(CSS, r'img\.thumb\s*\{\s*height:\s*auto;\s*max-width:\s*10rem')
+    def test_a_photo_strip_says_its_size_too(self):
+        # The test build has no photo catalog, so no strips: the committed
+        # showcase (rebuilt and checked by CI) has Thomas's.
+        html = (ROOT / 'example-archive' / 'generated' / 'site' / THOMAS).read_text(encoding='utf-8')
+        strip = html.split('<div class="photo-strip">', 1)[1].split('</div>', 1)[0]
+        imgs = re.findall(r'<img class="thumb" ([^>]*)>', strip)
+        self.assertTrue(imgs)
+        for img in imgs:
+            w = int(re.search(r'width="(\d+)"', img).group(1))
+            h = int(re.search(r'height="(\d+)"', img).group(1))
+            self.assertLessEqual(w, 144)                   # the strip is 9rem wide
+            self.assertLessEqual(h, 160)
+
+
+class OneLinePerEventTests(unittest.TestCase):
+    """Thomas's birth showed once per record that gives it."""
+
+    def _line(self, key, cite):
+        return {'kind': 'own', 'same_as': key, 'source_html': cite, 'listen': None}
+
+    def test_records_that_agree_make_one_line_with_every_number(self):
+        a = ('birth', '1840~', 'new york', None, 'accepted', '')
+        out = site._merge_agreeing_lines([self._line(a, '<sup>1</sup>'), self._line(a, '<sup>2</sup>'),
+                                          self._line(a, '<sup>2</sup>')])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]['source_html'], '<sup>1</sup><sup class="fn-sep">,</sup><sup>2</sup>')
+
+    def test_a_different_date_or_place_stays_its_own_line(self):
+        born = ('birth', '1840~', 'new york', None, 'accepted', '')
+        other_year = ('birth', '1841', 'new york', None, 'accepted', '')
+        other_place = ('birth', '1840~', 'ohio', None, 'accepted', '')
+        out = site._merge_agreeing_lines([self._line(born, '1'), self._line(other_year, '2'),
+                                          self._line(other_place, '3')])
+        self.assertEqual([e['source_html'] for e in out], ['1', '2', '3'])
+
+    def test_two_jobs_in_one_year_stay_two_lines(self):
+        clerk = ('occupation', '1880', 'fairview', 'clerk', 'accepted', '')
+        farmer = ('occupation', '1880', 'fairview', 'farmer', 'accepted', '')
+        self.assertEqual(len(site._merge_agreeing_lines([self._line(clerk, '1'), self._line(farmer, '2')])), 2)
+
+    def test_thomas_is_born_once_on_his_page(self):
+        html = (example_site(site)[0] / THOMAS).read_text(encoding='utf-8')
+        timeline = html.split('<div class="timeline">', 1)[1].split('</div>', 1)[0]
+        births = re.findall(r'<li[^>]*>.*?born about 1840.*?</li>', timeline, re.S)
+        self.assertEqual(len(births), 1)
+        self.assertEqual(len(re.findall(r'class="fn-ref"', births[0])), 2)
+
+
+class BuiltStylesheetLeavesItsNotesOutTests(unittest.TestCase):
+
+    def test_notes_go_and_nothing_else_changes(self):
+        css = ('a { color: red; } /* a note */\n'
+               "b::after { content: '/* not a note */'; }\n"
+               'c { background: url(data:x/*y*/z); }\n'
+               'd/**/e { margin: 0; }\n')
+        built = site._css_without_comments(css)
+        body = built.split('\n', 1)[1]
+        self.assertEqual(body, "a { color: red; }\n"
+                               "b::after { content: '/* not a note */'; }\n"
+                               'c { background: url(data:x/*y*/z); }\n'
+                               'd e { margin: 0; }\n')
+        self.assertEqual(site._css_without_comments(css), built)       # the same every build
+
+    def test_the_built_site_gets_the_short_copy(self):
+        out = example_site(site)[0]
+        built = (out / 'assets' / 'styles.css').read_text(encoding='utf-8')
+        self.assertLess(len(built), len(CSS) * 0.8)
+        self.assertEqual(built.count('/*'), 1)                          # the line naming the source
+        squash = lambda s: re.sub(r'\s+', '', s)
+        self.assertEqual(squash(built.split('\n', 1)[1]), squash(re.sub(r'/\*.*?\*/', '', CSS, flags=re.S)))
 
 
 class IndexLinesStayOnThePhoneTests(unittest.TestCase):
