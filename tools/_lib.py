@@ -31644,8 +31644,17 @@ def close_family(
     def _person_passes(other: str) -> bool:
         return person_ok is None or person_ok(other)
 
-    sexes = {r['id']: (r['sex'] or '').strip() for r in _family_dicts(
-        conn.execute('SELECT id, sex FROM persons'))}
+    # Read each relative's sex as it is needed: a site with thousands of
+    # people calls this once or twice per page, and reading every person's
+    # row each time made the build grow with the square of the archive.
+    sex_cache: dict[str, str] = {}
+
+    def _sex_of(other: str) -> str:
+        if other not in sex_cache:
+            rows = _family_dicts(conn.execute('SELECT sex FROM persons WHERE id = ?', (other,)))
+            sex_cache[other] = str(rows[0]['sex'] or '').strip() if rows else ''
+        return sex_cache[other]
+
     relatives: dict[str, dict] = {}
 
     def _add(other: str, kind: str, word: str, nature: str | None) -> None:
@@ -31657,11 +31666,11 @@ def close_family(
 
     parent_natures = _family_natures(_edges(pid, 'parent'))
     for other, nature in sorted(parent_natures.items()):
-        _add(other, 'parent', _family_word('parent', sexes.get(other, ''), nature), nature)
+        _add(other, 'parent', _family_word('parent', _sex_of(other), nature), nature)
     for other in sorted({r['other_id'] for r in _edges(pid, 'spouse')}):
-        _add(other, 'spouse', _family_word('spouse', sexes.get(other, '')), None)
+        _add(other, 'spouse', _family_word('spouse', _sex_of(other)), None)
     for other, nature in sorted(_family_natures(_edges(pid, 'child')).items()):
-        _add(other, 'child', _family_word('child', sexes.get(other, ''), nature), nature)
+        _add(other, 'child', _family_word('child', _sex_of(other), nature), nature)
 
     # Siblings: the other children of each parent the person's own tie to is
     # kept, each through a tie of their own to that parent that is kept too.
@@ -31680,7 +31689,7 @@ def close_family(
                 sibling_ties.setdefault(kid, {})[parent] = _family_natures(back)[parent]
     my_genetic = {p for p, n in parent_natures.items() if n is None}
     for sib, ties in sorted(sibling_ties.items()):
-        sex = sexes.get(sib, '')
+        sex = _sex_of(sib)
         base = kinship_word(1, 1, sex)
         if any(n is None and p in my_genetic for p, n in ties.items()):
             answer = blood_answer(kin, sib, pid)
@@ -31716,6 +31725,7 @@ def family_life_events(
     cache: dict | None = None,
     kin: KinshipGraph | None = None,
     obtained: Callable[[str], str] | None = None,
+    family: dict[str, dict] | None = None,
 ) -> dict:
     """The person's own birth and death, and the births, marriages and deaths
     of their close family that fall inside the person's recorded life.
@@ -31733,7 +31743,8 @@ def family_life_events(
     `obtained` reads the source a derivative record was made from, for
     weighing the records of one fact (`vital_pick_order`); a caller
     building many pages passes one that caches, else one is made here and
-    reads each source once per call.
+    reads each source once per call. `family` is `close_family`'s answer for
+    the person under the same tests, when the caller already has it.
 
     A tie may pass through a parent `person_ok` refuses (living or unknown):
     her brother is still her brother, and that parent is never named. A
@@ -31832,8 +31843,9 @@ def family_life_events(
         return person_ok is None or person_ok(other)
 
     relatives: dict[str, tuple[int, str, str]] = {}   # id -> (rank, kind, word)
-    for other, tie in close_family(conn, pid, person_ok=person_ok, edge_ok=edge_ok,
-                                   kin=kin).items():
+    if family is None:
+        family = close_family(conn, pid, person_ok=person_ok, edge_ok=edge_ok, kin=kin)
+    for other, tie in family.items():
         relatives[other] = (_FAMILY_RELATION_RANK[tie['kind']], tie['kind'], tie['word'])
 
     events: list[dict] = []

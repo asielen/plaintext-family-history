@@ -357,7 +357,7 @@ class CalendarTests(_Base):
         self.assertNotIn('14 June 1930', html)
         self.assertNotIn('Edna Example', html)
 
-    def test_a_stub_is_named_without_a_link(self):
+    def test_a_stub_is_linked_like_anyone(self):
         self.person(ME, 'Ada Example')
         self.person(OTHER, 'Fern Example', tier='stub')
         self.source('s-1111111111', 'Marriage register')
@@ -366,8 +366,8 @@ class CalendarTests(_Base):
         self.build()
         html = self.page('index.html')
         self.assertIn(f'<a href="persons/{ME}.html">Ada Example</a>', html)
-        self.assertIn('<span class="stub-ref">Fern Example</span>', html)
-        self.assertNotIn(f'persons/{OTHER}.html', html)
+        self.assertIn(f'<a href="persons/{OTHER}.html">Fern Example</a>', html)
+        self.assertNotIn('stub-ref', html)
 
 
 if __name__ == '__main__':

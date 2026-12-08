@@ -276,14 +276,16 @@ class PinTests(_Base):
         self.assertEqual(fairview['people'][0]['name'], 'Person P Hartley')   # two records
         self.assertEqual(fairview['people'][1]['name'], 'Person A Hartley')
 
-    def test_a_stub_counts_but_is_not_listed(self):
+    def test_a_stub_is_listed_like_anyone(self):
+        # A stub has a page on the shared site, so the pin lists them.
         self.seed_family()
         self.person(STUB, 'Samuel Stub', tier='stub')
         self.claim('c-aaaaaaaaaa', 'residence', [STUB], FAIRVIEW)
         self.build()
         fairview = self.pin(FAIRVIEW)
         self.assertEqual(fairview['events'], 1)
-        self.assertEqual(fairview['people'], [])
+        self.assertEqual([p['name'] for p in fairview['people']], ['Samuel Stub'])
+        self.assertEqual(fairview['people'][0]['href'], f'persons/{STUB}.html')
         self.assertEqual(fairview['more_people'], 0)
 
 
@@ -613,12 +615,12 @@ class JourneyTests(_JourneyBase):
         self.assertEqual(self.journey_names(),
                          ['Ethel Hartley', 'Margaret Cole', 'Thomas Edward Hartley'])
 
-    def test_a_stub_has_no_journey(self):
+    def test_a_stub_has_a_journey_like_anyone(self):
         self.person(STUB, 'Samuel Stub', tier='stub')
         self.claim('c-aaaaaaaaaa', 'residence', [STUB], ELM_CREEK, date='1900')
         self.claim('c-bbbbbbbbbb', 'residence', [STUB], FAIRVIEW, date='1910')
         self.build()
-        self.assertEqual(self.data()['journeys'], [])
+        self.assertEqual([j['name'] for j in self.data()['journeys']], ['Samuel Stub'])
 
     def test_two_builds_give_the_same_bytes(self):
         self.claim('c-aaaaaaaaaa', 'residence', [THOMAS], ELM_CREEK, date='1860')

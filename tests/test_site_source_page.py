@@ -829,8 +829,9 @@ class PeopleNamedTests(_SourcePage):
         named = named[:named.index('</dl>')]
         self.assertIn('Head of household', named)
         self.assertIn("Child, household member. Thomas Edward Hartley&#39;s son", named)
-        self.assertIn('Stella Stubb', named)
-        self.assertIn('Not in the tree yet', named)
+        # A stub has a page like anyone the shared site shows.
+        self.assertIn(f'<a href="../persons/{STUB}.html">Stella Stubb</a>', named)
+        self.assertNotIn('Not in the tree yet', named)
         for hidden in ('Livesey', 'Walter', LIVE):
             self.assertNotIn(hidden, page)
         self.assertEqual(named.count('<dt>'), 4)   # Thomas, Margaret, Roland, Stella

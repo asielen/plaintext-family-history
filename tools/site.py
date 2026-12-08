@@ -5250,6 +5250,16 @@ def _rehome_href(href: str, from_dir: Path, to_dir: Path) -> str:
     return _rel_href(Path(os.path.normpath(from_dir / href)), to_dir)
 
 
+def _only_a_family_tie(entry: dict) -> bool:
+    """True for a person-page timeline line that only records a family tie:
+    an undated relationship claim with no drawn mark (a membership or a job
+    tie has one, `timeline_mark`). It says what the family sentences say,
+    so it does not by itself lift a page out of #606's thin page."""
+    return (entry.get('kind') == 'own' and entry.get('type') == 'relationship'
+            and not entry.get('date') and not entry.get('mark'))
+
+
+@functools.lru_cache(maxsize=200_000)
 def _rel_href(target: Path, page_dir: Path) -> str:
     """Relative href (forward-slash) from a page's directory to a target file.
 
@@ -5258,6 +5268,10 @@ def _rel_href(target: Path, page_dir: Path) -> str:
     two paths are on different Windows drives (an external asset root on D:\\,
     site on C:\\) - fall back to a `file://` absolute URI so the link still
     resolves rather than emitting a broken relative path.
+
+    Kept per pair of paths: a site with thousands of person pages asks for
+    the same few hundred links over and over, and `relpath` is slow on
+    Windows. The answer depends only on the two paths.
     """
     try:
         rel = os.path.relpath(target, page_dir)
@@ -7280,6 +7294,8 @@ class _SiteBuilder:
         self._vital_subjects: dict[str, list[str] | None] = {}
         # The family graph the timeline's family rows read (`_family_events`).
         self._family_kin = None
+        self._close_family_memo: dict[str, dict] = {}   # `_close_family`, per person
+        self._edge_ok_memo: dict[tuple, bool] = {}       # `_family_filters`' tie test
         self._family_life_cache: dict = {}   # person_life_dates, for the stepchild rule
         self._family_life_shown_cache: dict = {}   # the same, from shown records only
         self.restricted_names: dict[str, set[str]] = {}   # pid → restricted names, as same_name_key gives them
@@ -7459,13 +7475,13 @@ class _SiteBuilder:
         self._decide_privacy()
         if not self.linked:
             self._decide_places()
+        # Who gets a page (TOOLING §12): everyone the build may show, stub or
+        # curated alike. A stub's parents, wife and children are named on the
+        # pages around them, so a relative expects to click them and to find
+        # them in search; the page itself follows what the record holds
+        # (`build_person_page`). The privacy rule is the one every person
+        # follows (`_person_is_redacted`, SPEC §21).
         for pid, row in self.person_meta.items():
-            if (row['tier'] or '') != 'curated' and not self.workbench:
-                continue          # stubs/connections get no standalone page (TOOLING §12);
-                                  # the WORKBENCH gives every recorded person a page so a
-                                  # stub is viewable and editable in the editing interface
-                                  # (owner decision, live review 2026-07-16) - published
-                                  # and plain --linked output stay curated-only.
             if row['merged_into'] and not self.workbench:
                 continue          # a merged duplicate is a redirect, not a life: its
                                   # old id shows the survivor (#237, `_shown_row`)
@@ -9023,10 +9039,9 @@ class _SiteBuilder:
             if shown_id in self.person_pages:
                 href = html.escape(_rel_href(self.persons_dir / _page_filename(shown_id), page_dir), quote=True)
                 return f'<a href="{href}">{name}</a>'
-            # A person without a page (a stub): show the name but mark it a stub
-            # with a dotted underline, mirroring the tree's stub-node convention.
-            # (In the workbench stubs have pages, so this branch is only reached
-            # outside it - no affordance to attach.)
+            # A person without a page: show the name with a dotted underline,
+            # mirroring the tree's convention. Every person a build may show
+            # has a page, stubs included (TOOLING §12), so this is rare.
             return f'<span class="stub-ref">{name}</span>'
         if kind == 'S' and pid in self.source_meta:
             return self._cite_source(pid, page_dir, in_display)
@@ -10491,7 +10506,7 @@ class _SiteBuilder:
         reader lets the page name (`view.people`, subjects first), with the
         roles their member claims give them ("spouse", "deceased") and how
         they are related to the home person (`_kin_line`). A person with no
-        page of their own (a stub is still in the tree) is not linked and
+        page of their own is not linked and
         reads "No page yet", with the relationship when there is one; the
         workbench's "add" is not part of a shared page. Nobody the reader
         left out is listed or counted."""
@@ -10654,8 +10669,9 @@ class _SiteBuilder:
     # - person page -
 
     def build_person_page(self, pid: str) -> None:
-        """Render one person page (TOOLING §12) - curated persons, plus
-        stub-tier persons in workbench mode (see the person_pages build)."""
+        """Render one person page (TOOLING §12), stub or curated alike: what
+        it shows follows what the record holds (#606's full, ordinary and
+        thin pages; see `prepare` for who gets one)."""
         self._page_label = f'persons/{pid}.html'
         row = self.person_meta[pid]
         page_dir = self.persons_dir
@@ -10698,6 +10714,22 @@ class _SiteBuilder:
         (biography_html, stories_html, research_html, biography_raw,
          stories_entries, research_entries) = self._person_prose(row, page_dir)
         timeline = self._person_timeline(pid, page_dir, {r['audio_id'] for r in recordings})
+        # Where the person lived: the place strip beside the timeline.
+        lived = self._person_places_lived(pid, page_dir)
+        # A page with almost nothing on it (#606's thin page: a name and a
+        # relationship) shows the header, the family sentences and one
+        # invitation. A strip of places is something known: a person known
+        # only from censuses is not "almost nothing". An undated line that
+        # only records a family tie ("Ethel is a child of Thomas and
+        # Margaret") is not either: the family sentences already say it,
+        # and a tree brought in from another program gives most people
+        # nothing else. The workbench keeps every section for its editing
+        # links.
+        thin = not (biography_html or stories_html or lived
+                    or any(not _only_a_family_tie(e) for g in timeline for e in g['entries']))
+        short = thin and not self.workbench
+        if short:
+            timeline = []
         # #130: whether this page shows the "low confidence" and/or
         # "unconfirmed" badges at all - person.html's own legend paragraph
         # only earns its place on a page that actually carries one of them
@@ -10740,8 +10772,6 @@ class _SiteBuilder:
         # family came from", "Who overlapped", the family explorer) are gone
         # from the page; a Charts page of its own is the place for charts.
         family_tree = self._person_family_tree(pid, page_dir)
-        # Where the person lived: the place strip beside the timeline.
-        lived = self._person_places_lived(pid, page_dir)
 
         ctx = {
             'display_id': fmt_id_display(pid), 'name': name,
@@ -10779,10 +10809,7 @@ class _SiteBuilder:
             'alt_labelled': [a for a in alt_names if a.split(' ', 1)[0] in ('né', 'née', 'later')],
             'alt_plain': [a for a in alt_names if a.split(' ', 1)[0] not in ('né', 'née', 'later')],
             'given': _invite_name(name),
-            # A strip of places is something known: a person known only
-            # from censuses is not "almost nothing".
-            'thin': not (biography_html or stories_html or lived
-                         or any(g['entries'] for g in timeline)),
+            'thin': thin,
             'last_updated': self._person_last_reviewed(pid),
             'last_updated_long': _long_date(self._person_last_reviewed(pid)),
             'burial_visit': self._burial_visit(pid, page_dir),
@@ -11386,8 +11413,8 @@ class _SiteBuilder:
         """Alternate-name lines and editorial tag pills for the page header, read
         from the person `.md` front-matter (the index carries neither). Names come
         from `name_at_birth` (né/née), `married_name` (later), and the
-        `also_known_as` / `name_variants` lists; tags from `tags`. Only non-redacted
-        curated people get a page, so no living person's aliases surface; a
+        `also_known_as` / `name_variants` lists; tags from `tags`. Only people the
+        build may show get a page, so no living person's aliases surface; a
         `restricted` name variant (e.g. a deadname) is still dropped in standalone."""
         row = self.person_meta.get(pid)
         if not row:
@@ -12666,7 +12693,7 @@ class _SiteBuilder:
         with a page whose record says `living: false`. A living or unknown
         person never gets one, not even in the private preview; a shared
         build has already left out the restricted and by-request (`placed`
-        holds only people it shows), and a stub has no page."""
+        holds only people it shows)."""
         meta = self.person_meta.get(pid)
         return (pid in self.person_pages and meta is not None
                 and (meta['living'] or '') == 'false')
@@ -13360,7 +13387,18 @@ class _SiteBuilder:
         return family_life_events(
             self.conn, pid, include_parked=self.linked, person_ok=person_ok,
             claim_ok=claim_ok, edge_ok=edge_ok, cache=self._vital_subjects,
-            kin=self._family_kin, obtained=self._source_obtained)
+            kin=self._family_kin, obtained=self._source_obtained,
+            family=self._close_family(pid))
+
+    def _close_family(self, pid: str) -> dict:
+        """`_lib.close_family` for one person under this build's privacy
+        tests (`_family_filters`), read once a build: the family sentences
+        and the timeline's family rows both ask for it."""
+        if pid not in self._close_family_memo:
+            person_ok, _claim_ok, edge_ok = self._family_filters()
+            self._close_family_memo[pid] = close_family(
+                self.conn, pid, person_ok=person_ok, edge_ok=edge_ok, kin=self._family_kin)
+        return self._close_family_memo[pid]
 
     def _family_filters(self) -> tuple:
         """This build's privacy tests for the close family, as
@@ -13382,6 +13420,14 @@ class _SiteBuilder:
                         and self._claim_verdicts.get(row['id']) != CLAIM_WITHHELD)
 
             def edge_ok(person_id, rel, other_id, claim_id) -> bool:
+                # The answer depends only on the tie and its claim, and
+                # every page asks about the same ties again: kept per build.
+                key = (person_id, rel, other_id, claim_id)
+                if key not in self._edge_ok_memo:
+                    self._edge_ok_memo[key] = edge_test(person_id, other_id, claim_id)
+                return self._edge_ok_memo[key]
+
+            def edge_test(person_id, other_id, claim_id) -> bool:
                 if self._pid_is_restricted(person_id) or self._pid_is_restricted(other_id):
                     return False
                 row = (self.conn.execute(
@@ -13918,8 +13964,9 @@ class _SiteBuilder:
                     continue
                 meta = self.person_meta.get(oid)
                 if not self.linked:
-                    # A stub (no meta row) has no page and no known living
-                    # status; skip rather than emit a raw P-id chip.
+                    # A person with no record (no meta row) has no page and
+                    # no known living status; skip rather than emit a raw
+                    # P-id chip.
                     if meta is None:
                         continue
                     if self._person_is_redacted(meta):
@@ -14008,9 +14055,9 @@ class _SiteBuilder:
         Returns one Markup per sentence, in a fixed order (parents,
         brothers and sisters, marriages, children, stepchildren), or an
         empty list."""
+        family = self._close_family(pid)
         person_ok, _claim_ok, edge_ok = self._family_filters()
         kin = self._family_kin
-        family = close_family(self.conn, pid, person_ok=person_ok, edge_ok=edge_ok, kin=kin)
         row = self.person_meta.get(pid)
         sex = ((row['sex'] if row is not None else '') or '').strip().upper()
 
@@ -18036,9 +18083,8 @@ class _SiteBuilder:
         unknown, restricted, by-request, merged away, or not in the archive:
         `_question_person_withheld`), a source in `refs:` has no page, a ref
         is not an ID, or its heading names a withheld person or record in any
-        link form. A person who has died and is not private but has no page
-        of their own (a stub) is named in plain words, as every other page
-        names them: open questions are mostly about exactly those thinly
+        link form. Everyone else it names is linked to their page, stubs
+        included: open questions are mostly about exactly those thinly
         recorded ancestors. Only the heading and the people and sources in
         `refs:` are published: the working answer, its basis and `context:`
         never are. Each question held back gets one build line naming it and
@@ -19218,7 +19264,7 @@ class _SiteBuilder:
         if shown in self.person_pages:
             url = _rel_href(self.persons_dir / _page_filename(shown), page_dir)
         return {'p_id': display, 'name': meta['name'] or display, 'sex': meta['sex'],
-                'vitals': self._person_vitals(shown), 'url': url,
+                'vitals': dict(self._vitals_cached(shown)), 'url': url,
                 'photo': self._profile_photo_href(shown, page_dir)}
 
     def _tree_relationship_rows(self, pid: str, rel: str) -> list:
@@ -19279,8 +19325,8 @@ class _SiteBuilder:
         dates, sex, photo or link, and the walk carries on through them, so a
         dead grandchild still shows. Anyone left out (a possible child, or
         anyone restricted or by-request) is dropped with everyone reached
-        only through them. A stub (a dead person with no page) is an
-        unlinked name, so the line is not cut at every uncurated ancestor."""
+        only through them. A dead person with no page is an unlinked
+        name, so the line is not cut at them."""
         rel = 'parent' if mode == 'ancestors' else 'child'
         order = [seed]
         seen = {seed}       # in the data: walked, or a one-hop leaf
@@ -19520,7 +19566,7 @@ class _SiteBuilder:
         # surname lets the fan put given names and surname on two lines.
         return {'name': meta['name'] or fmt_id_display(pid), 'url': url,
                 'redacted': False, 'surname': meta['surname'],
-                'dates': self._person_vitals(pid), 'pid': pid}
+                'dates': dict(self._vitals_cached(pid)), 'pid': pid}
 
     def _ancestor_couple_evidence(self, pid1: str, pid2: str) -> str | None:
         """Marriage evidence between two ancestors, for `_build_ahnentafel`'s
@@ -21894,8 +21940,7 @@ class _SiteBuilder:
 
     def _calendar_event_entry(self, ev: dict, page_dir: Path) -> dict:
         """One calendar line: the date in words, what happened, and who -
-        each person linked to their page when this site has one (a stub's
-        name is plain text), through the same `_person_link` every page uses."""
+        each person linked to their page when this site has one, through the same `_person_link` every page uses."""
         month_name = _MONTH_NAMES[ev['month'] - 1]
         date = (f"{ev['day']} {month_name} {ev['year']}" if ev['day']
                 else f"{month_name} {ev['year']}")

@@ -173,13 +173,18 @@
   {%- if person.stories_html or person.written_stories or person.newspaper_stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
   {%- if person.family_tree or person.family %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}
   {%- elif person.shared_records %}{% set _ = menu.append(('shared-records', 'Family')) %}{% endif %}
-  {%- set _ = menu.append(('records', 'Records')) %}
+  {%- set has_records = person.sources or person.set_aside or person.set_aside_only or workbench %}
+  {%- if has_records %}{% set _ = menu.append(('records', 'Records')) %}{% endif %}
   {%- if person.research_html %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
   {%- if menu | length > 2 %}
   <nav class="page-menu" aria-label="On this page">{% for anchor, label in menu %}<a href="#{{ anchor }}">{{ label }}</a>{% endfor %}</nav>
   {%- endif %}
 
+  {#- A section with nothing in it is left out, heading and all (#606): a
+      page with no dated record and no place has no "Life at a glance". -#}
+  {% if person.timeline or person.lived or workbench %}
   <h2 id="timeline">Life at a glance</h2>
+  {% endif %}
   {% if person.has_qa_badges %}
   {#- One note for the labels a fact on this page carries, and only those
       (`qa_labels`, site.py): a page with one low-confidence fact explains
@@ -243,7 +248,7 @@
       </ul>
     {% endfor %}
   </div>
-  {% elif not person.lived %}
+  {% elif not person.lived and workbench %}
   <p class="empty">No dated events recorded yet.</p>
   {% endif %}
   {% if person.lived or person.timeline %}</div>{% endif %}
@@ -575,7 +580,9 @@
   </ul>
   {% endif %}
 
+  {% if has_records %}
   <h2 id="records">Sources</h2>
+  {% endif %}
   {% if person.set_aside %}
   {#- The versions the owner weighed and set aside (#705). With script, a
       filter shows them under their record in this list; without, they
@@ -590,7 +597,7 @@
     {% for s in person.sources %}<li id="fn-{{ s.num }}">{{ s.html }}{% if s.set_aside %}
       <ul class="set-aside-rows">{% for item in s.set_aside %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}</li>{% endfor %}
   </ol>
-  {% elif not person.set_aside %}
+  {% elif not person.set_aside and workbench %}
   <p class="empty">No sources cite this person yet.</p>
   {% endif %}
   {% if person.set_aside_only %}

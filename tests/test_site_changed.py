@@ -51,6 +51,7 @@ MARRIAGE_1898 = 'sources/vital-record/calvin-hartley-marriage-1898_s-fb2345678c.
 CENSUS_1880 = 'sources/census/1880-census-fairview-hartley-household_s-4f5f215e60.md'
 OBITUARY_1948 = 'sources/newspaper/fairview-gazette-hartley-obituary-1948_s-vme3hhkdm1.md'
 HOME = 'notes/home.md'
+LODGE_ROSTER = 'sources/other/hartley-lodge-roster_s-3m7k9n2p4q.md'
 PORTRAIT = 'sources/photos/thomas-hartley-studio-portrait_s-a4pr5tpsmt.md'
 
 
@@ -235,6 +236,18 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.changed_build()
         self.assert_matches_full()
 
+    def test_a_stub_page_follows_a_quick_build(self) -> None:
+        """Calvin is a stub with his own page; a corrected wedding date
+        reaches it in a quick build, as it would a curated person's."""
+        page = self.out / 'persons' / 'p-fa7541e871.html'
+        self.assertTrue(page.is_file())
+        self.edit(MARRIAGE_1898, 'date: 1898-04-22', 'date: 1898-04-23')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertIn('p:p-fa7541e871', result['rebuilt'])
+        self.assertIn('23 April 1898', page.read_text(encoding='utf-8'))
+        self.assert_matches_full()
+
     def test_biography_edited(self) -> None:
         self.edit(THOMAS, '# Thomas Edward Hartley\n', '# Thomas Edward Hartley\n\nHe kept bees.\n')
         result = self.changed_build()
@@ -246,7 +259,9 @@ class TestChangedBuildBattery(_ArchiveCase):
                   'Transcribed from a photocopy of the register page, checked twice.')
         result = self.changed_build()
         self.assert_targeted(result)
-        self.assertLess(len(result['rebuilt']), 15)
+        # The source page and the pages that cite it (Calvin, Harriet and
+        # their family, stubs included), never the whole site.
+        self.assertLess(len(result['rebuilt']), 30)
         self.assert_matches_full()
 
     def test_home_page_edited(self) -> None:
@@ -299,11 +314,23 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assertIn('s:s-zz11111111', result['rebuilt'])
         self.assert_matches_full()
     def test_source_deleted(self) -> None:
-        (self.root / MARRIAGE_1898).unlink()
+        (self.root / LODGE_ROSTER).unlink()
         result = self.changed_build()
         self.assert_targeted(result)
         self.assert_matches_full()
+        self.assertFalse((self.out / 'sources' / 's-3m7k9n2p4q.html').exists())
+
+    def test_deleting_the_only_marriage_record_ends_its_family_page(self) -> None:
+        """Calvin and Harriet both have pages, so their marriage has a family
+        page; with its one record gone the page goes, and pages not rebuilt
+        could still link to it, so every page is built."""
+        family = self.out / 'families' / 'p-8h9jkambne_p-fa7541e871.html'
+        self.assertTrue(family.is_file())
+        (self.root / MARRIAGE_1898).unlink()
+        self.assert_full(self.changed_build())
+        self.assert_matches_full()
         self.assertFalse((self.out / 'sources' / 's-fb2345678c.html').exists())
+        self.assertFalse(family.exists())
     def test_source_file_renamed(self) -> None:
         old = self.root / MARRIAGE_1898
         old.rename(old.with_name('calvin-harriet-marriage_s-fb2345678c.md'))

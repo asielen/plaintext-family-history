@@ -6665,7 +6665,7 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
                     f'`fha photoindex publish {path} --remove --related "{old_code}"` '
                     f'and `fha photoindex publish {path} --related <right code>`.'))
     # A RELATED: record is a home only when the shared site builds its page
-    # (a stub or a connection has none). Asked only for a marked photo that
+    # (a living or private person has none). Asked only for a marked photo that
     # has no other place, and the site's own build only then (`_site_pages`).
     needs = [g for g in groups.values()
              if g['publish'] and not g['source'] and not g['people'] and g['related']]
@@ -6688,7 +6688,7 @@ def _check_site_photo_marks(registry: Registry, findings: list[Finding]) -> None
         findings.append(Finding('W', 'W194', _photo_finding_path(registry, path),
             f'The photo {path} is marked for the family site but has no place on it: nobody '
             'is tagged in it, and it is not tied to a listed album or to a person, event or place '
-            'whose page the shared site builds (a stub or a private record has none). '
+            'whose page the shared site builds (someone living or private has none). '
             'Give it one with `fha photoindex tag-person`, `fha photoindex publish '
             '--related <code>` or `--album <name>` (an album the site shows is listed in '
             'fha.yaml under `site: albums:`), or take the mark off with '
@@ -6748,7 +6748,7 @@ def _related_has_page(registry: Registry, target: str, pages, private: set[str],
         if pages is not None:
             return pid in pages['persons']
         meta = registry.person_meta.get(pid)
-        return (isinstance(meta, dict) and str(meta.get('tier') or '') == 'curated'
+        return (isinstance(meta, dict)
                 and not meta.get('merged_into') and not _private_person(meta))
     if target.startswith('e-'):
         if pages is not None:
@@ -6972,13 +6972,13 @@ def _check_hand_picked_related(registry: Registry, findings: list[Finding],
 
     # Only writing on a page the shared site builds: the site's own rules
     # when it has been asked, else read from the records (a living,
-    # unknown, restricted or merged-away person, or a stub, has no page; nor
+    # unknown, restricted or merged-away person has no page, stub or curated; nor
     # a restricted event or one about a private person, or a restricted place).
     def person_has_page(pid: str, pages) -> bool:
         if pages is not None:
             return normalize_id(pid) in pages['persons']
         meta = registry.person_meta.get(pid)
-        return (isinstance(meta, dict) and str(meta.get('tier') or '') == 'curated'
+        return (isinstance(meta, dict)
                 and not meta.get('merged_into') and not _private_person(meta))
 
     def event_has_page(event, pages) -> bool:
