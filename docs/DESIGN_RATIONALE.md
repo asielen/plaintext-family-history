@@ -728,3 +728,16 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 - **The stored form everywhere, with the "How to read the dates" page beside it.** It asks every relative to learn a notation to read a birth year, and the explanation is a click away from the fact it explains.
 - **The four additions in `_lib.humanize_edtf` itself.** They would rewrite the archive's own generated pages (`fha views places` writes a place's "Through the years" with that reader), which the owner reads and edits beside his records, for no gain to him: he reads the stored form fluently. The site's wording can be fuller than the archive's ("on or after 30 September 1880" where a view says "after 30 September 1880") but never says a different date, and every other date it leaves to the shared reader, so the two do not drift apart.
+
+## 36. A page's words come before its charts
+
+**The rule.** The person, family map and gallery pages list their chart and map scripts (D3, topojson-client, the world outline, the swarm and map drawings) as `<script type="fha/lazy">` tags. `vendor/fha-site.js`, which every page loads, adds them in the order listed when a section they draw comes within a screen of view, or once the page has finished loading and the browser is idle. The stylesheet ships as written, comments and all.
+
+**Why.** Those scripts are about 450 KB, three times the stylesheet. Loaded with the page, they share a slow line with the stylesheet, which holds every word off the screen until it arrives: a person page at 400 kbit/s stays blank for about eleven seconds instead of five. `defer` changes when a script runs, not when it downloads. A browser does not fetch a script of a type it does not know, so the words paint first, and plain script tags added later still work from `file://`. Loading on idle as well as on approach means a chart is drawn before most readers reach it or print, without their doing anything.
+
+**Rejected.**
+
+- **`defer` or `async` alone.** Both still download at once and compete with the stylesheet.
+- **Loading the charts only when scrolled to.** A reader who prints straight away would get the lists, not the charts.
+- **A module loader or `import()`.** Module scripts are refused from `file://`, where a USB-stick copy of the site lives.
+- **Stripping the stylesheet's comments as it is copied.** It would save a quarter of its size, but the copy on a shared site is the only explanation of its rules a future reader with just that site would have.

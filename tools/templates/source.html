@@ -250,7 +250,7 @@
       </figure>
     </li>{% else %}<li{% if not f.thumb_href %} class="file-text"{% endif %}>
       {% if f.thumb_href %}
-      <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.thumb_href }}" alt="{{ source.title }}{% if f.kind %} ({{ f.kind | lower }}){% endif %}" loading="lazy"></a>
+      <a href="{{ f.link_href }}" target="_blank" rel="noopener"><img class="thumb" src="{{ f.thumb_href }}"{% if f.tile_size %} width="{{ f.tile_size[0] }}" height="{{ f.tile_size[1] }}"{% endif %} alt="{{ source.title }}{% if f.kind %} ({{ f.kind | lower }}){% endif %}" loading="lazy"></a>
       <span>{{ f.label }}</span>
       <a class="full-size-link" href="{{ f.link_href }}" target="_blank" rel="noopener">full size</a>
       {% elif f.link_href %}<a href="{{ f.link_href }}" target="_blank" rel="noopener">{{ f.label }}</a>

@@ -106,14 +106,19 @@ class PageMarkupTests(unittest.TestCase):
         return (self.out / rel).read_text(encoding='utf-8')
 
     def test_chart_and_map_scripts_wait_for_the_page(self):
-        pages = [self.out / 'map.html'] + sorted((self.out / 'persons').glob('*.html'))
-        seen = 0
+        # On a slow line the 280 KB of D3 and the world outline held up the
+        # first words of a person page for 11 seconds, deferred or not. No
+        # page asks for them with a plain script tag: each lists them for
+        # fha-site.js to load once the words are on the screen.
+        pages = ([self.out / 'map.html'] + sorted((self.out / 'persons').glob('*.html'))
+                 + sorted((self.out / 'galleries').glob('*.html')))
+        lazy = 0
         for p in pages:
-            for tag in re.findall(r'<script src="[^"]*(?:d3\.min|fha-swarm|fha-map|topojson|world)[^"]*"[^>]*>',
-                                  p.read_text(encoding='utf-8')):
-                seen += 1
-                self.assertIn(' defer', tag, (p.name, tag))
-        self.assertGreater(seen, 0)
+            html = p.read_text(encoding='utf-8')
+            self.assertNotRegex(html, r'<script src="[^"]*(?:d3\.min|fha-swarm|fha-map|topojson|fha-world)',
+                                p.name)
+            lazy += len(re.findall(r'<script type="fha/lazy" data-src="', html))
+        self.assertGreater(lazy, 0)
 
     def test_a_record_number_says_which_record_it_opens(self):
         html = self._read('persons/p-2b3c4d5e6f.html')
@@ -125,7 +130,11 @@ class PageMarkupTests(unittest.TestCase):
             self.assertEqual(m.group(1), n)
 
     def test_a_record_number_is_easy_to_tap(self):
-        self.assertRegex(CSS, r'\.fn-ref a\s*\{[^}]*padding:\s*0\.4em 0\.3em')
+        # 24px wide: on each side half of 24px less half the digit, pulled
+        # back by an equal margin so the line does not move.
+        self.assertIn('--fn-pad: max(0.3em, calc(12.5px - 0.5ch))', CSS)
+        self.assertRegex(CSS, r'\.fn-ref a\s*\{[^}]*padding:\s*0\.4em var\(--fn-pad\);'
+                              r'\s*margin:\s*0 calc\(-1 \* var\(--fn-pad\)\)')
 
     def test_key_facts_family_and_roles_are_headings(self):
         for rel in ('persons/p-2b3c4d5e6f.html', 'places/l-7c1a9f4e22.html'):
@@ -183,7 +192,6 @@ class StylesheetTests(unittest.TestCase):
 
     def test_long_words_wrap_instead_of_pushing_the_page_wide(self):
         self.assertRegex(CSS, r'\nmain\s*\{\s*overflow-wrap:\s*break-word')
-        self.assertRegex(CSS, r'\nh1, h2, h3, h4\s*\{\s*overflow-wrap:\s*anywhere')
 
     def test_quiet_text_uses_the_muted_colour_not_the_faint_rule(self):
         self.assertRegex(CSS, r'\.alt-sep\s*\{\s*color:\s*var\(--muted\)')

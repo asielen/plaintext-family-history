@@ -623,16 +623,21 @@
   {%- endif %}
 </article>{% if person.has_play %}
 {% include "_recording_script.html" %}{% endif %}
+{#- The bubble chart and the life map draw with D3 and the world outline,
+    the biggest files on the page. They wait for the page's words and load
+    when their section nears the screen or once the page is idle
+    (vendor/fha-site.js), so a slow line shows the person first. -#}
+{%- set near = '.swarm, .person-map' %}
 {%- if person.shared_records or person.life_map %}
-<script src="{{ root_prefix }}/vendor/d3.min.js" defer></script>
+<script type="fha/lazy" data-src="{{ root_prefix }}/vendor/d3.min.js" data-near="{{ near }}"></script>
 {%- endif %}
 {%- if person.shared_records %}
-<script src="{{ root_prefix }}/vendor/fha-swarm.js" defer></script>
+<script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-swarm.js" data-near="{{ near }}"></script>
 {%- endif %}
 {%- if person.life_map %}
-<script src="{{ root_prefix }}/vendor/topojson-client.min.js" defer></script>
-<script src="{{ root_prefix }}/vendor/fha-world.js" defer></script>
-<script src="{{ root_prefix }}/vendor/fha-map.js" defer></script>
+<script type="fha/lazy" data-src="{{ root_prefix }}/vendor/topojson-client.min.js" data-near="{{ near }}"></script>
+<script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-world.js" data-near="{{ near }}"></script>
+<script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-map.js" data-near="{{ near }}"></script>
 {%- endif %}
 {%- if person.fact_notes or person.set_aside %}
 <script src="{{ root_prefix }}/vendor/fha-facts.js" defer></script>

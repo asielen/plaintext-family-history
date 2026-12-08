@@ -327,7 +327,9 @@ class PageTests(_Base):
         self.claim('c-aaaaaaaaaa', 'residence', [THOMAS], FAIRVIEW)
         self.build()
         page = self.page()
-        srcs = re.findall(r'<script[^>]*\bsrc="([^"]+)"', page)
+        # The map's scripts wait for the page's words (`data-src`, added by
+        # fha-site.js), in this order; the site's own scripts load as usual.
+        srcs = re.findall(r'<script[^>]*\b(?:data-)?src="([^"]+)"', page)
         wanted = ['./vendor/d3.min.js', './vendor/topojson-client.min.js',
                   './vendor/fha-world.js', './vendor/fha-map.js']
         self.assertEqual([s for s in srcs if s in wanted], wanted, 'loaded in this order')

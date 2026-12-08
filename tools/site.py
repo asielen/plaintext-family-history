@@ -1475,7 +1475,12 @@ def _inline_html(text: str, render_token) -> str:
         pos = m.end()
         out.append(rendered)
     out.append(_escape(_scrub_internal_encoding(text[pos:])))
-    return ''.join(out)
+    # Two record numbers side by side ("[c-a] [c-b]") read "3,6", as in Key
+    # facts, so the stylesheet can space their tap targets apart.
+    return _FN_RUN_RE.sub(r'\1<sup class="fn-sep">,</sup>', ''.join(out))
+
+
+_FN_RUN_RE = re.compile(r'(<sup class="fn-ref"><a [^>]*>[^<]*</a></sup>)[ \t]+(?=<sup class="fn-ref">)')
 
 
 # A claim's value can link a record: "clerk for [[p-…|John Smith]]" (#668).
@@ -5957,9 +5962,11 @@ def _stat_century(year: int) -> str:
 
 def _stats_bar_svg(rows: list[tuple[str, int]], max_value: int, title: str,
                    unit: str = '') -> str:
-    """A small horizontal bar chart as inline SVG: no script, colours from
-    `currentColor` and the `--accent` token only, so it follows the site's
-    light and dark themes and prints in black and white. `rows` is
+    """A small horizontal bar chart as inline SVG: no script, words in
+    `currentColor` and bars in a quiet grey (`.stats-bar`, the
+    `--rule-strong` token in styles.css; red is kept for links and
+    conflicts), so it follows the site's light and dark themes and prints in
+    black and white. `rows` is
     (label, number); the same numbers also go in a table beside it, for screen
     readers and print. Deterministic: a rebuild writes the same bytes."""
     if not rows:
@@ -5977,8 +5984,8 @@ def _stats_bar_svg(rows: list[tuple[str, int]], max_value: int, title: str,
         parts.append(
             f'<text x="{label_w - 8}" y="{y + 17}" text-anchor="end" fill="currentColor" '
             f'font-size="13">{_escape(label)}</text>'
-            f'<rect x="{label_w}" y="{y + 3}" width="{w}" height="{row_h - 8}" '
-            f'fill="var(--accent, currentColor)"/>'
+            f'<rect class="stats-bar" x="{label_w}" y="{y + 3}" width="{w}" height="{row_h - 8}" '
+            f'fill="currentColor" fill-opacity="0.35"/>'
             f'<text x="{label_w + w + 6}" y="{y + 17}" fill="currentColor" '
             f'font-size="13">{value}{_escape(unit)}</text>')
     parts.append('</svg>')
@@ -9644,8 +9651,20 @@ class _SiteBuilder:
         role_note = _role_note(role, copy, date_edtf, shared=True)   # standalone only
         if self._derive(resolved, dest):
             href = _rel_href(dest, page_dir)
+            # `tile_size`: the size the Files list draws the picture (inside
+            # 160px, 10rem), so the list keeps its place while it loads. Only
+            # the header is read; making the web copy already gave Pillow's
+            # size warning, so it is not given twice.
+            limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
+            try:
+                size = _picture_size(resolved)
+            finally:
+                Image.MAX_IMAGE_PIXELS = limit
+            if size:
+                scale = min(1.0, 160 / max(size))
+                size = (max(1, round(size[0] * scale)), max(1, round(size[1] * scale)))
             return {'label': Path(asset_rel).name, 'note': role_note,
-                    'link_href': href, 'thumb_href': href}
+                    'link_href': href, 'thumb_href': href, 'tile_size': size}
         self.messages.append(f'WARNING: could not build a web image for {asset_rel} (skipped, build continues)')
         return {'label': Path(asset_rel).name, 'note': _with_role_note('image could not be processed', role_note),
                 'link_href': None, 'thumb_href': None}
@@ -11071,8 +11090,9 @@ class _SiteBuilder:
                 'kind': g['kind'], 'icon': g['icon'],
                 'years': _role_years_words(g['dates']),
                 'detail': self._markup(self._value_html(g['words'], page_dir)) if g['words'] else '',
-                'source_html': self._markup(' '.join(
-                    self._cite_claim(cid, sid, page_dir) for sid, cid in g['cites'])),
+                # Numbers side by side read "3,6", as in Key facts.
+                'source_html': self._markup('<sup class="fn-sep">,</sup>'.join(
+                    c for c in (self._cite_claim(cid, sid, page_dir) for sid, cid in g['cites']) if c)),
                 'sort': (lo is None, lo or 0, g['first']),
             })
         out.sort(key=lambda row: row['sort'])
@@ -13519,7 +13539,9 @@ class _SiteBuilder:
             sid = self._claim_source(cid)
             if sid and sid in self.source_meta and sid not in cited:
                 cited.append(sid)
-        cites = ' '.join(self._source_link(sid, page_dir) for sid in cited)
+        # Numbers side by side read "3,6", as in Key facts.
+        cites = '<sup class="fn-sep">,</sup>'.join(
+            c for c in (self._source_link(sid, page_dir) for sid in cited) if c)
         lows = [self.conn.execute('SELECT confidence FROM claims WHERE id = ?',
                                   (cid,)).fetchone() for cid in view.claims]
         all_low = bool(lows) and all(r is not None and r['confidence'] == 'low' for r in lows)
