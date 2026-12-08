@@ -702,6 +702,27 @@ _DERIVATIVE_MAX_PX = 1200
 _PROFILE_MAX_PX = 512
 _FACE_MAX_PX = 128   # a face crop is portrait-sized at most (calendar, trees)
 
+# A person with no photo gets one of five ready-drawn pictures on their page,
+# in the version for a man, a woman, or a person whose sex is not recorded
+# (design/placeholders/{design}-{version}.svg). The order is fixed: the
+# pictures were drawn and picked against it, so reordering it would give every
+# person in every archive a different picture.
+_PLACEHOLDER_DESIGNS = ('map', 'astrolabe', 'silhouette', 'theatre', 'hoop')
+
+
+def placeholder_picture(person_id: str, sex: str | None) -> str:
+    """Which picture a person with no photo gets: a file stem such as
+    'hoop-female'. The design comes from the SHA-1 of the person's ID, so
+    across a family it looks random while one person gets the same picture on
+    every build and every machine. `sex` is the record's `sex:` (SPEC §9,
+    M | F | intersex | unknown): M and F pick the man's and woman's versions,
+    and anything else, or nothing, the unfinished one drawn for a sex not
+    recorded. The ID is lowercased first, since IDs match without regard to
+    case (SPEC §10)."""
+    key = {'M': 'male', 'F': 'female'}.get(str(sex or '').strip().upper(), 'unknown')
+    n = int(hashlib.sha1(person_id.strip().lower().encode('utf-8')).hexdigest(), 16)
+    return f'{_PLACEHOLDER_DESIGNS[n % len(_PLACEHOLDER_DESIGNS)]}-{key}'
+
 # Saved web pictures (`_DerivativeCache`). Making a derivative means decoding the
 # full-size original - a 100 MB TIFF scan takes seconds - and the result depends
 # only on the original's bytes and the recipe below, so a rebuild reuses the copy
@@ -6933,6 +6954,8 @@ class _SiteBuilder:
         # lookup + derivative) and reused across their page and every tree node
         # they appear in. Value: the publishable image file, or None.
         self._profile_photo_cache: dict[str, Path | None] = {}
+        # Each placeholder picture copied into assets/ once (`_placeholder_href`).
+        self._placeholder_files: dict[str, Path | None] = {}
         # Who shows a face cut from a group photo, and which photo's source
         # to name under it (`_resolve_face_photo`).
         self._face_photo_source: dict[str, str | None] = {}
@@ -10274,6 +10297,9 @@ class _SiteBuilder:
             'alt_names': alt_names, 'tags': tags,
             'portrait': self._profile_photo_href(pid, page_dir),
             'portrait_note': self._portrait_note(pid, page_dir),
+            # No portrait: one of the ready-drawn pictures in its place.
+            'placeholder': (None if self._profile_photo_file(pid) is not None
+                            else self._placeholder_href(pid, page_dir)),
             # The workbench keeps the strip for its "+ add" links; every
             # page says the family in sentences.
             'family_strip': (self._person_family_strip(pid, page_dir)
@@ -15958,6 +15984,43 @@ class _SiteBuilder:
         f = self._profile_photo_file(pid)
         return self._asset_href(f, page_dir) if f else None
 
+    def _placeholder_href(self, pid: str, page_dir: Path) -> str | None:
+        """Ida Mae Castle has no photo, so her page shows a ready-drawn
+        picture where her portrait would be (`placeholder_picture`). Only
+        when there is no portrait: the caller asks after `_profile_photo_href`
+        comes back empty.
+
+        The version follows her recorded sex, except where a shared build
+        withholds the person (living, unknown or private), which gets the
+        version for a sex not recorded, so the picture tells no more than the
+        page does. The file is copied into assets/placeholders/ the first time
+        a page uses it, so the site holds only the pictures it shows, and is
+        linked as an image rather than inlined, so the ids inside one SVG
+        cannot clash with another's on the page. None when the picture is
+        missing from the tools (the page then keeps its "No photo yet" box)."""
+        meta = self.person_meta.get(pid)
+        sex = meta['sex'] if meta is not None else None
+        if meta is None or (not self.linked and self._person_is_redacted(meta)):
+            sex = None
+        stem = placeholder_picture(pid, sex)
+
+        def copy() -> Path | None:
+            src = Path(__file__).resolve().parent.parent / 'design' / 'placeholders' / f'{stem}.svg'
+            dest = self.assets_dir / 'placeholders' / src.name
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+            except OSError as e:
+                self.messages.append(
+                    f'WARNING: could not copy the picture {src.name} for people with no '
+                    f'photo ({e}); their pages say "No photo yet" instead. Run '
+                    '`fha update-tools` to restore the tools\' pictures.')
+                return None
+            self._note_output(dest)
+            return dest
+        dest = self._memo(self._placeholder_files, stem, copy)
+        return _rel_href(dest, page_dir) if dest else None
+
     def _resolve_asset_path(self, ref: str) -> Path | None:
         """Best-effort resolve a human-written photo reference to a file on disk:
         a path under a configured root, an archive-relative path, or a bare
@@ -20600,6 +20663,9 @@ class _SiteBuilder:
             'years': _chart_lifespan(self._vitals_cached(chosen), ' to '),
             'sentence': sentence,
             'portrait': self._profile_photo_href(chosen, page_dir),
+            # No portrait: the drawn picture the person's own page shows.
+            'placeholder': (None if self._profile_photo_file(chosen) is not None
+                            else self._placeholder_href(chosen, page_dir)),
         }
 
     def _shared_export_privacy(self) -> ExportPrivacy:
@@ -23061,11 +23127,16 @@ class _SiteBuilder:
 
     def static_files(self) -> list[str]:
         """The tools' fixed files this build copied in (`_copy_vendor`,
-        `_copy_assets`), relative to the output folder."""
+        `_copy_assets`), relative to the output folder. The drawn pictures
+        for people with no photo are not among them: the page that shows one
+        owns it (`_placeholder_href`), so it goes when no page shows it."""
         out: list[str] = []
+        placeholders = self.assets_dir / 'placeholders'
         for folder in (self.vendor_dir, self.assets_dir):
             if folder.is_dir():
                 for dirpath, _dirs, files in os.walk(folder):
+                    if Path(dirpath) == placeholders:
+                        continue
                     out.extend(_posix_rel(Path(dirpath) / n, self.out_dir) for n in files)
         return sorted(out)
 

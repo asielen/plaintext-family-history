@@ -1045,6 +1045,8 @@ a.fha-name:hover { color: var(--accent); }
 /* No portrait yet: a plain box in the same place, saying so. */
 .portrait-empty { display: flex; align-items: center; justify-content: center; text-align: center;
                   padding: var(--space-3); font-style: italic; font-size: var(--text-sm); color: var(--muted); }
+/* No photo: a ready-drawn picture in the same place, shown whole on the page. */
+.portrait-placeholder { object-fit: contain; background: none; }
 
 /* The person page's head (#606): one line of years, age and other names,
    the owner's one-sentence summary, the small heading over Key facts, an
@@ -1737,11 +1739,12 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link { display: none !important; }
   /* Things that only make sense on a screen: the "who shares records"
      bubbles (click a bubble), the links to the family group sheet and the
-     Charts page, the empty photo box, the graves page's note about its map
+     Charts page, the empty photo box and the drawn picture that stands in
+     for a photo, the graves page's note about its map
      links, and the build's own note. The foot of the sheet already names
      the page (and on a person page, when its facts were checked), so the
      cite line stays off paper too. */
-  .swarm, .ftree-links, .portrait-empty, .cite-page, .graves-map-note,
+  .swarm, .ftree-links, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
   .site-footer, .screen-only, .elsewhere,
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
