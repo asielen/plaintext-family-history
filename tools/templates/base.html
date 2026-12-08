@@ -69,6 +69,16 @@
 {% block banner %}{% endblock %}
 <main>
 {% block content %}{% endblock %}
+{#- The foot of a printed sheet, inside main so it stays with the page's
+    last lines and never lands alone on a sheet of its own (the site footer
+    is left off paper). Where the sheet came from: a page may say more (the
+    person page names the person and when the facts were last checked).
+    And because the "How to read the dates" link cannot be followed on
+    paper, the marks spelled out in one line (dates.html says the same). #}
+<div class="print-foot">
+  <p class="print-only">{% block print_note %}Printed from {{ site_title }}.{% endblock %}</p>
+  <p class="print-only print-dates">Dates: ~ means about; ? means not yet confirmed; 193X means some time in the 1930s; 1871-02/1871-03 means some time between the two; [..1920] means before 1920 and [1920..] after.</p>
+</div>
 </main>
 <footer class="site-footer">
 {% if workbench %}
@@ -80,9 +90,6 @@
 {% else %}
   <p>{{ footer_note }}</p>
 {% endif %}
-  {#- On paper only: where the sheet came from. A page may say more (the
-      person page names the person and when the facts were last checked). #}
-  <p class="print-only">{% block print_note %}Printed from {{ site_title }}.{% endblock %}</p>
   {#- One short line to the reader's legend for the marks a date can carry
       (~ ? X / [..1920]), which lives on dates.html so it is written once.
       Every page links it, because `fha site` prints a date as the record

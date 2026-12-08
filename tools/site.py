@@ -9699,6 +9699,7 @@ class _SiteBuilder:
             'thin': not (biography_html or stories_html or lived
                          or any(g['entries'] for g in timeline)),
             'last_updated': self._person_last_reviewed(pid),
+            'last_updated_long': _long_date(self._person_last_reviewed(pid)),
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
             'stories_html': self._markup(stories_html) if stories_html else None,

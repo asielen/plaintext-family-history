@@ -9,7 +9,7 @@
     <h2>{% if g.registered %}{{ g.html }}{% else %}{{ g.name }}{% endif %}</h2>
     {% if g.registered %}
     {% if g.hierarchy %}<p class="note">{{ g.hierarchy }}</p>{% endif %}
-    {% if g.coords %}<p><a href="{{ g.map_url }}">Map</a> &middot; <a href="{{ g.directions_url }}">Directions</a></p>
+    {% if g.coords %}<p class="screen-only"><a href="{{ g.map_url }}">Map</a> &middot; <a href="{{ g.directions_url }}">Directions</a></p>
     {% else %}<p class="empty">no map position recorded yet{% if workbench %} - set it on the place page{% endif %}</p>{% endif %}
     {% endif %}
     <ul class="index-list">
