@@ -739,30 +739,48 @@ class TestChangedBuildLinked(_ArchiveCase):
 
 
 class TestChangedBuildMenu(_ArchiveCase):
-    """The menu leaves out Records differ while nothing differs: when a
-    fact starts to differ, a quick build puts the link on every page, so
-    the menu is the same wherever a relative clicks."""
+    """The menu leaves out Records differ while nothing differs. When a fact
+    starts to differ, a quick build never turns itself into a full one: the
+    pages it rebuilds get the new menu, the rest wait for the next full
+    build, the pending-rebuild log keeps that (lint counts it), and the
+    build says so in plain words with the command that finishes it."""
 
     CENSUS_BIRTH = ('- value: Thomas Hartley born about 1840 in New York\n'
                     '  id: c-1b9d4e7a30\n  type: birth\n  persons:\n'
                     '    - "[[p-de957bcda1|Thomas Edward Hartley]]"\n  date: 1840~\n')
 
-    def menus(self) -> set[str]:
-        found = set()
-        for rel, data in site_files(self.out).items():
-            if rel.endswith('.html'):
-                m = re.search(rb'<nav class="site-nav".*?</nav>', data, re.S)
-                if m:
-                    nav = re.sub(rb' aria-current="page"', b'', m.group(0))
-                    found.add(re.sub(rb'href="[./]*', b'href="', nav).decode('utf-8'))
-        return found
+    def menu(self, data: bytes) -> str | None:
+        m = re.search(rb'<nav class="site-nav".*?</nav>', data, re.S)
+        if not m:
+            return None
+        nav = re.sub(rb' aria-current="page"', b'', m.group(0))
+        return re.sub(rb'href="[./]*', b'href="', nav).decode('utf-8')
 
-    def test_a_fact_that_starts_to_differ_puts_records_differ_on_every_page(self) -> None:
-        self.assertEqual(len(self.menus()), 1)
-        self.assertNotIn('Records differ', next(iter(self.menus())))
+    def test_a_fact_that_starts_to_differ_is_noted_and_its_pages_get_the_link(self) -> None:
+        menus = {self.menu(d) for r, d in site_files(self.out).items() if r.endswith('.html')}
+        menus.discard(None)
+        self.assertEqual(len(menus), 1)
+        self.assertNotIn('Records differ', next(iter(menus)))
         self.edit(CENSUS_1880, self.CENSUS_BIRTH, self.CENSUS_BIRTH.replace('1840~', '1830'))
-        self.changed_build()
-        menus = self.menus()
+        result = self.changed_build()
+        self.assert_targeted(result)
+        # Told in plain words, with the command that finishes the job.
+        self.assertIn('The menu now has "Records differ". Only the pages rebuilt this time '
+                      'show it; the others still show the old menu until the next full '
+                      'build. Run `fha site` without --changed to put it on every page.',
+                      result['notes'])
+        # Kept for the next full build, where lint counts it.
+        self.assertIn(('*', 'links'), self.pending())
+        # The pages this build wrote carry the new menu.
+        files = site_files(self.out)
+        for rel in ('records-differ.html', 'index.html', 'persons/p-de957bcda1.html',
+                    'sources/s-4f5f215e60.html'):
+            with self.subTest(rel):
+                self.assertIn('Records differ', self.menu(files[rel]))
+        # A full build puts it on every page and clears the log.
+        self.full_build()
+        menus = {self.menu(d) for r, d in site_files(self.out).items() if r.endswith('.html')}
+        menus.discard(None)
         self.assertEqual(len(menus), 1, menus)
         self.assertIn('Records differ', next(iter(menus)))
 

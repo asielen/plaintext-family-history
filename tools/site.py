@@ -24071,6 +24071,7 @@ def _site_payload(
         manifest = None
         plan = None
         how = None
+        menu_note = None
         if changed:
             manifest = site_changes.load_manifest(archive_root, out_dir)
             found = ('the index is older than the records; run `fha index` first'
@@ -24119,6 +24120,7 @@ def _site_payload(
                     # keeps the folder from being shared) link one that went.
                     plan.deferred += [(rid, site_changes.PENDING_REBUILD_PRIVACY) for rid in went]
                     plan.deferred += [(rid, 'links') for rid in came]
+                    menu_note = _menu_gained_note(manifest, after)
         except OSError as exc:
             # _reset_output raises in standalone mode if stale pages can't be removed.
             msg = (
@@ -24140,13 +24142,39 @@ def _site_payload(
                    'and the shared pages; the rest were already up to date.')
         return {'status': 'ok', 'messages': builder.messages, 'out_dir': out_dir, 'pages': pages,
                 'notes': (builder.place_notes + builder.question_notes + builder.cache_notes
-                          + ([how] if how else [])
+                          + ([how] if how else []) + ([menu_note] if menu_note else [])
                           + waiting_notes),
                 'rebuilt': None if plan is None else sorted(plan.rebuild),
                 'deferred': None if plan is None else list(plan.deferred)}
     finally:
         builder.close()
         conn.close()
+
+
+# The menu's items as a reader sees them (`site_decisions` `after:menu`).
+_MENU_LABELS = {
+    'search': 'Search', 'map': 'Map', 'questions': 'Questions', 'records_differ': 'Records differ',
+    'events': 'Events', 'photos': 'Photos', 'charts': 'Charts', 'related': 'Related',
+    'stories': 'Stories', 'whats_new': "What's new", 'statistics': 'Statistics',
+    'calendar': 'Calendar',
+}
+
+
+def _menu_gained_note(manifest: dict | None, after: dict) -> str | None:
+    """The plain line a quick build gives when the menu gained an item
+    ("Records differ" once a fact starts to differ). The menu is on every
+    page, but a quick build rebuilds only the pages its edits reach, and
+    never turns itself into a full build: the rest keep the old menu, the
+    pending-rebuild log holds the `*` `links` entry that lint counts, and
+    this line says so and how to finish. None when nothing came."""
+    before = (((manifest or {}).get('decisions') or {}).get('after:menu')) or {}
+    came = [k for k in (after.get('after:menu') or {}) if k not in before]
+    if not came:
+        return None
+    names = ' and '.join(f'"{_MENU_LABELS.get(k, k)}"' for k in came)
+    return (f'The menu now has {names}. Only the pages rebuilt this time show it; '
+            'the others still show the old menu until the next full build. Run '
+            '`fha site` without --changed to put it on every page.')
 
 
 def run_site(
