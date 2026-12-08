@@ -54,6 +54,7 @@ def _print_block(css: str) -> str:
 def _hidden_selectors(block: str) -> list[str]:
     """Every selector in a print-block rule that sets `display: none`."""
     out = []
+    block = re.sub(r'/\*.*?\*/', '', block, flags=re.S)
     for sel, body in re.findall(r'([^{}]+)\{([^}]*)\}', block):
         if re.search(r'display:\s*none', body):
             out += [s.strip() for s in sel.split(',') if s.strip()]
@@ -170,6 +171,41 @@ class PrintSiteTests(unittest.TestCase):
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'\.table-scroll\s*\{[^}]*overflow:\s*visible')
         self.assertRegex(block, r'(^|[\s,])img\s*,[^{]*\{[^}]*break-inside:\s*avoid')
+        # A photo takes at most about a third of the sheet, over the
+        # screen's own caps (an embedded photo's 30rem).
+        self.assertRegex(block, r'main img:not\(\.person-portrait\)\s*\{[^}]*max-height:\s*3\.3in !important')
+
+    def test_screen_only_parts_of_a_person_page_stay_off_paper(self):
+        # The "who shares records" bubbles say "click a bubble"; the family
+        # group sheet and Charts links lead nowhere on paper; an empty photo
+        # box is a placeholder; the build's own note means nothing to a
+        # relative, and the footer line already carries the cite line's facts.
+        hidden = _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8')))
+        for sel in ('.swarm', '.ftree-links', '.portrait-empty', 'article.person .cite-page',
+                    '.site-footer > p:not(.print-only)'):
+            self.assertIn(sel, hidden)
+        html = next(p for p in self._person_pages()
+                    if 'class="swarm"' in p.read_text(encoding='utf-8')).read_text(encoding='utf-8')
+        self.assertRegex(html, r'<div class="swarm"[^>]*>\s*<h3')     # its heading goes with it
+        self.assertIn('class="ftree-links"', html)
+
+    def test_life_at_a_glance_can_break_across_sheets(self):
+        # The grid does not split across pages, so a long timeline used to
+        # move whole to the next sheet and leave half a page empty.
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'\.glance\s*\{[^}]*display:\s*block')
+
+    def test_a_wide_family_tree_is_scaled_to_the_paper(self):
+        # A tree wider than the paper was cut at the right edge ("Har").
+        js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
+        before = js[js.index("'beforeprint'"):js.index("'afterprint'")]
+        after = js[js.index("'afterprint'"):]
+        self.assertIn(".ftree-scroll", before)
+        self.assertIn('style.zoom =', before)
+        self.assertIn("style.zoom = ''", after)
+        css = _print_block(STYLES.read_text(encoding='utf-8'))
+        m = re.search(r'PRINT_ROOT_PX = (\d+)', js)
+        self.assertRegex(css, r'html\s*\{[^}]*font-size:\s*' + m.group(1) + r'px')
 
     def test_calendar_keeps_its_all_months_heading_on_paper(self):
         # The whole year prints under "All months"; without that heading the
