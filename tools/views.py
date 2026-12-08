@@ -2166,13 +2166,16 @@ def _summary_events(conn: sqlite3.Connection, claims, ctype: str,
     loosely, not a second one. An undated claim counts only when no claim is
     dated - it cannot say which wedding it means."""
     of_type = [c for c in claims if c['type'] == ctype]
+    # Weighed over every record of the couple, dated or not, as the site's
+    # family page weighs them, so both lead with the same record.
+    order = vital_pick_order(conn, of_type)
     dated = [c for c in of_type if c['date_min']]
     if not dated:
-        return sorted(of_type, key=vital_pick_order(conn, of_type))[:1]
+        return sorted(of_type, key=order)[:1]
     groups: dict[int, list] = {}
     for c in dated:
         groups.setdefault(sum(1 for b in breaks if b and b <= c['date_min']), []).append(c)
-    return [sorted(groups[k], key=vital_pick_order(conn, groups[k]))[0] for k in sorted(groups)]
+    return [min(groups[k], key=order) for k in sorted(groups)]
 
 
 def _summary_cite(source_ids: list[str]) -> str:
@@ -4353,8 +4356,11 @@ def _build_nodes_bulk(conn: sqlite3.Connection, pids: list[str]) -> dict[str, di
         """,
         pids,
     ).fetchall() if claim_is_own_vital(conn, row['person_id'], row['id'], row['type'], subjects)]
+    seen: set[tuple[str, str]] = set()
     for row in sorted(rows, key=vital_pick_order(conn, rows)):
-        if vitals_map[row['person_id']][row['type']] is None:
+        # The first row is the pick, as on the site: never a later one.
+        if (row['person_id'], row['type']) not in seen:
+            seen.add((row['person_id'], row['type']))
             vitals_map[row['person_id']][row['type']] = row['date_edtf'] or None
 
     return {

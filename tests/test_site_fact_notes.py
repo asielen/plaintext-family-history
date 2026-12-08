@@ -481,6 +481,25 @@ class FactNotesPageTests(base._Base):
         self.assertIn('1840', years)
         self.assertNotIn('1838', (self.out / 'data' / 'chart-data.js').read_text(encoding='utf-8'))
 
+    def test_a_record_that_fits_both_versions_supports_both(self):
+        # The 1850 census's "1838/1841" fits the obituary and the 1880
+        # census alike. It counts for both, so the two censuses lead and
+        # the note says the page shows about 1840.
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.source(OBIT, 'Fairview Herald obituary', source_type='newspaper', date='1920')
+        self.dated('c-eeeeeeeeee', OBIT, '1838-03-12', '1838-03-12', '1838-03-12',
+                   confidence='low')
+        self.source(CENSUS2, '1880 census', source_type='census', date='1880')
+        self.dated('c-cccccccccc', CENSUS2, '1840~', '1839-01-01', '1841-12-31')
+        self.source(CENSUS, '1850 census', source_type='census', date='1850')
+        self.dated('c-bbbbbbbbbb', CENSUS, '1838/1841', '1838-01-01', '1841-12-31')
+        self.build()
+        page = self.person_page()
+        self.assertNotIn('1838', _fact(page, 'birth').split('fn-ref')[0])
+        self.assertIn('The page shows about 1840. Not settled yet.', _note(page, 'birth'))
+        self.assertIn('1840', re.search(r'<span class="person-years">(.*?)</span>', page).group(1))
+
     def test_the_owners_ruling_still_decides_what_the_page_shows(self):
         # He set the two censuses aside: the obituary is now the only
         # accepted version, so the page shows it, settled.

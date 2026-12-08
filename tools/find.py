@@ -3503,12 +3503,15 @@ def _sounds_like_years(conn: sqlite3.Connection, pids: list[str]) -> dict[str, s
                   AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0""",
             [*chunk, *types],
         ).fetchall()
-        # Undated records are weighed too, as on the page, then skipped.
+        # Undated records are weighed too, as on the page. The first row is
+        # the pick; when it gives no date, the next fact (a baptism for a
+        # birth) speaks instead, never another version's row.
         rows = [r for r in rows
                 if claim_is_own_vital(conn, r['person_id'], r['id'], r['type'], subjects)]
+        first: dict[tuple[str, str], str] = {}
         for r in sorted(rows, key=vital_pick_order(conn, rows)):
-            if r['date_edtf']:
-                picked.setdefault((r['person_id'], r['type']), r['date_edtf'])
+            first.setdefault((r['person_id'], r['type']), r['date_edtf'] or '')
+        picked.update({k: v for k, v in first.items() if v})
     provisional = {}
     for start in range(0, len(pids), 500):
         chunk = pids[start:start + 500]

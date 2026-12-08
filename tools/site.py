@@ -12836,7 +12836,7 @@ class _SiteBuilder:
         return family_life_events(
             self.conn, pid, include_parked=self.linked, person_ok=person_ok,
             claim_ok=claim_ok, edge_ok=edge_ok, cache=self._vital_subjects,
-            kin=self._family_kin)
+            kin=self._family_kin, obtained=self._source_obtained)
 
     def _family_filters(self) -> tuple:
         """This build's privacy tests for the close family, as
@@ -17863,8 +17863,12 @@ class _SiteBuilder:
         is the last tie-break, which keeps the committed example fixtures
         from churning between rebuilds."""
         vitals = {'birth': None, 'death': None}
+        seen: set[str] = set()
         for r in self._vital_claim_rows(pid):
-            if vitals.get(r['type']) is None:
+            # The first row is the pick; never fall through to a row of a
+            # version the page does not lead with.
+            if r['type'] not in seen:
+                seen.add(r['type'])
                 vitals[r['type']] = r['date_edtf'] or None
         return vitals
 

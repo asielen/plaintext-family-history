@@ -602,7 +602,9 @@ def _load_marriages(
     conn: sqlite3.Connection,
     is_public: 'Callable[[sqlite3.Row], bool] | None' = None,
 ) -> dict[frozenset[str], sqlite3.Row]:
-    """Accepted public-safe marriage claims keyed by spouse pair.
+    """Accepted public-safe marriage claims keyed by spouse pair: for each
+    couple, the record the site's family page and Married line lead with
+    (`_lib.vital_pick_order`), so MARR carries the same date.
 
     `is_public`, when given, rejects free-text-restricted and per-claim-restricted
     rows BEFORE the per-couple pick, so a restricted marriage claim cannot evict
@@ -610,7 +612,8 @@ def _load_marriages(
     """
     rows = conn.execute(
         f"""
-        SELECT c.id, c.type, c.date_edtf, c.place_id, c.place_text, c.source_id
+        SELECT c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.confidence,
+               c.place_id, c.place_text, c.source_id
         FROM claims c
         JOIN sources s ON s.id = c.source_id
         WHERE c.type = 'marriage' AND c.status = 'accepted'
@@ -618,14 +621,15 @@ def _load_marriages(
           AND {public_source_sql()}
         """
     ).fetchall()
-    out: dict[frozenset[str], sqlite3.Row] = {}
+    by_couple: dict[frozenset[str], list[sqlite3.Row]] = {}
     for r in rows:
         if is_public is not None and not is_public(r):
             continue
         persons = _spouse_persons_for_claim(conn, r['id'])
         if len(persons) >= 2:
-            out.setdefault(frozenset(persons), r)
-    return out
+            by_couple.setdefault(frozenset(persons), []).append(r)
+    return {key: min(group, key=vital_pick_order(conn, group))
+            for key, group in by_couple.items()}
 
 
 class _PlaceNames:

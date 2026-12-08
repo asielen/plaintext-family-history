@@ -221,7 +221,7 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 ### Which record a page leads with
 
-**The rule.** When a person's accepted records of one fact disagree, every page, chart, view and export leads with the version the records best support, counted the way "how firmly a fact is known" counts them (SPEC §8.5). The more exact date decides only between records that agree, or between versions of equal weight. The owner's ruling needs no step of its own: a record he set aside is no longer accepted.
+**The rule.** When a person's accepted records of one fact disagree, every page, chart, view and export leads with the version the records best support, counted the way "how firmly a fact is known" counts them (SPEC §8.5), with a record that fits two versions counted for both. A version that gives a date always leads one that gives only a place. The more exact date decides only between records that agree, or between versions of equal weight. The owner's ruling needs no step of its own: a record he set aside is no longer accepted.
 
 **Why.** The headline is what a relative copies down, and it sets the years under the name, the ages and the charts. The most exact record is often the weakest: an obituary's exact day written decades later, or a family story, against two censuses that agree. The page's note on the fact still lists every version.
 

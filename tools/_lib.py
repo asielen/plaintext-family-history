@@ -2530,12 +2530,15 @@ def vital_pick_order(conn: Any, rows: Any,
     The order, for one person's records of one fact:
       1. The owner's ruling: a record he disputed or superseded is not
          accepted, so callers never pass it.
-      2. The version with more evidence weight (`_version_support`, the way
+      2. A version that gives a date before one that gives only a place:
+         two records saying "Ohio" never leave the Born line undated.
+      3. The version with more evidence weight (`_version_support`, the way
          `fact_certainty` counts it). Versions are made as `fact_certainty`
          makes them: records that cannot be one event (`fha compare`'s rule,
          `same_fact_records_disagree`) are two versions, and a marriage only
-         ever shares a version with records of the same couple.
-      3. Within a version, and between versions of equal weight, the most
+         ever shares a version with records of the same couple. A record
+         that fits several versions counts toward each of them.
+      4. Within a version, and between versions of equal weight, the most
          exact record (`vital_pick_key`).
     Records with neither a date nor a place come last: they say nothing to
     show.
@@ -2595,7 +2598,20 @@ def vital_pick_order(conn: Any, rows: Any,
                 versions.append([rec])
             else:
                 home.append(rec)
-        versions.sort(key=lambda v: (-_version_support(v), vital_pick_key(v[0])))
+        # A record that fits several versions (an "1838/1841" census beside
+        # 1838 and about 1840) supports each of them, so where it happened
+        # to be filed never decides the pick.
+        def _rank(v: list) -> tuple:
+            fitting = v + [rec for w in versions if w is not v for rec in w
+                           if all(m.get('couple') == rec.get('couple')
+                                  and not same_fact_records_disagree(conn, m, rec)
+                                  for m in v)]
+            dated = any(claim_has_dates(rec.get('date_min'), rec.get('date_max'))
+                        for rec in v)
+            return (not dated, -_version_support(fitting), vital_pick_key(v[0]))
+        # A version that gives a date leads one that gives only a place, so
+        # the Born line, the years and the exports always carry the date.
+        versions = sorted(versions, key=_rank)   # not .sort(): _rank reads the list
         for n, version in enumerate(versions + [quiet]):
             for rec in version:
                 ranks[(person, rec['id'])] = n
@@ -31699,6 +31715,7 @@ def family_life_events(
     edge_ok: Callable[[str, str, str, Any], bool] | None = None,
     cache: dict | None = None,
     kin: KinshipGraph | None = None,
+    obtained: Callable[[str], str] | None = None,
 ) -> dict:
     """The person's own birth and death, and the births, marriages and deaths
     of their close family that fall inside the person's recorded life.
@@ -31713,6 +31730,10 @@ def family_life_events(
     the KinshipGraph the "half-brother" word is read from (`blood_answer`,
     the rule `fha relate` uses); a caller building many pages passes one
     built once with the same edge test, else one is built here.
+    `obtained` reads the source a derivative record was made from, for
+    weighing the records of one fact (`vital_pick_order`); a caller
+    building many pages passes one that caches, else one is made here and
+    reads each source once per call.
 
     A tie may pass through a parent `person_ok` refuses (living or unknown):
     her brother is still her brother, and that parent is never named. A
@@ -31763,6 +31784,8 @@ def family_life_events(
             out.append(r)
         return out
 
+    reader = obtained or _index_source_obtained(conn)
+
     # A dated record he accepted is picked over a parked one, however exact
     # the parked date: in his private preview the birth he accepted must not
     # hide behind an "unconfirmed" row. A dated record still comes first of
@@ -31772,7 +31795,8 @@ def family_life_events(
     def _own(person: str, ctype: str, rows: list[dict]) -> list[dict]:
         own = [r for r in rows if r['type'] == ctype
                and claim_is_own_vital(conn, person, r['id'], ctype, cache)]
-        order = vital_pick_order(conn, [r for r in own if r['status'] == 'accepted'])
+        order = vital_pick_order(conn, [r for r in own if r['status'] == 'accepted'],
+                                 obtained=reader)
         return sorted(own, key=lambda r: (_family_bound(r) is None, r['status'] != 'accepted',
                                           order(r)))
 

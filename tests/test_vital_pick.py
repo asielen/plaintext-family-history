@@ -367,80 +367,131 @@ class BestSupportedVersionTests(unittest.TestCase):
             _about_1840('c-z', CENSUS_1850, confidence='low')), 'c-z')
 
 
-def _hartley_archive(root: Path, census_status: str) -> None:
-    """Thomas Edward Hartley with two censuses (about 1840), an obituary of
-    low confidence that gives 12 March 1838, and his death in 1920."""
-    pid = 'p-de957bcda1'
+THOMAS, MARGARET = 'p-de957bcda1', 'p-cd795c61e0'
+
+
+def _claim(sid, title, kind, ctype, date, place=None, confidence='medium', status='accepted'):
+    return {'sid': sid, 'title': title, 'kind': kind, 'type': ctype, 'date': date,
+            'place': place, 'confidence': confidence, 'status': status}
+
+
+def _write_archive(root: Path, claims: list[dict]) -> None:
+    """Thomas Edward Hartley and Margaret A. Cole, with the given claims,
+    one source per `sid` (claims sharing an sid share its record). A
+    marriage names both as spouses; every other claim is Thomas's."""
     (root / 'fha.yaml').write_text('roots:\n  documents: documents\n', encoding='utf-8')
     (root / 'people').mkdir(parents=True)
-    (root / 'people' / f'hartley__thomas_edward_{pid}.md').write_text(
-        f'---\nid: {pid}\nname: Thomas Edward Hartley\nsex: M\nliving: false\n'
-        'tier: curated\ncreated: 2026-12-07\n---\n', encoding='utf-8')
-    reviewed = '  reviewed: 2026-10-04\n'
-
-    def source(sid, title, kind, claims):
-        folder = root / 'sources' / kind
+    for pid, name, sex, slug in ((THOMAS, 'Thomas Edward Hartley', 'M', 'hartley__thomas_edward'),
+                                 (MARGARET, 'Margaret A. Cole', 'F', 'cole__margaret_a')):
+        (root / 'people' / f'{slug}_{pid}.md').write_text(
+            f'---\nid: {pid}\nname: {name}\nsex: {sex}\nliving: false\n'
+            'tier: curated\ncreated: 2026-12-07\n---\n', encoding='utf-8')
+    by_source: dict[str, list[dict]] = {}
+    for c in claims:
+        by_source.setdefault(c['sid'], []).append(c)
+    n = 0
+    for sid, group in by_source.items():
+        body = ''
+        for c in group:
+            n += 1
+            persons = f'[{THOMAS}, {MARGARET}]' if c['type'] == 'marriage' else f'[{THOMAS}]'
+            body += (f'- value: Thomas {c["type"]} record\n  id: c-{n:010d}\n'
+                     f'  type: {c["type"]}\n  persons: {persons}\n'
+                     f'  status: {c["status"]}\n  reviewed: 2026-10-04\n'
+                     f'  confidence: {c["confidence"]}\n')
+            if c['date']:
+                body += f"  date: '{c['date']}'\n"
+            if c['place']:
+                body += f'  place_text: {c["place"]}\n'
+            if c['type'] == 'marriage':
+                body += f'  roles:\n    spouse: [{THOMAS}, {MARGARET}]\n'
+        folder = root / 'sources' / group[0]['kind']
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f'src_{sid}.md').write_text(
-            f'---\nid: {sid}\ntitle: {title}\nsource_type: {kind}\nsource_class: original\n'
-            f'people:\n  - "[[{pid}|Thomas Edward Hartley]]"\ncreated: 2026-12-07\n---\n\n'
-            f'## Claims\n```yaml\n{claims}```\n', encoding='utf-8')
+            f'---\nid: {sid}\ntitle: {group[0]["title"]}\nsource_type: {group[0]["kind"]}\n'
+            f'source_class: original\npeople:\n  - "[[{THOMAS}|Thomas Edward Hartley]]"\n'
+            f'created: 2026-12-07\n---\n\n## Claims\n```yaml\n{body}```\n', encoding='utf-8')
 
-    for sid, cid, title in ((CENSUS_1850, 'c-2d5g8j1k4m', '1850 census, Easton'),
-                            (CENSUS_1880, 'c-1b9d4e7a30', '1880 census, Fairview')):
-        source(sid, title, 'census',
-               f'- value: Thomas born about 1840\n  id: {cid}\n  type: birth\n'
-               f'  persons: [{pid}]\n  date: 1840~\n  status: {census_status}\n{reviewed}'
-               '  confidence: medium\n')
-    source(OBITUARY, 'Obituary of Thomas Hartley', 'newspaper',
-           f'- value: Thomas born 12 March 1838\n  id: c-0bbbbbbbbb\n  type: birth\n'
-           f'  persons: [{pid}]\n  date: 1838-03-12\n  status: accepted\n{reviewed}'
-           '  confidence: low\n'
-           f'- value: Thomas died in 1920\n  id: c-0ccccccccc\n  type: death\n'
-           f'  persons: [{pid}]\n  date: 1920\n  status: accepted\n{reviewed}'
-           '  confidence: medium\n')
+
+def _hartley_claims(census_status: str = 'accepted') -> list[dict]:
+    """Two censuses (about 1840), an obituary of low confidence that gives
+    12 March 1838, and his death in 1920."""
+    return [
+        _claim(CENSUS_1850, '1850 census, Easton', 'census', 'birth', '1840~', status=census_status),
+        _claim(CENSUS_1880, '1880 census, Fairview', 'census', 'birth', '1840~', status=census_status),
+        _claim(OBITUARY, 'Obituary of Thomas Hartley', 'newspaper', 'birth', '1838-03-12',
+               confidence='low'),
+        _claim(OBITUARY, 'Obituary of Thomas Hartley', 'newspaper', 'death', '1920'),
+    ]
 
 
 class _HartleyArchive(unittest.TestCase):
-    census_status = 'accepted'
+    claims = _hartley_claims()
 
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls._tmp.name)
-        _hartley_archive(cls.root, cls.census_status)
+        _write_archive(cls.root, cls.claims)
         with contextlib.redirect_stdout(io.StringIO()):
             result = build_index(cls.root, {'roots': {'documents': 'documents'}})
         assert result.ok, result
         cls.conn = sqlite3.connect(str(cls.root / '.cache' / 'index.sqlite'))
         cls.conn.row_factory = sqlite3.Row
-        cls.pid = cls.conn.execute('SELECT id FROM persons').fetchone()['id']
+        cls.pid = THOMAS
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.conn.close()
         cls._tmp.cleanup()
 
-    def every_surface(self) -> dict[str, str]:
-        """The birth date each surface shows for Thomas."""
+    def builder(self):
         builder = site_mod._SiteBuilder(
             self.conn, self.root, {}, self.root / '.cache' / 'site', linked=False)
         builder.prepare()
+        return builder
+
+    def every_surface(self) -> dict[str, str]:
+        """The birth date each surface shows for Thomas."""
+        builder = self.builder()
         page_dir = self.root / '.cache' / 'site' / 'persons'
         born = next(r for r in builder._person_summary(self.pid, page_dir)
                     if r['label'].startswith('Born'))
         rp = views._ReportPrivacy(self.conn, self.root)
         return {
             'person page': born['value'],
-            'chart node': builder._person_vitals(self.pid)['birth'],
-            'timeline ages': _lib.family_life_events(self.conn, self.pid)['birth']['date_edtf'],
-            'family context': _lib._cf_best(self.conn, self.pid, 'birth', {})['date_edtf'],
-            'fha views tree': views._build_nodes_bulk(self.conn, [self.pid])[self.pid]['vitals']['birth'],
-            'fha views summary': views._summary_own_vital(self.conn, self.pid, ('birth',), {})['date_edtf'],
-            'printed report': views._report_pick_vital(rp, self.pid, 'birth')['date_edtf'],
-            'gedcom': gedcom._load_vitals(self.conn, {self.pid})[(self.pid, 'birth')]['date_edtf'],
+            'chart node': builder._person_vitals(self.pid)['birth'] or '',
+            'timeline ages': _lib.family_life_events(self.conn, self.pid)['birth']['date_edtf'] or '',
+            'family context': _lib._cf_best(self.conn, self.pid, 'birth', {})['date_edtf'] or '',
+            'fha views tree': views._build_nodes_bulk(self.conn, [self.pid])[self.pid]['vitals']['birth'] or '',
+            'fha views summary': views._summary_own_vital(self.conn, self.pid, ('birth',), {})['date_edtf'] or '',
+            'printed report': views._report_pick_vital(rp, self.pid, 'birth')['date_edtf'] or '',
+            'gedcom': gedcom._load_vitals(self.conn, {self.pid})[(self.pid, 'birth')]['date_edtf'] or '',
             'find --sounds-like': find._sounds_like_years(self.conn, [self.pid])[self.pid],
         }
+
+    def every_marriage_surface(self) -> dict[str, str]:
+        """The wedding date each surface shows for Thomas and Margaret."""
+        builder = self.builder()
+        page_dir = self.root / '.cache' / 'site' / 'persons'
+        married = next(r for r in builder._person_summary(self.pid, page_dir)
+                       if r['label'].startswith('Married'))
+        rp = views._ReportPrivacy(self.conn, self.root)
+        summary = views._summary_region_body(self.conn, self.pid)
+        return {
+            'person page': married['value'],
+            'family page': builder._couple_marriage(self.pid, MARGARET, page_dir)['when'],
+            'fha views summary': next(line for line in summary.splitlines() if 'Married' in line),
+            'printed report': views._report_marriage(rp, self.pid, MARGARET)['date_edtf'] or '',
+            'gedcom': next(iter(gedcom._load_marriages(self.conn).values()))['date_edtf'] or '',
+        }
+
+    def assert_every_surface_shows(self, surfaces: dict[str, str], shown: str, never: str = ''):
+        for surface, text in surfaces.items():
+            with self.subTest(surface=surface):
+                self.assertIn(shown, text)
+                if never:
+                    self.assertNotIn(never, text)
 
 
 class EverySurfaceLeadsWithTheBestSupportedTests(_HartleyArchive):
@@ -448,10 +499,7 @@ class EverySurfaceLeadsWithTheBestSupportedTests(_HartleyArchive):
     the two censuses' about 1840 (#710)."""
 
     def test_every_surface_shows_about_1840(self):
-        for surface, shown in self.every_surface().items():
-            with self.subTest(surface=surface):
-                self.assertIn('1840', shown)
-                self.assertNotIn('1838', shown)
+        self.assert_every_surface_shows(self.every_surface(), '1840', never='1838')
 
     def test_the_gedcom_file_exports_about_1840(self):
         text = gedcom.run_gedcom(self.root, None, all_persons=True)['text']
@@ -462,12 +510,54 @@ class EverySurfaceLeadsWithTheBestSupportedTests(_HartleyArchive):
 class TheOwnersRulingStillWinsTests(_HartleyArchive):
     """He disputed both censuses: the obituary is the one accepted version
     left, and every surface shows it."""
-    census_status = 'disputed'
+    claims = _hartley_claims(census_status='disputed')
 
     def test_every_surface_shows_12_march_1838(self):
-        for surface, shown in self.every_surface().items():
-            with self.subTest(surface=surface):
-                self.assertIn('1838', shown)
+        self.assert_every_surface_shows(self.every_surface(), '1838')
+
+
+class ADatedVersionLeadsAPlaceOnlyOneTests(_HartleyArchive):
+    """Two records give only where Thomas was born, or where he married;
+    one gives the day. Every surface shows the day: a Born or Married line
+    with no date beside years under the name that have one tells two
+    stories."""
+    claims = [
+        _claim(CENSUS_1850, '1850 census, Easton', 'census', 'birth', None, place='Ohio'),
+        _claim(CENSUS_1880, '1880 census, Fairview', 'census', 'birth', None, place='Ohio'),
+        _claim(OBITUARY, 'Obituary of Thomas Hartley', 'newspaper', 'birth', '1838-03-12',
+               place='Easton, New York', confidence='low'),
+        _claim(OBITUARY, 'Obituary of Thomas Hartley', 'newspaper', 'death', '1920'),
+        _claim(REGISTER, 'Fairview church register', 'church-record', 'marriage', None,
+               place='Fairview'),
+        _claim(INDEX, 'Fairview Gazette notice', 'newspaper', 'marriage', None, place='Fairview'),
+        _claim('s-gggggggggg', 'Easton marriage notice', 'newspaper', 'marriage', '1871-02-14',
+               place='Easton'),
+    ]
+
+    def test_every_surface_shows_the_birth_date(self):
+        self.assert_every_surface_shows(self.every_surface(), '1838')
+
+    def test_every_surface_shows_the_wedding_date(self):
+        # The views summary writes the day out ("14 February 1871").
+        self.assert_every_surface_shows(self.every_marriage_surface(), '1871')
+
+
+class ARecordThatFitsTwoVersionsSupportsBothTests(_HartleyArchive):
+    """The 1850 census's "1838/1841" fits both the obituary's 12 March 1838
+    and the 1880 census's about 1840. It supports both, so the low-confidence
+    obituary never leads over two records that agree."""
+    claims = [
+        _claim(OBITUARY, 'Obituary of Thomas Hartley', 'newspaper', 'birth', '1838-03-12',
+               confidence='low'),
+        _claim(CENSUS_1880, '1880 census, Fairview', 'census', 'birth', '1840~'),
+        _claim(CENSUS_1850, '1850 census, Easton', 'census', 'birth', '1838/1841'),
+        _claim(OBITUARY, 'Obituary of Thomas Hartley', 'newspaper', 'death', '1920'),
+    ]
+
+    def test_every_surface_shows_about_1840(self):
+        surfaces = self.every_surface()
+        self.assertEqual(surfaces.pop('find --sounds-like'), 'born about 1840, died 1920')
+        self.assert_every_surface_shows(surfaces, '1840~', never='1838')
 
 
 if __name__ == '__main__':
