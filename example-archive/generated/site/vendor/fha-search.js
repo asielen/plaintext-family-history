@@ -258,8 +258,11 @@
       hits.sort(function (a, b) { return (a.total - b.total) || (a.order - b.order); });
       if (hits.length && (!spelled || hits[0].total < spelled.total)) {
         var first = hits[0];
+        // The word may be in the name only as written in full: "Bradford"
+        // in "Edith Louise (Hartley) Bradford", shown as Edith Louise Hartley.
         spelled = { total: first.total, text: typed.map(function (w, i) {
-          return (first.fixes[i] && writtenWord(first.entry.name, first.fixes[i], table)) || w;
+          return (first.fixes[i] && (writtenWord(first.entry.name, first.fixes[i], table) ||
+                                     writtenWord(first.entry.full, first.fixes[i], table))) || w;
         }).join(' ') };
       }
       return hits.map(function (h) { return h.entry; });
