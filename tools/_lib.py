@@ -2311,20 +2311,28 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
     `original_source` (the s-id `original.obtained:` names, else empty) and,
     on a set-aside record, `reviewed` (the day it was ruled on).
 
-    Returns {'level', 'agreeing', 'disagreeing', 'set_aside', 'pieces',
-    'years_only', 'settled_on', 'proof'}:
+    Returns {'level', 'versions', 'agreeing', 'disagreeing', 'mentions',
+    'set_aside', 'pieces', 'years_only', 'settled_on', 'proof'}:
 
-    - `level`: CERTAINTY_DISAGREE when another accepted record rules the
-      fact out and nothing has ruled on it; else CERTAINTY_SETTLED when a
-      disagreeing version was set aside or a proof argument concludes it;
-      else CERTAINTY_WELL_SUPPORTED when one high-confidence record from an
-      original source agrees, or records from independent sources worth
-      two between them (`_evidence_weight`); else CERTAINTY_ONE_RECORD for
-      a single piece of evidence; else CERTAINTY_AGREE.
-    - `agreeing`: the picked record first, then the others that agree.
-      `disagreeing`: the accepted ones that do not.
-    - `set_aside`: the set-aside records that disagree with the pick (one
-      that agrees was not a ruling on this version).
+    - `level`: CERTAINTY_DISAGREE when the accepted records make more than
+      one version; else CERTAINTY_SETTLED when a version that disagreed was
+      set aside; else CERTAINTY_WELL_SUPPORTED when one high-confidence
+      record from an original source agrees, or records from independent
+      sources worth two between them (`_evidence_weight`; a proof argument
+      counts as one, as support, not a ruling); else CERTAINTY_ONE_RECORD
+      for a single piece of evidence; else CERTAINTY_AGREE.
+    - `versions`: the records that say something (a date or a place),
+      grouped so that no two in a group rule each other out. Every record
+      is held against every other, not only against the one shown: a
+      record with no place agrees with both "Easton" and "Fairview", but
+      those two are still two versions. The picked record's version comes
+      first; records join the first version they fit, most exact first
+      (`vital_pick_key`).
+    - `agreeing`: the picked record's version. `disagreeing`: the rest.
+    - `mentions`: records with neither a date nor a place. They name the
+      fact without confirming when or where, so they count for nothing.
+    - `set_aside`: the set-aside records that disagree with a record of the
+      picked version (one that agrees was not a ruling on this version).
     - `pieces`: how many independent pieces of evidence agree
       (`fact_evidence_key`).
     - `years_only`: several records agree, but fewer than two of them give
@@ -2339,13 +2347,29 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
             return rec.get('couple') == picked.get('couple')
         return True
 
-    agreeing, disagreeing = [picked], []
+    def _says_something(rec: Any) -> bool:
+        return (claim_has_dates(rec.get('date_min'), rec.get('date_max'))
+                or bool(rec.get('place_id')) or bool(str(rec.get('place_text') or '').strip()))
+
+    def _fits(version: list, rec: Any) -> bool:
+        return not any(same_fact_records_disagree(conn, m, rec) for m in version)
+
+    mentions, candidates = [], []
     for rec in others:
         if rec.get('id') == picked.get('id') or not _same_fact(rec):
             continue
-        (disagreeing if same_fact_records_disagree(conn, picked, rec) else agreeing).append(rec)
+        (candidates if _says_something(rec) else mentions).append(rec)
+    versions: list[list] = [[picked]]
+    for rec in sorted(candidates, key=vital_pick_key):
+        home = next((v for v in versions if _fits(v, rec)), None)
+        if home is None:
+            versions.append([rec])
+        else:
+            home.append(rec)
+    agreeing = versions[0]
+    disagreeing = [rec for v in versions[1:] for rec in v]
     ruled = [rec for rec in set_aside
-             if _same_fact(rec) and same_fact_records_disagree(conn, picked, rec)]
+             if _same_fact(rec) and not _fits(agreeing, rec)]
 
     weights: dict[str, float] = {}
     strong = False
@@ -2364,7 +2388,7 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
 
     if disagreeing:
         level = CERTAINTY_DISAGREE
-    elif ruled or proof:
+    elif ruled:
         level = CERTAINTY_SETTLED
     elif strong or sum(weights.values()) >= 2:
         level = CERTAINTY_WELL_SUPPORTED
@@ -2373,8 +2397,8 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
     else:
         level = CERTAINTY_AGREE
     return {
-        'level': level, 'agreeing': agreeing, 'disagreeing': disagreeing,
-        'set_aside': ruled, 'pieces': pieces,
+        'level': level, 'versions': versions, 'agreeing': agreeing,
+        'disagreeing': disagreeing, 'mentions': mentions, 'set_aside': ruled, 'pieces': pieces,
         'years_only': pieces > 1 and exact < 2,
         'settled_on': settled_on, 'proof': proof,
     }

@@ -117,11 +117,30 @@ class FactCertaintyRuleTests(unittest.TestCase):
         self.assertEqual([r['id'] for r in found['set_aside']], ['c-2'])
         self.assertEqual(found['settled_on'], '2026-10-04')
 
-    def test_a_proof_argument_settles_it(self):
+    def test_a_proof_argument_with_nothing_ruled_out_is_support_not_a_ruling(self):
         found = self.level(rec('c-1', PROOF, '1840-03-03', '1840-03-03', source_class='authored',
-                               source_type='proof-argument'))
-        self.assertEqual(found['level'], _lib.CERTAINTY_SETTLED)
+                               source_type='proof-argument'),
+                           [rec('c-2', REGISTER, '1840-03-03', '1840-03-03')])
+        self.assertEqual(found['level'], _lib.CERTAINTY_WELL_SUPPORTED)
         self.assertEqual(found['proof'], PROOF)
+
+    def test_a_record_with_no_date_or_place_mentions_the_fact_without_confirming_it(self):
+        found = self.level(rec('c-1', REGISTER, '1840-03-03', '1840-03-03'),
+                           [rec('c-2', OBIT, None, None)])
+        self.assertEqual(found['level'], _lib.CERTAINTY_ONE_RECORD)
+        self.assertEqual(found['pieces'], 1)
+        self.assertEqual([r['id'] for r in found['mentions']], ['c-2'])
+        self.assertEqual([r['id'] for r in found['agreeing']], ['c-1'])
+
+    def test_records_are_held_against_each_other_not_only_the_one_shown(self):
+        # The page shows a dated record with no place; two others say
+        # Easton and Fairview, which rule each other out.
+        found = self.level(rec('c-1', REGISTER, '1840-03-03', '1840-03-03'),
+                           [rec('c-2', CENSUS, '1840-01-01', '1840-12-31', place='Easton'),
+                            rec('c-3', OBIT, '1840-01-01', '1840-12-31', place='Fairview')])
+        self.assertEqual(found['level'], _lib.CERTAINTY_DISAGREE)
+        self.assertEqual(len(found['versions']), 2)
+        self.assertEqual([r['id'] for r in found['versions'][0]], ['c-1', 'c-2'])
 
     def test_another_marriage_is_not_held_against_this_one(self):
         one = frozenset({THOMAS, MARGARET})
