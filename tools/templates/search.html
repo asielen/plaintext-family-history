@@ -7,7 +7,7 @@
     (loaded by base.html) does the looking up in the browser, so it works
     from a USB stick with no internet. #}
 <article class="search-page">
-  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
+  {% include "_page_symbol.html" %}
   <h1>Search</h1>
   <p class="note">Type a name, a place, a record title or an event such as a wedding. Old records spell names many ways, so a search for Kowalski also finds Kowalsky, and a woman can be found by her married name.</p>
   <form class="search-form" role="search" onsubmit="return false">

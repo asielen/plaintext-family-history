@@ -2,7 +2,7 @@
 {% block title %}Discoveries - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="discoveries">
-  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
+  {% include "_page_symbol.html" %}
   <h1>Discoveries</h1>
   {% if workbench %}
   {#- The same jump-to-the-plain-file strip the person/source pages open with

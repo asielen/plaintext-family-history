@@ -15,7 +15,7 @@
 {%- endmacro %}
 <article class="family-group">
   <p class="page-kind">Family group</p>
-  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
+  {% include "_page_symbol.html" %}
   <h1>{{ f.title }}</h1>
   <dl class="summary family-facts">
     {%- if f.marriage.when or f.marriage.place %}

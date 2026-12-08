@@ -6,7 +6,7 @@
     records, oldest first; vendor/fha-index.js filters, sorts and pages the
     whole list from data/sources-data.js. -#}
 <article class="index-page" data-index="sources">
-  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
+  {% include "_page_symbol.html" %}
   <h1>Sources</h1>
   <p class="index-lede">Every record on this site, oldest first. Each opens its own page.</p>
   <div class="index-tools" data-index-tools hidden>

@@ -1,0 +1,7 @@
+{#- The drawn symbol beside a page's title (docs/DESIGN.md, "Symbols"): a
+    charm for the kind of page, or a source's record tag. Decoration: the
+    page's own words say what it is. The builder sets `page_symbol` to
+    {'src', 'width', 'height', 'cls'} (`_PAGE_SYMBOLS`, `_SYMBOL_SIZES`). -#}
+{%- if page_symbol -%}
+<img class="{{ page_symbol.cls }}" src="{{ page_symbol.src }}" width="{{ page_symbol.width }}" height="{{ page_symbol.height }}" alt="" aria-hidden="true">
+{%- endif -%}

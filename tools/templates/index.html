@@ -12,16 +12,14 @@
     People, Places and Sources pages do that. Every name and count is one
     the site already shows. -#}
 <article class="home">
-  {#- A drawn curtain across the top of the sheet: decoration, off on a
-      phone and on paper. -#}
-  {% if curtain %}<img class="home-curtain" src="{{ curtain }}" alt="" aria-hidden="true">{% endif %}
-
   <div class="home-top">
     <div class="home-welcome">
+      {#- A drawn curtain hung from the top of the sheet over the welcome:
+          the home page's drawing. Decoration, shown only on a wide screen,
+          never on paper. -#}
+      {% if curtain %}<img class="home-curtain" src="{{ curtain }}" width="520" height="82" alt="" aria-hidden="true">{% endif %}
       {% if hero.title %}<p class="page-kind home-family">{{ hero.title }}</p>{% endif %}
-      {#- The welcome is a column, so the symbol sits inside the title's
-          first line rather than floating beside it. -#}
-      <h1>{% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}{{ site_title }}{% if workbench %}
+      <h1>{{ site_title }}{% if workbench %}
         <a class="wb-fix" href="#" data-wb-open="tpl-edit-home" style="font-size:1rem;font-weight:400">edit intro&hellip;</a>{% endif %}</h1>
       {% if hero.tagline %}<p class="home-lede">{{ hero.tagline }}</p>{% endif %}
       {% if show_search %}

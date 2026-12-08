@@ -210,6 +210,7 @@ CODE MAP
 
   Drawn symbols (design/symbols/; the builder copies them, `_symbol_href`)
     _PAGE_SYMBOLS: which page symbol each kind of page shows
+    _SYMBOL_SIZES: the width and height each kind is drawn at
     record_tag: a source page's tag, from its source_type
     timeline_mark: a timeline line's mark, from its claim or event type
 
@@ -386,6 +387,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
+import functools
 import hashlib
 import html
 import io
@@ -5856,32 +5858,47 @@ def _source_type_label(source_type) -> str:
 # decoration: each sits beside words that say the same thing, carries no text
 # and is hidden from screen readers. A page links the file as an image, and the
 # builder copies into the site only the ones its pages show (`_symbol_href`).
+# The rules ship for later use: the one divider the site draws is in a
+# transcript, which is evidence and keeps a plain line.
 
 _SYMBOLS_DIR = Path(__file__).resolve().parent.parent / 'design' / 'symbols'
 
 # The page symbol beside each kind of page's title, by the template that draws
 # it. A list of people, places or sources shows the symbol of what it lists.
-# A source page shows its record tag instead (`record_tag`).
+# A source page shows its record tag instead (`record_tag`). The home page's
+# drawing is its curtain. A person's own page has none: beside a portrait the
+# figure in the frame reads as a missing photo, and beside a drawn placeholder
+# as a second likeness. dates.html (how dates are written) has none either.
 _PAGE_SYMBOLS = {
-    'index.html': 'page-home',
-    'person.html': 'page-person', 'people.html': 'page-person', 'born.html': 'page-person',
+    'people.html': 'page-person', 'born.html': 'page-person',
     'family.html': 'page-family',
     'source.html': 'page-source', 'sources.html': 'page-source',
     'place.html': 'page-place', 'places.html': 'page-place',
     'event.html': 'page-event', 'events.html': 'page-event',
     'story.html': 'page-story', 'stories.html': 'page-story',
-    'photo.html': 'page-photo',
+    # A photo's own page has none: the photo is beside its title already,
+    # in the column the symbol would hang in.
     'photo-gallery.html': 'page-gallery', 'photos.html': 'page-gallery',
     'map.html': 'page-map',
     'graves.html': 'page-graves',
     'charts.html': 'page-trees', 'related.html': 'page-trees',
-    'questions.html': 'page-questions',
+    'questions.html': 'page-questions', 'records-differ.html': 'page-questions',
     'discoveries.html': 'page-discoveries',
     'calendar.html': 'page-on-this-day',
     'whats-new.html': 'page-what-s-new',
     'search.html': 'page-search',
     'statistics.html': 'page-numbers',
-    'surname.html': 'page-surnames',
+    'surname.html': 'page-surnames', 'surnames-moved.html': 'page-surnames',
+}
+
+# The size each kind of symbol is drawn at, as the img's width and height
+# (CSS pixels, from the drawing's viewBox), so the page saves its room before
+# the file loads. A record tag stands half as tall again as a page's charm, so
+# a census and a newspaper can be told apart.
+_SYMBOL_SIZES = {
+    'page': (37, 42),       # viewBox 46 x 52, 2.6rem tall
+    'record': (48, 62),     # viewBox 46 x 60, 3.9rem tall
+    'mark': (15, 15),       # viewBox 24 x 24, the text's own size
 }
 
 # A source page's tag, by its `source_type` (SPEC §14's vocabulary). A type
@@ -5905,12 +5922,12 @@ _RECORD_TAGS = {
 }
 
 # A timeline line's mark, by the claim type it shows (SPEC §8.2). A type not
-# listed keeps the plain bullet.
+# listed keeps the plain bullet. A residence gets none: it says where someone
+# lived, not that they moved there.
 _CLAIM_TYPE_MARKS = {
     'birth': 'mark-born',
     'baptism': 'mark-baptised',
     'marriage': 'mark-married',
-    'residence': 'mark-moved',
     'immigration': 'mark-sailed',
     'occupation': 'mark-worked',
     'census': 'mark-counted',
@@ -5927,10 +5944,6 @@ _EVENT_KIND_MARKS = {
     'voyage': 'mark-sailed',
     'funeral': 'mark-buried',
 }
-
-# The rule the stylesheet draws for a divider (`hr`), so every build copies it
-# with the stylesheet.
-_STYLESHEET_SYMBOLS = ('rule-beads.svg',)
 
 
 def record_tag(source_type, subtype=None) -> str:
@@ -20171,13 +20184,6 @@ class _SiteBuilder:
             fonts = src / 'fonts'
             if fonts.is_dir():
                 shutil.copytree(fonts, self.assets_dir / 'fonts', dirs_exist_ok=True)
-            # The rule the stylesheet draws for a divider goes with it; the
-            # other drawings come with the pages that show them (`_symbol_href`).
-            for name in _STYLESHEET_SYMBOLS:
-                f = src / 'symbols' / name
-                if f.is_file():
-                    (self.assets_dir / 'symbols').mkdir(exist_ok=True)
-                    shutil.copy2(f, self.assets_dir / 'symbols' / name)
             # Workbench mode ships the serve chrome's own stylesheet + script
             # into assets/ so the served pages (built here, plus serve's own
             # /review and /inbox which reference the same assets/ dir) stay
@@ -23003,9 +23009,18 @@ class _SiteBuilder:
                 full.update(self.workbench_context)
             # The drawn symbol beside the page's title (`_PAGE_SYMBOLS`); a
             # source page names its record tag in `page_symbol_stem`.
+            # `_page_symbol.html` draws it.
             stem = ctx.get('page_symbol_stem') or _PAGE_SYMBOLS.get(template)
-            if stem:
-                full['page_symbol'] = self._symbol_href(stem, path.parent)
+            href = self._symbol_href(stem, path.parent) if stem else None
+            if href:
+                kind = 'record' if stem.startswith('record-') else 'page'
+                width, height = _SYMBOL_SIZES[kind]
+                full['page_symbol'] = {
+                    'src': href, 'width': width, 'height': height,
+                    'cls': 'page-symbol record-tag' if kind == 'record' else 'page-symbol'}
+            # A life event's mark beside its label in Key facts and Roles
+            # (`_icons.html`, `fact_icon`), the same one the timeline shows.
+            full['symbol'] = functools.partial(self._symbol_href, page_dir=path.parent)
             full.update(ctx)
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -23291,25 +23306,17 @@ class _SiteBuilder:
         """The tools' fixed files this build copied in (`_copy_vendor`,
         `_copy_assets`), relative to the output folder. The drawn pictures
         for people with no photo are not among them: the page that shows one
-        owns it (`_placeholder_href`), so it goes when no page shows it."""
+        owns it (`_placeholder_href`), so it goes when no page shows it. The
+        drawn symbols are the same (`_symbol_href`)."""
         out: list[str] = []
-        placeholders = self.assets_dir / 'placeholders'
+        page_owned = (self.assets_dir / 'placeholders', self.assets_dir / 'symbols')
         for folder in (self.vendor_dir, self.assets_dir):
             if folder.is_dir():
                 for dirpath, _dirs, files in os.walk(folder):
-                    if Path(dirpath) == placeholders:
+                    if Path(dirpath) in page_owned:
                         continue
-                    out.extend(_posix_rel(Path(dirpath) / n, self.out_dir) for n in files
-                               if not self._page_owned_symbol(Path(dirpath) / n))
+                    out.extend(_posix_rel(Path(dirpath) / n, self.out_dir) for n in files)
         return sorted(out)
-
-    def _page_owned_symbol(self, path: Path) -> bool:
-        """Is `path` a drawn symbol a page copied in (`_symbol_href`)? Such
-        a file belongs to the pages that show it, not to the tools' fixed
-        files, so a `--changed` build drops it once no page shows it. The
-        stylesheet's own rule stays a fixed file."""
-        return (path.parent == self.assets_dir / 'symbols'
-                and path.name not in _STYLESHEET_SYMBOLS)
 
     def site_decisions(self, stage: str) -> dict[str, dict[str, str]]:
         """The whole-site decisions, one entry per record: {category:

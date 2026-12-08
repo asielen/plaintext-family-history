@@ -7,7 +7,7 @@
     however many people the site holds. Every name and count here is one the
     site already shows; nothing counts who was left out. -#}
 <article class="index-page" data-index="people">
-  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
+  {% include "_page_symbol.html" %}
   <h1>People</h1>
   <p class="index-lede">{% if show_search %}Find someone by name, or open a family name to see everyone who carried it.{% else %}Open a family name to see everyone who carried it.{% endif %}{% if not linked %} Living people are not listed.{% endif %}</p>
   {% if has_related %}<p class="relate-link"><a href="related.html">How are two people related?</a></p>{% endif %}

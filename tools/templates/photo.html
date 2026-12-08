@@ -61,7 +61,6 @@
 
   <div class="photo-side">
     <p class="photo-kind">{{ 'Photo, Source' if photo.source else 'Photo' }}</p>
-    {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
     <h1>{{ photo.title }}</h1>
     {%- if photo.source %}
     <p class="photo-source-note">Used as a source: <a href="{{ photo.source.href }}">{{ photo.source.title }}</a>.</p>

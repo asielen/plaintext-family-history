@@ -12,7 +12,7 @@
     through the site's privacy rules: a living relative is a "Private" card
     with nothing else, and anyone the site leaves out is not in it. -#}
 <article class="chart-page" data-archive="{{ site_title }}">
-  {% if page_symbol %}<img class="page-symbol" src="{{ page_symbol }}" alt="" aria-hidden="true">{% endif %}
+  {% include "_page_symbol.html" %}
   <h1>Family tree charts</h1>
   <p class="index-lede">A fan, a pedigree or the descendants of anyone in the family. Click a name in the chart to open their page or start the chart from them.</p>
   {%- if has_related %}
