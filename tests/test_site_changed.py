@@ -377,6 +377,25 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assert_targeted(result)
         self.assert_matches_full()
 
+    def test_story_still_all_draft_then_accepted(self) -> None:
+        """A shared story an AI drafted waits off the site, unlinked, until
+        he accepts it; `--changed` agrees with a full build both times."""
+        draft = ('---\ntitle: Records we are looking for\nshare: true\npeople:\n'
+                 '  - "[[p-de957bcda1|Thomas Edward Hartley]]"\n---\n\n'
+                 '## Kansas State Vital Records Office\n\n'
+                 '[[p-de957bcda1|Thomas Edward Hartley]]: death certificate.\n\n'
+                 '<!-- AI-DRAFT 2026-12-07 claude-x - records-to-get -->\n')
+        self.write('notes/narratives/records-we-are-looking-for.md', draft)
+        self.changed_build()
+        self.assertFalse((self.out / 'stories' / 'records-we-are-looking-for.html').exists())
+        self.assert_nowhere('records-we-are-looking-for')
+        self.assert_matches_full()
+        self.write('notes/narratives/records-we-are-looking-for.md',
+                   draft.replace('AI-DRAFT', 'AI-ACCEPTED'))
+        self.changed_build()
+        self.assertTrue((self.out / 'stories' / 'records-we-are-looking-for.html').exists())
+        self.assert_matches_full()
+
     def test_transcript_changed_after_a_changed_build(self) -> None:
         """A transcript lives outside the records; a page left unbuilt by
         one `--changed` build must still notice its transcript changing
