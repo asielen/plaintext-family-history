@@ -725,9 +725,114 @@
       "src": "design/fonts/playfair-display-var-latin.woff2"
     },
     {
+      "path": ".fha/design/placeholders/astrolabe-female.svg",
+      "category": "operating",
+      "sha256": "d7ace1b0fcdc8e5cf89d82cd20449240f09df6fdf0e0267d43f3ca4a4eefb4c2",
+      "spec_version": "2.68",
+      "src": "design/placeholders/astrolabe-female.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/astrolabe-male.svg",
+      "category": "operating",
+      "sha256": "854fea18ac650d7fa0d0318cb79e3a18baf7873aaad2c559d4c4b8acbe4224ac",
+      "spec_version": "2.68",
+      "src": "design/placeholders/astrolabe-male.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/astrolabe-unknown.svg",
+      "category": "operating",
+      "sha256": "59210588e74d3feeb4026c57f19b0a97266dbace7d0374b4ff2ee353b1990536",
+      "spec_version": "2.68",
+      "src": "design/placeholders/astrolabe-unknown.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/hoop-female.svg",
+      "category": "operating",
+      "sha256": "fe4dd48093e005cdfc913840a55d59e5ef62b816e78e1a650d17bb33a772f61b",
+      "spec_version": "2.68",
+      "src": "design/placeholders/hoop-female.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/hoop-male.svg",
+      "category": "operating",
+      "sha256": "f9a9564195a4eda44f9cad1e8f21d871152451fd3d474927a1ef24263f62e1f7",
+      "spec_version": "2.68",
+      "src": "design/placeholders/hoop-male.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/hoop-unknown.svg",
+      "category": "operating",
+      "sha256": "42e8cf1a12619fefe81eead0f6c366f19f51a4cbb176815facc552aca7c9b2e6",
+      "spec_version": "2.68",
+      "src": "design/placeholders/hoop-unknown.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/map-female.svg",
+      "category": "operating",
+      "sha256": "e1c740592b58b566d6aea63e01e343e09f8fde80f71cf05b2e9906732ff77295",
+      "spec_version": "2.68",
+      "src": "design/placeholders/map-female.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/map-male.svg",
+      "category": "operating",
+      "sha256": "df47c31f27fe88e1ade38009b20e6b684c2e54af9f9e9e1aa6369cb9c33e9ccd",
+      "spec_version": "2.68",
+      "src": "design/placeholders/map-male.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/map-unknown.svg",
+      "category": "operating",
+      "sha256": "1e52089d4dd5b1a22233485bfe5d55c96a6043e7484f6688175b1d0e07057b95",
+      "spec_version": "2.68",
+      "src": "design/placeholders/map-unknown.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/silhouette-female.svg",
+      "category": "operating",
+      "sha256": "235516a7dc158ad6201fd3fd2d161d9c9b56ddbc5e6c23f0c4aa190401ecbfbc",
+      "spec_version": "2.68",
+      "src": "design/placeholders/silhouette-female.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/silhouette-male.svg",
+      "category": "operating",
+      "sha256": "daef925cc930bd25e4f322b05fb3bbfc67b48ca1a775b388e7617511cafcc9fc",
+      "spec_version": "2.68",
+      "src": "design/placeholders/silhouette-male.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/silhouette-unknown.svg",
+      "category": "operating",
+      "sha256": "9f09b8160a4ea7ef95c5f52bf82faf89f7d429b787d56de078f3f76d8ed4f8b5",
+      "spec_version": "2.68",
+      "src": "design/placeholders/silhouette-unknown.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/theatre-female.svg",
+      "category": "operating",
+      "sha256": "5aacc7e5c1cec55125a58c848d6a605db73601498205fd92e83870217c1c979a",
+      "spec_version": "2.68",
+      "src": "design/placeholders/theatre-female.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/theatre-male.svg",
+      "category": "operating",
+      "sha256": "49774ec4a3b007f06515b160035ce8e8d99faed0770cbbcb252eb5a030811427",
+      "spec_version": "2.68",
+      "src": "design/placeholders/theatre-male.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/theatre-unknown.svg",
+      "category": "operating",
+      "sha256": "8eba0662de6fb203b3f1bfad7d658baeff4be92d4d2269b57bda3c2b444c0cae",
+      "spec_version": "2.68",
+      "src": "design/placeholders/theatre-unknown.svg"
+    },
+    {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "7abca6b499ac435367c9696b99683e927ac605dd8163bfdde6ef35aff68c6fe8",
+      "sha256": "78a78f73d81c4a9d1e72b445e42e8431ab07fe3bdce9a7ef9f28aeab3ed13eaf",
       "spec_version": "2.68",
       "src": "design/styles.css"
     },
@@ -741,7 +846,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "784128ec302f65ffee3398881e1fac8c45c591d96057855c298277adbf9c1bc0",
+      "sha256": "228dbea28b12829ca0b582c1afd26aaf081d8b0a43ad0307a1b2b5f4dd8c6e55",
       "spec_version": "2.68",
       "src": "docs/DESIGN.md"
     },
@@ -1329,7 +1434,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "57a4634eb0769283b5b1f6a6c9acb8cd2cd70143c5348d676a887edf280ce3fb",
+      "sha256": "1a9f137a41e0a15ce6463259586b6b63f7e28594442e27f60834ca930a7ebeef",
       "spec_version": "2.68",
       "src": "tools/site.py"
     },
@@ -1532,7 +1637,7 @@
     {
       "path": ".fha/tools/templates/person.html",
       "category": "operating",
-      "sha256": "cc350231bab3f723bb6154b1f858fb1fc01ac97f9a8bb188ee529becf0944e75",
+      "sha256": "e80a92aea2dde924c691330ca35684df3911fc3752ea56f8326ac32ed5f827ac",
       "spec_version": "2.68",
       "src": "tools/templates/person.html"
     },
@@ -1953,7 +2058,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "31583e5afc382093d52eec8ae2ef5497287e6b608075bbadd45e5eccec8a35e7",
+      "sha256": "d7ca7f1e5b7b516d9c56475ca71176862c6ddf8c3ae3f748a3318094f45af051",
       "spec_version": "2.68"
     },
     {
@@ -2002,7 +2107,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "5a359b375f7848ac417c10b7fd17ea5107dbc91fd96196ec8cd9c281d76882f6",
+      "sha256": "b50d933559e96bf8aba159b874c5578d28c70112271f0cd6662faae280ac7a79",
       "spec_version": "2.68",
       "src": "TOOLING.md"
     },
