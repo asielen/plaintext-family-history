@@ -33,7 +33,7 @@ RECORD_KINDS = ('census', 'birth-marriage-death', 'letter', 'newspaper', 'photog
                 'interview', 'gravestone', 'book', 'will-or-deed', 'church-record',
                 'passenger-list', 'military', 'proof-argument', 'keepsake', 'other')
 MARKS = ('born', 'baptised', 'married', 'moved', 'sailed', 'worked', 'counted', 'served',
-         'died', 'buried')
+         'died', 'buried', 'studied', 'joined')
 RULES = ('beads', 'contour', 'lights', 'moons', 'stitch')
 
 # An <img> that a screen reader skips (empty alt text and aria-hidden), with
@@ -89,12 +89,30 @@ def _outside_media(css: str) -> str:
 
 class ShippedFilesTests(unittest.TestCase):
 
-    def test_all_fifty_drawings_ship_with_the_tools(self):
+    def test_all_fifty_two_drawings_ship_with_the_tools(self):
         want = ({f'page-{k}.svg' for k in PAGE_KINDS} | {f'record-{k}.svg' for k in RECORD_KINDS}
                 | {f'mark-{k}.svg' for k in MARKS} | {f'rule-{k}.svg' for k in RULES}
                 | {'curtain.svg'})
-        self.assertEqual(len(want), 50)
+        self.assertEqual(len(want), 52)
         self.assertEqual({f.name for f in SYMBOLS.iterdir()}, want)
+        # Every one ships into an archive with the tools.
+        import json
+        manifest = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))
+        listed = {p.rsplit('/', 1)[-1] for p in json.dumps(manifest).split('"')
+                  if p.startswith('design/symbols/')}
+        self.assertEqual(listed, want)
+
+    def test_no_drawing_has_a_line_ending(self):
+        # An archive kept in git on Windows would otherwise get CRLF on
+        # checkout, the file's checksum would stop matching the manifest, and
+        # every `fha update-tools` would back up all of them as "edited". With
+        # no line ending at all, no checkout can rewrite one.
+        for folder in (SYMBOLS, ROOT / 'design' / 'placeholders'):
+            for f in folder.iterdir():
+                with self.subTest(f.name):
+                    data = f.read_bytes()
+                    self.assertNotIn(b'\n', data)
+                    self.assertNotIn(b'\r', data)
 
     def test_the_drawings_carry_no_words_and_no_script(self):
         # The page says what it is in words; the drawing adds none.
@@ -131,7 +149,9 @@ class ShippedFilesTests(unittest.TestCase):
         for template in site._PAGE_SYMBOLS:
             text = (TEMPLATES / template).read_text(encoding='utf-8')
             with self.subTest(template):
-                self.assertIn('{% include "_page_symbol.html" %}', text)
+                # The title's first child: one anchor on every page, whether
+                # or not a kind line sits above the title.
+                self.assertRegex(text, r'<h1[^>]*>\{% include "_page_symbol.html" %\}')
         partial = (TEMPLATES / '_page_symbol.html').read_text(encoding='utf-8')
         self.assertIn('width="{{ page_symbol.width }}" height="{{ page_symbol.height }}" '
                       'alt="" aria-hidden="true">', partial)
@@ -177,13 +197,13 @@ class TimelineMarkTests(unittest.TestCase):
                 ('birth', 'born'), ('baptism', 'baptised'), ('marriage', 'married'),
                 ('immigration', 'sailed'), ('occupation', 'worked'),
                 ('census', 'counted'), ('military', 'served'), ('death', 'died'),
-                ('burial', 'buried')):
+                ('burial', 'buried'), ('education', 'studied')):
             self.assertEqual(site.timeline_mark(claim_type), f'mark-{mark}', claim_type)
 
     def test_other_claim_types_keep_the_bullet(self):
         # A residence says where someone lived, not that they moved there.
-        for claim_type in ('residence', 'relationship', 'event', 'note', 'name', 'education',
-                           'divorce', '', None):
+        for claim_type in ('residence', 'relationship', 'event', 'note', 'name', 'divorce',
+                           '', None):
             self.assertIsNone(site.timeline_mark(claim_type), claim_type)
 
     def test_an_event_line_reads_the_event_kind(self):
@@ -217,6 +237,7 @@ class SitePageTests(_Base):
         self._run()
         people = self._read('people.html')
         self.assertEqual(_symbol_src(people, 'page-symbol'), ['assets/symbols/page-person.svg'])
+        self.assertRegex(people, r'<h1><img class="page-symbol" [^>]*>People</h1>')
         self.assertEqual(_symbol_size(people, 'page-symbol'), [(37, 42)])
         copied = self.out_dir / 'assets' / 'symbols' / 'page-person.svg'
         self.assertEqual(copied.read_bytes(), (SYMBOLS / 'page-person.svg').read_bytes())
@@ -346,9 +367,8 @@ class SitePageTests(_Base):
 class RolesMarkTests(_Person):
 
     def test_roles_show_the_timelines_marks(self):
-        # "Occupation" and "Military" under Roles carry the marks of his work
-        # and service lines; education and membership have none and keep
-        # their icons.
+        # Every row under Roles carries a drawn mark, so the list never mixes
+        # drawings with line icons: his work, service, schooling and lodge.
         self.thomas('roles')
         self._seed_claim('c-1000000001', REG, 'occupation', 'bookkeeper', persons=(THOMAS,),
                          date_edtf='1874')
@@ -356,14 +376,17 @@ class RolesMarkTests(_Person):
                          date_edtf='1862')
         self._seed_claim('c-1000000005', REG, 'education', 'Fairview Academy',
                          persons=(THOMAS,), date_edtf='1855')
+        self._seed_claim('c-1000000003', REG, 'relationship', 'Member, Fairview Lodge No. 12',
+                         persons=(THOMAS,), date_edtf='1882', subtype='member-of',
+                         roles={THOMAS: 'member'})
         self._run()
         panel = _roles_panel(self.page())
-        for stem, kind in (('mark-worked', 'Occupation'), ('mark-served', 'Military')):
+        for stem, kind in (('mark-worked', 'Occupation'), ('mark-served', 'Military'),
+                           ('mark-studied', 'Education'), ('mark-joined', 'Membership')):
             self.assertIn(f'<span class="role-kind"><img class="icon icon-mark" '
                           f'src="../assets/symbols/{stem}.svg" width="18" height="18" alt="" '
                           f'aria-hidden="true">{kind}</span>', panel)
-        self.assertRegex(panel, r'<span class="role-kind"><svg class="icon icon-education".*?</svg>'
-                         r'Education</span>')
+        self.assertNotIn('<svg', panel)
 
 
 def _print_blocks(css: str) -> list[str]:
@@ -379,13 +402,19 @@ class StylesheetTests(unittest.TestCase):
         hidden = [s for b in _print_blocks(css) for s in _hidden_selectors(b)]
         for selector in ('.page-symbol', '.tl-mark', '.home-curtain'):
             self.assertIn(selector, hidden)
+        # A handout's Key facts and Roles keep their marks, like the line
+        # icons they stand in for.
+        self.assertNotIn('.icon-mark', hidden)
+        self.assertFalse(any('icon-mark' in s for s in hidden))
 
     def test_charm_and_curtain_show_only_on_a_wide_screen(self):
         # Off on a phone, a narrow window or with large text (rem, so text
         # size counts); on a wide screen they hang in room no words use.
         css = _css()
         everywhere = _outside_media(css)
-        wide = ''.join(_media_blocks(css, '(min-width: 64rem)'))
+        # From where the sheet (--content-max, 73.75rem) has a gutter.
+        wide = ''.join(_media_blocks(css, '(min-width: 75rem)'))
+        self.assertIn('--content-max:   73.75rem', css)
         for cls in ('.page-symbol', '.home-curtain'):
             with self.subTest(cls):
                 self.assertRegex(everywhere, r'(?m)^' + re.escape(cls) + r' \{ display: none; \}')
@@ -397,14 +426,29 @@ class StylesheetTests(unittest.TestCase):
                     self.assertNotRegex(block_rule, r'display: (?!none)')
 
     def test_the_charm_hangs_in_the_margin_beside_the_title(self):
-        wide = ''.join(_media_blocks(_css(), '(min-width: 64rem)'))
+        css = _css()
+        wide = ''.join(_media_blocks(css, '(min-width: 75rem)'))
+        self.assertRegex(wide, r'h1:has\(> \.page-symbol\) \{ position: relative; \}')
         rule = re.search(r'\.page-symbol \{([^}]*)\}', wide).group(1)
-        # Its own width and a gap to the left of where the title starts.
-        self.assertRegex(rule, r'margin: [^;]*calc\(-1 \* \(var\(--charm-w\) \+ var\(--space-2\)\)\)')
+        # Left of the title by a gap, centred on its first line, full size.
+        self.assertIn('right: calc(100% + var(--space-2))', rule)
+        self.assertIn('top: calc((1lh - var(--charm-h)) / 2)', rule)
+        self.assertIn('width: 2.6rem', rule)
+        self.assertIn('--charm-h: 2.6rem', rule)
         self.assertIn('object-fit: contain', rule)
-        self.assertIn('--charm-w: min(2.6rem', rule)
         tag = re.search(r'\.page-symbol\.record-tag \{([^}]*)\}', wide).group(1)
-        self.assertIn('--charm-h: calc(var(--charm-w) * 1.3)', tag)
+        self.assertIn('--charm-h: 3.9rem', tag)
+        self.assertIn('width: 3rem', tag)
+        self.assertIn('top: 0', tag)
+        # No second rule nudges it on pages with a kind line.
+        self.assertNotIn('.page-kind + .page-symbol', css)
+
+    def test_the_curtain_hangs_from_the_titles_left_edge(self):
+        wide = ''.join(_media_blocks(_css(), '(min-width: 75rem)'))
+        rule = re.search(r'\.home-curtain \{([^}]*)\}', wide).group(1)
+        self.assertIn('left: 0', rule)
+        self.assertNotIn('transform', rule)
+        self.assertIn('width: min(32.5rem, 100%)', rule)
 
     def test_a_timeline_mark_sits_in_the_bullets_place(self):
         rule = re.search(r'(?m)^\.tl-mark \{([^}]*)\}', _outside_media(_css())).group(1)
@@ -416,6 +460,9 @@ class StylesheetTests(unittest.TestCase):
         dark = ''.join(_media_blocks(_css(), '(prefers-color-scheme: dark)'))
         for cls in ('.tl-mark', '.icon-mark', '.home-curtain'):
             self.assertRegex(dark, re.escape(cls) + r'[^{]*\{ filter: invert\(1\)')
+        # A charm keeps its colours, with a thin light edge for its outline.
+        self.assertRegex(dark, r'\.page-symbol \{\s*filter: drop-shadow\(0 0 0\.5px var\(--ink-soft\)\) '
+                               r'drop-shadow\(0 0 0\.5px var\(--ink-soft\)\); \}')
 
 
 class QuickRebuildTests(unittest.TestCase):

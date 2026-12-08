@@ -9,7 +9,6 @@
 *.css text eol=lf
 *.base text eol=lf
 *.txt text eol=lf
-*.svg text eol=lf
 .gitignore text eol=lf
 # The checksum-stability rule has to cover itself: without this line,
 # .gitattributes falls through to `* text=auto` like any other untracked

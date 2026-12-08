@@ -21,6 +21,9 @@
 *.js text eol=lf
 *.json text eol=lf
 *.txt text eol=lf
+# The drawings (design/symbols, design/placeholders) are written with no line
+# ending at all, so nothing can rewrite them; this pins any other.
+*.svg text eol=lf
 # The Seen It add-on's Mac/Linux helper installer, when its folder is kept in
 # the archive (`browser_extensions: extensions`): /bin/sh cannot run CRLF.
 *.sh text eol=lf

@@ -5,8 +5,7 @@
     person the site already gives a page; the page never counts or hints at
     people it leaves out. -#}
 <article class="surname">
-  {% include "_page_symbol.html" %}
-  <h1>{{ display }}</h1>
+  <h1>{% include "_page_symbol.html" %}{{ display }}</h1>
   {% if also %}<p class="note">Also written {{ also | join(', ') }}.</p>{% endif %}
   <p>{{ count }} {{ 'person' if count == 1 else 'people' }} on this site {{ 'carries' if count == 1 else 'carry' }} this name{% if first and last %}, from {{ first }} to {{ last }}{% endif %}.</p>
   {% if places %}

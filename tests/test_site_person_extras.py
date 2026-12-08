@@ -225,7 +225,8 @@ class RolesPanelTests(_Person):
         # The lodge reads as the organization, its value_org.
         self.assertIn('<span class="role-detail">Fairview Lodge No. 12</span>', panel)
         self.assertIn('1861 to 1864', panel)
-        self.assertIn('icon-education', panel)
+        # Schooling shows its drawn mark, the one its timeline line shows.
+        self.assertIn('mark-studied.svg', panel)
         self.assertIn('class="fn-ref"', panel)
 
     def test_off_without_page_sections(self):

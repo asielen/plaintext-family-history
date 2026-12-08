@@ -69,8 +69,7 @@
   {% endif %}
 
   <p class="page-kind">{{ source.kind_line }}</p>
-  {% include "_page_symbol.html" %}
-  <h1>{{ source.title }}</h1>
+  <h1>{% include "_page_symbol.html" %}{{ source.title }}</h1>
   {% if workbench %}
   <div class="wb-record">
     <span>record:</span>

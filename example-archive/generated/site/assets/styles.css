@@ -805,42 +805,44 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
    only: each sits beside words that say the same thing, takes no room of its
    own, and stays off paper.
 
-   A page's charm (or a source's record tag) hangs in the sheet's left margin
-   beside the first line of the title, so the title wraps exactly as it would
-   without it. Only a screen at least 64rem wide has a margin that holds it;
-   in rem, so larger text hides it too. Its box is the margin less a little
-   either side, up to 2.6rem for a charm and 3rem by 3.9rem for a tag. */
+   A page's charm (or a source's record tag) is the title's first child and
+   hangs in the sheet's left margin beside the title's first line, so the
+   title wraps exactly as it would without it. Charms, tags and the home
+   page's curtain show only where the sheet has an outer gutter: a screen
+   wider than the sheet itself (--content-max, 73.75rem) by a little, so
+   75rem; in rem, so larger text hides them too. A charm is 2.6rem square, a
+   tag 3rem by 3.9rem. */
 .page-symbol { display: none; }
-@media (min-width: 64rem) {
-  .page-symbol { --charm-w: min(2.6rem, 5vw - 1rem); --charm-h: var(--charm-w);
-                 display: block; position: absolute; width: var(--charm-w); height: var(--charm-h);
-                 object-fit: contain; object-position: right top;
-                 margin: calc((var(--text-3xl) * 1.1 - var(--charm-h)) / 2) 0 0
-                         calc(-1 * (var(--charm-w) + var(--space-2))); }
-  .page-symbol.record-tag { --charm-w: min(3rem, 5vw - 1rem); --charm-h: calc(var(--charm-w) * 1.3);
-                            margin-top: 0; }
-  .page-kind + .page-symbol { transform: translateY(var(--space-1)); }
+@media (min-width: 75rem) {
+  h1:has(> .page-symbol) { position: relative; }
+  .page-symbol { --charm-h: 2.6rem; display: block; position: absolute;
+                 right: calc(100% + var(--space-2)); top: calc((1lh - var(--charm-h)) / 2);
+                 width: 2.6rem; height: var(--charm-h);
+                 object-fit: contain; object-position: right center; }
+  /* The taller tag hangs from the top of the title's first line. */
+  .page-symbol.record-tag { --charm-h: 3.9rem; width: 3rem; top: 0; object-position: right top; }
 }
-.page-kind + .page-symbol + h1 { margin-top: var(--space-1); }
 /* A timeline line with a mark (born, married) shows it in the bullet's place:
-   its left edge where a bullet's is, the same gap to the words, so a long
-   timeline keeps one clean edge. */
+   its left edge where a bullet's is, so a long timeline keeps one clean edge. */
 .timeline li.tl-marked { list-style: none; position: relative; }
 .tl-mark { position: absolute; left: -1.08em; top: calc((1lh - 0.9em) / 2); width: 0.9em; height: 0.9em; }
 /* The curtain hangs from the top edge of the sheet over the home page's
-   welcome column, clear of the featured ancestor beside it. */
+   welcome column, from the left edge its title and lede hang from, clear of
+   the featured ancestor beside it. */
 .home-welcome { position: relative; }
 .home-curtain { display: none; }
-@media (min-width: 64rem) {
-  .home-curtain { display: block; position: absolute; top: calc(-1 * var(--space-6)); left: 50%;
-                  transform: translateX(-50%); width: min(32.5rem, 100%); height: auto;
-                  pointer-events: none; }
+@media (min-width: 75rem) {
+  .home-curtain { display: block; position: absolute; top: calc(-1 * var(--space-6)); left: 0;
+                  width: min(32.5rem, 100%); height: auto; pointer-events: none; }
 }
 @media (prefers-color-scheme: dark) {
   /* The marks and the curtain are drawn in dark ink; on the dark sheet they
-     are turned light, the red kept. */
+     are turned light, the red kept. A charm or tag keeps its colours and gets
+     a thin light edge, so its outline still reads. */
   :root:not([data-fha-light]) .tl-mark, :root:not([data-fha-light]) .icon-mark,
   :root:not([data-fha-light]) .home-curtain { filter: invert(1) hue-rotate(180deg); }
+  :root:not([data-fha-light]) .page-symbol {
+    filter: drop-shadow(0 0 0.5px var(--ink-soft)) drop-shadow(0 0 0.5px var(--ink-soft)); }
 }
 @media print {
   .page-symbol, .tl-mark, .home-curtain { display: none !important; }

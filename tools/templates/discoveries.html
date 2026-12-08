@@ -2,8 +2,7 @@
 {% block title %}Discoveries - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="discoveries">
-  {% include "_page_symbol.html" %}
-  <h1>Discoveries</h1>
+  <h1>{% include "_page_symbol.html" %}Discoveries</h1>
   {% if workbench %}
   {#- The same jump-to-the-plain-file strip the person/source pages open with
       (owner request, review 2026-07-17): this page renders notes/discoveries.md. -#}

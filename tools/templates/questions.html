@@ -2,8 +2,7 @@
 {% block title %}Questions for the family - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="questions">
-  {% include "_page_symbol.html" %}
-  <h1>Questions for the family</h1>
+  <h1>{% include "_page_symbol.html" %}Questions for the family</h1>
   {% if questions %}
   <p>These are things we are still trying to find out. If you know anything, even a guess or a half-remembered story, please say so.</p>
   {% for q in questions %}

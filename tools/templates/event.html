@@ -12,8 +12,7 @@
 <article class="event">
   {{ crumbs(event.crumbs) }}
   <p class="page-kind">{{ event.kind_line }}</p>
-  {% include "_page_symbol.html" %}
-  <h1>{{ event.title }}</h1>
+  <h1>{% include "_page_symbol.html" %}{{ event.title }}</h1>
   {% if event.summary_html %}<div class="person-summary record-summary">{{ event.summary_html }}</div>{% endif %}
 
   {% if event.facts or event.series %}

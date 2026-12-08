@@ -5932,6 +5932,7 @@ _CLAIM_TYPE_MARKS = {
     'occupation': 'mark-worked',
     'census': 'mark-counted',
     'military': 'mark-served',
+    'education': 'mark-studied',
     'death': 'mark-died',
     'burial': 'mark-buried',
 }
@@ -23030,7 +23031,7 @@ class _SiteBuilder:
                     'src': href, 'width': width, 'height': height,
                     'cls': 'page-symbol record-tag' if kind == 'record' else 'page-symbol'}
             # A life event's mark beside its label in Key facts and Roles
-            # (`_icons.html`, `fact_icon`), the same one the timeline shows.
+            # (`_icons.html`: `mark_or_icon`, `label_mark`), the same one the timeline shows.
             full['symbol'] = functools.partial(self._symbol_href, page_dir=path.parent)
             full.update(ctx)
             self._note_output(path)
