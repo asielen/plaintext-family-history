@@ -77,7 +77,7 @@
     paper, the marks spelled out in one line (dates.html says the same). #}
 <div class="print-foot">
   <p class="print-only">{% block print_note %}Printed from {{ site_title }}.{% endblock %}</p>
-  <p class="print-only print-dates">Dates: ~ means about; ? means not yet confirmed; 193X means some time in the 1930s; 1871-02/1871-03 means some time between the two; [..1920] means before 1920 and [1920..] after.</p>
+  {% if dates_legend is not sameas false %}<p class="print-only print-dates">Dates: ~ means about; ? means not yet confirmed; 193X means some time in the 1930s; 1871-02/1871-03 means some time between the two; [..1920] means before 1920 and [1920..] after.</p>{% endif %}
 </div>
 </main>
 <footer class="site-footer">

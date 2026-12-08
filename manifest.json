@@ -727,7 +727,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "13a8f792b746f3add029c25fcdc8bc36d78191facba1882ef679ae5838200ee3",
+      "sha256": "5585bae78ad7089e06adfa1330a4612fd13dd110ac3d5f1a92a7a323a2059f2b",
       "spec_version": "2.66",
       "src": "design/styles.css"
     },
@@ -1329,7 +1329,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "2f05b052986107c18b92eb5bf2f93525949d1d6a0206fb435094455fbfa3e6e4",
+      "sha256": "133d551495d2f520cfd2d5b9d49c2447fbbbe9f855deab6b65da9d7b4a155c27",
       "spec_version": "2.66",
       "src": "tools/site.py"
     },
@@ -1399,7 +1399,7 @@
     {
       "path": ".fha/tools/templates/base.html",
       "category": "operating",
-      "sha256": "cc3634aeeca58c713f511f3a3610ea8b7ad029b57dd827917e655ce475b1c004",
+      "sha256": "f6b5a2ff25970ab8821e530e3c526e200946fcee27f653d2c90280e013c9a746",
       "spec_version": "2.66",
       "src": "tools/templates/base.html"
     },
@@ -1469,7 +1469,7 @@
     {
       "path": ".fha/tools/templates/graves.html",
       "category": "operating",
-      "sha256": "feb27bc6a55ca8bba61ace8550bfe48ac311e3140236118d91168daa0b293a1b",
+      "sha256": "d96eb3ca254779fa5437fc99714917df96f9c589282c2153788c3986a0ab39b0",
       "spec_version": "2.66",
       "src": "tools/templates/graves.html"
     },
@@ -1995,7 +1995,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "48a30aed20232a308c13ce69ed9f3d2b428588c784b7bc16fa7876d41ea2eb3c",
+      "sha256": "57620236a77ecf177cdea07d9ae325689c32d79f54ee296c528b372a9b924bcd",
       "spec_version": "2.66",
       "src": "TOOLING.md"
     },

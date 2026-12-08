@@ -1039,6 +1039,11 @@ a.ftree-node:hover { border-color: var(--link); }
 .ftree-u.ftree-stepfam > .ftree-kids { border-top-style: dashed; }
 .ftree-extra { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-5); margin-top: var(--space-4); }
 .ftree-extra .ftree-mline { display: none; }
+/* A row of its own under the line (children whose other parent the
+   records do not name): no stub bar, which would point at whoever stands
+   above it in the line; the caption says whose children they are. */
+.ftree-extra .ftree-stem { display: none; }
+.ftree-extra .ftree-kids { border-top: 0; }
 /* Descendants: two fixed columns, Children and Grandchildren; each child's
    own children sit on the child's row. They stay two columns on a phone. */
 .ftree-dgroup { margin: var(--space-4) 0 0 var(--space-3); padding-left: var(--space-4); border-left: 2px solid var(--ink); }
@@ -1602,10 +1607,11 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link { display: none !important; }
   /* Things that only make sense on a screen: the "who shares records"
      bubbles (click a bubble), the links to the family group sheet and the
-     Charts page, the empty photo box, and the build's own note. The person
-     page's footer line already says whose page it is and when its facts
-     were checked, so its cite line stays off paper too. */
-  .swarm, .ftree-links, .portrait-empty, article.person .cite-page,
+     Charts page, the empty photo box, the graves page's note about its map
+     links, and the build's own note. The foot of the sheet already names
+     the page (and on a person page, when its facts were checked), so the
+     cite line stays off paper too. */
+  .swarm, .ftree-links, .portrait-empty, .cite-page, .graves-map-note,
   .site-footer, .screen-only, .elsewhere,
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
@@ -1644,8 +1650,9 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   main img:not(.person-portrait) { max-height: 3.3in !important; width: auto; max-width: 100%; }
   main .scan-view img, main .photo-frame img { max-height: 8.5in !important; }
   /* The family tree stays whole on its sheet with its heading; one taller
-     than a sheet breaks between boxes, never through one. Without script a
-     wide tree is not cut at its scroll edge. */
+     than a sheet breaks between boxes, never through one. A tree wider than
+     the paper is fitted by fha-site.js; without script it prints at full
+     size and is cut at the paper's edge (not, as before, at its scroll box). */
   .ftree-view, .ftree-node { break-inside: avoid; }
   .ftree-scroll { overflow: visible; }
   /* Life at a glance: the places lived run across the top and the timeline
@@ -1653,7 +1660,10 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
      moving whole to the next one. */
   .glance { display: block; }
   .lived-strip { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
-  .lived-strip li { margin: 0; }
+  .lived-strip li { margin: 0; break-inside: avoid; }
+  /* The year scale stays with the first person under it, and a person's row is never split. */
+  .who-axis { break-after: avoid; }
+  .who-row { break-inside: avoid; }
   /* The whole year prints under its "All months" heading, without the arrow. */
   .cal-all > summary { list-style: none; font-weight: 700; margin-top: var(--space-4); }
   .cal-all > summary::-webkit-details-marker { display: none; }
@@ -1664,11 +1674,10 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .pedigree-home-wrap { height: auto !important; overflow: visible !important; }
   svg.pedigree, svg.fan-chart { max-width: 100%; height: auto; }
   .fan-mode, .fan-mode + label { display: none; }
-  h2, h3, summary.chart-title { break-after: avoid; }
+  h2, h3, h4, summary.chart-title, .facts-head { break-after: avoid; }
   h2 { margin-top: var(--space-5); }
   h3 { margin-top: var(--space-4); }
   figure, img, table tr, li, dl.summary > *, .ped-node, details.chart, .family-calendar-events li { break-inside: avoid; }
-  h4, .facts-head { break-after: avoid; }
   .pedigree, .fan-chart, .ped-node { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .print-only { display: block !important; }
   .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }

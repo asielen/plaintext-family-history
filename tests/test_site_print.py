@@ -105,6 +105,28 @@ class PrintHelperScriptTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, name + ': ' + r.stderr)
 
 
+class DatesLegendTests(unittest.TestCase):
+    LEGEND = '<p class="print-only print-dates">Dates: ...</p>'
+
+    def _page(self, body):
+        return f'<html><body><main>{body}\n  <div class="print-foot">\n    {self.LEGEND}\n  </div></main></body></html>'
+
+    def test_marked_dates_keep_the_legend(self):
+        for body in ('born 1840~', 'born 1840-03?', 'some time in the 193X years',
+                     'married 1871-02/1871-03', 'died 1920/..', 'died ../1920',
+                     'died [..1920]', 'born [1920..]'):
+            self.assertIn(self.LEGEND, site._drop_unneeded_dates_legend(self._page(body)), body)
+
+    def test_plain_dates_drop_the_legend(self):
+        for body in ('born 12 March 1840', 'lived 1880 to 1885', 'married 1871, lived 1880-1885',
+                     '<a href="x?y=1840~">a link</a>'):
+            self.assertNotIn(self.LEGEND, site._drop_unneeded_dates_legend(self._page(body)), body)
+
+    def test_a_page_without_a_legend_is_unchanged(self):
+        page = '<main>born 1840~</main>'
+        self.assertEqual(site._drop_unneeded_dates_legend(page), page)
+
+
 class PrintSiteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -181,8 +203,9 @@ class PrintSiteTests(unittest.TestCase):
         # group sheet and Charts links lead nowhere on paper; an empty photo
         # box is a placeholder; the build's own note means nothing to a
         # relative, and the footer line already carries the cite line's facts.
+        # The cite line and the graves page's map note are off paper everywhere.
         hidden = _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8')))
-        for sel in ('.swarm', '.ftree-links', '.portrait-empty', 'article.person .cite-page',
+        for sel in ('.swarm', '.ftree-links', '.portrait-empty', '.cite-page', '.graves-map-note',
                     '.site-footer', '.screen-only', '.elsewhere',
                     '.source-scan figcaption a[data-scan-full]', '.place-map:has(> iframe)'):
             self.assertIn(sel, hidden)
@@ -198,6 +221,23 @@ class PrintSiteTests(unittest.TestCase):
         # move whole to the next sheet and leave half a page empty.
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'\.glance\s*\{[^}]*display:\s*block')
+        # ...but each place on the strip, and each row of a place page's
+        # "Who was here" chart, stays whole, and the year scale keeps with it.
+        self.assertRegex(block, r'\.lived-strip li\s*\{[^}]*break-inside:\s*avoid')
+        self.assertRegex(block, r'\.who-row\s*\{[^}]*break-inside:\s*avoid')
+        self.assertRegex(block, r'\.who-axis\s*\{[^}]*break-after:\s*avoid')
+
+    def test_a_heading_never_ends_a_sheet(self):
+        # "Files" and "Who was here, when" sat alone at the foot of a sheet.
+        block = _print_block(STYLES.read_text(encoding='utf-8'))
+        self.assertRegex(block, r'(^|\s)h2, h3, h4[^{]*\{[^}]*break-after:\s*avoid')
+
+    def test_the_other_children_row_has_no_bar_tying_it_to_one_parent(self):
+        # Harold's "His other children" hung under a stub bar beneath Ida,
+        # reading as hers; the caption says whose they are.
+        css = STYLES.read_text(encoding='utf-8')
+        self.assertRegex(css, r'\.ftree-extra \.ftree-stem\s*\{[^}]*display:\s*none')
+        self.assertRegex(css, r'\.ftree-extra \.ftree-kids\s*\{[^}]*border-top:\s*0')
 
     def test_a_wide_family_tree_is_scaled_to_the_paper(self):
         # A tree wider than the paper was cut at the right edge ("Har").
@@ -235,16 +275,26 @@ class PrintSiteTests(unittest.TestCase):
 
     def test_the_foot_of_the_sheet_keeps_with_the_page_and_explains_dates(self):
         # A foot alone on a sheet wasted a page; the dates link cannot be
-        # followed on paper, so the marks are spelled out.
+        # followed on paper, so a page that shows a marked date spells the
+        # marks out, and a page of plain dates doesn't carry the legend.
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'\.print-foot\s*\{[^}]*break-before:\s*avoid')
         js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
         self.assertIn("document.querySelector('main > .print-foot')", js)
+        legend = 'class="print-only print-dates">Dates: ~ means about;'
+        with_legend = without = 0
         for page in self._pages():
             html = page.read_text(encoding='utf-8')
             main = html[html.index('<main>'):html.index('</main>')]
             self.assertIn('<div class="print-foot">', main, page.name)
-            self.assertIn('class="print-only print-dates">Dates: ~ means about;', main, page.name)
+            if legend in main:
+                with_legend += 1
+            else:
+                without += 1
+        self.assertGreater(with_legend, 0)
+        self.assertGreater(without, 0)
+        # The page that explains dates needs no legend at its foot.
+        self.assertNotIn(legend, (self.out1 / 'dates.html').read_text(encoding='utf-8'))
 
     def test_printed_check_date_reads_as_words(self):
         for page in self._person_pages():
