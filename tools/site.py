@@ -405,6 +405,7 @@ from urllib.parse import quote as _urlquote
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    format_size,
     read_page_sections,        # SPEC §9 `page_sections:` (the map, the roles panel)
     external_profile_links,    # SPEC A.7: the "Elsewhere" links
     ancestry_trees_in_text,    # the tree a bare Ancestry id was captured from
@@ -2357,6 +2358,212 @@ def _extract_section(body: str, heading: str) -> str | None:
     if not content or content in ('*(none yet)*', '(none yet)'):
         return None
     return content
+
+
+# A transcription on a source page (#704). The words are evidence: they are
+# shown as the transcriber typed them, line for line, with only the shapes
+# Markdown gives them (headings, lists, tables, bold, italics) and the
+# transcriber's own marks ("[illegible]", "[?]", "____") set lightly apart.
+# A page heading ("## p. 2055", "## Page 3", a line "[sheet 10]", photokin's
+# "[Page 4]") marks where a page of the scan begins.
+_TR_HEADING_RE = re.compile(r'^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$')
+_TR_PAGE_WORDS_RE = re.compile(
+    r'^(?:p|pp|pg|page|sheet|folio|fol|f|leaf|image|img|frame)\.?\s*([0-9]+[a-z]?|[ivxlc]+)\b\.?$', re.I)
+_TR_PAGE_LINE_RE = re.compile(r'^\s*\[([^\[\]\n]{1,30})\]\s*$')
+_TR_UL_RE = re.compile(r'^\s*[-*+]\s+(.*)$')
+_TR_OL_RE = re.compile(r'^\s*(\d{1,4})[.)]\s+(.*)$')
+_TR_RULE_RE = re.compile(r'^\s*(?:-{3,}|\*{3,}|(?:\*\s+){2}\*)\s*$')
+_TR_TABLE_SEP_RE = re.compile(r'^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$')
+_TR_MARK_RE = re.compile(r'\[(?P<time>(?:\d{1,2}:)?\d{1,2}:\d{2})\]|\[[^\[\]\n]{1,300}\]|_{3,}')
+_TR_BOLD_RE = re.compile(r'\*\*(?=\S)(.+?)(?<=\S)\*\*')
+_TR_ITALIC_RE = re.compile(r'(?<![*\w])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![*\w])')
+# Scripts written right to left: their transcription reads that way too.
+_RTL_LANGUAGES = frozenset({'ar', 'arc', 'dv', 'fa', 'he', 'iw', 'ji', 'ku', 'ps', 'syr', 'ur', 'yi'})
+
+
+def _text_direction(language: str | None) -> str | None:
+    """'rtl' for a language written right to left (Hebrew, Yiddish,
+    Arabic...), else None: the page's `dir` for its transcription."""
+    base = (language or '').split('-')[0].lower()
+    return 'rtl' if base in _RTL_LANGUAGES else None
+
+
+def _transcript_page_key(line: str) -> str | None:
+    """The page a heading or a lone bracketed line names ('2055' for
+    "p. 2055", '3' for "[Page 3]" or "## [Page 3]"), or None when it names
+    no page."""
+    words = line.strip()
+    if words[:1] == '[' and words[-1:] == ']':
+        words = words[1:-1].strip()
+    m = _TR_PAGE_WORDS_RE.match(words)
+    return m.group(1).lower() if m else None
+
+
+def _page_match_key(text: str | None) -> str:
+    """A page label as both a heading and a scan's `copy:` can say it,
+    reduced to compare: 'p2055', 'p. 2055' and 'Page 2055' are all '2055'."""
+    t = re.sub(r'[^0-9a-z]', '', (text or '').lower())
+    return re.sub(r'^(?:pp|pg|page|sheet|folio|fol|leaf|image|img|frame|p|f)(?=[0-9])', '', t)
+
+
+def _transcript_inline(text: str, play: dict | None) -> str:
+    """One line of a transcription as HTML: any HTML in it shown as text,
+    `**bold**` and `*italics*`, the transcriber's marks kept exactly but
+    styled, and a time ("[00:14:32]") a play-from link when the record's
+    recording plays on the page (`play`: its href and player id)."""
+    out = html.escape(text, quote=False)
+
+    def mark(m: re.Match) -> str:
+        word = m.group(0)
+        if m.group('time'):
+            if play:
+                parts = [int(x) for x in m.group('time').split(':')]
+                seconds = sum(v * 60 ** k for k, v in enumerate(reversed(parts)))
+                return (f'<a class="play-from tr-time" href="{html.escape(play["href"])}#t={seconds}" '
+                        f'data-audio="{html.escape(play["audio_id"])}" data-t="{seconds}">{word}</a>')
+            return f'<span class="tr-time">{word}</span>'
+        cls = 'tr-blank' if word.startswith('_') else 'tr-mark'
+        return f'<span class="{cls}">{word}</span>'
+
+    out = _TR_MARK_RE.sub(mark, out)
+    out = _TR_BOLD_RE.sub(r'<strong>\1</strong>', out)
+    return _TR_ITALIC_RE.sub(r'<em>\1</em>', out)
+
+
+def _transcript_heading(line: str) -> tuple[int, str] | None:
+    """(level, words) when a line is a Markdown heading a transcriber meant:
+    two or more `#` marks, a space and any words ("## 1891 Census", "## [sheet
+    10]"); a single `#` only before a capital or a page ("# Letter from
+    Ruth", "# p. 12"), since "# of children" and "# 12 Main St" are the
+    record's own words."""
+    m = _TR_HEADING_RE.match(line)
+    if not m or not m.group(2):
+        return None
+    words = m.group(2)
+    if len(m.group(1)) == 1 and not (words[:1].isalpha()
+                                     and (words[:1].isupper() or _transcript_page_key(words))):
+        return None
+    return len(m.group(1)), words
+
+
+def _transcript_list(run: list[str]) -> tuple[bool, list[tuple[str | None, list[str]]]] | None:
+    """`(ordered, items)` when a run of lines (no blank line between them) is
+    a list as a transcriber writes one, else None. A transcript is evidence,
+    so only a plain case is a list: two or more items, every line an item or
+    an indented line carrying one on, and numbers counting up from 1 ("12.
+    März 1890" or "1850. We moved" alone are the record's words)."""
+    ordered = bool(_TR_OL_RE.match(run[0]))
+    if not ordered and not _TR_UL_RE.match(run[0]):
+        return None
+    items: list[tuple[str | None, list[str]]] = []
+    for line in run:
+        m = _TR_OL_RE.match(line) if ordered else _TR_UL_RE.match(line)
+        if m is None:
+            if not items or not line[:1].isspace():
+                return None
+            items[-1][1].append(line.strip())
+        elif ordered:
+            if int(m.group(1)) != len(items) + 1:
+                return None
+            items.append((m.group(1), [m.group(2)]))
+        else:
+            items.append((None, [m.group(1)]))
+    return (ordered, items) if len(items) >= 2 else None
+
+
+def _transcript_to_html(text: str, *, play: dict | None = None,
+                        page_link=None, id_prefix: str = 'tr') -> tuple[str, list[dict]]:
+    """A transcription as HTML, and the pages its headings mark.
+
+    Returns `(html, pages)`; each page is `{'id', 'key', 'label'}` in the
+    order the text gives them, `id` the anchor of its heading
+    (`{id_prefix}-page-N`, so a translation on the same page has its own).
+    `page_link(n, key, label)`, when given, returns HTML (already escaped)
+    to end the n-th page heading with: a link to that page of the scan.
+
+    Lines are kept as written (a letter's lines, a register entry), so a
+    paragraph is its lines with their breaks; a blank line starts a new one.
+    A transcript is evidence, so Markdown is read only where it is plain: a
+    heading (`_transcript_heading`), a run of lines that is all list
+    (`_transcript_list`) or all `| a | b |` table rows, and a rule. A run of
+    lines is never split except at a heading or a page line. Nothing else
+    changes: no curly quotes, no tidying, and HTML in the file shows as
+    text. A plain or whisper transcript reads as its paragraphs."""
+    lines = (text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    blocks: list[str] = []
+    pages: list[dict] = []
+    i, n = 0, len(lines)
+
+    def page_line(line: str) -> str | None:
+        lone = _TR_PAGE_LINE_RE.match(line)
+        return lone.group(1).strip() if lone and _transcript_page_key(lone.group(1)) else None
+
+    def page_head(tag: str, inner: str, key: str, label: str) -> str:
+        k = len(pages)
+        pid = f'{id_prefix}-page-{k + 1}'
+        pages.append({'id': pid, 'key': key, 'label': label})
+        extra = page_link(k, key, label) if page_link else ''
+        return (f'<{tag} class="tr-page" id="{pid}" data-tr-page="{k}" dir="auto">'
+                f'{inner}{extra}</{tag}>')
+
+    while i < n:
+        line = lines[i]
+        if not line.strip():
+            i += 1
+            continue
+        head = _transcript_heading(line)
+        if head:
+            level, words = head
+            tag = 'h3' if level <= 2 else 'h4'
+            key = _transcript_page_key(words)
+            inner = _transcript_inline(words, play)
+            blocks.append(page_head(tag, inner, key, words) if key
+                          else f'<{tag} dir="auto">{inner}</{tag}>')
+            i += 1
+            continue
+        label = page_line(line)
+        if label:
+            blocks.append(page_head('p', f'<span class="tr-mark">{html.escape(line.strip())}</span>',
+                                    _transcript_page_key(label), label))
+            i += 1
+            continue
+        if _TR_RULE_RE.match(line):
+            blocks.append('<hr>')
+            i += 1
+            continue
+        run = []
+        while i < n and lines[i].strip():
+            if run and (_transcript_heading(lines[i]) or page_line(lines[i])):
+                break
+            run.append(lines[i].rstrip())
+            i += 1
+        if len(run) >= 2 and all(r.lstrip().startswith('|') for r in run):
+            rows = [r.strip() for r in run]
+            has_head = _TR_TABLE_SEP_RE.match(rows[1])
+            cells = [[c.strip() for c in r.strip('|').split('|')]
+                     for k, r in enumerate(rows) if not (has_head and k == 1)]
+            body = []
+            for k, row in enumerate(cells):
+                tag = 'th' if has_head and k == 0 else 'td'
+                body.append('<tr>' + ''.join(f'<{tag}>{_transcript_inline(c, play)}</{tag}>'
+                                             for c in row) + '</tr>')
+            if has_head:
+                body[0] = f'<thead>{body[0]}</thead><tbody>'
+                body.append('</tbody>')
+            blocks.append('<div class="table-scroll"><table class="tr-table">'
+                          + ''.join(body) + '</table></div>')
+            continue
+        found = _transcript_list(run)
+        if found:
+            ordered, items = found
+            lis = ''.join(
+                ('<li value="%s">' % num if num else '<li>')
+                + '\n'.join(_transcript_inline(t, play) for t in texts) + '</li>'
+                for num, texts in items)
+            blocks.append(f'<ol>{lis}</ol>' if ordered else f'<ul>{lis}</ul>')
+            continue
+        blocks.append('<p>' + '\n'.join(_transcript_inline(r, play) for r in run) + '</p>')
+    return '\n'.join(blocks), pages
 
 
 def _question_block_body(block: str) -> str:
@@ -5962,6 +6169,257 @@ def _photo_title_from_caption(caption: str) -> str:
     return cut + '...'
 
 
+# What photokin writes on a photo (TOOLING §12, "Photo pages"): one block of
+# text, the same on every file of the physical photo, with a label opening a
+# line wherever there is something to tell apart: "[Photo A] Grandma at the
+# farm", "[Back] Easter 1931", or the label alone on its line with the words
+# under it. Only photokin's own labels count: Photo, Back (and the older
+# Front) with a copy letter or a page number, Page N, and the things kept
+# with a photo (Cover, Folder, Mount, Envelope, Sleeve, Note N, Black and
+# White), each with an optional Back. "[Photo courtesy of Aunt Rose]" is a
+# caption's own words. A real label in the middle of a line was damaged by
+# hand and cannot be split safely.
+_PHOTO_TEXT_LABEL_RE = re.compile(
+    r'\[(?P<label>(?:Photo|Front|Back|Negative)(?:[ \t]+(?:[A-Za-z]|\d{1,3}))?'
+    r'|Page[ \t]+\d{1,4}'
+    r'|(?:Black and White|Cover|Folder|Mount|Envelope|Sleeve|Note(?:[ \t]+\d{1,2})?)(?:[ \t]+Back)?)\]',
+    re.I)
+# The line that opens photokin's AI reading, dated or not ("[AI Analysis]:",
+# "[AI Analysis on 1952-06-01]:"): its `canonical.AI_ANALYSIS_MARKER_RE`.
+# Everything from the first such line to the end is the AI's; a mark in the
+# middle of a line is somebody's words.
+_PHOTO_AI_LINE_RE = re.compile(r'^\s*\[AI Analysis\b[^\]\n]*\]\s*:?\s*', re.I)
+# The sides of a photo whose words are what we say about the picture (its
+# caption); every other side's words are what is written on the object.
+_PHOTO_CAPTION_PARTS = ('front', 'bw', 'negative')
+
+
+def _photo_caption_part(part: str) -> bool:
+    """Are a side's words what we say about the picture (a print, a copy of
+    it, a page of a document), not what is written on the object?"""
+    return part in _PHOTO_CAPTION_PARTS or part.startswith('page-')
+
+
+def _photo_split_ai(text: str | None) -> tuple[str, str]:
+    """(the person's words, the AI's) of a caption or catalog comment, cut
+    where photokin cuts it: at the first line that opens an AI reading."""
+    lines = (text or '').splitlines()
+    for n, line in enumerate(lines):
+        m = _PHOTO_AI_LINE_RE.match(line)
+        if m:
+            return ('\n'.join(lines[:n]).strip(),
+                    '\n'.join([line[m.end():]] + lines[n + 1:]).strip())
+    return (text or '').strip(), ''
+
+
+def _photo_text_sections(text: str | None) -> tuple[list[tuple[str | None, str]], bool]:
+    """A photo's text block split at its labels: `([(label, text), ...],
+    damaged)`. Text before the first label, or a block with no labels, has
+    the label None. An old AI reading at the end (`_photo_split_ai`) is not
+    part of it. A label in the middle of a line ("Clara [Back] Stockmeir")
+    cannot be split safely: the whole block comes back as one unlabelled
+    section, with `damaged` True so the build can name the photo."""
+    text = _photo_split_ai(text)[0]
+    if not text:
+        return [], False
+    hits = list(_PHOTO_TEXT_LABEL_RE.finditer(text))
+    if not hits:
+        return [(None, text)], False
+    for m in hits:
+        line_start = text.rfind('\n', 0, m.start()) + 1
+        if text[line_start:m.start()].strip():
+            return [(None, text)], True
+    out: list[tuple[str | None, str]] = []
+    pre = text[:hits[0].start()].strip()
+    if pre:
+        out.append((None, pre))
+    for m, nxt in zip(hits, hits[1:] + [None]):
+        body = text[m.end():nxt.start() if nxt else len(text)]
+        body = re.sub(r'^[ \t]*:', '', body).strip()
+        if body:
+            out.append((' '.join(m.group('label').split()), body))
+    return out, False
+
+
+def _photo_label_slot(label: str) -> tuple[str, str | None]:
+    """(the side, the copy letter) a photokin label names, in the words of
+    a version's `variant_role`: 'Photo B' is ('front', 'b'), 'Back' is
+    ('back', None), 'Envelope Back' is ('envelope-back', None), 'Page 3'
+    is ('page-3', None), 'Photo 2' (the second photo on one scan) is
+    ('front', None)."""
+    words = label.lower().split()
+    copy = None
+    if len(words) > 1 and len(words[-1]) == 1 and words[-1].isalpha():
+        copy = words.pop()
+    if words[:3] == ['black', 'and', 'white']:
+        return '-'.join(['bw'] + words[3:]), copy
+    head, rest = words[0], words[1:]
+    if head in ('photo', 'front'):
+        return 'front', copy
+    if head in ('back', 'negative'):
+        return head, copy
+    if head == 'page' and rest and rest[0].isdigit():
+        return f'page-{rest[0]}', copy
+    return '-'.join(words), copy
+
+
+def _photo_label_words(label: str) -> str:
+    """A label that names no file on the page, as a reader says it: 'Envelope
+    Back' is "Envelope, back", 'Back A' is "Back (copy a)". A numbered
+    'Photo 2' (the second picture on one scan) keeps its words."""
+    part, copy = _photo_label_slot(label)
+    if part == 'front' and copy is None and re.search(r'\d', label):
+        return label
+    return _version_words(None if part == 'front' else part, copy)[0]
+
+
+def _photo_ai_text(comment: str | None, caption: str | None = None) -> list[str]:
+    """The AI's reading of a photo, kept apart from what the family wrote, as
+    its paragraphs: photokin's `[AI Analysis]` block at the end of the catalog
+    comment (or, from an older release, at the end of the caption), else a
+    trailing `AI:` or `Model:` paragraph (`fha photoindex set-summary`). The
+    comment's own words before it are the owner's and are not part of it.
+
+    photokin's block runs to the end of the comment, so a note the owner
+    typed after it cannot be told apart from the AI's words: the build shows
+    this only in the owner's own preview and workbench (`build_photo_page`)."""
+    ai = _photo_split_ai(comment)[1] or _photo_split_ai(caption)[1]
+    if not ai:
+        last = re.split(r'\n\s*\n', (comment or '').strip())[-1]
+        if re.match(r'^\s*(AI|Model):', last, re.I):
+            ai = re.sub(r'^\s*(AI|Model):\s*', '', last, flags=re.I).strip()
+    return [p.strip() for p in re.split(r'\n\s*\n', ai) if p.strip()]
+
+
+def _photo_texts(versions: list[dict]) -> dict:
+    """Where each part of a photo's text belongs, read once for the photo.
+
+    `versions` are the photo page's versions in page order (the main one
+    first), each with `index`, `role`, `copy` and `caption`. Returns
+    `{'captions': [...], 'written': [...], 'damaged': bool}`:
+
+    - `captions`: what we say about the picture (a print, a copy, a page of
+      a document), one entry per distinct text, `{'label', 'text',
+      'versions', 'for'}`, the main version's first. `versions` are the
+      files it was read from; `for` the versions it is shown under: its own,
+      and a back or attachment of the same print with no caption of its own
+      (a version of no print shows none, unless the photo has only one
+      caption). Two captions may share a version (two photos on one scan).
+    - `written`: what is written on the object (a back, an envelope, a
+      note), one block per distinct text naming every version it was read
+      from; `apart` True when the archive has no picture of that side.
+
+    photokin writes one block to every file of the object, so the same text
+    on two files is read once. A labelled section goes to the versions its
+    label names. A print with no copy letter beside lettered ones is copy a,
+    as photokin labels it ("x.jpg" beside "xb.jpg" is "[Photo A]"). A
+    numbered "[Photo 2]" is the page-2 file where there is one (photokin
+    numbers a document's pages so; its first page is the main file), else a
+    second picture on one scan, named, under the main one. A label with no
+    letter ("[Back]") goes to every such side except one that has a lettered
+    block of its own ("[Back B]"). A copy's side with no picture of its own
+    ("[Back B]", no scan of copy b's back) is named apart ("Back of copy b")
+    and goes with that copy's pictures; a side with no picture at all stays
+    with the main version, named in plain words. An unlabelled text is the
+    photo's caption when the main version carries it too; one only a back or
+    an attachment carries is that side's writing (an archive whose back file
+    has its own caption), and a page's is that page's caption."""
+    letters = {(v.get('copy') or '').lower() for v in versions} - {''}
+    unlettered = 'a' if letters and 'a' not in letters else None
+    slots = {v['index']: (_version_parts(v['role'])[0], (v.get('copy') or '').lower() or unlettered)
+             for v in versions}
+    main = versions[0]['index'] if versions else None
+    paged = any(p.startswith('page-') for p, _c in slots.values())
+
+    def where(label: str, lettered: set) -> tuple[list[int], str | None, bool]:
+        """(the versions a label names, its words when shown, no picture?)"""
+        want_part, want_copy = _photo_label_slot(label)
+        number = re.search(r'(\d+)$', label)
+        if number and want_copy is None and want_part in ('front', 'back'):
+            n = int(number.group(1))
+            page = 'page-%d' % n if want_part == 'front' else 'page-%d-back' % n
+            hits = [i for i, (p, _c) in slots.items() if p == page]
+            if hits:
+                return hits, None, False
+            if want_part == 'front':
+                if n == 1 and paged:
+                    return [main], None, False
+                return [main], _photo_label_words(label), False
+        hits = [i for i, (p, c) in slots.items()
+                if p == want_part and (c == want_copy if want_copy else (p, c) not in lettered)]
+        if hits:
+            return hits, None, False
+        if want_copy and not _photo_caption_part(want_part):
+            # "[Back B]" and no scan of copy b's back: that copy's side the
+            # archive has no picture of, lit with the copy's own pictures.
+            prints = [i for i, (p, c) in slots.items() if c == want_copy and _photo_caption_part(p)]
+            words = _version_words(want_part, None)[0]
+            return prints or [main], f'{words} of copy {want_copy}', True
+        same = [i for i, (p, _c) in slots.items() if p == want_part]
+        if same:
+            return same, _photo_label_words(label), False
+        return [main], _photo_label_words(label), True
+
+    main_unlabelled = None
+    damaged = False
+    placed: list[tuple[str | None, str, int, bool, bool]] = []   # (label shown, text, version, caption?, apart?)
+    for v in versions:
+        sections, bad = _photo_text_sections(v['caption'])
+        damaged = damaged or bad
+        lettered = {_photo_label_slot(label) for label, _t in sections if label}
+        lettered = {(p, c) for p, c in lettered if c}
+        for label, text in sections:
+            if label is None:
+                if v['index'] == main:
+                    main_unlabelled = text
+                placed.append((None, text, v['index'], _photo_caption_part(slots[v['index']][0]), False))
+                continue
+            hits, shown, apart = where(label, lettered)
+            is_caption = _photo_caption_part(_photo_label_slot(label)[0])
+            for i in hits:
+                placed.append((shown, text, i, is_caption, apart))
+    captions: dict[tuple, dict] = {}
+    written: dict[tuple, dict] = {}
+    for label, text, i, is_caption, apart in placed:
+        if label is None and text == main_unlabelled:
+            i, is_caption = main, True
+        bucket = captions if is_caption else written
+        entry = bucket.setdefault((label, text), {'label': label, 'text': text, 'versions': []})
+        if apart:
+            entry['apart'] = True
+        if i not in entry['versions']:
+            entry['versions'].append(i)
+    caps = sorted(captions.values(), key=lambda e: (main not in e['versions'], min(e['versions'])))
+    # The sides there are pictures of first, then those there are none of.
+    wrote = sorted(written.values(), key=lambda e: (bool(e.get('apart')), min(e['versions'])))
+    for c in caps:
+        c['for'] = list(c['versions'])
+    for v in versions:
+        i = v['index']
+        if any(i in c['versions'] for c in caps):
+            continue
+        copy = slots[i][1]
+        mine = [c for c in caps if copy and any(slots[j][1] == copy for j in c['versions'])]
+        if not mine and len(caps) == 1:
+            mine = caps
+        if mine:
+            mine[0]['for'].append(i)
+    return {'captions': caps, 'written': wrote, 'damaged': damaged}
+
+
+def _photo_caption_shown(caption: str | None) -> str:
+    """A photo's caption as a strip under a person's page shows it: the
+    picture's own words without photokin's labels (the unlabelled text or
+    the first `[Photo]` section), never the back's writing."""
+    sections, damaged = _photo_text_sections(caption)
+    if damaged:
+        return sections[0][1]
+    for label, text in sections:
+        if label is None or _photo_caption_part(_photo_label_slot(label)[0]):
+            return text
+    return ''
+
+
 def _photo_title_from_people(people: list[dict]) -> str:
     """A photo page's title from who is in it, when it has no caption:
     "Photo of Caleb Hartley and Chastina Reed", three names at most."""
@@ -8918,6 +9376,8 @@ class _SiteBuilder:
             places.append(self._place_html(text, lid, page_dir))
         source_type = row['source_type'] or ''
         transcript, translation = self._source_texts(sid)
+        transcript = self._source_text_view(transcript, scans, files, recordings)
+        translation = self._source_text_view(translation, scans, files, recordings, 'tl')
 
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
@@ -8947,6 +9407,7 @@ class _SiteBuilder:
             'people_named': self._source_people_named(sid, shown_rows, page_dir),
             'related': self._related_sources(sid, row, shown_rows, page_dir),
             'transcript': transcript, 'translation': translation, 'language': language,
+            'text_dir': _text_direction(language),
             # The weddings and funerals this record tells of, each linking its
             # page: only events the shared reader shows (SPEC §21a).
             'events': [self._markup(self._event_link(eid, page_dir))
@@ -9270,6 +9731,67 @@ class _SiteBuilder:
             'unchecked': unchecked,
         }
 
+    def _source_text_view(self, text: dict | None, scans: list[dict], files: list[dict],
+                          recordings: list[dict], id_prefix: str = 'tr') -> dict | None:
+        """A transcription or translation as its source page shows it (#704):
+        `text` (`_source_texts`) with `html`, its words formatted
+        (`_transcript_to_html`), and `pages`, the page headings it holds.
+
+        A page heading finds its page of the scan by the label the record
+        gives that file (`copy: p2055`), else by its place in the text (the
+        second heading, the second page), and links to it, so a reader
+        without script still opens the right page. With no scan, a heading
+        opens the record's PDF at that page (`#page=N`: its place among the
+        headings; a plain "Page N" heading's own N, since "p. 2055" is the
+        record's folio, not a page of the PDF). A translation's headings
+        take `id_prefix` 'tl', so its anchors differ. A time in a
+        transcript ("[00:14:32]") plays the record's recording from there
+        when exactly one recording plays on the page, and `follow` names that
+        player for "Follow along". `alongside` says the "Read alongside the
+        pages" mode is offered: headings that found two or more pages of the
+        scan."""
+        if not text:
+            return None
+        playable = [r['entry'] for r in recordings if r['entry'].get('audio_id')]
+        play = ({'href': playable[0]['audio_href'], 'audio_id': playable[0]['audio_id']}
+                if len(playable) == 1 else None)
+        by_copy: dict[str, int] = {}
+        for k, s in enumerate(scans):
+            if s.get('copy'):
+                by_copy.setdefault(_page_match_key(s['copy']), k)
+        pdf = next((f['link_href'] for f in files
+                    if (f.get('link_href') or '').lower().endswith('.pdf')), None)
+        found: list[int] = []
+
+        # The link is the site's own words, in its language, inside a text
+        # that may run right to left.
+        link_attrs = 'target="_blank" rel="noopener" lang="en" dir="ltr"'
+
+        def page_link(n: int, key: str, label: str = '') -> str:
+            k = by_copy.get(_page_match_key(key))
+            if k is None and not by_copy and n < len(scans):
+                k = n   # no page carries a label: the text's order is the scan's
+            if k is not None:
+                found.append(k)
+                return (f' <a class="tr-page-link" href="{html.escape(scans[k]["link_href"])}" '
+                        f'{link_attrs} data-scan-goto="{k}">See this page</a>')
+            if pdf and not scans:
+                # Its place among the headings, unless it says plainly which
+                # page ("Page 3"): a folio ("p. 2055") is the record's own.
+                plain = re.fullmatch(r'\[?\s*page\s+(\d{1,4})\s*\]?', label.strip(), re.I)
+                number = int(plain.group(1)) if plain and int(plain.group(1)) > 0 else n + 1
+                return (f' <a class="tr-page-link" href="{html.escape(pdf)}#page={number}" '
+                        f'{link_attrs}>See this page</a>')
+            return ''
+
+        body, pages = _transcript_to_html(text['text'], play=play, page_link=page_link,
+                                          id_prefix=id_prefix)
+        return {**text, 'html': self._markup(body), 'pages': pages,
+                'alongside': len(set(found)) >= 2 and len(scans) >= 2,
+                # The player "Follow along" listens to: only when the words
+                # carry times that play it.
+                'follow': play['audio_id'] if play and 'class="play-from tr-time"' in body else None}
+
     def _source_texts(self, sid: str) -> tuple[dict | None, dict | None]:
         """(transcription, translation) of a source, as `{'text', 'unchecked'}`
         or None: the first file the record lists with `role: transcript`
@@ -9394,6 +9916,9 @@ class _SiteBuilder:
             # Workbench: the archive-relative path drives the per-file 'open'
             # (OS editor via /api/open) affordance the wireframe specifies.
             entry['path'] = f['path']
+            # The page label the record gives the file (`copy: p2055`): a
+            # transcription's page heading finds its page of the scan by it.
+            entry['copy'] = f['copy']
             entries.append(entry)
             is_image = Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES
             if is_image and entry.get('thumb_href'):
@@ -14622,7 +15147,7 @@ class _SiteBuilder:
             resolved = resolve_path(row['path'], self.fha_config, self.archive_root)
         except Exception:
             return None
-        caption = (row['caption'] or '').strip()
+        caption = _photo_caption_shown(row['caption'])
         self._note_external(resolved)
         if not resolved.exists():
             return None
@@ -14832,8 +15357,8 @@ class _SiteBuilder:
         if thumb is None:
             return None
         files = self._catalog_rows_by_key().get(key, [])
-        caption = (row['caption'] or '').strip() or next(
-            ((f['caption'] or '').strip() for f in files if (f['caption'] or '').strip()
+        caption = _photo_caption_shown(row['caption']) or next(
+            (_photo_caption_shown(f['caption']) for f in files if _photo_caption_shown(f['caption'])
              and _version_parts(f['variant_role'])[0] != 'back'), '')
         # The tile reads as the photo's page is titled (built just before).
         item = {'h': _rel_href(self.photos_dir / photo_page_name(key), page_dir), 't': thumb,
@@ -14985,8 +15510,8 @@ class _SiteBuilder:
         (`_version_rank`)."""
         try:
             rows = self.photos_conn.execute(
-                'SELECT path, caption, title, is_primary, source_id, variant_role, variant_copy '
-                'FROM photos WHERE (group_id = ? OR path = ?) AND path NOT LIKE ?',
+                'SELECT path, caption, title, is_primary, source_id, variant_role, variant_copy, '
+                'user_comment, size FROM photos WHERE (group_id = ? OR path = ?) AND path NOT LIKE ?',
                 (key, key, f'{_MISSING_PREFIX}%')).fetchall()
         except sqlite3.DatabaseError:
             return []
@@ -15190,6 +15715,8 @@ class _SiteBuilder:
             label, what = _version_words(r['variant_role'], r['variant_copy'])
             versions.append({'path': r['path'], 'href': href, 'label': label, 'what': what,
                              'role': (r['variant_role'] or 'front').lower(),
+                             'copy': r['variant_copy'], 'bytes': r['size'],
+                             'ai': _photo_ai_text(r['user_comment'], r['caption']),
                              'caption': (r['caption'] or '').strip(),
                              'title': (r['title'] or '').strip(), 'source_id': r['source_id']})
         if not versions:
@@ -15231,8 +15758,15 @@ class _SiteBuilder:
         elif date:
             date_how = ('A best guess, written on the photo' if '~' in str(date)
                         else 'Written on the photo')
-        caption = main['caption'] or next((v['caption'] for v in versions if v['caption']
-                                           and not v['role'].startswith('back')), '')
+        # photokin writes one text block to every file of the photo: read it
+        # once, each part under the version it names (#704).
+        texts = _photo_texts(versions)
+        if texts['damaged']:
+            self.messages.append(
+                f'NOTE: the caption of the photo {main["path"]} has a label such as [Back] in the '
+                'middle of a line, so its page shows the text whole. Put each label at the start '
+                'of its own line in the photo program.')
+        caption = texts['captions'][0]['text'] if texts['captions'] else ''
         places = self._photo_places(key, sid, page_dir)
         place_words = html.unescape(re.sub('<[^>]+>', '', str(places[0]))) if places else ''
         title = ((source['title'] if source else '') or main['title']
@@ -15245,12 +15779,14 @@ class _SiteBuilder:
         self._photo_web[key] = {'w': versions[0]['href'],
                                 'b': backs_shown[0]['href'] if backs_shown else None,
                                 'sid': sid}
-        backs = [v for v in versions if v['role'] == 'back' or v['role'].startswith('back-')]
-        back = None
-        if backs:
-            back = {'index': backs[0]['index'],
-                    'text': next((b['caption'] for b in backs if b['caption']), '')}
-        mailto = (_photo_mailto(self.contact_email, title)
+        by_index = {v['index']: v for v in versions}
+        for group in texts['captions'] + texts['written']:
+            group['shown'] = [by_index[i] for i in group['versions']]
+        # The AI's reading: only in the owner's own preview and workbench.
+        # photokin's block runs to the end of the comment, so a note the owner
+        # typed after it (a cousin's phone number) would go out with it.
+        ai = next((v['ai'] for v in versions if v['ai']), []) if self.linked else []
+        mailto =(_photo_mailto(self.contact_email, title)
                   if unknown and self.contact_email and not self.linked else None)
         for u in unknown:
             u['mailto'] = mailto
@@ -15263,11 +15799,13 @@ class _SiteBuilder:
             name = Path(_live_alias(v['path'])).name if (self.linked or sid) else None
             if size or name:
                 files.append({'label': v['label'], 'name': name,
-                              'size': f'{size[0]:,} by {size[1]:,} pixels' if size else None})
+                              'size': f'{size[0]:,} by {size[1]:,} pixels' if size else None,
+                              'bytes': format_size(v['bytes']) if v['bytes'] else None})
         ctx = {
             'title': title, 'caption': caption, 'versions': versions, 'face_count': face_count,
             'people': people, 'unknown': unknown, 'date': date, 'date_how': date_how,
-            'places': places, 'back': back,
+            'places': places, 'captions': texts['captions'], 'written': texts['written'],
+            'ai': ai,
             'source': ({**source, 'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir)}
                        if source else None),
             'files': files, 'appears': self._photo_appears(key, sid, page_dir),

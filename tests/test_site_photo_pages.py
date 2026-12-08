@@ -99,14 +99,18 @@ def _build_catalog(root: Path, files: dict = FILES) -> None:
     (root / '.cache').mkdir(exist_ok=True)
     conn = sqlite3.connect(str(root / '.cache' / 'photos.sqlite'))
     conn.executescript(PHOTOS_DDL)
-    for i, (name, (group, primary, role, caption, sid, kws, people, faces)) in enumerate(files.items()):
+    for i, (name, spec) in enumerate(files.items()):
+        group, primary, role, caption, sid, kws, people, faces = spec[:8]
+        copy, comment = (tuple(spec[8:]) + (None, None))[:2]
         path = f'photos/{name}'
         if name in SIDEWAYS:
             _save_sideways(folder / name)
         else:
             Image.new('RGB', (400, 300), (30 * i % 255, 90, 60)).save(folder / name)
-        conn.execute('INSERT INTO photos(path, group_id, is_primary, variant_role, caption, source_id) '
-                     'VALUES (?,?,?,?,?,?)', (path, group, primary, role, caption, sid))
+        conn.execute('INSERT INTO photos(path, group_id, is_primary, variant_role, caption, source_id, '
+                     'variant_copy, user_comment, size) VALUES (?,?,?,?,?,?,?,?,?)',
+                     (path, group, primary, role, caption, sid, copy, comment,
+                      (folder / name).stat().st_size))
         for kw in kws + ([f'SOURCE: {sid}'] if sid else []):
             conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', (path, kw))
         for pid in people:
@@ -236,9 +240,10 @@ class PhotoPageTests(_PhotoPages):
 
     def test_the_back_inscription_shows_with_a_way_to_view_the_back(self):
         html = self.photo_page('g-family')
-        self.assertIn('<h2>On the back</h2>', html)
-        self.assertIn('Grandpa and a friend, 1901', html)
-        self.assertIn('data-show-version="3">View the back</a>', html)
+        self.assertIn('<h2>Written on it</h2>', html)
+        self.assertEqual(html.count('Grandpa and a friend, 1901'), 1)
+        self.assertIn('data-show-version="3">View this side</a>', html)
+        self.assertNotIn('<figcaption>', html)   # the front says nothing of its own
 
     def test_the_date_is_the_photos_own(self):
         html = self.photo_page('g-family')
@@ -370,6 +375,233 @@ class SidewaysPhotoTests(unittest.TestCase):
                 self.assertLess(b, 60, f'the box on {copy.name} is not on the face')
 
 
+# One physical photo as photokin writes it: two prints of the same picture
+# (copies a and b) and the back of the second, each file carrying the same
+# labelled block; the AI's reading kept apart in the comment.
+FARM_BLOCK = '[Photo A] Grandma at the farm\n[Photo B] Grandma at the farm, a reprint\n[Back B] Easter 1931'
+FARM = {
+    'farm-a.jpg': ('g-farm', 1, None, FARM_BLOCK, None, [MARK], [THOMAS], [], 'a',
+                   'Kept by Aunt Rose.\n\n[AI Analysis]: A woman stands by a barn.\n\n'
+                   'Its roof is new.\n\nCousin Jo: 555-0100'),
+    'farm-b.jpg': ('g-farm', 0, None, FARM_BLOCK, None, [], [], [], 'b'),
+    'farm-b-back.jpg': ('g-farm', 0, 'back', FARM_BLOCK, None, [], [], [], 'b'),
+    'torn.jpg': ('g-torn', 1, None, 'Clara [Back] at the shore', None, [MARK], [THOMAS], []),
+}
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class PhotoTextTests(_PhotoPages):
+    """photokin writes one block of text to every file of a photo. A relative
+    reads each part once, under the side it belongs to (#704)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.root = Path(cls._tmp.name)
+        _make_archive(cls.root, cls.site_yaml, {**FILES, **FARM})
+        cls.out = cls.root / '.cache' / 'site'
+        cls.pages, builder = _build(cls.root, cls.out)
+        cls.messages = list(builder.messages)
+
+    def test_each_part_of_the_block_shows_once(self):
+        html = self.photo_page('g-farm')
+        self.assertEqual(html.count('Easter 1931'), 1)
+        self.assertEqual(html.count('Grandma at the farm, a reprint'), 1)
+        self.assertNotIn('[Photo A]', html)
+        self.assertNotIn('[Back B]', html)
+
+    def test_the_writing_on_the_back_names_the_back_it_was_read_from(self):
+        html = self.photo_page('g-farm')
+        block = html[html.index('<h2>Written on it</h2>'):]
+        self.assertIn('data-written-for="3"', block)
+        self.assertIn('Back (copy b)</a>', block)
+
+    def test_each_print_has_its_own_caption_line_named(self):
+        html = self.photo_page('g-farm')
+        self.assertIn('data-caption-for="1"', html)
+        self.assertIn('data-caption-for="2 3"', html)   # the back of b shows b's line
+        self.assertIn('<span class="caption-of">Front (copy a): </span>Grandma at the farm<', html)
+
+    def test_the_ai_reading_stays_off_the_shared_site(self):
+        # photokin's AI block runs to the end of the comment, so a note the
+        # owner typed under it (a cousin's phone number) cannot be told apart:
+        # the shared site shows none of it.
+        html = self.photo_page('g-farm')
+        self.assertNotIn('What an AI read in it', html)
+        self.assertNotIn('stands by a barn', html)
+        self.assertNotIn('555-0100', html)
+
+    def test_the_owners_preview_shows_the_ai_reading_apart_in_paragraphs(self):
+        out = self.root / '.cache' / 'site-linked'
+        _build(self.root, out, linked=True)
+        html = (out / 'photos' / site_mod.photo_page_name('g-farm')).read_text(encoding='utf-8')
+        self.assertIn('What an AI read in it', html)
+        self.assertIn('<p>A woman stands by a barn.</p>', html)
+        self.assertNotIn('Kept by Aunt Rose', html)   # the owner's own note before it stays out
+
+    def test_the_title_is_the_caption_not_its_label(self):
+        self.assertIn('<h1>Grandma at the farm</h1>', self.photo_page('g-farm'))
+
+    def test_a_label_in_the_middle_of_a_line_shows_the_text_whole_and_names_the_photo(self):
+        html = self.photo_page('g-torn')
+        self.assertIn('Clara [Back] at the shore', html)
+        self.assertTrue(any('photos/torn.jpg' in m and 'middle of a line' in m
+                            for m in self.messages), self.messages)
+
+    def test_a_strip_shows_the_pictures_caption_without_the_back(self):
+        strip = self.page(f'persons/{THOMAS}.html')
+        self.assertNotIn('Easter 1931', strip)
+        self.assertNotIn('[Photo A]', strip)
+
+    def test_the_file_size_is_given(self):
+        self.assertRegex(self.photo_page('g-family'), r'\d+(\.\d)? (B|KB)</dd>')
+
+
+class PhotoTextSplitTests(unittest.TestCase):
+
+    def test_labels_name_the_side_and_copy(self):
+        slot = site_mod._photo_label_slot
+        self.assertEqual(slot('Photo B'), ('front', 'b'))
+        self.assertEqual(slot('Back'), ('back', None))
+        self.assertEqual(slot('Back A'), ('back', 'a'))
+        self.assertEqual(slot('Envelope Back'), ('envelope-back', None))
+        self.assertEqual(slot('Page 3'), ('page-3', None))
+        self.assertEqual(slot('Black and White'), ('bw', None))
+        self.assertEqual(slot('Note 2'), ('note-2', None))
+
+    def test_one_block_on_front_and_back_reads_once(self):
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': None, 'caption': 'At the lake'},
+            {'index': 2, 'role': 'back', 'copy': None, 'caption': 'At the lake'}])
+        self.assertEqual([c['text'] for c in texts['captions']], ['At the lake'])
+        self.assertEqual(texts['written'], [])
+
+    def test_the_same_words_on_two_backs_show_once_naming_both(self):
+        block = '[Photo] Picnic\n[Back] June 1950'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': None, 'caption': block},
+            {'index': 2, 'role': 'back', 'copy': None, 'caption': block},
+            {'index': 3, 'role': 'back-restored', 'copy': None, 'caption': block}])
+        self.assertEqual(texts['written'], [{'label': None, 'text': 'June 1950', 'versions': [2, 3]}])
+
+    def test_a_label_naming_no_version_stays_with_the_photo_named_in_plain_words(self):
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': None, 'caption': '[Photo] Wedding\n[Envelope Back] To Rose'}])
+        self.assertEqual(texts['written'], [{'label': 'Envelope, back', 'text': 'To Rose', 'versions': [1], 'apart': True}])
+
+    def test_an_unlettered_print_beside_a_lettered_one_is_copy_a(self):
+        # x.jpg, x-back.jpg, xb.jpg, xb-back.jpg: photokin calls the first
+        # print "Photo A" and its back "Back A" (the letters on disk).
+        block = '[Photo A] At the fair\n[Photo B] At the fair, reprint\n[Back A] Ma 1931\n[Back B] Pa 1932'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': None, 'caption': block},
+            {'index': 2, 'role': 'back', 'copy': None, 'caption': block},
+            {'index': 3, 'role': 'front', 'copy': 'b', 'caption': block},
+            {'index': 4, 'role': 'back', 'copy': 'b', 'caption': block}])
+        self.assertEqual(texts['written'], [{'label': None, 'text': 'Ma 1931', 'versions': [2]},
+                                            {'label': None, 'text': 'Pa 1932', 'versions': [4]}])
+        self.assertEqual([(c['label'], c['text'], c['versions']) for c in texts['captions']],
+                         [(None, 'At the fair', [1]), (None, 'At the fair, reprint', [3])])
+
+    def test_a_bare_label_leaves_a_side_that_has_its_own_lettered_block(self):
+        block = '[Photo A] One\n[Photo B] Two\n[Back] Pencil note\n[Back B] Ink note'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': 'a', 'caption': block},
+            {'index': 2, 'role': 'front', 'copy': 'b', 'caption': block},
+            {'index': 3, 'role': 'back', 'copy': 'a', 'caption': block},
+            {'index': 4, 'role': 'back', 'copy': 'b', 'caption': block}])
+        self.assertEqual(texts['written'], [{'label': None, 'text': 'Pencil note', 'versions': [3]},
+                                            {'label': None, 'text': 'Ink note', 'versions': [4]}])
+
+    def test_a_back_shows_the_caption_of_its_own_print(self):
+        block = '[Photo A] One\n[Photo B] Two\n[Back B] Ink note'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': 'a', 'caption': block},
+            {'index': 2, 'role': 'front', 'copy': 'b', 'caption': block},
+            {'index': 3, 'role': 'back', 'copy': 'b', 'caption': block}])
+        self.assertEqual([c['for'] for c in texts['captions']], [[1], [2, 3]])
+
+    def test_only_photokins_own_labels_split_the_text(self):
+        sections, damaged = site_mod._photo_text_sections('[Photo courtesy of Aunt Rose] Picnic, 1950')
+        self.assertEqual((sections, damaged), ([(None, '[Photo courtesy of Aunt Rose] Picnic, 1950')], False))
+        sections, damaged = site_mod._photo_text_sections('[Note 2]\nFrom Rose\n[Black and White Back]\nStamp')
+        self.assertEqual(sections, [('Note 2', 'From Rose'), ('Black and White Back', 'Stamp')])
+
+    def test_an_ai_mark_mid_line_keeps_the_text_after_it(self):
+        sections, _ = site_mod._photo_text_sections('Porch, see [AI Analysis] notes below')
+        self.assertEqual(sections, [(None, 'Porch, see [AI Analysis] notes below')])
+
+    def test_two_photos_on_one_scan_keep_their_numbers(self):
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': 'front', 'copy': None, 'caption': '[Photo 1] Ruth\n[Photo 2] Sam'}])
+        self.assertEqual([(c['label'], c['text']) for c in texts['captions']],
+                         [('Photo 1', 'Ruth'), ('Photo 2', 'Sam')])
+
+    def test_photokins_numbered_photos_go_to_their_pages(self):
+        # photokin's group block for doc-page1.jpg, doc-page2.jpg, doc-back.jpg
+        # (its test_per_page_captions.py): the first page is the main file.
+        block = '[Photo 1] Filed at the courthouse.\n[Photo 2] Second sheet.\n[Back] Postal stamp.'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': block},
+            {'index': 2, 'role': 'page-2', 'copy': None, 'caption': block},
+            {'index': 3, 'role': 'back', 'copy': None, 'caption': block}])
+        self.assertEqual([(c['label'], c['text'], c['for']) for c in texts['captions']],
+                         [(None, 'Filed at the courthouse.', [1]), (None, 'Second sheet.', [2])])
+        self.assertEqual(texts['written'], [{'label': None, 'text': 'Postal stamp.', 'versions': [3]}])
+
+    def test_each_pages_own_caption_is_that_pages(self):
+        # photokin 0.5's per-page captions: every page file holds its own words.
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': 'Dearest Nan,'},
+            {'index': 2, 'role': 'page-2', 'copy': None, 'caption': 'The crossing took eleven days.'},
+            {'index': 3, 'role': 'page-3', 'copy': None, 'caption': 'Your loving nephew, Will'}])
+        self.assertEqual([(c['text'], c['for']) for c in texts['captions']],
+                         [('Dearest Nan,', [1]), ('The crossing took eleven days.', [2]),
+                          ('Your loving nephew, Will', [3])])
+        self.assertEqual(texts['written'], [])
+
+    def test_two_photos_on_one_scan_both_show_under_it(self):
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': '[Photo 1] Ruth\n[Photo 2] Sam'},
+            {'index': 2, 'role': 'back', 'copy': None, 'caption': '[Photo 1] Ruth\n[Photo 2] Sam'}])
+        self.assertEqual([(c['label'], c['for']) for c in texts['captions']],
+                         [('Photo 1', [1]), ('Photo 2', [1])])
+
+    def test_a_copys_back_with_no_scan_is_its_own_line_lit_with_that_copy(self):
+        # "[Back B]" and no xb-back file: the words belong to copy b, shown as
+        # a side there is no picture of and lit when copy b is shown, never
+        # under copy a's back.
+        block = '[Photo A] One\n[Photo B] Two\n[Back A] Pencil\n[Back B] Ink'
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': block},
+            {'index': 2, 'role': None, 'copy': 'b', 'caption': block},
+            {'index': 3, 'role': 'back', 'copy': None, 'caption': block}])
+        self.assertEqual(texts['written'], [
+            {'label': None, 'text': 'Pencil', 'versions': [3]},
+            {'label': 'Back of copy b', 'text': 'Ink', 'versions': [2], 'apart': True}])
+        texts = site_mod._photo_texts([
+            {'index': 1, 'role': None, 'copy': None, 'caption': '[Photo] Wedding\n[Envelope Back] To Rose'}])
+        self.assertTrue(texts['written'][0]['apart'])
+
+    def test_a_side_with_no_picture_is_lit_with_its_copy(self):
+        html = (ROOT / 'tools' / 'templates' / 'photo.html').read_text(encoding='utf-8')
+        self.assertIn('<li data-written-for="{{ w.versions | join(\' \') }}">\n'
+                      '        <p class="written-on">{{ w.label }} <span class="written-label">'
+                      '(no picture of it here)</span></p>', html)
+
+    def test_an_old_ai_tail_in_the_caption_is_not_a_caption(self):
+        sections, damaged = site_mod._photo_text_sections('Porch\n[AI Analysis on 1952-06-01]: A porch.')
+        self.assertEqual((sections, damaged), ([(None, 'Porch')], False))
+
+    def test_the_ai_reading_is_only_the_marked_part_in_paragraphs(self):
+        ai = site_mod._photo_ai_text
+        self.assertEqual(ai('Mine.\n\nAI: A barn.'), ['A barn.'])
+        self.assertEqual(ai('Mine only.'), [])
+        self.assertEqual(ai('Mine.\n\n[AI Analysis]: Two men.\n\nA bakery.'), ['Two men.', 'A bakery.'])
+        self.assertEqual(ai('', 'Porch\n[AI Analysis]: Old reading.'), ['Old reading.'])
+
+
 class VersionWordsTests(unittest.TestCase):
 
     def test_each_version_is_named_in_a_readers_words(self):
@@ -418,6 +650,18 @@ class PhotoScriptTests(unittest.TestCase):
         r = subprocess.run(['node', '-e', script, str(PHOTO_JS)], capture_output=True,
                            text=True, check=True)
         self.assertEqual(json.loads(r.stdout), [1, 1.5, 4, 2])
+
+    def test_every_caption_line_of_the_version_shown_is_shown(self):
+        # Two photos on one scan (both lines on version 1), a page of its
+        # own (version 2), a back with no line (3), and a photo of one line.
+        script = ('const p = require(process.argv[1]);'
+                  'const f = ["1", "1", "2"];'
+                  'console.log(JSON.stringify([p.shownCaptions(f, "1"), p.shownCaptions(f, "2"), '
+                  'p.shownCaptions(f, "3"), p.shownCaptions(["1"], "3")]));')
+        r = subprocess.run(['node', '-e', script, str(PHOTO_JS)], capture_output=True,
+                           text=True, check=True)
+        self.assertEqual(json.loads(r.stdout), [[True, True, False], [False, False, True],
+                                                [False, False, False], [True]])
 
 
 if __name__ == '__main__':

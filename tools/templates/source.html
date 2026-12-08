@@ -2,6 +2,11 @@
 {% from "_icons.html" import icon, label_icon %}
 {% block title %}{{ source.title }} - {{ site_title }}{% endblock %}
 {% block content %}
+{#- A transcription or translation, formatted from the record's own words
+    (`_transcript_to_html`), in the record's language and its direction. -#}
+{% macro text_block(t, lang, dir, which) -%}
+<div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{{ t.html }}</div>
+{%- endmacro %}
 <article class="source">
   {#- The scan first, large, with zoom and paging (TOOLING 12, "Source").
       vendor/fha-source.js adds the zoom buttons and turns the page list into
@@ -14,8 +19,17 @@
       <a href="{{ first.link_href }}" target="_blank" rel="noopener" data-scan-full><img src="{{ first.thumb_href }}" alt="Scan of {{ source.title }}{% if first.note %}, {{ first.note }}{% endif %}" data-scan-img></a>
     </div>
     <figcaption>
-      <span class="scan-tools" data-scan-tools hidden><button type="button" class="btn" data-zoom="out">Zoom out</button>
-        <button type="button" class="btn" data-zoom="in">Zoom in</button></span>
+      <span class="scan-tools" data-scan-tools hidden>
+        <span class="tool-group" role="group" aria-label="Zoom"><button type="button" data-zoom="out">Zoom out</button><button type="button" data-zoom="in">Zoom in</button></span>
+        {%- if source.scans | length > 1 %}
+        <span class="tool-group" role="group" aria-label="Turn the pages"><button type="button" data-page-step="-1">Previous page</button><button type="button" data-page-step="1">Next page</button></span>
+        {%- endif %}
+        {#- Reading alongside keeps the scan in view beside the text, so it
+            is offered only on a screen wide enough to hold both; the script
+            shows it there. -#}
+        {%- if source.transcript and source.transcript.alongside %}
+        <button type="button" class="toggle alongside-toggle" data-alongside aria-pressed="false" hidden>Read alongside the text</button>
+        {%- endif %}</span>
       <a href="{{ first.link_href }}" target="_blank" rel="noopener" data-scan-full>Full size</a>
       {%- if source.scans | length > 1 %} <span class="scan-page" data-scan-count>Page 1 of {{ source.scans | length }}</span>{% endif %}
     </figcaption>
@@ -26,10 +40,26 @@
     </ol>
     {% endif %}
   </figure>
+  {#- The words beside the scan, formatted (#704). With a translation, the
+      heading names both and a switch under it shows one or the other
+      (without script, both, one under the other). A text whose page headings find
+      their pages offers "Read alongside the text" in the scan's tools: the
+      scan turns as the text is read. -#}
   {% if source.transcript %}
-  <section class="source-text" aria-labelledby="transcription">
-    <h2 id="transcription">Transcription</h2>
-    <div class="transcript"{% if source.language %} lang="{{ source.language }}"{% endif %}>{{ source.transcript.text }}</div>
+  <section class="source-text" aria-labelledby="transcription" data-source-text>
+    <h2 id="transcription">{% if source.translation %}Transcription and translation{% else %}Transcription{% endif %}</h2>
+    {%- if source.translation %}
+    <p class="text-tools" data-text-tools hidden>
+      <span class="text-switch" role="group" aria-label="Which text to show"><button type="button" data-show-text="transcript" aria-pressed="true">Transcription</button><button type="button" data-show-text="translation" aria-pressed="false">Translation</button></span>
+    </p>
+    {%- endif %}
+    {{ text_block(source.transcript, source.language, source.text_dir, 'transcript') }}
+    {%- if source.translation %}
+    <div data-text="translation">
+      <h2 id="translation" data-text-head>Translation</h2>
+      {{ text_block(source.translation, 'en', none, 'translation-text') }}
+    </div>
+    {%- endif %}
   </section>
   {% endif %}
   </div>
@@ -174,14 +204,28 @@
       says so. -#}
   {% if source.transcript and not source.scans %}
   <h2 id="transcription">Transcription</h2>
-  <div class="transcript"{% if source.language %} lang="{{ source.language }}"{% endif %}>{{ source.transcript.text }}</div>
+  {%- if source.transcript.follow %}
+  {#- A recording's words: each time in them plays from there, and "Follow
+      along" (off until the reader turns it on) keeps the passage being
+      spoken lit and in view. Its bar stays at the foot of the screen while
+      the words are on it. -#}
+  <div class="follow-wrap">
+  {{ text_block(source.transcript, source.language, source.text_dir, 'transcript') }}
+  <p class="follow-along" data-follow hidden><input type="checkbox" id="follow-along" data-follow-toggle>
+    <label for="follow-along">Follow along with the recording</label>
+    <button type="button" class="follow-play" data-follow-play data-audio="{{ source.transcript.follow }}">Play</button>
+    <a href="#transcription" class="follow-back" data-follow-back hidden>Back to the words</a></p>
+  </div>
+  {%- else %}
+  {{ text_block(source.transcript, source.language, source.text_dir, 'transcript') }}
+  {%- endif %}
   {% elif source.scans and not source.transcript and source.source_type not in ('photo', 'artifact') %}
   <h2 id="transcription">Transcription</h2>
   <p class="empty">Not transcribed yet.</p>
   {% endif %}
-  {% if source.translation %}
+  {% if source.translation and not (source.transcript and source.scans) %}
   <h2 id="translation">Translation</h2>
-  <div class="transcript" lang="en">{{ source.translation.text }}</div>
+  {{ text_block(source.translation, 'en', none, 'translation-text') }}
   {% endif %}
 
   {% if source.related %}
