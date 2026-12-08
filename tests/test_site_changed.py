@@ -271,6 +271,20 @@ class TestChangedBuildBattery(_ArchiveCase):
         self.assertEqual([k for k in result['rebuilt'] if not k.startswith('e:')], [])
         self.assert_matches_full()
 
+    def test_a_quick_build_keeps_the_phone_copy_of_the_banner(self) -> None:
+        """The home page is rebuilt on every quick build; its smaller banner
+        copy comes back from the saved pictures, not from the original."""
+        self.edit(HOME, '# The Hartley Family\n', '# The Hartley Family\n\nWelcome, cousins.\n')
+        from unittest import mock
+        with mock.patch.object(site, '_make_derivative', wraps=site._make_derivative) as spy:
+            self.changed_build()
+        self.assertEqual(spy.call_count, 0)
+        html = (self.out / 'index.html').read_text(encoding='utf-8')
+        small = re.search(r'srcset="(media/hero/[0-9a-f]{16}-800\.jpg) 800w, ', html)
+        self.assertIsNotNone(small, 'the banner lost its phone copy')
+        self.assertTrue((self.out / small.group(1)).is_file())
+        self.assert_matches_full()
+
     def test_person_renamed(self) -> None:
         """Every page that names him is rebuilt."""
         self.edit(CALVIN, 'name: Calvin George Hartley', 'name: Calvin G. Hartley')

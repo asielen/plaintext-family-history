@@ -222,6 +222,14 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 **Rejected.** Folding by `corroborates:` links: in a real archive about a third of linked clusters hold records whose years cannot overlap, so the links would hide conflicts (lint W174 reports them). Storing a "move" record: no source states a move, so it would be a fact with no evidence.
 
+### The home banner waits for the words
+
+**The rule.** The home page's banner photo is asked for only after the page is laid out, at low priority, and a phone gets an 800px copy while a wide screen keeps the usual 1200px one. The band shows its plain grey until the picture arrives.
+
+**Why.** The banner is decoration (it carries no words and is hidden from screen readers), and fetched with the page it shares a slow phone line with the stylesheet the words wait for, which holds the first words back by about two seconds. Waiting for layout keeps the picture off the line until the stylesheet is in. The 800px copy is what a 375px phone at twice the pixels draws, and it is half the bytes.
+
+**Rejected.** A stronger JPEG compression for every picture: it changes every saved picture in every archive, which then has to be made again from the originals. Leaving the banner off phones: the banner is the welcome the owner chose.
+
 ### One shared timeline line when records spell a name differently
 
 **The rule.** On the shared site, two lines in a row on a person's timeline that look the same, record numbers aside, and are about the same people in the same roles are one line with each record's number. How the sentence writes the name it opens with does not keep them apart, when that name is one of the line's own people as their record gives it: "Thomas Hartley born about 1840 in New York" from one census and "Thomas E. Hartley born about 1840 in New York" from another are one line, numbered 1 and 2. This is the owner's decision. The line shows the wording of the first record that writes the person's name as the page title does, and otherwise the first record's wording. The owner's preview and the workbench keep one line per record.

@@ -3706,6 +3706,88 @@ class UprightWebPictureTests(_Base):
         self.assert_media_upright()
 
 
+class HomeBannerSizesTests(_Base):
+    """The home page's banner photo took half the bytes a relative on a slow
+    phone line waited through before the first words. A phone now gets a
+    smaller copy, a wide screen the same copy as before, and the picture is
+    asked for only after the page is laid out. Both copies are saved for
+    reuse like every other picture."""
+
+    _image = DerivativeCacheTests._image
+    _media = DerivativeCacheTests._media
+    _cache_notes = DerivativeCacheTests._cache_notes
+    _cache_dir = DerivativeCacheTests._cache_dir
+    _run_spied = DerivativeCacheTests._run_spied
+
+    def banner(self, name='reunion.png', size=(2000, 1500)):
+        self._image(f'photos/1950/{name}', size=size)
+        (self.archive_root / 'fha.yaml').write_text(
+            f'roots:\n  photos: photos\nsite:\n  hero: {name}\n', encoding='utf-8')
+
+    def banner_img(self) -> str:
+        html = self._read('index.html')
+        return re.search(r'<div class="site-hero"[^>]*>\s*(<img[^>]*>)', html).group(1)
+
+    def test_a_phone_gets_a_smaller_copy_and_a_wide_screen_the_usual_one(self):
+        from PIL import Image
+        self.banner()
+        res = self._run(linked=False)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        full = site.media_file_name('reunion.png')
+        small = full.replace('.jpg', f'-{site._HERO_NARROW_PX}.jpg')
+        media = self._media()
+        self.assertEqual(sorted(media), [f'hero/{small}', f'hero/{full}'])
+        sizes = {rel: Image.open(io.BytesIO(data)).size for rel, data in media.items()}
+        self.assertEqual(sizes, {f'hero/{full}': (1200, 900), f'hero/{small}': (800, 600)})
+        # The wide screen's copy is the one every other picture gets.
+        expected = self.archive_root / 'expected.jpg'
+        self.assertTrue(site._make_derivative(self.archive_root / 'photos/1950/reunion.png', expected))
+        self.assertEqual(media[f'hero/{full}'], expected.read_bytes())
+        img = self.banner_img()
+        self.assertIn(f'src="media/hero/{full}"', img)
+        self.assertIn(f'srcset="media/hero/{small} 800w, media/hero/{full} 1200w" sizes="100vw"', img)
+        self.assertIn('width="1200" height="900"', img)
+        # Never in the way of the words: fetched after layout, behind the fonts.
+        for attr in ('loading="lazy"', 'fetchpriority="low"', 'decoding="async"'):
+            self.assertIn(attr, img)
+
+    def test_a_second_build_makes_neither_copy_again(self):
+        self.banner()
+        first, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, ['reunion.png', 'reunion.png'])
+        self.assertEqual(len(self._cache_notes()), 2)
+        media = self._media()
+        _second, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, [])
+        self.assertEqual(self._media(), media)
+
+    def test_a_new_banner_picture_is_made_and_the_old_one_goes(self):
+        self.banner()
+        self._run(linked=False)
+        self.banner('wedding.png', size=(1800, 1200))
+        _res, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, ['wedding.png', 'wedding.png'])
+        full = site.media_file_name('wedding.png')
+        self.assertEqual(sorted(self._media()),
+                         [f'hero/{full.replace(".jpg", "-800.jpg")}', f'hero/{full}'])
+
+    def test_a_banner_no_wider_than_the_phone_copy_has_one_copy(self):
+        self.banner(size=(700, 400))
+        self._run(linked=False)
+        self.assertEqual(list(self._media()), [f'hero/{site.media_file_name("reunion.png")}'])
+        img = self.banner_img()
+        self.assertNotIn('srcset', img)
+        self.assertIn('width="700" height="400"', img)
+
+    def test_the_owners_preview_shows_the_original(self):
+        self.banner()
+        self._run(linked=True)
+        img = self.banner_img()
+        self.assertIn('reunion.png', img)
+        self.assertNotIn('srcset', img)
+        self.assertFalse((self.out_dir / 'media').exists())
+
+
 class _InlineExecutor:
     """A stand-in for ProcessPoolExecutor that runs each job the moment it is
     handed over, in this process, and records what it was given. It keeps the

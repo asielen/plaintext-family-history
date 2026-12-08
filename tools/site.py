@@ -711,6 +711,10 @@ _DERIVATIVE_MAX_PX = 1200
 # derivative is kept light - crisp at portrait size, tiny for the tree thumbnail.
 _PROFILE_MAX_PX = 512
 _FACE_MAX_PX = 128   # a face crop is portrait-sized at most (calendar, trees)
+# The home banner's copy for phones: the banner is the screen's width and at
+# most 250px tall, so a 375px phone at twice the pixels draws it 750 wide.
+# About half the bytes of the full copy, which wide screens still get.
+_HERO_NARROW_PX = 800
 
 # A person with no photo gets one of five ready-drawn pictures on their page,
 # in the version for a man, a woman, or a person whose sex is not recorded
@@ -17600,18 +17604,47 @@ class _SiteBuilder:
         catalogued photo goes through the strip's privacy gate; a hand-written
         path/filename resolves directly on disk (no catalog / exiftool needed).
         Standalone emits an EXIF-stripped derivative; linked points at the file."""
+        picture = self._web_picture(ref, page_dir, subdir, use=use)
+        return picture['src'] if picture else None
+
+    def _web_picture(self, ref: str, page_dir: Path, subdir: str, use: str | None = None,
+                     narrow_px: int | None = None) -> dict | None:
+        """`_image_href`'s picture as {'src', 'srcset', 'width', 'height'}, or
+        None. On a shared build, given `narrow_px`, a second, smaller copy of
+        the same original is made beside the usual one (its name the same
+        hash with "-{narrow_px}" after it) and offered to narrow screens
+        through `srcset`: the home banner on a phone is a strip a few hundred
+        pixels wide, and the full copy would share a slow line with the
+        stylesheet the page's words wait for. Both copies go through
+        `_derive`, so they are saved for reuse and made by the workers like
+        every other picture; the full copy's bytes do not change. `srcset` is
+        '' when there is no smaller copy (the linked preview, which points at
+        the original, or an original no wider than `narrow_px`). `width` and
+        `height` are the full copy's, read from the original's header
+        (`_drawn_size`), or None when it cannot be read."""
         resolved = self._resolve_image_source(ref, use=use)
         if resolved is None:
             return None
         if self.linked:
-            return self._asset_href(resolved, page_dir)
+            return {'src': self._asset_href(resolved, page_dir), 'srcset': '',
+                    'width': None, 'height': None}
         if not _PIL_AVAILABLE:
             return None
         dest = self._media_dest(ref, subdir)
         if not self._derive(resolved, dest):
             return None
         self._warn_if_published_photo_went_unchecked()
-        return _rel_href(dest, page_dir)
+        href = _rel_href(dest, page_dir)
+        size = _drawn_size(resolved, _DERIVATIVE_MAX_PX, _DERIVATIVE_MAX_PX)
+        picture = {'src': href, 'srcset': '', 'width': size[0] if size else None,
+                   'height': size[1] if size else None}
+        if narrow_px and size and size[0] > narrow_px:
+            small = _drawn_size(resolved, narrow_px, narrow_px)
+            narrow = dest.with_name(f'{dest.stem}-{narrow_px}{dest.suffix}')
+            if small and self._derive(resolved, narrow, narrow_px):
+                picture['srcset'] = (f'{_rel_href(narrow, page_dir)} {small[0]}w, '
+                                     f'{href} {size[0]}w')
+        return picture
 
     def _render_embed(self, target: str, caption: str, page_dir: Path, *,
                       number: int | None = None, link_href: str | None = None) -> str:
@@ -22030,8 +22063,9 @@ class _SiteBuilder:
             hero_tagline = None
         hero_image = None
         if hero_ref:
-            hero_image = self._image_href(hero_ref, page_dir, 'hero',
-                                          use='the homepage banner (site: hero)')
+            hero_image = self._web_picture(hero_ref, page_dir, 'hero',
+                                           use='the homepage banner (site: hero)',
+                                           narrow_px=_HERO_NARROW_PX)
             if not hero_image:
                 self.messages.append(
                     f'WARNING: site.hero {hero_ref!r} matched no publishable photo; using the default banner.')
