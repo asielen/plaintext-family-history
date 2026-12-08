@@ -15180,7 +15180,7 @@ class PersonPageHeadAuditTests(_Base):
         self._run()
         html = self._read(f'persons/{self.PID}.html')
         summary = re.search(r'<p class="person-summary">(.*?)</p>', html, re.S).group(1)
-        num = re.search(r'href="#fn-(\d+)"', summary).group(1)
+        num = re.search(r'<sup class="fn-ref"><a href="[^"]*">(\d+)<', summary).group(1)
         self.assertIn(f'<li id="fn-{num}">', html)
         self.assertIn('Railroad pay ledger', html.split('id="records"', 1)[1])
 

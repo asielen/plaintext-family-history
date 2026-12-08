@@ -8224,8 +8224,9 @@ class _SiteBuilder:
         """One source citation, used everywhere a source is referenced.
 
         On a person page (a footnote registry is active): a small superscript
-        number into the numbered Sources list - so dense facts stay legible and
-        repeated sources collapse to one number - or, for a withheld source, the
+        number, the source's number in the Sources list - so dense facts stay
+        legible and repeated sources collapse to one number - that opens the
+        source's page, as every record number does; or, for a withheld source, the
         single shared 'Restricted' footnote (its identity/count never leaks, and
         the label never repeats inline). A source the author *named* in prose
         (`[[S-id|text]]`) stays a plain link. Off a person page (place pages), a
@@ -8240,10 +8241,14 @@ class _SiteBuilder:
         if self._footnotes is not None:
             key = _RESTRICTED_FN if restricted else sid
             n = self._footnote_number(key)
-            if restricted or not in_display:
-                return f'<sup class="fn-ref"><a href="#fn-{n}">{n}</a></sup>'
-            href = html.escape(_rel_href(self.sources_dir / _page_filename(sid), page_dir), quote=True)
-            return f'<a href="{href}">{_escape(in_display)}</a>'   # author named it in prose
+            page = None if restricted or sid not in self.source_pages else html.escape(
+                _rel_href(self.sources_dir / _page_filename(sid), page_dir), quote=True)
+            if in_display and page:
+                return f'<a href="{page}">{_escape(in_display)}</a>'   # author named it in prose
+            # Every record number opens the record: its page here, or the
+            # claim's own row on it where the claim is known (`_cite_claim`).
+            # Only the shared "Restricted" note stays on this page.
+            return f'<sup class="fn-ref"><a href="{page or f"#fn-{n}"}">{n}</a></sup>'
         if restricted:
             return f'<span class="redacted">{_RESTRICTED_LABEL}</span>'
         title = _escape(in_display or row['title'] or fmt_id_display(sid))
@@ -10989,7 +10994,7 @@ class _SiteBuilder:
             return ''
         links = []
         for pid in about:
-            if pid not in self.person_pages:
+            if pid not in self.person_pages or not self._key_fact_shows(pid, c['id'], c['type']):
                 continue
             href = html.escape(_rel_href(self.persons_dir / _page_filename(pid), page_dir)
                                + f'#fact-{c["type"]}', quote=True)
@@ -10997,6 +11002,28 @@ class _SiteBuilder:
             words = re.sub(r'<[^>]+>', '', name)
             links.append(f'<a href="{href}">Back to {words}</a>')
         return self._markup(' &middot; '.join(links)) if links else ''
+
+    def _key_fact_shows(self, pid: str, cid, ctype: str) -> bool:
+        """Whether the person's Key facts has a row for this claim's fact,
+        so a "Back to" link from the claim's row lands on something: the
+        page shows died or buried, never both, and one marriage, so a burial
+        of someone whose death is known, or another couple's marriage, has
+        no row to go back to."""
+        cache = self.__dict__.setdefault('_key_facts_cache', {})
+        if pid not in cache:
+            cache[pid] = self._person_picked_vitals(pid)
+        picked = cache[pid]
+        if ctype not in picked or (ctype == 'burial' and 'death' in picked):
+            return False
+        if ctype != 'marriage':
+            return True
+
+        def couple(claim_id):
+            return frozenset(spouse_parties(claim_role_pairs(
+                (p['person_id'], p['role']) for p in self.conn.execute(
+                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                    'ORDER BY position', (claim_id,)))))
+        return couple(normalize_id(str(cid))) == couple(picked['marriage']['id'])
 
     def _claim_row_href(self, cid, page_dir: Path) -> str | None:
         """The link to a claim's own row on its record's page, or None."""
@@ -11093,7 +11120,9 @@ class _SiteBuilder:
             if found['mentions']:
                 lines.append('Also mentioned, with no date or place: '
                              f'{self._version_records(found["mentions"], page_dir)}.')
-            shown = self._version_label(found['versions'][0])
+            # What the Key facts row itself shows: the picked record's date
+            # and place, not the fullest reading of its version.
+            shown = self._version_label([picked])
             tail = (f'The page shows {_escape(shown)}. ' if shown else '') + 'Not settled yet.'
         else:
             when = _long_date(found['settled_on'])

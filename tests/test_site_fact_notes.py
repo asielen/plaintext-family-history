@@ -24,6 +24,7 @@ Run: py -3.14 -m pytest tests/test_site_fact_notes.py
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -392,6 +393,56 @@ class FactNotesPageTests(base._Base):
         self.assertNotIn('settled', outside.lower().replace('unsettled', ''))
         bio = re.search(r'Thomas was born in 1840\.(.*?)</p>', page, re.S).group(1)
         self.assertRegex(bio, r'<sup class="fn-ref"><a href="\.\./sources/s-aaaaaaaaaa\.html#r-[0-9a-f]{8}">1</a></sup>')
+
+    def test_a_row_goes_back_only_to_a_fact_key_facts_shows(self):
+        # Key facts shows died or buried, never both, and one marriage: a
+        # burial row of someone whose death is known, or another couple's
+        # marriage, has nothing to go back to.
+        self.seed()
+        self.dated('c-kkkkkkkkkk', OBIT, '1920', '1920-01-01', '1920-12-31', ctype='death')
+        self.dated('c-mmmmmmmmmm', OBIT, '1920', '1920-01-01', '1920-12-31', ctype='burial')
+        self.person(MARGARET, 'Margaret A. Cole', sex='F')
+        self.person(base.JOSEFA, 'Josefa Nuñez', sex='F')
+        self.marriage('c-nnnnnnnnna', REGISTER, THOMAS, MARGARET)
+        self.marriage('c-nnnnnnnnnb', CENSUS, THOMAS, base.JOSEFA)
+        self.build()
+
+        def back(sid, cid):
+            """The row of one claim on its record's page."""
+            anchor = 'r-' + hashlib.sha1(cid.encode()).hexdigest()[:8]
+            return re.search(rf'<tr id="{anchor}".*?</tr>',
+                             self.page(f'sources/{sid}.html'), re.S).group(0)
+        self.assertIn('#fact-death">Back to Thomas', back(OBIT, 'c-kkkkkkkkkk'))
+        self.assertNotIn('Back to', back(OBIT, 'c-mmmmmmmmmm'))
+        self.assertIn(f'{THOMAS}.html#fact-marriage">Back to Thomas', back(REGISTER, 'c-nnnnnnnnna'))
+        other = back(CENSUS, 'c-nnnnnnnnnb')
+        self.assertNotIn('Back to Thomas', other)
+        self.assertIn(f'{base.JOSEFA}.html#fact-marriage">Back to Josefa', other)
+
+    def test_the_note_says_what_the_key_facts_row_shows_and_no_more(self):
+        # The census gives a place the register does not; Key facts shows
+        # the register's date alone, so the note must not promise a place.
+        self.seed()
+        self.conn.execute("UPDATE claims SET place_text = 'Easton' WHERE id = 'c-bbbbbbbbbb'")
+        self.dated('c-eeeeeeeeee', OBIT, '1838', '1838-01-01', '1838-12-31')
+        self.build()
+        page = self.person_page()
+        self.assertNotIn('Easton', _fact(page, 'birth').split('fn-ref')[0])
+        self.assertIn('The page shows 3 March 1840. Not settled yet.', _note(page, 'birth'))
+
+    def test_every_record_number_opens_the_record(self):
+        # A number with no claim behind it opens its record's page, as one
+        # with a claim opens the claim's row; neither jumps to the list.
+        self.seed()
+        path = next((self.root / 'people').glob(f'*_{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8')
+                        + f'\n## Biography\n\nThomas was counted in 1850. [[{CENSUS}]]\n',
+                        encoding='utf-8')
+        self.build()
+        page = self.person_page()
+        bio = re.search(r'Thomas was counted in 1850\.(.*?)</p>', page, re.S).group(1)
+        self.assertIn(f'<sup class="fn-ref"><a href="../sources/{CENSUS}.html">2</a></sup>', bio)
+        self.assertNotIn('href="#fn-', page)
 
     def test_a_page_with_no_key_facts_has_no_notes(self):
         self.config(f'root_person: {THOMAS}\n')
