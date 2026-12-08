@@ -151,7 +151,7 @@ class GalleryMapTests(unittest.TestCase):
 
     def test_the_map_view_works_offline(self):
         self.assertIn('data-gallery-map', self.page)
-        scripts = re.findall(r'<script src="([^"]+)"', self.page)
+        scripts = re.findall(r'<script (?:type="fha/lazy" data-)?src="([^"]+)"', self.page)
         self.assertIn('../vendor/fha-map.js', scripts)
         self.assertIn('../vendor/fha-world.js', scripts)
         for src in scripts:

@@ -13667,19 +13667,20 @@ class TimelineFamilyRowsTests(_Base):
 
 
 class CommittedShowcaseAssetTests(unittest.TestCase):
-    """`_copy_assets` copies design/styles.css verbatim into every build's
-    assets/, and the two example sites under example-archive/generated/ are
-    committed as browsable showcases. A stylesheet fix that stops at design/
-    therefore still ships the old bug to anyone reading those - which is how
-    the #116 fix first landed."""
+    """`_copy_assets` writes design/styles.css into every build's assets/
+    (without its notes, except in the workbench), and the two example sites
+    under example-archive/generated/ are committed as browsable showcases. A
+    stylesheet fix that stops at design/ therefore still ships the old bug to
+    anyone reading those - which is how the #116 fix first landed."""
 
     def test_committed_showcase_stylesheets_match_the_design_package(self):
         design = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
-        for rel in ('example-archive/generated/site/assets/styles.css',
-                    'example-archive/generated/site-workbench/assets/styles.css'):
+        for rel, want in (('example-archive/generated/site/assets/styles.css',
+                           site._css_without_comments(design)),
+                          ('example-archive/generated/site-workbench/assets/styles.css', design)):
             with self.subTest(rel):
                 self.assertEqual(
-                    (ROOT / rel).read_text(encoding='utf-8'), design,
+                    (ROOT / rel).read_text(encoding='utf-8'), want,
                     f'{rel} is stale. Rebuild the standalone showcase with\n'
                     '  python3 tools/fha.py index --root example-archive\n'
                     '  python3 tools/fha.py site --root example-archive --standalone '
@@ -15190,6 +15191,11 @@ class PersonPageHeadTests(_Base):
         self._run()
         html = self._read(f'persons/{self.PID}.html')
         self.assertIn('<p class="person-summary">Railroad bookkeeper in Fairview.</p>', html)
+        # The research tags are the owner's notes: never on the shared site.
+        self.assertNotIn('class="tag-pill"', html)
+        self.assertNotIn('brick-wall', html)
+        self._run(linked=True)
+        html = self._read(f'persons/{self.PID}.html')
         self.assertEqual(html.count('class="tag-pill"'), 3)
         self.assertNotIn('lodge', html)
 

@@ -235,10 +235,11 @@ p { margin: 0 0 var(--space-4); max-width: var(--measure); }
 
 /* A long name or word (Konstantynopolitańska-Vanderhoeven, a pasted web
    address) breaks onto the next line rather than pushing the page sideways
-   on a phone. A heading may break anywhere, so it never widens the column
-   it sits in. */
+   on a phone. A heading breaks only a word longer than its whole line, so
+   "Chastina" stays whole; min-width: 0 keeps a heading in a flex or grid
+   row from being widened by such a word. */
 main { overflow-wrap: break-word; }
-h1, h2, h3, h4 { overflow-wrap: anywhere; }
+h1, h2, h3, h4 { overflow-wrap: break-word; min-width: 0; }
 
 /* Links are red with a quiet underline, so they read without relying on
    colour alone. */
@@ -600,8 +601,11 @@ ul.place-kind-list { list-style: none; padding-left: 0; margin: 0; border-top: v
 ul.place-kind-list li { padding: 0.3em 0; border-bottom: 1px solid var(--rule); }
 ul.place-kind-list li:last-child { border-bottom: none; }
 ul.place-kind-list .where, ul.place-kind-list .ct { color: var(--muted); font-size: var(--text-sm); }
+/* On a phone the year goes above the entry, and the entry takes the whole
+   width (stretch), so a long title wraps inside the line instead of
+   widening it past the screen. */
 @media (max-width: 32rem) {
-  .index-row { flex-direction: column; gap: 0; }
+  .index-row { flex-direction: column; gap: 0; align-items: stretch; }
   .index-year { flex: none; }
 }
 
@@ -609,7 +613,9 @@ ul.place-kind-list .where, ul.place-kind-list .ct { color: var(--muted); font-si
 ul.files { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
 ul.files li { width: 10rem; }
 ul.files li.file-text { width: 100%; }
-img.thumb { max-width: 10rem; max-height: 10rem; border-radius: var(--radius-md);
+/* A picture tile's width and height on the tag (a Files tile, a photo strip) are
+   its drawn size, so the list keeps its place while it loads. */
+img.thumb { height: auto; object-fit: contain; max-width: 10rem; max-height: 10rem; border-radius: var(--radius-md);
             background: var(--surface-sunken); }
 .full-size-link { display: block; font-size: var(--text-xs); margin-top: var(--space-1); }
 /* A family recording: a full-width player in the Files list, and a small
@@ -937,9 +943,19 @@ mark      { background: color-mix(in srgb, var(--ochre) 32%, transparent); color
 /* Source citations: a small superscript number inline, jumping to the numbered
    Sources list at the foot of the page. IDs never appear in the reading view. */
 .fn-ref { font-family: var(--font-sans); font-weight: 700; font-style: normal; }
-/* Its tap target reaches past the small number (padding pulled back by an
-   equal negative margin), so nothing on the line moves. */
-.fn-ref a { text-decoration: none; padding: 0.4em 0.3em; margin: 0 -0.3em; }
+/* Its tap target is at least 24px square: padding pulled back by an equal
+   negative margin, so the line's height and words do not move (`ch` is the
+   digit's width). It reaches back only a hair (0.2em) past the number, so
+   it never covers the word before it, often a place's link, and runs
+   right; at a phone's edge it stays inside the sheet's padding. In a run
+   ("1, 2") a number after the first starts 24px after the one before, the
+   least that keeps two 24px targets apart. */
+.fn-ref { --fn-back: 0.2em; --fn-reach: calc(24.25px - 1ch - var(--fn-back));
+          --fn-pad-y: max(0.4em, calc(12px - 0.45em)); }
+.fn-ref a { text-decoration: none;
+            padding: var(--fn-pad-y) var(--fn-reach) var(--fn-pad-y) var(--fn-back);
+            margin: 0 calc(-1 * var(--fn-reach)) 0 calc(-1 * var(--fn-back)); }
+.fn-sep + .fn-ref a { margin-left: calc(24px - 1ch - 0.4em); }
 ol.footnotes { font-size: var(--text-sm); color: var(--ink-soft); padding-left: 1.6em; }
 ol.footnotes li { margin: 0; padding: 0.3em 0; }
 ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -1005,6 +1021,12 @@ table.claims .date-cell { white-space: nowrap; }
 table.claims .date-cell .date-words { white-space: normal; }
 /* On a phone a wide table scrolls sideways inside its own box. */
 @media (max-width: 40rem) { table.claims { display: block; overflow-x: auto; } }
+/* The statistics page: a short table is only as wide as its words, so its
+   few columns read across without a gap; its bars are the muted grey of a
+   caption (at least 3:1 on the page in light, dark and print), as red is
+   kept for links and conflict marks. */
+table.stats-table { width: auto; min-width: min(100%, 22rem); }
+.stats-chart .stats-bar { fill: var(--muted); fill-opacity: 1; }
 
 /* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the Map row in Key facts
    beside it always works). */
@@ -1130,6 +1152,11 @@ a.fha-name:hover { color: var(--accent); }
                    border-radius: var(--radius-md); background: var(--surface-sunken);
                    margin: 0 0 var(--space-4) var(--space-5); }
 @media (max-width: 32rem) { .person-portrait { width: 7rem; height: 8.5rem; } }
+/* On the narrowest phones the portrait sits above the name, so a long name
+   has the whole line and only a word longer than the line ever breaks. */
+@media screen and (max-width: 22.5rem) {
+  .person-portrait { float: none; display: block; margin: 0 0 var(--space-4); }
+}
 /* No portrait yet: a plain box in the same place, saying so. */
 .portrait-empty { display: flex; align-items: center; justify-content: center; text-align: center;
                   padding: var(--space-3); font-style: italic; font-size: var(--text-sm); color: var(--muted); }
@@ -1496,7 +1523,9 @@ a.ftree-node:hover { border-color: var(--link); }
 /* Index with dotted leaders — surname & place indexes, finding-aid style */
 ul.leaders, .index-list.leaders { list-style: none; padding: 0; max-width: var(--measure); }
 ul.leaders li { display: flex; align-items: baseline; gap: 0.4rem; margin: 0.2em 0; }
-ul.leaders .nm  { white-space: nowrap; }
+/* A name keeps to one line while it fits; a longer one wraps (min-width: 0
+   lets it narrow), so a long surname never pushes a phone sideways. */
+ul.leaders .nm  { min-width: 0; }
 ul.leaders .dots { flex: 1 1 auto; border-bottom: 1px dotted var(--rule-strong); position: relative; top: -0.28em; }
 ul.leaders .ct  { font-variant-numeric: tabular-nums lining-nums; color: var(--muted); white-space: nowrap; }
 
@@ -1812,6 +1841,17 @@ main select:focus { border-bottom-color: var(--ink); }
   .wall-calendar .wall-month, .wall-calendar .wall-all { display: none; }
   .wall-calendar .wall-list { display: block; }
 }
+/* A month with no dated day shows no empty grid on the screen; a month with
+   nothing on file is one quiet line, still in its place in the year.
+   Paper keeps every month's grid. */
+@media screen {
+  .wall-calendar .wall-no-days .wall-month { display: none; }
+  .wall-calendar .wall-nothing { display: flex; flex-wrap: wrap; align-items: baseline;
+                                 gap: 0 var(--space-3); margin-bottom: var(--space-2); }
+  .wall-calendar .wall-nothing h2 { font-size: var(--text-lg); margin: 0; color: var(--ink-soft); }
+  .wall-calendar .wall-nothing .wall-legend { display: none; }
+  .wall-calendar .wall-nothing .wall-more { margin: 0; color: var(--muted); }
+}
 
 /* Printing a chart (charts.html). The page sets data-paper and
    data-orient on <body> from the print preview, and each pair names its
@@ -1868,8 +1908,10 @@ main select:focus { border-bottom-color: var(--ink); }
      for a photo, the graves page's note about its map
      links, and the build's own note. The foot of the sheet already names
      the page (and on a person page, when its facts were checked), so the
-     cite line stays off paper too. */
-  .swarm, .ftree-links, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
+     cite line stays off paper too. The owner's research labels under a
+     name ("brick-wall", "railroad") are notes for the researcher, not part
+     of a handout. */
+  .tag-pills, .swarm, .ftree-links, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
   .site-footer, .screen-only, .elsewhere,
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }

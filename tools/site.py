@@ -1475,7 +1475,12 @@ def _inline_html(text: str, render_token) -> str:
         pos = m.end()
         out.append(rendered)
     out.append(_escape(_scrub_internal_encoding(text[pos:])))
-    return ''.join(out)
+    # Two record numbers side by side ("[c-a] [c-b]") read "3,6", as in Key
+    # facts, so the stylesheet can space their tap targets apart.
+    return _FN_RUN_RE.sub(r'\1<sup class="fn-sep">,</sup>', ''.join(out))
+
+
+_FN_RUN_RE = re.compile(r'(<sup class="fn-ref"><a [^>]*>[^<]*</a></sup>)[ \t]+(?=<sup class="fn-ref">)')
 
 
 # A claim's value can link a record: "clerk for [[p-…|John Smith]]" (#668).
@@ -5616,6 +5621,52 @@ def _timeline_type_word(claim_type, has_mark: bool) -> str:
     return word
 
 
+def _shown_line(e: dict) -> tuple:
+    """Everything a reader sees on one of the person's own timeline lines
+    (person.html), except its record numbers: the drawn mark, the date as
+    printed, the kind word, the sentence, the place when the line adds it,
+    the age, the "listen" link, and the unconfirmed, parked and
+    low-confidence flags. Spacing aside, two lines with the same parts look
+    the same on the page."""
+    def words(v):
+        return ' '.join(str(v or '').split())
+    listen = e.get('listen')
+    listen = ((listen.get('href'), listen.get('audio_id'), listen.get('seconds'))
+              if listen else None)
+    unconfirmed = bool(e.get('unconfirmed'))
+    return (e.get('kind'), words(e.get('mark')), words(e.get('date')), words(e.get('type_word')),
+            words(e.get('value')), '' if e.get('place_redundant') else words(e.get('place')),
+            words(e.get('age_text')), listen, unconfirmed,
+            words(e.get('parked')) if unconfirmed else '',
+            e.get('confidence') == 'low' and not unconfirmed)
+
+
+def _merge_agreeing_lines(entries: list[dict]) -> list[dict]:
+    """A shared timeline says one thing once: a line right after one that
+    looks the same on the page (`_shown_line`: every visible part but the
+    record numbers) and is about the same people in the same roles
+    (`same_as`, `_SiteBuilder._timeline_people`) is dropped, and its source
+    numbers join the first line's ("1, 2"), each source once. Two lines a
+    reader could tell apart, by a word, a place, a date, a flag or a link,
+    stay two lines, and so do two that name other people, so neither a
+    disagreement nor somebody else's event is ever hidden."""
+    out: list[dict] = []
+    for e in entries:
+        prev = out[-1] if out else None
+        people = e.get('same_as')
+        if (prev is not None and people is not None and prev.get('same_as') == people
+                and _shown_line(prev) == _shown_line(e)):
+            cites = prev.setdefault('cites', [])
+            for sid, cite in e.get('cites') or []:
+                if cite and all(sid != s for s, _c in cites):
+                    cites.append((sid, cite))
+            a = prev.get('source_html') or ''
+            prev['source_html'] = type(a)('<sup class="fn-sep">,</sup>'.join(c for _s, c in cites))
+            continue
+        out.append(e)
+    return out
+
+
 def _drop_type_lead(value: str, claim_type) -> str:
     """A claim value with a leading "Thomas Hartley - occupation:" taken off
     when the word after the dash is the claim's own type, which the line
@@ -5957,9 +6008,11 @@ def _stat_century(year: int) -> str:
 
 def _stats_bar_svg(rows: list[tuple[str, int]], max_value: int, title: str,
                    unit: str = '') -> str:
-    """A small horizontal bar chart as inline SVG: no script, colours from
-    `currentColor` and the `--accent` token only, so it follows the site's
-    light and dark themes and prints in black and white. `rows` is
+    """A small horizontal bar chart as inline SVG: no script, words in
+    `currentColor` and bars in a quiet grey (`.stats-bar`, the
+    `--muted` token in styles.css, at least 3:1; red is kept for links and
+    conflicts), so it follows the site's light and dark themes and prints in
+    black and white. `rows` is
     (label, number); the same numbers also go in a table beside it, for screen
     readers and print. Deterministic: a rebuild writes the same bytes."""
     if not rows:
@@ -5977,8 +6030,8 @@ def _stats_bar_svg(rows: list[tuple[str, int]], max_value: int, title: str,
         parts.append(
             f'<text x="{label_w - 8}" y="{y + 17}" text-anchor="end" fill="currentColor" '
             f'font-size="13">{_escape(label)}</text>'
-            f'<rect x="{label_w}" y="{y + 3}" width="{w}" height="{row_h - 8}" '
-            f'fill="var(--accent, currentColor)"/>'
+            f'<rect class="stats-bar" x="{label_w}" y="{y + 3}" width="{w}" height="{row_h - 8}" '
+            f'fill="currentColor" fill-opacity="0.35"/>'
             f'<text x="{label_w + w + 6}" y="{y + 17}" fill="currentColor" '
             f'font-size="13">{value}{_escape(unit)}</text>')
     parts.append('</svg>')
@@ -6306,6 +6359,78 @@ def _reliability_words(source_class: str | None, information: set[str]) -> str:
     if kind and info:
         return f'{kind}, {info}'
     return kind or (info[:1].upper() + info[1:])
+
+
+def _record_kind_words(source_class: str | None, information: set[str]) -> str:
+    """The same two facts as `_reliability_words`, for a relative on the
+    shared site, who does not know "secondhand information": what kind of
+    record it is and who gave what it says. "The original record. What it
+    says came from people who were there."; empty when neither is known."""
+    kind = {'original': 'The original record.',
+            'derivative': 'A copy or index of the original record.',
+            # An interview, a memoir or a compiled family history: the line
+            # after says whether the teller saw it, so this one does not.
+            'authored': "Someone's own account."
+            }.get(str(source_class or '').strip().lower(), '')
+    known = {i for i in information if i in ('primary', 'secondary')}
+    if known == {'primary'}:
+        info = 'What it says came from people who were there.'
+    elif known == {'secondary'}:
+        info = 'What it says came from people who heard it from others.'
+    elif known:
+        info = ('Some of what it says came from people who were there, '
+                'some from people who heard it from others.')
+    else:
+        info = ''
+    return ' '.join(w for w in (kind, info) if w)
+
+
+_CSS_BUILT_NOTE = '/* Built from design/styles.css, which has the notes on every rule. */\n'
+
+
+def _css_without_comments(css: str) -> str:
+    """The stylesheet with its /* ... */ notes taken out, for the built site.
+    Nothing else changes: a quoted string or an unquoted url(...) is copied
+    as written even when it holds "/*", a note between two words becomes a
+    space, and a line left empty by a note goes. Same text in, same text
+    out, so two builds match."""
+    out: list[str] = []
+    i, n = 0, len(css)
+    while i < n:
+        ch = css[i]
+        if ch in '"\'':
+            j = i + 1
+            while j < n and css[j] != ch:
+                j += 2 if css[j] == '\\' else 1
+            out.append(css[i:j + 1])
+            i = j + 1
+        elif css.startswith('/*', i):
+            end = css.find('*/', i + 2)
+            i = n if end < 0 else end + 2
+            before = out[-1][-1:] if out and out[-1] else ''
+            after = css[i:i + 1]
+            if before and after and not before.isspace() and not after.isspace():
+                out.append(' ')
+        elif css[i:i + 4].lower() == 'url(':
+            j = i + 4
+            while j < n and css[j].isspace():
+                j += 1
+            if j < n and css[j] in '"\'':
+                out.append(css[i:j])          # a quoted url is a string: above
+                i = j
+            else:
+                end = css.find(')', j)
+                end = n if end < 0 else end + 1
+                out.append(css[i:end])
+                i = end
+        else:
+            j = i + 1     # plain text up to the next quote, slash or url(
+            while j < n and css[j] not in '"\'/uU':
+                j += 1
+            out.append(css[i:j])
+            i = j
+    lines = [line.rstrip() for line in ''.join(out).split('\n')]
+    return _CSS_BUILT_NOTE + '\n'.join(line for line in lines if line.strip()) + '\n'
 
 
 # What a claim supports, as the "What this record says" table names it.
@@ -6856,6 +6981,25 @@ def _picture_size(path: Path) -> tuple[int, int] | None:
             return width, height
     except Exception:  # noqa: BLE001 - a size is a detail; leave it out
         return None
+
+
+def _drawn_size(path: Path, box_w: int, box_h: int) -> tuple[int, int] | None:
+    """The width and height a picture is drawn at inside a box of
+    `box_w` x `box_h` CSS pixels (never larger than it is), for an <img>'s
+    width and height, so a list of pictures keeps its place while they load.
+    Only the file's header is read, with Pillow's size check paused: making
+    the picture already gave its warning about a huge scan, once."""
+    if not _PIL_AVAILABLE:
+        return None
+    limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
+    try:
+        size = _picture_size(path)
+    finally:
+        Image.MAX_IMAGE_PIXELS = limit
+    if not size:
+        return None
+    scale = min(1.0, box_w / size[0], box_h / size[1])
+    return (max(1, round(size[0] * scale)), max(1, round(size[1] * scale)))
 
 
 def _posix_rel(path: Path, base: Path) -> str:
@@ -9644,8 +9788,11 @@ class _SiteBuilder:
         role_note = _role_note(role, copy, date_edtf, shared=True)   # standalone only
         if self._derive(resolved, dest):
             href = _rel_href(dest, page_dir)
+            # `tile_size`: the size the Files list draws the picture (inside
+            # 10rem square), so the list keeps its place while it loads.
             return {'label': Path(asset_rel).name, 'note': role_note,
-                    'link_href': href, 'thumb_href': href}
+                    'link_href': href, 'thumb_href': href,
+                    'tile_size': _drawn_size(resolved, 160, 160)}
         self.messages.append(f'WARNING: could not build a web image for {asset_rel} (skipped, build continues)')
         return {'label': Path(asset_rel).name, 'note': _with_role_note('image could not be processed', role_note),
                 'link_href': None, 'thumb_href': None}
@@ -9840,9 +9987,12 @@ class _SiteBuilder:
             # is `newspaper:` (SPEC §14).
             'repository_label': 'Held at',
             'newspaper': self._paper_name(sid),
-            'reliability': _reliability_words(row['source_class'],
-                                              {str(c['information'] or '').strip().lower()
-                                               for c in shown_rows}),
+            # The owner reads the genealogist's terms; a relative on the
+            # shared site reads what kind of record it is and who said it.
+            'reliability': (_reliability_words if self.linked else _record_kind_words)(
+                row['source_class'],
+                {str(c['information'] or '').strip().lower() for c in shown_rows}),
+            'reliability_label': 'Reliability' if self.linked else 'About this record',
             'places': [self._markup(str(p)) for p in places],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': files,
             # The scans, largest first on the page: the record's main image,
@@ -10745,7 +10895,9 @@ class _SiteBuilder:
 
         ctx = {
             'display_id': fmt_id_display(pid), 'name': name,
-            'alt_names': alt_names, 'tags': tags,
+            # The owner's research tags ("brick-wall") are notes for him:
+            # the workbench and his preview show them, a relative never does.
+            'alt_names': alt_names, 'tags': tags if self.linked else [],
             'portrait': self._profile_photo_href(pid, page_dir),
             'portrait_note': self._portrait_note(pid, page_dir),
             # No portrait: one of the ready-drawn pictures in its place.
@@ -11071,8 +11223,9 @@ class _SiteBuilder:
                 'kind': g['kind'], 'icon': g['icon'],
                 'years': _role_years_words(g['dates']),
                 'detail': self._markup(self._value_html(g['words'], page_dir)) if g['words'] else '',
-                'source_html': self._markup(' '.join(
-                    self._cite_claim(cid, sid, page_dir) for sid, cid in g['cites'])),
+                # Numbers side by side read "3,6", as in Key facts.
+                'source_html': self._markup('<sup class="fn-sep">,</sup>'.join(
+                    c for c in (self._cite_claim(cid, sid, page_dir) for sid, cid in g['cites']) if c)),
                 'sort': (lo is None, lo or 0, g['first']),
             })
         out.sort(key=lambda row: row['sort'])
@@ -13220,10 +13373,25 @@ class _SiteBuilder:
                 'listen': self._listen_link(r['source_id'], r['anchor'], page_dir, players),
                 # The drawn mark for a birth, a marriage, a move and so on.
                 'mark': self._symbol_href(mark, page_dir) if mark else None,
+                'same_as': self._timeline_people(r['id']),
+                'cites': [(normalize_id(str(r['source_id'])), self._cite_claim(r['id'], r['source_id'], page_dir))]
+                         if r['source_id'] else [],
             })
         if entries:
             groups.append({'decade': None if current == '\x00' else current, 'entries': entries})
+        if not self.linked:
+            for group in groups:
+                group['entries'] = _merge_agreeing_lines(group['entries'])
         return groups
+
+    def _timeline_people(self, claim_id) -> tuple:
+        """Who a timeline line is about, and in what role: two lines that
+        read alike but are about other people (two deaths one man reported
+        as informant) are never merged (`_merge_agreeing_lines`)."""
+        return tuple(sorted(
+            (normalize_id(str(x['person_id'])), str(x['role'] or '').strip().lower())
+            for x in self.conn.execute(
+                'SELECT person_id, role FROM claim_persons WHERE claim_id = ?', (claim_id,))))
 
     def _is_census_line(self, r) -> bool:
         """A census claim, or a residence claim from a census record: where
@@ -13519,7 +13687,9 @@ class _SiteBuilder:
             sid = self._claim_source(cid)
             if sid and sid in self.source_meta and sid not in cited:
                 cited.append(sid)
-        cites = ' '.join(self._source_link(sid, page_dir) for sid in cited)
+        # Numbers side by side read "3,6", as in Key facts.
+        cites = '<sup class="fn-sep">,</sup>'.join(
+            c for c in (self._source_link(sid, page_dir) for sid in cited) if c)
         lows = [self.conn.execute('SELECT confidence FROM claims WHERE id = ?',
                                   (cid,)).fetchone() for cid in view.claims]
         all_low = bool(lows) and all(r is not None and r['confidence'] == 'low' for r in lows)
@@ -15711,7 +15881,10 @@ class _SiteBuilder:
         # The strip draws each picture about 9rem wide: it loads the small
         # copy a gallery tile uses, and the large one only when opened.
         thumb = self._photo_thumb(row['path'], page_dir)
-        return {'href': thumb or href, 'full_href': href, 'caption': caption, 'page_href': page}
+        # Its drawn size (9rem wide, 10rem tall at most), so the strip keeps
+        # its place while the pictures arrive.
+        return {'href': thumb or href, 'full_href': href, 'caption': caption, 'page_href': page,
+                'size': _drawn_size(resolved, 144, 160)}
 
     # - photo pages (TOOLING §12, "Photo pages") -
 
@@ -17749,8 +17922,9 @@ class _SiteBuilder:
             # undated lines, under that heading, never under a decade out of order.
             decade = _decade_header(edtf) if key[0] == 0 else None
             entry['date'] = _humanize_edtf(edtf) if edtf else ''
-            entry['source_html'] = self._markup(' '.join(
-                self._source_link(sid, page_dir) for sid in entry.pop('cites')))
+            # Numbers side by side read "4,5", as on a person page.
+            entry['source_html'] = self._markup('<sup class="fn-sep">,</sup>'.join(
+                c for c in (self._source_link(sid, page_dir) for sid in entry.pop('cites')) if c))
             if not groups or groups[-1]['decade'] != decade:
                 groups.append({'decade': decade, 'entries': []})
             groups[-1]['entries'].append(entry)
@@ -20678,7 +20852,16 @@ class _SiteBuilder:
             self.assets_dir.mkdir(parents=True, exist_ok=True)
             for name in ('styles.css', 'custom.css'):
                 f = src / name
-                if f.is_file():
+                if not f.is_file():
+                    continue
+                if name == 'styles.css' and not self.workbench:
+                    # A quarter of the stylesheet is notes for whoever edits
+                    # it; a relative on a slow line waits for every byte
+                    # before the page shows. The built copy leaves them out
+                    # (design/styles.css keeps them; the workbench copy too).
+                    (self.assets_dir / name).write_bytes(
+                        _css_without_comments(f.read_text(encoding='utf-8')).encode('utf-8'))
+                else:
                     shutil.copy2(f, self.assets_dir / name)
             # Pages always link custom.css; write an empty stub if the source has
             # none so the link never 404s.

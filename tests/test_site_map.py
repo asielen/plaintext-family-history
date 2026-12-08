@@ -25,8 +25,8 @@ through a record the shared site withholds.
 
 Builds a synthetic .cache/index.sqlite from index.py's DDL, the way
 tests/test_site_search.py does. Temp fixtures only. The JavaScript half is
-checked with node where node is installed (CI has none, so those tests skip
-there).
+checked with node where node is installed (CI's runner has it; a machine
+without node skips those tests).
 """
 
 import hashlib
@@ -327,7 +327,9 @@ class PageTests(_Base):
         self.claim('c-aaaaaaaaaa', 'residence', [THOMAS], FAIRVIEW)
         self.build()
         page = self.page()
-        srcs = re.findall(r'<script[^>]*\bsrc="([^"]+)"', page)
+        # The map's scripts wait for the page's words (`data-src`, added by
+        # fha-site.js), in this order; the site's own scripts load as usual.
+        srcs = re.findall(r'<script[^>]*\b(?:data-)?src="([^"]+)"', page)
         wanted = ['./vendor/d3.min.js', './vendor/topojson-client.min.js',
                   './vendor/fha-world.js', './vendor/fha-map.js']
         self.assertEqual([s for s in srcs if s in wanted], wanted, 'loaded in this order')

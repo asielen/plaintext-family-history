@@ -243,8 +243,10 @@ class PrintSiteTests(unittest.TestCase):
     def test_a_wide_family_tree_is_scaled_to_the_paper(self):
         # A tree wider than the paper was cut at the right edge ("Har").
         js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
-        before = js[js.index("'beforeprint'"):js.index("'afterprint'")]
-        restore = js[js.index('function restore'):js.index("'beforeprint'")]
+        # The print helper's own listener is the last; the chart loader before it
+        # also listens, to start the charts.
+        before = js[js.rindex("'beforeprint'"):js.index("'afterprint'")]
+        restore = js[js.index('function restore'):js.rindex("'beforeprint'")]
         self.assertIn(".ftree-scroll", before)
         self.assertIn('style.zoom =', before)
         self.assertIn("style.zoom = ''", restore)
@@ -258,7 +260,7 @@ class PrintSiteTests(unittest.TestCase):
 
     def test_a_second_beforeprint_starts_from_the_screen_state(self):
         js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
-        before = js[js.index("'beforeprint'"):]
+        before = js[js.rindex("'beforeprint'"):]
         self.assertLess(before.index('restore();'), before.index("querySelectorAll('details"))
         self.assertIn("addEventListener('afterprint', restore)", js)
 

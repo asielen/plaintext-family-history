@@ -47,7 +47,7 @@
 <div class="photo-strip">
   {%- for p in photos %}
   <figure>
-    {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}" alt="{{ p.caption or alt }}" loading="lazy"></a>{% endif %}
+    {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or alt }}" loading="lazy"></a>{% endif %}
     {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
   </figure>
   {%- endfor %}
