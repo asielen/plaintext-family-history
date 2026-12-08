@@ -23033,11 +23033,16 @@ class _SiteBuilder:
 
     def static_files(self) -> list[str]:
         """The tools' fixed files this build copied in (`_copy_vendor`,
-        `_copy_assets`), relative to the output folder."""
+        `_copy_assets`), relative to the output folder. The drawn pictures
+        for people with no photo are not among them: the page that shows one
+        owns it (`_placeholder_href`), so it goes when no page shows it."""
         out: list[str] = []
+        placeholders = self.assets_dir / 'placeholders'
         for folder in (self.vendor_dir, self.assets_dir):
             if folder.is_dir():
                 for dirpath, _dirs, files in os.walk(folder):
+                    if Path(dirpath) == placeholders:
+                        continue
                     out.extend(_posix_rel(Path(dirpath) / n, self.out_dir) for n in files)
         return sorted(out)
 
