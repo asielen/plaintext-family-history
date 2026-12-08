@@ -159,6 +159,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 (claim_places_rule_out); read by compare, the
 #                                 timeline view and lint W174
 #    claim_places_match        - do two records name exactly one place (timeline spans)
+#    fact_certainty            - how firmly a key fact is known: well supported, one
+#                                 record, records disagree or settled (#705); site
 #
 #  Event records (SPEC §15a)
 #    read_event / read_events  - one event file -> EventRecord (never raises; a
@@ -2242,6 +2244,140 @@ def same_fact_records_disagree(conn: Any, a: Any, b: Any) -> bool:
     if claim_dates_rule_out(a['date_min'], a['date_max'], b['date_min'], b['date_max']):
         return True
     return claim_places_rule_out(conn, a, b)
+
+
+# ── How firmly a key fact is known (#705) ─────────────────────────────────────
+#
+# A relative reading "Born 12 Mar 1839" cannot tell whether three records
+# agree, whether it rests on one family story, or whether two records
+# disagree and the owner chose one. `fact_certainty` works that out at build
+# time from the claims already on file, with the same agree/disagree rule as
+# `fha compare` (`same_fact_records_disagree`), so the page and the tool never
+# tell two stories. Nothing is stored: the answer is recomputed every build.
+
+CERTAINTY_WELL_SUPPORTED = 'well-supported'
+CERTAINTY_AGREE = 'agree'            # several records agree, none of them strong
+CERTAINTY_ONE_RECORD = 'one-record'
+CERTAINTY_DISAGREE = 'disagree'
+CERTAINTY_SETTLED = 'settled'
+
+# A record whose date spans no more than this many days gives the date to
+# the month or day; a wider one (a census age, "about 1840") agrees on the
+# year without narrowing the date.
+_CERTAINTY_EXACT_DAYS = 31
+
+
+def fact_evidence_key(rec: Any) -> str:
+    """Which piece of evidence a record is, for counting independent records.
+
+    Two claims from one source are one piece of evidence. An index entry,
+    abstract or transcription and the original it was made from are one
+    piece too: a derivative whose `original.obtained:` names the original's
+    source counts as that source (SPEC Appendix A.6)."""
+    return normalize_id(str(rec.get('original_source') or rec.get('source_id')
+                            or rec.get('id') or ''))
+
+
+def _evidence_weight(rec: Any) -> float:
+    """What one record adds towards "well supported": nothing when low
+    confidence (trees copy each other; a family story is listed and counted
+    but never raises a fact), half for a derivative whose original is not in
+    hand, otherwise one."""
+    if (rec.get('confidence') or '') == 'low':
+        return 0.0
+    if (rec.get('source_class') or '') == 'derivative' and not rec.get('original_source'):
+        return 0.5
+    return 1.0
+
+
+def _record_span_days(rec: Any) -> int | None:
+    try:
+        return _iso_day_number(rec['date_max']) - _iso_day_number(rec['date_min'])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()) -> dict:
+    """How firmly one key fact (birth, baptism, death, burial, marriage) is
+    known, and the records that say so (#705; TOOLING §7d).
+
+    `picked` is the accepted record the page shows (`vital_pick_key`);
+    `others` the person's other accepted records of the same type, and
+    `set_aside` the records of that type the owner ruled against (status
+    `disputed` or `superseded`). Each is a mapping with the fields
+    `same_fact_records_disagree` reads (`type`, `date_min`, `date_max`,
+    `place_id`, `place_text`, and `couple` for a marriage) plus `id`,
+    `source_id`, `source_class`, `source_type`, `confidence`,
+    `original_source` (the s-id `original.obtained:` names, else empty) and,
+    on a set-aside record, `reviewed` (the day it was ruled on).
+
+    Returns {'level', 'agreeing', 'disagreeing', 'set_aside', 'pieces',
+    'years_only', 'settled_on', 'proof'}:
+
+    - `level`: CERTAINTY_DISAGREE when another accepted record rules the
+      fact out and nothing has ruled on it; else CERTAINTY_SETTLED when a
+      disagreeing version was set aside or a proof argument concludes it;
+      else CERTAINTY_WELL_SUPPORTED when one high-confidence record from an
+      original source agrees, or records from independent sources worth
+      two between them (`_evidence_weight`); else CERTAINTY_ONE_RECORD for
+      a single piece of evidence; else CERTAINTY_AGREE.
+    - `agreeing`: the picked record first, then the others that agree.
+      `disagreeing`: the accepted ones that do not.
+    - `set_aside`: the set-aside records that disagree with the pick (one
+      that agrees was not a ruling on this version).
+    - `pieces`: how many independent pieces of evidence agree
+      (`fact_evidence_key`).
+    - `years_only`: several records agree, but fewer than two of them give
+      the date to the month or day, so they agree on the year, not the day.
+    - `settled_on`: the latest day a disagreeing version was set aside.
+    - `proof`: the source id of a proof argument among the agreeing records.
+
+    A marriage is compared only with records of the same couple: a person
+    may marry twice."""
+    def _same_fact(rec: Any) -> bool:
+        if picked['type'] == 'marriage':
+            return rec.get('couple') == picked.get('couple')
+        return True
+
+    agreeing, disagreeing = [picked], []
+    for rec in others:
+        if rec.get('id') == picked.get('id') or not _same_fact(rec):
+            continue
+        (disagreeing if same_fact_records_disagree(conn, picked, rec) else agreeing).append(rec)
+    ruled = [rec for rec in set_aside
+             if _same_fact(rec) and same_fact_records_disagree(conn, picked, rec)]
+
+    weights: dict[str, float] = {}
+    strong = False
+    for rec in agreeing:
+        key = fact_evidence_key(rec)
+        weights[key] = max(weights.get(key, 0.0), _evidence_weight(rec))
+        if rec.get('confidence') == 'high' and rec.get('source_class') == 'original':
+            strong = True
+    pieces = len(weights)
+    proof = next((str(rec.get('source_id') or '') for rec in agreeing
+                  if rec.get('source_type') == 'proof-argument'), '')
+    exact = sum(1 for rec in agreeing
+                if (span := _record_span_days(rec)) is not None
+                and 0 <= span <= _CERTAINTY_EXACT_DAYS)
+    settled_on = max((str(rec.get('reviewed') or '') for rec in ruled), default='')
+
+    if disagreeing:
+        level = CERTAINTY_DISAGREE
+    elif ruled or proof:
+        level = CERTAINTY_SETTLED
+    elif strong or sum(weights.values()) >= 2:
+        level = CERTAINTY_WELL_SUPPORTED
+    elif pieces <= 1:
+        level = CERTAINTY_ONE_RECORD
+    else:
+        level = CERTAINTY_AGREE
+    return {
+        'level': level, 'agreeing': agreeing, 'disagreeing': disagreeing,
+        'set_aside': ruled, 'pieces': pieces,
+        'years_only': pieces > 1 and exact < 2,
+        'settled_on': settled_on, 'proof': proof,
+    }
 
 
 # ── Event records (SPEC §15a) ─────────────────────────────────────────────────

@@ -771,6 +771,29 @@ mark      { background: color-mix(in srgb, var(--ochre) 32%, transparent); color
 ol.footnotes { font-size: var(--text-sm); color: var(--ink-soft); padding-left: 1.6em; }
 ol.footnotes li { margin: 0; padding: 0.3em 0; }
 ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* Key facts' notes (#705): a small letter per fact, amber when the records
+   disagree (the note's own words say so too); the notes sit above Sources. */
+.fact-ref { font-family: var(--font-sans); font-weight: 700; font-style: normal; }
+.fact-ref a { text-decoration: none; }
+.fact-ref-conflict a { color: var(--status-review-fg); }
+ol.fact-notes { list-style: none; padding-left: 0; font-size: var(--text-sm); color: var(--ink-soft); }
+ol.fact-notes > li { display: grid; grid-template-columns: 1.6em 1fr; padding: 0.3em 0; }
+ol.fact-notes > li > * { grid-column: 2; }
+ol.fact-notes > li > .fact-note-key { grid-column: 1; grid-row: 1; font-family: var(--font-sans); font-weight: 700; }
+ol.fact-notes li.fact-disagree > .fact-note-key { color: var(--status-review-fg); }
+ol.fact-notes > li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+ol.fact-notes p { margin: 0; }
+ol.fact-notes ul { margin: 0.2em 0; padding-left: 1.2em; }
+.fact-note-label { font-weight: 700; color: var(--ink); }
+.fact-note-back { text-decoration: none; margin-left: 0.3em; }
+.fact-pop { position: absolute; z-index: 20; max-width: min(28rem, 90vw); padding: var(--space-2) var(--space-3);
+  background: var(--paper, #fff); color: var(--ink-soft); border: 1px solid var(--rule); border-radius: 4px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15); font-size: var(--text-sm); }
+.fact-pop p { margin: 0; }
+.fact-pop ul { margin: 0.2em 0 0; padding-left: 1.2em; }
+@media print { .fact-pop { display: none; } }
+/* A claim row a fact's note linked to. */
+table.claims tr:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
 
 /* 6. LEDGER TABLE & TYPOGRAPHIC STATUSES */
