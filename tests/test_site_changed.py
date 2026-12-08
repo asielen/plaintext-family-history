@@ -609,6 +609,59 @@ class TestChangedBuildBigRecord(_ArchiveCase):
         for n in range(2, self.MEMBERS + 1):
             self.assertIn(f'p:{self.member(n)[0]}', result['rebuilt'])
 
+    def member_file(self, n: int) -> str:
+        return f'people/stubs/member__{n:02d}_{self.member(n)[0]}.md'
+
+    def assert_no_dead_person_links(self) -> None:
+        dead = set()
+        for rel, data in site_files(self.out).items():
+            if not rel.endswith('.html'):
+                continue
+            for pid in re.findall(rb'persons/(p-[0-9a-z]+)\.html', data):
+                if not (self.out / 'persons' / f'{pid.decode()}.html').is_file():
+                    dead.add((rel, pid.decode()))
+        self.assertEqual(sorted(dead)[:5], [])
+
+    def merge(self, gone: int, into: int, link: bool = False) -> None:
+        """After a merge every page is what a full build writes (the "not
+        ready to share" note aside, when the merge is held for the privacy
+        check): no chart still links to the merged-away page."""
+        target = self.member(into)[0]
+        target = f'"[[{target}]]"' if link else target
+        self.edit(self.member_file(gone), 'tier: stub\n',
+                  f'tier: stub\nmerged_into: {target}\n')
+        self.assert_targeted(self.changed_build())
+        got = {k: v for k, v in site_files(self.out).items()
+               if k != site_changes.NOT_READY_FILE}
+        want = full_build_files(site, self.root, self.out, linked=self.linked)
+        self.assertEqual(site_differences(got, want), [])
+        self.assert_no_dead_person_links()
+
+    def test_merging_an_early_member_into_a_late_one(self) -> None:
+        self.merge(3, 68)
+
+    def test_merging_a_late_member_into_an_early_one(self) -> None:
+        self.merge(68, 3)
+
+    def test_merging_written_as_a_link(self) -> None:
+        self.merge(3, 68, link=True)
+
+    def test_a_member_whose_file_is_deleted_leaves_every_chart(self) -> None:
+        (self.root / self.member_file(70)).unlink()
+        self.changed_build()
+        self.assert_matches_full()
+        self.assert_no_dead_person_links()
+
+    def test_a_member_marked_living_waits_for_the_full_build(self) -> None:
+        pid, name = self.member(3)
+        self.edit(self.member_file(3), 'living: false', 'living: true')
+        self.assert_privacy_waiting(self.changed_build(), pid, exact_for=[pid], withheld=name)
+
+    def test_a_restricted_member_waits_for_the_full_build(self) -> None:
+        pid, name = self.member(68)
+        self.edit(self.member_file(68), 'living: false', 'living: false\nrestricted: by-request')
+        self.assert_privacy_waiting(self.changed_build(), pid, exact_for=[pid], withheld=name)
+
 
 class TestChangedBuildKinship(_ArchiveCase):
     """Source pages say how each person named is related to the home person."""
