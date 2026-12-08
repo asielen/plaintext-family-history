@@ -500,7 +500,7 @@ from _lib import (
     place_note_slug,
     research_search_links,
     research_search_terms,
-    vital_pick_key,
+    vital_pick_order,
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_FAILURE,
@@ -11230,7 +11230,7 @@ class _SiteBuilder:
             (pid,)) if self._claim_is_own_vital(pid, r['id'], r['type'])
             and self._research_claim_ok(r['id'], r['source_id'])]
         best: dict[str, sqlite3.Row] = {}
-        for r in sorted(rows, key=vital_pick_key):
+        for r in sorted(rows, key=self._vital_order(rows)):
             best.setdefault(r['type'], r)
         places: list[str] = []
         for kind, fallbacks in (('birth', ('birth', 'baptism')), ('death', ('death', 'burial'))):
@@ -11313,9 +11313,16 @@ class _SiteBuilder:
         read this, so a page can never show one burial in its box and send a
         visitor to a different grave below it."""
         by_type: dict[str, sqlite3.Row] = {}
-        for r in sorted(self._person_vital_rows(pid), key=vital_pick_key):
-            by_type.setdefault(r['type'], r)   # the most exact accepted of each type
+        rows = self._person_vital_rows(pid)
+        for r in sorted(rows, key=self._vital_order(rows)):
+            by_type.setdefault(r['type'], r)   # the best-supported accepted of each type
         return by_type
+
+    def _vital_order(self, rows: list):
+        """`_lib.vital_pick_order` for rows this build has already filtered,
+        reading a derivative's original the way the facts' notes do, so the
+        record a page leads with is the one its note calls shown."""
+        return vital_pick_order(self.conn, rows, obtained=self._source_obtained)
 
     def _person_vital_rows(self, pid: str, statuses: tuple[str, ...] = ('accepted',)) -> list:
         """A person's own vital records (birth, death, marriage, baptism,
@@ -11359,10 +11366,10 @@ class _SiteBuilder:
         the workbench also shows reviewed-but-open claims marked. The summary block is the
         person's settled headline facts; a parked vital belongs in the
         timeline (tagged) and the review surfaces, not the headline. When a
-        type has several accepted claims, the most exact one wins
-        (`_lib.vital_pick_key`, #201: narrowest date, then confidence, then
-        claim id). The claim id keeps the pick deterministic, so the
-        committed example fixtures do not churn between rebuilds.
+        type has several accepted claims, the version most records support
+        wins, then the most exact record in it (`_lib.vital_pick_order`).
+        The claim id is the last tie-break, so the pick is deterministic and
+        the committed example fixtures do not churn between rebuilds.
 
         Negated claims are excluded (COALESCE(c.negated, 0) = 0): a confirmed
         absence - a `--negated` birth minted as "not born in 1900" - is not a
@@ -11703,7 +11710,7 @@ class _SiteBuilder:
                              f'{self._version_records(found["mentions"], page_dir)}.')
             # What the Key facts row itself shows: the picked record's date
             # and place, not the fullest reading of its version.
-            shown = self._version_label([picked])
+            shown = self._version_label([picked], start=False)
             tail = (f'The page shows {_escape(shown)}. ' if shown else '') + 'Not settled yet.'
         else:
             when = _long_date(found['settled_on'])
@@ -11728,16 +11735,18 @@ class _SiteBuilder:
                 'lines': [self._markup(line) for line in lines],
                 'tail': self._markup(tail) if tail else ''}
 
-    def _version_label(self, version: list) -> str:
+    def _version_label(self, version: list, start: bool = True) -> str:
         """What one version of a fact says, the long way: "3 March 1840,
         Easton, New York", "about 1840", "Fairview". The most exact record
-        gives the date, the first with a place the place."""
+        gives the date, the first with a place the place. Capitalized to
+        start a line; `start=False` keeps "about 1840" as it reads inside a
+        sentence ("The page shows about 1840.")."""
         dated = next((r for r in version if r.get('date_edtf')), None)
         placed = next((r for r in version if r.get('place_id') or r.get('place_text')), None)
         when = _humanize_edtf(dated['date_edtf']) if dated else ''
         where = self._place_label(placed['place_text'], placed['place_id']) if placed else ''
         text = ', '.join(x for x in (when, where) if x)
-        return text[:1].upper() + text[1:]
+        return text[:1].upper() + text[1:] if start else text
 
     def _version_records(self, version: list, page_dir: Path) -> str:
         """The records of one version, each named once and linked to its
@@ -12853,7 +12862,7 @@ class _SiteBuilder:
         return family_life_events(
             self.conn, pid, include_parked=self.linked, person_ok=person_ok,
             claim_ok=claim_ok, edge_ok=edge_ok, cache=self._vital_subjects,
-            kin=self._family_kin)
+            kin=self._family_kin, obtained=self._source_obtained)
 
     def _family_filters(self) -> tuple:
         """This build's privacy tests for the close family, as
@@ -13780,8 +13789,8 @@ class _SiteBuilder:
         """The marriage of `a` and `b` as their family group page states it:
         {'when', 'place' (HTML), 'event' ({'href', 'title'} or None)}. Read
         from the accepted marriage claims naming both that the build may
-        show, the most exact first (`vital_pick_key`, the summary box's
-        pick); the event link only for an event the shared reader shows."""
+        show, the best-supported first (`vital_pick_order`, the summary
+        box's pick); the event link only for an event the shared reader shows."""
         rows = self.conn.execute(
             "SELECT c.id, c.type, c.value, c.date_edtf, c.date_min, c.date_max, c.place_id, "
             "c.place_text, c.source_id, c.confidence, c.status FROM claims c "
@@ -13798,7 +13807,7 @@ class _SiteBuilder:
             when = self._marriage_start(a, b)
             out['when'] = when[:4] if when else ''
             return out
-        r = sorted(rows, key=vital_pick_key)[0]
+        r = sorted(rows, key=self._vital_order(rows))[0]
         out['when'] = r['date_edtf'] or ''
         out['place'] = self._place_html(r['place_text'], r['place_id'], page_dir)
         ids = {normalize_id(str(x['id'])) for x in rows}
@@ -17999,14 +18008,18 @@ class _SiteBuilder:
         shortest, most quotable fact on the page, and reading them off any
         birth/death claim naming the person is what produced nodes labelled
         `1955-1916` and great-grandparents charted with their own child's birth
-        year. Among the claims that survive, the most exact one labels the
-        node (`_lib.vital_pick_key`, #201), the same pick `_person_summary`
+        year. Among the claims that survive, the best-supported one labels
+        the node (`_lib.vital_pick_order`), the same pick `_person_summary`
         makes, so a node and its person page never disagree. The claim id
         is the last tie-break, which keeps the committed example fixtures
         from churning between rebuilds."""
         vitals = {'birth': None, 'death': None}
+        seen: set[str] = set()
         for r in self._vital_claim_rows(pid):
-            if vitals.get(r['type']) is None:
+            # The first row is the pick; never fall through to a row of a
+            # version the page does not lead with.
+            if r['type'] not in seen:
+                seen.add(r['type'])
                 vitals[r['type']] = r['date_edtf'] or None
         return vitals
 
@@ -18015,14 +18028,14 @@ class _SiteBuilder:
         first, as `_person_vitals` reads them. Every filter documented on
         `_person_vitals` is applied here."""
         out = []
-        for r in sorted(self.conn.execute(
+        for r in self.conn.execute(
             "SELECT c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.confidence, c.source_id, "
             "c.place_id "
             "FROM claims c JOIN claim_persons cp ON c.id = cp.claim_id "
             "WHERE cp.person_id = ? AND c.type IN ('birth','death') AND c.status = 'accepted' "
             "AND COALESCE(c.negated, 0) = 0 ORDER BY c.id",
             (pid,),
-        ).fetchall(), key=vital_pick_key):
+        ).fetchall():
             if not self._claim_is_own_vital(pid, r['id'], r['type']):
                 continue
             # Standalone: show a (deceased) person's date even when its source is
@@ -18038,7 +18051,8 @@ class _SiteBuilder:
             if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
                 continue
             out.append(r)
-        return out
+        # Weighed after the filters, so a withheld record never tips the pick.
+        return sorted(out, key=self._vital_order(out))
 
     def _tree_card_kind(self, pid: str) -> str:
         """How the shared site's home family tree draws one person: 'shown'
@@ -22605,19 +22619,16 @@ class _SiteBuilder:
 
     def _surname_birthplace(self, pid: str) -> str:
         """Where a person was born, as the site shows it, or ''."""
-        for r in sorted(self.conn.execute(
+        rows = [r for r in self.conn.execute(
                 'SELECT c.id, c.type, c.date_edtf, c.date_min, c.date_max, c.confidence, '
                 'c.source_id, c.status, c.place_id, c.place_text FROM claims c '
                 'JOIN claim_persons cp ON cp.claim_id = c.id '
                 "WHERE cp.person_id = ? AND c.type = 'birth' AND c.status = 'accepted' "
-                'AND COALESCE(c.negated, 0) = 0 ORDER BY c.id', (pid,)).fetchall(),
-                key=vital_pick_key):
-            if not self._claim_is_own_vital(pid, r['id'], r['type']):
-                continue
-            if not self._claim_row_is_publishable(r['id'], r['source_id'], r['status']):
-                continue
-            if self._claim_verdicts.get(r['id']) == CLAIM_WITHHELD:
-                continue
+                'AND COALESCE(c.negated, 0) = 0 ORDER BY c.id', (pid,)).fetchall()
+                if self._claim_is_own_vital(pid, r['id'], r['type'])
+                and self._claim_row_is_publishable(r['id'], r['source_id'], r['status'])
+                and self._claim_verdicts.get(r['id']) != CLAIM_WITHHELD]
+        for r in sorted(rows, key=self._vital_order(rows)):
             # A private address reads as its public town (`_place_label`).
             label = self._place_label(r['place_text'], normalize_id(str(r['place_id'] or '')))
             if label:
