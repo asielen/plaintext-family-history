@@ -1375,8 +1375,8 @@ class PersonPageTests(_Base):
         # to its free-text value for the Born/Died/Married summary line -
         # the one place a bare (C-xxxxxxxxxx) parenthetical could reach the
         # person summary unscrubbed, since every OTHER vital display uses
-        # the structured date_edtf instead (which must stay untranslated -
-        # base.html's own legend explains its notation).
+        # the structured date_edtf instead (in words on the shared site,
+        # as stored in this linked preview).
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
         self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
         self._seed_claim('c-1111111111', 's-1111111111', 'birth',
@@ -13438,7 +13438,7 @@ class TimelineFamilyRowsTests(_Base):
         self._family()
         tl = self._timeline()
         self.assertRegex(tl, r'lived in Fairview.*?<span class="tl-age">aged 21 or 22</span>')
-        own_birth = re.search(r'<li[^>]*>(?:<img[^>]*>)?1871 - .*?</li>', tl, re.S).group(0)
+        own_birth = re.search(r'<li[^>]*>(?:<img[^>]*>)?1871 - Margaret born.*?</li>', tl, re.S).group(0)
         self.assertNotIn('tl-age', own_birth)
 
     def test_half_sibling_word(self):

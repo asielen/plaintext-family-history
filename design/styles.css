@@ -967,6 +967,9 @@ table.claims thead th { background: none; border-bottom: 1px solid var(--rule);
 /* A date never breaks mid-date ("1955-" over "03-15"): its column keeps
    the whole date on one line and the long text columns take the slack. */
 table.claims .date-cell { white-space: nowrap; }
+/* A date in words ("November 1871 to February 1872") may wrap between
+   its words, so the shared site's phrases never push a phone sideways. */
+table.claims .date-cell .date-words { white-space: normal; }
 /* On a phone a wide table scrolls sideways inside its own box. */
 @media (max-width: 40rem) { table.claims { display: block; overflow-x: auto; } }
 

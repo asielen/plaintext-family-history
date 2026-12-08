@@ -587,7 +587,7 @@ class SiteEventPageTests(_BuiltSite):
         self.assertNotIn(f'events/{E_FALLBACK}.html', self.files)
         thomas = self.page(f'persons/{THOMAS}.html')
         # The letter's residence claim, on a withheld event, is its own line.
-        self.assertIn('<time datetime="1910-04">April 1910</time> - ', thomas)
+        self.assertRegex(thomas, r'<time datetime="1910-04">April 1910</time> - residence\b')
         self.assertNotIn(E_FALLBACK, thomas)
 
     def test_08_group_event_names_only_the_dead(self) -> None:
@@ -610,7 +610,9 @@ class SiteEventPageTests(_BuiltSite):
     def test_subject_timeline_has_one_line_in_place_of_the_records(self) -> None:
         thomas = self.page(f'persons/{THOMAS}.html')
         self.assertIn(f' - <a href="../events/{E1}.html">Hartley-Cole wedding</a>', thomas)
-        self.assertNotIn(' - marriage:', thomas)     # the member claim is the event's line
+        # The member claim is the event's line, never a line of its own
+        # (its words, "marriage", after a date).
+        self.assertNotRegex(thomas, r'(?:</time>|\b\d{4}) - marriage\b')
 
     def test_page_count_includes_event_pages(self) -> None:
         events = [k for k in self.files if k.startswith('events/')]

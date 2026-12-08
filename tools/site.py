@@ -5449,23 +5449,79 @@ def _role_years_words(dates: list[tuple[str, str, str]]) -> str:
     return lo if lo == hi else f'{lo} to {hi}'
 
 
+# `fha places note` writes "{today}: {note}" (places.py run_place_note),
+# which looks just like a history date he types himself ("1869-05-10: The
+# first train arrived."). A stamp is the day the note was typed, so it is
+# never older than the archive's own research: a date before the first day
+# a claim was reviewed (`_SiteBuilder._research_began`) is history and stays.
+_PLACE_NOTE_STAMP_RE = re.compile(r'(\d{4}-\d{2}-\d{2}): ')
+
+
+def _drop_note_stamp(entry: str, research_began: str | None) -> str:
+    """One `notes:` entry of a place without the day `fha places note`
+    stamped on it, for a shared page: the command's own form, at the very
+    start, dated on or after `research_began`. A date he typed for the
+    town's history ("1869-05-10: The first train arrived.") stays, and so
+    does every date when the archive has no reviewed claim to tell by."""
+    m = _PLACE_NOTE_STAMP_RE.match(entry)
+    if (m and research_began and _long_date(m.group(1))
+            and m.group(1) >= research_began):
+        return entry[m.end():]
+    return entry
+
+
 _MONTH_RANGE_RE = re.compile(r'(\d{4})-(\d{2})/(\d{4})-(\d{2})')
+_PLAIN_DATE_RE = re.compile(r'\d{4}(?:-\d{2}){0,2}')
+# "About, and not confirmed": `?~` and `~?` as typed, `%` as EDTF writes it.
+_BOTH_MARKS_RE = re.compile(r'(\d{4}(?:-\d{2}){0,2})(?:\?~|~\?|%)')
+# One open side of SPEC §11's bracket convention: `[1880-09-30..]`, `[..1920]`.
+_OPEN_BOUND_RE = re.compile(r'\[(\.\.)?(\d{4}(?:-\d{2}){0,2})(\.\.)?\]')
 
 
 def _humanize_edtf(edtf: str | None) -> str:
-    """A date in words for the site: `_lib.humanize_edtf`, except that two
-    months of one year read the way a person says them. The marriage notice
-    that leaves it at "1871-02/1871-03" reads "February or March 1871" and
-    a longer stretch "February to May 1871", where the shared wording says
-    "February 1871 to March 1871". Kept to the site so the archive's own
-    generated pages, which the owner edits beside, do not change."""
-    m = _MONTH_RANGE_RE.fullmatch((edtf or '').strip())
+    """A date in words for the site. `_lib.humanize_edtf`, the archive's one
+    reader, with four things a relative on the site needs and the archive's
+    own generated pages (which the owner edits beside) do not get:
+      - two months of one year read the way a person says them: the
+        marriage notice that leaves it at "1871-02/1871-03" is "February or
+        March 1871", and a longer stretch "February to May 1871";
+      - an open bound says it includes its day (SPEC §11): `[1880-09-30..]`
+        is "on or after 30 September 1880", `[..1920]` "in or before 1920";
+      - "about, not confirmed" (`1850?~`, `1850~?`, `1850%`) keeps both:
+        "about 1850 (unconfirmed)";
+      - a date that is not valid EDTF (lint E014: "1850-21", "1850-02-30")
+        is shown as typed, never reworded into a date it does not say."""
+    raw = (edtf or '').strip()
+    if not raw:
+        return _lib_humanize_edtf(edtf)
+    m = _BOTH_MARKS_RE.fullmatch(raw)
+    if m and is_valid_edtf(m.group(1)):
+        return f'about {_lib_humanize_edtf(m.group(1))} (unconfirmed)'
+    if not is_valid_edtf(raw):
+        return raw
+    m = _MONTH_RANGE_RE.fullmatch(raw)
     if m and m.group(1) == m.group(3):
         lo, hi = int(m.group(2)), int(m.group(4))
         if 1 <= lo < hi <= 12:
             word = ' or ' if hi == lo + 1 else ' to '
             return f'{_EDTF_MONTH_NAMES[lo]}{word}{_EDTF_MONTH_NAMES[hi]} {m.group(1)}'
-    return _lib_humanize_edtf(edtf)
+    m = _OPEN_BOUND_RE.fullmatch(raw)
+    if m and bool(m.group(1)) != bool(m.group(3)):
+        side = 'before' if m.group(1) else 'after'
+        on = 'on' if m.group(2).count('-') == 2 else 'in'
+        return f'{on} or {side} {_lib_humanize_edtf(m.group(2))}'
+    if '/' in raw and '[' in raw:
+        # An interval with an open side (`[..1900]/1910`): each side in
+        # words ("1900 or earlier to 1910"), where the shared reader would
+        # leave the brackets.
+        def side(part: str) -> str:
+            b = _OPEN_BOUND_RE.fullmatch(part.strip())
+            if b and bool(b.group(1)) != bool(b.group(3)):
+                return f'{_lib_humanize_edtf(b.group(2))} or {"earlier" if b.group(1) else "later"}'
+            return _humanize_edtf(part)
+        start, end = raw.split('/', 1)
+        return f'{side(start)} to {side(end)}'
+    return _lib_humanize_edtf(raw)
 
 
 # Record types whose wording is a sentence that already says what happened
@@ -6814,6 +6870,10 @@ class _SiteBuilder:
         # Lines about places a shared build held back by the address rule
         # (SPEC §15): told, never a warning, since nothing is wrong.
         self.place_notes: list[str] = []
+        # Questions marked `share: family` that the Questions page leaves
+        # out, and why: told, never a warning, since the rule that held each
+        # back is working as it should.
+        self.question_notes: list[str] = []
         # Saved web pictures from earlier builds (standalone only - the linked
         # preview points at the originals and makes no derivatives at all).
         self.derivative_cache: _DerivativeCache | None = (
@@ -8638,16 +8698,23 @@ class _SiteBuilder:
             '`fha site` again, to put them back.')
 
     def _photos_root_has_a_photo(self) -> bool:
-        """Does the photos root hold at least one photo file? Stops at the
-        first one, so a large library costs one short walk."""
+        """Does the photos root hold at least one photo `fha photoindex`
+        would catalog? A folder or file `photos_ignore:` leaves out does not
+        count, by the scan's own rule (`_lib.photos_ignore_matcher`). Stops
+        at the first one, so a large library costs one short walk."""
         try:
             root = resolve_path('photos', self.fha_config, self.archive_root)
+            is_ignored = photos_ignore_matcher(photos_ignore_patterns(self.fha_config))
         except Exception:  # noqa: BLE001 - an unusable root has no photos to lose
             return False
         if not root.is_dir():
             return False
-        for _dirpath, _dirs, files in os.walk(root):
-            if any(Path(f).suffix.lower() in PHOTO_EXTENSIONS for f in files):
+        for dirpath, dirs, files in os.walk(root):
+            here = Path(dirpath).relative_to(root).as_posix()
+            prefix = '' if here == '.' else here + '/'
+            dirs[:] = [d for d in dirs if not is_ignored(prefix + d)]
+            if any(Path(f).suffix.lower() in PHOTO_EXTENSIONS and not is_ignored(prefix + f)
+                   for f in files):
                 return True
         return False
 
@@ -11692,14 +11759,13 @@ class _SiteBuilder:
                 r = by_type[t]
                 row_out = {
                     'label': _VITAL_LABELS[t],
-                    # #144 finding 4: a vital claim WITH a date_edtf shows that
-                    # structured date as-is (dates.html's legend explains
-                    # its bracket/tilde/question-mark notation - it is not
-                    # prose and must not be translated to "before ..."
-                    # phrasing). Only the free-text FALLBACK - a vital claim
-                    # with no date_edtf at all - can carry the raw internal
+                    # A vital claim WITH a date_edtf shows that date through
+                    # `_date_html`: in words on the shared site ("about
+                    # 1840", DESIGN_RATIONALE §35), as stored in the owner's
+                    # preview. Only the free-text FALLBACK, a vital claim
+                    # with no date_edtf at all, can carry the raw internal
                     # encoding a reader was never meant to see, so only that
-                    # branch is scrubbed.
+                    # branch is scrubbed (#144 finding 4).
                     # A record that also names a living person keeps its
                     # wording home (`_claim_unworded`): the date, or nothing.
                     'value': self._vital_when(r),
@@ -11810,8 +11876,10 @@ class _SiteBuilder:
             return raw
         words = _humanize_edtf(raw)
         if words == raw:
+            # Already words, or not a date the archive can read (shown as
+            # typed, so a slip like "1850-21" is never made into a date).
             return self._markup(_escape(raw))
-        if re.fullmatch(r'\d{4}(?:-\d{2}){0,2}', raw):
+        if _PLAIN_DATE_RE.fullmatch(raw):
             return self._markup(f'<time datetime="{raw}">{_escape(words)}</time>')
         return self._markup(f'<span class="date-words" title="{html.escape(raw, quote=True)}">'
                             f'{_escape(words)}</span>')
@@ -17680,9 +17748,10 @@ class _SiteBuilder:
             # `fha places note` opens each note with the day it was typed
             # ("2026-06-12: A fictional town ..."). That day belongs to the
             # research, not to the town's history, so a shared page shows
-            # the note without it; dated history is the `history:` list.
+            # the note without it (`_drop_note_stamp`); a date he typed for
+            # the town's history stays.
             shown = notes_raw if self.linked else '\n\n'.join(
-                re.sub(r'^\d{4}-\d{2}-\d{2}:\s*', '', e) for e in split_log_entries(notes_raw))
+                _drop_note_stamp(e, self._research_began()) for e in split_log_entries(notes_raw))
             notes_html = prose_html(shown)
             if self.workbench:
                 notes_entries = [{'html': prose_html(e), 'raw': e}
@@ -17889,8 +17958,8 @@ class _SiteBuilder:
 
             def held(why: str) -> None:
                 # The owner's own terminal: the heading may name anyone.
-                self.messages.append(
-                    f'NOTE: the question "{info["heading"].strip()}" ({home}) is marked '
+                self.question_notes.append(
+                    f'The question "{info["heading"].strip()}" ({home}) is marked '
                     f'`share: family` but is left off the Questions page: {why}')
 
             if self._question_origin_is_by_request(info):
@@ -17990,10 +18059,14 @@ class _SiteBuilder:
         if meta is None:
             return f'it names {fmt_id_display(pid)}, which is not a person in the archive.'
         name = meta['name'] or fmt_id_display(pid)
+        if pid not in self.person_pages and meta['merged_into']:
+            return (f'it names {name} ({fmt_id_display(pid)}), a record merged into '
+                    'another. Point the question at the record that was kept.')
+        # Asked to be left out says so, page or not (a by-request person is
+        # private too, but that is not the reason to give him).
+        if self._person_is_by_request(pid, question_origin=origin):
+            return f'it names {name}, who asked to be left out.'
         if pid not in self.person_pages:
-            if meta['merged_into']:
-                return (f'it names {name} ({fmt_id_display(pid)}), a record merged into '
-                        'another. Point the question at the record that was kept.')
             if self._person_is_redacted(meta):
                 if pid in self.restricted_persons:
                     return f'it names {name}, who is marked private.'
@@ -18002,8 +18075,6 @@ class _SiteBuilder:
                 return (f'it names {name}, who is not yet recorded as having died. If '
                         f'they have, run `fha person set-living {fmt_id_display(pid)} false`, '
                         'then build again.')
-        if self._person_is_by_request(pid, question_origin=origin):
-            return f'it names {name}, who asked to be left out.'
         return ''
 
     def _question_claim_is_shareable(self, cid: str) -> bool:
@@ -18166,6 +18237,18 @@ class _SiteBuilder:
         # The page that explains the marks needs no one-line legend on paper.
         self._write_page(self.out_dir / 'dates.html', 'dates.html',
                          {'root_prefix': '.', 'dates_legend': False})
+
+    def _research_began(self) -> str | None:
+        """The first day a claim in this archive was reviewed ('YYYY-MM-DD'),
+        or None when none was: the archive's research began no later, so a
+        place note stamped by `fha places note` is never older
+        (`_drop_note_stamp`)."""
+        if not hasattr(self, '_research_began_day'):
+            row = self.conn.execute(
+                "SELECT MIN(substr(reviewed, 1, 10)) FROM claims WHERE reviewed GLOB "
+                "'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'").fetchone()
+            self._research_began_day = row[0] if row and row[0] else None
+        return self._research_began_day
 
     def _discovery_words(self, text: str) -> str:
         """Discoveries as a relative reads them (`_discovery_line_words`, a
@@ -18370,8 +18453,10 @@ class _SiteBuilder:
             m = date_re.match(chunk)
             month = month_of(m.group(1)) if m else None
             if month is not None:
+                # The month comes from the stored day; the reader sees it in
+                # words, as on the Discoveries page and the home page.
                 discoveries.setdefault(month, []).append(self._markup(
-                    _prose_to_html(chunk, render, embed, drop_private=not self.linked, keep_event=self._event_public)))
+                    _prose_to_html(self._discovery_words(chunk), render, embed, drop_private=not self.linked, keep_event=self._event_public)))
 
         def by_name(pid: str):
             return (fold_accents(self.person_meta[pid]['name'] or '').lower(), pid)
@@ -23705,7 +23790,11 @@ class _SiteBuilder:
                 'after:photo': flags(self._photo_page_groups()),
                 'after:menu': {name: '1' for name, on in (
                     ('search', self.show_search), ('map', self._map_data() is not None),
-                    ('questions', self.show_questions), ('events', bool(self.event_views)),
+                    # Questions and Records differ are in the menu only
+                    # when their lists have something on them.
+                    ('questions', self.show_questions and bool(self._shared_questions_cache)),
+                    ('records_differ', bool(self._records_differ_cache)),
+                    ('events', bool(self.event_views)),
                     ('photos', bool(self._galleries())), ('charts', self._charts_page_built()),
                     ('related', self._related_page_built()),
                     ('stories', self._stories_page_built()), ('whats_new', self.show_whats_new),
@@ -24043,7 +24132,8 @@ def _site_payload(
             how = (f'Rebuilt {len(plan.rebuild)} of {len(builder.unit_log)} record pages '
                    'and the shared pages; the rest were already up to date.')
         return {'status': 'ok', 'messages': builder.messages, 'out_dir': out_dir, 'pages': pages,
-                'notes': (builder.place_notes + builder.cache_notes + ([how] if how else [])
+                'notes': (builder.place_notes + builder.question_notes + builder.cache_notes
+                          + ([how] if how else [])
                           + waiting_notes),
                 'rebuilt': None if plan is None else sorted(plan.rebuild),
                 'deferred': None if plan is None else list(plan.deferred)}

@@ -260,6 +260,13 @@ class ClaimsTableDateTests(unittest.TestCase):
         self.assertTrue(rule, 'table.claims .date-cell rule not found')
         self.assertRegex(rule, r'white-space:\s*nowrap')
 
+    def test_a_date_in_words_may_wrap_between_its_words(self):
+        # The shared site writes "November 1871 to February 1872": kept on
+        # one line it would push a phone's table sideways.
+        rule = _rule(_css(), 'table.claims .date-cell .date-words')
+        self.assertTrue(rule, 'table.claims .date-cell .date-words rule not found')
+        self.assertRegex(rule, r'white-space:\s*normal')
+
     def test_the_claims_and_children_tables_mark_their_date_column(self):
         source = (TEMPLATES / 'source.html').read_text(encoding='utf-8')
         self.assertIn('<td class="date-cell">{{ c.date }}</td>', source)

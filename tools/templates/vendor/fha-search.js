@@ -196,11 +196,11 @@
     return prev[b.length];
   }
 
-  /* How many slips a typed word may carry: one in a word of four letters
+  /* How many slips a typed word may carry: one in a word of five letters
    * or more, two in one of eight or more, none in a shorter word, where one
-   * letter makes a different name. */
+   * letter makes a different name ("Mary" is not a slip for "May"). */
   function slipsAllowed(word) {
-    return word.length >= 8 ? 2 : (word.length >= 4 ? 1 : 0);
+    return word.length >= 8 ? 2 : (word.length >= 5 ? 1 : 0);
   }
 
   /* The word of `name` as it is written that folds to `token`, so "Did you
@@ -296,16 +296,16 @@
   function suggestions(data, query) {
     if (!data || !longEnough(query, data.fold)) return [];
     var found = search(data, query);
-    // Nothing found: offer the names a slip away, under "Did you mean ...?".
+    // Nothing found: offer the names a slip away, with "Did you mean ...?"
+    // above the first group (its own line, so the group keeps its heading).
     var near = KINDS.some(function (kind) { return found[kind].length; })
       ? null : nearMatches(data, query);
     if (near) found = near;
     var out = [];
     KINDS.forEach(function (kind) {
       found[kind].slice(0, SUGGEST_LIMITS[kind]).forEach(function (entry, i) {
-        var title = i === 0 ? GROUP_TITLES[kind] : null;
-        if (near && !out.length) title = 'Did you mean ' + near.words + '?';
-        out.push({ kind: kind, group: title,
+        out.push({ kind: kind, group: i === 0 ? GROUP_TITLES[kind] : null,
+                   lead: near && !out.length ? 'Did you mean ' + near.words + '?' : null,
                    text: entry.name || entry.title, detail: detailOf(entry, kind),
                    href: entry.href });
       });
@@ -382,8 +382,9 @@
 
   /* A text box that suggests as she types: the header search box, and the
    * person, place and record boxes on the index pages (vendor/fha-index.js).
-   * opts.options(query) gives [{text, detail, group}]; opts.choose(option)
-   * runs on Enter or a click. Up and Down move through the list; Enter
+   * opts.options(query) gives [{text, detail, group, lead}], `lead` a line
+   * above the group ("Did you mean Hartley?"); opts.choose(option) runs on
+   * Enter or a click. Up and Down move through the list; Enter
    * takes the highlighted one, or with none highlighted runs opts.enter()
    * (when given) or takes the first; Escape closes the list, and a second
    * Escape runs opts.clear(). Every suggestion is built with text nodes,
@@ -430,6 +431,11 @@
       active = -1;
       input.removeAttribute('aria-activedescendant');
       (opts.options(input.value) || []).forEach(function (opt, i) {
+        if (opt.lead) {
+          var lead = el('li', 'combo-group combo-lead', opt.lead);
+          lead.setAttribute('role', 'presentation');
+          list.appendChild(lead);
+        }
         if (opt.group) {
           var head = el('li', 'combo-group', opt.group);
           head.setAttribute('role', 'presentation');

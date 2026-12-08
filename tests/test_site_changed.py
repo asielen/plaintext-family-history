@@ -738,6 +738,35 @@ class TestChangedBuildLinked(_ArchiveCase):
         self.assertEqual(lint.pending_site_rebuilds(self.root), ([], []))
 
 
+class TestChangedBuildMenu(_ArchiveCase):
+    """The menu leaves out Records differ while nothing differs: when a
+    fact starts to differ, a quick build puts the link on every page, so
+    the menu is the same wherever a relative clicks."""
+
+    CENSUS_BIRTH = ('- value: Thomas Hartley born about 1840 in New York\n'
+                    '  id: c-1b9d4e7a30\n  type: birth\n  persons:\n'
+                    '    - "[[p-de957bcda1|Thomas Edward Hartley]]"\n  date: 1840~\n')
+
+    def menus(self) -> set[str]:
+        found = set()
+        for rel, data in site_files(self.out).items():
+            if rel.endswith('.html'):
+                m = re.search(rb'<nav class="site-nav".*?</nav>', data, re.S)
+                if m:
+                    nav = re.sub(rb' aria-current="page"', b'', m.group(0))
+                    found.add(re.sub(rb'href="[./]*', b'href="', nav).decode('utf-8'))
+        return found
+
+    def test_a_fact_that_starts_to_differ_puts_records_differ_on_every_page(self) -> None:
+        self.assertEqual(len(self.menus()), 1)
+        self.assertNotIn('Records differ', next(iter(self.menus())))
+        self.edit(CENSUS_1880, self.CENSUS_BIRTH, self.CENSUS_BIRTH.replace('1840~', '1830'))
+        self.changed_build()
+        menus = self.menus()
+        self.assertEqual(len(menus), 1, menus)
+        self.assertIn('Records differ', next(iter(menus)))
+
+
 _STATUS = re.compile(r'^(  status: )(accepted|suggested|rejected)$', re.M)
 _DATE = re.compile(r'^(  date: )(\d{4})', re.M)
 

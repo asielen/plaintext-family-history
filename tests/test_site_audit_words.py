@@ -77,6 +77,47 @@ class HumanizerTests(unittest.TestCase):
         self.assertEqual(humanize_edtf('1871-12/1872-01'), 'December 1871 to January 1872')
 
 
+class DateWordingTests(unittest.TestCase):
+    """SPEC §11's marks, every one in words a relative reads right."""
+
+    def test_an_open_bound_says_it_includes_its_day(self):
+        for raw, words in (('[1880-09-30..]', 'on or after 30 September 1880'),
+                           ('[..1880-09-30]', 'on or before 30 September 1880'),
+                           ('[1920..]', 'in or after 1920'),
+                           ('[..1880-03]', 'in or before March 1880'),
+                           ('[..1920]/1930', '1920 or earlier to 1930'),
+                           ('1910/[1920..]', '1910 to 1920 or later')):
+            with self.subTest(raw):
+                self.assertEqual(humanize_edtf(raw), words)
+
+    def test_about_and_unconfirmed_keep_both(self):
+        for raw in ('1850?~', '1850~?', '1850%'):
+            with self.subTest(raw):
+                self.assertEqual(humanize_edtf(raw), 'about 1850 (unconfirmed)')
+        self.assertEqual(humanize_edtf('1850-03~?'), 'about March 1850 (unconfirmed)')
+        self.assertEqual(humanize_edtf('1850?'), '1850 (unconfirmed)')
+        self.assertEqual(humanize_edtf('1850-03-02~'), 'about 2 March 1850')
+
+    def test_a_date_that_is_not_one_is_shown_as_typed(self):
+        for raw in ('1850-21', '1850-02-30', '1950/1940'):
+            with self.subTest(raw):
+                self.assertEqual(humanize_edtf(raw), raw)
+
+
+class PlaceNoteStampTests(unittest.TestCase):
+    def test_the_day_fha_places_note_stamped_is_taken_off(self):
+        self.assertEqual(site._drop_note_stamp('2026-08-01: Laid out in the 1850s.', '2026-06-12'),
+                         'Laid out in the 1850s.')
+
+    def test_a_history_date_he_typed_stays(self):
+        line = '1869-05-10: The first train arrived.'
+        self.assertEqual(site._drop_note_stamp(line, '2026-06-12'), line)
+
+    def test_with_nothing_reviewed_every_date_stays(self):
+        line = '2026-08-01: Laid out in the 1850s.'
+        self.assertEqual(site._drop_note_stamp(line, None), line)
+
+
 class DiscoveryLineTests(unittest.TestCase):
     def test_a_picture_line_is_left_as_written(self):
         line = '![[disc-visit.jpg|A visit]]'
@@ -206,6 +247,31 @@ class LinkedPreviewTests(base._Base):
         res = self.build()
         self.assertFalse(any('photo section' in m for m in res['messages']))
 
+    def test_photos_he_set_aside_with_photos_ignore_are_not_missed(self):
+        self.config("photos_ignore:\n  - 'Bulk Export'\n")
+        bulk = self.root / 'photos' / 'Bulk Export'
+        bulk.mkdir(parents=True)
+        (bulk / 'IMG_0001.jpg').write_bytes(b'not really a picture')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        res = self.build()
+        self.assertFalse(any('photo section' in m for m in res['messages']), res['messages'])
+        # The same photo outside the ignored folder is missed, and said.
+        (self.root / 'photos' / 'IMG_0002.jpg').write_bytes(b'not really a picture')
+        res = self.build()
+        self.assertTrue(any('photo section' in m for m in res['messages']), res['messages'])
+
+    def test_a_date_that_is_not_one_reads_as_typed_and_marks_read_in_words(self):
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.source('s-aaaaaaaaaa', 'Easton birth register')
+        self.claim('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'birth', '1850-02-30', [THOMAS])
+        self.claim('c-bbbbbbbbbb', 's-aaaaaaaaaa', 'burial', '[1880-09-30..]', [THOMAS])
+        self.build()
+        html = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        facts = _words(_between(html, 'Key facts', '</dl>'))
+        self.assertIn('1850-02-30', facts)
+        self.assertNotIn('30 February 1850', facts)
+        self.assertIn('on or after 30 September 1880', facts)
+
 
 class QuestionsTests(base._Base):
     def setUp(self):
@@ -234,19 +300,32 @@ class QuestionsTests(base._Base):
         self.assertIn("Who were Margaret A. Cole's parents?", text)
         self.assertIn('Margaret A. Cole', text.split('About', 1)[1])
         self.assertIn('>Questions</a>', self.page('index.html'))
-        self.assertFalse(any('left off the Questions page' in m for m in res['messages']))
+        self.assertFalse(any('left off the Questions page' in m
+                             for m in res['messages'] + res['notes']))
 
     def test_a_question_held_back_says_which_and_why_in_the_build(self):
         self.config('site:\n  questions_page: true\n')
         self.questions(('Where was Ida Mae Castle born?', [UNK]))
         res = self.build()
         self.assertNotIn('Ida Mae Castle', self.page())
-        line = next(m for m in res['messages'] if 'left off the Questions page' in m)
+        # A note, not a warning: the rule worked, so the build ends cleanly.
+        self.assertFalse(any('Questions page' in m for m in res['messages']), res['messages'])
+        line = next(m for m in res['notes'] if 'left off the Questions page' in m)
         self.assertIn('"Where was Ida Mae Castle born?"', line)
         self.assertIn(f'fha person set-living {UNK} false', line)
         # An empty list keeps the page but leaves it off the menu.
         self.assertNotIn('>Questions</a>', self.page('index.html'))
         self.assertIn('There are no questions to share just now.', self.page())
+
+    def test_someone_who_asked_to_be_left_out_is_named_as_that(self):
+        self.person('p-kkkkkkkkkk', 'Rosa Bradford', tier='stub',
+                    extra='restricted: by-request\n')
+        self.config('site:\n  questions_page: true\n')
+        self.questions(('Where did Rosa Bradford live?', ['p-kkkkkkkkkk']))
+        res = self.build()
+        line = next(m for m in res['notes'] if 'left off the Questions page' in m)
+        self.assertIn('who asked to be left out', line)
+        self.assertNotIn('marked private', line)
 
     def test_a_question_offers_an_email_when_an_address_is_set(self):
         self.config('site:\n  questions_page: true\n  contact_email: keeper@example.com\n')
@@ -312,7 +391,8 @@ class NearMatchTests(unittest.TestCase):
             'const found = s.search(data, process.argv[3]);'
             'const any = Object.values(found).some(l => l.length);'
             'const near = s.nearMatches(data, process.argv[3]);'
-            'process.stdout.write(JSON.stringify({any, near}));')
+            'const box = s.suggestions(data, process.argv[3]);'
+            'process.stdout.write(JSON.stringify({any, near, box}));')
         r = subprocess.run(['node', '-e', script, str(SEARCH_JS), str(self.out), query],
                            capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -336,9 +416,19 @@ class NearMatchTests(unittest.TestCase):
     def test_nothing_close_offers_nothing(self):
         self.assertIsNone(self.near('Zebulon')['near'])
 
-    def test_the_search_page_shows_did_you_mean(self):
-        js = SEARCH_JS.read_text(encoding='utf-8')
-        self.assertIn('Did you mean ', js)
+    def test_the_header_box_says_did_you_mean_above_the_people(self):
+        box = self.near('Hartly')['box']
+        self.assertEqual(box[0]['lead'], 'Did you mean Hartley?')
+        self.assertEqual(box[0]['group'], 'People')
+        self.assertEqual(box[0]['text'], 'Thomas Edward Hartley')
+        self.assertEqual([o['lead'] for o in box[1:] if o.get('lead')], [])
+
+    def test_a_short_word_is_never_taken_for_a_slip(self):
+        # Four letters are too few: "Cola" is not taken for "Cole" (Susan Cole).
+        got = self.near("Cola")
+        self.assertFalse(got['any'])
+        self.assertIsNone(got['near'])
+        self.assertEqual(got['box'], [])
 
 
 if __name__ == '__main__':

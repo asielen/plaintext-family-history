@@ -125,7 +125,9 @@ def after_changes(manifest: dict | None, after: dict) -> tuple[list[str], list[s
     pages should now link a shared page that came or changed, the records
     whose pages may still link one that went). A family page belongs to its
     couple and a gallery to its person, place or event; any other shared
-    page or menu item to every page (`*`)."""
+    page or menu item to every page (`*`). A menu item that came counts as
+    one that went: the menu is on every page, so either way every page is
+    built again."""
     old = (manifest or {}).get('decisions') or {}
     came: set[str] = set()
     went: set[str] = set()
@@ -133,6 +135,10 @@ def after_changes(manifest: dict | None, after: dict) -> tuple[list[str], list[s
         before = old.get(category) or {}
         gone = set(before) - set(now)
         new = set(now) - set(before) | {k for k in set(before) & set(now) if before[k] != now[k]}
+        if category == 'after:menu':
+            # The menu is on every page: an item that came must be on every
+            # page as surely as one that went must leave every page.
+            gone, new = gone | new, set()
         for keys, into in ((gone, went), (new, came)):
             for key in keys:
                 into.update(_page_owners(category, key))

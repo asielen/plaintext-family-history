@@ -164,6 +164,9 @@ class ContentTests(_Base):
         page = self.page()
         self.assertIn('Found the 1880 census page', self.month(page, 'October 2026'))
         self.assertNotIn('undated scrap', page)
+        # The day reads in words, as on the Discoveries page.
+        self.assertIn('2 October 2026: Found the 1880 census page', self.month(page, 'October 2026'))
+        self.assertNotIn('2026-10-02', page)
 
     def test_a_date_inside_a_discovery_does_not_become_its_month(self):
         # A hand-kept log quotes old dates in its text and in sub-bullets.
