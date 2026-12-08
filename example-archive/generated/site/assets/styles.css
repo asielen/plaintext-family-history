@@ -808,13 +808,15 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
    A page's charm (or a source's record tag) is the title's first child and
    hangs in the sheet's left margin beside the title's first line, so the
    title wraps exactly as it would without it. Charms, tags and the home
-   page's curtain show only where the sheet has an outer gutter: a screen
-   wider than the sheet itself (--content-max, 73.75rem) by a little, so
-   75rem; in rem, so larger text hides them too. A charm is 2.6rem square, a
-   tag 3rem by 3.9rem. */
+   page's curtain show only where the sheet's side padding is at its full
+   4rem: the widest symbol, the 3rem tag, plus its 0.5rem gap, plus 0.5rem of
+   paper to its left. The padding is 5vw up to 4rem, so that starts at 80rem;
+   in rem, so larger text hides them too. A charm is 2.6rem square, a tag
+   3rem by 3.9rem. The title that holds one is marked has-symbol by its
+   template, so its position does not depend on :has(). */
 .page-symbol { display: none; }
-@media (min-width: 75rem) {
-  h1:has(> .page-symbol) { position: relative; }
+@media (min-width: 80rem) {
+  h1.has-symbol { position: relative; }
   .page-symbol { --charm-h: 2.6rem; display: block; position: absolute;
                  right: calc(100% + var(--space-2)); top: calc((1lh - var(--charm-h)) / 2);
                  width: 2.6rem; height: var(--charm-h);
@@ -831,14 +833,15 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
    the featured ancestor beside it. */
 .home-welcome { position: relative; }
 .home-curtain { display: none; }
-@media (min-width: 75rem) {
+@media (min-width: 80rem) {
   .home-curtain { display: block; position: absolute; top: calc(-1 * var(--space-6)); left: 0;
                   width: min(32.5rem, 100%); height: auto; pointer-events: none; }
 }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   /* The marks and the curtain are drawn in dark ink; on the dark sheet they
      are turned light, the red kept. A charm or tag keeps its colours and gets
-     a thin light edge, so its outline still reads. */
+     a thin light edge, so its outline still reads. Screen only: paper is
+     white whatever the screen was set to, so a printed mark stays ink. */
   :root:not([data-fha-light]) .tl-mark, :root:not([data-fha-light]) .icon-mark,
   :root:not([data-fha-light]) .home-curtain { filter: invert(1) hue-rotate(180deg); }
   :root:not([data-fha-light]) .page-symbol {
@@ -846,6 +849,7 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 }
 @media print {
   .page-symbol, .tl-mark, .home-curtain { display: none !important; }
+  .icon-mark { filter: none !important; }
   .timeline li.tl-marked { list-style: disc; }
 }
 .cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }

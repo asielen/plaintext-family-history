@@ -79,7 +79,7 @@ class StoryPageTests(_Stories):
                               '## The trip\n\nThey went north.')
         self._run()
         page = self.page('stories/hunting.html')
-        self.assertRegex(page, r'<h1>(?:<img class="page-symbol[^>]*>)?The hunting story</h1>')
+        self.assertRegex(page, r'<h1(?: class="has-symbol")?>(?:<img class="page-symbol[^>]*>)?The hunting story</h1>')
         self.assertEqual(page.count('The hunting story</h1>'), 1)   # the # Title line is not repeated
         self.assertIn('One line about hunting.', page)
         self.assertIn('1870 to 1885', page)

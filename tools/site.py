@@ -5959,12 +5959,41 @@ def record_tag(source_type, subtype=None) -> str:
     return _RECORD_TAGS.get(kind, 'page-source')
 
 
-def timeline_mark(claim_type=None, event_kind=None) -> str | None:
+def relationship_role_key(subtype, pairs, pid: str) -> str | None:
+    """Which role a `relationship` claim gives this person on the roles
+    panel, or None: 'member' for a `member-of` tie on which they are the
+    `member` (or the only person named, with no roles written), 'occupation'
+    for an `employer`/`employee` tie on which they are the `employee`.
+    `pairs` is the claim's (person, role) list. The timeline asks the same
+    question, so a tie shows the same picture in both places."""
+    nature = str(subtype or '').strip().lower()
+    mine = {role for person, role in pairs if person == pid and role}
+    named = {person for person, _role in pairs}
+    if nature == 'member-of' and ('member' in mine or (not mine and named == {pid})):
+        return 'member'
+    if nature in ('employer', 'employee') and 'employee' in mine:
+        return 'occupation'
+    return None
+
+
+# A relationship line's mark, by the role key `relationship_role_key` gives:
+# the same pictures the roles panel shows for Membership and Occupation.
+_ROLE_KEY_MARKS = {
+    'member': 'mark-joined',
+    'occupation': _CLAIM_TYPE_MARKS['occupation'],
+}
+
+
+def timeline_mark(claim_type=None, event_kind=None, role_key=None) -> str | None:
     """The mark beside a timeline line, or None for a line that keeps its
     plain bullet: by the claim's type, or for an event record's line by the
-    event's `kind:`. Both compare without regard to case."""
+    event's `kind:`. Both compare without regard to case. A `relationship`
+    line has no mark of its own; given the role key the roles panel reads
+    off it (`relationship_role_key`), it takes that role's mark."""
     if event_kind is not None:
         return _EVENT_KIND_MARKS.get(str(event_kind).strip().lower())
+    if role_key is not None:
+        return _ROLE_KEY_MARKS.get(role_key)
     return _CLAIM_TYPE_MARKS.get(str(claim_type or '').strip().lower())
 
 
@@ -10707,15 +10736,9 @@ class _SiteBuilder:
                 (x['person_id'], x['role']) for x in self.conn.execute(
                     'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
                     'ORDER BY position', (r['id'],)))
-            mine = {role for person, role in pairs if person == pid and role}
             if r['type'] == 'relationship':
-                nature = str(r['subtype'] or '').strip().lower()
-                named = {person for person, _role in pairs}
-                if nature == 'member-of' and ('member' in mine or (not mine and named == {pid})):
-                    key = 'member'
-                elif nature in ('employer', 'employee') and 'employee' in mine:
-                    key = 'occupation'
-                else:
+                key = relationship_role_key(r['subtype'], pairs, pid)
+                if key is None:
                     continue
                 words = str(r['value_org'] or '').strip() or str(r['value'] or '')
             else:
@@ -12690,7 +12713,7 @@ class _SiteBuilder:
                          else "c.status = 'accepted'")
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
-            "SELECT DISTINCT c.id, c.date_edtf, c.date_min, c.date_max, c.type, c.value, c.place_id, c.place_text, c.source_id, "
+            "SELECT DISTINCT c.id, c.date_edtf, c.date_min, c.date_max, c.type, c.subtype, c.value, c.place_id, c.place_text, c.source_id, "
             "c.status, c.confidence, c.reviewed, c.anchor "
             "FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
             f"WHERE cp.person_id = ? AND {status_filter} {living_filter} "
@@ -12837,7 +12860,16 @@ class _SiteBuilder:
                 value_html = self._markup(self._unworded_claim_html(r['id'], r['type'], page_dir))
                 mention = None
                 named_by_link = False
-            mark = timeline_mark(r['type'])
+            if r['type'] == 'relationship':
+                # A membership or a job tie takes the picture its Roles row
+                # shows, read by the same rule.
+                pairs = claim_role_pairs(
+                    (x['person_id'], x['role']) for x in self.conn.execute(
+                        'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
+                        'ORDER BY position', (r['id'],)))
+                mark = timeline_mark(role_key=relationship_role_key(r['subtype'], pairs, pid))
+            else:
+                mark = timeline_mark(r['type'])
             entries.append({
                 'date': r['date_edtf'] or '(undated)', 'type': r['type'],
                 'value': value_html,

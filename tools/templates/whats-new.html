@@ -2,7 +2,7 @@
 {% block title %}What's new - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="whats-new">
-  <h1>{% include "_page_symbol.html" %}What's new</h1>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}What's new</h1>
   <p>Facts and records added to the family archive, newest first. A fact is listed in the month it was checked and accepted.</p>
   {% if months %}
   {#- Shown only when the script below runs; without it every month shows. -#}

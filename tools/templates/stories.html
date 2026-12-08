@@ -5,7 +5,7 @@
     then the newspaper records the site lists as short stories, each opening
     its source page. Nothing here counts what the site leaves out. -#}
 <article class="index-page stories-index">
-  <h1>{% include "_page_symbol.html" %}Stories</h1>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Stories</h1>
   {% if stories %}
   <h2>Written stories</h2>
   <ul class="story-cards">

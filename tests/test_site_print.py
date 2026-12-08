@@ -296,7 +296,7 @@ class PrintSiteTests(unittest.TestCase):
         self.assertRegex(block, r'main \.scan-view img\s*\{[^}]*max-height:\s*7in !important')
         src = (ROOT / 'tools' / 'templates' / 'source.html').read_text(encoding='utf-8')
         self.assertIn('<p class="page-kind">', src)
-        self.assertRegex(src, r'\n  <h1>')   # a direct child of the article, so `order` reaches it
+        self.assertRegex(src, r'\n  <h1\b')   # a direct child of the article, so `order` reaches it
 
     def test_the_foot_of_the_sheet_keeps_with_the_page_and_explains_dates(self):
         # A foot alone on a sheet wasted a page; the dates link cannot be

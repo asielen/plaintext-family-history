@@ -20,7 +20,7 @@
 <article class="place">
   {{ crumbs(place.crumbs) }}
   <p class="page-kind">Place</p>
-  <h1>{% include "_page_symbol.html" %}{{ place.name }}</h1>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ place.name }}</h1>
   {#- What the place is, from its `kind:`, and where ("Cemetery, Breton
       County, Kansas"). A place with no kind has no line. -#}
   {% if place.kind_line %}<p class="place-kind">{{ place.kind_line }}</p>{% endif %}
@@ -57,7 +57,10 @@
   <div class="record-top{% if place.map_embed_url %} record-top-rail{% endif %}">
     {% if place.facts or workbench %}
     <div class="record-facts">
-    {% call key_facts(place.facts, symbol) %}{% if workbench %}
+    {#- Line icons throughout, no drawn marks: a place's rows say who was
+        there and what it holds, not a life event, and one mark among line
+        icons would read as a mistake. -#}
+    {% call key_facts(place.facts) %}{% if workbench %}
       <dt>{{ icon('name') }}Edit</dt><dd>
         <a class="wb-vital-edit" href="#" data-wb-open="tpl-place-aka"
            data-wb-args='{{ {"place_id": place.display_id} | tojson }}'

@@ -69,7 +69,7 @@ class SwitchTests(_Base):
         self.config(ON)
         self.build()
         # The page's drawn charm (decoration) may open the title.
-        self.assertRegex(self.page(), r'<h1>(?:<img class="page-symbol[^>]*>)?What' + "'" + r's new</h1>')
+        self.assertRegex(self.page(), r'<h1(?: class="has-symbol")?>(?:<img class="page-symbol[^>]*>)?What' + "'" + r's new</h1>')
         home = (self.out / 'index.html').read_text(encoding='utf-8')
         self.assertIn("<a href=\"whats-new.html\">What's new on this site</a>", home)
 

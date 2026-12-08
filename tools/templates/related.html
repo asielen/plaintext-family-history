@@ -12,7 +12,7 @@
     person's nearest relatives are related to them. -#}
 <article class="relate-page" data-relate-page>
   <p class="page-kind"><a href="charts.html">Charts</a></p>
-  <h1>{% include "_page_symbol.html" %}How are two people related?</h1>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}How are two people related?</h1>
   <p class="index-lede">Pick any two people. You get the relationship in words and a tree of only the people who connect them.{% if not relate.linked %} Living people are not included, so start from a parent or grandparent who has died.{% endif %}</p>
 
   <div class="relate-tools" data-relate-tools hidden>

@@ -2,7 +2,7 @@
 {% block title %}Graves to visit - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="graves">
-  <h1>{% include "_page_symbol.html" %}Graves to visit</h1>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Graves to visit</h1>
   <p class="note graves-map-note">Map links open OpenStreetMap and need an internet connection.</p>
   {% for g in groups %}
   <section class="grave-place">

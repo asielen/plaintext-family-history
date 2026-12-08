@@ -5,7 +5,7 @@
     (TOOLING §12, "Home", "By time"). A complete list, so it works with
     JavaScript off; nothing counts anyone the site leaves out. -#}
 <article class="index-page">
-  <h1>{% include "_page_symbol.html" %}People born {{ label }}</h1>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}People born {{ label }}</h1>
   <p class="index-lede">{{ people | length }} {{ 'person' if people | length == 1 else 'people' }} on this site, oldest first.{% if not linked %} Living people are not listed.{% endif %}</p>
   <ul class="index-rows">
     {% for p in people %}<li class="index-row"><span class="index-year">{{ p.years }}</span><span class="index-main"><a href="{{ p.href }}">{{ p.name }}</a>{% if p.line %}<span class="index-line">{{ p.line }}</span>{% endif %}</span></li>

@@ -331,7 +331,7 @@ class SiteKindTests(unittest.TestCase):
         return ' '.join(re.sub(r'<[^>]+>', ' ', fragment).split())
 
     def test_the_kind_is_a_plain_line_under_the_name_with_the_places_above(self) -> None:
-        m = re.search(r'<h1>(?:<img class="page-symbol[^>]*>)?Fairview Cemetery</h1>\s*<p class="place-kind">(.*?)</p>',
+        m = re.search(r'<h1(?: class="has-symbol")?>(?:<img class="page-symbol[^>]*>)?Fairview Cemetery</h1>\s*<p class="place-kind">(.*?)</p>',
                       self.cemetery_page, re.S)
         self.assertIsNotNone(m)
         self.assertEqual(self._text(m.group(1)), 'Cemetery, Fairview, Breton County')
