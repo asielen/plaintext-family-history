@@ -651,7 +651,6 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .photo-caption .caption-of { font-style: normal; color: var(--ink-soft); }
 .photo-written { list-style: none; margin: 0; padding: 0; border-top: var(--rule-heavy); }
 .photo-written li { padding: var(--space-2) var(--space-2) 0; border-bottom: 1px solid var(--rule); }
-.photo-written li.is-lit { background: var(--surface); }
 .photo-written li.is-lit .photo-inscription { background: var(--paper); }
 .photo-written .written-on { margin: 0; font-size: var(--text-sm); }
 .photo-written .written-on img { width: 2rem; height: 2rem; object-fit: cover; vertical-align: middle;
@@ -747,13 +746,31 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 .transcript .tr-table td, .transcript .tr-table th { white-space: pre-wrap; padding: var(--space-1) var(--space-2);
                                                      border-bottom: 1px solid var(--rule); text-align: start; }
 .transcript[dir="rtl"] { text-align: right; }
-.transcript .is-spoken { background: var(--surface); outline: 2px solid var(--surface); }
-.transcript .tr-page.is-reading { color: var(--ink); }
+/* A line in another script inside a right-to-left text (a date, a name in
+   Latin letters) sets its own direction from its first letter. */
+.transcript[dir="rtl"] p, .transcript[dir="rtl"] li, .transcript[dir="rtl"] td,
+.transcript[dir="rtl"] th, .transcript[dir="rtl"] h3, .transcript[dir="rtl"] h4 { unicode-bidi: plaintext; }
+/* What is being read or heard now: a quiet tint and a bar at its edge,
+   plain in both light and dark. */
+.transcript .is-spoken, .transcript .tr-page.is-reading, .photo-written li.is-lit {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent); }
+.transcript .is-spoken { padding-left: var(--space-2); }
+.transcript .tr-page.is-reading { color: var(--ink); padding-left: var(--space-2); }
 .text-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin: 0 0 var(--space-3); }
-.text-switch { display: inline-flex; }
-.text-switch .btn[aria-pressed="true"], .text-tools [data-alongside][aria-pressed="true"] { font-weight: 700; }
+.text-switch { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius-md); overflow: hidden; }
+.text-switch button { font: inherit; font-size: var(--text-sm); color: var(--ink); background: none;
+                      border: 0; padding: var(--space-1) var(--space-3); cursor: pointer; }
+.text-switch button + button { border-left: 1px solid var(--rule); }
+.text-switch button[aria-pressed="true"] { background: var(--surface); font-weight: 700; }
+.text-switch button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.alongside-toggle[aria-pressed="true"] { font-weight: 700; }
 .follow-along { position: sticky; bottom: 0; background: var(--page); padding: var(--space-2) 0;
-                display: flex; gap: var(--space-3); align-items: center; font-size: var(--text-sm); margin: 0; z-index: 1; }
+                display: flex; gap: var(--space-3); align-items: center; font-size: var(--text-base); margin: 0; z-index: 1; }
+.follow-along input { width: 1.25rem; height: 1.25rem; margin: 0; }
+.follow-play { font: inherit; font-size: var(--text-base); padding: var(--space-1) var(--space-4); cursor: pointer;
+               color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-md); }
+.follow-play:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .page-kind { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0; }
 .page-kind + h1 { margin-top: var(--space-1); }
 .cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }

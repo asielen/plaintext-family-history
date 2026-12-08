@@ -423,7 +423,12 @@ class ReadAlongsideTests(_SourcePage):
                                r'data-scan-goto="1">')
         self.assertIn('alt="Page 2, role: page \u00b7 copy: p2055"', page)
         self.assertIn('data-scan-goto="0">See this page</a>', page)
-        self.assertIn('Read alongside the pages', page)
+        # The control sits with the scan's own buttons, which stay in view
+        # beside the text on a wide screen; the script offers it only there.
+        tools = page[page.index('data-scan-tools'):page.index('</span>', page.index('data-scan-tools'))]
+        self.assertIn('data-alongside aria-pressed="false" hidden>Read alongside the text</button>', tools)
+        self.assertIn('data-page-step="-1">Previous page</button>', tools)
+        self.assertIn('data-page-step="1">Next page</button>', tools)
 
     def test_without_labels_the_headings_take_the_pages_in_order(self):
         page = self.seed_pages([None, None], 'Dear sister\n\n[Page 1]\nOne\n\n[Page 2]\nTwo\n')
@@ -432,7 +437,7 @@ class ReadAlongsideTests(_SourcePage):
 
     def test_a_text_with_no_page_headings_offers_no_reading_alongside(self):
         page = self.seed_pages([None, None], 'Dear sister,\nthe wheat is in.\n')
-        self.assertNotIn('Read alongside the pages', page)
+        self.assertNotIn('data-alongside', page)
         self.assertNotIn('tr-page-link', page)
 
     def test_a_translation_shares_the_pane_with_a_switch(self):
@@ -440,8 +445,11 @@ class ReadAlongsideTests(_SourcePage):
                                translation='## Page 1\nDear\n\n## Page 2\nYours\n')
         top = page[page.index('data-source-text'):page.index('</section>', page.index('data-source-text'))]
         self.assertIn('data-show-text="translation"', top)
-        self.assertIn('<h2 id="translation">Translation</h2>', top)
-        self.assertEqual(page.count('<h2 id="translation">'), 1)
+        self.assertIn('<h2 id="translation" data-text-head>Translation</h2>', top)
+        self.assertEqual(page.count('<h2 id="translation"'), 1)
+        self.assertIn('<h2 id="transcription" data-text-title>Transcription</h2>', top)
+        self.assertIn('role="group" aria-label="Which text to show"', top)
+        self.assertIn('data-show-text="transcript" aria-pressed="true"', top)
 
 
 class TranscriptRenderTests(unittest.TestCase):
@@ -509,6 +517,30 @@ class SourceScriptTests(unittest.TestCase):
         r = subprocess.run(['node', '-e', script, str(SOURCE_JS)], capture_output=True,
                            text=True, check=True)
         self.assertEqual(json.loads(r.stdout), [1, -1, 1])
+
+    def node(self, expr):
+        script = 'const s = require(process.argv[1]); console.log(JSON.stringify(' + expr + '));'
+        r = subprocess.run(['node', '-e', script, str(SOURCE_JS)], capture_output=True,
+                           text=True, check=True)
+        return json.loads(r.stdout)
+
+    def test_reading_alongside_is_offered_only_where_the_scan_stays_beside_the_text(self):
+        # A phone (390px) has the scan above the text: turning it would do
+        # nothing the reader can see, so the page links open the page instead.
+        self.assertEqual(self.node('[s.sideBySide(390, 16), s.sideBySide(1023, 16), '
+                                   's.sideBySide(1024, 16), s.sideBySide(1200, 20)]'),
+                         [False, False, True, False])
+
+    def test_following_along_leaves_the_page_alone_after_the_reader_scrolls(self):
+        quiet = self.node('s.QUIET_MS')
+        # Just scrolled: no jump, even with the passage off screen.
+        self.assertEqual(self.node(f'[s.mayFollow(10000, 10000 - {quiet} + 1, -50, 10, 800), '
+                                   # Quiet for long enough, passage off screen: follow.
+                                   f's.mayFollow(10000, 10000 - {quiet}, -50, 10, 800), '
+                                   # Passage still on screen: no need to move.
+                                   's.mayFollow(99999, 0, 100, 300, 800), '
+                                   's.mayFollow(99999, 0, 700, 900, 800)]'),
+                         [False, True, False, True])
 
 
 class NotesTests(_SourcePage):

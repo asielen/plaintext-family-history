@@ -75,9 +75,10 @@
       return true;
     }
 
-    /* The caption line of the version on screen (the main one's when this
-     * version has none of its own), and its block under "Written on it"
-     * lit, or a word that nothing is written on this side. */
+    /* The caption line of the version on screen (a back shows its own
+     * print's line; the page says which line goes with which version), or
+     * none; and its block under "Written on it" lit, or a word that nothing
+     * is written on this side. */
     var captions = Array.prototype.slice.call(page.querySelectorAll('[data-caption-for]'));
     var written = Array.prototype.slice.call(page.querySelectorAll('[data-written-for]'));
     var none = page.querySelector('[data-written-none]');
@@ -86,8 +87,7 @@
     }
     function showWords(index) {
       if (captions.length > 1) {
-        var mine = captions.filter(function (c) { return owns(c, 'data-caption-for', index); })[0]
-          || captions[0];
+        var mine = captions.filter(function (c) { return owns(c, 'data-caption-for', index); })[0];
         captions.forEach(function (c) { c.hidden = c !== mine; });
       }
       var lit = false;
