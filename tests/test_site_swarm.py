@@ -297,8 +297,9 @@ class SwarmPageTests(_SwarmBase):
         self.assertLess(family, heading)
         self.assertLess(page.index('class="ftree-body"'), heading)
         self.assertLess(heading, page.index('</section>', family))
-        self.assertIn('<script src="../vendor/d3.min.js" defer></script>', page)
-        self.assertIn('<script src="../vendor/fha-swarm.js" defer></script>', page)
+        # Loaded once the page's words are on the screen (fha-site.js).
+        self.assertIn('<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".swarm, .person-map"></script>', page)
+        self.assertIn('<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".swarm, .person-map"></script>', page)
         self.assertTrue((self.out_dir / 'vendor' / 'fha-swarm.js').is_file())
 
     def test_without_a_family_tree_the_chart_has_a_section_of_its_own(self):

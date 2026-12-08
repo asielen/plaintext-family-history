@@ -450,7 +450,19 @@
         go(index, v === 'map' ? { view: 'map' } : { view: '', place: '' });
       });
     });
-    root.querySelectorAll('[data-gallery-views]').forEach(function (n) { n.hidden = !map; });
+    function showViews() {
+      root.querySelectorAll('[data-gallery-views]').forEach(function (n) { n.hidden = !map; });
+    }
+    showViews();
+    // The map's scripts load after the page's words are on the screen
+    // (fha-site.js), so the Map view joins when they arrive.
+    if (!map && !window.FHA_LAZY_LOADED) {
+      document.addEventListener('fha:lazy-loaded', function () {
+        map = mapView(root, data, index, listed);
+        showViews();
+        if (map) showView();
+      });
+    }
 
     // The tile size: one small picture, drawn at three sizes. Kept after
     // the # like the filters, so a bookmark keeps it.

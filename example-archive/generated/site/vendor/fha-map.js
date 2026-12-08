@@ -730,8 +730,15 @@
   window.FhaMap = {worldView: worldView, pinRadius: pinRadius, LABEL_ALL: LABEL_ALL,
                    sideLabels: sideLabels};
 
+  // Loaded with the page, this runs once the page is read; loaded later by
+  // fha-site.js (when the map comes near the screen), it runs at once.
+  function whenReady(fn) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
+    else fn();
+  }
+
   // The map under the timeline on a person's page.
-  document.addEventListener('DOMContentLoaded', function () {
+  whenReady(function () {
     var box = document.getElementById('fha-person-map');
     var source = document.getElementById('fha-person-map-data');
     if (!box || !source) return;
@@ -747,7 +754,7 @@
     personMap(window.d3, window.topojson, window.FHA_WORLD, data, box);
   });
 
-  document.addEventListener('DOMContentLoaded', function () {
+  whenReady(function () {
     var box = document.getElementById('fha-map');
     var source = document.getElementById('fha-map-data');
     var panel = document.getElementById('fha-map-panel');

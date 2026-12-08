@@ -32464,10 +32464,16 @@ def wall_month_html(year: int, entry: dict, person=None, day_list: bool = False)
     lines (`wall-list`), every event in day order, which a phone shows in
     place of the grid, whose squares are too narrow to read a name in. The
     grid's own "All of" list is then marked `wall-all`, so a phone does not
-    show the same lines twice."""
+    show the same lines twice. A month with no dated day is marked
+    `wall-no-days` (and `wall-nothing` when nothing at all is on file), so
+    the screen shows it as a line, not an empty grid; paper keeps every
+    month's grid, as a wall calendar should."""
     month = entry['month']
     name = calendar.month_name[month]
-    out = ['<section class="wall-month-block">', f'<h2>{name} {year}</h2>',
+    classes = 'wall-month-block'
+    if day_list and not entry['days']:
+        classes += ' wall-no-days' + ('' if entry['month_only'] else ' wall-nothing')
+    out = [f'<section class="{classes}">', f'<h2>{name} {year}</h2>',
            '<table class="wall-month">', '<thead><tr>'
            + ''.join(f'<th>{d}</th>' for d in ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'))
            + '</tr></thead>', '<tbody>']

@@ -6,7 +6,7 @@
     each chart is plain inline SVG with the same numbers in a table below it,
     so a screen reader or a printout loses nothing. No script. -#}
 {% macro age_table(rows, caption) %}
-<table class="claims">
+<table class="claims stats-table">
   <caption class="note">{{ caption }}</caption>
   <thead><tr><th scope="col">Born in</th><th scope="col">Median</th><th scope="col">People</th></tr></thead>
   <tbody>
@@ -17,7 +17,7 @@
 {% endmacro %}
 {% macro name_table(rows, caption) %}
 {% if rows %}
-<table class="claims">
+<table class="claims stats-table">
   <caption class="note">{{ caption }}</caption>
   <tbody>{% for r in rows %}<tr><th scope="row">{{ r.name }}</th><td>{{ r.count }}</td></tr>
   {% endfor %}</tbody>
@@ -52,7 +52,7 @@
   <h2>Children per family</h2>
   {% if enough_children %}
   {% if children_svg %}{{ children_svg }}{% endif %}
-  <table class="claims">
+  <table class="claims stats-table">
     <caption class="note">Families, by how many children they had</caption>
     <tbody>{% for r in children %}<tr><th scope="row">{{ r.label }} {{ 'child' if r.label == '1' else 'children' }}</th><td>{{ r.count }} {{ 'family' if r.count == 1 else 'families' }}</td></tr>
     {% endfor %}</tbody>
@@ -70,7 +70,7 @@
 
   {% if generations %}
   <h2>Generation by generation</h2>
-  <table class="claims">
+  <table class="claims stats-table">
     <caption class="note">The direct line from the starting person, as far as it is known</caption>
     <thead><tr><th scope="col">Generation</th><th scope="col">Known</th><th scope="col">Median birth year</th><th scope="col">Median age at death</th></tr></thead>
     <tbody>{% for g in generations %}<tr><th scope="row">{{ g.label }}</th><td>known {{ g.known }}</td><td>{% if g.born %}{{ g.born }}{% else %}Too few to say.{% endif %}</td><td>{% if g.age %}{{ g.age }} years{% else %}Too few to say.{% endif %}</td></tr>

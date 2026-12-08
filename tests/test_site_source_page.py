@@ -673,9 +673,20 @@ class HeadTests(_SourcePage):
         page = self.page()
         self.assertIn('<p class="page-kind">Source, Census</p>', page)
         self.assertIn('Held at</dt><dd>National Archives</dd>', page)
-        self.assertIn('<dd>Original record, firsthand and secondhand information</dd>', page)
+        # A relative reads what kind of record it is and who said it, not
+        # the genealogist's "secondhand information".
+        self.assertIn('About this record</dt><dd>The original record. Some of what it says came '
+                      'from people who were there, some from people who heard it from others.</dd>',
+                      page)
+        self.assertNotIn('Reliability', page)
+        self.assertNotIn('secondhand', page)
         self.assertIn('data-cite-copy hidden', page)
         self.assertIn('vendor/fha-source.js', page)
+        # The owner's own preview keeps his terms.
+        out = self.root / 'linked'
+        self.build(linked=True, out=out)
+        self.assertIn('Reliability</dt><dd>Original record, firsthand and secondhand information</dd>',
+                      self.page(out=out))
 
     def test_a_newspaper_is_held_somewhere_like_any_record(self):
         # `repository:` says where the clipping was found (Ancestry.com,

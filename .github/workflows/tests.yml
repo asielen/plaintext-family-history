@@ -38,9 +38,11 @@ jobs:
           cache-dependency-path: tools/requirements.txt
       - name: Install tool dependencies
         run: python -m pip install -r tools/requirements.txt pytest "pytest-xdist==3.8.0"
-      # exiftool and node are deliberately absent: the suite degrades the
-      # photo/exif paths gracefully and the browser-companion JS tests are
-      # hand-run (documented in browser-companion/README.md).
+      # exiftool is deliberately absent: the suite degrades the photo/exif
+      # paths gracefully. node comes with the runner image, so the tests
+      # that run the site's scripts in node run here too (they skip only on
+      # a machine without node). The browser-companion's in-browser checks
+      # are hand-run (documented in browser-companion/README.md).
       # ci_shards.py picks this shard's test files by recorded run time
       # (tests/ci_durations.json), whole files only, so a class's
       # setUpClass fixture is never built on two runners.
