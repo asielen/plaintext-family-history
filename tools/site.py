@@ -11830,9 +11830,12 @@ class _SiteBuilder:
     def _fact_note_line(self, rec: dict, page_dir: Path) -> str:
         """One record in a fact's note: its name, linked to the claim's row
         on its record's page. A record the shared site withholds is the one
-        shared "Restricted" entry in Sources."""
+        shared "Restricted" entry in Sources, or on a page with no Sources
+        list (records-differ.html) the words "a restricted record"."""
         sid = normalize_id(str(rec.get('source_id') or ''))
         if not self.linked and sid not in self.source_pages:
+            if self._footnotes is None:
+                return self._fact_note_title(rec)
             n = self._footnote_number(_RESTRICTED_FN)
             return f'<a href="#fn-{n}">{_RESTRICTED_LABEL}</a>'
         title = self._fact_note_title(rec)
@@ -17550,6 +17553,77 @@ class _SiteBuilder:
             'questions': self._shared_questions(), 'root_prefix': '.',
         })
 
+    # - where the records differ -
+
+    def _records_differ(self) -> list[dict]:
+        """Every key fact whose records still disagree, grouped by person,
+        for records-differ.html, so a relative can see where help is needed.
+
+        A fact is listed exactly when its Key facts row on the person's page
+        says "records differ": the same people (those with a page, merged
+        duplicates left out), the same facts (died or buried, never both;
+        one marriage), the same accepted records under the shared site's
+        filters (`_person_vital_rows`), and the same rule
+        (`_lib.fact_certainty`). A version set aside only ever settles a
+        fact, so it is not read here. The versions are listed oldest first,
+        never ranked: which one the person page leads with is that page's
+        business, and its note says so.
+
+        Returns [{'person_html', 'facts': [{'label', 'note_href',
+        'note_text', 'versions': [{'label', 'records_html'}]}]}], people by
+        name."""
+        page_dir = self.out_dir
+        self._footnotes = None   # records here are named links, not footnotes
+        people = []
+        for pid in sorted(self.person_pages):
+            meta = self.person_meta.get(pid)
+            if meta is None or meta['merged_into']:
+                continue
+            picked = self._person_picked_vitals(pid)
+            if 'death' in picked:
+                picked.pop('burial', None)
+            accepted: dict[str, list] = {}
+            for r in self._person_vital_rows(pid):
+                accepted.setdefault(r['type'], []).append(self._certainty_record(r))
+            name = html.unescape(re.sub(r'<[^>]+>', '', self._person_link(pid, page_dir)))
+            person_href = _rel_href(self.persons_dir / _page_filename(pid), page_dir)
+            facts = []
+            for ftype in _VITAL_ORDER:
+                if ftype not in picked:
+                    continue
+                records = accepted.get(ftype, [])
+                pick = next((rec for rec in records if rec['id'] == picked[ftype]['id']), None)
+                if pick is None:
+                    continue
+                found = fact_certainty(self.conn, pick, records)
+                if found['level'] != CERTAINTY_DISAGREE:
+                    continue
+                versions = sorted(found['versions'], key=lambda v: (
+                    min(str(r.get('date_min') or '9999') for r in v), self._version_label(v)))
+                facts.append({
+                    'label': ftype.capitalize(),
+                    'note_href': f'{person_href}#note-{ftype}',
+                    'note_text': f"The note on {name}'s page",
+                    'versions': [{'label': self._version_label(v) or 'No date or place',
+                                  'records_html': self._markup(self._version_records(v, page_dir))}
+                                 for v in versions],
+                })
+            if facts:
+                people.append(((fold_accents(name).lower(), pid), {
+                    'person_html': self._markup(self._person_link(pid, page_dir)),
+                    'facts': facts}))
+        return [p for _key, p in sorted(people, key=lambda t: t[0])]
+
+    def build_records_differ_page(self) -> None:
+        """Write records-differ.html: every key fact whose records still
+        disagree, beside the Questions page in the menu. Written in every
+        build, and when nothing is unsettled it says so, because the menu
+        always links it."""
+        self._page_label = 'records-differ.html'
+        self._write_page(self.out_dir / 'records-differ.html', 'records-differ.html', {
+            'people': self._records_differ(), 'root_prefix': '.',
+        })
+
     # - discoveries page -
 
     def build_discoveries_page(self) -> None:
@@ -22589,7 +22663,7 @@ class _SiteBuilder:
         search is on, plus graves.html when anyone has a grave to list, plus
         calendar.html when the calendar is on (not in the workbench), plus
         statistics.html when statistics are on, plus questions.html when the
-        questions page is on, plus map.html when a place has a pin, plus
+        questions page is on, plus records-differ.html, plus map.html when a place has a pin, plus
         charts.html when anyone has a page, plus one
         page per surname and surnames/index.html, plus the indexes (people.html, places.html,
         sources.html, and events.html when an event is shown), plus charts.html
@@ -22607,6 +22681,8 @@ class _SiteBuilder:
                 + (1 if self.show_whats_new else 0)
                 + (1 if self.show_statistics else 0)
                 + (1 if self.show_questions else 0)
+                # records-differ.html
+                + 1
                 + (1 if self._map_data() else 0)
                 # one page per surname and surnames/index.html, which sends
                 # an old bookmark on to people.html
@@ -22768,6 +22844,7 @@ class _SiteBuilder:
             self.build_whats_new_page()
         if self.show_questions:
             self.build_questions_page()
+        self.build_records_differ_page()
         self.build_surname_pages()
         self.build_index_page()
         self.build_birth_period_pages()
@@ -23104,7 +23181,7 @@ class _SiteBuilder:
                 self.out_dir / 'index.html', self.out_dir / 'discoveries.html',
                 self.out_dir / 'dates.html',
                 self.out_dir / 'graves.html', self.out_dir / 'map.html',
-                self.out_dir / 'questions.html',
+                self.out_dir / 'questions.html', self.out_dir / 'records-differ.html',
                 # Listed whether the calendar is on or off, so switching it
                 # off, or a person becoming private, removes the old page.
                 self.out_dir / 'calendar.html',

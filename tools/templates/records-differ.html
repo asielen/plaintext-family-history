@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Where the records differ - {{ site_title }}{% endblock %}
+{% block content %}
+<article class="records-differ">
+  <h1>Where the records differ</h1>
+  {% if people %}
+  <p>On these facts the family's records give different answers, and which one is right is not settled yet. If you know, or have a paper, a photo or a family story that bears on it, please say so.</p>
+  {% for p in people %}
+  <section class="records-differ-person">
+    <h2>{{ p.person_html }}</h2>
+    {% for f in p.facts %}
+    <h3>{{ f.label }}</h3>
+    <ul>
+      {% for v in f.versions %}
+      <li><span class="fact-version">{{ v.label }}</span>: {{ v.records_html }}.</li>
+      {% endfor %}
+    </ul>
+    <p class="note"><a href="{{ f.note_href }}">{{ f.note_text }}</a></p>
+    {% endfor %}
+  </section>
+  {% endfor %}
+  {% else %}
+  <p class="empty">Nothing to look into just now. No two records on this site give different answers about a birth, baptism, marriage, death or burial, except where the difference has already been settled.</p>
+  {% endif %}
+</article>
+{% endblock %}
