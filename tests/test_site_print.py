@@ -184,10 +184,11 @@ class PrintSiteTests(unittest.TestCase):
             note = re.search(r'<p class="print-only">([^<]+)</p>', html).group(1)
             self.assertTrue(note.startswith('Printed from '), page.name)
             self.assertIn(': ' + name, note, page.name)
-            cite = re.search(r'Facts last checked (\d{4}-\d{2}-\d{2})\.', html[:html.index('class="print-only"')])
+            cite = re.search(r'Facts last checked (\d{1,2} [A-Z][a-z]+ \d{4})\.',
+                             html[:html.index('class="print-only"')])
             if cite:
                 dated += 1
-                self.assertIn('Facts last checked ' + site._long_date(cite.group(1)) + '.', note, page.name)
+                self.assertIn('Facts last checked ' + cite.group(1) + '.', note, page.name)
         self.assertGreater(dated, 0, 'no example person page carries a last-checked date')
 
     def test_wide_tables_and_photos_are_not_cut_on_paper(self):
@@ -302,6 +303,9 @@ class PrintSiteTests(unittest.TestCase):
         # A foot alone on a sheet wasted a page; the dates link cannot be
         # followed on paper, so a page that shows a marked date spells the
         # marks out, and a page of plain dates doesn't carry the legend.
+        # The shared site writes its dates in words ("about 1840"), so none
+        # of the example's pages needs it; the rule itself is checked on
+        # pages made up for it (DatesLegendTests).
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'\.print-foot\s*\{[^}]*break-before:\s*avoid')
         js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
@@ -316,7 +320,7 @@ class PrintSiteTests(unittest.TestCase):
                 with_legend += 1
             else:
                 without += 1
-        self.assertGreater(with_legend, 0)
+        self.assertEqual(with_legend, 0)
         self.assertGreater(without, 0)
         # The page that explains dates needs no legend at its foot.
         self.assertNotIn(legend, (self.out1 / 'dates.html').read_text(encoding='utf-8'))

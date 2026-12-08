@@ -240,7 +240,7 @@ class SharedFairviewTests(unittest.TestCase):
     def test_the_page_ends_with_how_to_cite_it(self):
         self.assertIn('<p class="cite-page">Cite this page: "Fairview, Breton County, '
                       'Kansas, USA."', self.page)
-        self.assertIn('Facts last checked 2026-', self.page)
+        self.assertRegex(self.page, r'Facts last checked \d{1,2} [A-Z][a-z]+ 2026\.')
 
 
 class ThinPlaceTests(unittest.TestCase):
@@ -484,7 +484,7 @@ class TimelineLineTests(unittest.TestCase):
 
     def test_no_spaced_hyphen_stands_in_for_punctuation(self):
         self.assertTrue(_text(self._line('Hartley household residing')).startswith(
-            'June 1880: residence:'))
+            'June 1880: Hartley household residing'))
         self.assertTrue(_text(self._line('Called Fairview')).startswith(
             'Place history 1858 to 1861: Called'))
         template = PLACE_TEMPLATE.read_text(encoding='utf-8')

@@ -4,7 +4,7 @@
 <article class="records-differ">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Where the records differ</h1>
   {% if people %}
-  <p>On these facts the family's records give different answers, and which one is right is not settled yet. If you know, or have a paper, a photo or a family story that bears on it, please say so.</p>
+  <p>On these facts the family's records give different answers, and which one is right is not settled yet. If you know, or have a paper, a photo or a family story that bears on it, {% if has_contact %}please use the "Tell me what you know" link under each person.{% else %}please tell the family member who shared this site with you.{% endif %}</p>
   {% for p in people %}
   <section class="records-differ-person">
     <h2>{{ p.person_html }}</h2>
@@ -17,6 +17,7 @@
     </ul>
     <p class="note"><a href="{{ f.note_href }}">{{ f.note_text }}</a></p>
     {% endfor %}
+    {% if p.contribute_href %}<p><a href="{{ p.contribute_href }}">Tell me what you know</a></p>{% endif %}
   </section>
   {% endfor %}
   {% else %}

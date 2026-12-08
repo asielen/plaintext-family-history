@@ -247,7 +247,7 @@ class PhotoPageTests(_PhotoPages):
 
     def test_the_date_is_the_photos_own(self):
         html = self.photo_page('g-family')
-        self.assertIn('<dd>1901~</dd>', html)
+        self.assertIn('<dd><span class="date-words" title="1901~">about 1901</span></dd>', html)
         self.assertIn('A best guess, written on the photo', html)
 
     def test_a_photo_that_is_not_a_source_names_no_files(self):

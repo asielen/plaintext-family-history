@@ -42,6 +42,7 @@ Contents:
 32. New photos go into one folder of the library
 33. A person with no photo gets a drawn picture, chosen from the ID
 34. Drawn symbols mark the kind of page, record and event
+35. The shared site writes dates in words
 
 ---
 
@@ -716,3 +717,14 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **A charm beside the title in the text column.** It took the title's room: a long name wrapped onto another line, and on a phone the charm sat alone on its own line. It now hangs in the margin, or is not shown.
 - **A charm on a person's page.** Beside a real portrait the framed figure reads as "photo missing", and beside a drawn placeholder it is a second likeness.
 - **A drawn rule in a transcription.** A transcription is evidence, so its `---` stays a plain line. The rules ship unused until authored prose can draw one.
+
+## 35. The shared site writes dates in words
+
+**The rule.** Every date a record gives reads in words on a shared build: "about 1840", "February or March 1871", "June 1880", "12 May 1842". The site reads dates with site.py's `_humanize_edtf`, which is the archive's one reader (`_lib.humanize_edtf`, which `fha views`, reports and the other tools use) plus four things only a reader of the site needs: two months of one year said the short way ("February or March 1871"), an open bound on a day that says it includes that day (`[1880-09-30..]` is "on or after 30 September 1880", SPEC §11; a year or month keeps "after 1920"), "about 1850 (unconfirmed)" for a date both approximate and uncertain, and a date that is not valid EDTF ("1850-02-30", "12/25/1880") shown as typed rather than reworded. The place timeline, the person timeline, the roles panel and every other date on a site page go through it, so one wedding is worded one way across the site. The stored form stays in the page's markup, and `dates.html` still explains it. The owner's own builds (the linked preview and the workbench) print the stored form, which is what he types and edits. The person header's years ("b. abt. 1840") come from the charts' lifespan reader (`_chart_lifespan`), which already wrote years in words.
+
+**Why.** The relatives reading the site never learned the archive's notation. "1840~" as the first fact on a page reads as a typing error, and a screen reader says "tilde". The same page already said "b. abt. 1840" in its header, so one fact was written two ways a few lines apart, which makes a careful reader think the records disagree. SPEC §11 governs how a record stores a date, not how a page shows it.
+
+**Rejected.**
+
+- **The stored form everywhere, with the "How to read the dates" page beside it.** It asks every relative to learn a notation to read a birth year, and the explanation is a click away from the fact it explains.
+- **The four additions in `_lib.humanize_edtf` itself.** They would rewrite the archive's own generated pages (`fha views places` writes a place's "Through the years" with that reader), which the owner reads and edits beside his records, for no gain to him: he reads the stored form fluently. The site's wording can be fuller than the archive's ("on or after 30 September 1880" where a view says "after 30 September 1880") but never says a different date, and every other date it leaves to the shared reader, so the two do not drift apart.

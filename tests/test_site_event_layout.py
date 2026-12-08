@@ -205,7 +205,7 @@ class SharedEventTests(unittest.TestCase):
 
     def test_key_facts_say_when_where_who_and_how_many_records(self):
         facts = _facts(self.wedding)
-        self.assertEqual(_text(facts['When']), 'February 1871 to March 1871')
+        self.assertEqual(_text(facts['When']), 'February or March 1871')
         self.assertIn('l-7c1a9f4e22.html">Fairview</a>', facts['Where'])
         self.assertTrue(_text(facts['Who']).startswith('2 people, 1 with a page'))
         count = int(re.match(r'(\d+) record', _text(facts['Sources'])).group(1))

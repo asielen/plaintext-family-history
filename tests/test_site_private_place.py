@@ -184,14 +184,14 @@ class SharedSitePagesTests(_Built):
     def test_person_page_summary_names_the_town(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
         self.assertNotIn(PRIVATE, page)
-        self.assertTown(page, '1866-06-01 - ')          # married at the house (by id)
-        self.assertTown(page, '1901-05-06 - ')          # died there (whole path written)
-        self.assertTown(self.page(f'persons/{EDITH}.html'), '1872-03-04 - ')
+        self.assertTown(page, '1 June 1866</time> - ')          # married at the house (by id)
+        self.assertTown(page, '6 May 1901</time> - ')          # died there (whole path written)
+        self.assertTown(self.page(f'persons/{EDITH}.html'), '4 March 1872</time> - ')
 
     def test_timeline_lines_name_the_town(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
-        self.assertTown(page, 'residence: residence at ')   # words and id: the id decides
-        self.assertTown(page, 'death: death at ')
+        self.assertTown(page, ' - residence at ')   # words and id: the id decides
+        self.assertTown(page, ' - death at ')
         self.assertTown(page, 'Edith Hartley</a> was born at ')   # a family line
         self.assertTown(page, 'Funeral of Thomas Hartley</a> at ')   # an event line
 
@@ -263,7 +263,7 @@ class SharedSitePagesTests(_Built):
     def test_a_private_place_with_no_public_place_above_shows_no_place(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
         self.assertNotIn(FARM_NAME, page)
-        self.assertRegex(page, r'Born</dt>\s*<dd>1840-02-02 <sup')
+        self.assertRegex(page, r'Born</dt>\s*<dd><time datetime="1840-02-02">2 February 1840</time> <sup')
         self.assertIn(f'Buried: <a href="persons/{THOMAS}.html">Thomas Hartley</a></li>',
                       self.page('index.html'))
 

@@ -218,10 +218,12 @@ class LifeAtAGlanceTests(_Base):
         page = self._read(f'persons/{TOM}.html')
         self.assertEqual(page.count('class="note glance-note'), 1)
         self.assertEqual(page.count('lighter lines'), 1)
-        # On screen the places sit beside the timeline; on paper they print
-        # above it (#707), so the note says each in its own place.
-        self.assertIn('<span class="screen-only">beside the timeline</span>'
-                      '<span class="print-only-inline">above the timeline</span>', page)
+        # The places sit beside the timeline on a wide screen, above it on a
+        # phone and on paper (#707), so the note names them by what they are,
+        # never by where they sit.
+        self.assertIn('The list of places with their years is where the records place', page)
+        self.assertNotIn('beside the timeline', page)
+        self.assertNotIn('above the timeline', page)
 
 if __name__ == '__main__':
     unittest.main()
