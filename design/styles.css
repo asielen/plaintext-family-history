@@ -1120,6 +1120,11 @@ a.ftree-node:hover { border-color: var(--link); }
 .ftree-u.ftree-stepfam > .ftree-kids { border-top-style: dashed; }
 .ftree-extra { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-5); margin-top: var(--space-4); }
 .ftree-extra .ftree-mline { display: none; }
+/* A row of its own under the line (children whose other parent the
+   records do not name): no stub bar, which would point at whoever stands
+   above it in the line; the caption says whose children they are. */
+.ftree-extra .ftree-stem { display: none; }
+.ftree-extra .ftree-kids { border-top: 0; }
 /* Descendants: two fixed columns, Children and Grandchildren; each child's
    own children sit on the child's row. They stay two columns on a phone. */
 .ftree-dgroup { margin: var(--space-4) 0 0 var(--space-3); padding-left: var(--space-4); border-left: 2px solid var(--ink); }
@@ -1271,6 +1276,8 @@ a.ftree-node:hover { border-color: var(--link); }
 .glance { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: 0 var(--space-6);
           align-items: start; }
 @media (max-width: 40rem) { .glance { grid-template-columns: minmax(0, 1fr); } }
+/* No places to show: the timeline takes the full width, not the narrow column. */
+.glance > .timeline:first-child { grid-column: 1 / -1; }
 .lived-strip { list-style: none; margin: var(--space-2) 0; padding: 0; font-size: var(--text-sm); }
 .lived-strip li { padding: var(--space-2) 0 var(--space-2) var(--space-3); margin-bottom: var(--space-2);
                   border-left: 1px solid var(--rule-strong); }
@@ -1592,7 +1599,31 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
    carry meaning still print. The descendant explorer draws itself only when
    opened on screen, so it is left off paper. */
 
-.print-only { display: none; }
+.print-only, .print-only-inline { display: none; }
+/* "Print this page" on a person page: a real button, with a printer. */
+.print-button { display: inline-block; padding: var(--space-1) var(--space-3);
+                font: inherit; font-size: var(--text-sm); color: var(--ink); background: var(--surface);
+                border: 1px solid var(--rule-strong); border-radius: var(--radius-md); cursor: pointer; }
+.print-button-label { display: inline-flex; align-items: center; gap: var(--space-2); }
+.print-button:hover { border-color: var(--ink); }
+.print-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* A family tree too wide for the paper (fha-site.js sets the class while
+   printing): the boxes narrow as on a phone and the marriage labels may
+   wrap, so the tree needs less shrinking to fit. Its small words (years,
+   captions, marriages) go one step larger, so after the fit (at most 0.8)
+   they still print at about 9pt. */
+.ftree-print-compact .ftree-hg .ftree-node { min-width: 5.5rem; max-width: 7.5rem; }
+.ftree-print-compact .ftree-hg .ftree-kids .ftree-node { min-width: 5.5rem; }
+.ftree-print-compact .ftree-u { min-width: 5.5rem; }
+.ftree-print-compact .ftree-caption { max-width: 7.5rem; }
+.ftree-print-compact .ftree-mline span { white-space: normal; max-width: 8rem; text-align: center; line-height: 1.15; }
+.ftree-print-compact .ftree-node small, .ftree-print-compact .ftree-caption,
+.ftree-print-compact .ftree-mline span { font-size: var(--text-sm); }
+/* A tree still too wide at the smallest readable size wraps onto more
+   lines: the parents on a line of their own, then the couples. */
+.ftree-print-wrap .ftree-hg { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start;
+                              width: auto; row-gap: var(--space-4); }
+.ftree-print-wrap .ftree-hg > .ftree-hg-parents { flex-basis: 100%; contain: none; }
 
 /* The wall calendar page (calendar.html): the same grid markup as the private
    printed calendar, in the site's colours. */
@@ -1655,8 +1686,20 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .wb-add-hint, audio, .play-from, .contribute, .page-menu,
   .scan-tools, .cite-copy, .household-open, .photo-tools, .face-toggle, .lightbox,
   .text-tools, .follow-along, .tr-page-link, .written-view,
-  .gallery-map, .home-examples, [data-featured-another] { display: none !important; }
+  .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link { display: none !important; }
+  /* Things that only make sense on a screen: the "who shares records"
+     bubbles (click a bubble), the links to the family group sheet and the
+     Charts page, the empty photo box, the graves page's note about its map
+     links, and the build's own note. The foot of the sheet already names
+     the page (and on a person page, when its facts were checked), so the
+     cite line stays off paper too. */
+  .swarm, .ftree-links, .portrait-empty, .cite-page, .graves-map-note,
+  .site-footer, .screen-only, .elsewhere,
+  .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
+  .print-only-inline { display: inline !important; }
   .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
+  /* A wide table prints whole rather than cut at the scroll edge. */
+  .table-scroll { overflow: visible; }
   .photo-viewport { background: none; }
   /* Paper is white with black ink whatever the screen's theme; the colours
      that carry meaning in charts still print. */
@@ -1678,7 +1721,40 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .site-header { padding: 0 0 var(--space-3); border-bottom: var(--rule-heavy); margin-bottom: var(--space-4); }
   .site-header .home-link { font-size: 18pt; }
   main, .site-hero + main { max-width: none; margin: 0; padding: 0; }
-  .site-footer { max-width: none; padding: var(--space-5) 0 0; }
+  /* The foot of the sheet: two short lines kept together and with the
+     page's last lines, never alone on a sheet of their own. */
+  .print-foot { margin: var(--space-3) 0 0; padding: var(--space-1) 0 0; border-top: 1px solid var(--rule);
+                color: var(--muted); font-size: 9pt; break-before: avoid; break-inside: avoid; }
+  .print-foot p { margin: 0; max-width: none; }
+  /* A photo takes at most about a third of the sheet, its shape kept; a
+     record's scan or a photo's own page is the record, so it may take most
+     of the sheet. */
+  main img:not(.person-portrait) { max-height: 3.3in !important; width: auto; max-width: 100%; }
+  main .photo-frame img { max-height: 8.5in !important; }
+  /* A record says what it is before its scan, on the same sheet: the kind
+     line and title move above the scan, and the scan is capped so both fit
+     on a Letter or A4 sheet under the site's name. */
+  /* Only a source with a scan is reordered: a flex article will not split,
+     so a text-only source printed its first sheet with the site name alone. */
+  article.source:has(.source-scan) { display: flex; flex-direction: column; }
+  article.source:has(.source-scan) > .page-kind, article.source:has(.source-scan) > h1 { order: -1; }
+  article.source > h1 { margin-bottom: var(--space-4); break-after: avoid; }
+  main .scan-view img { max-height: 7in !important; }
+  /* The family tree stays whole on its sheet with its heading; one taller
+     than a sheet breaks between boxes, never through one. A tree wider than
+     the paper is fitted by fha-site.js; without script it prints at full
+     size and is cut at the paper's edge (not, as before, at its scroll box). */
+  .ftree-view, .ftree-node { break-inside: avoid; }
+  .ftree-scroll { overflow: visible; }
+  /* Life at a glance: the places lived run across the top and the timeline
+     follows under them, so a long timeline breaks across sheets instead of
+     moving whole to the next one. */
+  .glance { display: block; }
+  .lived-strip { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+  .lived-strip li { margin: 0; break-inside: avoid; }
+  /* The year scale stays with the first person under it, and a person's row is never split. */
+  .who-axis { break-after: avoid; }
+  .who-row { break-inside: avoid; }
   /* The whole year prints under its "All months" heading, without the arrow. */
   .cal-all > summary { list-style: none; font-weight: 700; margin-top: var(--space-4); }
   .cal-all > summary::-webkit-details-marker { display: none; }
@@ -1689,8 +1765,10 @@ details.chart[open] > summary.chart-title::before { transform: rotate(90deg); }
   .pedigree-home-wrap { height: auto !important; overflow: visible !important; }
   svg.pedigree, svg.fan-chart { max-width: 100%; height: auto; }
   .fan-mode, .fan-mode + label { display: none; }
-  h2, h3, summary.chart-title { break-after: avoid; }
-  figure, table tr, .ped-node, details.chart, .family-calendar-events li { break-inside: avoid; }
+  h2, h3, h4, summary.chart-title, .facts-head { break-after: avoid; }
+  h2 { margin-top: var(--space-5); }
+  h3 { margin-top: var(--space-4); }
+  figure, img, table tr, li, dl.summary > *, .ped-node, details.chart, .family-calendar-events li { break-inside: avoid; }
   .pedigree, .fan-chart, .ped-node { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .print-only { display: block !important; }
   .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }

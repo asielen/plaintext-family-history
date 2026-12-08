@@ -1212,6 +1212,64 @@ class ConfirmArchiveTests(unittest.TestCase):
         result = confirm.run_accept_draft(self.root, person_id=self.PROOF)
         self.assertEqual(result['status'], 'none')
 
+    # draft in a story (a narrative, SPEC §17e) -----------------------------------
+
+    STORY = 'records-we-are-looking-for'
+
+    def _seed_story(self) -> Path:
+        """A story the records-to-get skill drafted: frontmatter, then two
+        drafted sections. A story has no ID, so he names it by its file."""
+        path = self.root / 'notes' / 'narratives' / f'{self.STORY}.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        marker = '<!-- AI-DRAFT 2026-12-07 test-model - records-to-get -->'
+        path.write_text(
+            '---\ntitle: Records we are looking for\nshare: true\n'
+            f'summary: {marker}\n---\n\n'
+            '## Kansas State Vital Records Office\n\n'
+            f'Thomas Edward Hartley: death certificate.\n\n{marker}\n\n'
+            '## FamilySearch Center\n\n'
+            f'An 1850 census page.\n\n{marker}\n',
+            encoding='utf-8')
+        return path
+
+    def test_draft_accept_in_story_by_slug_file_name_and_path(self) -> None:
+        for name in (self.STORY, f'{self.STORY}.md',
+                     f'notes/narratives/{self.STORY}.md',
+                     # Typed with other capitals, as Windows paths allow.
+                     'Records-We-Are-Looking-For',
+                     f'Notes/Narratives/{self.STORY}.MD'):
+            with self.subTest(name=name):
+                path = self._seed_story()
+                before = path.read_text(encoding='utf-8')
+                result = confirm.run_accept_draft(self.root, person_id=name)
+                self.assertEqual(result.exit_code, EXIT_CLEAN,
+                                 [m.text for m in result.messages])
+                self.assertEqual(result['count'], 2)
+                after = path.read_text(encoding='utf-8')
+                self.assertEqual(after.count('AI-ACCEPTED'), 2)
+                # The frontmatter is byte-for-byte as it was.
+                fm_end = before.index('\n---\n', 4)
+                self.assertEqual(after[:fm_end], before[:fm_end])
+
+    def test_draft_accept_in_story_dry_run_writes_nothing(self) -> None:
+        path = self._seed_story()
+        before = path.read_bytes()
+        result = confirm.run_accept_draft(self.root, person_id=self.STORY, dry_run=True)
+        self.assertEqual(result.exit_code, EXIT_CLEAN)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_draft_accept_in_story_refuses_a_file_outside_the_stories_folder(self) -> None:
+        self._seed_story()
+        other = self.root / 'notes' / f'{self.STORY}.md'
+        other.write_text('Words. <!-- AI-DRAFT 2026-12-07 test-model -->\n', encoding='utf-8')
+        before = other.read_bytes()
+        result = confirm.run_accept_draft(self.root, person_id=f'notes/{self.STORY}.md')
+        self.assertNotEqual(result.exit_code, EXIT_CLEAN)
+        self.assertEqual(other.read_bytes(), before)
+        missing = confirm.run_accept_draft(self.root, person_id='no-such-story')
+        self.assertNotEqual(missing.exit_code, EXIT_CLEAN)
+        self.assertIn('notes/narratives', ' '.join(m.text for m in missing.messages))
+
 
 # ── The cooccur idempotency gate reads every taught persons: form ────────────────
 

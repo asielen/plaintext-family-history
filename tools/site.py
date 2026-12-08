@@ -1086,6 +1086,35 @@ def _today() -> str:
     return datetime.date.today().isoformat()
 
 
+# The one line a printed sheet carries to explain the marks a date can have
+# (base.html), and those marks as the site prints them (SPEC §11): about
+# (1840~), not confirmed (1891?), a decade (193X), a range (1871-02/1871-03)
+# and open bounds ([..1920], [1920..]).
+_DATES_LEGEND_RE = re.compile(r'\n?[ \t]*<p class="print-only print-dates">.*?</p>', re.S)
+_MARKED_DATE_RE = re.compile(
+    r'\b\d{4}(?:-\d\d){0,2}[~?]'
+    r'|\b\d{2,3}X{1,2}\b'
+    r'|\b\d{4}(?:-\d\d){0,2}/(?:\d{4}|\.\.)'
+    r'|\.\./\d{4}'
+    r'|\[\.\.\s*\d{4}|\d{4}(?:-\d\d){0,2}\s*\.\.\]')
+
+
+def _drop_unneeded_dates_legend(page: str) -> str:
+    """A printed sheet explains the date marks only when its page shows one
+    (#707): the legend line is left out of a page whose words, before it,
+    hold no marked date. Scripts, styles and tags are not words."""
+    m = _DATES_LEGEND_RE.search(page)
+    if not m:
+        return page
+    start = page.find('<main>')
+    body = page[start if start >= 0 else 0:m.start()]
+    words = html.unescape(re.sub(r'<script\b.*?</script>|<style\b.*?</style>|<[^>]+>', ' ',
+                                 body, flags=re.S))
+    if _MARKED_DATE_RE.search(words):
+        return page
+    return page[:m.start()] + page[m.end():]
+
+
 def _long_date(iso: str | None) -> str:
     """'2026-03-04' as '4 March 2026'; '' for anything not a full date."""
     m = re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', str(iso or '').strip())
@@ -3279,6 +3308,20 @@ _LINE_LINK_RE = re.compile(r'(!?)' + WIKILINK_RE.pattern)
 
 # A story's own `# Title` line: the page prints the title from `title:`.
 _STORY_TITLE_RE = re.compile(r'\A\s*#[ \t]+[^\n]*\n')
+_HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
+
+
+def _story_has_words(text: str) -> bool:
+    """Whether a story's published prose has anything to read: a line that
+    is not blank, not a heading and not an HTML comment. Cutting drafts and
+    private fences (`_cut_out`) drops the heading of a section left empty,
+    so a story still all draft or all private usually reads as nothing; a
+    heading kept above an emptied section is still not a page."""
+    for line in _HTML_COMMENT_RE.sub('', text or '').splitlines():
+        line = line.strip()
+        if line and not line.startswith('#'):
+            return True
+    return False
 
 
 def _story_slug(stem: str, used: set[str]) -> str:
@@ -10224,6 +10267,7 @@ class _SiteBuilder:
             'thin': not (biography_html or stories_html or lived
                          or any(g['entries'] for g in timeline)),
             'last_updated': self._person_last_reviewed(pid),
+            'last_updated_long': _long_date(self._person_last_reviewed(pid)),
             'burial_visit': self._burial_visit(pid, page_dir),
             'biography_html': self._markup(biography_html) if biography_html else None,
             'stories_html': self._markup(stories_html) if stories_html else None,
@@ -17104,7 +17148,9 @@ class _SiteBuilder:
         base.html), so a reader who meets `1891~` is one click from what it
         means without the explanation filling the foot of every page."""
         self._page_label = 'dates.html'
-        self._write_page(self.out_dir / 'dates.html', 'dates.html', {'root_prefix': '.'})
+        # The page that explains the marks needs no one-line legend on paper.
+        self._write_page(self.out_dir / 'dates.html', 'dates.html',
+                         {'root_prefix': '.', 'dates_legend': False})
 
     def _read_discoveries(self) -> tuple[str, list[str]]:
         """Read notes/discoveries.md and return (body_without_leading_H1,
@@ -19666,6 +19712,15 @@ class _SiteBuilder:
                     f'WARNING: a draft marker in {rel} is damaged - fix the marker or remove the '
                     'draft, then rebuild. Until then the story has no page on the site.')
                 continue
+            if dp and not _story_has_words(text):
+                # Every paragraph is still an unaccepted draft (or private):
+                # a shared page would be a title over nothing, linked from
+                # the home page and every person it names. It waits, unlisted,
+                # until he accepts some of it (`fha confirm draft <story>`).
+                self.messages.append(
+                    f'{rel} has nothing to show on the shared site yet (its drafts are not '
+                    'accepted, or it is all private), so it has no story page.')
+                continue
             slug = _story_slug(path.stem, used)
             used.add(slug)
             mentions = self._story_mentions(story, text)
@@ -22207,7 +22262,7 @@ class _SiteBuilder:
             full.update(ctx)
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(tmpl.render(**full), encoding='utf-8')
+            path.write_text(_drop_unneeded_dates_legend(tmpl.render(**full)), encoding='utf-8')
         except Exception as e:  # noqa: BLE001 - one page's failure must not abort the build
             self.messages.append(f'WARNING: could not generate {path.name} ({e}); skipped.')
 
