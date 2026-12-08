@@ -1,68 +1,188 @@
-/* fha-facts.js: the small pop-up for a person page's fact notes (#705).
+/* fha-facts.js: the Key facts' notes and the Sources filter on a person page (#705).
  *
- * For a relative reading Key facts: pointing at (or tabbing to) the small
- * letter after a fact shows its note, how firmly the fact is known and the
- * records that say so, without leaving the facts. A click or tap, and every
- * visit without script or on paper, follows the letter's plain link down to
- * "Notes on the facts", which links back up.
- * No network, no storage; it only reads and adds elements on this page. */
-(function () {
-  var pop = null;
-  var owner = null;
+ * For a relative reading Key facts: a fact whose records differ, or whose
+ * differing version was set aside, ends in a word ("records differ",
+ * "settled"). Pointing at the word, tapping it or pressing Enter on it
+ * opens a small pop-up with the fact's note just after the word, so Tab
+ * reaches its links; "Read the full note" goes down to "Notes on the
+ * facts". The pop-up stays open while the pointer is over the word or the
+ * pop-up, and closes a moment after it leaves, on a tap elsewhere, or on
+ * Esc (which puts focus back on the word). Without script, or on paper,
+ * the word is a plain link to the note, and the note links back.
+ *
+ * The Sources list's filter ("Used on this page" / "All records, including
+ * set aside") shows the versions the owner set aside under their record.
+ * A note's link to them turns it on.
+ *
+ * The open/close rules are the pure `reduce` below, so tests can run them
+ * without a browser. No network, no storage; it only reads and adds
+ * elements on this page. */
+(function (factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (typeof document !== 'undefined' && typeof window !== 'undefined') api.start(document, window);
+})(function () {
+  'use strict';
 
-  function close() {
-    if (pop) { pop.remove(); }
-    pop = null;
-    owner = null;
-  }
+  var CLOSE_DELAY_MS = 300;
 
-  function open(link) {
-    var id = (link.getAttribute('href') || '').slice(1);
-    var note = id && document.getElementById(id);
-    if (!note) return;
-    close();
-    pop = document.createElement('div');
-    pop.className = 'fact-pop';
-    pop.setAttribute('role', 'note');
-    Array.prototype.forEach.call(note.children, function (el) {
-      if (el.classList.contains('fact-note-key')) return;
-      var copy = el.cloneNode(true);
-      copy.querySelectorAll('.fact-note-back').forEach(function (b) { b.remove(); });
-      copy.querySelectorAll('[id]').forEach(function (e) { e.removeAttribute('id'); });
-      pop.appendChild(copy);
-    });
-    document.body.appendChild(pop);
-    var r = link.getBoundingClientRect();
-    var width = pop.offsetWidth;
-    var left = Math.max(8, Math.min(window.scrollX + r.left, window.scrollX + document.documentElement.clientWidth - width - 8));
-    pop.style.left = left + 'px';
-    pop.style.top = (window.scrollY + r.bottom + 6) + 'px';
-    owner = link;
-  }
-
-  document.querySelectorAll('.fact-ref a').forEach(function (link) {
-    link.addEventListener('mouseenter', function () { open(link); });
-    link.addEventListener('focus', function () { open(link); });
-    link.addEventListener('blur', function () {
-      setTimeout(function () { if (pop && !pop.contains(document.activeElement)) close(); }, 0);
-    });
-    // A click or tap follows the link down to the note, as without script.
-  });
-  // A note's "set aside" link opens the folded list under Sources.
-  function openFold() {
-    if (location.hash === '#set-aside') {
-      var fold = document.getElementById('set-aside');
-      if (fold) fold.open = true;
+  /* The pop-up's state: which note is open (`open`, a note id or null) and
+   * whether a close is waiting on the timer (`closing`). `refocus` names
+   * the word focus goes back to after Esc. Events:
+   *   enter {id, pointer}  the pointer moved onto a word or its pop-up
+   *   leave {pointer}      the pointer left the word or its pop-up
+   *   timer                the close delay ran out
+   *   activate {id}        a click, tap or Enter on a word
+   *   outside              a tap or click anywhere else
+   *   blur                 focus left both the word and its pop-up
+   *   escape               the Esc key */
+  function reduce(state, ev) {
+    var s = {open: state.open, closing: !!state.closing, refocus: null};
+    switch (ev.type) {
+      case 'enter':
+        if (ev.pointer !== 'mouse') return s;   // a tap is handled as activate
+        s.open = ev.id; s.closing = false; return s;
+      case 'leave':
+        if (ev.pointer !== 'mouse' || s.open === null) return s;
+        s.closing = true; return s;
+      case 'timer':
+        if (s.closing) { s.open = null; s.closing = false; }
+        return s;
+      case 'activate':
+        s.open = ev.id; s.closing = false; return s;
+      case 'outside':
+      case 'blur':
+        s.open = null; s.closing = false; return s;
+      case 'escape':
+        if (s.open !== null) s.refocus = s.open;
+        s.open = null; s.closing = false; return s;
+      default:
+        return s;
     }
   }
-  window.addEventListener('hashchange', openFold);
-  openFold();
 
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
-  document.addEventListener('click', function (e) {
-    if (pop && !pop.contains(e.target) && !(owner && owner.contains(e.target))) close();
-  });
-  document.addEventListener('mouseover', function (e) {
-    if (pop && !pop.contains(e.target) && !(owner && owner.contains(e.target))) close();
-  });
-})();
+  function buildPop(doc, word, note) {
+    var pop = doc.createElement('div');
+    pop.className = 'fact-pop';
+    pop.id = 'pop-' + note.id;
+    pop.setAttribute('role', 'group');
+    pop.setAttribute('aria-label', word.textContent);
+    Array.prototype.forEach.call(note.children, function (el) {
+      if (el.classList.contains('fact-note-back')) return;
+      var copy = el.cloneNode(true);
+      Array.prototype.forEach.call(copy.querySelectorAll('[id]'), function (e) { e.removeAttribute('id'); });
+      pop.appendChild(copy);
+    });
+    var more = doc.createElement('a');
+    more.className = 'fact-pop-more';
+    more.href = '#' + note.id;
+    more.textContent = 'Read the full note';
+    pop.appendChild(more);
+    return pop;
+  }
+
+  function place(win, word, pop) {
+    pop.style.left = '0px';
+    pop.style.top = '0px';
+    var parent = pop.offsetParent || win.document.body;
+    var pr = parent.getBoundingClientRect();
+    var wr = word.getBoundingClientRect();
+    var width = pop.offsetWidth;
+    var vw = win.document.documentElement.clientWidth;
+    var left = Math.max(8, Math.min(wr.left, vw - width - 8));
+    pop.style.left = (left - pr.left) + 'px';
+    pop.style.top = (wr.bottom - pr.top + 4) + 'px';
+  }
+
+  function start(doc, win) {
+    var words = Array.prototype.slice.call(doc.querySelectorAll('a.fact-word[data-fact-note]'));
+    var state = {open: null, closing: false};
+    var timer = null;
+    var pop = null;
+
+    function wordFor(id) {
+      for (var i = 0; i < words.length; i++) if (words[i].getAttribute('data-fact-note') === id) return words[i];
+      return null;
+    }
+
+    function render(next) {
+      if (next.open !== state.open) {
+        if (pop) { pop.remove(); pop = null; }
+        words.forEach(function (w) { w.setAttribute('aria-expanded', 'false'); });
+        var word = next.open && wordFor(next.open);
+        var note = next.open && doc.getElementById(next.open);
+        if (word && note) {
+          pop = buildPop(doc, word, note);
+          word.insertAdjacentElement('afterend', pop);
+          word.setAttribute('aria-expanded', 'true');
+          pop.addEventListener('pointerenter', function (e) { dispatch({type: 'enter', id: next.open, pointer: e.pointerType}); });
+          pop.addEventListener('pointerleave', function (e) { dispatch({type: 'leave', pointer: e.pointerType}); });
+          pop.addEventListener('focusout', onFocusOut);
+          pop.querySelectorAll('a[href="#set-aside"]').forEach(function (a) {
+            a.addEventListener('click', function () { showSetAside(true); });
+          });
+          place(win, word, pop);
+        } else {
+          next.open = null;
+        }
+      }
+      if (timer) { win.clearTimeout(timer); timer = null; }
+      if (next.closing) timer = win.setTimeout(function () { dispatch({type: 'timer'}); }, CLOSE_DELAY_MS);
+      if (next.refocus) { var back = wordFor(next.refocus); if (back) back.focus(); }
+      state = {open: next.open, closing: next.closing};
+    }
+
+    function dispatch(ev) { render(reduce(state, ev)); }
+
+    function inside(node) {
+      if (!node) return false;
+      if (pop && pop.contains(node)) return true;
+      return words.some(function (w) { return w.contains(node); });
+    }
+
+    function onFocusOut() {
+      win.setTimeout(function () {
+        if (state.open !== null && !inside(doc.activeElement)) dispatch({type: 'blur'});
+      }, 0);
+    }
+
+    words.forEach(function (word) {
+      var id = word.getAttribute('data-fact-note');
+      word.setAttribute('aria-expanded', 'false');
+      word.setAttribute('aria-controls', 'pop-' + id);
+      word.addEventListener('pointerenter', function (e) { dispatch({type: 'enter', id: id, pointer: e.pointerType}); });
+      word.addEventListener('pointerleave', function (e) { dispatch({type: 'leave', pointer: e.pointerType}); });
+      word.addEventListener('click', function (e) { e.preventDefault(); dispatch({type: 'activate', id: id}); });
+      word.addEventListener('focusout', onFocusOut);
+    });
+    doc.addEventListener('pointerdown', function (e) {
+      if (state.open !== null && !inside(e.target)) dispatch({type: 'outside'});
+    });
+    doc.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && state.open !== null) dispatch({type: 'escape'});
+    });
+
+    // The Sources filter. Hidden without script, where the fold stands in.
+    var filter = doc.querySelector('.sources-filter');
+    function showSetAside(on) {
+      if (!filter) return;
+      doc.body.classList.toggle('show-set-aside', !!on);
+      var radio = filter.querySelector('input[value="' + (on ? 'all' : 'used') + '"]');
+      if (radio) radio.checked = true;
+      if (on) {
+        var heading = doc.getElementById('records');
+        if (heading) heading.scrollIntoView();
+      }
+    }
+    if (filter) {
+      filter.hidden = false;
+      filter.addEventListener('change', function (e) { showSetAside(e.target.value === 'all'); });
+      doc.querySelectorAll('a[href="#set-aside"]').forEach(function (a) {
+        a.addEventListener('click', function () { showSetAside(true); });
+      });
+      if (win.location.hash === '#set-aside') showSetAside(true);
+    }
+  }
+
+  return {reduce: reduce, start: start, CLOSE_DELAY_MS: CLOSE_DELAY_MS};
+});

@@ -771,29 +771,48 @@ mark      { background: color-mix(in srgb, var(--ochre) 32%, transparent); color
 ol.footnotes { font-size: var(--text-sm); color: var(--ink-soft); padding-left: 1.6em; }
 ol.footnotes li { margin: 0; padding: 0.3em 0; }
 ol.footnotes li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-/* Key facts' notes (#705): a small letter per fact, amber when the records
-   disagree (the note's own words say so too); the notes sit above Sources. */
-.fact-ref { font-family: var(--font-sans); font-weight: 700; font-style: normal; }
-.fact-ref a { text-decoration: none; }
-.fact-ref-conflict a { color: var(--status-review-fg); }
-ol.fact-notes { list-style: none; padding-left: 0; font-size: var(--text-sm); color: var(--ink-soft); }
-ol.fact-notes > li { display: grid; grid-template-columns: 1.6em 1fr; padding: 0.3em 0; }
-ol.fact-notes > li > * { grid-column: 2; }
-ol.fact-notes > li > .fact-note-key { grid-column: 1; grid-row: 1; font-family: var(--font-sans); font-weight: 700; }
-ol.fact-notes li.fact-disagree > .fact-note-key { color: var(--status-review-fg); }
-ol.fact-notes > li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-ol.fact-notes p { margin: 0; }
-ol.fact-notes ul { margin: 0.2em 0; padding-left: 1.2em; }
+/* How firmly a Key fact is known (#705). One record number per record, and
+   a word only when it matters ("records differ", "settled"). The word is a
+   word, not a colour, so it reads the same to everyone; it stays in the
+   page's quiet ink (red means a conflict mark on a source page). It opens
+   a small pop-up with the fact's note, and its tap target is 24px. */
+.fn-sep { font-family: var(--font-sans); }
+.fact-word { display: inline-block; min-height: 24px; line-height: 24px; padding: 0 0.15em;
+  font-family: var(--font-sans); font-size: var(--text-sm); color: var(--ink-soft);
+  text-decoration: underline dotted; text-underline-offset: 0.2em; white-space: nowrap; }
+.fact-word:hover, .fact-word[aria-expanded="true"] { color: var(--ink); text-decoration-style: solid; }
+ul.fact-notes { list-style: none; padding-left: 0; font-size: var(--text-sm); color: var(--ink-soft); }
+ul.fact-notes > li { padding: 0.4em 0; border-bottom: 1px solid var(--rule); }
+ul.fact-notes > li:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+ul.fact-notes p { margin: 0; }
+ul.fact-notes ul { margin: 0.2em 0; padding-left: 1.2em; }
 .fact-note-label { font-weight: 700; color: var(--ink); }
-.fact-note-back { text-decoration: none; margin-left: 0.3em; }
-.fact-pop { position: absolute; z-index: 20; max-width: min(28rem, 90vw); padding: var(--space-2) var(--space-3);
-  background: var(--paper, #fff); color: var(--ink-soft); border: 1px solid var(--rule); border-radius: 4px;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15); font-size: var(--text-sm); }
+.fact-version { font-weight: 700; }
+.fact-note-back { font-size: var(--text-xs); }
+dl.summary dt:target, dl.summary dt:target + dd { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.fact-pop { position: absolute; z-index: 20; width: max-content; max-width: min(28rem, calc(100vw - 16px));
+  padding: var(--space-2) var(--space-3); background: var(--paper, #fff); color: var(--ink-soft);
+  border: 1px solid var(--rule); border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+  font-family: var(--font-sans); font-size: var(--text-sm); line-height: 1.45; white-space: normal; text-align: left; }
 .fact-pop p { margin: 0; }
 .fact-pop ul { margin: 0.2em 0 0; padding-left: 1.2em; }
+.fact-pop .fact-pop-more { display: inline-block; margin-top: 0.3em; min-height: 24px; line-height: 24px; }
 @media print { .fact-pop { display: none; } }
-/* A claim row a fact's note linked to. */
+/* The Sources list's filter: the set-aside versions show under their
+   record only with "All records, including set aside" on. */
+.sources-filter { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-2);
+  font-family: var(--font-sans); font-size: var(--text-sm); }
+.sources-filter label { display: inline-flex; align-items: center; gap: 0.35em; min-height: 24px; }
+.set-aside-rows { display: none; }
+.show-set-aside .set-aside-rows { display: block; }
+ol.footnotes .set-aside-rows { margin: 0.15em 0 0; padding-left: 1.2em; }
+ul.set-aside-only { list-style: none; padding-left: 1.6em; font-size: var(--text-sm); color: var(--ink-soft); }
+.set-aside-word { font-family: var(--font-sans); font-weight: 700; }
+@media print { .sources-filter { display: none; } }
+/* A claim row a record number linked to, and the way back to the fact. */
 table.claims tr:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.row-back { display: none; margin-left: 0.5em; font-family: var(--font-sans); font-size: var(--text-xs); white-space: nowrap; }
+table.claims tr:target .row-back { display: inline; }
 
 
 /* 6. LEDGER TABLE & TYPOGRAPHIC STATUSES */
