@@ -17,8 +17,10 @@
   <p class="index-lede">Breakthroughs in the family research: each one says what was found and links the people and records that show it.</p>
   {% endif %}
   {% if years %}
-  {#- A card each (Z1), newest first; a year heading once the log spans
-      more than one year. -#}
+  {#- His own words above the first entry, then a card each (Z1), newest
+      first, undated last; a year heading once the log spans more than one
+      year. -#}
+  {% if intro_html %}<div class="disc-intro">{{ intro_html }}</div>{% endif %}
   {% for y in years %}
   {% if by_year %}<h2 class="disc-year">{{ y.year or 'Undated' }}</h2>{% endif %}
   <ul class="disc-cards">

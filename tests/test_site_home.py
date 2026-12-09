@@ -434,8 +434,9 @@ class FamilyLineTests(_Home):
         self.assertIn('from 1810', section)
         self.assertIn('surnames/hartley.html', section)
         self.assertIn('2 people', section)
-        # No one in the line has a portrait: the card shows the family charm.
-        self.assertIn('<img class="pcard-charm" src="assets/symbols/page-family.svg"', section)
+        # No one in the line has a portrait or a photo: the card shows a
+        # drawing chosen by the name, as a story with no photo does.
+        self.assertIn(f'assets/placeholders/{site.story_standin("Hartley")}.svg', section)
 
     def test_a_name_only_living_people_carry_is_not_a_line(self):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
@@ -612,6 +613,104 @@ class OldHomeTextTests(_Home):
         self.assertEqual(findings, [])
 
 
+class HomeAuditTests(_Home):
+    """The audit of the home page (site human review, 9 Dec): one title, one
+    use of each portrait, the owner's words near the top, nothing empty."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(CALEB, 'Caleb Hartley', surname='Hartley')
+        self._parent(THOMAS, CALEB)
+        self._born(THOMAS, 1840)
+        self._born(CALEB, 1810)
+
+    def test_recently_added_shows_no_month_unless_whats_new_is_on(self):
+        self.conn.execute("UPDATE claims SET reviewed = '2026-04-02'")
+        self._config()
+        self._run()
+        recent = re.search(r'<ul class="home-recent">.*?</ul>', self.home(), re.S)
+        self.assertIsNotNone(recent, 'Recently added shows by default')
+        self.assertNotIn('April 2026', recent.group(0))
+        # Each line carries its kind's drawing, drawn in the page itself.
+        self.assertIn('<svg class="icon', recent.group(0))
+        self.assertNotIn('<img', recent.group(0))
+        self._config('  whats_new: true\n')
+        self._run()
+        recent = re.search(r'<ul class="home-recent">.*?</ul>', self.home(), re.S).group(0)
+        self.assertIn('April 2026', recent)
+
+    def test_the_family_line_is_the_one_visible_title(self):
+        self._config('  archive_name: The Hartley Archive\n  hero:\n    title: The Hartley and Bradford families\n')
+        self._run()
+        home = self.home()
+        self.assertEqual(re.findall(r'<h1>(.*?)</h1>', home, re.S), ['The Hartley and Bradford families'])
+        self.assertEqual(home.count('The Hartley Archive</a>'), 1)    # the masthead keeps the name
+
+    def test_without_a_family_line_the_masthead_name_steps_aside_on_home(self):
+        self._config('  archive_name: The Hartley Archive\n')
+        self._run()
+        home = self.home()
+        self.assertEqual(re.findall(r'<h1>(.*?)</h1>', home, re.S), ['The Hartley Archive'])
+        header = re.search(r'<header class="site-header">.*?</header>', home, re.S).group(0)
+        self.assertNotIn('The Hartley Archive', header)
+        people = re.search(r'<header class="site-header">.*?</header>', self._read('people.html'), re.S)
+        self.assertIn('The Hartley Archive', people.group(0))
+
+    def test_a_portrait_is_shown_once(self):
+        from unittest import mock
+        files = {THOMAS: Path('thomas.jpg'), CALEB: Path('caleb.jpg')}
+        with mock.patch.object(site._SiteBuilder, '_profile_photo_file',
+                               lambda self, pid: files.get(pid)), \
+             mock.patch.object(site._SiteBuilder, '_profile_photo_href',
+                               lambda self, pid, page_dir: f'media/{pid}.jpg' if pid in files else None):
+            self._config(f'  featured_person: {CALEB}\n')
+            self._run()
+        home = self.home()
+        self.assertEqual(home.count(f'media/{CALEB}.jpg'), 1)
+        lines = re.search(r'<ul class="pcards home-lines".*?</ul>', home, re.S).group(0)
+        self.assertIn(f'media/{THOMAS}.jpg', lines)   # the next oldest face in the line
+
+    def test_a_line_with_no_picture_gets_a_drawing_chosen_by_its_name(self):
+        self._config()
+        self._run()
+        lines = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
+        self.assertIn(f'assets/placeholders/{site.story_standin("Hartley")}.svg', lines)
+        self.assertNotIn('page-family.svg', lines)
+
+    def test_no_places_means_no_by_place(self):
+        self._config()
+        self._run()
+        self.assertNotIn('By place', self.home())
+        self.assertNotIn('All 0 places', self.home())
+
+    def test_the_owners_words_sit_under_the_welcome(self):
+        (self.archive_root / 'notes').mkdir(parents=True, exist_ok=True)
+        (self.archive_root / 'notes' / 'home.md').write_text('Welcome, cousins.\n', encoding='utf-8')
+        self._config()
+        self._run()
+        home = self.home()
+        self.assertLess(home.index('Welcome, cousins.'), home.index('Start with a family line'))
+        self.assertLess(home.index('<h1>'), home.index('Welcome, cousins.'))
+
+
+class FeaturedOpeningTests(_Home):
+    def test_a_first_line_in_capitals_or_the_title_is_skipped(self):
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._config()
+        for n, first in enumerate(('HOME FROM THE MARSH CREEK.', 'Hunters return')):
+            with self.subTest(first):
+                sid = f's-11111111{n}1'
+                self._article(sid, 'Hunters return', f'{first}\n{LONG_TEXT}', date=f'188{n}')
+                self._run()
+                data = {a['title'] + a['date']: a for a in (self.featured_data() or [])}
+                opening = re.search(r'<p class="featured-opening" data-f="opening">(.*?)</p>',
+                                    self.home(), re.S).group(1)
+                if data:
+                    opening = data[f'Hunters return188{n}']['opening']
+                self.assertTrue(opening.startswith('The hunting party'), opening)
+
+
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
 class HomeScriptTests(unittest.TestCase):
     """vendor/fha-home.js: a random pick, and "Show another" never repeats."""
@@ -638,6 +737,14 @@ class HomeScriptTests(unittest.TestCase):
     def test_words_reads_as_the_page_does(self):
         out = self._run('console.log(JSON.stringify([H.words(1), H.words(1820)]));')
         self.assertEqual(out, ['1 word', '1,820 words'])
+
+
+    def test_the_pickers_say_why_they_cannot_help(self):
+        out = self._run('console.log(JSON.stringify(['
+                        ' H.familyNote("p-1", "p-1", false, false),'
+                        ' H.familyNote("p-1", "", true, false),'
+                        ' H.familyNote("p-1", "p-2", false, false)]));')
+        self.assertEqual(out, ['Pick two different people', 'No one by that name', ''])
 
 
 if __name__ == '__main__':

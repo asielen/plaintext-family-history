@@ -4073,7 +4073,7 @@ class ParallelPictureTests(_Base):
         pconn = self._make_photos_db()
         for rel in ('photos/1880/private.png', 'photos/1890/jane.png', 'photos/1900/public.png'):
             pconn.execute('INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
-                          (rel, rel, 1, ''))
+                          (rel, rel, 1, 'The sealed portrait' if 'private' in rel else ''))
         pconn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                       ('photos/1890/jane.png', 'p-aaaaaaaaaa', 'pid-keyword'))
         pconn.commit()
@@ -4089,7 +4089,10 @@ class ParallelPictureTests(_Base):
         self.assertEqual(len(self._cache_notes()), 1, 'only the public picture may be made')
         self.assertIn('image kept in the archive',
                       self._read('sources/s-2222222222.html'))
-        self.assertNotIn('private.png', self._read('index.html'))  # the withheld file
+        # Neither the withheld file's name nor its caption reaches the home page.
+        home = self._read('index.html')
+        self.assertNotIn('private.png', home)
+        self.assertNotIn('The sealed portrait', home)
 
     # - the switch, and workers that cannot work -
 

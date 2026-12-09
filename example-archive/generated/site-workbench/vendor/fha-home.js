@@ -84,6 +84,14 @@
     });
   }
 
+  // The quiet line under the pickers when they cannot help yet: a name
+  // that matches no one, or the same person chosen twice.
+  function familyNote(a, b, noneA, noneB) {
+    if (noneA || noneB) return 'No one by that name';
+    if (a && b && a === b) return 'Pick two different people';
+    return '';
+  }
+
   function family() {
     var box = document.querySelector('[data-family]');
     var search = root.FhaSearch;
@@ -96,7 +104,12 @@
       return;
     }
     var chosen = { a: '', b: '' };
-    function update() { go.disabled = !(chosen.a && chosen.b && chosen.a !== chosen.b); }
+    var none = { a: false, b: false };
+    var note = box.querySelector('[data-family-note]');
+    function update() {
+      go.disabled = !(chosen.a && chosen.b && chosen.a !== chosen.b);
+      if (note) note.textContent = familyNote(chosen.a, chosen.b, none.a, none.b);
+    }
     ['a', 'b'].forEach(function (key) {
       var input = box.querySelector('[data-picker="' + key + '"]');
       if (!input) return;
@@ -111,8 +124,16 @@
         options: function (query) {
           if (!ready) return [];
           var data = search.collect(root);
-          if (!data || !search.longEnough(query, data.fold)) return [];
-          return search.search(data, query).people.slice(0, 8).map(function (e) {
+          var wasNone = none[key];
+          none[key] = false;
+          if (!data || !search.longEnough(query, data.fold)) {
+            if (wasNone) update();
+            return [];
+          }
+          var found = search.search(data, query).people;
+          none[key] = !found.length;
+          if (none[key] !== wasNone) update();
+          return found.slice(0, 8).map(function (e) {
             return { text: e.name, detail: search.detailOf(e, 'people'), kind: 'people',
                      id: idOf(e.href) };
           });
@@ -134,7 +155,8 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { pick: pick, words: words, idOf: idOf, relatedHref: relatedHref };
+    module.exports = { pick: pick, words: words, idOf: idOf, relatedHref: relatedHref,
+                       familyNote: familyNote };
   }
   if (typeof document !== 'undefined') {
     var start = function () { featured(); family(); };

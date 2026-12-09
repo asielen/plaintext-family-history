@@ -32,8 +32,10 @@
           the home page's drawing. Decoration, shown only on a wide screen,
           never on paper. -#}
       {% if curtain %}<img class="home-curtain" src="{{ curtain }}" width="520" height="82" alt="" aria-hidden="true" loading="lazy">{% endif %}
-      {% if hero.title %}<p class="page-kind home-family">{{ hero.title }}</p>{% endif %}
-      <h1>{{ site_title }}{% if workbench %}
+      {#- One visible title: the family line when there is one (the masthead
+          keeps the archive's name), else the archive's name (the masthead
+          leaves it out on this page). -#}
+      <h1>{{ hero.title or site_title }}{% if workbench %}
         <a class="wb-fix" href="#" data-wb-open="tpl-edit-home" style="font-size:1rem;font-weight:400">edit intro&hellip;</a>{% endif %}</h1>
       {% if hero.tagline %}<p class="home-lede">{{ hero.tagline }}</p>{% endif %}
       {% if show_search %}
@@ -42,7 +44,7 @@
           icon of its kind; without script, Enter opens search.html. -#}
       <form class="site-search home-search" action="search.html" method="get" role="search" data-root=".">
         <label for="home-q" class="home-search-label">{{ icon('research') }}<span class="visually-hidden">Search this site</span></label>
-        <input id="home-q" name="q" type="search" placeholder="Search a name, a town, a record" autocomplete="off">
+        <input id="home-q" name="q" type="search" placeholder="Name, place or record" autocomplete="off">
         <button type="submit" class="home-search-go">Search</button>
       </form>
       {% if examples %}<p class="home-examples"><span>Try:</span> {% for x in examples %}<a class="pill" href="search.html?q={{ x | urlencode }}">{{ x }}</a>{% endfor %}</p>{% endif %}
@@ -73,6 +75,11 @@
   </div>
   {% endif %}
 
+  {#- His own words (notes/home.md) right under the welcome, with any photo
+      he placed in them, so a line such as "start with a family line
+      below" points the right way. -#}
+  <div class="home-intro">{{ intro }}</div>
+
   {% if featured_article %}
   {#- One article of `featured_min_words` words or more that has a scan (T2),
       picked at random by vendor/fha-home.js from the list below; the build
@@ -95,26 +102,50 @@
   {% if family_lines %}
   <section class="home-section" aria-labelledby="family-lines">
     <h2 id="family-lines">Start with a family line</h2>
-    {#- A picture card each (T3): the line's oldest portrait, else the
-        family charm; where the line moved, from when, and how many. -#}
+    {#- A picture card each (T3): the line's oldest portrait, else its
+        oldest photo, else a drawing chosen by the name; where the line
+        moved, from when, and how many. -#}
     <ul class="pcards home-lines" data-size="m">
       {% for line in family_lines %}<li>{{ parts.card(line.href, line.name,
           sub=(line.places | join(' → ')) ~ (' · ' if line.places and line.first else '') ~ (('from ' ~ line.first) if line.first else ''),
-          picture=line.picture, charm=family_charm,
+          picture=line.picture, drawn=line.drawn, fit='whole' if line.drawn else 'cover',
           lines=[line.count ~ (' person' if line.count == 1 else ' people')]) }}</li>
       {% endfor %}
     </ul>
   </section>
   {% endif %}
 
+  {% set by_place = place_count > 0 %}
+  {% set main_ways = by_place or periods %}
+  {% set side_ways = has_charts or graves or has_related or family_of %}
+  {% if main_ways or side_ways %}
+  {#- The other ways in, in two columns that fill each other's height: the
+      map and the time bar on the left, the chart buttons, the graves and
+      "Are you family?" stacked on the right. A part with nothing to show is
+      left out, and the heading with them. -#}
   <section class="home-section" aria-labelledby="other-ways">
     <h2 id="other-ways">Or explore another way</h2>
-    <div class="home-ways">
+    <div class="home-ways{% if not (main_ways and side_ways) %} is-one{% endif %}">
+      {% if main_ways %}
+      <div class="home-ways-main">
+      {% if by_place %}
       <div class="home-way home-way-map">
         <h3>By place</h3>
         {{ drawn_map(home_map, 'Places where the family lived, by how many people', fallback=home_places) }}
         <p><a href="places.html">All {{ '{:,}'.format(place_count) }} {{ 'place' if place_count == 1 else 'places' }}</a>{% if has_map %} &middot; <a href="map.html">The family's places on a map</a>{% endif %}</p>
       </div>
+      {% endif %}
+      {% if periods %}
+      <div class="home-way home-way-time">
+        <h3>By time</h3>
+        <p class="note">People born in each half century.</p>
+        {{ period_bar(periods, 'People by the half century they were born in') }}
+      </div>
+      {% endif %}
+      </div>
+      {% endif %}
+      {% if side_ways %}
+      <div class="home-ways-side">
       {% if has_charts %}
       <div class="home-way">
         <h3>By chart</h3>
@@ -126,13 +157,6 @@
           <li><a href="charts.html#type=descendants"><span>{{ icon('chart-descendants') }}Descendants</span></a></li>
           {% if has_related %}<li><a href="related.html"><span>{{ icon('chart-related') }}How related</span></a></li>{% endif %}
         </ul>
-      </div>
-      {% endif %}
-      {% if periods %}
-      <div class="home-way home-way-time">
-        <h3>By time</h3>
-        <p class="note">People born in each half century.</p>
-        {{ period_bar(periods, 'People by the half century they were born in') }}
       </div>
       {% endif %}
       {% if graves %}
@@ -155,20 +179,25 @@
           {{ parts.picker('a', 'First person', 'First name', ns='fam-') }}
           {{ parts.picker('b', 'Second person', 'Second name', ns='fam-') }}
           <button type="button" class="ctl" data-family-go disabled>Show how</button>
+          <p class="note home-family-note" data-family-note aria-live="polite"></p>
         </div>
         <p data-family-fallback><a href="related.html">How are two people related?</a></p>
         {% endif %}
       </div>
       {% endif %}
+      </div>
+      {% endif %}
     </div>
   </section>
+  {% endif %}
 
   {% if home_story or news_rows %}
   <section class="home-section" aria-labelledby="home-stories">
     <h2 id="home-stories">Stories</h2>
-    <div class="home-stories">
+    <div class="home-stories{% if not (home_story and news_rows) %} is-one{% endif %}">
       {% if home_story %}{% set s = home_story %}
-      <ul class="pcards home-story" data-size="l">
+      {#- The mock-up's wide card (T7): the picture at the left. -#}
+      <ul class="pcards is-wide home-story" data-size="l">
         <li>{{ parts.card(s.href, s.title, sub=s.sub, picture=s.picture.src if s.picture else none,
                           drawn=s.picture.drawn if s.picture else false, fit='whole' if s.picture and s.picture.drawn else 'cover',
                           text=s.summary) }}</li>
@@ -184,8 +213,6 @@
     {% if has_stories %}<p><a href="stories.html">All stories &amp; events</a></p>{% endif %}
   </section>
   {% endif %}
-
-  <div class="home-intro">{{ intro }}</div>
 
   {% if workbench and week_calendar %}
   {#- Workbench only (TOOLING_INTERFACE §1b): the week `fha report` shows,
@@ -214,7 +241,7 @@
     <section aria-labelledby="recently-added">
       <h2 id="recently-added">Recently added</h2>
       <ul class="home-recent">
-        {% for r in recent %}<li><span>{{ r.html }}<small>{{ r.label }} · {{ r.when }}</small></span></li>
+        {% for r in recent %}<li><span>{{ icon(r.kind) }}<span class="home-recent-text">{{ r.html }}<small>{{ r.label }}{% if r.when %} · {{ r.when }}{% endif %}</small></span></span></li>
         {% endfor %}
       </ul>
       {% if has_whats_new %}<p><a href="whats-new.html">What's new on this site</a></p>{% endif %}

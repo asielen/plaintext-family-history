@@ -24,7 +24,9 @@
 <a class="skip-link" href="#main">Skip to the page</a>
 {% if workbench %}{% include "workbench/_servebar.html" %}{% endif %}
 <header class="site-header">
-  <a class="home-link" href="{{ root_prefix }}/index.html">{{ site_title }}</a>
+  {#- The home page says the archive's name once: its h1 does when there
+      is no family line to head the page (`masthead_name` false). -#}
+  {% if masthead_name is not defined or masthead_name %}<a class="home-link" href="{{ root_prefix }}/index.html">{{ site_title }}</a>{% endif %}
   {#- The menu: seven entries at most, so it stays on one line on a laptop
       and two on a phone (docs/DESIGN.md, "Masthead"). The family map is
       reached from Places, events from "Stories & events", and Discoveries,

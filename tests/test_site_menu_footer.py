@@ -144,6 +144,17 @@ class StoriesAndEventsTests(_Site):
         self.assertIn('is-drawn', page)
         self.assertTrue((self.out_dir / 'assets' / 'placeholders' / f'{stem}.svg').is_file())
 
+    def test_a_lone_story_and_the_home_story_are_wide_cards(self):
+        # The mock-up's wide card (T7): the picture at the left, the words
+        # beside it, so one story does not leave two thirds of a row empty.
+        self.story('hunting')
+        self._run()
+        self.assertRegex(self._read('stories.html'), r'<ul class="pcards is-wide[" ]')
+        self.assertRegex(self._read('index.html'), r'<ul class="pcards is-wide home-story"')
+        self.story('wedding')
+        self._run()
+        self.assertNotRegex(self._read('stories.html'), r'<ul class="pcards is-wide[" ]')
+
     def test_a_short_list_has_no_filter_bar(self):
         self.story('hunting')
         self._run()
@@ -186,6 +197,64 @@ class DiscoveryCardTests(_Site):
         page = self._read('discoveries.html')
         self.assertLess(page.index('<h2 class="disc-year">2026</h2>'),
                         page.index('<h2 class="disc-year">2025</h2>'))
+
+    def test_an_undated_entry_comes_last(self):
+        self.discoveries('# Discoveries\n- 2025-03-01: First find.\n- 2026-07-03: Second find.\n'
+                         '- No date on this one: a note.\n')
+        self._run()
+        page = self._read('discoveries.html')
+        self.assertLess(page.index('Second find'), page.index('First find'))
+        self.assertLess(page.index('First find'), page.index('No date on this one'))
+
+    def test_a_withheld_person_reads_the_same_in_the_headline_and_the_links(self):
+        self.discoveries(f'# Discoveries\n- 2026-07-03: Found [[{LIVE}]]: a cousin. [[{LIVE}]]\n')
+        self._run()
+        card = re.search(r'<li class="disc-card">.*?</li>', self._read('discoveries.html'), re.S).group(0)
+        head = re.search(r'<h3 class="disc-head">(.*?)</h3>', card, re.S).group(1)
+        links = re.search(r'<p class="disc-links">See: (.*?)</p>', card, re.S).group(1)
+        self.assertNotIn('[', head)
+        self.assertIn(re.sub(r'<[^>]+>', '', links).strip(), re.sub(r'<[^>]+>', '', head))
+
+    def test_the_words_after_the_headline_start_with_a_capital(self):
+        self.discoveries('# Discoveries\n- 2026-07-03: Found the deed: the deed names him.\n')
+        self._run()
+        self.assertIn('The deed names him.', self._read('discoveries.html'))
+
+    def test_an_intro_under_the_title_sits_above_the_cards(self):
+        self.discoveries('# Discoveries\n\nWhat we found, as we found it.\n\n'
+                         '- 2026-07-03: Found the farm.\n- 2026-08-01: Found the church.\n')
+        self._run()
+        page = self._read('discoveries.html')
+        self.assertEqual(len(re.findall(r'<li class="disc-card">', page)), 2)
+        self.assertIn('What we found, as we found it.', page)
+        self.assertLess(page.index('What we found'), page.index('class="disc-card"'))
+
+
+class MapMenuTests(_Site):
+    def test_the_map_page_marks_places_in_the_menu(self):
+        self.conn.execute("INSERT INTO places(id, name, lat, lon) VALUES "
+                          "('l-aaaaaaaaaa', 'Fairview', 39.5, -95.1)")
+        self.conn.execute("UPDATE claims SET place_id = 'l-aaaaaaaaaa'")
+        self._run()
+        self.assertIn('<a href="./places.html" aria-current="page">Places</a>', self._read('map.html'))
+
+
+class FooterLayoutTests(unittest.TestCase):
+    """The footer's dots end a line and never start one (Z7), and the home
+    page prints without its controls."""
+
+    CSS = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+
+    def test_the_separator_follows_its_item(self):
+        self.assertNotIn('.footer-item + .footer-item::before', self.CSS)
+        self.assertRegex(self.CSS, r'\.footer-item:not\(:last-child\)::after\s*\{[^}]*content:\s*"\\00b7"')
+
+    def test_the_home_page_prints_without_its_controls(self):
+        start = self.CSS.index('@media print')
+        printed = self.CSS[start:]
+        for sel in ('.home-family-box', '[data-featured-another]', '.home-search'):
+            self.assertIn(sel, printed)
+        self.assertRegex(printed, r'\.home-graves img\s*\{[^}]*max-width:\s*46px')
 
 
 if __name__ == '__main__':

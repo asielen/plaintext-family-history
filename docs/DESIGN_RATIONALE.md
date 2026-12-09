@@ -805,3 +805,14 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 - **A drawn stand-in for an article with no scan.** It would look like a clipping and is not one.
 - **The filter bar on every list.** On the example's two events it was taller than the list.
+
+## 40. One title and each face once on the home page
+
+**The rule.** The home page shows one title: the family line (`hero.title`) as its h1 when there is one, with the archive's name in the masthead; else the archive's name as the h1, and the masthead leaves it out on that page only. A photograph shows once: a block lower down passes over a picture already used above it (compared by the original file, so a portrait and a small copy of the same scan count as one) and takes the next picture, or a drawing chosen by the name. "Recently added" says the month an item was added only when What's new is on.
+
+**Why.** The owner saw his archive's name twice at the top of the home page, six lines of the same words with a long name, and the same cabinet card of Thomas three times down the page. Each repeat pushes something new off the screen. The months in "Recently added" are the days the owner did his work, which the site shows only when he turns What's new on.
+
+**Rejected.**
+
+- **Hiding the repeated name with CSS.** A screen reader still reads it twice, and it prints.
+- **The family charm on every line with no portrait.** Three identical boxes read as "no picture"; a drawing per name tells the lines apart.

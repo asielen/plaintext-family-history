@@ -3821,6 +3821,29 @@ def _opening_lines(text: str, limit: int) -> str:
     return ' '.join(words[:limit]).rstrip(',;:') + '…'
 
 
+def _without_printed_headline(text: str, title: str) -> str:
+    """A transcription without the headline the paper printed over it, so
+    the home card does not show the article's title twice: the first line
+    is dropped when it is all capitals ("HOME FROM THE MARSH CREEK.") or
+    says the record's title again. Anything else is the article's own
+    opening and stays."""
+    lines = (text or '').split('\n')
+    first = next((i for i, ln in enumerate(lines) if ln.strip()), None)
+    if first is None:
+        return text or ''
+    line = lines[first].strip()
+    letters = [c for c in line if c.isalpha()]
+
+    def plain(s: str) -> str:
+        return ' '.join(re.sub(r'[^\w\s]', ' ', fold_accents(s).lower()).split())
+
+    shouting = len(letters) > 1 and all(c.isupper() for c in letters)
+    repeats = bool(plain(line)) and plain(title).startswith(plain(line))
+    if shouting or repeats:
+        return '\n'.join(lines[first + 1:])
+    return text
+
+
 def _settled_and_unchanged(src: Path, st: os.stat_result) -> bool:
     """Was `src` last modified long enough ago to trust its size and time
     (`_DERIVATIVE_SETTLE_SECONDS`), and is it still the file `st` described?
@@ -7810,6 +7833,7 @@ class _SiteBuilder:
         self._newspaper_stories_cache: dict[Path, list[dict]] = {}
         # Each story card's picture (`_story_picture`), worked out once.
         self._story_pictures: dict[str, tuple | None] = {}
+        self._derived_from: dict[str, str] = {}   # web picture -> its original (`_derive`)
         # The shared export reader's answer (`_lib.export_privacy`), read
         # once a build: it reads every person and source record, and four
         # pages ask (`_shared_export_privacy`). This builder's index and
@@ -10262,6 +10286,10 @@ class _SiteBuilder:
         scan that can never be made, never needs that second pass."""
         self._note_output(dest)
         self._note_external(src)
+        # Which original each web picture was made from, so the home page
+        # can tell that a portrait, a gallery tile and a story card are one
+        # photograph (`_picture_origin`).
+        self._derived_from[os.path.normcase(os.path.abspath(dest))] = os.path.normcase(os.path.abspath(src))
         cache = self.derivative_cache
         if cache is None:
             return _make_derivative(src, dest, max_px, crop)
@@ -13636,7 +13664,9 @@ class _SiteBuilder:
         note = (_journey_note(data['undated_total'], data['unplaced_total'])
                 if data['journeys'] else '')
         self._write_page(self.out_dir / 'map.html', 'map.html', {
-            'root_prefix': '.',
+            # The map lives under Places now (menu of seven), so Places is
+            # the item marked while she is on it.
+            'root_prefix': '.', 'nav_current': 'places',
             'map': {'data_json': self._markup(_json_for_script(payload)),
                     'groups': ordered, 'unmapped': data['unmapped'],
                     'has_journeys': bool(data['journeys']), 'journey_note': note,
@@ -19242,8 +19272,8 @@ class _SiteBuilder:
         standalone. A missing or empty file yields a plain "nothing logged yet"
         page rather than a broken link from the home teaser."""
         self._page_label = 'discoveries.html'
-        body, _entries = self._read_discoveries()
-        body = self._discovery_words(body)
+        raw, _entries = self._read_discoveries()
+        body = self._discovery_words(raw)
         page_dir = self.out_dir
         render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
         # An `![[S-id|Cap]]` in discoveries prose renders as a `<figure>` on the
@@ -19251,15 +19281,25 @@ class _SiteBuilder:
         embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
         # Each entry as a card (Z1), newest first, under its year once the
         # log spans more than one. A file with no recognisable entries (no
-        # `-` lines, no `##` sections) still shows as written.
-        # Cards only when every line he wrote belongs to an entry: a picture
-        # or a paragraph standing between entries would have no card to
-        # sit in, so such a file shows as written rather than lose it.
-        in_entries = sum(1 for chunk in self._discovery_entries
-                         for ln in chunk.split('\n') if ln.strip())
-        written = sum(1 for ln in body.split('\n') if ln.strip())
-        cards = (self._discovery_cards(self._discovery_entries, page_dir)
-                 if body and in_entries == written else [])
+        # `-` lines, no `##` sections) still shows as written. What he wrote
+        # above the first entry is his introduction, shown above the cards.
+        # Anything else outside an entry (a picture or a paragraph between
+        # two entries) would have no card to sit in, so then the whole file
+        # shows as written rather than lose it.
+        def lines_in(text: str) -> int:
+            return sum(1 for ln in text.split('\n') if ln.strip())
+
+        entries = self._discovery_entries
+        intro = ''
+        if entries:
+            at = raw.find(entries[0].split('\n', 1)[0])
+            intro = raw[:at].strip() if at > 0 else ''
+        in_entries = sum(lines_in(chunk) for chunk in entries)
+        cards = (self._discovery_cards(entries, page_dir)
+                 if body and in_entries + lines_in(intro) == lines_in(body) else [])
+        intro_html = (_prose_to_html(self._discovery_words(intro), render, embed,
+                                     drop_private=not self.linked, keep_event=self._event_public)
+                      if cards and intro else '')
         years: list[dict] = []
         for card in cards:
             if not years or years[-1]['year'] != card['year']:
@@ -19269,6 +19309,7 @@ class _SiteBuilder:
                                                          keep_event=self._event_public) if body else '')
         self._write_page(self.out_dir / 'discoveries.html', 'discoveries.html', {
             'content_html': self._markup(content_html) if content_html else None,
+            'intro_html': self._markup(intro_html) if intro_html else None,
             'years': years, 'by_year': len(years) > 1,
             'root_prefix': '.',
         })
@@ -19355,6 +19396,10 @@ class _SiteBuilder:
                     headline = first[:cut.start()]
                 body = (first[cut.end():] if cut else '') + ('\n' + '\n'.join(rest) if rest else '')
                 body = body.strip()
+                # The colon is now a line break, so the words after it open
+                # a sentence of their own.
+                if body[:1].islower():
+                    body = body[0].upper() + body[1:]
             record = thumb = tag = None
             for tok in links:
                 target, _disp = link_parts(*self._token_split(tok))
@@ -19366,7 +19411,9 @@ class _SiteBuilder:
                     break
             cards.append({
                 'date': date, 'year': year,
-                'headline': self._plain_line(headline.strip()) or '',
+                # Through the same renderer as the links line, so a withheld
+                # person reads the same in both.
+                'headline': self._markup(_inline_html(headline.strip(), render).strip()),
                 'body': (self._markup(_prose_to_html(body, render, embed, drop_private=not self.linked,
                                                      keep_event=self._event_public))
                          if body else None),
@@ -19375,7 +19422,8 @@ class _SiteBuilder:
                           if trail_links else None),
                 'thumb': thumb, 'tag': tag, 'record': record})
         cards.reverse()
-        return cards
+        # An entry with no day has no place among the dated ones: last.
+        return [c for c in cards if c['year']] + [c for c in cards if not c['year']]
 
     @staticmethod
     def _token_split(tok: str) -> tuple[str, str | None]:
@@ -22582,7 +22630,8 @@ class _SiteBuilder:
                 # The paper it was printed in (`newspaper:`), else, on a
                 # record from before that field, its `repository:`.
                 'where': self._paper_or_holder(sid),
-                'opening': _opening_lines(transcript['text'], _FEATURED_OPENING_WORDS),
+                'opening': _opening_lines(_without_printed_headline(transcript['text'], row['title'] or ''),
+                                          _FEATURED_OPENING_WORDS),
                 'words': words,
                 'sort': (str(row['date_min'] or '9999'), sid),
             })
@@ -22621,7 +22670,7 @@ class _SiteBuilder:
         row = self.source_meta.get(sid)
         return (self._plain_line(str(row['repository'] or '')) or '') if row is not None else ''
 
-    def _family_lines(self, page_dir: Path) -> list[dict]:
+    def _family_lines(self, page_dir: Path, used: set[str] | None = None) -> list[dict]:
         """"Start with a family line": the family names the site shows the
         most people under (`_HOME_FAMILY_LINES`), each with the places its
         people are most often found at (`_HOME_LINE_PLACES`) put in the order
@@ -22635,8 +22684,14 @@ class _SiteBuilder:
 
         Each card's picture (T3) is the chosen portrait of the earliest-born
         person in the line who has one (a person with no birth year comes
-        after those with one), so the card shows the line's oldest face; a
-        line with no portrait shows the family charm drawn large."""
+        after those with one), so the card shows the line's oldest face;
+        else the oldest photo in the galleries of the line's people (any
+        kind: a house, a wedding); else a drawing chosen by the name
+        (`story_standin`), so three lines with no picture do not show three
+        identical boxes. A picture already in `used` (one higher up the
+        home page) is passed over, and each one chosen is added to it, so
+        no face shows twice on the page."""
+        used = used if used is not None else set()
         home = self._home_seed()
         root = normalize_id(str(self.fha_config.get('root_person', '')))
 
@@ -22658,17 +22713,51 @@ class _SiteBuilder:
                                                 lid))[:_HOME_LINE_PLACES]
             top.sort(key=lambda lid: (ties[lid][1] is None, ties[lid][1] or 0,
                                       (self.place_names.get(lid) or '').lower(), lid))
-            pictured = sorted(
-                (pid for pid in grp['pids'] if self._profile_photo_file(pid) is not None),
-                key=lambda pid: (int(_search_year(self._vitals_cached(pid).get('birth')) or 9999),
-                                 pid))
             lines.append({'name': grp['display'], 'href': f'surnames/{grp["slug"]}.html',
                           'count': len(grp['pids']), 'first': first,
-                          'picture': (self._profile_photo_href(pictured[0], page_dir)
-                                      if pictured else None),
+                          **self._family_line_picture(grp, page_dir, used),
                           'places': [self.place_names.get(lid) or fmt_id_display(lid)
                                      for lid in top]})
         return lines
+
+    def _picture_origin(self, href: str | None, page_dir: Path) -> str | None:
+        """The original file behind a picture a page links (`href`), when
+        this build made it from one (`_derive`); else the linked file
+        itself. None for no picture. Two sizes of one photograph have the
+        same origin."""
+        if not href:
+            return None
+        path = os.path.normcase(os.path.abspath(page_dir / href))
+        return self._derived_from.get(path, path)
+
+    def _family_line_picture(self, grp: dict, page_dir: Path, used: set[str]) -> dict:
+        """The picture on one family line's card (`_family_lines`):
+        {'picture', 'drawn'}. Every candidate comes from a page the site
+        shows (a portrait by `_profile_photo_file`'s own gates, a photo from
+        a gallery of a person with a page), so none is withheld."""
+        oldest = sorted(grp['pids'], key=lambda pid: (
+            int(_search_year(self._vitals_cached(pid).get('birth')) or 9999), pid))
+        for pid in oldest:
+            if self._profile_photo_file(pid) is None:
+                continue
+            href = self._profile_photo_href(pid, page_dir)
+            origin = self._picture_origin(href, page_dir)
+            if href and origin not in used:
+                used.add(origin)
+                return {'picture': href, 'drawn': False}
+        galleries = self._galleries()
+        keys = sorted({k for pid in grp['pids'] if pid in galleries
+                       for k in galleries[pid]['keys']}, key=self._photo_sort_key)
+        rows = self._photo_page_groups()
+        for key in keys:
+            row = rows.get(key)
+            href = self._photo_thumb(row['path'], page_dir) if row is not None else None
+            origin = self._picture_origin(href, page_dir)
+            if href and origin not in used:
+                used.add(origin)
+                return {'picture': href, 'drawn': False}
+        return {'picture': self._drawn_picture_href(story_standin(grp['display']), page_dir),
+                'drawn': True}
 
     def _home_place_map(self, ranked: list[dict]) -> dict:
         """"By place" as a drawn map (`_drawn_map`): every place
@@ -22904,7 +22993,12 @@ class _SiteBuilder:
 
         # The ways in. Each is built from lists the site already shows, behind
         # the same gates, so none names or counts anyone a shared site leaves out.
-        family_lines = self._family_lines(page_dir)
+        # A face shows once on the page: the featured ancestor's portrait
+        # first, then each family line's, then the story card's.
+        featured_person = self._featured_person(page_dir)
+        used_pictures = ({self._picture_origin(featured_person['portrait'], page_dir)}
+                         if featured_person and featured_person['portrait'] else set())
+        family_lines = self._family_lines(page_dir, used_pictures)
         ranked_places = self._home_places_ranked()
         home_places = ranked_places[:_HOME_PLACES]
         periods = _period_bar([{'label': p['label'], 'href': p['file'], 'count': len(p['people'])}
@@ -22927,17 +23021,25 @@ class _SiteBuilder:
         # newspaper stories as record rows.
         story_slugs = [s for s, _v in self._sorted_stories()][:1]
         home_story = (self._story_cards(story_slugs, page_dir) or [None])[0]
+        if (home_story and home_story.get('picture') and not home_story['picture'].get('drawn')
+                and self._picture_origin(home_story['picture'].get('src'), page_dir) in used_pictures):
+            home_story['picture'] = {'src': self._drawn_picture_href(story_standin(story_slugs[0]), page_dir),
+                                     'drawn': True}
         news_rows = self._newspaper_rows(page_dir)
         news_rows = sorted(news_rows, key=lambda r: (r['year'] or '0000'), reverse=True)[:_HOME_STORIES]
         # "Recently added" (T8): the newest records, people and events from
         # What's new's own months, behind its gates, so nothing here is
-        # something the shared pages do not show.
+        # something the shared pages do not show. The month each was added
+        # is the owner's working calendar, so it shows only when he has
+        # turned What's new on; each line carries its kind's drawing.
         recent: list[dict] = []
         for month in self._whats_new(page_dir)[0]:
-            for label, key in (('Record', 'new_records'), ('Person', 'new_pages'),
-                               ('Event', 'new_events')):
+            for label, kind, key in (('Record', 'source', 'new_records'),
+                                     ('Person', 'person', 'new_pages'),
+                                     ('Event', 'event', 'new_events')):
                 for link in month[key]:
-                    recent.append({'label': label, 'html': link, 'when': month['label']})
+                    recent.append({'label': label, 'kind': kind, 'html': link,
+                                   'when': month['label'] if self.show_whats_new else ''})
         recent = recent[:_HOME_RECENT]
         # The discoveries in the foot (T8), newest first, as cards (Z1).
         discovery_cards = self._discovery_cards(entries[-_HOME_DISCOVERIES:], page_dir)
@@ -22958,13 +23060,16 @@ class _SiteBuilder:
             'intro': intro, 'intro_raw': intro_raw, 'hero': hero, 'root_prefix': '.',
             # The drawn curtain across the top of the home page.
             'curtain': self._symbol_href('curtain', page_dir),
-            'featured_person': self._featured_person(page_dir),
+            'featured_person': featured_person,
+            # One visible title (owner, 9 Dec): the family line heads the
+            # page when there is one and the masthead keeps the archive's
+            # name; else the h1 is the name and the masthead leaves it out.
+            'masthead_name': bool(hero_title),
             'featured_article': featured_articles[0] if featured_articles else None,
             'featured_articles': (self._markup(_json_for_script(featured_articles))
                                   if len(featured_articles) > 1 else None),
             'featured_min_words': self.featured_min_words,
             'family_lines': family_lines, 'home_places': home_places,
-            'family_charm': self._symbol_href('page-family', page_dir),
             'home_map': self._home_place_map(ranked_places),
             'place_count': len(self.place_pages), 'periods': periods,
             'examples': examples, 'family_of': family_of,
@@ -24856,7 +24961,8 @@ class _SiteBuilder:
                 'has_whats_new': self.show_whats_new,
                 # The search box in every page's header (base.html).
                 'show_search': self.show_search,
-                # The "Map" item in every page's menu, only when map.html is built.
+                # Whether map.html is built: the Places page and the home
+                # page link it (it is not in the menu of seven).
                 'has_map': self._map_data() is not None,
                 # Nav link to questions.html (base.html): only when this
                 # build writes that page and it lists a question, so the menu
@@ -24877,8 +24983,6 @@ class _SiteBuilder:
                 'has_related': self.show_search and self._related_page_built(),
                 # The "Stories & events" link: only when stories.html is built.
                 'has_stories': self._stories_page_built(),
-                # The footer's "Discoveries" link: only when the log has an
-                # entry, so it never opens on an empty page.
             }
             # Workbench chrome (serve only). base.html gates the serve bar, the
             # CSRF meta tag, the workbench assets, and the modal templates on

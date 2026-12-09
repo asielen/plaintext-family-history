@@ -332,10 +332,13 @@ main > :first-child, main > article > :first-child { margin-top: 0; }
                color: var(--muted); font-size: var(--text-sm); text-align: center; }
 .site-footer p { margin-left: auto; margin-right: auto; }
 .site-footer a { color: var(--muted); }
+/* One centred row (Z7). Each item carries the dot that follows it and
+   stays whole, so when the row wraps a dot ends a line and never starts
+   one. On a phone the closing sentence may break inside itself. */
 .footer-row { line-height: 2; }
 .footer-item { white-space: nowrap; }
-.footer-item + .footer-item::before { content: "\00b7"; padding: 0 0.6em 0 0.3em; }
-.footer-row .footer-note { white-space: normal; }
+.footer-item:not(:last-child)::after { content: "\00b7"; padding: 0 0.3em 0 0.6em; }
+@media (max-width: 40rem) { .footer-row .footer-note { white-space: normal; } }
 
 /* The page's kind ("newspaper", "wedding") under its title. */
 .ids { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
@@ -426,23 +429,28 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
   .featured-article { grid-template-columns: minmax(0, 1fr); }
   .featured-pic img { max-height: 14rem; }
 }
-/* "Or explore another way": the map takes the wide column, so its labels
-   read; the rest fill the grid beside and under it, and stack on a phone. */
+/* "Or explore another way": two columns that stack on a phone. The map
+   and the time bar fill the wide one, so the map's labels read; the chart
+   buttons, the graves and "Are you family?" stack in the narrow one, so
+   neither column leaves a blank block beside the other. */
 .home-ways { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4) var(--space-7); }
+.home-ways-main, .home-ways-side { display: grid; gap: var(--space-2); align-content: start; min-width: 0; }
 @media (min-width: 52rem) {
-  .home-ways { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .home-way-map, .home-way-time { grid-column: span 2; }
-  .home-family-box { grid-column: 1 / -1; }
-  .home-family-box .home-family-pick { max-width: 40rem; }
+  .home-ways { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .home-ways.is-one { grid-template-columns: minmax(0, 1fr); }
 }
+.home-way-map .drawn-map { max-width: none; }
+.home-way-time .period-bar li { min-width: 6rem; }
+.home-way-time .pb-label { white-space: nowrap; }
 .home-way h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
                border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
 /* By chart: four small buttons, each with a drawing of its chart. */
-ul.home-charts { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+ul.home-charts { list-style: none; padding: 0; margin: 0; display: grid;
+                 grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: var(--space-2); }
 .home-charts a { display: flex; align-items: center; gap: var(--space-2); min-height: 2.75rem; padding: 0 var(--space-3);
                  border: 1px solid var(--rule-strong); border-radius: var(--radius-md); color: var(--ink);
                  text-decoration: none; font-size: var(--text-sm); }
-.home-charts a > span { display: flex; align-items: center; gap: var(--space-2); }
+.home-charts a > span { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 .home-charts a:hover { border-color: var(--ink); }
 .home-charts .icon { width: 1.5rem; height: 1.5rem; flex: none; color: var(--accent, var(--link)); }
 .home-graves { display: flex; align-items: center; gap: var(--space-3); color: var(--ink); text-decoration: none; }
@@ -455,14 +463,24 @@ ul.home-charts { list-style: none; padding: 0; margin: 0; display: grid; grid-te
 .home-family-box p { margin: 0 0 var(--space-2); }
 .home-family-pick { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .home-family-pick .ctl-picker { flex: 1 1 8rem; width: auto; }
+.home-family-note { flex: 1 1 100%; margin: 0; min-height: 1.5em; }
 /* Stories: the first story as a wide card, the newest newspaper stories
    beside it. */
 .home-stories { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-5) var(--space-7);
                 align-items: start; }
 ul.pcards.home-story { margin: 0; grid-template-columns: minmax(0, 1fr); }
-.home-story .pcard-pic { aspect-ratio: 16 / 9; }
+.home-stories.is-one { grid-template-columns: minmax(0, 1fr); }
+.home-stories.is-one .home-news { max-width: var(--measure-prose); }
 .home-news h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: 0 0 var(--space-2); }
 @media (max-width: 48rem) { .home-stories { grid-template-columns: minmax(0, 1fr); } }
+/* The wide picture card (T7, the mock-up's story card): the picture at the
+   left, the words beside it; it stacks on a phone. */
+ul.pcards.is-wide { grid-template-columns: minmax(0, 1fr); max-width: 52rem; }
+@media (min-width: 36rem) {
+  ul.pcards.is-wide .pcard { flex-direction: row; }
+  ul.pcards.is-wide .pcard-pic { flex: 0 0 40%; aspect-ratio: 4 / 3; }
+  ul.pcards.is-wide .pcard-body { flex: 1 1 auto; align-self: center; }
+}
 /* The foot of the home page: three columns that stack on a phone. */
 .home-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--space-5) var(--space-7);
              margin-top: var(--space-7); }
@@ -470,6 +488,8 @@ ul.pcards.home-story { margin: 0; grid-template-columns: minmax(0, 1fr); }
 ul.home-recent { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
 ul.home-recent li { padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
 ul.home-recent small { display: block; color: var(--muted); font-size: var(--text-xs); }
+ul.home-recent li > span { display: flex; gap: var(--space-2); align-items: flex-start; }
+ul.home-recent .icon { flex: none; margin-top: 0.2em; color: var(--muted); }
 .home-foot .family-calendar-events { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
 .home-foot .family-calendar-events li { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-1) 0; }
 .cal-mark { flex: none; width: 1.4rem; height: 1.4rem; }
@@ -1196,6 +1216,14 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 }
 @media print {
   .page-symbol, .tl-mark, .home-curtain, .rrow-tag, .rrow-badge, .rrow-pic { display: none !important; }
+  /* The home page on paper: no search box, no pickers, no "Show another";
+     the graves drawing at its own size; a picture card's picture fills its
+     box or the card prints its words alone. */
+  .home-search, .home-examples, .home-family-box, [data-featured-another] { display: none !important; }
+  .home-graves img { width: 46px !important; max-width: 46px; height: auto !important; }
+  .home .pcard-pic { background: none; }
+  .home .pcard-pic > img { height: auto; max-height: 12rem; object-fit: contain; }
+  .home .pcard-pic.is-drawn > img { max-height: 6rem; }
   .fbar, .pager, .list-more, .list-empty .ctl { display: none !important; }
   /* No picture column on paper: the date, title and facts take the line. */
   .rrow { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
