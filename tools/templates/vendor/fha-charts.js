@@ -173,7 +173,7 @@
     // page's family tree); a Private card carries no colour.
     var sex = !priv && state.sexes ? (data.people[key] || {}).s : '';
     if (sex === 'm' || sex === 'f') { cls += ' chart-sex-' + sex; marks.sex = true; }
-    var label = priv ? 'Private' : data.people[key].n + (data.people[key].y ? ', ' + data.people[key].y : '');
+    var label = priv ? 'Private' : data.people[key].n + (data.people[key].y ? ', ' + wordYears(data.people[key].y) : '');
     return 'class="' + cls + '" data-id="' + esc(key) + '" tabindex="0" role="button" aria-label="' + esc(label) + '"';
   }
 
@@ -186,6 +186,9 @@
     if (state.links == null) return ['<g ' + attrs + '>', '</g>'];
     var p = data.people[key];
     attrs = attrs.replace(' tabindex="0" role="button"', '');
+    // The person whose page it is: their own box, no link to where the
+    // reader already is.
+    if (key === state.root) return ['<g ' + attrs + ' aria-current="page">', '</g>'];
     if (p && p.u && !isPrivate(data, key, state)) {
       return ['<a href="' + esc(state.links + p.u) + '" ' + attrs + '>', '</a>'];
     }
@@ -205,8 +208,10 @@
 
   /* The double line of a marriage from x1 to x2 at height y, its label
    * ("m. 1871") above it, and on the person page the small family group
-   * sheet symbol on it. Returns the markup and where the line to the
-   * children starts (below the lines, or below the symbol). */
+   * sheet symbol on it. Returns the lines' markup, the symbol's apart (a
+   * link, placed after the couple's boxes so the keyboard reaches it after
+   * them), and where the line to the children starts (below the lines, or
+   * below the symbol). */
   function marriageMark(x1, x2, y, label, opts) {
     opts = opts || {};
     var cls = 'chart-marriage' + (opts.dashed ? ' chart-marriage-step' : '') + (opts.guess ? ' chart-line-guess' : '');
@@ -218,22 +223,38 @@
       out += '<text class="chart-marriage-label" x="' + mid + '" y="' + (y - (opts.sheet ? 13 : 7)) + '" text-anchor="middle" font-size="10.5">' +
         esc(label) + '</text>';
     }
-    var below = y + 1.5;
+    var below = y + 1.5, sheet = '';
     if (opts.sheet) {
       // A small sheet of paper in a ring, on the line: it opens the
-      // couple's family group sheet.
-      out += '<a class="chart-sheet-link" href="' + esc(opts.sheet.href) + '" aria-label="' + esc(opts.sheet.title) + '">' +
+      // couple's family group sheet. An unseen larger circle under it gives
+      // a finger room to tap.
+      sheet = '<a class="chart-sheet-link" href="' + esc(opts.sheet.href) + '" aria-label="' + esc(opts.sheet.title) + '">' +
         '<title>' + esc(opts.sheet.title) + '</title>' +
-        '<circle cx="' + mid + '" cy="' + y + '" r="9"/>' +
+        '<circle class="chart-sheet-hit" cx="' + mid + '" cy="' + y + '" r="14"/>' +
+        '<circle class="chart-sheet-ring" cx="' + mid + '" cy="' + y + '" r="9"/>' +
         '<path d="M' + (mid - 3.5) + ' ' + (y - 4.5) + 'h7v9h-7zM' + (mid - 1.8) + ' ' + (y - 1.5) + 'h3.6M' +
         (mid - 1.8) + ' ' + (y + 1.2) + 'h3.6"/></a>';
       below = y + 9;
     }
-    return { svg: out, below: below };
+    return { svg: out, sheet: sheet, below: below };
   }
 
   function yearsOf(data, key, state) {
     return state.dates && !isPrivate(data, key, state) ? (data.people[key].y || '') : '';
+  }
+
+  /* A chart of plain pictures is one image to a screen reader; a person
+   * page's chart holds links to people's pages, so it is a group whose
+   * links the reader can reach. */
+  function svgRole(state) { return state.links != null ? 'group' : 'img'; }
+
+  /* Years in words for a box with room for them, as the person page says
+   * them: "1876 to 1914". A one-sided "b. 1840" or a spelled-out range
+   * ("b. 1918–1920, d. 1990") is left as it is; the fan keeps the short
+   * dash, its cells being narrow. */
+  function wordYears(y) {
+    y = String(y || '');
+    return /^[bd]\. /.test(y) ? y : y.replace('–', ' to ');
   }
 
   /* The fan: the start person at the hub and the ancestors in rings, over
@@ -352,7 +373,7 @@
         }
         var side = state.shade ? sideOf(n) : 0;
         if (side) marks.side = true;
-        var yrs = yearsOf(data, key, state);
+        var yrs = wordYears(yearsOf(data, key, state));
         var tags = nodeTags(data, key, state, (g === 0 ? 'chart-root' : '') + (side ? ' chart-side-' + side : ''),
           marks, { weak: s.weak[n], guess: s.guess[n] });
         out.push(tags[0] + rect +
@@ -362,7 +383,7 @@
       }
     }
     return '<svg class="family-chart chart-pedigree' + (state.shade ? ' chart-shaded' : '') + '" viewBox="0 0 ' +
-      W + ' ' + H + '" role="img" aria-label="Pedigree chart of ' + esc(nameOf(data, state.root, state)) + '">' +
+      W + ' ' + H + '" role="' + svgRole(state) + '" aria-label="Pedigree chart of ' + esc(nameOf(data, state.root, state)) + '">' +
       out.join('') + '</svg>';
   }
 
@@ -431,7 +452,7 @@
     var bw = DESC.bw, bh = DESC.bh, rh = DESC.rh, ind = DESC.ind, mw = DESC.mw;
     var lines = [], boxes = [], W = 0;
     function box(key, x, y, extra, flags, note) {
-      var yrs = yearsOf(data, key, state);
+      var yrs = wordYears(yearsOf(data, key, state));
       var tags = nodeTags(data, key, state, extra, marks, flags);
       note = note || '';
       // The name is shortened to fit, never the word for the tie.
@@ -449,6 +470,7 @@
         { guess: m.tie === 'h', sheet: owner === state.root && state.sheets ? state.sheets[m.key] : null });
       lines.push(mark.svg);
       box(m.key, x + bw + mw, y, 'chart-spouse', { guess: m.tie === 'h' });
+      if (mark.sheet) boxes.push(mark.sheet);
       W = Math.max(W, x + 2 * bw + mw + 10);
     }
     rows.forEach(function (row, i) {
@@ -470,7 +492,7 @@
     });
     var H = 20 + rows.length * rh;
     return '<svg class="family-chart chart-descendants' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 0 ' + Math.ceil(W) + ' ' + H +
-      '" role="img" aria-label="Descendants of ' + esc(nameOf(data, state.root, state)) + '">' + lines.join('') + boxes.join('') + '</svg>';
+      '" role="' + svgRole(state) + '" aria-label="Descendants of ' + esc(nameOf(data, state.root, state)) + '">' + lines.join('') + boxes.join('') + '</svg>';
   }
 
   /* The hourglass of a person page: the parents above the person, joined
@@ -496,6 +518,35 @@
    * `opts.width` is the room on the screen, `opts.step` false leaves the
    * step-family out. */
   var HG = { bw: 150, bh: 50, mw: 56, gap: 16, kgap: 24, up: 34, down: 34, drop: 12, rowGap: 24 };
+
+  /* Paper: the width of a printed page's text in CSS pixels (A4 or Letter
+   * with the site's 1.5cm margins), and the smallest the tree may be
+   * shrunk to fit it and still be read. Past that the page prints the
+   * family as the plain list the page carried before the drawing. */
+  var PRINT_WIDTH = 680, MIN_PRINT_SCALE = 0.8;
+
+  /* What a drawing of `width` CSS pixels shrinks to on paper. */
+  function printScale(width) { return Math.min(1, PRINT_WIDTH / Math.max(width, 1)); }
+
+  function svgWidth(svg) {
+    var m = /viewBox="0 0 ([\d.]+) /.exec(svg || '');
+    return m ? parseFloat(m[1]) : 0;
+  }
+
+  /* A view of the person page's tree drawn for the paper: at the paper's
+   * width, and when the hourglass is still too wide to read once shrunk to
+   * the page, without the step-family; null when even that is too wide
+   * (the page then prints its plain list). */
+  function paperView(cfg, view, step) {
+    var drawn = personView(cfg, view, PRINT_WIDTH, step);
+    if (printScale(svgWidth(drawn.svg)) >= MIN_PRINT_SCALE) return drawn;
+    if (view === 'hourglass' && step) {
+      drawn = personView(cfg, view, PRINT_WIDTH, false);
+      if (printScale(svgWidth(drawn.svg)) >= MIN_PRINT_SCALE) return drawn;
+    }
+    return null;
+  }
+
 
   function hgBox(b, x, y, marks) {
     var cls = 'chart-node';
@@ -542,26 +593,30 @@
 
   function hgBlockWidth(cols) { return cols * HG.bw + (cols - 1) * HG.gap; }
 
-  /* Children hung in rows of `cols` under the point (cx, from): a line down
-   * from there to a bar over each row, a short drop to each child. */
-  function hgKids(kids, cols, cx, from, top, dashed, marks, out) {
+  /* Children hung in rows of `cols`, the rows centred on `centre` (cx when
+   * not given), under the point (cx, from): a line down from there to a bar
+   * over each row, a short drop to each child. Each box goes into
+   * out.items with its place, for the reading order. */
+  function hgKids(kids, cols, cx, from, top, dashed, marks, out, centre) {
     var line = 'chart-line' + (dashed ? ' chart-line-step' : '');
+    var mid = centre == null ? cx : centre;
     var rows = Math.ceil(kids.length / cols);
     var lastBar = top - HG.drop;
     var left = Infinity, right = -Infinity, bottom = top;
     for (var r = 0; r < rows; r++) {
       var row = kids.slice(r * cols, (r + 1) * cols);
       var w = hgBlockWidth(row.length);
-      var x0 = cx - w / 2;
+      var x0 = mid - w / 2;
       var y = top + r * (HG.bh + HG.rowGap);
       var bar = y - HG.drop;
       lastBar = bar;
       var first = x0 + HG.bw / 2, last = x0 + w - HG.bw / 2;
-      out.lines.push('<path class="' + line + '" d="M' + Math.min(first, cx) + ' ' + bar + 'H' + Math.max(last, cx) + '"/>');
+      var tie = from != null ? cx : mid;
+      out.lines.push('<path class="' + line + '" d="M' + Math.min(first, tie) + ' ' + bar + 'H' + Math.max(last, tie) + '"/>');
       row.forEach(function (b, i) {
         var bx = x0 + i * (HG.bw + HG.gap);
         out.lines.push('<path class="' + line + '" d="M' + (bx + HG.bw / 2) + ' ' + bar + 'V' + y + '"/>');
-        out.boxes.push(hgBox(b, bx, y, marks));
+        out.items.push({ y: y, x: bx, svg: hgBox(b, bx, y, marks) });
       });
       left = Math.min(left, x0); right = Math.max(right, x0 + w); bottom = y + HG.bh;
     }
@@ -575,28 +630,39 @@
     var showStep = opts.step !== false;
     var keep = function (c) { return showStep || !c.stepfam; };
     var cells = (model.line || []).filter(keep);
-    var extra = (model.extra || []).filter(keep).filter(function (c) { return (c.children || []).length; });
     var parents = model.parents || [];
-    var out = { lines: [], boxes: [] };
+    var out = { lines: [], items: [] };
     var minX = Infinity, maxX = -Infinity, maxY = 0;
     function span(l, r, b) { minX = Math.min(minX, l); maxX = Math.max(maxX, r); maxY = Math.max(maxY, b); }
 
-    // Children with no marriage recorded hang from the person.
+    // The person's own children with no marriage recorded hang from the
+    // person, as in Descendants; the step-family groups the line has no
+    // place for sit under it with their words.
     var meKids = [];
+    var own = function (c) { return c.type === 'union' && c.kind === 'other'; };
     cells = cells.filter(function (c) {
       if (c.type === 'union' && c.kind !== 'marriage') { meKids = meKids.concat(c.children || []); return false; }
       return true;
     });
+    (model.extra || []).filter(keep).forEach(function (c) { if (own(c)) meKids = meKids.concat(c.children || []); });
+    var extra = (model.extra || []).filter(keep).filter(function (c) {
+      return !own(c) && (c.children || []).length;
+    });
     var groups = cells.filter(function (c) { return c.type === 'union' && (c.children || []).length; }).length +
       (meKids.length ? 1 : 0);
+    var meCols = meKids.length ? hgColumns(meKids.length, opts.width, groups) : 0;
+    var meHalf = meKids.length ? hgBlockWidth(meCols) / 2 : 0;
 
     // Left to right: each box its width, each marriage at least the
     // double line's, widened when its children would run into the
-    // children of the marriage before.
+    // children before them. The person's own children sit under the
+    // person, pushed to the left of the person's box when a marriage on
+    // the right has children of its own.
     var lineY = parents.length ? HG.bh + HG.up : 0;
     var kidsTop = lineY + HG.bh + HG.down;
-    var x = 0, prevRight = -Infinity, meAt = null;
-    var pos = cells.map(function (c) {
+    var x = 0, prevRight = -Infinity, meAt = null, meCentre = null;
+    var pos = [];
+    cells.forEach(function (c, i) {
       var p = { x: x, w: HG.bw };
       if (c.type === 'union') {
         p.w = HG.mw;
@@ -610,17 +676,39 @@
         }
       } else if (c.box && c.box.me) {
         meAt = p;
+        if (meKids.length) {
+          var next = cells[i + 1];
+          var rightKids = next && next.type === 'union' && (next.children || []).length;
+          // One row may sit to the left; several rows stay centred, so the
+          // line down to the next row runs between two boxes.
+          var oneRow = meKids.length <= meCols;
+          var centre = rightKids && oneRow ? Math.min(x + HG.bw / 2, x + HG.bw - meHalf) : x + HG.bw / 2;
+          var room = prevRight + HG.kgap - (centre - meHalf);
+          var before = pos[i - 1];
+          if (room > 0 && before && before.w != null && cells[i - 1].type === 'union') {
+            // Widen the marriage on the left: its middle moves half as far
+            // as the person does.
+            before.w += 2 * room;
+            x += 2 * room; p.x = x; centre += 2 * room;
+          }
+          meCentre = centre;
+          prevRight = centre + meHalf;
+        }
       }
       x += p.w;
-      return p;
+      pos.push(p);
     });
     if (!meAt) meAt = { x: 0, w: HG.bw };
     var meCx = meAt.x + HG.bw / 2;
+    if (meCentre == null) meCentre = meCx;
 
     if (parents.length) {
       var pw = parents.length * HG.bw + (parents.length - 1) * HG.mw;
       var px = meCx - pw / 2;
-      parents.forEach(function (b, i) { out.boxes.push(hgBox(b, px + i * (HG.bw + HG.mw), 0, marks)); });
+      parents.forEach(function (b, i) {
+        var bx = px + i * (HG.bw + HG.mw);
+        out.items.push({ y: 0, x: bx, svg: hgBox(b, bx, 0, marks) });
+      });
       var from = HG.bh;
       if (parents.length === 2) {
         var pm = marriageMark(px + HG.bw, px + HG.bw + HG.mw, HG.bh / 2, '', {});
@@ -634,7 +722,7 @@
     cells.forEach(function (c, i) {
       var p = pos[i];
       if (c.type === 'box') {
-        out.boxes.push(hgBox(c.box, p.x, lineY, marks));
+        out.items.push({ y: lineY, x: p.x, svg: hgBox(c.box, p.x, lineY, marks) });
         span(p.x, p.x + HG.bw, lineY + HG.bh);
         return;
       }
@@ -642,6 +730,8 @@
       var m = marriageMark(p.x, p.x + p.w, lineY + HG.bh / 2, c.short || '',
         { dashed: c.stepfam, title: c.label, sheet: c.sheet });
       out.lines.push(m.svg);
+      // The sheet's ring after the couple: just after the box on its right.
+      if (m.sheet) out.items.push({ y: lineY, x: p.x + p.w + 0.5, svg: m.sheet });
       var kids = c.children || [];
       if (kids.length) {
         var k = hgKids(kids, p.cols, cx, m.below, kidsTop, c.stepfam, marks, out);
@@ -654,11 +744,10 @@
       }
     });
     if (meKids.length) {
-      var mk = hgKids(meKids, hgColumns(meKids.length, opts.width, groups), meCx, lineY + HG.bh, kidsTop, false, marks, out);
+      var mk = hgKids(meKids, meCols, meCx, lineY + HG.bh, kidsTop, false, marks, out, meCentre);
       span(mk.left, mk.right, mk.bottom);
     }
 
-    // The groups the line has no place for, each under its own words.
     var y = maxY + 30;
     extra.forEach(function (c) {
       out.lines.push('<text class="chart-caption" x="' + meCx + '" y="' + y + '" text-anchor="middle" font-size="11">' +
@@ -671,9 +760,13 @@
     if (minX === Infinity) { minX = 0; maxX = HG.bw; }
     var pad = 12, top = 16;
     var W = Math.ceil(maxX - minX + 2 * pad), H = Math.ceil(maxY + top + pad);
+    // People in reading order, row by row and left to right, each
+    // marriage's sheet ring after its couple.
+    out.items.sort(function (a, b) { return a.y - b.y || a.x - b.x; });
     return '<svg class="family-chart chart-hourglass" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H +
       '" role="group" aria-label="' + esc('Family tree of ' + (model.name || '') + ': parents, marriages and children') + '">' +
-      '<g transform="translate(' + (pad - minX) + ' ' + top + ')">' + out.lines.join('') + out.boxes.join('') + '</g></svg>';
+      '<g transform="translate(' + (pad - minX) + ' ' + top + ')">' + out.lines.join('') +
+      out.items.map(function (it) { return it.svg; }).join('') + '</g></svg>';
   }
 
   /* The chart for the state, and what it drew (for the legend). */
@@ -694,6 +787,12 @@
   /* "Ancestors of Warren Hartley, 4 generations". */
   function chartTitle(data, state) {
     return TITLES[state.type] + ' ' + nameOf(data, state.root, state) + ', ' + state.gen + ' generations';
+  }
+
+  /* The words beside the Shade box: ancestors are shaded by the father's
+   * and mother's side, descendants (who have no sides) by man and woman. */
+  function shadeWords(type) {
+    return type === 'descendants' ? 'Shade men and women' : 'Shade by branch';
   }
 
   /* The legend names only what the chart drew. */
@@ -802,6 +901,7 @@
     birthParents: birthParents, childrenIndex: childrenIndex, sideOf: sideOf, fanSvg: fanSvg,
     pedigreeSvg: pedigreeSvg, descendantRows: descendantRows, descendantsSvg: descendantsSvg,
     hourglassSvg: hourglassSvg, personView: personView, personKey: personKey,
+    printScale: printScale, paperView: paperView, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE,
     draw: draw, chartTitle: chartTitle, legend: legend, selectionHtml: selectionHtml, tiles: tiles,
     printLines: printLines, tileLines: tileLines,
     slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords,
@@ -850,6 +950,8 @@
       Array.prototype.forEach.call(root.querySelectorAll('[data-chart-type]'), function (b) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-chart-type') === state.type));
       });
+      var shadeLabel = q('[data-chart-shade-label]');
+      if (shadeLabel) shadeLabel.textContent = shadeWords(state.type);
       Array.prototype.forEach.call(root.querySelectorAll('[data-chart-orient]'), function (b) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-chart-orient') === state.orient));
       });
@@ -975,8 +1077,11 @@
 
   /* A person page's Family section: this file arrives once the page's
    * words are on the screen (vendor/fha-site.js), and draws the view the
-   * reader picks. The browser keeps the file, so the next person page and
-   * the Charts page draw with no wait. */
+   * reader picks in place of the plain list the page carries until then
+   * (the room for the drawing is kept from the start, so nothing below
+   * moves). The browser keeps the file, so the next person page and the
+   * Charts page draw with no wait. For printing the tree is drawn again
+   * for the paper's width. */
   function personTree(root) {
     var holder = root.querySelector('script.ptree-data');
     var body = root.querySelector('[data-ptree-body]');
@@ -984,11 +1089,13 @@
     var cfg;
     if (!holder || !body || !keyLine) return;
     try { cfg = JSON.parse(holder.textContent); } catch (e) { return; }
+    var plain = body.innerHTML;
     var buttons = root.querySelectorAll('[data-ptree-view]');
     var stepBtn = root.querySelector('[data-ptree-step]');
     var view = cfg['default'];
     var step = true;
     var drawnWidth = 0;
+    var printing = false;
 
     function centre() {
       var me = body.querySelector('.chart-root');
@@ -997,9 +1104,7 @@
       body.scrollLeft += r.left - b.left - (body.clientWidth - r.width) / 2;
     }
 
-    function render() {
-      drawnWidth = body.clientWidth || 900;
-      var drawn = personView(cfg, view, drawnWidth, step);
+    function show(drawn) {
       body.innerHTML = drawn.svg;
       var svg = body.querySelector('svg');
       if (svg && !svg.getAttribute('width')) {
@@ -1007,6 +1112,12 @@
         if (vb.length === 4) { svg.setAttribute('width', vb[2]); svg.setAttribute('height', vb[3]); }
       }
       keyLine.textContent = drawn.key;
+      return svg;
+    }
+
+    function render() {
+      drawnWidth = body.clientWidth || 900;
+      show(personView(cfg, view, drawnWidth, step));
       Array.prototype.forEach.call(buttons, function (b) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-ptree-view') === view));
       });
@@ -1017,6 +1128,15 @@
       centre();
     }
 
+    function forPaper() {
+      printing = true;
+      var drawn = paperView(cfg, view, step);
+      if (drawn) { show(drawn); return; }
+      // Too wide to read once shrunk to the page: the plain list.
+      body.innerHTML = plain;
+      keyLine.textContent = '';
+    }
+
     Array.prototype.forEach.call(buttons, function (b) {
       b.addEventListener('click', function () { view = b.getAttribute('data-ptree-view'); render(); });
     });
@@ -1025,12 +1145,15 @@
     // when the screen's width changes by more than a little.
     var timer = null;
     global.addEventListener('resize', function () {
+      if (printing) return;
       if (timer) global.clearTimeout(timer);
       timer = global.setTimeout(function () {
         if (Math.abs((body.clientWidth || 0) - drawnWidth) > 40) render();
       }, 150);
     });
-    root.hidden = false;
+    global.addEventListener('beforeprint', forPaper);
+    global.addEventListener('afterprint', function () { printing = false; render(); });
+    root.classList.add('ptree-live');
     render();
   }
 

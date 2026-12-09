@@ -454,12 +454,17 @@
       drawn by the Charts page's own renderer (vendor/fha-charts.js) from
       the data under it. The renderer loads once the page's words are on
       the screen and the browser keeps it, so the words come no later and
-      the next page draws at once. Without script the Family sentences at
-      the top stand in, and the family group sheets are listed here. -#}
+      the next page draws at once. Until it draws, and with no script, the
+      family is a plain list in the room the drawing will take, with the
+      family group sheets; the room and the key line are kept from the
+      start, so nothing below moves when the drawing replaces the list. -#}
   {% set ft = person.family_tree %}
+  {%- macro plain_box(b) -%}
+  {%- if b.kind == 'private' %}Private{% elif b.url %}<a href="{{ b.url }}">{{ b.name }}</a>{% else %}{{ b.name }}{% endif -%}
+  {%- endmacro %}
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
-  <div class="ptree" data-ptree hidden>
+  <div class="ptree" data-ptree>
     {%- if ft.views | length > 1 or ft.stepfam %}
     <div class="ptree-tools">
       {%- if ft.views | length > 1 %}
@@ -472,13 +477,19 @@
       {%- endif %}
     </div>
     {%- endif %}
-    <div class="ptree-body" data-ptree-body></div>
-    <p class="note ptree-key" data-ptree-key></p>
+    <div class="ptree-body" data-ptree-body style="--ptree-h-phone: {{ ft.height_phone }}px; --ptree-h-wide: {{ ft.height_wide }}px">
+    <ul class="ptree-plain">
+      {%- for row in ft.plain %}
+      <li>{{ row.label }}{% if row.people %}: {% for b in row.people %}{{ plain_box(b) }}{% if not loop.last %} and {% endif %}{% endfor %}{% endif %}
+        {%- if row.children %}. Children: {% for b in row.children %}{{ plain_box(b) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}.
+        {%- if row.sheet %} <a href="{{ row.sheet.href }}" aria-label="{{ row.sheet.title }}">Family group sheet</a>{% endif %}</li>
+      {%- endfor %}
+    </ul>
+    </div>
+    <p class="note ptree-key" data-ptree-key>{{ ft.key }}</p>
     <script type="application/json" class="ptree-data">{{ ft.data_json | safe }}</script>
   </div>
-  {%- if person.family_groups %}
-  <noscript><p class="ftree-links">Family group sheet: {% for g in person.family_groups %}<a href="{{ g.href }}">with {{ g.spouse }}</a>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p></noscript>
-  {%- endif %}
+  <noscript><style>.ptree-tools, .ptree-key { display: none; } .ptree-body { min-height: 0 !important; }</style></noscript>
   {%- if has_charts %}
   <p class="ptree-charts"><a href="../charts.html#start={{ person.chart_id }}">Explore other charts &rarr;</a></p>
   {%- endif %}

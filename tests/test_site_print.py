@@ -235,11 +235,19 @@ class PrintSiteTests(unittest.TestCase):
 
     def test_a_wide_family_tree_is_scaled_to_the_paper(self):
         # A tree wider than the paper was cut at the right edge ("Har"). The
-        # tree is one drawing now, so on paper it shrinks to the sheet's width
-        # and its switch stays on the screen.
+        # tree is one drawing now: for printing it is drawn again for the
+        # paper's width (vendor/fha-charts.js, never below 0.8 of its size;
+        # test_site_family_tree checks that), then shrunk to the sheet, and
+        # its switch stays on the screen.
         css = STYLES.read_text(encoding='utf-8')
-        self.assertRegex(css, r'@media print \{ \.ptree-tools \{ display: none; \}\s*'
-                              r'\.ptree-body \{ overflow: visible;[^}]*\}\s*\.ptree-body svg \{ max-width: 100%; \}')
+        block = css[css.index('@media print { .ptree-tools'):]
+        block = block[:block.index('} }') + 3]
+        self.assertIn('.ptree-tools { display: none; }', block)
+        self.assertRegex(block, r'\.ptree-body \{ overflow: visible;[^}]*\}')
+        self.assertIn('.ptree-body svg { max-width: 100%; }', block)
+        js = (VENDOR / 'fha-charts.js').read_text(encoding='utf-8')
+        self.assertIn("addEventListener('beforeprint', forPaper)", js)
+        self.assertIn('MIN_PRINT_SCALE = 0.8', js)
         # Type stays full size on paper: no shrunken root.
         self.assertNotRegex(_print_block(css), r'(^|\s)html\s*\{[^}]*font-size')
 

@@ -4140,6 +4140,85 @@ def _age_at_death_text(dates: dict | None) -> str:
     return phrase if phrase.startswith('under') else f'aged {phrase}'
 
 
+# The person page's hourglass, as `vendor/fha-charts.js` (`HG`,
+# `hgColumns`, `hourglassSvg`) lays it out, for the room the page keeps for
+# it before the drawing arrives: a box's height, the gaps above and below
+# the line, the drop to a row of children and the gap between rows; and
+# the widths the drawing usually has on a phone and on a wider screen.
+_HG_BOX_W, _HG_BOX_H, _HG_GAP, _HG_UP, _HG_DOWN, _HG_DROP, _HG_ROW_GAP = 150, 50, 16, 34, 34, 12, 24
+_PTREE_PHONE_WIDTH, _PTREE_WIDE_WIDTH = 350, 900
+
+
+def _hg_columns(count: int, width: int, groups: int) -> int:
+    """`hgColumns` in vendor/fha-charts.js: how many children go across."""
+    across = max(2, (width + _HG_GAP) // (_HG_BOX_W + _HG_GAP))
+    cap = max(2, across // max(groups, 1))
+    if count <= cap:
+        return count
+    return max(2, cap - cap % 2)
+
+
+def _hourglass_height(model: dict, width: int) -> int:
+    """The height `hourglassSvg` draws `model` at for a screen `width`
+    wide, the step-family shown (as the page opens)."""
+    def rows(n: int, cols: int) -> int:
+        return -(-n // cols)
+
+    parents = model.get('parents') or []
+    line_y = _HG_BOX_H + _HG_UP if parents else 0
+    kids_top = line_y + _HG_BOX_H + _HG_DOWN
+    max_y = line_y + _HG_BOX_H
+    unions = [c for c in model.get('line') or [] if c['type'] == 'union']
+    me_kids = sum(len(c.get('children') or []) for c in unions if c.get('kind') != 'marriage')
+    me_kids += sum(len(c.get('children') or []) for c in model.get('extra') or []
+                   if c['type'] == 'union' and c.get('kind') == 'other')
+    marriages = [c for c in unions if c.get('kind') == 'marriage' and c.get('children')]
+    groups = len(marriages) + (1 if me_kids else 0)
+    step = _HG_BOX_H + _HG_ROW_GAP
+    for c in marriages:
+        n = len(c['children'])
+        bottom = kids_top + (rows(n, _hg_columns(n, width, groups)) - 1) * step + _HG_BOX_H
+        if c.get('stepfam') and c.get('caption'):
+            bottom += 20
+        max_y = max(max_y, bottom)
+    if me_kids:
+        max_y = max(max_y, kids_top + (rows(me_kids, _hg_columns(me_kids, width, groups)) - 1) * step
+                    + _HG_BOX_H)
+    y = max_y + 30
+    for c in model.get('extra') or []:
+        n = len(c.get('children') or [])
+        if c.get('kind') == 'other' or not n:
+            continue
+        bottom = y + 10 + _HG_DROP + (rows(n, _hg_columns(n, width, 1)) - 1) * step + _HG_BOX_H
+        max_y = max(max_y, bottom)
+        y = bottom + 30
+    return math.ceil(max_y + 16 + 12)
+
+
+def _hourglass_key(model: dict) -> str:
+    """`personKey` in vendor/fha-charts.js for the hourglass as the page
+    opens: the line under it that names the kinds of box it draws."""
+    boxes = list(model.get('parents') or [])
+    for c in [*(model.get('line') or []), *(model.get('extra') or [])]:
+        if c['type'] == 'box':
+            boxes.append(c['box'])
+        else:
+            boxes.extend(c.get('children') or [])
+    plain = [b for b in boxes if b['kind'] not in ('private', 'empty')]
+    out = []
+    if any(b.get('sex') in ('m', 'f') for b in plain):
+        out.append('Pale blue boxes are men and lilac boxes women.')
+    if any(b.get('step') for b in boxes):
+        out.append('A dashed box is a stepchild or a husband’s or wife’s other family.')
+    if any(b['kind'] == 'private' for b in boxes):
+        out.append('“Private” is a relative who is living, or whose living status is not known.')
+    if any(b['kind'] == 'empty' for b in boxes):
+        out.append('“Not recorded” is a parent or partner the records do not name yet.')
+    if any(b.get('hypothesis') for b in plain):
+        out.append('A dotted box is an unsourced guess, not yet backed by a record.')
+    return ' '.join(out)
+
+
 def _chart_lifespan(dates: dict | None, join: str) -> str:
     """'b<join>d', 'b. b', 'd. d' or '' from a {'birth', 'death'} map. When
     either date is a range ('1918–1920'), the two are spelled out as
@@ -14940,10 +15019,42 @@ class _SiteBuilder:
             # by husband's or wife's key, for the descendants' symbol.
             'sheets': {s: v for s, v in sheets.items()},
         }
+        model = payload['hourglass']
         return {'views': views, 'default': default,
                 'stepfam': bool(hourglass) and any(
                     c.get('stepfam') for c in [*hourglass['line'], *hourglass['extra']]),
-                'data_json': _json_for_script(payload)}
+                'data_json': _json_for_script(payload),
+                # Until the drawing arrives (and with no script, and on paper
+                # before it arrives) the section shows the family as a plain
+                # list in the room the drawing will take, its key already
+                # written, so nothing on the page moves when it is drawn.
+                'plain': self._tree_plain(parents, unions, sheets),
+                'height_phone': _hourglass_height(model, _PTREE_PHONE_WIDTH) if model else 0,
+                'height_wide': _hourglass_height(model, _PTREE_WIDE_WIDTH) if model else 0,
+                'key': _hourglass_key(model) if model else ''}
+
+    def _tree_plain(self, parents: list, unions: list, sheets: dict) -> list[dict]:
+        """The family as plain lines, for the Family section before (or
+        without) its drawing: the parents, each marriage with its children
+        and its family group sheet, and children with no marriage recorded.
+        Only the person's own family; boxes as the tree has them, so a
+        Private box reads "Private" and a person left out is not there.
+        [{'label', 'people': [box], 'children': [box], 'sheet'}]."""
+        out = []
+        shown = [b for b in parents if b['kind'] != 'empty']
+        if shown:
+            out.append({'label': 'Parents', 'people': shown, 'children': [], 'sheet': None})
+        for u in unions:
+            kids = [c['box'] for c in u['children'] if c['box']['kind'] != 'empty']
+            if u['kind'] == 'marriage':
+                spouse = u.get('spouse')
+                label = (u.get('label') or 'married')
+                out.append({'label': label[:1].upper() + label[1:],
+                            'people': [spouse] if spouse and spouse['kind'] != 'empty' else [],
+                            'children': kids, 'sheet': sheets.get(u.get('spouse_id'))})
+            elif u['kind'] == 'other' and kids:
+                out.append({'label': 'Children', 'people': kids, 'children': [], 'sheet': None})
+        return out
 
     def _tree_sheets(self, pid: str, page_dir: Path) -> dict[str, dict]:
         """{husband's or wife's id: {'href', 'title'}} for each of the
@@ -15089,10 +15200,11 @@ class _SiteBuilder:
         other marriage on a line of its own, its children dashed and
         captioned "Her stepchildren", and the other partner's box ("Not
         recorded" when the records do not name them). A middle spouse's
-        step-family, children whose other parent is not shown, and a
-        stepchild whose own parent is not among the shown spouses go in a
-        row of their own under the line, since a box in the line between
-        two marriages would read as one of them.
+        step-family and a stepchild whose own parent is not among the shown
+        spouses go in a row of their own under the line, since a box in the
+        line between two marriages would read as one of them. Children
+        whose other parent is not shown ('other') the renderer hangs from
+        the person.
 
         Returns {'parents', 'line', 'extra'}: the boxes and cells the
         renderer (`vendor/fha-charts.js` `hourglassSvg`) lays out; a cell

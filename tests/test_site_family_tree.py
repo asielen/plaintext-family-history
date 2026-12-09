@@ -168,15 +168,10 @@ class FamilyTreeTests(_TreeBase):
         hour = self._hour('p-1111111111')
         self.assertIn('sheet="Family group sheet: Louisa and Edwin"', hour)
         self.assertIn('sheet="Family group sheet: Louisa and Calvin"', hour)
-        # No line of words for the sheets, except for a reader with no script.
         tree = self._tree('p-1111111111')
-        self.assertNotIn('Family group sheet:', re.sub(r'<noscript>.*?</noscript>|<script.*?</script>',
-                                                       '', tree, flags=re.S))
         self.assertIn('<a href="../charts.html#start=p-1111111111">Explore other charts &rarr;</a>',
                       tree)
-        # The tree waits for its script, which loads first once the reader
-        # nears the Family section.
-        self.assertIn('<div class="ptree" data-ptree hidden>', tree)
+        # The tree's script loads first once the reader nears the section.
         lazy = re.findall(r'<script type="fha/lazy" data-src="[^"]*/vendor/([^"]+)" data-near="([^"]+)"', page)
         self.assertEqual(lazy[0], ('fha-charts.js', '.family-tree, .swarm, .person-map'))
 
@@ -788,6 +783,194 @@ class TwoMarriagesTests(_TreeBase):
         order = [hour.index(x) for x in ('Caleb Hartley', 'Chastina Reed', '<b me',
                                          'married 1871', 'Calvin Hartley', 'Margaret Cole')]
         self.assertEqual(order, sorted(order))
+
+
+class WhileTheTreeLoadsTests(_TreeBase):
+    """The audit of the drawn tree (Dec 2026): the Family section is never
+    blank, nothing moves when the drawing arrives, it prints readably, and
+    a keyboard or screen reader reaches every link in order."""
+
+    def _louisa(self):
+        FamilyTreeTests._louisa(self)
+
+    def test_the_section_shows_a_plain_list_with_the_sheets_until_the_drawing_arrives(self):
+        self._louisa()
+        self._run(linked=False)
+        tree = self._tree('p-1111111111')
+        # Never hidden: with script, without it, and on paper before it comes.
+        self.assertIn('<div class="ptree" data-ptree>', tree)
+        body = tree[tree.index('data-ptree-body'):tree.index('data-ptree-key')]
+        self.assertIn('Parents: <a href="p-8888888888.html">Abel Denton</a>', body)
+        self.assertIn('Married 1903, her second marriage: <a href="p-3333333333.html">Calvin Hartley</a>.'
+                      ' Children: <a href="p-5555555555.html">Ada Hartley</a>.', body)
+        # The family group sheets are reachable before the drawing too.
+        self.assertIn('<a href="../families/p-1111111111_p-3333333333.html" '
+                      'aria-label="Family group sheet: Louisa and Calvin">Family group sheet</a>', body)
+        # The stepson is the drawing's, not the plain list's.
+        self.assertNotIn('Warren', body)
+        self.assertNotIn('<noscript><p', tree)
+
+    def _room(self, pids):
+        # The page keeps exactly the drawing's height on a phone and on a
+        # wide screen, and the key line already says what the drawing's will.
+        for pid in pids:
+            page = self._page(pid)
+            m = re.search(r'--ptree-h-phone: (\d+)px; --ptree-h-wide: (\d+)px', page)
+            self.assertIsNotNone(m, pid)
+            for width, want in ((350, m.group(1)), (900, m.group(2))):
+                svg = draw(page, 'hourglass', width=width)['svg']
+                self.assertEqual(re.search(r' height="(\d+)"', svg).group(1), want, (pid, width))
+            key = re.search(r'data-ptree-key>([^<]*)</p>', page).group(1)
+            self.assertEqual(key, draw(page, 'hourglass')['key'], pid)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_room_and_the_key_are_kept_for_the_drawing(self):
+        self._louisa()
+        self._run(linked=False)
+        self._room(['p-1111111111', 'p-3333333333', 'p-4444444444'])
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_room_is_kept_for_a_big_family_too(self):
+        TwoMarriagesTests._family(self)
+        self._run(linked=False)
+        T = TwoMarriagesTests
+        self._room([T.IDA, T.HAROLD, T.SUSAN, T.PAUL])
+
+    def test_the_room_is_kept_by_the_stylesheet_and_not_on_paper(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertIn('min-height: calc(var(--ptree-h-phone, 0px)', css)
+        self.assertRegex(css, r'@media \(min-width: 48rem\) \{\s*\.ptree-body \{ min-height: calc\(var\(--ptree-h-wide')
+        self.assertRegex(css, r'@media print \{[^@]*\.ptree-body \{[^}]*min-height: 0;')
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_a_wide_tree_is_drawn_again_for_the_paper(self):
+        # Harold's hourglass from a wide window came out at about 8px text.
+        # For printing the tree is drawn for the paper's width; past the
+        # smallest readable scale the plain list prints instead.
+        js = CHARTS_JS.read_text(encoding='utf-8')
+        tree = js[js.index('function personTree'):]
+        self.assertIn("addEventListener('beforeprint', forPaper)", tree)
+        self.assertIn("addEventListener('afterprint'", tree)
+        self.assertIn('paperView(cfg, view, step)', tree)
+        self.assertIn('body.innerHTML = plain;', tree)
+        got = json.loads(subprocess.run(
+            ['node', '-e', 'const C = require(process.argv[1]);'
+             'process.stdout.write(JSON.stringify([C.PRINT_WIDTH, C.MIN_PRINT_SCALE, C.printScale(1360), C.printScale(500)]))',
+             str(CHARTS_JS)], capture_output=True, text=True).stdout)
+        self.assertEqual(got, [680, 0.8, 0.5, 1])
+        # Every view of Ida's family prints at a readable size: drawn for the
+        # paper, and Ida's own hourglass without the step-family it has no
+        # room for.
+        TwoMarriagesTests._family(self)
+        self._run(linked=False)
+        script = ('const C = require(process.argv[1]); const cfg = JSON.parse(process.argv[2]);'
+                  'process.stdout.write(JSON.stringify(["ancestors", "hourglass", "descendants"].map(v => {'
+                  ' const d = C.paperView(cfg, v, true); if (!d) return null;'
+                  ' const w = +/viewBox="0 0 ([\\d.]+) /.exec(d.svg)[1];'
+                  ' return [C.printScale(w), d.svg.includes("Terry")]; })))')
+        for pid, terry in ((TwoMarriagesTests.IDA, False), (TwoMarriagesTests.HAROLD, True)):
+            data = _DATA.search(self._page(pid)).group(1)
+            got = json.loads(subprocess.run(['node', '-e', script, str(CHARTS_JS), data],
+                                            capture_output=True, text=True, encoding='utf-8').stdout)
+            hourglass = got[1]
+            self.assertIsNotNone(hourglass, pid)
+            self.assertGreaterEqual(hourglass[0], 0.8, pid)
+            self.assertEqual(hourglass[1], terry, pid)   # Terry is Ida's stepchild, Harold's son
+            for drawn in got:
+                if drawn:
+                    self.assertGreaterEqual(drawn[0], 0.8, pid)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_every_view_with_links_is_a_group_and_the_person_is_not_a_link(self):
+        TwoMarriagesTests._family(self)
+        self._seed_person('p-0100000000', 'Ida Father', surname='Castle')
+        self._parent(TwoMarriagesTests.IDA, 'p-0100000000')
+        self._run(linked=False)
+        page = self._page(TwoMarriagesTests.IDA)
+        for view in ('ancestors', 'hourglass', 'descendants'):
+            with self.subTest(view):
+                svg = draw(page, view)['svg']
+                self.assertRegex(svg, r'^<svg [^>]*role="group"')
+                self.assertNotIn(f'{TwoMarriagesTests.IDA}.html', svg)
+                self.assertRegex(svg, r'<g class="chart-node[^"]*chart-root[^"]*"[^>]*aria-current="page"')
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_sheet_ring_is_easy_to_tap_and_comes_after_its_couple(self):
+        self._louisa()
+        self._run(linked=False)
+        svg = draw(self._page('p-1111111111'), 'hourglass')['svg']
+        self.assertRegex(svg, r'<circle class="chart-sheet-hit" cx="[\d.]+" cy="[\d.]+" r="14"/>'
+                              r'<circle class="chart-sheet-ring" cx="[\d.]+" cy="[\d.]+" r="9"/>')
+        # Reading order: Edwin, Louisa, the ring of their marriage, Calvin,
+        # the ring of theirs.
+        order = [svg.index(x) for x in ('aria-label="Edwin Pryor', 'aria-current="page"',
+                                        'aria-label="Family group sheet: Louisa and Edwin"',
+                                        'aria-label="Calvin Hartley',
+                                        'aria-label="Family group sheet: Louisa and Calvin"')]
+        self.assertEqual(order, sorted(order))
+        # The children come after the line they hang from.
+        self.assertLess(order[-1], svg.index('aria-label="Ada Hartley'))
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_other_children_row_has_no_bar_tying_it_to_one_parent(self):
+        # Harold's children by a wife the records do not name hung in a
+        # captioned row under the line, with a bar tied to no one. They hang
+        # from Harold himself, as in Descendants, with no caption.
+        TwoMarriagesTests._family(self)
+        self._run(linked=False)
+        svg = draw(self._page(TwoMarriagesTests.HAROLD), 'hourglass', width=900)['svg']
+        self.assertNotIn('His other children', svg)
+        me = re.search(r'<g class="chart-node[^"]*chart-root[^"]*" aria-current="page"><rect x="([\d.-]+)" '
+                       r'y="([\d.-]+)" width="(\d+)" height="(\d+)"', svg)
+        cx = float(me.group(1)) + float(me.group(3)) / 2
+        bottom = float(me.group(2)) + float(me.group(4))
+        stems = re.findall(r'class="chart-line" d="M([\d.-]+) ([\d.-]+)V', svg)
+        self.assertIn((cx, bottom), [(float(a), float(b)) for a, b in stems])
+        # Every bar reaches a child's drop: none hangs in the air.
+        drops = {float(x) for x, _ in re.findall(r'class="chart-line" d="M([\d.-]+) ([\d.-]+)V', svg)}
+        for x1, x2 in re.findall(r'class="chart-line" d="M([\d.-]+) [\d.-]+H([\d.-]+)"', svg):
+            self.assertTrue({float(x1), float(x2)} & drops, (x1, x2))
+        # No line runs through a box, at any width (the paper's too), so no
+        # child seems to hang from a brother.
+        page = self._page(TwoMarriagesTests.HAROLD)
+        for width in (350, 680, 900, 1200):
+            for step in (True, False):
+                svg = draw(page, 'hourglass', step=step, width=width)['svg']
+                boxes = [tuple(map(float, b)) for b in re.findall(
+                    r'<rect x="([\d.-]+)" y="([\d.-]+)" width="(\d+)" height="(\d+)"', svg)]
+                for x, y1, y2 in re.findall(r'class="chart-line[^"]*" d="M([\d.-]+) ([\d.-]+)V([\d.-]+)"', svg):
+                    x, y1, y2 = float(x), float(y1), float(y2)
+                    for bx, by, bw, bh in boxes:
+                        crosses = bx < x < bx + bw and min(y1, y2) < by + 1 and max(y1, y2) > by + bh - 1
+                        self.assertFalse(crosses, (width, step, x, y1, y2, bx, by))
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_years_read_the_same_in_every_view(self):
+        TwoMarriagesTests._family(self)
+        self._seed_person('p-0100000000', 'Ida Father', surname='Castle')
+        self._parent(TwoMarriagesTests.IDA, 'p-0100000000')
+        TwoMarriagesTests._dated(self, 'p-0100000000', 'birth', '1850')
+        TwoMarriagesTests._dated(self, 'p-0100000000', 'death', '1920')
+        self._run(linked=False)
+        page = self._page(TwoMarriagesTests.IDA)
+        self.assertIn('1850 to 1920', draw(page, 'ancestors')['svg'])
+        self.assertIn('1850 to 1920', flat_hourglass(tree_data(page)['hourglass']))
+        self.assertNotIn('1850–1920', draw(page, 'ancestors')['svg'])
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_the_shade_box_says_what_it_shades(self):
+        got = json.loads(subprocess.run(
+            ['node', '-e', 'const C = require(process.argv[1]);'
+             'process.stdout.write(JSON.stringify(["fan", "pedigree", "descendants"].map(C.shadeWords)))',
+             str(CHARTS_JS)], capture_output=True, text=True).stdout)
+        self.assertEqual(got, ['Shade by branch', 'Shade by branch', 'Shade men and women'])
+        html = (ROOT / 'tools' / 'templates' / 'charts.html').read_text(encoding='utf-8')
+        self.assertIn('<span data-chart-shade-label>Shade by branch</span>', html)
+
+
+# The worked example's people, for the fixtures borrowed above.
+for _name in [n for n in vars(TwoMarriagesTests) if n.isupper()]:
+    setattr(WhileTheTreeLoadsTests, _name, getattr(TwoMarriagesTests, _name))
 
 
 if __name__ == '__main__':
