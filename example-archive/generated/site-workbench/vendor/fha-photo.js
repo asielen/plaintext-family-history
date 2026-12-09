@@ -64,17 +64,8 @@
     if (!root) return;
     root.addEventListener('fha:viewer', function (ev) { lit(ev.detail.index); });
     lit(1);
-    // A side named under "Written on it" shows in the picture above.
-    page.querySelectorAll('[data-written] [data-viewer-show]').forEach(function (a) {
-      a.addEventListener('click', function (ev) {
-        var api = root.__fhaViewer || (window.FhaViewer && window.FhaViewer.setup(root));
-        if (!api || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return;
-        ev.preventDefault();
-        api.show(parseInt(a.getAttribute('data-viewer-show'), 10));
-        var stage = root.querySelector('[data-viewer-stage]');
-        if (stage && stage.scrollIntoView) stage.scrollIntoView({ block: 'nearest' });
-      });
-    });
+    // A side's name under "Written on it" is a `data-viewer-show` link:
+    // the viewer shows that side.
   }
 
   function setup(page) {

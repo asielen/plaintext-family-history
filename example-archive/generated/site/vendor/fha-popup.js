@@ -5,9 +5,12 @@
  * through the list it was opened from, and beside it a panel: where it sits
  * in that list, its caption and date, one button to the photo's own page,
  * its versions as buttons, the people in it and where it was taken.
- * Previous, Next and Close are icon buttons; the left and right arrow keys
- * move, Escape closes, focus stays inside while it is open and goes back
- * to the thumbnail after.
+ * Previous, Next and Close are icon buttons in a bar that stays put (at
+ * the top on a phone) whichever photo is shown; the left and right arrow
+ * keys move, Escape closes, focus stays inside while it is open and goes
+ * back to the thumbnail after. Opening it adds a step to the browser's
+ * history, so the phone's Back button closes it rather than leaving the
+ * page; closing it any other way takes that step off again.
  *
  * Two ways to open it:
  *
@@ -70,7 +73,8 @@
    * (tabindex -1) and takes it on open, so opening the last photo never
    * focuses a button about to be disabled; a button about to be disabled
    * hands focus to the pop-up first. */
-  function popup(doc) {
+  function popup(doc, win) {
+    var hist = win && win.history && win.history.pushState ? win.history : null;
     function el(tag, cls, text) {
       var node = doc.createElement(tag);
       if (cls) node.className = cls;
@@ -125,7 +129,7 @@
     sheet.appendChild(stage);
 
     var panel = el('div', 'popup-panel');
-    var bar = el('div', 'popup-bar');
+    var bar = el('div', 'popup-bar');   // a child of the sheet, so it never moves
     var where = el('p', 'popup-where');
     var tools = el('span', 'popup-tools');
     var prev = iconButton('prev', 'Previous photo', 'ib');
@@ -134,7 +138,7 @@
     [prev, next, close].forEach(function (b) { tools.appendChild(b); });
     bar.appendChild(where);
     bar.appendChild(tools);
-    panel.appendChild(bar);
+    sheet.insertBefore ? sheet.insertBefore(bar, stage) : sheet.appendChild(bar);
     var title = el('h2', 'popup-title');
     title.setAttribute('id', 'fha-popup-title');
     var date = el('p', 'popup-date');
@@ -150,7 +154,7 @@
 
     var list = function () { return []; };
     var opts = {};
-    var at = -1, version = 0, opener = null;
+    var at = -1, version = 0, opener = null, pushed = false;
 
     function rows() { return list() || []; }
     function disable(button, off) {
@@ -249,17 +253,33 @@
       at = i;
       version = 0;
       opener = from || null;
+      var wasOpen = !box.hidden;
       box.hidden = false;
       if (doc.body.classList) doc.body.classList.add('popup-open');
       show();
       box.focus();
       doc.addEventListener('keydown', onKey);
+      if (hist && !wasOpen && !pushed) {
+        try { hist.pushState({ fhaPopup: true }, ''); pushed = true; } catch (e) { pushed = false; }
+      }
     }
-    function shut() {
+    /* Close. `fromHistory`: the reader went Back, which took the step off
+     * already; any other close takes it off itself. */
+    function shut(fromHistory) {
+      if (box.hidden) return;
       box.hidden = true;
       if (doc.body.classList) doc.body.classList.remove('popup-open');
       doc.removeEventListener('keydown', onKey);
+      if (pushed) {
+        pushed = false;
+        if (fromHistory !== true && hist) hist.back();
+      }
       if (opener && opener.focus) opener.focus();
+    }
+    if (win && win.addEventListener) {
+      win.addEventListener('popstate', function () {
+        if (!box.hidden && pushed) { pushed = false; shut(true); }
+      });
     }
     function step(d) {
       var n = at + d;
@@ -272,11 +292,13 @@
     next.addEventListener('click', function () { step(1); });
     back.addEventListener('click', function () { step(-1); });
     fwd.addEventListener('click', function () { step(1); });
-    close.addEventListener('click', shut);
+    close.addEventListener('click', function () { shut(); });
     box.addEventListener('click', function (ev) { if (ev.target === box) shut(); });
     return {
-      open: openAt, close: shut, box: box,
-      state: function () { return { at: at, version: version, open: !box.hidden, href: open.href }; }
+      open: openAt, close: function () { shut(); }, box: box,
+      state: function () {
+        return { at: at, version: version, open: !box.hidden, href: open.href, inHistory: pushed };
+      }
     };
   }
 
@@ -287,7 +309,7 @@
 
   var shared = null;
   function instance() {
-    if (!shared) shared = popup(document);
+    if (!shared) shared = popup(document, window);
     return shared;
   }
 
