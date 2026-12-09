@@ -1210,7 +1210,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "6625489c3572b747ffa9e6b97e83b5b0a7fb41009d9c1e10c9de2c5c16801901",
+      "sha256": "44e582d3a314d29fcdc9bfb06d2293ef3d92139dc6548c5327eacb1ab361a8c4",
       "spec_version": "2.69",
       "src": "docs/DESIGN.md"
     },
