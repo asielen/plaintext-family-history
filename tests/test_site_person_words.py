@@ -77,11 +77,11 @@ class WordingTests(unittest.TestCase):
                          ('at', '214 North 5th Street'))
         self.assertIsNone(lived_at_words('Census household'))
 
-    def test_periods_hold_only_the_lines_that_happened_there(self):
-        # A line sits in a place's box only when it happened there, within
-        # the place's years; another place, or none, sits outside every box;
-        # a place with no line of its own is an empty box where its years
-        # fall; an undated line is in no period.
+    def test_periods_are_stays_at_a_home(self):
+        # A box is a period of living somewhere. A line at a home sits in
+        # its box within its years; a line with no place sits in the box
+        # whose years hold it; a home no line falls in is a plain line
+        # (`home_line`), never an empty box; an undated line is in no period.
         entries = [{'year': 1840, 'n': 1, 'place_key': 'new york'},
                    {'year': 1871, 'n': 2, 'place_key': 'fairview'},
                    {'year': 1880, 'n': 3, 'place_key': None},
@@ -91,9 +91,9 @@ class WordingTests(unittest.TestCase):
         spans = [{'key': 'easton', 'label': 'Easton', 'lo': 1850, 'hi': 1850},
                  {'key': 'fairview', 'label': 'Fairview', 'lo': 1871, 'hi': 1885}]
         got = [([e['n'] for e in p['entries']], p['span']['label'] if p['span'] else None)
-               for p in timeline_periods(entries, spans)]
-        self.assertEqual(got, [([1], None), ([], 'Easton'), ([2], 'Fairview'), ([3], None),
-                               ([4], 'Fairview'), ([5], None)])
+               for p in timeline_periods(entries, spans,
+                                         lambda h: {'year': h['lo'], 'n': h['label']})]
+        self.assertEqual(got, [([1, 'Easton'], None), ([2, 3, 4], 'Fairview'), ([5], None)])
 
     def test_a_sentence_that_says_more_keeps_its_words(self):
         # A cause of death is not dropped for the short line, so two records
@@ -204,6 +204,19 @@ class PersonPageWordsTests(_Base):
         messages = result['messages']
         self.assertTrue(any('brick-wall' in m and 'research status' in m for m in messages),
                         messages)
+
+    def test_only_the_listed_status_words_are_held_back(self):
+        # A hyphen does not make a tag research status: only the fixed
+        # list (site.RESEARCH_STATUS_TAGS) is held back.
+        self.assertFalse(site._is_status_tag('civil-war-veteran'))
+        self.assertFalse(site._is_status_tag('odd-fellow'))
+        for tag in ('brick-wall', 'Brick Wall', 'todo', 'needs-review', 'priority'):
+            self.assertTrue(site._is_status_tag(tag), tag)
+        self._family(tom_extra='tags: [civil-war-veteran, brick-wall]\n')
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        self.assertIn('civil-war-veteran', page)
+        self.assertTrue((self.out_dir / 'tags' / 'civil-war-veteran.html').exists())
 
     def test_the_workbench_keeps_undated_lines(self):
         self._family()

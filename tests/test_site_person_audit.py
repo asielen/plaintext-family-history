@@ -309,19 +309,54 @@ class PlaceWordsTests(unittest.TestCase):
         for written in ('Fairview Cemetery', "St. Mark's Churchyard", 'North Fairview'):
             self.assertFalse(site._same_town_words(written, 'Fairview'), written)
 
-    def test_two_places_with_no_lines_are_two_empty_boxes(self):
+    def test_a_home_with_no_lines_is_a_plain_line_never_an_empty_box(self):
+        # (d) Thomas's 1850 Easton census makes no line of its own.
         spans = [{'key': 'a', 'lo': 1850, 'hi': 1850}, {'key': 'b', 'lo': 1860, 'hi': 1860}]
-        out = site.timeline_periods([], spans)
-        self.assertEqual([p['span']['key'] for p in out], ['a', 'b'])
+        out = site.timeline_periods([], spans, lambda h: {'year': h['lo'], 'n': h['key']})
+        self.assertEqual([([e['n'] for e in p['entries']], p['span']) for p in out],
+                         [(['a', 'b'], None)])
+        self.assertEqual(site.timeline_periods([], spans), [])
 
-    def test_a_place_left_and_come_back_to_gives_each_box_its_years(self):
+    def _boxes(self, entries, spans):
+        return [([e['n'] for e in p['entries']], p['lo'], p['hi'])
+                for p in site.timeline_periods(entries, spans)]
+
+    def test_a_line_with_no_place_sits_in_the_home_it_falls_in(self):
+        # (b) and (e): Ethel's one line, from the census naming her parents.
+        spans = [{'key': 'f', 'lo': 1880, 'hi': 1880}]
+        self.assertEqual(self._boxes([{'year': 1880, 'n': 1, 'place_key': None}], spans),
+                         [([1], 1880, 1880)])
+
+    def test_a_trip_during_a_stay_does_not_split_its_box(self):
+        # (c) Thomas: Fairview 1871 to 85, with the 1880 census family
+        # lines, the 1882 lodge and the 1883 hunt inside.
         spans = [{'key': 'f', 'lo': 1871, 'hi': 1885}]
-        entries = [{'year': 1871, 'place_key': 'f'}, {'year': 1880, 'place_key': 'f'},
-                   {'year': 1883, 'place_key': 'm'}, {'year': 1885, 'place_key': 'f'}]
-        out = site.timeline_periods(entries, spans)
-        self.assertEqual([(p['lo'], p['hi']) for p in out],
-                         [(1871, 1880), (None, None), (1885, 1885)])
+        entries = [{'year': 1871, 'n': 1, 'place_key': 'f'}, {'year': 1880, 'n': 2, 'place_key': None},
+                   {'year': 1883, 'n': 3, 'place_key': 'marsh creek'},
+                   {'year': 1885, 'n': 4, 'place_key': 'f'}]
+        self.assertEqual(self._boxes(entries, spans), [([1, 2, 3, 4], 1871, 1885)])
 
+    def test_two_stays_with_nothing_between_are_one_box(self):
+        # (b), (c): a line with no place between two stays at one home.
+        spans = [{'key': 'f', 'lo': 1871, 'hi': 1875}, {'key': 'f', 'lo': 1900, 'hi': 1905}]
+        entries = [{'year': 1871, 'n': 1, 'place_key': 'f'}, {'year': 1890, 'n': 2, 'place_key': None},
+                   {'year': 1905, 'n': 3, 'place_key': 'f'}]
+        self.assertEqual(self._boxes(entries, spans), [([1, 2, 3], 1871, 1905)])
+
+    def test_a_line_at_another_place_keeps_two_stays_apart(self):
+        # (a) James: the 1977 Manhattan degree between Fairview in 1955 and
+        # 1978 to 2012 sits outside, and the Fairview funeral after the
+        # Topeka death sits outside the Topeka box.
+        spans = [{'key': 'f', 'lo': 1955, 'hi': 1955}, {'key': 'f', 'lo': 1978, 'hi': 2012},
+                 {'key': 't', 'lo': 2015, 'hi': 2015}]
+        entries = [{'year': 1955, 'n': 1, 'place_key': 'f'},
+                   {'year': 1977, 'n': 2, 'place_key': 'manhattan'},
+                   {'year': 1978, 'n': 3, 'place_key': None},
+                   {'year': 2015, 'n': 4, 'place_key': 't'},
+                   {'year': 2015, 'n': 5, 'place_key': 'f'}]
+        self.assertEqual(self._boxes(entries, spans),
+                         [([1], 1955, 1955), ([2], None, None), ([3], 1978, 2012),
+                          ([4], 2015, 2015), ([5], None, None)])
 
 if __name__ == '__main__':
     unittest.main()

@@ -6298,13 +6298,24 @@ def lived_at_words(value: str | None) -> tuple[str, str] | None:
     return m.group('prep').lower(), where
 
 
-# Words an old template used in tags: for the state of the research, which
-# a relative would read as a fact about the person (SPEC §9).
-_STATUS_TAGS = frozenset((
+# The research-status words an old template put in tags: ("brick-wall",
+# "todo"), which a relative would read as a fact about the person (SPEC
+# §9). The family site holds back exactly these, written in any case with
+# hyphens, spaces or underscores, and no other tag: "civil-war-veteran"
+# publishes. docs/DESIGN.md names this list.
+RESEARCH_STATUS_TAGS = frozenset((
     'brick-wall', 'brickwall', 'priority', 'high-priority', 'low-priority', 'todo', 'to-do',
     'needs-review', 'needs-research', 'needs-work', 'needs-source', 'needs-sources',
-    'review', 'research', 'in-progress', 'wip', 'done', 'verified', 'unverified',
-    'follow-up', 'followup', 'check', 'unsourced', 'incomplete', 'stub'))
+    'research', 'in-progress', 'wip', 'follow-up', 'followup', 'unverified', 'unsourced',
+    'incomplete', 'check'))
+
+
+def _is_status_tag(tag: str) -> bool:
+    """True for a tag on the fixed list of research-status words
+    (`RESEARCH_STATUS_TAGS`), in any case, its words joined by hyphens,
+    spaces or underscores ("Brick Wall" is "brick-wall")."""
+    key = '-'.join(re.split(r'[\s_\-]+', str(tag).strip().lower())).strip('-')
+    return key in RESEARCH_STATUS_TAGS
 
 
 def _same_town_words(written: str, registered: str) -> bool:
@@ -6320,16 +6331,6 @@ def _same_town_words(written: str, registered: str) -> bool:
                         w) is not None
 
 
-def _is_status_tag(tag: str) -> bool:
-    """True for a tag that reads as research status, not a fact about the
-    person: a known workflow word ("todo", "priority"), or lower-case words
-    joined by hyphens ("brick-wall", "needs-review"), the way the old
-    template wrote them. "Civil War veteran" and "Railroad worker" are not."""
-    t = str(tag).strip()
-    return (t.lower() in _STATUS_TAGS
-            or re.fullmatch(r'[a-z]+(?:-[a-z]+)+', t) is not None)
-
-
 def _tag_slug(tag: str) -> str:
     """A tag's page name: "Civil War veteran" is `civil-war-veteran`.
     Letters of any alphabet are kept, so "Weteran wojny" keeps its
@@ -6337,60 +6338,86 @@ def _tag_slug(tag: str) -> str:
     return re.sub(r'[^\w]+', '-', str(tag).strip().lower()).strip('-_')
 
 
-def timeline_periods(entries: list[dict], spans: list[dict]) -> list[dict]:
+def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> list[dict]:
     """The timeline's lines beside where the person was living (decision
-    2). A line sits in a place's box only when it happened there: its
-    `place_key` is the place's `key` and its `year` falls within the
-    place's years (`spans`: {'key', 'lo', 'hi', ...}, oldest first), so a
-    place's box ends with its last record there, not where the next place
-    begins. Lines that follow one another in one place share a box; a line
-    with another place, or none, sits outside every box. A place with no
-    line of its own (a census that makes no line) is an empty box where
-    its years fall. `entries` carry a `year`, None for an undated line,
-    which no period holds. With no places, one period holds every line.
+    2). A box is a period of living somewhere (`spans`: the homes,
+    {'key', 'lo', 'hi', ...}, oldest first), not a claim that each line in
+    it happened there:
+
+    - A line whose own place is one of the homes (`place_key`) sits in that
+      home's box when its year falls in the home's years, and outside every
+      box when it does not (a funeral in the old home town after the death
+      somewhere else).
+    - Any other line, one with no place or a place that is not a home (a
+      census naming her parents, a lodge roster, a week's hunting trip),
+      sits in the box of the home whose years hold it, and outside every
+      box when none does (a degree taken between two stays at home).
+    - Two stays at one home with no other home between them, and no line
+      at another place in the years between, are one box over both, when
+      there are lines to put in it (two censuses alone stay two lines).
+    - No box is ever drawn empty: a home no line falls in is a plain line
+      in its place in time, from `home_line(span)` (an entry with a
+      `year`, or None to leave it off), and stays under Lived in.
+
+    `entries` carry a `year`, None for an undated line, which no period
+    holds. With no homes, one period holds every line.
 
     Returns [{'span': the span dict or None, 'lo', 'hi': the box's years
-    (None outside a place), 'entries': [...]}]."""
+    (None outside a home), 'entries': [...]}]."""
     dated = [e for e in entries if e.get('year') is not None]
     if not spans:
         return [{'span': None, 'lo': None, 'hi': None, 'entries': dated}] if dated else []
+    # One box over two stays at one home that nothing else comes between.
+    homes: list[dict] = []
+    for s in spans:
+        last = homes[-1] if homes else None
+        if (last is not None and last['key'] == s['key'] and not any(
+                e.get('place_key') is not None and e.get('place_key') != s['key']
+                and last['hi'] < e['year'] < s['lo'] for e in dated)
+                and any(e.get('place_key') in (None, s['key'])
+                        and last['lo'] <= e['year'] <= s['hi'] for e in dated)):
+            homes[-1] = dict(last, hi=max(last['hi'], s['hi']))
+            continue
+        homes.append(dict(s))
+    keys = {h['key'] for h in homes}
+
+    def home_of(e: dict) -> int | None:
+        pk = e.get('place_key')
+        held = [i for i, h in enumerate(homes) if h['lo'] <= e['year'] <= h['hi']
+                and (pk not in keys or h['key'] == pk)]
+        return held[-1] if held else None
+
+    placed = [(e, home_of(e)) for e in dated]
+    used = {i for _e, i in placed if i is not None}
+    if home_line is not None:
+        for i, h in enumerate(homes):
+            if i in used:
+                continue
+            line = home_line(h)
+            if line is None or line.get('year') is None:
+                continue
+            at = next((n for n, (e, _i) in enumerate(placed) if e['year'] > line['year']),
+                      len(placed))
+            placed.insert(at, (line, None))
     out: list[dict] = []
-    used: set[int] = set()
-    for e in dated:
-        span = next((i for i, s in enumerate(spans)
-                     if e.get('place_key') is not None and s.get('key') == e.get('place_key')
-                     and s['lo'] <= e['year'] <= s['hi']), None)
-        if span is not None:
-            used.add(span)
-        if out and out[-1]['_i'] == span:
+    for e, i in placed:
+        if out and out[-1]['_i'] == i:
             out[-1]['entries'].append(e)
         else:
-            out.append({'_i': span, 'span': spans[span] if span is not None else None,
-                        'entries': [e]})
-    for i, s in enumerate(spans):
-        if i in used:
-            continue
-        at = next((n for n, p in enumerate(out)
-                   if (p['entries'][0]['year'] if p['entries'] else spans[p['_i']]['lo'])
-                   >= s['lo']), len(out))
-        out.insert(at, {'_i': i, 'span': s, 'entries': []})
-    # A place the lines leave and come back to is a box each time, each
-    # with the years of its own lines: the first from the place's first
-    # year, the last to its last, so "1871 to 80" and "1885", not the
-    # whole span twice.
+            out.append({'_i': i, 'span': homes[i] if i is not None else None, 'entries': [e]})
+    # A home the lines leave and come back to (a line at another home
+    # between) is a box each time, each with the years of its own lines:
+    # the first from the home's first year, the last to its last.
     boxes: dict[int, list[dict]] = {}
     for p in out:
         if p['_i'] is not None:
             boxes.setdefault(p['_i'], []).append(p)
     for i, group in boxes.items():
-        s = spans[i]
+        h = homes[i]
         for n, p in enumerate(group):
-            if len(group) == 1:
-                p['lo'], p['hi'] = s['lo'], s['hi']
-                continue
-            years = [e['year'] for e in p['entries']] or [s['lo']]
-            p['lo'] = s['lo'] if n == 0 else min(years)
-            p['hi'] = s['hi'] if n == len(group) - 1 else max(years)
+            years = [e['year'] for e in p['entries']]
+            p['lo'] = h['lo'] if n == 0 else min(years)
+            p['hi'] = h['hi'] if n == len(group) - 1 else max(years)
     for p in out:
         if p.pop('_i') is None:
             p['lo'] = p['hi'] = None
@@ -11947,7 +11974,8 @@ class _SiteBuilder:
                     'hi': p['hi'],
                     'entries': p['entries']}
                    for p in timeline_periods([e for g in timeline for e in g['entries']],
-                                             lived)]
+                                             lived,
+                                             lambda h: self._home_line(pid, h, page_dir))]
         # #130: whether this page shows the "low confidence" and/or
         # "unconfirmed" badges at all - person.html's own legend paragraph
         # only earns its place on a page that actually carries one of them
@@ -15011,6 +15039,59 @@ class _SiteBuilder:
                         'years': place_span_years(s['lo'], s['hi']),
                         'lo': s['lo'], 'hi': s['hi']})
         return out
+
+    def _home_line(self, pid: str, home: dict, page_dir: Path) -> dict | None:
+        """The plain timeline line for a home no other line falls in, in the
+        timeline's own words: "1850 Living in Easton" with the record that
+        puts the person there (the earliest residence or census, else any
+        record), so the page never draws an empty box. None when no record
+        the page may show is found."""
+        living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.type, c.date_edtf, c.date_min, c.place_id, c.place_text, "
+            "c.source_id, c.confidence FROM claim_persons cp JOIN claims c ON cp.claim_id = c.id "
+            "WHERE cp.person_id = ? AND c.status = 'accepted' AND COALESCE(c.negated, 0) = 0 "
+            "AND c.date_edtf IS NOT NULL AND c.date_edtf != '' "
+            f"{living_filter} ORDER BY c.date_min, c.id", (pid,)).fetchall()
+        found = []
+        for r in rows:
+            if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
+                                    or self._source_hard_restricted(r['source_id'])):
+                continue
+            years = self._claim_years(r['date_edtf'], r['date_min'])
+            if (years is None or not home['lo'] <= years[0] <= home['hi']
+                    or self._strip_key(r['place_text'], r['place_id']) != home['key']):
+                continue
+            found.append(r)
+        if not found:
+            return None
+        homes = [x for x in found if x['type'] in ('residence', 'census')] or found[:1]
+        r = homes[0]
+        family = self._family_events(pid)
+        cites = []
+        for x in homes:
+            sid = normalize_id(str(x['source_id'])) if x['source_id'] else None
+            if sid and sid not in {s for s, _c in cites}:
+                cites.append((sid, self._cite_claim(x['id'], x['source_id'], page_dir)))
+        cite = '<sup class="fn-sep">,</sup>'.join(c for _s, c in cites if c)
+        mark = timeline_mark('residence')
+        # A stay over several years ("1860 to 70", two censuses) is dated
+        # by its years; one record by its own date.
+        date = (self._date_html(r['date_edtf']) if home['lo'] == home['hi'] or len(homes) == 1
+                else self._markup(_escape(place_span_years(home['lo'], home['hi']))))
+        return {
+            'year': self._claim_years(r['date_edtf'], r['date_min'])[0],
+            'date': date, 'type': 'residence', 'type_word': '',
+            'value': self._markup(f'Living in {home.get("short") or ""}'),
+            'place': '', 'place_redundant': True, 'place_short': '', 'place_prep': '',
+            'place_key': None, 'composed': True,
+            'source_html': self._markup(cite), 'status': 'accepted',
+            'confidence': r['confidence'] or '', 'unconfirmed': False, 'parked': '',
+            'kind': 'own', 'age_text': self._own_age_text(pid, r, family['birth'], family['death']),
+            'listen': None, 'mark': self._symbol_href(mark, page_dir) if mark else None,
+            'family_tie': None, 'same_as': (), 'value_key': None, 'title_name': False,
+            'cites': cites,
+        }
 
     def _strip_key(self, place_text, place_id) -> str | None:
         """The key a timeline line's place has on the place strip, read as

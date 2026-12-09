@@ -55,15 +55,16 @@ class LifeAtAGlanceTests(_Base):
         timeline = page[page.index('<div class="timeline">'):]
         timeline = timeline[:timeline.index('</div>')]
         self.assertNotIn('1860 census', timeline)
-        self.assertNotIn('Living in Madison', timeline)
         self.assertIn('Elected Clerk of the District Court', timeline)
+        # Two Madison records five years apart: one stay, with no line of
+        # its own, so one plain line in its place in time, never an empty
+        # box. Fairview 1874 and 1880: one box, round the clerk's line.
+        self.assertIn('1860 to 65</span><span class="tl-what">Living in Madison', timeline)
+        self.assertEqual(timeline.count('Living in Madison'), 1)
+        self.assertLess(timeline.index('Living in Madison'), timeline.index('Elected Clerk'))
         strip = self._strip(page)
-        # Two Madison records five years apart: one span. Fairview 1874 and
-        # 1880: one span.
-        self.assertIn('1860 to 65', strip)
-        self.assertIn('>Madison<', strip)       # the town's own name, short
+        self.assertNotIn('Madison', strip)
         self.assertIn('1874 to 80', strip)
-        self.assertLess(strip.index('Madison'), strip.index('Fairview'))
         self.assertIn('Life at a glance</h2>', page)
 
     def test_a_census_still_places_the_person_for_place_history(self):
@@ -100,9 +101,12 @@ class LifeAtAGlanceTests(_Base):
         self._claim('c-0000000001', 'census', 'Census', '1860', 'Madison')
         self._claim('c-0000000002', 'census', 'Census', '1881', 'Madison')
         self._run(linked=False)
-        strip = self._strip(self._read(f'persons/{TOM}.html'))
-        self.assertEqual(strip.count('<p class="tl-place">'), 2)
-        self.assertNotIn('tl-place-span', strip)
+        page = self._read(f'persons/{TOM}.html')
+        # Two censuses alone are two plain lines, never one stay drawn
+        # over the 21 years the records do not cover.
+        self.assertEqual(page.count('Living in Madison'), 2)
+        self.assertNotIn('<p class="tl-place">', self._strip(page))
+        self.assertNotIn('1860 to 81', page)
 
     def test_a_living_wifes_household_record_adds_nothing(self):
         # Their marriage record is hers too, and she is living: withheld for
@@ -195,16 +199,13 @@ class LifeAtAGlanceTests(_Base):
         self._claim('c-0000000002', 'census', 'Census', '1870', 'Madison')
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        self.assertIn('1860 to 70', self._strip(page))
+        self.assertIn('1860 to 70</span><span class="tl-what">Living in Madison', page)
         self.assertNotIn('Almost nothing is recorded', page)
         self.assertNotIn('No dated events recorded yet', page)
-        # The one note speaks only of the strip: there is no timeline line.
-        note = page[page.index('class="note glance-note'):]
-        note = note[:note.index('</p>')]
-        self.assertNotIn('beside the timeline', note)
-        self.assertNotIn('above the timeline', note)
-        self.assertNotIn('lighter lines', note)
-        self.assertNotIn('<li', self._timeline_part(page))
+        # The stay is the one timeline line: no box, no family lines.
+        self.assertEqual(self._timeline_part(page).count('<li'), 1)
+        self.assertNotIn('<p class="tl-place">', self._strip(page))
+        self.assertNotIn('lighter lines', page)
 
     def test_one_note_explains_the_family_lines_and_the_strip(self):
         self._thomas()
