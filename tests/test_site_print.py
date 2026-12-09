@@ -206,7 +206,7 @@ class PrintSiteTests(unittest.TestCase):
         # relative, and the footer line already carries the cite line's facts.
         # The cite line and the graves page's map note are off paper everywhere.
         hidden = _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8')))
-        for sel in ('.swarm', '.ftree-links', '.portrait-empty', '.cite-page', '.graves-map-note',
+        for sel in ('.swarm', '.ftree-links', '.ptree-charts', '.portrait-empty', '.cite-page', '.graves-map-note',
                     '.site-footer', '.screen-only', '.elsewhere',
                     '.source-scan figcaption a[data-scan-full]', '.place-map:has(> iframe)'):
             self.assertIn(sel, hidden)
@@ -215,7 +215,7 @@ class PrintSiteTests(unittest.TestCase):
         html = next(p for p in self._person_pages()
                     if 'class="swarm"' in p.read_text(encoding='utf-8')).read_text(encoding='utf-8')
         self.assertRegex(html, r'<div class="swarm"[^>]*>\s*<h3')     # its heading goes with it
-        self.assertIn('class="ftree-links"', html)
+        self.assertIn('class="ptree-charts"', html)
 
     def test_life_at_a_glance_can_break_across_sheets(self):
         # The grid does not split across pages, so a long timeline used to
@@ -233,28 +233,21 @@ class PrintSiteTests(unittest.TestCase):
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'(^|\s)h2, h3, h4[^{]*\{[^}]*break-after:\s*avoid')
 
-    def test_the_other_children_row_has_no_bar_tying_it_to_one_parent(self):
-        # Harold's "His other children" hung under a stub bar beneath Ida,
-        # reading as hers; the caption says whose they are.
-        css = STYLES.read_text(encoding='utf-8')
-        self.assertRegex(css, r'\.ftree-extra \.ftree-stem\s*\{[^}]*display:\s*none')
-        self.assertRegex(css, r'\.ftree-extra \.ftree-kids\s*\{[^}]*border-top:\s*0')
-
     def test_a_wide_family_tree_is_scaled_to_the_paper(self):
-        # A tree wider than the paper was cut at the right edge ("Har").
-        js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
-        # The print helper's own listener is the last; the chart loader before it
-        # also listens, to start the charts.
-        before = js[js.rindex("'beforeprint'"):js.index("'afterprint'")]
-        restore = js[js.index('function restore'):js.rindex("'beforeprint'")]
-        self.assertIn(".ftree-scroll", before)
-        self.assertIn('style.zoom =', before)
-        self.assertIn("style.zoom = ''", restore)
-        # Never below a readable size: past the floor the tree wraps instead.
-        self.assertRegex(js, r'MIN_ZOOM = 0\.[89]')
-        self.assertIn("classList.add('ftree-print-wrap')", before)
+        # A tree wider than the paper was cut at the right edge ("Har"). The
+        # tree is one drawing now: for printing it is drawn again for the
+        # paper's width (vendor/fha-charts.js, never below 0.8 of its size;
+        # test_site_family_tree checks that), then shrunk to the sheet, and
+        # its switch stays on the screen.
         css = STYLES.read_text(encoding='utf-8')
-        self.assertRegex(css, r'\.ftree-print-wrap \.ftree-hg\s*\{[^}]*flex-wrap:\s*wrap')
+        block = css[css.index('@media print { .ptree-tools'):]
+        block = block[:block.index('} }') + 3]
+        self.assertIn('.ptree-tools { display: none; }', block)
+        self.assertRegex(block, r'\.ptree-body \{ overflow: visible;[^}]*\}')
+        self.assertIn('.ptree-body svg { max-width: 100%; }', block)
+        js = (VENDOR / 'fha-charts.js').read_text(encoding='utf-8')
+        self.assertIn("addEventListener('beforeprint', forPaper)", js)
+        self.assertIn('MIN_PRINT_SCALE = 0.8', js)
         # Type stays full size on paper: no shrunken root.
         self.assertNotRegex(_print_block(css), r'(^|\s)html\s*\{[^}]*font-size')
 
@@ -266,8 +259,7 @@ class PrintSiteTests(unittest.TestCase):
 
     def test_the_family_tree_is_not_cut_through_a_box(self):
         block = _print_block(STYLES.read_text(encoding='utf-8'))
-        self.assertRegex(block, r'\.ftree-view, \.ftree-node\s*\{[^}]*break-inside:\s*avoid')
-        self.assertRegex(block, r'\.ftree-scroll\s*\{[^}]*overflow:\s*visible')
+        self.assertRegex(block, r'\.ptree-body svg\s*\{[^}]*break-inside:\s*avoid')
 
     def test_a_record_scan_may_fill_the_sheet(self):
         # The 3.3in photo cap is for photos on a person or story page; a
