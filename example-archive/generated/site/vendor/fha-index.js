@@ -928,13 +928,24 @@
       });
     }
     if (qEl) {
+      // The shorter placeholder ("Search records") wherever the long one
+      // would be cut off: on a phone, or a field squeezed beside pickers.
       var short = qEl.getAttribute('data-short-placeholder');
-      if (short && window.matchMedia) {
-        var long = qEl.getAttribute('placeholder');
-        var narrow = window.matchMedia('(max-width: 40rem)');
-        var fit = function () { qEl.setAttribute('placeholder', narrow.matches ? short : long); };
-        fit();
-        if (narrow.addEventListener) narrow.addEventListener('change', fit);
+      var long = qEl.getAttribute('placeholder');
+      var pen = short && document.createElement('canvas').getContext &&
+                document.createElement('canvas').getContext('2d');
+      if (pen) {
+        var fit = function () {
+          if (!qEl.clientWidth) return;
+          pen.font = window.getComputedStyle(qEl).font;
+          qEl.setAttribute('placeholder', pen.measureText(long).width <= qEl.clientWidth - 4 ? long : short);
+        };
+        var resized = null;
+        window.addEventListener('resize', function () {
+          clearTimeout(resized);
+          resized = setTimeout(fit, 100);
+        });
+        setTimeout(fit, 0);
       }
       qEl.addEventListener('input', function () {
         clearTimeout(timer);

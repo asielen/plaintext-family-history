@@ -702,6 +702,16 @@ class InPageListTests(unittest.TestCase):
           function () { done({hash: location.hash, first: rec(".rrow").id}); }'''))
         self.assertEqual(out, {'hash': '#page=3&size=25', 'first': 'rec-51'})
 
+    def test_a_squeezed_search_field_takes_the_short_placeholder(self):
+        out = self.out(self.dom('', '''
+          function () { window._wide = rec("[data-index-q]").placeholder;
+                        rec(".ctl-search").style.maxWidth = "7rem";
+                        window.dispatchEvent(new Event("resize")); },
+          function () {},
+          function () { done({wide: window._wide, narrow: rec("[data-index-q]").placeholder}); }''',
+                       width=1440))
+        self.assertEqual(out, {'wide': 'Search titles and people', 'narrow': 'Search records'})
+
     def test_next_moves_the_focus_to_the_count_line(self):
         out = self.out(self.dom('', '''
           function () { rec('[data-page-step="1"]').click(); },

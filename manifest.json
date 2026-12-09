@@ -2190,7 +2190,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "5877db8ab3ca73852c0f3e740f8a31da140fbb099f681b9b1c393e40900de359",
+      "sha256": "89469f649adf5cd8840ba5329a926e1130be715d50010700fbcfea206935aebe",
       "spec_version": "2.69",
       "src": "tools/templates/vendor/fha-index.js"
     },
