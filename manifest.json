@@ -405,7 +405,7 @@
     {
       "path": ".fha/browser-companion/manifest.json",
       "category": "operating",
-      "sha256": "811728bc144ed0de900680af6a2c66f522a784fee495eb2c09981ab7548d7a6c",
+      "sha256": "fd3d204e409eb5ba7cd4f74b27f53bf2e9210b3ee7922a0810afbe4a63a40fab",
       "spec_version": "2.71",
       "src": "browser-companion/manifest.json"
     },
@@ -433,7 +433,7 @@
     {
       "path": ".fha/browser-companion/src/batch.js",
       "category": "operating",
-      "sha256": "0e1aaa25161a313425a346fe4ed5e8b92dddcecdebfcd90b15449309f9712ce4",
+      "sha256": "9e11d05a63bb8c4845f535df0ac11c614461d9e412a43877ac43e74a3754b2b6",
       "spec_version": "2.71",
       "src": "browser-companion/src/batch.js"
     },
@@ -489,7 +489,7 @@
     {
       "path": ".fha/browser-companion/src/lib/capture-batch.js",
       "category": "operating",
-      "sha256": "0905682a8182f31b5680ce587b581f27ac39fdd3d3c5a6ba73c87ad70d6104bf",
+      "sha256": "8de17f1d9c196b62468b45717e278f1a23e098488003e7df9cd30420c6c7187c",
       "spec_version": "2.71",
       "src": "browser-companion/src/lib/capture-batch.js"
     },
