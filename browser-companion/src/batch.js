@@ -1302,18 +1302,6 @@
       listsUi.status.className = 'stage-result' + (cls ? ' ' + cls : '');
     }
 
-    // Only lines that need her attention are listed (the ones not
-    // understood); what was added is a count in the status line, so a list
-    // of hundreds of addresses never fills the panel.
-    function listDetail(lines) {
-      const ul = listsUi.detail;
-      ul.textContent = '';
-      const MAX = 10;
-      for (const line of lines.slice(0, MAX)) el('li', { textContent: line }, ul);
-      if (lines.length > MAX) el('li', { textContent: '…and ' + (lines.length - MAX) + ' more.' }, ul);
-      ul.style.display = lines.length ? '' : 'none';
-    }
-
     function plural(n, one, many) {
       return n + ' ' + (n === 1 ? one : many);
     }
@@ -1417,7 +1405,7 @@
       if (inQueue) skips.push(inQueue + ' already in the queue');
       if (inArchive) skips.push(inArchive + ' already in your archive');
       if (twice) skips.push(twice + ' listed twice');
-      if (bad.length) skips.push(plural(bad.length, 'line', 'lines') + ' not understood (listed below)');
+      if (bad.length) skips.push(plural(bad.length, 'line', 'lines') + ' not understood');
       if (skips.length) text += ' Skipped ' + (skips.length > 1 ? skips.slice(0, -1).join(', ') + ' and ' + skips[skips.length - 1] : skips[0]) + '.';
       if (total) text += ' Press Start to download them.';
       if (savedNamed) {
@@ -1450,7 +1438,6 @@
           if (windows && (!r || !r.ok || r.changed)) left.push(windows + '.');
         }
         if (left.length) text += ' ' + left.join(' ');
-        listDetail(bad);
       } else {
         for (const { f } of parsed) {
           if (f.encoding) text += ' ' + f.name + ' was not saved as UTF-8, so it was read as Windows text.';
@@ -1470,11 +1457,10 @@
           ' batch-add, such as batch-add-hartleys.txt.';
         if (keep.length) {
           text += ' Keep ' + keep.join(', ') + ': fix or save ' + (keep.length === 1 ? 'its' : 'their') +
-            ' lines not understood (listed below) first.';
+            ' lines not understood first.';
         }
         if (notes.length) text += ' Keep ' + notes.join(', ') + ': ' + (notes.length === 1 ? 'it still holds' : 'they still hold') + ' your notes.';
         if (done.length) text += ' You can delete ' + done.join(', ') + ' now.';
-        listDetail(bad);
       }
       listSay(text, bad.length || seenNote ? 'warn' : total ? 'ok' : '');
     }
@@ -1667,8 +1653,6 @@
         'lists-file');
       lists.file.addEventListener('change', () => addFromPicked(lists.file));
       lists.status = tagged(el('div', { className: 'stage-result' }, sec), 'lists-status');
-      lists.detail = tagged(el('ul', { className: 'mini' }, sec), 'lists-detail');
-      lists.detail.style.display = 'none';
     }
     for (const siteName of Object.keys(SITE_UI)) {
       const site = SITE_UI[siteName];
