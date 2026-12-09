@@ -207,6 +207,11 @@ class ExamplePagesTests(unittest.TestCase):
         self.assertRegex(children, r'with Harold Lindqvist: Joan Lindqvist')
         self.assertLess(children.index('Arthur'), children.index('Harold'))
 
+    def test_children_follow_the_married_rows(self):
+        # Neither child has a birth date; the 1898 marriage comes first.
+        children = dict(_facts(self.page(CALVIN)))['Children']
+        self.assertLess(children.index('Harriet Frances Webb'), children.index('Louisa May Denton'))
+
 
 class TiePhraseTests(unittest.TestCase):
     """3. How two people knew each other is said for one of them without

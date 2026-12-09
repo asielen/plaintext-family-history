@@ -479,9 +479,11 @@ class StylesheetTests(unittest.TestCase):
             self.assertNotIn('tl-mark', block)
         self.assertEqual(len(_media_blocks(css, 'screen and (prefers-color-scheme: dark)')), 1)
 
-    def test_charm_and_curtain_show_only_on_a_wide_screen(self):
-        # Off on a phone, a narrow window or with large text (rem, so text
-        # size counts); on a wide screen they hang in room no words use.
+    def test_the_charm_shows_at_every_width_and_the_curtain_only_on_a_wide_screen(self):
+        # Plan item Q1: a phone reader sees what kind of page it is too. The
+        # charm sits small before the title's first word everywhere and hangs
+        # in the margin on a wide screen; the curtain, which would take room
+        # the words use, shows only there (rem, so text size counts).
         css = _css()
         everywhere = _outside_media(css)
         # From where the sheet's side padding (5vw, up to 4rem) is full: the
@@ -489,22 +491,22 @@ class StylesheetTests(unittest.TestCase):
         wide = ''.join(_media_blocks(css, '(min-width: 80rem)'))
         self.assertIn('padding: var(--space-6) clamp(1rem, 5vw, 4rem) var(--space-7)', css)
         self.assertNotIn('(min-width: 75rem)', css)
+        inline = re.search(r'(?m)^\.page-symbol \{([^}]*)\}', everywhere).group(1)
+        self.assertIn('display: inline-block', inline)
+        self.assertIn('height: 0.85em', inline)
+        self.assertRegex(everywhere, r'(?m)^\.home-curtain \{ display: none; \}')
         for cls in ('.page-symbol', '.home-curtain'):
             with self.subTest(cls):
-                self.assertRegex(everywhere, r'(?m)^' + re.escape(cls) + r' \{ display: none; \}')
                 rule = re.search(r'(?m)^\s*' + re.escape(cls) + r' \{([^}]*)\}', wide).group(1)
                 self.assertIn('display: block', rule)
                 self.assertIn('position: absolute', rule)
-                # Nowhere else is it shown.
-                for block_rule in re.findall(re.escape(cls) + r'[^{,]*\{([^}]*)\}', everywhere):
-                    self.assertNotRegex(block_rule, r'display: (?!none)')
 
     def test_the_charm_hangs_in_the_margin_beside_the_title(self):
         css = _css()
         wide = ''.join(_media_blocks(css, '(min-width: 80rem)'))
         # The template marks the title; no :has(), which older browsers lack.
         self.assertRegex(wide, r'h1\.has-symbol \{ position: relative; \}')
-        self.assertNotIn(':has(', css.split('.page-symbol { display: none; }', 1)[1]
+        self.assertNotIn(':has(', css.split('.page-symbol { display: inline-block;', 1)[1]
                          .split('.cite-copy', 1)[0])
         rule = re.search(r'\.page-symbol \{([^}]*)\}', wide).group(1)
         # Left of the title by a gap, centred on its first line, full size.
@@ -538,7 +540,9 @@ class StylesheetTests(unittest.TestCase):
         for cls in ('.tl-mark', '.icon-mark', '.home-curtain'):
             self.assertRegex(dark, re.escape(cls) + r'[^{]*\{ filter: invert\(1\)')
         # A charm keeps its colours, with a thin light edge for its outline.
-        self.assertRegex(dark, r'\.page-symbol \{\s*filter: drop-shadow\(0 0 0\.5px var\(--ink-soft\)\) '
+        # The record tags and charms in lists and cards are the same drawings.
+        self.assertRegex(dark, r'\.page-symbol, [^{]*\.rrow-tag,[^{]*\.rrow-badge, [^{]*\.pcard-charm \{\s*'
+                               r'filter: drop-shadow\(0 0 0\.5px var\(--ink-soft\)\) '
                                r'drop-shadow\(0 0 0\.5px var\(--ink-soft\)\); \}')
 
 

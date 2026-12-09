@@ -147,7 +147,7 @@ class SharedEventTests(unittest.TestCase):
 
     def test_the_head_reads_like_a_person_page(self):
         trail = _text(re.search(r'<nav class="crumbs".*?</nav>', self.wedding, re.S).group(0))
-        self.assertEqual(trail, 'Events')
+        self.assertEqual(trail, 'Home › Events')
         self.assertIn('href="../events.html"', self.wedding)
         self.assertIn('<p class="page-kind">Event, Wedding</p>', self.wedding)
         self.assertRegex(self.wedding, r'<h1(?: class="has-symbol")?>(?:<img class="page-symbol[^>]*>)?Hartley-Cole wedding</h1>')

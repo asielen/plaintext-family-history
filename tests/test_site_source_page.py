@@ -893,9 +893,10 @@ class SourcesIndexCardTests(_SourcePage):
         marriages = next(s for s in data if s['title'] == 'Breton County marriages')
         self.assertEqual((marriages['r'], marriages['n']), ('Breton County courthouse', 1))
         page = (self.out / 'sources.html').read_text(encoding='utf-8')
-        self.assertIn('Vital record. Breton County courthouse. Margaret Cole, Thomas Edward Hartley. '
-                      '1 fact', page)
-        self.assertIn('data-sort="pub">By where it is held</a>', page)
+        self.assertIn('<small class="rrow-line">Vital record · Breton County courthouse · '
+                      'Margaret Cole, Thomas Edward Hartley</small>', page)
+        self.assertRegex(page, r'<span class="rrow-n">1 fact\s*</span>')
+        self.assertIn('<option value="pub">By where it is held</option>', page)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_the_browser_writes_the_same_card_line_and_sorts_by_where_held(self):
@@ -914,7 +915,7 @@ class SourcesIndexCardTests(_SourcePage):
                   'const input = JSON.parse(require("fs").readFileSync(0, "utf8"));'
                   'const cfg = I.sourceConfig(input.names);'
                   'process.stdout.write(JSON.stringify({'
-                  ' lines: input.rows.map(r => I.cardLine(r, input.names)),'
+                  ' lines: input.rows.map(r => I.peopleWords(r, input.names)),'
                   ' pub: I.select(input.rows, {sort: "pub"}, cfg).map(r => r.r || "")}));')
         r = subprocess.run(['node', '-e', script, str(index_js)],
                            input=json.dumps({'names': names, 'rows': rows}),
@@ -922,7 +923,8 @@ class SourcesIndexCardTests(_SourcePage):
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout)
         people = names['people']
-        self.assertEqual(out['lines'], [site._source_card_line(e, people) for e in rows])
+        self.assertEqual(out['lines'], [site._people_words(e, people) for e in rows])
+        self.assertIn('Margaret Cole, Thomas Edward Hartley', out['lines'])
         self.assertEqual(out['pub'][:2], ['Archive of Ash County', 'Breton County courthouse'])
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')

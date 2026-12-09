@@ -227,20 +227,25 @@ class SourcesIndexTests(_Indexes):
         self.seed_many()
         self.build()
         page = self.text('sources.html')
-        rows = re.findall(r'<li class="index-row">', page)
+        rows = re.findall(r'<li class="rrow">', page)
         self.assertEqual(len(rows), 50)
-        self.assertIn('Showing 50 of 122 records', page)
+        self.assertIn('Showing 1 to 50 of 122 records', page)
         self.assertRegex(page, r'<span class="index-group-name">1850s</span>'
                                r'<span class="index-group-count">\d+</span>')
-        years = re.findall(r'<span class="index-year">(\d{4})</span>', page)
+        years = re.findall(r'<span class="rrow-date"><b>(\d{4})</b>', page)
+        self.assertEqual(len(years), 50)
         self.assertEqual(years, sorted(years))
-        # Filters by type and decade, a sort, the person and place boxes.
+        # The filter bar: kind pills with counts, the decade and order
+        # drop-downs, the person and place pickers, the page size, the pager.
         self.assertIn('data-filter="type"', page)
-        self.assertIn('data-value="Census">Census</a>', page)
-        self.assertIn('data-value="1880">1880s</a>', page)
-        self.assertIn('data-sort="new">Newest first</a>', page)
+        self.assertRegex(page, r'data-value="Census"[^>]*aria-pressed="false">Census '
+                               r'<span class="pill-n" data-count>60</span></button>')
+        self.assertIn('<option value="1880">1880s</option>', page)
+        self.assertIn('<option value="new">Newest first</option>', page)
         self.assertIn('data-picker="person"', page)
-        self.assertIn('data-index-more hidden', page)
+        self.assertIn('data-switch="size" data-default="50"', page)
+        self.assertIn('data-index-pager hidden', page)
+        self.assertIn('data-page-size="50"', page)
 
     def test_the_list_file_holds_every_record_with_its_type_decade_and_people(self):
         self.seed_family()
@@ -767,8 +772,8 @@ class ScaleTests(unittest.TestCase):
             with self.subTest(rel):
                 self.assertLess(self.size(rel), limit)
         sources = (self.out / 'sources.html').read_text(encoding='utf-8')
-        self.assertEqual(sources.count('<li class="index-row">'), 50)
-        self.assertRegex(sources, r'Showing 50 of [0-9],[0-9]{3} records')
+        self.assertEqual(sources.count('<li class="rrow">'), 50)
+        self.assertRegex(sources, r'Showing 1 to 50 of [0-9],[0-9]{3} records')
 
     def test_the_search_list_is_smaller_than_before_and_no_page_loads_it_on_opening(self):
         self.assertLess(self.size('data/search-data.js'), SEARCH_DATA_BYTES_BEFORE)

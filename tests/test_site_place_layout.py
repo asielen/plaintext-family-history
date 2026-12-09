@@ -137,12 +137,12 @@ class SharedFairviewTests(unittest.TestCase):
 
     def test_the_trail_runs_down_the_hierarchy(self):
         trail = _text(re.search(r'<nav class="crumbs".*?</nav>', self.page, re.S).group(0))
-        self.assertEqual(trail, 'Places › USA › Kansas › Breton County')
+        self.assertEqual(trail, 'Home › Places › USA › Kansas › Breton County')
         self.assertIn('href="../places.html"', self.page)
 
     def test_a_place_inside_a_town_ends_its_trail_at_the_town(self):
         nav = re.search(r'<nav class="crumbs".*?</nav>', self.cemetery, re.S).group(0)
-        self.assertEqual(_text(nav), 'Places › USA › Kansas › Breton County › Fairview')
+        self.assertEqual(_text(nav), 'Home › Places › USA › Kansas › Breton County › Fairview')
         self.assertIn(f'href="{FAIRVIEW}.html">Fairview</a>', nav)
 
     def test_the_page_says_what_it_is_and_the_summary_is_the_first_paragraph(self):
