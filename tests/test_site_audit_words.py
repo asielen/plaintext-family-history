@@ -192,7 +192,8 @@ class ExampleSiteTests(unittest.TestCase):
         self.assertNotIn('wedding: Hartley-Cole wedding', timeline)
         self.assertNotIn('funeral: Funeral of', timeline)
         self.assertNotIn('Thomas Hartley - occupation:', timeline)
-        self.assertIn('February or March 1871: Hartley-Cole wedding', timeline)
+        # The wedding reads as the person page says it (plan W2).
+        self.assertIn('February or March 1871 Thomas Edward Hartley married Margaret A. Cole', timeline)
 
     def test_source_page_dates_read_in_words(self):
         html = self.page(f'sources/{MARRIAGE_NOTICE}.html')

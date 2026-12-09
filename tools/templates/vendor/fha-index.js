@@ -1160,11 +1160,12 @@
    * says data-sort-default.
    * A root with data-grouped keeps its rows under group headings (the
    * Places list's "USA › Kansas"): each row's data-group is its heading and
-   * data-group-order the heading's place in the list, which every sort
-   * keeps, sorting inside each group. The headings the page was built with
-   * (li.index-group, for a reader with no script) are dropped and drawn
-   * again with the counts of what shows; words typed in the search field
-   * list the matches without headings, best first. */
+   * data-group-order the heading's place in the list. The first sort keeps
+   * the headings, sorting inside each group; any other sort ("Most
+   * people") ranks every row as one list without headings. The headings
+   * the page was built with (li.index-group, for a reader with no script)
+   * are dropped and drawn again with the counts of what shows; words typed
+   * in the search field list the matches without headings, best first. */
   function domPage(root) {
     var listEl = root.querySelector('[data-index-list]');
     if (!listEl) return null;
@@ -1206,7 +1207,10 @@
         var b1 = parseFloat(own(y.el, 'data-s-' + field));
         if (isNaN(a1)) a1 = desc ? -Infinity : Infinity;
         if (isNaN(b1)) b1 = desc ? -Infinity : Infinity;
-        return (x.gorder - y.gorder) || (desc ? b1 - a1 : a1 - b1) || x.order - y.order;
+        // Only the first order keeps the headings; "Most people" ranks
+        // every row, so the busiest places come first wherever they are.
+        var held = key === sortDefault ? (x.gorder - y.gorder) : 0;
+        return held || (desc ? b1 - a1 : a1 - b1) || x.order - y.order;
       };
     }
     var sortDefault = root.getAttribute('data-sort-default') || '';
@@ -1224,7 +1228,9 @@
     }
     var view = lister(root, rows, {
       filters: filters, facet: facet, sorts: sorts, sortDefault: sortDefault,
-      group: grouped ? function () { return function (row) { return row.group; }; } : null,
+      group: grouped ? function (key) {
+        return key === sortDefault ? function (row) { return row.group; } : null;
+      } : null,
       query: function (list, q) {
         var words = plain(q).split(/\s+/).filter(Boolean);
         return list.filter(function (row) {

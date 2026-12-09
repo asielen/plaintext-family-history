@@ -365,7 +365,9 @@ class PageTests(_Base):
         self.claim('c-bbbbbbbbbb', 'birth', [MARGARET], 'l-eeeeeeeeee')
         self.build()
         page = self.page()
-        self.assertRegex(page, r'(?s)<h3>Poland</h3>.*Suwałki.*<h3>USA</h3>.*Fairview')
+        # Under a group heading per country, each place a row (plan W6).
+        self.assertRegex(page, r'(?s)<span class="index-group-name">Poland</span>.*Suwałki.*'
+                               r'<span class="index-group-name">USA</span>.*Fairview')
 
 
 class PrivacyTests(_Base):

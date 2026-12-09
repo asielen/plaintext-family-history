@@ -20724,8 +20724,10 @@ class _SiteBuilder:
         above += [r'Kans?\.?', r'U\.?S\.?A?\.?', r'Co\.?', r'County']
         tail = rf'(?:,?\s*(?:{"|".join(above)}))*' if above else ''
         for name in self._place_words(lid):
-            text = re.sub(rf'\s*,?\s+(?:in|at|of|near)\s+{re.escape(name)}\b{tail}(?![^<]*</a>)',
-                          '', text)
+            # Not when the name begins a longer one ("at Wrenhollow Farm"
+            # on Wrenhollow's page is the farm, not the town).
+            text = re.sub(rf'\s*,?\s+(?:in|at|of|near)\s+{re.escape(name)}\b{tail}'
+                          rf'(?![ \t]+[A-Z0-9])(?![^<]*</a>)', '', text)
         return re.sub(r'\s+([,.;])', r'\1', text).strip()
 
     def _place_claim_words(self, c, lid: str, page_dir: Path) -> tuple[str, bool]:
@@ -20755,7 +20757,9 @@ class _SiteBuilder:
         shown_place = self._public_place(c['place_id']) if c['place_id'] else None
         prep = self._place_prep(shown_place) if at else 'in'
         unworded = not self.linked and self._claim_unworded(c['id'])
-        raw = _scrub_internal_encoding(_drop_type_lead(c['value'] or '', c['type']))
+        # `_value_html` scrubs the words itself after setting the value's
+        # links aside, so a link keeps its id and renders.
+        raw = _drop_type_lead(c['value'] or '', c['type'])
         plain = html.unescape(re.sub(r'<[^>]+>', ' ', str(self._value_html(raw, page_dir))))
         names = [n for p, _r in people for n in self._names_written(p)]
         places = ' '.join([str(c['place_text'] or ''), *self._place_words(lid),

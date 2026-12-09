@@ -24,7 +24,7 @@
     {%- if e.mark %}{% set _ = cls.append('tl-marked') %}{% endif %}
     <li{% if cls %} class="{{ cls | join(' ') }}"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}<span class="tl-date">{{ e.date }}</span><span class="tl-what">
       {%- if e.kind == 'context' %}<span class="tl-label">Place history</span> {% endif %}{{ e.html }}{% if e.source_html %} {{ e.source_html }}{% endif %}
-      {%- if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif -%}
+      {%- if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} (parked {{ e.parked }}){% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif -%}
     </span></li>
     {%- endfor %}
   </ul>
@@ -155,7 +155,7 @@
   {#- The town's own dated names, mixed in on request with no script: a
       switch (a checkbox drawn as one) before the timeline, so
       `:checked ~ .timeline` reaches it. -#}
-  <input type="checkbox" class="tl-toggle" id="town-history"><label for="town-history" class="toggle tl-toggle-label">Show town history</label>
+  <input type="checkbox" class="tl-toggle" id="town-history"><label for="town-history" class="toggle tl-toggle-label"><span class="tl-show">Show town history</span><span class="tl-hide">Hide town history</span></label>
   {% endif %}
   {#- The person page's lines (plan W2): the drawn mark, the date once, a
       short line naming who; past the first lines the rest wait under

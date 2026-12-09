@@ -51,6 +51,14 @@ sys.modules['fha_site'] = site
 _spec.loader.exec_module(site)
 
 
+def _tl_row_says(row: str, value: str) -> bool:
+    """Whether a place timeline's line is the claim written `value`: its
+    words (of three letters or more) and its year are all on the line,
+    the year in the date column and the words in the line (plan W2)."""
+    words = set(re.sub(r'<[^>]+>', ' ', row).split())
+    return all(w in words for w in value.split() if len(w) > 2)
+
+
 def _scandir_denying(unreadable: Path):
     """An os.scandir stand-in that refuses to list `unreadable`.
 
@@ -5384,8 +5392,9 @@ class PlacePageTests(_Base):
         self._seed_dated_claim('c-2222222222', 's-1111111111', 'l-2222222222', 'Buried 1859', '1859')
         self._run(linked=False)
         for page in ('places/l-1111111111.html', 'places/l-2222222222.html'):
+            # The date stands once, in its own column (plan W2).
             rows = {v: r for r in re.findall(r'<li[^>]*>(.*?)</li>', self._read(page), re.S)
-                    for v in ('Buried 2001', 'Buried 1859') if v in r}
+                    for v in ('Buried 2001', 'Buried 1859') if _tl_row_says(r, v)}
             self.assertNotIn('then called', rows['Buried 2001'], page)
             self.assertIn('then called Fairview, Kansas Territory', rows['Buried 1859'], page)
 
@@ -5405,7 +5414,7 @@ class PlacePageTests(_Base):
         for lid, hierarchy in places:
             row = next(r for r in re.findall(r'<li[^>]*>(.*?)</li>',
                                              self._read(f'places/{lid}.html'), re.S)
-                       if 'Lived 2001' in r)
+                       if _tl_row_says(r, 'Lived 2001'))
             self.assertNotIn('then called', row, hierarchy)
 
     def test_through_the_years_names_the_town_as_it_was_called_then(self):
@@ -5418,7 +5427,7 @@ class PlacePageTests(_Base):
         by_value = {}
         for row in re.findall(r'<li[^>]*>(.*?)</li>', html, re.S):
             for v in ('Lived in 1859', 'Lived in 1880', 'Lived across'):
-                if v in row:
+                if _tl_row_says(row, v):
                     by_value[v] = row
         self.assertIn('then called Fairview, Kansas Territory', by_value['Lived in 1859'])
         self.assertNotIn('then called', by_value['Lived in 1880'])
@@ -5432,8 +5441,9 @@ class PlacePageTests(_Base):
         self._run(linked=True)
         html = self._read('places/l-1111111111.html')
         body = html.split('<h2>Timeline</h2>', 1)[1]
+        # The year stands in the date column, not in the line (plan W2).
         a, name, b, c = (body.index(x) for x in
-                         ('EventA 1857', 'Called Fairview, Kansas Territory', 'EventB 1858', 'EventC undated'))
+                         ('EventA', 'Called Fairview, Kansas Territory', 'EventB', 'EventC undated'))
         self.assertTrue(a < name < b < c)
 
     def test_through_the_years_audience_rules_and_negated(self):
@@ -5483,7 +5493,9 @@ class PlacePageTests(_Base):
         self.assertIn('openstreetmap.org', html)                 # coords → map URL, no embed
         self.assertIn('Fairview City', html)                     # alt name
         self.assertIn('Kansas Territory', html)                  # dated history
-        self.assertIn('Lived in Fairview', html)                 # claim naming the place
+        # The claim's line in the person page's words, without the page's
+        # own place (plan W2).
+        self.assertIn('Jane Doe</a> living here <sup', html)
         self.assertIn('../persons/p-aaaaaaaaaa.html', html)      # associated person linked
         self.assertIn('"l-2222222222.html"', html)               # micro-place (within:) linked (same places/ dir)
 
@@ -5682,7 +5694,8 @@ class PlacePageTests(_Base):
                                   ('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._read('places/l-1111111111.html')
-        self.assertIn('Lived in Fairview per the deed', html)
+        # The page's own place drops out of its line (plan W2).
+        self.assertIn('Lived per the deed', html)
         self.assertNotIn('C-4kx9m2p7qr', html)
 
 
@@ -14935,7 +14948,9 @@ class GravesTests(_Base):
         html = self._read('graves.html')
         self.assertEqual(html.count('directions?to=39.81%2C-95.61'), 1)   # one block per cemetery
         self.assertLess(html.index('Ben Hartley'), html.index('Ada Hartley'))  # earlier first
-        self.assertIn('need an internet connection', html)
+        # Directions is a plain button now (plan Z2); the note about the
+        # internet is gone, as on the place page's Elsewhere box.
+        self.assertNotIn('need an internet connection', html)
         self.assertIn('graves.html', self._read('index.html'))
 
     def test_burial_with_only_place_text_goes_under_other_burial_places(self):
