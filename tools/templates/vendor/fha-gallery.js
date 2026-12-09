@@ -426,17 +426,19 @@
         icons[n.getAttribute('data-icon')] = n.firstElementChild;
       });
     }
-    // The first screen's pictures load with the page, as the build's do;
-    // the rest, and every photo "Show more" adds, wait for the scroll.
+    // The script's first draw replaces the page's own tiles, so its first
+    // EAGER pictures load at once, as the page's did (they are already in
+    // hand); every later draw, and every photo "Show more" adds, waits for
+    // the scroll. The flag drops after that first draw, in `after`.
     var drawn = 0;
     var firstDraw = true;
     cfg.render = function (row) { drawn += 1; return tileOf(row, kind, icons, firstDraw && drawn <= EAGER); };
     cfg.after = function (state, list) {
       current = list;
       drawn = 0;
+      firstDraw = false;
     };
     var view = index.lister(root, rows, cfg);
-    firstDraw = false;
     index.bindPickers(root);
 
     // The rows for the map: the filters she chose, except the place.

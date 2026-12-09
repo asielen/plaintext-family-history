@@ -2,6 +2,10 @@
 {% import "_parts.html" as parts %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ 'Album' if gallery.kind == 'album' else 'Photos' }}{% if gallery.kind != 'all' %}: {{ gallery.title }}{% endif %} - {{ site_title }}{% endblock %}
+{#- The filter bar takes its place from the first paint (reserve=true), so
+    the wall does not drop when the script arrives on a slow line. With
+    script off its controls would never work, so it is not drawn at all. -#}
+{% block head %}<noscript><style>.fbar[data-reserve] { display: none; }</style></noscript>{% endblock %}
 {% block content %}
 {#- One photo gallery (TOOLING 12, "Galleries"): every photo of a person,
     place, event or album, or every photo the site shows, one tile per
@@ -30,7 +34,7 @@
   {% call parts.filter_bar('Choose which photos to show',
         pills=({'key': 'album', 'label': 'Album', 'options': gallery.albums, 'all_count': gallery.total, 'keep': 4}
                if gallery.albums else none),
-        size=gallery.page_size, count=gallery.count_text, display='view tile') %}
+        size=gallery.page_size, count=gallery.count_text, display='view tile', reserve=true) %}
     {%- if gallery.people %}{{ parts.picker('person', 'Person in the photo', 'Any person', options=gallery.people) }}{% endif %}
     {%- if gallery.places %}{{ parts.picker('place', 'Place', 'Any place', icon_name='place', options=gallery.places) }}{% endif %}
     {%- if gallery.decades | length > 1 %}{{ parts.dropdown('decade', 'Decade', gallery.decades, any='Any decade', icon_name='date') }}{% endif %}

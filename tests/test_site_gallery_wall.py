@@ -175,6 +175,8 @@ const list = node('ul'), more = node('button');
 more.setAttribute('data-step', '3');
 const root = node('article'); root.setAttribute('data-page-size', '3');
 root.querySelector = sel => sel === '[data-index-list]' ? list : sel === '[data-index-more]' ? more : null;
+const bar = node('div'); bar.setAttribute('inert', '');
+root.querySelectorAll = sel => sel === '[data-index-tools]' ? [bar] : [];
 const rows = []; for (let i = 0; i < 8; i++) rows.push({i});
 window.FhaIndex.lister(root, rows, {render: r => { const li = node('li'); li.row = r.i; return li; },
   filters: {}, sorts: {}, noun: ['photo', 'photos']});
@@ -182,7 +184,7 @@ const before = list.children.slice();
 more.fire('click');
 const after = list.children;
 process.stdout.write(JSON.stringify({before: before.length, after: after.length,
-  kept: before.every((li, n) => after[n] === li)}));
+  kept: before.every((li, n) => after[n] === li), bound: !bar.hasAttribute('inert') && !bar.hidden}));
 """
 
 
@@ -196,7 +198,16 @@ class GrowTests(unittest.TestCase):
         # nothing on the screen moves; only the next rows are added.
         r = subprocess.run(['node', '-e', _GROW, 'x', str(VENDOR / 'fha-index.js')],
                            capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(r.stdout), {'before': 3, 'after': 6, 'kept': True})
+        got = json.loads(r.stdout)
+        self.assertEqual((got['before'], got['after'], got['kept']), (3, 6, True))
+
+    def test_the_filter_bar_works_once_the_script_binds_it(self):
+        # The gallery's bar is drawn from the first paint with its controls
+        # inert (so the wall never drops when the script arrives); binding
+        # the list makes them work.
+        r = subprocess.run(['node', '-e', _GROW, 'x', str(VENDOR / 'fha-index.js')],
+                           capture_output=True, text=True, check=True)
+        self.assertTrue(json.loads(r.stdout)['bound'])
 
 
 @unittest.skipUnless(tg._PIL, 'Pillow not installed')
@@ -215,6 +226,17 @@ class GalleryWallBuildTests(tg._Galleries):
             self.assertEqual(t.count('<a '), 1)
             self.assertIn('aria-label="', t)
             self.assertIn('<span class="pcard-body" aria-hidden="true">', t)
+
+    def test_the_filter_bar_holds_its_place_before_the_script_arrives(self):
+        # On a slow line the wall must not drop when the script binds the
+        # bar: the bar is in the page from the first paint (inert, not
+        # hidden), and with script off it is not drawn at all.
+        html = self.page(f'galleries/{THOMAS}.html')
+        bar = re.search(r'<div class="fbar"[^>]*>', html).group(0)
+        self.assertNotIn(' hidden', bar)
+        self.assertIn(' inert', bar)
+        head = html[:html.index('</head>')]
+        self.assertRegex(head, r'<noscript><style>\.fbar\[data-reserve\] \{ display: none; \}</style></noscript>')
 
     def test_a_tile_with_a_back_and_versions_says_so(self):
         family = next(t for t in self.tiles(THOMAS) if site_mod.photo_page_name('g-family') in t)

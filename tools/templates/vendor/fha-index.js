@@ -1011,7 +1011,7 @@
       if (id) { reveal(id); return; }
       apply();
     });
-    root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; });
+    root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; t.removeAttribute('inert'); });
     apply();
     var start = addressAnchor();
     if (start) reveal(start);
@@ -1384,7 +1384,7 @@
       if (qEl.form) qEl.form.addEventListener('submit', function (ev) { ev.preventDefault(); });
     }
     window.addEventListener('hashchange', apply);
-    root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; });
+    root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; t.removeAttribute('inert'); });
     apply();
   }
 

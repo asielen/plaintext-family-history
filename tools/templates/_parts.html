@@ -146,9 +146,14 @@
              address keys "rec.type=Census" and ids "recindex-q");
              leave it out for a page's only list
     display  address keys that change how the list looks, not which rows
-             show ('view tile'): kept by "Clear filters", not counted -#}
-{%- macro filter_bar(label, search=none, pills=none, sizes=none, size=none, count='', ns='', display=none) -%}
-<div class="fbar" role="group" aria-label="{{ label }}" data-fbar data-index-tools hidden
+             show ('view tile'): kept by "Clear filters", not counted
+    reserve  draw the bar from the first paint, its controls inert until
+             the script binds them, so the list under it never drops when
+             the script arrives. The page must then hide it when script is
+             off (a <noscript> style in its head, as photo-gallery.html
+             does); without reserve the bar stays hidden until bound -#}
+{%- macro filter_bar(label, search=none, pills=none, sizes=none, size=none, count='', ns='', display=none, reserve=false) -%}
+<div class="fbar" role="group" aria-label="{{ label }}" data-fbar data-index-tools {% if reserve %}inert data-reserve{% else %}hidden{% endif %}
   {%- if ns %} data-ns="{{ ns }}"{% endif %}{% if size %} data-page-size="{{ size }}"{% endif %}{% if display %} data-display="{{ display }}"{% endif %}>
   <div class="fbar-main">
     <div class="fbar-more" id="{{ ns }}fbar-more">
