@@ -534,15 +534,19 @@
   }
 
   /* A view of the person page's tree drawn for the paper: at the paper's
-   * width, and when the hourglass is still too wide to read once shrunk to
-   * the page, without the step-family; null when even that is too wide
-   * (the page then prints its plain list). */
+   * width; when the hourglass is still too wide to read once shrunk to the
+   * page, without the step-family, and then with each marriage on its own
+   * row; null when even that is too wide (the page then prints its plain
+   * list). `note` says when the step-family was left off. */
   function paperView(cfg, view, step) {
-    var drawn = personView(cfg, view, PRINT_WIDTH, step);
-    if (printScale(svgWidth(drawn.svg)) >= MIN_PRINT_SCALE) return drawn;
-    if (view === 'hourglass' && step) {
-      drawn = personView(cfg, view, PRINT_WIDTH, false);
-      if (printScale(svgWidth(drawn.svg)) >= MIN_PRINT_SCALE) return drawn;
+    var fits = function (d) { return printScale(svgWidth(d.svg)) >= MIN_PRINT_SCALE; };
+    var full = personView(cfg, view, PRINT_WIDTH, step);
+    if (fits(full) || view !== 'hourglass') return fits(full) ? full : null;
+    var tries = [personView(cfg, view, PRINT_WIDTH, false), personView(cfg, view, PRINT_WIDTH, false, true)];
+    for (var i = 0; i < tries.length; i++) {
+      if (!fits(tries[i])) continue;
+      if (step && full.marks.step && !tries[i].marks.step) tries[i].note = 'Step-family left off to fit the page.';
+      return tries[i];
     }
     return null;
   }
@@ -624,9 +628,127 @@
     return { left: left, right: right, bottom: bottom };
   }
 
+  /* The hourglass read (and tabbed through) a family at a time, the
+   * drawing unchanged: after the parents, each marriage in line order with
+   * its two partners, its sheet and its children row by row; the person's
+   * children with no marriage recorded follow the person's first family. */
+  function hgReadingOrder(cells, parts, mine, items) {
+    var done = [], meDone = false, mineDone = false;
+    function emit(i) {
+      if (i < 0 || i >= cells.length || done[i]) return;
+      done[i] = true;
+      Array.prototype.push.apply(items, parts[i].items);
+      if (cells[i].type === 'box' && cells[i].box && cells[i].box.me) meDone = true;
+    }
+    function emitMine() {
+      if (meDone && !mineDone) { mineDone = true; Array.prototype.push.apply(items, mine.items); }
+    }
+    cells.forEach(function (c, i) {
+      if (c.type !== 'union') return;
+      emit(i - 1); emit(i + 1); emit(i);
+      emitMine();
+    });
+    cells.forEach(function (c, i) { emit(i); emitMine(); });
+    if (!mineDone) Array.prototype.push.apply(items, mine.items);
+  }
+
+  /* The hourglass for a narrow sheet of paper, each marriage on its own
+   * row as in Descendants: the parents over the person, the first marriage
+   * beside the person, each later one tied to a line down the person's
+   * left, each marriage's children in rows of up to three under it, and
+   * the person's children with no marriage recorded hung from that line
+   * last. The step-family is left out. Read a family at a time. */
+  function hgStackedSvg(model, opts, marks) {
+    var cells = (model.line || []).filter(function (c) { return !c.stepfam; });
+    var parents = model.parents || [];
+    var lines = [], items = [];
+    var minX = Infinity, maxX = -Infinity, maxY = 0;
+    function span(l, r, b) { minX = Math.min(minX, l); maxX = Math.max(maxX, r); maxY = Math.max(maxY, b); }
+    var isMe = function (c) { return c && c.type === 'box' && c.box && c.box.me; };
+    var me = null, unions = [], meKids = [], used = [];
+    cells.forEach(function (c, i) {
+      if (isMe(c)) { me = c.box; return; }
+      if (c.type !== 'union') return;
+      if (c.kind !== 'marriage') { meKids = meKids.concat(c.children || []); return; }
+      var at = [i - 1, i + 1].filter(function (j) {
+        return cells[j] && cells[j].type === 'box' && !isMe(cells[j]) && !used[j];
+      })[0];
+      if (at != null) used[at] = true;
+      unions.push({ c: c, spouse: at != null ? cells[at].box : null });
+    });
+    (model.extra || []).forEach(function (c) {
+      if (!c.stepfam && c.type === 'union' && c.kind === 'other') meKids = meKids.concat(c.children || []);
+    });
+    var trunk = 16, kidsLeft = trunk + HG.kgap;
+    var top = parents.length ? HG.bh + HG.up : 0;
+    var meCx = HG.bw / 2;
+    if (parents.length) {
+      var pw = parents.length * HG.bw + (parents.length - 1) * HG.mw;
+      var px = meCx - pw / 2;
+      parents.forEach(function (b, i) { items.push(hgBox(b, px + i * (HG.bw + HG.mw), 0, marks)); });
+      var from = HG.bh;
+      if (parents.length === 2) {
+        var pm = marriageMark(px + HG.bw, px + HG.bw + HG.mw, HG.bh / 2, '', {});
+        lines.push(pm.svg);
+        from = pm.below;
+      }
+      lines.push('<path class="chart-line" d="M' + meCx + ' ' + from + 'V' + top + '"/>');
+      span(px, px + pw, HG.bh);
+    }
+    if (me) items.push(hgBox(me, 0, top, marks));
+    span(0, HG.bw, top + HG.bh);
+    var trunkEnd = null;
+    // Up to three across in one row; more go in rows of two, so the line
+    // down to the next row runs between two boxes.
+    var colsFor = function (n) { return n <= 3 ? n : 2; };
+    unions.forEach(function (u, k) {
+      var kids = u.c.children || [];
+      var cols = kids.length ? colsFor(kids.length) : 0;
+      var half = cols ? hgBlockWidth(cols) / 2 : 0;
+      var mw = Math.max(HG.mw, 2 * (kidsLeft + half - HG.bw));
+      var y = k === 0 ? top : maxY + HG.rowGap + 16;
+      if (k > 0) {
+        lines.push('<path class="chart-line" d="M' + trunk + ' ' + (y + HG.bh / 2) + 'H' + HG.bw + '"/>');
+        trunkEnd = y + HG.bh / 2;
+      }
+      var m = marriageMark(HG.bw, HG.bw + mw, y + HG.bh / 2, u.c.short || '', { title: u.c.label, sheet: u.c.sheet });
+      lines.push(m.svg);
+      if (u.spouse) items.push(hgBox(u.spouse, HG.bw + mw, y, marks));
+      if (m.sheet) items.push(m.sheet);
+      span(HG.bw, HG.bw + mw + HG.bw, y + HG.bh);
+      if (kids.length) {
+        var out = { lines: lines, items: [] };
+        var kb = hgKids(kids, cols, HG.bw + mw / 2, m.below, y + HG.bh + HG.down, false, marks, out);
+        out.items.forEach(function (it) { items.push(it.svg); });
+        span(kb.left, kb.right, kb.bottom);
+      }
+    });
+    for (var r = 0; r < meKids.length; r += 3) {
+      var row = meKids.slice(r, r + 3);
+      var y = maxY + HG.rowGap + HG.drop;
+      var bar = y - HG.drop;
+      var last = kidsLeft + (row.length - 1) * (HG.bw + HG.gap) + HG.bw / 2;
+      lines.push('<path class="chart-line" d="M' + trunk + ' ' + bar + 'H' + last + '"/>');
+      trunkEnd = bar;
+      row.forEach(function (b, i) {
+        var bx = kidsLeft + i * (HG.bw + HG.gap);
+        lines.push('<path class="chart-line" d="M' + (bx + HG.bw / 2) + ' ' + bar + 'V' + y + '"/>');
+        items.push(hgBox(b, bx, y, marks));
+        span(bx, bx + HG.bw, y + HG.bh);
+      });
+    }
+    if (trunkEnd != null) lines.push('<path class="chart-line" d="M' + trunk + ' ' + (top + HG.bh) + 'V' + trunkEnd + '"/>');
+    var pad = 12, ty = 16;
+    var W = Math.ceil(maxX - minX + 2 * pad), H = Math.ceil(maxY + ty + pad);
+    return '<svg class="family-chart chart-hourglass chart-stacked" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H +
+      '" role="group" aria-label="' + esc('Family tree of ' + (model.name || '') + ': parents, marriages and children') + '">' +
+      '<g transform="translate(' + (pad - minX) + ' ' + ty + ')">' + lines.join('') + items.join('') + '</g></svg>';
+  }
+
   function hourglassSvg(model, opts, marks) {
     opts = opts || {};
     marks = marks || newMarks();
+    if (opts.stack) return hgStackedSvg(model, opts, marks);
     var showStep = opts.step !== false;
     var keep = function (c) { return showStep || !c.stepfam; };
     var cells = (model.line || []).filter(keep);
@@ -719,10 +841,13 @@
       span(px, px + pw, HG.bh);
     }
 
+    // What each cell put in the drawing, read in family order below.
+    var parts = [];
     cells.forEach(function (c, i) {
       var p = pos[i];
+      var part = parts[i] = { items: [] };
       if (c.type === 'box') {
-        out.items.push({ y: lineY, x: p.x, svg: hgBox(c.box, p.x, lineY, marks) });
+        part.items.push({ svg: hgBox(c.box, p.x, lineY, marks) });
         span(p.x, p.x + HG.bw, lineY + HG.bh);
         return;
       }
@@ -730,11 +855,10 @@
       var m = marriageMark(p.x, p.x + p.w, lineY + HG.bh / 2, c.short || '',
         { dashed: c.stepfam, title: c.label, sheet: c.sheet });
       out.lines.push(m.svg);
-      // The sheet's ring after the couple: just after the box on its right.
-      if (m.sheet) out.items.push({ y: lineY, x: p.x + p.w + 0.5, svg: m.sheet });
+      if (m.sheet) part.items.push({ svg: m.sheet });
       var kids = c.children || [];
       if (kids.length) {
-        var k = hgKids(kids, p.cols, cx, m.below, kidsTop, c.stepfam, marks, out);
+        var k = hgKids(kids, p.cols, cx, m.below, kidsTop, c.stepfam, marks, { lines: out.lines, items: part.items });
         span(k.left, k.right, k.bottom);
         if (c.stepfam && c.caption) {
           out.lines.push('<text class="chart-caption" x="' + cx + '" y="' + (k.bottom + 15) + '" text-anchor="middle" font-size="11">' +
@@ -743,10 +867,12 @@
         }
       }
     });
+    var mine = { items: [] };
     if (meKids.length) {
-      var mk = hgKids(meKids, meCols, meCx, lineY + HG.bh, kidsTop, false, marks, out, meCentre);
+      var mk = hgKids(meKids, meCols, meCx, lineY + HG.bh, kidsTop, false, marks, { lines: out.lines, items: mine.items }, meCentre);
       span(mk.left, mk.right, mk.bottom);
     }
+    hgReadingOrder(cells, parts, mine, out.items);
 
     var y = maxY + 30;
     extra.forEach(function (c) {
@@ -760,9 +886,6 @@
     if (minX === Infinity) { minX = 0; maxX = HG.bw; }
     var pad = 12, top = 16;
     var W = Math.ceil(maxX - minX + 2 * pad), H = Math.ceil(maxY + top + pad);
-    // People in reading order, row by row and left to right, each
-    // marriage's sheet ring after its couple.
-    out.items.sort(function (a, b) { return a.y - b.y || a.x - b.x; });
     return '<svg class="family-chart chart-hourglass" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H +
       '" role="group" aria-label="' + esc('Family tree of ' + (model.name || '') + ': parents, marriages and children') + '">' +
       '<g transform="translate(' + (pad - minX) + ' ' + top + ')">' + out.lines.join('') +
@@ -888,10 +1011,10 @@
   }
 
   /* One view of a person page's family tree, and what it drew. */
-  function personView(cfg, view, width, step) {
+  function personView(cfg, view, width, step, stack) {
     var marks = newMarks();
     var data = { start: cfg.start, people: cfg.people || {} };
-    var svg = view === 'hourglass' ? hourglassSvg(cfg.hourglass || {}, { width: width, step: step }, marks)
+    var svg = view === 'hourglass' ? hourglassSvg(cfg.hourglass || {}, { width: width, step: step, stack: stack }, marks)
       : view === 'ancestors' ? pedigreeSvg(data, personState(cfg), marks)
       : descendantsSvg(data, personState(cfg), marks);
     return { svg: svg, marks: marks, key: personKey(marks) };
@@ -1131,7 +1254,12 @@
     function forPaper() {
       printing = true;
       var drawn = paperView(cfg, view, step);
-      if (drawn) { show(drawn); return; }
+      if (drawn) {
+        show(drawn);
+        // One small line under the tree when the step-family had no room.
+        if (drawn.note) keyLine.textContent = drawn.note + (drawn.key ? ' ' + drawn.key : '');
+        return;
+      }
       // Too wide to read once shrunk to the page: the plain list.
       body.innerHTML = plain;
       keyLine.textContent = '';
