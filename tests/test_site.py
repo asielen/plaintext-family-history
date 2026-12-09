@@ -3743,7 +3743,7 @@ class HomeBannerSizesTests(_Base):
 
     def banner_html(self) -> str:
         html = self._read('index.html')
-        return re.search(r'<div class="site-hero"[^>]*>\s*(<picture>.*?</picture>)', html, re.S).group(1)
+        return re.search(r'<figure class="home-hero"[^>]*>(<picture>.*?</picture>)</figure>', html, re.S).group(1)
 
     def sizes(self) -> dict:
         from PIL import Image
@@ -3774,7 +3774,7 @@ class HomeBannerSizesTests(_Base):
             'ordinary 3:2': ((3000, 2000), (800, 533)),
             'square': ((1600, 1600), (800, 800)),
             'long strip': ((2850, 500), None),
-            'wide 2:1': ((4000, 2000), (800, 400)),
+            'wide 2:1': ((4000, 2000), None),
             'upright': ((1500, 2000), None),
             'small': ((700, 400), None),
         }
@@ -3788,10 +3788,9 @@ class HomeBannerSizesTests(_Base):
 
     def test_the_band_sizes_are_the_stylesheets(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
-        rule = re.search(r'\.site-hero \{[^}]*\}', css).group(0)
-        self.assertIn('min-height: clamp(7.5rem, 22vw, 15.625rem)', rule)
-        self.assertEqual(site._HERO_PHONE_BAND_CSS, 7.5 * 16)
-        self.assertLess(site._HERO_PHONE_BAND_CSS, 0.22 * site._HERO_PHONE_MAX_CSS * 1.1)
+        rule = re.search(r'\.home-hero img \{[^}]*\}', css).group(0)
+        self.assertIn('min-height: 9rem', rule)
+        self.assertEqual(site._HERO_PHONE_BAND_CSS, 9 * 16)
 
     def test_a_long_strip_upright_or_small_banner_keeps_one_copy(self):
         for name, size in (('strip.png', (2850, 500)), ('upright.png', (1500, 2000)),

@@ -717,20 +717,35 @@ _PROFILE_MAX_PX = 512
 _FACE_MAX_PX = 128   # a face crop is portrait-sized at most (calendar, trees)
 # The home banner's copy for phones (`_hero_phone_size`). A screen up to
 # `_HERO_PHONE_MAX_CSS` CSS pixels wide takes it (the `<source media>` in
-# index.html), whatever its pixel density, so every phone gets it. The band is
-# the screen's width and, on such a screen, `clamp(7.5rem, 22vw, 15.625rem)`
-# tall (design/styles.css, `.site-hero`): 7.5rem, 120px, below 545px wide and
-# at most 132px at 600. `object-fit: cover` fills it, so the copy has to be at
-# least `_HERO_PHONE_MIN_WIDTH` wide and the band's 120px at three times the
-# pixels tall, or a long thin photo is stretched on the phone.
+# index.html), whatever its pixel density, so every phone gets it. The photo
+# is the top of the sheet, the sheet's width and at least 9rem, 144px, tall
+# (design/styles.css, `.home-hero img`). `object-fit: cover` fills that, so
+# the copy has to be at least `_HERO_PHONE_MIN_WIDTH` wide and 144px at three
+# times the pixels tall, or a long thin photo is stretched on the phone.
 _HERO_PHONE_MAX_CSS = 600
 _HERO_PHONE_MIN_WIDTH = 800
-_HERO_PHONE_BAND_CSS = 120
+_HERO_PHONE_BAND_CSS = 144
 _HERO_PHONE_DENSITY = 3
 # A phone copy is made only when it has at most this share of the full copy's
 # pixels (bytes follow pixels): an upright, a long thin or a small photo keeps
 # its one copy, since a second would save the phone little.
 _HERO_PHONE_MAX_SHARE = 0.5
+
+
+# `site: hero: focus:` - which part of the banner photo stays in view, as a
+# CSS position: one or two of left, right, center, top, bottom or a
+# percentage ("center 30%", "left top", "50% 20%"). It is written into the
+# page, so nothing else is let through.
+_HERO_FOCUS_RE = re.compile(
+    r'^(?:left|right|center|top|bottom|\d{1,3}(?:\.\d+)?%)'
+    r'(?:\s+(?:left|right|center|top|bottom|\d{1,3}(?:\.\d+)?%))?$', re.I)
+# `site: hero: portrait_size:` - how wide the featured ancestor's picture
+# stands on the home page (design/styles.css, `.home-top.portrait-*`).
+_PORTRAIT_SIZES = ('small', 'medium', 'large')
+# The featured picture keeps its own shape between these (width / height):
+# 2:3 upright to 3:2 across. Past them it is cut to the limit.
+_PORTRAIT_TALLEST = 2 / 3
+_PORTRAIT_WIDEST = 3 / 2
 
 
 def _hero_phone_size(original: tuple[int, int]) -> tuple[int, int] | None:
@@ -6763,15 +6778,16 @@ def _source_type_label(source_type) -> str:
 # decoration: each sits beside words that say the same thing, carries no text
 # and is hidden from screen readers. A page links the file as an image, and the
 # builder copies into the site only the ones its pages show (`_symbol_href`).
-# The rules ship for later use: the one divider the site draws is in a
-# transcript, which is evidence and keeps a plain line.
+# The rules and the curtain ship for later use: the one divider the site draws
+# is in a transcript, which is evidence and keeps a plain line, and the home
+# page opens with its banner photo and title, with nothing hung over them.
 
 _SYMBOLS_DIR = Path(__file__).resolve().parent.parent / 'design' / 'symbols'
 
 # The page symbol beside each kind of page's title, by the template that draws
 # it. A list of people, places or sources shows the symbol of what it lists.
-# A source page shows its record tag instead (`record_tag`). The home page's
-# drawing is its curtain. A person's own page has none: beside a portrait the
+# A source page shows its record tag instead (`record_tag`). The home page has
+# none. A person's own page has none: beside a portrait the
 # figure in the frame reads as a missing photo, and beside a drawn placeholder
 # as a second likeness. dates.html (how dates are written) has none either.
 _PAGE_SYMBOLS = {
@@ -22463,6 +22479,100 @@ class _SiteBuilder:
             return home
         return root if root and root in self.person_meta else ''
 
+    def _portrait_shape(self, pid: str) -> dict | None:
+        """Caleb's portrait on the home page in its own shape: a tall
+        studio portrait shows his head and shoulders whole, a snapshot
+        across stays across. {'width', 'height', 'cut', 'focus'}, or None
+        when he has no portrait or it cannot be measured.
+
+        `width` and `height` are the web copy's, so the page keeps its place
+        while the picture loads. Between 2:3 upright and 3:2 across the
+        picture shows whole and `cut` is None; past that it is cut to the
+        limit (`cut` '2 / 3' or '3 / 2', a CSS aspect-ratio) around `focus`,
+        a CSS position: the faces marked on the photo when there are any,
+        else near the top of a tall picture (where a head is) or the middle
+        of a wide one. Measured from the original, as the copy may still be
+        being made."""
+        f = self._profile_photo_file(pid)
+        if f is None:
+            return None
+        src = self._derived_from.get(os.path.normcase(os.path.abspath(f)))
+        if src and Path(f).parent.name == 'faces':
+            width = height = _FACE_MAX_PX     # a face is cut square (`_face_box`)
+        else:
+            size = _drawn_size(Path(src) if src else Path(f), _PROFILE_MAX_PX, _PROFILE_MAX_PX)
+            if not size:
+                return None
+            width, height = size
+        ratio = width / height
+        if _PORTRAIT_TALLEST <= ratio <= _PORTRAIT_WIDEST:
+            return {'width': width, 'height': height, 'cut': None, 'focus': None}
+        tall = ratio < _PORTRAIT_TALLEST
+        focus = self._faces_focus(Path(src) if src else Path(f), tall)
+        return {'width': width, 'height': height, 'cut': '2 / 3' if tall else '3 / 2',
+                'focus': focus or ('50% 15%' if tall else '50% 50%')}
+
+    def _faces_focus(self, original: Path, tall: bool) -> str | None:
+        """Where the faces marked on a photo are, as the CSS position that
+        keeps them in view when the picture is cut to 2:3 (`tall`) or 3:2:
+        the middle of all the marked faces, on the picture turned upright.
+        None when the photo catalog marks no face on it."""
+        if self.photos_conn is None or not _PIL_AVAILABLE:
+            return None
+        want = os.path.normcase(os.path.abspath(original))
+        try:
+            paths = [r[0] for r in self.photos_conn.execute(
+                'SELECT DISTINCT path FROM photo_face_regions')]
+        except sqlite3.DatabaseError:
+            return None
+        stored = None
+        for path in paths:
+            try:
+                if os.path.normcase(os.path.abspath(
+                        resolve_path(path, self.fha_config, self.archive_root))) == want:
+                    stored = path
+                    break
+            except Exception:  # noqa: BLE001 - an unresolvable row is not this photo
+                continue
+        if stored is None:
+            return None
+        try:
+            with Image.open(original) as im:
+                turn = _orientation_to_apply(im)
+                width, height = im.size
+            if turn in (5, 6, 7, 8):
+                width, height = height, width
+        except Exception:  # noqa: BLE001
+            return None
+        centres = []
+        for (area_json,) in self.photos_conn.execute(
+                'SELECT area_json FROM photo_face_regions WHERE path = ?', (stored,)):
+            try:
+                a = json.loads(area_json or '')
+                box = tuple(float(a[k]) for k in ('X', 'Y', 'W', 'H'))
+            except (ValueError, TypeError, KeyError):
+                continue
+            if str(a.get('Unit', 'normalized')).lower() != 'normalized':
+                continue
+            x, y, _w, _h = _upright_area(box, turn)
+            centres.append((x, y))
+        if not centres:
+            return None
+        cx = sum(c[0] for c in centres) / len(centres)
+        cy = sum(c[1] for c in centres) / len(centres)
+
+        def position(centre: float, shown: float) -> float:
+            # object-position p% lines up p% of the picture with p% of the
+            # box; the window `shown` long (as a share) is centred on the
+            # faces, kept inside the picture.
+            if shown >= 1:
+                return 50.0
+            top = min(max(centre - shown / 2, 0.0), 1 - shown)
+            return 100 * top / (1 - shown)
+        if tall:
+            return f'50% {position(cy, (width * 3 / 2) / height):.0f}%'
+        return f'{position(cx, (height * 3 / 2) / width):.0f}% 50%'
+
     def _featured_person(self, page_dir: Path) -> dict | None:
         """The home page's "Featured ancestor": `site.featured_person` when
         the site may show them, else the home person when they have died,
@@ -22534,6 +22644,7 @@ class _SiteBuilder:
             'years': _chart_lifespan(self._vitals_cached(chosen), ' to '),
             'sentence': sentence,
             'portrait': self._profile_photo_href(chosen, page_dir),
+            'shape': self._portrait_shape(chosen),
             # No portrait: the drawn picture the person's own page shows.
             'placeholder': (None if self._profile_photo_file(chosen) is not None
                             else self._placeholder_href(chosen, page_dir)),
@@ -22977,10 +23088,25 @@ class _SiteBuilder:
             hero_ref = str(hero_cfg.get('image') or '').strip()
             hero_title = str(hero_cfg.get('title') or '').strip() or None
             hero_tagline = str(hero_cfg.get('tagline') or '').strip() or None
+            hero_focus = str(hero_cfg.get('focus') or '').strip() or None
+            portrait_size = str(hero_cfg.get('portrait_size') or '').strip().lower() or None
         else:
             hero_ref = str(hero_cfg or '').strip()
-            hero_title = None
-            hero_tagline = None
+            hero_title = hero_tagline = hero_focus = portrait_size = None
+        # Which part of the banner photo stays in view when the sheet's top
+        # is shorter than the photo (`focus: center 30%`): a CSS position,
+        # and nothing else, since it is written into the page.
+        if hero_focus and not _HERO_FOCUS_RE.match(hero_focus):
+            self.messages.append(
+                f'WARNING: site.hero.focus {hero_focus!r} is not a position such as '
+                f'"center 30%" or "left top"; the photo is centred.')
+            hero_focus = None
+        # How wide the featured ancestor's picture stands (`portrait_size`).
+        if portrait_size and portrait_size not in _PORTRAIT_SIZES:
+            self.messages.append(
+                f'WARNING: site.hero.portrait_size {portrait_size!r} is not one of '
+                f'{", ".join(_PORTRAIT_SIZES)}; using medium.')
+            portrait_size = None
         hero_image = None
         if hero_ref:
             hero_image = self._web_picture(hero_ref, page_dir, 'hero',
@@ -22988,8 +23114,9 @@ class _SiteBuilder:
                                            phone=True)
             if not hero_image:
                 self.messages.append(
-                    f'WARNING: site.hero {hero_ref!r} matched no publishable photo; using the default banner.')
-        hero = {'image': hero_image, 'title': hero_title, 'tagline': hero_tagline}
+                    f'WARNING: site.hero {hero_ref!r} matched no publishable photo; the home page shows no banner photo.')
+        hero = {'image': hero_image, 'title': hero_title, 'tagline': hero_tagline,
+                'focus': hero_focus, 'portrait_size': portrait_size or 'medium'}
 
         # The ways in. Each is built from lists the site already shows, behind
         # the same gates, so none names or counts anyone a shared site leaves out.
@@ -23058,8 +23185,6 @@ class _SiteBuilder:
         self._write_page(self.out_dir / 'index.html', 'index.html', {
             'surnames': surnames,
             'intro': intro, 'intro_raw': intro_raw, 'hero': hero, 'root_prefix': '.',
-            # The drawn curtain across the top of the home page.
-            'curtain': self._symbol_href('curtain', page_dir),
             'featured_person': featured_person,
             # One visible title (owner, 9 Dec): the family line heads the
             # page when there is one and the masthead keeps the archive's

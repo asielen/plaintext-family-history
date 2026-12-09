@@ -4,34 +4,32 @@
 {% from "_discovery.html" import discovery_card %}
 {% import "_parts.html" as parts %}
 {% block title %}{{ site_title }}{% endblock %}
-{% block banner %}
-  {#- The banner photograph (site.hero). Its words sit on the sheet below.
-      A screen up to 600px wide, every phone whatever its density, takes the
-      phone copy (<source media>). The picture is asked for only once the
-      page is laid out, after the stylesheet, and behind the fonts
-      (loading="lazy", fetchpriority="low"), so on a slow line it never
-      shares the line with what the words wait for. -#}
-  <div class="site-hero{% if not hero.image %} site-hero-default{% endif %}" aria-hidden="true">
-    {% if hero.image %}<picture>
-      {%- if hero.image.phone %}<source media="{{ hero.image.phone.media }}" srcset="{{ hero.image.phone.src }}" width="{{ hero.image.phone.width }}" height="{{ hero.image.phone.height }}">{% endif -%}
-      <img src="{{ hero.image.src }}"
-      {%- if hero.image.width %} width="{{ hero.image.width }}" height="{{ hero.image.height }}"{% endif %} alt="" loading="lazy" fetchpriority="low" decoding="async"></picture>{% endif %}
-  </div>
-{% endblock %}
 {% block content %}
 {#- The home page (TOOLING §12, "Home"): a few clear ways in and one real
     piece of the family's history. Nothing here is listed in full; the
     People, Places and Sources pages do that. Every name and count is one
     the site already shows. -#}
 <article class="home">
-  {#- One grid (T9): the welcome and the search box take two thirds, the
-      featured ancestor one third, the two the same height. -#}
-  <div class="home-top{% if not featured_person %} is-alone{% endif %}">
+  {%- if hero.image %}
+  {#- The banner photograph (site.hero): the top of the sheet itself, edge
+      to edge, as tall as its shape allows within the stylesheet's limits,
+      kept in view around `focus`. Its words sit on the sheet below. A
+      screen up to 600px wide, every phone whatever its density, takes the
+      phone copy (<source media>). The picture is asked for only once the
+      page is laid out, after the stylesheet, and behind the fonts
+      (loading="lazy", fetchpriority="low"), so on a slow line it never
+      shares the line with what the words wait for. -#}
+  <figure class="home-hero" aria-hidden="true"><picture>
+      {%- if hero.image.phone %}<source media="{{ hero.image.phone.media }}" srcset="{{ hero.image.phone.src }}" width="{{ hero.image.phone.width }}" height="{{ hero.image.phone.height }}">{% endif -%}
+      <img src="{{ hero.image.src }}"
+      {%- if hero.image.width %} width="{{ hero.image.width }}" height="{{ hero.image.height }}"{% endif %} alt="" loading="lazy" fetchpriority="low" decoding="async"
+      {%- if hero.focus %} style="object-position: {{ hero.focus }}"{% endif %}></picture></figure>
+  {%- endif %}
+  {#- One grid (T9): the welcome and the search box take what the featured
+      ancestor leaves; his picture stands in a column as wide as the owner
+      set (site.hero.portrait_size), as tall as its own shape. -#}
+  <div class="home-top{% if not featured_person %} is-alone{% endif %} portrait-{{ hero.portrait_size }}">
     <div class="home-welcome">
-      {#- A drawn curtain hung from the top of the sheet over the welcome:
-          the home page's drawing. Decoration, shown only on a wide screen,
-          never on paper. -#}
-      {% if curtain %}<img class="home-curtain" src="{{ curtain }}" width="520" height="82" alt="" aria-hidden="true" loading="lazy">{% endif %}
       {#- One visible title: the family line when there is one (the masthead
           keeps the archive's name), else the archive's name (the masthead
           leaves it out on this page). -#}
@@ -56,7 +54,8 @@
         link inside a link is split apart by the browser. The picture and the
         name open the person's page; the line keeps its own links. -#}
     <div class="home-ancestor">
-      <a class="home-ancestor-photo-link" href="{{ fp.href }}" tabindex="-1" aria-hidden="true">{% if fp.portrait %}<img class="home-ancestor-photo" src="{{ fp.portrait }}" alt="">{% elif fp.placeholder %}<img class="home-ancestor-photo portrait-placeholder" src="{{ fp.placeholder }}" alt="">{% else %}<span class="home-ancestor-photo home-ancestor-none">No photo yet</span>{% endif %}</a>
+      <a class="home-ancestor-photo-link" href="{{ fp.href }}" tabindex="-1" aria-hidden="true">{% if fp.portrait %}<img class="home-ancestor-photo" src="{{ fp.portrait }}"
+        {%- if fp.shape %} width="{{ fp.shape.width }}" height="{{ fp.shape.height }}"{% if fp.shape.cut %} style="aspect-ratio: {{ fp.shape.cut }}; object-position: {{ fp.shape.focus }}"{% endif %}{% endif %} alt="">{% elif fp.placeholder %}<img class="home-ancestor-photo portrait-placeholder" src="{{ fp.placeholder }}" alt="">{% else %}<span class="home-ancestor-photo home-ancestor-none">No photo yet</span>{% endif %}</a>
       <div class="home-ancestor-text">
         <span class="page-kind">Featured ancestor</span>
         <a class="home-ancestor-name" href="{{ fp.href }}">{{ fp.name }}{% if fp.years %}, {{ fp.years }}{% endif %}</a>

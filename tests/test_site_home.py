@@ -694,6 +694,123 @@ class HomeAuditTests(_Home):
         self.assertLess(home.index('<h1>'), home.index('Welcome, cousins.'))
 
 
+class HomeTopTests(_Home):
+    """The top of the home page as one piece (owner, 9 Dec): no drawing
+    over the title, the banner photo as the top of the white sheet itself,
+    and the featured ancestor's picture in its own shape."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._born(THOMAS, 1840)
+
+    def _hero_config(self, hero_yaml: str) -> None:
+        from PIL import Image
+        img = self.archive_root / 'photos' / 'reunion.jpg'
+        img.parent.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', (1600, 900), (120, 90, 60)).save(img)
+        (self.archive_root / 'fha.yaml').write_text(
+            f'roots:\n  photos: photos\nroot_person: {THOMAS}\nsite:\n  home_person: {THOMAS}\n'
+            f'  hero:\n{hero_yaml}', encoding='utf-8')
+
+    def test_no_drawing_hangs_over_the_title(self):
+        self._config()
+        self._run()
+        self.assertNotIn('curtain', self.home())
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertNotIn('home-curtain', css)
+
+    def test_the_banner_photo_is_the_top_of_the_sheet(self):
+        self._hero_config('    image: reunion.jpg\n    focus: center 30%\n')
+        res = self._run()
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        home = self.home()
+        self.assertNotIn('site-hero', home)
+        main = home.index('<main')
+        article = home.index('<article class="home', main)
+        hero = home.index('<figure class="home-hero"', main)
+        # The first thing on the sheet, before the welcome.
+        self.assertLess(article, hero)
+        self.assertEqual(home[article:hero].count('<'), 1)
+        self.assertLess(hero, home.index('<h1>'))
+        figure = re.search(r'<figure class="home-hero".*?</figure>', home, re.S).group(0)
+        self.assertIn('style="object-position: center 30%"', figure)
+        self.assertRegex(figure, r'<img src="media/hero/[^"]+" width="1200" height="675"')
+
+    def test_the_sheet_does_not_ride_over_a_band(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertNotIn('sheet-overlap', css)
+        self.assertNotIn('.site-hero', css)
+        hero = re.search(r'\n\.home-hero \{([^}]*)\}', css).group(1)
+        # Edge to edge: out through the sheet's own padding, no further.
+        self.assertIn('calc(-1 * var(--sheet-pad-x))', hero)
+        self.assertIn('calc(-1 * var(--sheet-pad-top))', hero)
+        img = re.search(r'\n\.home-hero img \{([^}]*)\}', css).group(1)
+        self.assertIn('max-height: min(30vh, 20rem)', img)
+        self.assertIn('min-height: 9rem', img)
+        self.assertIn('object-fit: cover', img)
+        main = re.search(r'\nmain \{([^}]*padding[^}]*)\}', css).group(1)
+        self.assertIn('var(--sheet-pad-top) var(--sheet-pad-x)', main)
+
+    def test_no_banner_photo_means_the_sheet_starts_with_the_welcome(self):
+        self._config('  hero:\n    title: The Hartley family\n')
+        self._run()
+        home = self.home()
+        self.assertNotIn('home-hero', home)
+        self.assertNotIn('site-hero', home)
+
+    def test_a_focus_that_is_not_a_position_is_left_out_with_a_warning(self):
+        self._hero_config('    image: reunion.jpg\n    focus: "red; background: url(x)"\n')
+        res = self._run()
+        self.assertNotIn('object-position', re.search(r'<figure class="home-hero".*?</figure>',
+                                                      self.home(), re.S).group(0))
+        self.assertTrue(any('site.hero.focus' in m for m in res['messages']), res['messages'])
+
+    def _featured_with(self, size):
+        from unittest import mock
+        from PIL import Image
+        pic = self.archive_root / 'portrait.jpg'
+        Image.new('RGB', size, (90, 90, 90)).save(pic)
+        with mock.patch.object(site._SiteBuilder, '_profile_photo_file',
+                               lambda self, pid: pic if pid == THOMAS else None), \
+             mock.patch.object(site._SiteBuilder, '_profile_photo_href',
+                               lambda self, pid, page_dir: 'media/t.jpg' if pid == THOMAS else None):
+            self._run()
+        return re.search(r'<img class="home-ancestor-photo"[^>]*>', self.home()).group(0)
+
+    def test_the_featured_picture_keeps_its_own_shape(self):
+        self._config()
+        for what, size in (('portrait', (300, 450)), ('square', (400, 400)),
+                           ('landscape', (450, 300))):
+            with self.subTest(what):
+                img = self._featured_with(size)
+                self.assertIn(f'width="{size[0]}" height="{size[1]}"', img)
+                self.assertNotIn('aspect-ratio', img)
+
+    def test_a_very_tall_or_wide_picture_is_cut_to_the_limit(self):
+        self._config()
+        img = self._featured_with((200, 500))
+        self.assertIn('width="200" height="500"', img)
+        self.assertIn('aspect-ratio: 2 / 3', img)
+        img = self._featured_with((600, 200))
+        self.assertIn('aspect-ratio: 3 / 2', img)
+
+    def test_the_owner_sets_the_featured_picture_size(self):
+        for setting, want in (('', 'medium'), ('    portrait_size: large\n', 'large'),
+                              ('    portrait_size: small\n', 'small')):
+            with self.subTest(want):
+                self._config('  hero:\n    title: The Hartleys\n' + setting)
+                self._run()
+                self.assertIn(f'<div class="home-top portrait-{want}">', self.home())
+        self._config('  hero:\n    portrait_size: huge\n')
+        res = self._run()
+        self.assertIn('<div class="home-top portrait-medium">', self.home())
+        self.assertTrue(any('portrait_size' in m for m in res['messages']), res['messages'])
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        for size, rem in (('small', '11rem'), ('medium', '15rem'), ('large', '19rem')):
+            self.assertRegex(css, r'\.home-top\.portrait-' + size + r' \{[^}]*--portrait-w: ' + rem)
+
+
 class FeaturedOpeningTests(_Home):
     def test_a_first_line_in_capitals_or_the_title_is_skipped(self):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')

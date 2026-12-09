@@ -136,7 +136,8 @@
   --measure-prose: 48.75rem;  /* narrative, 780px */
   --content-max:   73.75rem;  /* the sheet, 1180px */
   --figure-max:    40rem;     /* a centred figure, 640px */
-  --sheet-overlap: 4.5rem;    /* how far the sheet rides up over the banner */
+  --sheet-pad-top: var(--space-6);           /* the sheet's padding above its first line */
+  --sheet-pad-x:   clamp(1rem, 5vw, 4rem);   /* and at its sides */
   --page-pad:      var(--space-5);
 }
 
@@ -308,23 +309,20 @@ img { max-width: 100%; height: auto; }
 .site-nav a:hover { color: var(--link); }
 .site-nav a[aria-current="page"] { font-weight: 700; box-shadow: 0 2px 0 var(--ink); }
 
-/* The banner (site.hero on the home page). The sheet rides up over its foot,
-   so the band keeps that strip clear in its bottom padding. The owner's
-   family line, title and tagline sit on the sheet, under the picture. With
-   no picture set, the band is plain space. */
-.site-hero { position: relative; margin: 0; min-height: clamp(7.5rem, 22vw, 15.625rem);
-             display: flex; justify-content: flex-end; align-items: flex-start;
-             padding: var(--space-3) var(--space-4) calc(var(--sheet-overlap) + var(--space-3));
-             background: var(--surface-sunken); overflow: hidden; }
-.site-hero img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
-.site-hero-default { min-height: 6rem; background: none; }
-
 /* The sheet. */
 main { position: relative; max-width: var(--content-max); margin: var(--space-5) auto 0;
        background: var(--paper);
-       padding: var(--space-6) clamp(1rem, 5vw, 4rem) var(--space-7); }
-.site-hero + main { margin-top: calc(-1 * var(--sheet-overlap)); }
-main > :first-child, main > article > :first-child { margin-top: 0; }
+       padding: var(--sheet-pad-top) var(--sheet-pad-x) var(--space-7); }
+main > :first-child, main > article > :first-child:not(.home-hero) { margin-top: 0; }
+/* The home page's banner photo (site.hero) is the top of the sheet itself:
+   out through the sheet's padding to its edges, as tall as the photo's
+   shape gives at the sheet's width, never taller than 30% of the screen
+   or 20rem nor shorter than 9rem, cut to fit around `focus`. The page's
+   grey runs unbroken from the menu down to the sheet. With no photo the
+   sheet starts with the welcome. */
+.home-hero { margin: calc(-1 * var(--sheet-pad-top)) calc(-1 * var(--sheet-pad-x)) var(--space-6); }
+.home-hero img { display: block; width: 100%; height: auto; max-height: min(30vh, 20rem); min-height: 9rem;
+                 object-fit: cover; background: var(--surface-sunken); }
 
 /* The footer: one centred row of quiet links and the privacy line. */
 .site-footer { max-width: var(--content-max); margin: 0 auto;
@@ -362,15 +360,20 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; mar
 .home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); }
 .home-intro > p:first-child { color: var(--ink-soft); }
 
-/* The home page: one grid, the welcome and the search box in two thirds and
-   the featured ancestor in one, the same height; then the featured article,
-   the family lines as picture cards, the other ways in, the stories, and
-   the foot in three columns. */
-.home-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-5) var(--space-7);
-            align-items: stretch; }
+/* The home page: one grid, the welcome and the search box beside the
+   featured ancestor, the two lined up at the top; then the featured
+   article, the family lines as picture cards, the other ways in, the
+   stories, and the foot in three columns. The ancestor's column is as wide
+   as the owner set (site.hero.portrait_size), never more than 40% of the
+   sheet; the welcome takes the rest. */
+.home-top { display: grid; grid-template-columns: minmax(0, 1fr) min(var(--portrait-w), 40%);
+            gap: var(--space-5) var(--space-7); align-items: start; }
+.home-top.portrait-small { --portrait-w: 11rem; --portrait-w-phone: 6.5rem; }
+.home-top.portrait-medium { --portrait-w: 15rem; --portrait-w-phone: 8rem; }
+.home-top.portrait-large { --portrait-w: 19rem; --portrait-w-phone: 10rem; }
 .home-top.is-alone { grid-template-columns: minmax(0, 1fr); }
-.home-welcome { display: flex; flex-direction: column; justify-content: center; }
-.home-welcome h1 { margin: var(--space-1) 0 var(--space-3); }
+.home-welcome { display: flex; flex-direction: column; }
+.home-welcome h1 { margin: 0 0 var(--space-3); line-height: 1.1; }
 .home-lede { font-size: var(--text-lg); max-width: 35rem; margin: 0 0 var(--space-4); }
 /* The search box: a 48px box with the magnifier inside and its own
    button, not the header box's place in the masthead. */
@@ -392,18 +395,24 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; mar
                  color: var(--muted); font-size: var(--text-sm); margin: var(--space-3) 0 0; }
 a.pill { text-decoration: none; }
 .home-ancestor { display: flex; flex-direction: column; color: var(--ink); text-decoration: none; }
-/* The portrait fills what the welcome's height leaves, so the two columns
-   end together. */
-.home-ancestor-photo-link { display: block; flex: 1 1 auto; min-height: 11rem; position: relative; }
+/* The portrait in its own shape, the column's width and as tall as that
+   makes it: a picture between 2:3 upright and 3:2 across shows whole; one
+   past that carries the limit as its aspect-ratio and is cut to it around
+   the marked faces (the builder's `_portrait_shape`). */
+.home-ancestor-photo-link { display: block; }
 a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 .home-ancestor:hover a.home-ancestor-name, a.home-ancestor-name:focus-visible { color: var(--link); }
-.home-ancestor-photo { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+.home-ancestor-photo { display: block; width: 100%; height: auto; object-fit: cover;
                        object-position: center 25%; border-radius: var(--radius-md); background: var(--surface-sunken); }
+/* On a phone the welcome takes the width, and the ancestor sits under
+   it with the picture, narrower, beside the words. */
 @media (max-width: 40rem) {
   .home-top { grid-template-columns: minmax(0, 1fr); }
-  .home-ancestor-photo-link { aspect-ratio: 4 / 3; min-height: 0; }
+  .home-ancestor { display: grid; grid-template-columns: var(--portrait-w-phone) minmax(0, 1fr);
+                   gap: var(--space-4); align-items: start; }
+  .home-ancestor .home-ancestor-text { padding-top: 0; }
 }
-.home-ancestor-none { display: flex; align-items: center; justify-content: center;
+.home-ancestor-none { display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 5;
                       color: var(--muted); font-style: italic; font-size: var(--text-sm); }
 .home-ancestor-text { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); }
 .home-ancestor-name { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; line-height: 1.25; }
@@ -1174,8 +1183,7 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
    padding is 5vw up to 4rem, so that starts at 80rem, in rem so larger text
    counts too) it hangs in the left margin beside the title's first line
    instead, so the title wraps exactly as it would without it. There a
-   charm is 2.6rem square, a tag 3rem by 3.9rem. The home page's curtain
-   shows only at that width. The title that holds one is marked has-symbol
+   charm is 2.6rem square, a tag 3rem by 3.9rem. The title that holds one is marked has-symbol
    by its template, so its position does not depend on :has(). */
 .page-symbol { display: inline-block; width: auto; height: 0.85em; margin-right: 0.3em; vertical-align: -0.08em; }
 .page-symbol.record-tag { height: 1.15em; vertical-align: -0.2em; }
@@ -1192,22 +1200,13 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
    its left edge where a bullet's is, so a long timeline keeps one clean edge. */
 .timeline li.tl-marked { list-style: none; position: relative; }
 .tl-mark { position: absolute; left: -1.08em; top: calc((1lh - 0.9em) / 2); width: 0.9em; height: 0.9em; }
-/* The curtain hangs from the top edge of the sheet over the home page's
-   welcome column, from the left edge its title and lede hang from, clear of
-   the featured ancestor beside it. */
-.home-welcome { position: relative; }
-.home-curtain { display: none; }
-@media (min-width: 80rem) {
-  .home-curtain { display: block; position: absolute; top: calc(-1 * var(--space-6)); left: 0;
-                  width: min(32.5rem, 100%); height: auto; pointer-events: none; }
-}
 @media screen and (prefers-color-scheme: dark) {
-  /* The marks and the curtain are drawn in dark ink; on the dark sheet they
+  /* The marks are drawn in dark ink; on the dark sheet they
      are turned light, the red kept. A charm or tag keeps its colours and gets
      a thin light edge, so its outline still reads. Screen only: paper is
      white whatever the screen was set to, so a printed mark stays ink. */
   :root:not([data-fha-light]) .tl-mark, :root:not([data-fha-light]) .icon-mark,
-  :root:not([data-fha-light]) .rrow-mark, :root:not([data-fha-light]) .home-curtain,
+  :root:not([data-fha-light]) .rrow-mark,
   :root:not([data-fha-light]) .cal-mark { filter: invert(1) hue-rotate(180deg); }
   :root:not([data-fha-light]) .page-symbol, :root:not([data-fha-light]) .rrow-tag,
   :root:not([data-fha-light]) .home-graves img, :root:not([data-fha-light]) .disc-pic.is-tag img,
@@ -1215,7 +1214,7 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
     filter: drop-shadow(0 0 0.5px var(--ink-soft)) drop-shadow(0 0 0.5px var(--ink-soft)); }
 }
 @media print {
-  .page-symbol, .tl-mark, .home-curtain, .rrow-tag, .rrow-badge, .rrow-pic { display: none !important; }
+  .page-symbol, .tl-mark, .rrow-tag, .rrow-badge, .rrow-pic { display: none !important; }
   /* The home page on paper: no search box, no pickers, no "Show another";
      the graves drawing at its own size; a picture card's picture fills its
      box or the card prints its words alone. */
@@ -2244,7 +2243,7 @@ main select:focus { border-bottom-color: var(--ink); }
 
 @media print {
   @page { margin: 1.5cm; }
-  .site-nav, .site-search, .site-hero, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
+  .site-nav, .site-search, .home-hero, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
   .map-panel, .map-reset, .map-journey-picker, .map-years, .btn, .index-tools, .combo-list,
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
@@ -2294,7 +2293,7 @@ main select:focus { border-bottom-color: var(--ink); }
   body { font-size: 11pt; }
   .site-header { padding: 0 0 var(--space-3); border-bottom: var(--rule-heavy); margin-bottom: var(--space-4); }
   .site-header .home-link { font-size: 18pt; }
-  main, .site-hero + main { max-width: none; margin: 0; padding: 0; }
+  main { max-width: none; margin: 0; padding: 0; }
   /* The foot of the sheet: two short lines kept together and with the
      page's last lines, never alone on a sheet of their own. */
   .print-foot { margin: var(--space-3) 0 0; padding: var(--space-1) 0 0; border-top: 1px solid var(--rule);
