@@ -565,7 +565,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 rebuild.add(f's:{other}')
         gone = (sid not in builder.source_pages
                 or (not builder.linked and sid in builder._sources_naming_living))
-        for lister in sorted(listed_by.get(sid, ()) - {sid}):
+        for lister in sorted(set(listed_by.get(sid, ())) - {sid}):
             if lister not in builder.source_pages:
                 continue
             if gone:
