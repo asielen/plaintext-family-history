@@ -1,0 +1,252 @@
+{#- The shared parts every page builds its controls and lists from
+    (docs/DESIGN.md, "Shared parts"): a breadcrumb, the filter bar and its
+    controls, a joined switch, an icon button, a picture card, a record row
+    and a person row. One version of each, so the site reads as one site.
+
+    Use:  {% import "_parts.html" as parts %}
+
+    breadcrumb(items)      the trail above a title: [{'label', 'href'}];
+                           base.html draws it from the page's `crumbs`
+    filter_bar(label, ...) the bar over a list (a caller block adds its
+                           pickers, drop-downs and switches); with pager()
+                           under the list. vendor/fha-index.js runs it
+    pill_filter(...)       kind pills with counts and "More" (inside the bar)
+    picker(key, ...)       choose one person or place by typing a name
+    dropdown(key, ...)     a drop-down, for a decade or a sort
+    switch(key, ...)       a joined switch: two to four buttons, one pressed
+    icon_button(name, ...) a square button showing one icon, named in words
+    pager()                Previous, "Page 2 of 5", Next, under the list
+    more(step)             "Show 60 more", under a list that grows instead
+    card(href, title, ...) a picture card or photo tile: its photo, else
+                           the page charm
+    record_row(r)          one record in a list, with its scan or its tag
+    person_row(p)          one person in a list, with a small round face
+    kind_icon(kind)        the small icon for a person, place, event,
+                           record, photo or story in a mixed list
+
+    Everything here is markup only. Rows and cards are links that work
+    without script; the bar, the switches and the pager are hidden until
+    vendor/fha-index.js shows them, since without it they would do nothing. -#}
+{% from "_icons.html" import icon %}
+
+{#- The trail above the title: Home, then each larger page this one sits
+    in, the last a plain word when it has no page. Small and grey. -#}
+{%- macro breadcrumb(items) -%}
+{%- if items %}
+<nav class="crumbs" aria-label="Where this is">
+  {%- for c in items %}{% if not loop.first %} <span class="crumb-sep" aria-hidden="true">›</span> {% endif %}
+  {%- if c.href %}<a href="{{ c.href }}">{{ c.label }}</a>{% else %}<span>{{ c.label }}</span>{% endif %}
+  {%- endfor -%}
+</nav>
+{%- endif %}
+{%- endmacro %}
+
+{#- The small icon for a kind of thing in a mixed list (search results,
+    "In this story", "Where this photo appears", Recently added). -#}
+{%- set _kind_icons = {
+  'person': 'person', 'people': 'people', 'place': 'place', 'event': 'event',
+  'record': 'source', 'source': 'source', 'photo': 'photo', 'gallery': 'photo',
+  'album': 'photo', 'story': 'story', 'chart': 'chart', 'grave': 'grave',
+  'family': 'people', 'map': 'map',
+} -%}
+{%- macro kind_icon(kind) -%}
+{%- if kind in _kind_icons %}{{ icon(_kind_icons[kind]) }}{% endif -%}
+{%- endmacro %}
+
+{#- One pill: a button that filters by its value, pressed when chosen. -#}
+{%- macro _pill(o) -%}
+<button type="button" class="pill" data-value="{{ o.value if o.value is defined else o.label }}" data-label="{{ o.label }}" aria-pressed="false">
+  {%- if o.icon %}{{ icon(o.icon) }}{% endif %}{{ o.label }}
+  {%- if o.count is defined and o.count is not none %} <span class="pill-n" data-count>{{ '{:,}'.format(o.count) }}</span>{% endif -%}
+</button>
+{%- endmacro %}
+
+{#- Pills that choose one value of `key`: "All", then the first `keep`
+    options, the rest folded under "More". `options` are
+    [{'value', 'label', 'count', 'icon'}], most used first. -#}
+{%- macro pill_filter(key, label, options, all_count=none, keep=5) -%}
+<div class="fbar-pills" role="group" aria-label="{{ label }}" data-filter="{{ key }}">
+  {{- _pill({'value': '', 'label': 'All', 'count': all_count}) }}
+  {%- set shown = options if options | length <= keep + 1 else options[:keep] %}
+  {%- for o in shown %}{{ _pill(o) }}{% endfor %}
+  {%- if options | length > shown | length %}
+  <details class="pill-more" data-pill-more>
+    <summary class="pill"><span data-more-label>More</span>{{ icon('down') }}</summary>
+    <div class="pill-menu">{% for o in options[shown | length:] %}{{ _pill(o) }}{% endfor %}</div>
+  </details>
+  {%- endif %}
+</div>
+{%- endmacro %}
+
+{#- Choose one person or place by typing: suggestions as she types
+    (vendor/fha-search.js). `key` is the address key ('person', 'place').
+    `options` ([{'value', 'text', 'detail'}]) are the page's own choices (a
+    gallery's "Any person" over the people in it); without them the picker
+    looks in the site's search file. `ns` is the list's namespace, so two
+    lists on one page keep their ids apart. -#}
+{%- macro picker(key, label, placeholder, icon_name='person', options=none, ns='') -%}
+<span class="ctl ctl-picker" data-picker-wrap>{{ icon(icon_name) }}<label class="visually-hidden" for="{{ ns }}pick-{{ key }}">{{ label }}</label><input id="{{ ns }}pick-{{ key }}" type="search" data-picker="{{ key }}" placeholder="{{ placeholder }}" autocomplete="off">
+  {%- if options is not none %}<script type="application/json" data-picker-options="{{ key }}">{{ options | tojson }}</script>{% endif %}</span>
+{%- endmacro %}
+
+{#- A drop-down for `key`. `any` is the words for "no choice" ("Any
+    decade"); leave it out for a sort, whose first option is the default.
+    `options` are [{'value', 'label'}]; on a list already in the page a
+    sort option may add 'by' (the rows' data-s-{by} it sorts on, else its
+    value) and 'desc' (True for highest first). -#}
+{%- macro dropdown(key, label, options, any=none, icon_name=none) -%}
+<label class="ctl ctl-select">{% if icon_name %}{{ icon(icon_name) }}{% endif %}<span class="visually-hidden">{{ label }}</span><select data-select="{{ key }}">
+  {%- if any %}<option value="">{{ any }}</option>{% endif %}
+  {%- for o in options %}<option value="{{ o.value }}"{% if o.by %} data-by="{{ o.by }}"{% endif %}{% if o.desc %} data-desc="true"{% endif %}>{{ o.label }}</option>{% endfor %}</select>{{ icon('down') }}</label>
+{%- endmacro %}
+
+{#- A joined switch: one button per option, the chosen one pressed.
+    `options` are [{'value', 'label', 'icon'}]; `value` the one chosen when
+    the address says nothing. -#}
+{%- macro switch(key, label, options, value=none) -%}
+<span class="seg" role="group" aria-label="{{ label }}" data-switch="{{ key }}"{% if value is not none %} data-default="{{ value }}"{% endif %}>
+  {%- for o in options %}<button type="button" data-value="{{ o.value }}" aria-pressed="{{ 'true' if value is not none and o.value | string == value | string else 'false' }}">{% if o.icon %}{{ icon(o.icon) }}{% endif %}{{ o.label }}</button>{% endfor -%}
+</span>
+{%- endmacro %}
+
+{#- A square button showing one icon. `label` is what it does, for a
+    screen reader and as its tooltip. `pressed` (True or False) makes it a
+    toggle; `data` adds data- attributes ({'zoom': 'in'}); `tone='dark'`
+    is for a button over a photo. -#}
+{%- macro icon_button(name, label, pressed=none, data=none, tone=none) -%}
+<button type="button" class="ib{% if tone %} ib-{{ tone }}{% endif %}" aria-label="{{ label }}" title="{{ label }}"
+  {%- if pressed is not none %} aria-pressed="{{ 'true' if pressed else 'false' }}"{% endif %}
+  {%- if data %}{% for k, v in data.items() %} data-{{ k }}="{{ v }}"{% endfor %}{% endif %}>{{ icon(name) }}</button>
+{%- endmacro %}
+
+{#- The bar over a list: kind pills, the caller's pickers and drop-downs,
+    the search field, then a line with the count, "Clear filters" and the
+    page size. It stays at the top of the screen while the list scrolls; on
+    a phone it folds to the search field and a "Filters" button.
+
+    label    what the bar does, for a screen reader
+    search   {'label', 'placeholder', 'short'}, or none for no search
+             field; 'short' is the placeholder on a phone ("Search
+             records"), where the long one would be cut off
+    pills    {'key', 'label', 'options', 'all_count', 'keep'}, or none
+    sizes    rows per page to offer ([25, 50, 100]); size the default
+             (the list's page size, given here once)
+    count    the count line as the page is built ("Showing 1 to 50 of 104
+             records"), for the moment before the script runs
+    ns       the list's namespace when a page has two lists ('rec', for
+             address keys "rec.type=Census" and ids "recindex-q");
+             leave it out for a page's only list
+    display  address keys that change how the list looks, not which rows
+             show ('view tile'): kept by "Clear filters", not counted -#}
+{%- macro filter_bar(label, search=none, pills=none, sizes=none, size=none, count='', ns='', display=none) -%}
+<div class="fbar" role="group" aria-label="{{ label }}" data-fbar data-index-tools hidden
+  {%- if ns %} data-ns="{{ ns }}"{% endif %}{% if size %} data-page-size="{{ size }}"{% endif %}{% if display %} data-display="{{ display }}"{% endif %}>
+  <div class="fbar-main">
+    <div class="fbar-more" id="{{ ns }}fbar-more">
+      {%- if pills %}{{ pill_filter(pills.key, pills.label, pills.options, pills.all_count, pills.keep or 5) }}{% endif %}
+      {%- if caller is defined %}<div class="fbar-ctls">{{ caller() }}</div>{% endif %}
+      <button type="button" class="ctl fbar-done" data-fbar-done>Show the list</button>
+    </div>
+    <div class="fbar-find">
+      {%- if search %}<span class="ctl ctl-search">{{ icon('research') }}<label for="{{ ns }}index-q" class="visually-hidden">{{ search.label }}</label><input id="{{ ns }}index-q" type="search" data-index-q placeholder="{{ search.placeholder }}"{% if search.short %} data-short-placeholder="{{ search.short }}"{% endif %} autocomplete="off"></span>{% endif %}
+      <button type="button" class="ctl fbar-toggle" aria-expanded="false" aria-controls="{{ ns }}fbar-more" data-fbar-toggle>{{ icon('filter') }}Filters<span class="fbar-set" data-fbar-set></span></button>
+    </div>
+  </div>
+  <div class="fbar-foot">
+    <span class="fbar-count" data-index-count aria-live="polite">{{ count }}</span>
+    <button type="button" class="ctl fbar-clear" data-index-clear hidden>{{ icon('close') }}Clear filters</button>
+    {%- if sizes %}{% set opts = [] %}{% for s in sizes %}{% set _ = opts.append({'value': s, 'label': s | string}) %}{% endfor %}
+    <span class="fbar-size"><span aria-hidden="true">Show</span> {{ switch('size', 'Rows on each page', opts, size) }}</span>
+    {%- endif %}
+  </div>
+</div>
+{%- endmacro %}
+
+{#- The pages of a list, under it: Previous, "Page 2 of 5", Next. -#}
+{%- macro pager() -%}
+<nav class="pager" aria-label="Pages of the list" data-index-pager hidden>
+  <button type="button" class="ctl" data-page-step="-1">{{ icon('prev') }}Previous</button>
+  <span class="pager-at" data-page-at></span>
+  <button type="button" class="ctl" data-page-step="1">Next{{ icon('next') }}</button>
+</nav>
+{%- endmacro %}
+
+{#- "Show 60 more", under a list that grows instead of paging (a gallery).
+    `step` is how many each press adds; `auto` loads the next ones as she
+    scrolls to the button, which stays for a keyboard. -#}
+{%- macro more(step, auto=false) -%}
+<button type="button" class="ctl list-more" data-index-more data-step="{{ step }}"{% if auto %} data-more-auto{% endif %} hidden>Show {{ step }} more</button>
+{%- endmacro %}
+
+{#- A picture card, for a gallery, an album or a photo tile: the card's own
+    picture, else the page charm for its kind drawn large on a soft ground,
+    so no card is a blank box. Wrap each in an <li> of a ul.pcards, whose
+    data-size ("s", "m", "l") sets the tiles' width (--card-min).
+    picture, charm  links to the files (`symbol('page-gallery')` gives a
+                    charm's)
+    badges          [{'label', 'icon'}] in the picture's top corner, as many
+                    as it needs ("3 people", a star for a portrait); `badge`
+                    and `badge_icon` give one
+    overlay         True puts the title and `sub` (the year) over the
+                    picture's bottom edge on a dark fade, for a photo tile
+    fit             'cover' crops the picture to the square; 'whole' shows
+                    all of it on a soft ground (a tall letter, a panorama)
+    attrs           more attributes for the link: {'data-f-person': ...,
+                    'data-text': ...} for a list already in the page -#}
+{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none) -%}
+{%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
+<a class="pcard{% if overlay %} is-overlay{% endif %}{% if fit == 'whole' %} is-whole{% endif %}" href="{{ href }}"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+  <span class="pcard-pic{% if not picture %} is-charm{% endif %}">
+    {%- if picture %}<img src="{{ picture }}" alt="" loading="lazy">
+    {%- elif charm %}<img class="pcard-charm" src="{{ charm }}" alt="" aria-hidden="true" width="46" height="52">{% endif %}
+    {%- if marks %}<span class="pcard-badges">{% for b in marks %}<span class="pcard-badge">{% if b.icon %}{{ icon(b.icon) }}{% endif %}{{ b.label }}</span>{% endfor %}</span>{% endif -%}
+  </span>
+  <span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>
+</a>
+{%- endmacro %}
+
+{#- One record in a list (ul.rrows). `r` is the dict `_record_row` in
+    site.py makes, and recordRow() in vendor/fha-index.js reads the same
+    keys: href, title, date, kind, held, people (words), facts, differ,
+    thumb (the scan's small copy) and tag (the record tag's file), and on a
+    person's page num and id (its footnote number and anchor) and age. With
+    a scan the row shows it with the tag as a corner badge; without one,
+    the tag is the picture. `attrs` adds attributes to the row, for a list
+    already in the page: {'data-f-kind': 'Census', 'data-s-year': 1880,
+    'data-text': 'census 1880 hartley'}. -#}
+{%- macro record_row(r, attrs=none) -%}
+<li class="rrow{% if not r.thumb and not r.tag %} no-pic{% endif %}"{% if r.id %} id="{{ r.id }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+  {%- if r.thumb or r.tag %}
+  <span class="rrow-pic{% if not r.thumb %} is-tag{% endif %}" aria-hidden="true">
+    {%- if r.thumb %}<img class="rrow-thumb" src="{{ r.thumb }}" alt="" width="48" height="48" loading="lazy">{% if r.tag %}<img class="rrow-badge" src="{{ r.tag }}" alt="" width="17" height="22" loading="lazy">{% endif %}
+    {%- elif r.tag %}<img class="rrow-tag" src="{{ r.tag }}" alt="" width="34" height="44" loading="lazy">{% endif -%}
+  </span>
+  {%- endif %}
+  <span class="rrow-date">{% if r.num %}<span class="rrow-num">{{ r.num }}</span>{% endif %}<b>{{ r.date }}</b>{% if r.age %}<small>{{ r.age }}</small>{% endif %}</span>
+  <span class="rrow-main"><a href="{{ r.href }}">{{ r.title }}</a>
+    {%- set line = [r.kind, r.held, r.people] | select | join(' · ') %}{% if line %}<small class="rrow-line">{{ line }}</small>{% endif %}</span>
+  {%- if r.facts or r.differ %}
+  <span class="rrow-n">{% if r.facts %}{{ r.facts }} {{ 'fact' if r.facts == 1 else 'facts' }}{% endif %}
+    {%- if r.differ %}{% if r.facts %} {% endif %}<span class="rrow-differ" title="{{ r.differ }} {{ 'fact here differs' if r.differ == 1 else 'facts here differ' }} from what a person's page says">⚠ {{ r.differ }}<span class="visually-hidden"> {{ 'differs' if r.differ == 1 else 'differ' }} from a person's page</span></span>{% endif %}</span>
+  {%- endif %}
+</li>
+{%- endmacro %}
+
+{#- A group heading inside a list ("1850s 3"): its count is over the whole
+    list, not only the page shown. -#}
+{%- macro list_group(label, count) -%}
+<li class="index-group"><span class="index-group-name">{{ label }}</span><span class="index-group-count">{{ '{:,}'.format(count) }}</span></li>
+{%- endmacro %}
+
+{#- One person in a list (ul.prows). `p` is the dict `_person_row` in
+    site.py makes, and personRow() in vendor/fha-index.js reads the same
+    keys: href, name, years, line (how they are related, or where born),
+    face (a portrait or the drawn placeholder) and drawn (true for the
+    placeholder). `attrs` adds attributes to the row, as for record_row. -#}
+{%- macro person_row(p, attrs=none) -%}
+<li class="prow"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+  <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy">{% endif %}</span>
+  <span class="prow-main"><a href="{{ p.href }}">{{ p.name }}</a>{% if p.line %}<small>{{ p.line }}</small>{% endif %}</span>
+  <span class="prow-years">{{ p.years }}</span>
+</li>
+{%- endmacro %}

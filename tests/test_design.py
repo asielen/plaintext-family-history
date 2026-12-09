@@ -305,20 +305,35 @@ class IconTests(unittest.TestCase):
         self.assertIn('icon-born', str(self.mod.label_icon('Born')))
 
     def test_every_icon_on_the_example_site_sits_beside_a_word(self):
+        # Beside a word in its labelled dt or span, or inside a control whose
+        # words say the same (a pill, a drop-down's label, a Filters or
+        # Previous button); an icon button's word is its aria-label, which a
+        # screen reader reads and the tooltip shows (docs/DESIGN.md, "Shared
+        # parts").
+        tags = ('dt', 'span', 'button', 'summary', 'label')
         pages = sorted(SHOWCASE.rglob('*.html'))
         self.assertTrue(pages)
         seen = 0
         for page in pages:
             html = page.read_text(encoding='utf-8')
-            for m in re.finditer(r'<(dt|span)\b[^>]*>(?:(?!</\1>).)*?<svg class="icon[^"]*"', html, re.S):
-                end = html.index(f'</{m.group(1)}>', m.end())
-                words = re.sub(r'<svg.*?</svg>|<[^>]+>', '', html[m.start():end], flags=re.S).strip()
+            for svg in re.finditer(r'<svg class="icon', html):
+                at = svg.start()
+                # The innermost of those elements still open where it sits.
+                opened = []
+                for tag in tags:
+                    last = max((m.start() for m in re.finditer(rf'<{tag}\b', html[:at])), default=-1)
+                    if last > html.rfind(f'</{tag}>', 0, at):
+                        opened.append((last, tag))
                 seen += 1
-                with self.subTest(page=page.name, at=m.start()):
+                with self.subTest(page=page.name, at=at):
+                    self.assertTrue(opened, 'an icon outside a labelled dt, span or control')
+                    begin, tag = max(opened)
+                    end = html.index(f'</{tag}>', at)
+                    words = re.sub(r'<svg.*?</svg>|<[^>]+>', '', html[begin:end], flags=re.S).strip()
+                    if not words and tag == 'button':
+                        label = re.search(r'aria-label="([^"]*)"', html[begin:html.index('>', begin)])
+                        words = label.group(1) if label else ''
                     self.assertTrue(words, 'an icon with no word beside it')
-            self.assertEqual(html.count('<svg class="icon'),
-                             len(re.findall(r'<(?:dt|span)\b[^>]*>(?:(?!</(?:dt|span)>).)*?<svg class="icon', html, re.S)),
-                             f'{page.name}: an icon outside a labelled dt or span')
         self.assertGreater(seen, 0)
 
 

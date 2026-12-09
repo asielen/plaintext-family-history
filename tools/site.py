@@ -222,7 +222,8 @@ CODE MAP
     _census_heading_key, _census_code_key, _census_name_column: matching helpers
     _reliability_words         - "Original record, firsthand information"
     _role_words                - a person's part in a record in plain words
-    _source_card_line          - the line under a record in the Sources index
+    _people_words              - the people named on a record row in the Sources index
+    _index_range_text          - "Showing 1 to 50 of 104 records" over a filter bar's list
 
   Interactive tree (per-person since #115) + shared chart redaction
     _apex_ancestor             - #115: repurposed from "deepest ancestor of
@@ -6632,8 +6633,9 @@ def _search_data_js(data: dict, name: str = 'FHA_SEARCH') -> str:
 
 # - the index pages (TOOLING §12, "Indexes") -
 
-# Rows an index page shows before "Show 50 more"; vendor/fha-index.js pages
-# by the same number.
+# Rows an index page shows on its first page (the Sources list's default
+# page size, the others' rows before "Show 50 more"); vendor/fha-index.js
+# pages by the same number.
 _INDEX_PAGE_SIZE = 50
 
 
@@ -6660,22 +6662,41 @@ def _index_count_text(shown: int, total: int, noun: tuple[str, str]) -> str:
     return f'Showing {shown:,} of {total:,} {word}'
 
 
-def _source_card_line(entry: dict, people: list[dict]) -> str:
-    """The line under a record's title in the Sources index: its type,
-    where it is held or published, up to three of the people it names and
-    how many facts its page gives ("Census. National Archives. Thomas
-    Hartley, Margaret Cole. 4 facts"). The same words as `cardLine` in
+def _people_words(entry: dict, people: list[dict]) -> str:
+    """The people a record in the Sources index names, for its row's second
+    line: up to three names, then how many more ("Thomas Edward Hartley,
+    Margaret Cole and 2 more"). `entry['p']` holds positions in `people`,
+    the list of data/search-data.js. The same words as `peopleWords` in
     vendor/fha-index.js, so the first rows read the same with or without
     the script."""
-    parts = [entry['type']]
-    if entry.get('r'):
-        parts.append(entry['r'])
     who = [people[i]['name'] for i in entry.get('p', ()) if i < len(people)]
-    if who:
-        parts.append(', '.join(who[:3]) + (f' and {len(who) - 3} more' if len(who) > 3 else ''))
-    if entry.get('n'):
-        parts.append(f'{entry["n"]} fact' + ('' if entry['n'] == 1 else 's'))
-    return '. '.join(parts)
+    if not who:
+        return ''
+    return ', '.join(who[:3]) + (f' and {len(who) - 3} more' if len(who) > 3 else '')
+
+
+def _index_range_text(first: int, last: int, total: int, everything: int,
+                      noun: tuple[str, str]) -> str:
+    """The count line of a list with a filter bar: "Showing 1 to 50 of 104
+    records", with "(filtered from 9,812)" when a filter has narrowed it.
+    The same words as `rangeText` in vendor/fha-index.js."""
+    word = noun[0] if total == 1 else noun[1]
+    if not total:
+        return 'Nothing matches. Try fewer words, or clear a filter.'
+    if first == last:
+        text = f'Showing {first:,} of {total:,} {word}'
+    else:
+        text = f'Showing {first:,} to {last:,} of {total:,} {word}'
+    if everything > total:
+        text += f' (filtered from {everything:,})'
+    return text
+
+
+def _scan_rank(is_primary, role) -> int:
+    """Where one of a record's pictures comes in its scans: the image the
+    record names as its main one first (`is_primary`), then its front, then
+    the rest in the record's order (the caller keeps that order)."""
+    return 0 if is_primary else 1 if str(role or '').strip().lower() == 'front' else 2
 
 
 def _source_type_label(source_type) -> str:
@@ -6725,6 +6746,42 @@ _PAGE_SYMBOLS = {
     'statistics.html': 'page-numbers',
     'surname.html': 'page-surnames', 'surnames-moved.html': 'page-surnames',
 }
+
+# The breadcrumb over each kind of page's title (decision 13; `_page_crumbs`
+# adds the steps that depend on the page): the larger pages it sits in, as
+# (label, file from the site's root). The home page has none.
+_HOME_CRUMB = ('Home', 'index.html')
+_CRUMB_PARENTS = {
+    **{t: [_HOME_CRUMB] for t in (
+        'people.html', 'places.html', 'sources.html', 'photos.html', 'charts.html',
+        'stories.html', 'events.html', 'discoveries.html', 'questions.html',
+        'records-differ.html', 'graves.html', 'calendar.html', 'whats-new.html',
+        'search.html', 'statistics.html', 'dates.html', 'place.html', 'event.html')},
+    'person.html': [_HOME_CRUMB, ('People', 'people.html')],
+    'family.html': [_HOME_CRUMB, ('People', 'people.html')],
+    'surname.html': [_HOME_CRUMB, ('People', 'people.html')],
+    'surnames-moved.html': [_HOME_CRUMB, ('People', 'people.html')],
+    'born.html': [_HOME_CRUMB, ('People', 'people.html')],
+    'source.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
+    'map.html': [_HOME_CRUMB, ('Places', 'places.html')],
+    'story.html': [_HOME_CRUMB, ('Stories', 'stories.html')],
+    'photo.html': [_HOME_CRUMB, ('Photos', 'photos.html')],
+    'photo-gallery.html': [_HOME_CRUMB, ('Photos', 'photos.html')],
+    'related.html': [_HOME_CRUMB, ('Charts', 'charts.html')],
+}
+
+
+def _crumb_hash(**state: str) -> str:
+    """A list's choices as the part of its address after #, written the way
+    vendor/fha-index.js writes them (`hashOf`: keys in order, each value as
+    `encodeURIComponent` gives it), so a breadcrumb into a filtered list and
+    the list's own address are one address."""
+    return '&'.join(f'{_urlquote(k, safe="")}={_urlquote(v, safe=_URI_COMPONENT_SAFE)}'
+                    for k, v in sorted(state.items()) if v)
+
+
+_URI_COMPONENT_SAFE = "-_.!~*'()"
+
 
 # The size each kind of symbol is drawn at, as the img's width and height
 # (CSS pixels, from the drawing's viewBox), so the page saves its room before
@@ -7816,6 +7873,12 @@ class _SiteBuilder:
         # How many claims each source page shows, for the Sources index's
         # record cards (filled as source pages are built, before the index).
         self._source_claim_counts: dict[str, int] = {}
+        # And how many of them differ from a person's page (the red mark on
+        # a record row), filled at the same time.
+        self._source_differ_counts: dict[str, int] = {}
+        # Each record's small scan picture for its row in a list
+        # (`_record_thumb`), made once per build.
+        self._record_thumbs: dict[str, tuple | None] = {}
         # How a shared build names a claim's place (`_shared_place`), set once
         # the restricted places are known (`_decide_places`).
         self.shared_place_names: SharedPlaceNames | None = None
@@ -10606,6 +10669,7 @@ class _SiteBuilder:
             'claims': [{k: c[k] for k in ('type', 'value', 'date', 'place', 'persons_html',
                                           'status', 'confidence')} for c in claims]}
         self._source_claim_counts[sid] = len(claims)
+        self._source_differ_counts[sid] = sum(1 for c in claims if c['mark'] == 'conflicts')
         self._write_page(self.sources_dir / _page_filename(sid), 'source.html',
                          {'source': ctx, 'root_prefix': '..', 'linked': self.linked,
                           'page_symbol_stem': record_tag(source_type, subtype)})
@@ -11062,8 +11126,7 @@ class _SiteBuilder:
             # the indexed date/role/copy facts about it, so the fixed message
             # is composed onto _role_note via _with_role_note rather than
             # replacing it outright.
-            if not self.linked and (self._is_living_tagged_photo(f['path'])
-                                    or self._path_group_withheld(f['path'])):
+            if self._source_file_withheld(f['path']):
                 entries.append({
                     # Named by what it is below (`_name_files`); never by
                     # its file name, which may carry a name.
@@ -11105,8 +11168,7 @@ class _SiteBuilder:
                 # repaired by `fha source set-primary` still showed its back
                 # as the portrait, because the back was listed first (#210
                 # review).
-                role = (f['role'] or '').strip().lower()
-                candidates.append((0 if f['is_primary'] else 1 if role == 'front' else 2, entry))
+                candidates.append((_scan_rank(f['is_primary'], f['role']), entry))
                 # An image is going into a shareable snapshot, past the
                 # living-person gate at the top of this loop.
                 self._warn_if_published_photo_went_unchecked()
@@ -11122,6 +11184,66 @@ class _SiteBuilder:
                 self.recording_hrefs[(sid, rec['path'])] = rec['entry']['audio_href']
         self.recording_files[sid] = recordings
         return entries, scans
+
+    def _source_file_withheld(self, path: str) -> bool:
+        """Does a shared build keep this record's picture at home? Yes when
+        the photo catalog tags a living person on it, or its photo is
+        withheld for someone's sake. The source page's scans and Files list
+        and the record's small picture in every list ask this one question,
+        so a list never shows a scan the record's own page hides."""
+        return not self.linked and (self._is_living_tagged_photo(path)
+                                    or self._path_group_withheld(path))
+
+    def _record_thumb(self, sid: str, page_dir: Path) -> str | None:
+        """The small picture of a record's scan for its row in a list (the
+        Sources index; a person's Records; a place's or event's sources),
+        or None when its page shows no scan.
+
+        The picture is the one the record's page opens on (its main image,
+        then its front, then the rest in order: `_scan_rank`), past the same
+        gate (`_source_file_withheld`) and only for a record with a page.
+        It is made and cached as a photo's gallery tile is (`_photo_thumb`):
+        one stripped copy at most `_THUMB_MAX_PX` in `media/thumbs/`, made
+        once per build and reused by every page; the linked preview links
+        the file itself."""
+        sid = normalize_id(sid)
+        if sid not in self.source_pages:
+            return None
+        made = self._memo(self._record_thumbs, sid, lambda: self._make_record_thumb(sid))
+        if made is None:
+            return None
+        kind, target = made
+        return self._asset_href(target, page_dir) if kind == 'file' else _rel_href(target, page_dir)
+
+    def _make_record_thumb(self, sid: str) -> tuple | None:
+        """('file', the scan) in the linked preview, ('thumb', its small
+        copy) on the family site, or None. A scan that cannot be read is
+        passed over for the next, as the page's viewer passes over it; its
+        warning is the source page's."""
+        rows = self.conn.execute(
+            'SELECT path, role, is_primary FROM source_files WHERE source_id = ? ORDER BY rowid',
+            (sid,)).fetchall()
+        ranked = sorted((_scan_rank(f['is_primary'], f['role']), i, f['path'])
+                        for i, f in enumerate(rows)
+                        if f['path'] and Path(f['path']).suffix.lower() in _IMAGE_SUFFIXES)
+        for _rank, _i, path in ranked:
+            if self._source_file_withheld(path):
+                continue
+            try:
+                resolved = resolve_path(path, self.fha_config, self.archive_root)
+            except Exception:  # noqa: BLE001 - an unresolvable file shows nothing
+                continue
+            self._note_external(resolved)
+            if not resolved.is_file():
+                continue
+            if self.linked:
+                return ('file', resolved)
+            if not _PIL_AVAILABLE:
+                return None
+            dest = self._media_dest(path, 'thumbs')
+            if self._derive(resolved, dest, max_px=_THUMB_MAX_PX):
+                return ('thumb', dest)
+        return None
 
     # - event page (SPEC §15a, §21a) -
 
@@ -23219,20 +23341,46 @@ class _SiteBuilder:
         ways and shown 50 at a time in the browser. The page itself holds
         the first 50, oldest first under decade headings, so it is useful
         with JavaScript off and quick to open however many records there
-        are. The list file is the search box's record list too."""
+        are. The list file is the search box's record list too.
+
+        Each record is a record row (`_record_row`, the same row a person's
+        Records and a place's sources use): its scan's small picture or its
+        record tag, its date as exact as it is known, its kind, where it is
+        held, the people it names, how many facts its page gives and how
+        many differ from a person's page. The list file carries what the
+        row needs in short keys: `dt` the date in words when it says more
+        than the year, `n` the facts, `x` those that differ, `th` the small
+        picture and `g` the tag, a position in the file's `tags`."""
         self._page_label = 'sources.html'
         entries = self._search_entries()
         sources = entries['sources']
+        people = entries['people']
+        tags: list[str] = []
+        tag_at: dict[str, int] = {}
+        page_rows: dict[str, dict] = {}
         for e in sources:
-            # The claims its page shows, on each record card.
-            count = self._source_claim_counts.get(_href_id(e['href']))
-            if count:
-                e['n'] = count
+            sid = _href_id(e['href'])
+            r = self._record_row(sid, self.out_dir)
+            page_rows[e['href']] = r
+            if r['facts']:
+                e['n'] = r['facts']
+            if r['differ']:
+                e['x'] = r['differ']
+            if r['date'] and r['date'] != e['year']:
+                e['dt'] = r['date']
+            if r['thumb']:
+                e['th'] = r['thumb']
+            if r['tag']:
+                if r['tag'] not in tag_at:
+                    tag_at[r['tag']] = len(tags)
+                    tags.append(r['tag'])
+                e['g'] = tag_at[r['tag']]
         shipped = sources
         if not self.show_search:
             # Without the name list, positions into it mean nothing.
             shipped = [{k: v for k, v in e.items() if k not in ('p', 'l')} for e in sources]
-        self._write_data_js('sources-data.js', 'FHA_SOURCES', {'v': 1, 'sources': shipped},
+        self._write_data_js('sources-data.js', 'FHA_SOURCES',
+                            {'v': 1, 'sources': shipped, 'tags': tags},
                             'the Sources page cannot filter and the search box finds no records')
         ordered = sorted(sources, key=lambda e: (int(e['year']) if e['year'] else 9999,
                                                  _index_plain(e['title'])))
@@ -23240,30 +23388,102 @@ class _SiteBuilder:
         for e in ordered:
             label = f'{e["d"]}s' if 'd' in e else 'Undated'
             decade_counts[label] = decade_counts.get(label, 0) + 1
-        people = entries['people']
         rows, last = [], None
         for e in ordered[:_INDEX_PAGE_SIZE]:
             label = f'{e["d"]}s' if 'd' in e else 'Undated'
             if label != last:
                 rows.append({'group': label, 'count': decade_counts[label]})
                 last = label
-            rows.append({'title': e['title'], 'href': e['href'], 'year': e['year'],
-                         'line': _source_card_line(e, people)})
+            # The people line uses only the names the list file gives the
+            # browser, so the first page reads as the script redraws it.
+            rows.append({**page_rows[e['href']], 'href': e['href'],
+                         'people': _people_words(e, people)})
         types: dict[str, int] = {}
         for e in sources:
             types[e['type']] = types.get(e['type'], 0) + 1
         decades = sorted({e['d'] for e in sources if 'd' in e})
+        total = len(sources)
         self._write_page(self.out_dir / 'sources.html', 'sources.html', {
             'root_prefix': '.', 'linked': self.linked, 'show_search': self.show_search,
-            'rows': rows, 'total': len(sources),
-            'count_text': _index_count_text(min(len(sources), _INDEX_PAGE_SIZE), len(sources),
+            'rows': rows, 'total': total, 'page_size': _INDEX_PAGE_SIZE,
+            'count_text': _index_range_text(1, min(total, _INDEX_PAGE_SIZE), total, total,
                                             ('record', 'records')),
-            'more': len(sources) > _INDEX_PAGE_SIZE,
-            'types': [{'label': t, 'count': types[t]} for t in sorted(types, key=_index_plain)],
+            # Most-used kinds first, so the rare ones fold under "More".
+            'types': [{'value': t, 'label': t, 'count': types[t]}
+                      for t in sorted(types, key=lambda t: (-types[t], _index_plain(t)))],
             'decades': [{'value': str(d), 'label': f'{d}s'} for d in decades]
                        + ([{'value': 'undated', 'label': 'Undated'}]
                           if any('d' not in e for e in sources) else []),
+            'sorts': [{'value': 'old', 'label': 'Oldest first'},
+                      {'value': 'new', 'label': 'Newest first'},
+                      {'value': 'type', 'label': 'By kind of record'},
+                      {'value': 'pub', 'label': 'By where it is held'},
+                      {'value': 'title', 'label': 'By title'}],
             'nav_current': 'sources'})
+
+    def _record_tag_href(self, sid: str, page_dir: Path) -> str | None:
+        """The link to a record's tag (`record_tag`: its `source_type`, and
+        for `other` its subtype, read when its page was built), the picture
+        a record row shows when it has no scan and as a badge when it has."""
+        ctx = self._source_page_ctx.get(sid) or {}
+        row = self.source_meta.get(sid)
+        source_type = ctx.get('source_type', row['source_type'] if row is not None else '')
+        return self._symbol_href(record_tag(source_type, ctx.get('subtype')), page_dir)
+
+    def _record_row(self, sid: str, page_dir: Path) -> dict:
+        """One record as a record row (`record_row` in _parts.html,
+        `recordRow` in vendor/fha-index.js) on a page in `page_dir`:
+        href, title, date (in words, as exact as known), kind, held (where
+        it is held), facts (how many its page gives), differ (how many of
+        those differ from a person's page), thumb (its scan's small picture,
+        `_record_thumb`) and tag (its record tag). `people` is left for the
+        caller, who knows whose names belong in the line; a person's page
+        adds num, id and age. Read after the source pages are built, which
+        count the facts."""
+        row = self.source_meta[sid]
+        date = str(row['date_edtf'] or '').strip()
+        return {
+            'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
+            'title': row['title'] or fmt_id_display(sid),
+            'date': _humanize_edtf(date) if date else '',
+            'kind': _source_type_label(row['source_type']),
+            'held': ' '.join(str(row['repository'] or '').split()),
+            'people': '',
+            'facts': self._source_claim_counts.get(sid, 0),
+            'differ': self._source_differ_counts.get(sid, 0),
+            'thumb': self._record_thumb(sid, page_dir) or '',
+            'tag': self._record_tag_href(sid, page_dir) or ''}
+
+    def _person_row(self, pid: str, page_dir: Path) -> dict | None:
+        """One person as a person row (`person_row` in _parts.html,
+        `personRow` in vendor/fha-index.js): href, name, years, line (how
+        they are related to the home person, else where born), face (their
+        portrait, else the drawn picture their own page shows) and drawn
+        (True for the drawn one). None for anyone without a page of their
+        own (a living relative, a withheld person, an unknown id): the row
+        is a link to that page, so a list that forgets to check still
+        names nobody it should not."""
+        pid = normalize_id(pid)
+        meta = self.person_meta.get(pid)
+        if meta is None or pid not in self.person_pages:
+            return None
+        shown = self._shown_row(meta)
+        name = shown['name'] or fmt_id_display(pid)
+        vitals = self._vitals_cached(pid)
+        born, died = (_humanize_edtf(v) if v else ''
+                      for v in (str(vitals.get(k) or '').strip() for k in ('birth', 'death')))
+        if born and died:
+            plain = re.fullmatch(r'\d{4}', born) and re.fullmatch(r'\d{4}', died)
+            years = f'{born}-{died}' if plain else f'{born} to {died}'
+        else:
+            years = f'born {born}' if born else f'died {died}' if died else ''
+        face = self._profile_photo_href(pid, page_dir)
+        drawn = face is None
+        if drawn:
+            face = self._placeholder_href(pid, page_dir)
+        return {'href': _rel_href(self.persons_dir / _page_filename(shown['id']), page_dir),
+                'name': self._maiden_form(pid, name), 'years': years,
+                'line': self._distinguishing_line(pid), 'face': face or '', 'drawn': drawn}
 
     def build_events_index(self) -> None:
         """`events.html` (TOOLING §12, "Indexes"): every event the shared
@@ -24280,6 +24500,48 @@ class _SiteBuilder:
             # must never name this one (`_page_label`).
             self._page_label = ''
 
+    def _page_crumbs(self, template: str, ctx: dict, path: Path) -> list[dict]:
+        """The breadcrumb over a page's title: Home, then each larger page it
+        sits in (`_CRUMB_PARENTS`), never the page itself. A person adds the
+        page of their family name; a source the Sources list narrowed to its
+        kind, then to its kind and decade, so one step back shows the records
+        like it; a place its larger places; a gallery the page whose photos
+        it holds. A page not listed (the home page, the workbench's) has
+        none."""
+        parents = _CRUMB_PARENTS.get(template)
+        if parents is None:
+            return []
+        page_dir = path.parent
+
+        def link(label: str, rel: str) -> dict:
+            return {'label': label, 'href': _rel_href(self.out_dir / rel.split('#')[0], page_dir)
+                    + ('#' + rel.split('#', 1)[1] if '#' in rel else '')}
+        out = [link(label, rel) for label, rel in parents]
+        if template == 'person.html':
+            pid = normalize_id(path.stem)
+            for g in self._surname_groups():
+                if pid in g['pids']:
+                    out.append(link(g['display'], f'surnames/{g["slug"]}.html'))
+                    break
+        elif template == 'source.html':
+            source = ctx.get('source') or {}
+            sid = normalize_id(path.stem)
+            row = self.source_meta.get(sid)
+            kind = _source_type_label(source.get('source_type'))
+            out.append(link(kind, f'sources.html#{_crumb_hash(type=kind)}'))
+            year = _search_year(row['date_edtf']) if row is not None else ''
+            if year:
+                decade = int(year) // 10 * 10
+                out.append(link(f'{decade}s', f'sources.html#{_crumb_hash(decade=str(decade), type=kind)}'))
+        elif template in ('place.html', 'event.html'):
+            record = ctx.get('place' if template == 'place.html' else 'event') or {}
+            out = out[:1] + list(record.get('crumbs') or [])
+        elif template == 'photo-gallery.html':
+            gallery = ctx.get('gallery') or {}
+            if gallery.get('page_href'):
+                out.append({'label': gallery.get('title') or '', 'href': gallery['page_href']})
+        return out
+
     def _write_page_now(self, path: Path, template: str, ctx: dict) -> None:
         try:
             tmpl = self.env.get_template(template)
@@ -24350,6 +24612,8 @@ class _SiteBuilder:
             # A life event's mark beside its label in Key facts and Roles
             # (`_icons.html`: `mark_or_icon`, `label_mark`), the same one the timeline shows.
             full['symbol'] = functools.partial(self._symbol_href, page_dir=path.parent)
+            # The breadcrumb above the title (decision 13), base.html draws it.
+            full['crumbs'] = self._page_crumbs(template, ctx, path)
             full.update(ctx)
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -24568,6 +24832,8 @@ class _SiteBuilder:
             if kind == 's':
                 if rid in self._source_claim_counts:
                     rec['claims'] = self._source_claim_counts[rid]
+                if self._source_differ_counts.get(rid):
+                    rec['differ'] = self._source_differ_counts[rid]
                 if rid in self._source_page_ctx:
                     rec['ctx'] = _encode_page_value(self._source_page_ctx[rid])
             elif kind == 'l' and rid in self._place_tally:
@@ -24582,6 +24848,8 @@ class _SiteBuilder:
         if kind == 's':
             if 'claims' in rec:
                 self._source_claim_counts[rid] = rec['claims']
+            if 'differ' in rec:
+                self._source_differ_counts[rid] = rec['differ']
             if 'ctx' in rec:
                 self._source_page_ctx[rid] = _decode_page_value(rec['ctx'])
         elif kind == 'l' and 'tally' in rec:

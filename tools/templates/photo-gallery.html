@@ -13,7 +13,9 @@
     load. -#}
 <article class="gallery-page" data-gallery="{{ gallery.id }}" data-page-size="{{ gallery.page_size }}">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ 'Album' if gallery.kind == 'album' else 'Photos' }}: {{ gallery.title }}</h1>
-  <p class="index-lede">{{ gallery.lede }}{% if gallery.page_href %} <a href="{{ gallery.page_href }}">Back to the page for {{ gallery.title }}</a>.{% endif %}</p>
+  {#- The page whose photos these are is the last step of the breadcrumb
+      above the title (`_page_crumbs`). -#}
+  <p class="index-lede">{{ gallery.lede }}</p>
   <div class="index-tools" data-index-tools hidden>
     {%- if gallery.albums %}
     {{ idx.filter_links('album', 'Album', gallery.albums) }}

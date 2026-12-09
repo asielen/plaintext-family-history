@@ -12,5 +12,6 @@ The clean fixture is `../../example-archive/`. The folders here are smaller fixt
 | `gedcom/` | `test_gedcom_import.py` (adversarial/: copied, MIT; see its README) |
 | `legacy-export/` | `test_convert_mining.py` |
 | `relate-golden/` | `test_relate_golden.py` (every `fha relate` answer on example-archive) and `test_kinship.py` (the relationship words); regenerate with `py -3.14 tests/test_relate_golden.py --write` and `py -3.14 tests/test_kinship.py --write` only when an answer is meant to change |
+| `shared-parts/` | `test_site_shared_parts.py`: a page built only from the shared parts (a records table and a photo grid on one page), opened in Chrome |
 | `photo-fixture/` | `test_photoindex.py`, `test_process.py`, `test_originals_backup.py`, `test_reconcile.py`, `test_working_copy.py` |
 | `working-copy/` | `test_working_copy.py` |
