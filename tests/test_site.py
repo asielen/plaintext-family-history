@@ -2733,7 +2733,6 @@ def _age(path: Path, seconds: int = 3600) -> None:
     os.utime(path, (then, then))
 
 
-@unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
 def _no_record_row_pictures(test: unittest.TestCase) -> None:
     """Leave out the Sources list's small copy of each scan (`_record_thumb`),
     a second picture made from every scan, so a test counting the pictures
@@ -2746,6 +2745,7 @@ def _no_record_row_pictures(test: unittest.TestCase) -> None:
     test.addCleanup(patcher.stop)
 
 
+@unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
 class DerivativeCacheTests(_Base):
     """Rebuilding the site used to re-make every picture from the full-size
     scans - minutes of decoding on a real archive for pictures identical to
@@ -4425,6 +4425,60 @@ class ParallelPictureTests(_Base):
         self.assertEqual(res['status'], 'ok')
         self.assertEqual(_InlineExecutor.submitted, [])
         self.assertFalse((self.out_dir / 'media').exists())
+
+
+@unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
+class RecordThumbPictureTests(_Base):
+    """The Sources list's small copy of each scan (media/thumbs) is a second
+    picture made from every scan, so it keeps the promises the page's own
+    pictures keep (ParallelPictureTests leaves it out to count those alone):
+    made by the workers, it is the serial build's byte for byte, a picture the
+    workers cannot make falls back to the serial build, and a rebuild with no
+    saved pictures makes the same bytes again."""
+
+    _make_photos_db = AssetTests._make_photos_db
+    _make_photos_fresh = AssetTests._make_photos_fresh
+    _image = DerivativeCacheTests._image
+    _photo_source = DerivativeCacheTests._photo_source
+    _cache_dir = DerivativeCacheTests._cache_dir
+    _set_workers = ParallelPictureTests._set_workers
+    _site_files = ParallelPictureTests._site_files
+    _workers = ParallelPictureTests._workers
+    _fresh_build = ParallelPictureTests._fresh_build
+    _three_sources_and_a_broken_scan = ParallelPictureTests._three_sources_and_a_broken_scan
+
+    def setUp(self) -> None:
+        super().setUp()
+        _InlineExecutor.submitted = []
+
+    @staticmethod
+    def _thumbs(files: dict[str, bytes]) -> dict[str, bytes]:
+        return {rel: data for rel, data in files.items() if rel.startswith('media/thumbs/')}
+
+    def test_workers_make_the_serial_builds_small_pictures_and_a_failure_falls_back(self):
+        self._three_sources_and_a_broken_scan()
+        self._set_workers(1)
+        serial, serial_messages, _, _ = self._fresh_build()
+        self.assertEqual(len(self._thumbs(serial)), 3, sorted(serial))
+        self._set_workers(2)
+        with unittest.mock.patch.object(
+                site._SiteBuilder, 'run', autospec=True, side_effect=site._SiteBuilder.run) as run:
+            parallel, parallel_messages, _, _ = self._fresh_build()
+        self.assertEqual(run.call_count, 2, 'the broken scan should send the build back to serial')
+        self.assertEqual(sorted(parallel), sorted(serial))
+        self.assertEqual([rel for rel in serial if serial[rel] != parallel[rel]], [])
+        self.assertEqual(parallel_messages, serial_messages)
+
+    def test_a_rebuild_without_the_saved_pictures_makes_the_same_small_pictures(self):
+        for i, colour in enumerate(((200, 10, 10), (10, 200, 10)), start=1):
+            self._image(f'photos/1880/pic{i}.png', colour=colour)
+            self._photo_source(f's-{i}{i}{i}{i}{i}{i}{i}{i}{i}{i}', f'photos/1880/pic{i}.png')
+        self._set_workers(1)
+        first, _, _, _ = self._fresh_build()
+        second, _, _, decoded = self._fresh_build()
+        self.assertEqual(len(self._thumbs(first)), 2)
+        self.assertGreater(decoded, 0, 'the saved pictures were not cleared')
+        self.assertEqual(self._thumbs(second), self._thumbs(first))
 
 
 class LivingPhotoCheckUnavailableTests(_Base):

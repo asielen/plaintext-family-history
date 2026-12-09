@@ -184,9 +184,9 @@ Coloured left edges are kept for marks that carry a meaning: the pedigree cards'
 
 Every list and control on the site is built from one set of parts, so the site reads as one site and a reader learns each part once. The markup is Jinja macros in `tools/templates/_parts.html`, the look is the "Shared parts" block of `design/styles.css`, and what they do in the browser is `vendor/fha-index.js`. Import them with `{% import "_parts.html" as parts %}`. Do not draw a second version of a part on one page: add what the page needs to the part.
 
-Every part works by keyboard and with a screen reader: real `<button>`s with `aria-pressed`, a label on every field, the browser's focus ring. Without script the rows and cards are plain links and every row of the first page is there; the bar, the switches and the pager stay hidden, since without script they would do nothing. The bar and the pager stay off paper, and so do the record tags in rows; the rows print.
+Every part works by keyboard and with a screen reader: real `<button>`s with `aria-pressed`, a label on every field, the browser's focus ring. Without script the rows and cards are plain links and every row of the first page is there; the bar, the switches and the pager stay hidden, since without script they would do nothing. The bar, the pager and "Show more" stay off paper, and so does the picture column of the record rows; the rows print.
 
-**Breadcrumb** (`.crumbs`). The trail over every page's title but the home page's: Home, then each larger page this one sits in, small and muted, the `›` hidden from a screen reader. `base.html` draws it from the page's `crumbs` (`_page_crumbs` in `site.py`), so a template does nothing. A person's trail runs through their family name, a record's through the Sources list narrowed to its kind and then its kind and decade, a place's through its larger places, a gallery's to the page whose photos it holds.
+**Breadcrumb** (`.crumbs`). The trail over every page's title but the home page's: Home, then each larger page this one sits in, in small muted type with no underline until the pointer or the keyboard reaches a step, the `›` hidden from a screen reader. `base.html` draws it from the page's `crumbs` (`_page_crumbs` in `site.py`), so a template does nothing. A person's trail runs through their family name, a record's through the Sources list narrowed to its kind and then its kind and decade, a place's through its larger places, a gallery's to the page whose photos it holds.
 
 ```jinja
 {{ parts.breadcrumb([{'label': 'Home', 'href': '../index.html'},
@@ -194,15 +194,16 @@ Every part works by keyboard and with a screen reader: real `<button>`s with `ar
                      {'label': 'Census'}]) }}
 ```
 
-**Filter bar** (`.fbar`). The bar over a list, held at the top of the screen as the list scrolls. Its first line holds the kind pills with a count on each (the rare kinds fold under "More", which then names the one chosen), the page's pickers and drop-downs, and the search field. Its second line says what is shown ("Showing 26 to 50 of 122 records", "(filtered from 122)" when a choice narrows it), then "Clear filters" when anything is chosen, then the page size. On a phone (under 40rem) the bar folds to the search field and a "Filters" button that opens the rest and says how many are set ("Filters (2)"). Every choice is kept in the address after `#` (`type=Census&decade=1880&page=2`), so Back undoes it and a copied link opens the same view. Each pill counts the rows it would show with the other choices kept, and a pill with none is dashed. A list root carries `data-index` (which list) and `data-page-size`; `pager()` goes under the list.
+**Filter bar** (`.fbar`). The bar over a list, held at the top of the screen as the list scrolls. Its first line holds the kind pills with a count on each (the rare kinds fold under "More", which then names the one chosen), the page's pickers and drop-downs, and the search field. Its second line says what is shown ("Showing 26 to 50 of 122 records", "(filtered from 122)" when a choice narrows it), then "Clear filters" when anything is chosen, then the page size. On a phone (under 40rem) the bar folds to the search field (with a shorter placeholder, `search.short`, so it is not cut off) and a "Filters" button that opens the rest and says how many are set ("Filters (2)"); at the foot of the open sheet "Show 15 records" closes it and goes to the list, and Escape closes it too. Every choice is kept in the address after `#` (`type=Census&decade=1880&page=2`), so Back undoes it and a copied link opens the same view. Each pill counts the rows it would show with the other choices kept, and a pill with none is dashed. When nothing matches, the list's place shows the page charm, one plain sentence and "Clear filters", and the page size hides. Previous and Next move the focus to the count line; a new page size keeps the page holding the first row she was reading. `size` is the list's page size, given here once; `pager()` goes under the list, or `more(step)` under a list that grows.
 
 ```jinja
-<article class="index-page" data-index="sources" data-page-size="50">
+<article class="index-page" data-index="sources">
   {% call parts.filter_bar('Choose which records to show',
-        search={'label': 'Search the records', 'placeholder': 'Search titles, where held, people'},
+        search={'label': 'Search the records', 'placeholder': 'Search titles, where held, people',
+                'short': 'Search records'},
         pills={'key': 'type', 'label': 'Kind of record', 'options': types, 'all_count': total},
         sizes=[25, 50, 100], size=50, count=count_text) %}
-    {{ parts.picker('person', 'Person', 'Person') }}
+    {{ parts.picker('person', 'Person', 'Any person') }}
     {{ parts.dropdown('decade', 'Decade', decades, any='Any decade', icon_name='date') }}
     {{ parts.dropdown('sort', 'Order', sorts, icon_name='sort') }}
   {% endcall %}
@@ -213,22 +214,28 @@ Every part works by keyboard and with a screen reader: real `<button>`s with `ar
 
 `options` are `{'value', 'label', 'count'}`, most used first. A list of a few hundred rows uses pages of 25, 50 or 100; a person page's Records table uses 10, 25 or 50. The script draws only the page shown, so a list of 10,000 records stays quick.
 
+Two lists on one page (a person's Records and Photos) each take a namespace, `ns='ph'`: that list's address keys become `ph.type=Portrait` and its ids `phindex-q`, so a choice in one never resets the other and no id repeats. A page's only list leaves `ns` out, and its addresses stay as they are. Keys that change how a list looks rather than which rows show (Grid or Map, the tile size) are display keys, `display='view tile'`: "Clear filters" keeps them and "Filters (1)" does not count them. A display key's value also sits on the list root as `data-view-tile="s"`, for the style sheet.
+
+**Show more** (`.list-more`). `parts.more(60)` under a list that grows instead of paging, as a gallery does: "Show 60 more", then "Show 14 more" for the last few. `auto=true` also loads the next ones as she scrolls to it; the button stays for a keyboard.
+
 **Pill** (`.pill`). One choice among several, fully rounded on a hairline border, the chosen one filled ink with `aria-pressed="true"`. Only a control is a pill: never a label, a status or a tag.
 
-**Picker** (`.ctl-picker`). Choose one person or place by typing: suggestions with years and a line under each, from the search list. The chosen id goes in the address.
+**Picker** (`.ctl-picker`). Choose one person or place by typing: suggestions with years and a line under each, from the search list. The chosen id goes in the address. A page that knows its own choices gives them as `options`, `[{'value', 'text', 'detail'}]` (a gallery's "Any person" over the people in it), and the picker then needs no search file; each word typed must start a word of a name.
 
 ```jinja
-{{ parts.picker('place', 'Place', 'Place', icon_name='place') }}
+{{ parts.picker('place', 'Place', 'Any place', icon_name='place') }}
+{{ parts.picker('person', 'Person', 'Any person', options=gallery_people) }}
 ```
 
-**Drop-down** (`.ctl-select`). A native `<select>` in a control box with its own arrow, for a decade or an order.
+**Drop-down** (`.ctl-select`). A native `<select>` in a control box with its own arrow, for a decade or an order. On a list already in the page a sort option says which number it sorts on: `by` names the rows' `data-s-{by}` (else the option's value), and `desc=True` puts the highest first.
 
 ```jinja
-{{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first'},
-                                     {'value': 'new', 'label': 'Newest first'}], icon_name='sort') }}
+{{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first', 'by': 'year'},
+                                     {'value': 'new', 'label': 'Newest first', 'by': 'year', 'desc': True}],
+                  icon_name='sort') }}
 ```
 
-**Joined switch** (`.seg`). Two to four buttons in one bordered box, one pressed: Grid or Map, Small, Medium or Large, the page size. `value` is the one pressed when the address says nothing, and the address leaves it out.
+**Joined switch** (`.seg`). Two to four buttons in one bordered box, one pressed: Grid or Map, Small, Medium or Large, the page size. `value` is the one pressed when the address says nothing, and the address leaves it out. A switch that changes the look, not the rows, is a display key on its bar.
 
 ```jinja
 {{ parts.switch('view', 'Show as', [{'value': 'grid', 'label': 'Grid', 'icon': 'grid'},
@@ -242,28 +249,132 @@ Every part works by keyboard and with a screen reader: real `<button>`s with `ar
 {{ parts.icon_button('copy', 'Copy the citation') }}
 ```
 
-**Picture card** (`.pcard`, in a `ul.pcards`). A card with its picture over its title and one muted line. With no picture it shows the page charm for its kind, large on the soft `--surface` ground, so no card is a blank box. `badge` is a few words in the picture's corner ("12 photos").
+**Picture card** (`.pcard`, in a `ul.pcards`). A card with its picture over its title and one muted line: a gallery, an album, and the photo tile too, one part. With no picture it shows the page charm for its kind, large on the soft `--surface` ground, so no card is a blank box. `badges` are a few words each in the picture's top corner (`[{'label': '3 people', 'icon': 'people'}, {'label': 'Portrait'}]`; `badge` and `badge_icon` give one). `overlay=True` makes a photo tile: a square picture with the caption and year over its bottom edge on a dark fade. `fit='whole'` shows the whole picture on the soft ground instead of cropping it to the square (a tall letter, a panorama). The tiles' width is `--card-min` on the list: `data-size="s"`, `"m"` (the default) or `"l"` on the `ul.pcards`, or a display key `tile` on the bar. `attrs` adds attributes to the link, as on a row.
 
 ```jinja
 <ul class="pcards">
   <li>{{ parts.card('galleries/hartley.html', 'Hartley', '46 photos',
                     picture=cover_href, charm=symbol('page-gallery'), badge='46', badge_icon='photo') }}</li>
 </ul>
+<ul class="pcards" data-size="s">
+  <li>{{ parts.card(photo.href, photo.caption, photo.year, picture=photo.thumb, overlay=True,
+                    badges=[{'label': '3 people', 'icon': 'people'}]) }}</li>
+</ul>
 ```
 
-**Record row** (`.rrow`, in a `ul.rrows`). One record in a list: its picture, its date as exact as known, its title as a link with a muted line under it (kind · where it is held · who it names), and on the right how many facts its page gives, with ⚠ and a count when some differ from a person's page (the words are there for a screen reader too). The picture is the record's scan as a small square copy with its record tag as a corner badge, or with no scan the tag alone. The small copy is made once per build into `media/thumbs/`, as a photo's gallery tile is, and only when the record's own page shows that scan. `_record_row` in `site.py` gives the dict and `recordRow` in `vendor/fha-index.js` draws the same markup; a person page adds `num`, `id` and `age`. On a phone the row takes two lines.
+**Record row** (`.rrow`, in a `ul.rrows`). One record in a list: its picture, its date as exact as known, its title as a link with a muted line under it (kind · where it is held · who it names), and on the right how many facts its page gives, with ⚠ and a count when some differ from a person's page (the words are there for a screen reader too). The picture is the record's scan as a small square copy with its record tag as a corner badge, or with no scan the tag alone. The small copy is made once per build into `media/thumbs/`, as a photo's gallery tile is, and only when the record's own page shows that scan. `_record_row` in `site.py` gives the dict and `recordRow` in `vendor/fha-index.js` draws the same markup; a person page adds `num`, `id` and `age`. A record with no facts has no last column, and the title takes its room. On a phone the row takes two lines; on paper it drops the picture column. The second argument adds attributes to the row, for a list already in the page (below).
 
 ```jinja
 <ul class="rrows">{% for r in rows %}{{ parts.record_row(r) }}{% endfor %}</ul>
 ```
 
-**Person row** (`.prow`, in a `ul.prows`). One person in a list: a small round portrait, or the drawn placeholder their own page shows, the name as a link with how they are related (or where they were born) under it, and their years on the right. `_person_row` in `site.py` gives the dict; `personRow` in `vendor/fha-index.js` draws it.
+**Person row** (`.prow`, in a `ul.prows`). One person in a list: a small round portrait, or the drawn placeholder their own page shows, the name as a link with how they are related (or where they were born) under it, and their years on the right. `_person_row` in `site.py` gives the dict, and gives None for anyone without a page of their own (a living relative, a withheld person), so a list that forgets to check still names nobody it should not; skip the None. `personRow` in `vendor/fha-index.js` draws it. It takes `attrs` as the record row does.
 
 ```jinja
 <ul class="prows">{% for p in people %}{{ parts.person_row(p) }}{% endfor %}</ul>
 ```
 
 **Kind icon.** `parts.kind_icon(kind)` draws the small icon for a person, place, event, record, photo or story in a mixed list, beside its word.
+
+### Building a list
+
+A list is an `<article class="index-page" data-index="...">` holding a filter bar, a `ul` marked `data-index-list`, and a pager or "Show more". `vendor/fha-index.js` finds every such root when the page loads and runs it. What `data-index` says decides how:
+
+- `sources`, `people`, `places`: the site's own index pages, each set up in `fha-index.js`.
+- a kind a page script has added to `FhaIndex.pages`: that script runs the list, from its own data file (below).
+- any other word (`records`, `events`, `surname`, `photos`): a list already in the page, every row in the HTML. The parts work on the rows' own attributes, with no script of the page's own.
+
+**The row attributes**, read from the `<li>` or the card link inside it:
+
+- `data-f-{key}`: the row's value for filter `key`. A pill or a drop-down keeps rows whose value is the one chosen; a picker keeps rows whose value holds the chosen id among its words (`data-f-person="p-0001 p-0002"`).
+- `data-s-{name}`: a number the sorts read (`data-s-year="1880"`); a row without one goes last.
+- `data-text`: the words the search field looks in, when the row's own text is not the right words.
+- `id`: an anchor. An address naming a row on another page (`#rec-27`, from a footnote) opens the page that holds it and scrolls to it, even under a filter that left it out.
+
+On the root: `data-noun` and `data-noun-one` (the count line's words, "records" and "record"), `data-empty-text` (the sentence when nothing matches), `data-sort-default` (else the sort drop-down's first option), and `data-ns` when the bar does not carry it. On the bar, from `filter_bar`: `data-page-size`, `data-ns`, `data-display`. An anchor after `#` that is not a choice ("Skip to the page") leaves the choices as they were.
+
+**A list already in the page**, worked through: a person's records, ten a page, with kind pills, a person picker over the people they name, a decade and an order. This is the whole page part; nothing else is needed. `tests/fixtures/shared-parts/list-page.html` is this example in full, with a photo grid beside it in namespace `ph`.
+
+```jinja
+<article class="index-page" data-index="records" data-noun-one="record" data-noun="records"
+         data-empty-text="No record matches these choices.">
+  {% call parts.filter_bar('Choose which records to show',
+        search={'label': 'Search the records', 'placeholder': 'Search titles and people',
+                'short': 'Search records'},
+        pills={'key': 'type', 'label': 'Kind of record', 'options': kinds, 'all_count': records | length},
+        sizes=[10, 25, 50], size=10, ns='rec', count=count_text) %}
+    {{ parts.picker('person', 'Person', 'Any person', options=named, ns='rec') }}
+    {{ parts.dropdown('decade', 'Decade', decades, any='Any decade', icon_name='date') }}
+    {{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first', 'by': 'year'},
+                                        {'value': 'new', 'label': 'Newest first', 'by': 'year', 'desc': True}],
+                      icon_name='sort') }}
+  {% endcall %}
+  <ul class="rrows" data-index-list>
+    {% for r in records %}
+    {{ parts.record_row(r, {'data-f-type': r.kind, 'data-f-decade': r.decade, 'data-f-person': r.pids,
+                            'data-s-year': r.year, 'data-text': r.title ~ ' ' ~ r.people}) }}
+    {% endfor %}
+  </ul>
+  {{ parts.pager() }}
+</article>
+```
+
+A kind pill shows its count when its option has one (`{'value': 'Census', 'label': 'Census', 'count': 15}`), and the script keeps the counts true as other choices change.
+
+**A list from a data file**, for a list too long to put in the page (a gallery of 3,000 photos). The page builds its first rows in the HTML for a reader with no script, loads its data file, then a small script of its own hands the rows to `FhaIndex.lister`:
+
+```html
+<article class="index-page" data-index="photos" data-noun-one="photo" data-noun="photos">
+  {% call parts.filter_bar('Choose which photos to show', pills=kind_pills, size=60, display='tile') %}
+    {{ parts.picker('person', 'Person', 'Any person', options=gallery_people) }}
+    {{ parts.switch('tile', 'Tile size', sizes, 'm') }}
+  {% endcall %}
+  <ul class="pcards" data-index-list>…the first 60 tiles…</ul>
+  {{ parts.more(60, auto=True) }}
+</article>
+<script src="data/gallery-data.js"></script>
+<script src="vendor/fha-index.js"></script>
+<script src="vendor/fha-gallery.js"></script>
+```
+
+```js
+// vendor/fha-gallery.js
+FhaIndex.pages.photos = function (root) {
+  var rows = window.FHA_GALLERY.photos;          // [{id, href, title, year, kind, people: [...]}]
+  FhaIndex.lister(root, rows, {
+    render: function (row) { /* the tile's <li>, from createElement and text nodes, never HTML */ },
+    filters: {
+      kind: function (row, v) { return row.kind === v; },
+      person: function (row, v) { return row.people.indexOf(v) >= 0; }
+    },
+    facet: { kind: function (row) { return row.kind; } },
+    sorts: { old: function (a, b) { return a.year - b.year; },
+             new: function (a, b) { return b.year - a.year; } },
+    sortDefault: 'old',
+    noun: ['photo', 'photos']
+  });
+  FhaIndex.bindPickers(root);
+};
+```
+
+`FhaIndex.lister(root, rows, cfg)` runs every part inside `root` and keeps them in step with the address. `rows` is any array; `cfg` says what a row means:
+
+- `render(row)`: the row's element. The only field a list must give.
+- `filters[key](row, value)`: does the row pass choice `value` of `key`. One per pill group, drop-down and picker key.
+- `facet[key](row)`: the row's value for `key`, so that key's pills show counts.
+- `query(rows, words, state)`: the rows the search words find, best first. Without it the search field does nothing.
+- `sorts[key](a, b)` and `sortDefault`: the orders, and the one used when the address names none.
+- `group(sort)`: a function giving a row's heading ("1880s") under that sort, or null for no headings.
+- `anchor(row, id)`: does the row hold the element `#id`; without it, `row.id === id`.
+- `display`: display keys, beside the bar's `data-display`.
+- `idle(state, act)`: true when the list should not show yet (People, before a name is typed); called again with `act` true to show the page's other content instead.
+- `after(state, list)`: runs after each redraw, with the rows chosen.
+- `noun`: `['photo', 'photos']`, for the count line and "Show 15 photos".
+- `emptyText`: the sentence when nothing matches, beside the root's `data-empty-text`.
+
+It returns `{apply, view, reveal}`: `apply()` redraws, `view.get()` and `view.set(state)` read and write this list's keys only, `reveal(id)` opens the page holding a row.
+
+`FhaIndex.bindPickers(root, names)` runs the pickers in `root`. A picker with page-given `options` needs nothing more; one without reads people or places (key `place`) from `names`, the site's search file (`window.FHA_SEARCH`), and hides when there is neither. A list already in the page calls it for itself.
 
 ---
 

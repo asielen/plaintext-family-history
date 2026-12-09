@@ -83,6 +83,58 @@ class MacroTests(unittest.TestCase):
         self.assertIn('<button type="button" data-value="50" aria-pressed="true">50</button>', html)
         self.assertIn('<button type="button" data-value="25" aria-pressed="false">25</button>', html)
 
+    def test_two_bars_on_one_page_keep_their_ids_apart(self):
+        bar = ('{% call parts.filter_bar("Records", search=s, sizes=[10, 25], size=10) %}'
+               '{{ parts.picker("person", "Person", "Any person") }}{% endcall %}'
+               '{% call parts.filter_bar("Photos", search=s, size=60, ns="ph", display="tile") %}'
+               '{{ parts.picker("person", "Person", "Any person", ns="ph") }}{% endcall %}')
+        html = _parts(bar, s={'label': 'Search', 'placeholder': 'Search titles and people',
+                              'short': 'Search records'})
+        ids = re.findall(r'\bid="([^"]+)"', html)
+        self.assertEqual(sorted(ids), sorted(set(ids)), 'an id repeats')
+        self.assertIn('id="phindex-q"', html)
+        self.assertIn('id="phpick-person"', html)
+        self.assertIn('aria-controls="phfbar-more"', html)
+        # The page size is given once, on the bar; the namespace and the
+        # display keys ride on it too.
+        self.assertIn('data-page-size="10"', html)
+        self.assertRegex(html, r'data-ns="ph" data-page-size="60" data-display="tile"')
+        self.assertIn('data-short-placeholder="Search records"', html)
+        self.assertIn('data-fbar-done>Show the list</button>', html)
+
+    def test_rows_and_cards_carry_the_attributes_an_in_page_list_reads(self):
+        a = {'data-f-type': 'Census', 'data-s-year': 1880, 'data-text': 'census "fairview"'}
+        row = {'href': 'r.html', 'title': 'Census', 'date': '1880', 'facts': 0}
+        rr = _parts('{{ parts.record_row(r, a) }}', r=row, a=a)
+        self.assertIn('<li class="rrow" data-f-type="Census" data-s-year="1880" '
+                      'data-text="census &#34;fairview&#34;">', rr)
+        # No facts: no empty last column.
+        self.assertNotIn('rrow-n', rr)
+        pr = _parts('{{ parts.person_row(p, a) }}', p={'href': 'p.html', 'name': 'Edith'}, a=a)
+        self.assertIn('<li class="prow" data-f-type="Census"', pr)
+        card = _parts('{{ parts.card("p.html", "Edith", "1905", picture="e.jpg", overlay=true, '
+                      'fit="whole", badges=b, attrs=a) }}',
+                      a=a, b=[{'label': '3 people', 'icon': 'people'}, {'label': 'Portrait'}])
+        self.assertIn('<a class="pcard is-overlay is-whole" href="p.html" data-f-type="Census"', card)
+        self.assertEqual(card.count('class="pcard-badge"'), 2)
+        self.assertIn('<span class="pcard-badges">', card)
+
+    def test_a_picker_can_carry_its_own_choices(self):
+        html = _parts('{{ parts.picker("person", "Person", "Any person", options=o) }}',
+                      o=[{'value': 'p-1', 'text': 'Edith </script> Hartley', 'detail': '1880-1950'}])
+        self.assertIn('<script type="application/json" data-picker-options="person">', html)
+        self.assertNotIn('Edith </script>', html)
+
+    def test_show_more_says_how_many_and_loads_on_scroll_when_asked(self):
+        html = _parts('{{ parts.more(60, auto=true) }}')
+        self.assertIn('data-index-more data-step="60" data-more-auto hidden>Show 60 more</button>', html)
+
+    def test_a_sort_option_names_the_number_it_sorts_on(self):
+        html = _parts('{{ parts.dropdown("sort", "Order", o) }}', o=[
+            {'value': 'old', 'label': 'Oldest first', 'by': 'year'},
+            {'value': 'new', 'label': 'Newest first', 'by': 'year', 'desc': True}])
+        self.assertIn('<option value="new" data-by="year" data-desc="true">Newest first</option>', html)
+
     def test_one_more_kind_than_kept_shows_without_a_fold(self):
         kinds = [{'value': f'k{i}', 'label': f'Kind {i}'} for i in range(6)]
         html = _parts('{{ parts.pill_filter("type", "Kind", k) }}', k=kinds)
@@ -258,6 +310,28 @@ class RowDataTests(_Built):
                       'page says">⚠ 1', page)
 
 
+class PersonRowTests(_Built):
+    """A person row is a link to the person's page, so it is made only for
+    someone the site may list: the next page to use it cannot name a living
+    grandson by forgetting to check."""
+
+    def test_a_person_the_site_may_not_list_gets_no_row(self):
+        self.seed_family()
+        seen = {}
+        real = site._SiteBuilder.build_sources_index
+
+        def spy(builder):
+            seen['b'] = builder
+            return real(builder)
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_sources_index', spy):
+            self.build()
+        b = seen['b']
+        row = b._person_row(EDITH, self.out)
+        self.assertEqual(row['href'], f'persons/{EDITH}.html')
+        self.assertIsNone(b._person_row(idx.GRANDSON, self.out))
+        self.assertIsNone(b._person_row('p-zzzzzzzzzz', self.out))
+
+
 class CrumbTests(_Built):
     """Every page but the home page says where it sits (decision 13)."""
 
@@ -327,6 +401,45 @@ class ScriptTests(_Built):
         self.assertEqual(out['census'][0], out['all'])
         self.assertEqual(out['census'][1], ['1880 census, Fairview'])
 
+    def test_an_anchor_after_the_hash_keeps_the_choices(self):
+        out = idx._node('process.stdout.write(JSON.stringify(['
+                        'I.readAddress("#main", "type=Census"), I.readAddress("#rec-27", ""),'
+                        'I.readAddress("#type=Census&page=2", "x=1"), I.readAddress("", "type=Census")]));', {})
+        self.assertEqual(out, [{'choices': 'type=Census', 'anchor': 'main'},
+                               {'choices': '', 'anchor': 'rec-27'},
+                               {'choices': 'type=Census&page=2', 'anchor': ''},
+                               {'choices': '', 'anchor': ''}])
+
+    def test_each_list_reads_and_writes_only_its_own_keys(self):
+        full = {'type': 'Census', 'page': '2', 'ph.type': 'Portrait', 'ph.tile': 's'}
+        out = idx._node('const f = input.full; process.stdout.write(JSON.stringify(['
+                        'I.scoped(f, ""), I.scoped(f, "ph"),'
+                        'I.unscoped(f, "ph", {type: "Group"}), I.unscoped(f, "", {})]));', {'full': full})
+        self.assertEqual(out[0], {'type': 'Census', 'page': '2'})
+        self.assertEqual(out[1], {'type': 'Portrait', 'tile': 's'})
+        self.assertEqual(out[2], {'type': 'Census', 'page': '2', 'ph.type': 'Group'})
+        self.assertEqual(out[3], {'ph.type': 'Portrait', 'ph.tile': 's'})
+
+    def test_a_display_key_is_no_filter_and_survives_clear(self):
+        state = {'type': 'Census', 'view': 'map', 'sort': 'new', 'size': '25', 'page': '3'}
+        out = idx._node('const s = input.state; process.stdout.write(JSON.stringify(['
+                        'I.chosenKeys(s, ["view"]), I.chosenKeys(s), I.keepOnClear(s, ["view"]),'
+                        'I.pageHolding(0, 25), I.pageHolding(24, 25), I.pageHolding(25, 25), I.pageHolding(50, 25)]));',
+                        {'state': state})
+        self.assertEqual(out[0], ['type'])
+        self.assertEqual(sorted(out[1]), ['type', 'view'])
+        self.assertEqual(out[2], {'view': 'map', 'sort': 'new', 'size': '25'})
+        self.assertEqual(out[3:], [1, 1, 2, 3])
+
+    def test_a_picker_over_the_pages_own_choices_matches_word_starts(self):
+        people = [{'value': 'p-1', 'text': 'Thomas Edward Hartley', 'detail': '1840-1900'},
+                  {'value': 'p-2', 'text': 'Margaret Cole', 'detail': '1845-1921'},
+                  {'value': 'p-3', 'text': 'Édith Hartley', 'detail': '1880-1950'}]
+        out = idx._node('const t = q => I.localOptions(input.people, q).map(o => o.value);'
+                        'process.stdout.write(JSON.stringify([t("hart"), t("ed hart"), t("cole"),'
+                        ' t("e"), t("artley")]));', {'people': people})
+        self.assertEqual(out, [['p-1', 'p-3'], ['p-1', 'p-3'], ['p-2'], [], []])
+
     def test_words_find_a_record_by_where_it_is_held_and_who_it_names(self):
         self.seed_family()
         self.conn.execute("UPDATE sources SET repository = 'Breton County courthouse' "
@@ -383,6 +496,232 @@ class PagingInChromeTests(_Built):
             return _squash(ul).split('</li>')
         self.maxDiff = None
         self.assertEqual(rows(dom), rows(built))
+
+
+FIXTURE = ROOT / 'tests' / 'fixtures' / 'shared-parts'
+KINDS = ['Census', 'Vital record', 'Newspaper', 'Letter']
+PEOPLE = [{'value': 'p-1', 'text': 'Thomas Edward Hartley', 'detail': '1840-1900'},
+          {'value': 'p-2', 'text': 'Margaret Cole', 'detail': '1845-1921'},
+          {'value': 'p-3', 'text': 'Edith Hartley', 'detail': '1880-1950'}]
+# A grey square, so a photo tile has a picture without a file.
+GREY = ('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 4 3%22%3E'
+        '%3Crect width=%224%22 height=%223%22 fill=%22%23999%22/%3E%3C/svg%3E')
+
+# The probe's helpers: run steps 80ms apart, then write what it saw on the
+# body for --dump-dom to carry out.
+PROBE = '''
+function q(s) { return document.querySelector(s); }
+function qa(s) { return Array.prototype.slice.call(document.querySelectorAll(s)); }
+function rec(s) { return q('[data-index="records"] ' + s); }
+function ph(s) { return q('[data-index="photos"] ' + s); }
+function steps(list) {
+  var i = 0;
+  (function next() { if (i < list.length) { list[i++](); setTimeout(next, 80); } })();
+}
+function done(o) { document.body.setAttribute('data-out', JSON.stringify(o)); }
+window.addEventListener('load', function () { setTimeout(function () { steps(STEPS); }, 50); });
+'''
+
+
+def fixture_page(out: Path, probe: str = '') -> Path:
+    """The fixture list page with invented rows, the shared scripts and the
+    style sheet beside it; `probe` is the steps a test runs in it."""
+    import shutil
+    records = []
+    for i in range(1, 61):
+        year = 1840 + i
+        who = PEOPLE[i % 3]
+        records.append({'id': f'rec-{i}', 'href': f'r{i}.html', 'title': f'Record {i}', 'date': str(year),
+                        'year': year, 'decade': str(year // 10 * 10), 'kind': KINDS[i % 4],
+                        'people': who['text'], 'pids': who['value'], 'facts': i % 5})
+    photos = [{'href': f'ph{i}.html', 'title': f'Photo {i}', 'year': str(1900 + i), 'picture': GREY,
+               'kind': 'Portrait' if i % 2 else 'Group',
+               'badges': [{'label': f'{i % 4 + 1} people', 'icon': 'people'}] if i % 3 else []}
+              for i in range(1, 31)]
+    count = lambda rows, key, v: sum(1 for r in rows if r[key] == v)   # noqa: E731
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader([str(ROOT / 'tools' / 'templates'), str(FIXTURE)]),
+                             autoescape=True)
+    page = env.get_template('list-page.html').render(
+        records=records, photos=photos, people=PEOPLE,
+        kinds=[{'value': k, 'label': k, 'count': count(records, 'kind', k)} for k in KINDS],
+        photo_kinds=[{'value': k, 'label': k, 'count': count(photos, 'kind', k)} for k in ('Portrait', 'Group')],
+        decades=[{'value': d, 'label': d + 's'} for d in sorted({r['decade'] for r in records})],
+        probe=probe)
+    out.mkdir(parents=True, exist_ok=True)
+    vendor = ROOT / 'tools' / 'templates' / 'vendor'
+    shutil.copy(vendor / 'fha-index.js', out / 'fha-index.js')
+    shutil.copy(vendor / 'fha-search.js', out / 'fha-search.js')
+    shutil.copy(ROOT / 'design' / 'styles.css', out / 'styles.css')
+    (out / 'list-page.html').write_text(page, encoding='utf-8', newline='\n')
+    return out / 'list-page.html'
+
+
+@unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+class InPageListTests(unittest.TestCase):
+    """A list already in the page, built only from the shared parts the way
+    docs/DESIGN.md says (tests/fixtures/shared-parts/list-page.html): a
+    records table and a photo grid on one page, each with its own bar."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = Path(tempfile.mkdtemp(prefix='fha-parts-'))
+        self.addCleanup(__import__('shutil').rmtree, self.dir, True)
+
+    def dom(self, hash_='', steps='', width=None):
+        page = fixture_page(self.dir, PROBE.replace('STEPS', '[' + steps + ']') if steps else '')
+        url = page.as_uri() + (('#' + hash_) if hash_ else '')
+        args = [idx.CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                '--virtual-time-budget=4000']
+        if width:
+            args.append(f'--window-size={width},900')
+        r = __import__('subprocess').run(args + ['--dump-dom', url], capture_output=True, text=True,
+                                         encoding='utf-8', timeout=120)
+        return r.stdout
+
+    def out(self, dom):
+        import html as _html
+        import json
+        m = re.search(r'data-out="([^"]*)"', dom)
+        self.assertIsNotNone(m, 'the probe did not finish')
+        return json.loads(_html.unescape(m.group(1)))
+
+    def ids(self, dom, part='records'):
+        block = dom.split(f'data-index="{part}"', 1)[1].split('</article>', 1)[0]
+        return re.findall(r'<li class="rrow" id="(rec-\d+)"', block)
+
+    # - the parts work on a list already in the page -
+
+    def test_pills_pages_and_sizes_work_on_rows_in_the_page(self):
+        dom = self.dom('type=Census&size=25')
+        self.assertIn('Showing 1 to 15 of 15 records (filtered from 60)', dom)
+        self.assertRegex(dom, r'data-value="Census" data-label="Census" aria-pressed="true">'
+                              r'Census <span class="pill-n" data-count="">15</span>')
+        self.assertEqual(len(self.ids(dom)), 15)
+        dom = self.dom('page=2')
+        self.assertEqual(self.ids(dom)[0], 'rec-11')
+        self.assertIn('Page 2 of 6', dom)
+
+    def test_the_decade_and_sort_drop_downs_and_the_picker_choose_rows(self):
+        dom = self.dom('decade=1880')
+        self.assertEqual(self.ids(dom), [f'rec-{i}' for i in range(40, 50)])
+        dom = self.dom('sort=new')
+        self.assertEqual(self.ids(dom)[:2], ['rec-60', 'rec-59'])
+        dom = self.dom('person=p-2')
+        self.assertEqual(self.ids(dom)[:3], ['rec-1', 'rec-4', 'rec-7'])
+        self.assertIn('of 20 records (filtered from 60)', dom)
+        # The picker shows whom the address names.
+        out = self.out(self.dom('person=p-2', 'function () { done(rec("[data-picker]").value); }'))
+        self.assertEqual(out, 'Margaret Cole')
+
+    def test_the_picker_suggests_the_pages_own_people_and_chooses_one(self):
+        out = self.out(self.dom('', '''
+          function () { var i = rec("[data-picker]"); i.focus(); i.value = "edi";
+                        i.dispatchEvent(new Event("input", {bubbles: true})); },
+          function () {},
+          function () { var o = qa('[role="option"]').map(function (x) { return x.textContent; });
+                        var first = q('[role="option"]');
+                        if (first) first.dispatchEvent(new MouseEvent("mousedown", {bubbles: true}));
+                        window._opts = o; },
+          function () {},
+          function () { done({opts: window._opts, hash: location.hash}); }'''))
+        self.assertTrue(any('Edith Hartley' in o for o in out['opts']), out)
+        self.assertEqual(out['hash'], '#person=p-3')
+
+    # - an anchor is not a choice -
+
+    def test_skip_to_the_page_keeps_the_filters(self):
+        out = self.out(self.dom('type=Census', '''
+          function () { q(".skip-link").click(); },
+          function () { done({count: rec("[data-index-count]").textContent,
+                              pressed: rec('[data-value="Census"]').getAttribute("aria-pressed")}); }'''))
+        self.assertEqual(out, {'count': 'Showing 1 to 10 of 15 records (filtered from 60)', 'pressed': 'true'})
+
+    def test_an_anchor_to_a_row_on_another_page_opens_that_page(self):
+        dom = self.dom('rec-37')
+        self.assertIn('Page 4 of 6', dom)
+        self.assertIn('id="rec-37"', dom)
+        self.assertRegex(dom, r'<li class="rrow is-found" id="rec-37"')
+        # Under a filter that leaves it out, the filter gives way.
+        out = self.out(self.dom('type=Census', '''
+          function () { location.hash = "rec-37"; },
+          function () { done({here: !!document.getElementById("rec-37"),
+                              at: rec("[data-page-at]").textContent}); }'''))
+        self.assertEqual(out, {'here': True, 'at': 'Page 4 of 6'})
+
+    # - two lists on one page -
+
+    def test_two_lists_keep_their_choices_apart(self):
+        out = self.out(self.dom('type=Census&page=2', '''
+          function () { ph('[data-value="Portrait"]').click(); },
+          function () { done({hash: location.hash, recAt: rec("[data-page-at]").textContent,
+                              recClear: rec("[data-index-clear]").hidden,
+                              phClear: ph("[data-index-clear]").hidden,
+                              tiles: qa('[data-index="photos"] .pcard').length}); }'''))
+        self.assertEqual(out['hash'], '#page=2&ph.type=Portrait&type=Census')
+        self.assertEqual(out['recAt'], 'Page 2 of 2')
+        self.assertEqual((out['recClear'], out['phClear']), (False, False))
+        self.assertEqual(out['tiles'], 12)
+        out = self.out(self.dom('ph.type=Portrait', '''
+          function () { done({recClear: rec("[data-index-clear]").hidden,
+                              phClear: ph("[data-index-clear]").hidden}); }'''))
+        self.assertEqual(out, {'recClear': True, 'phClear': False})
+
+    def test_a_display_switch_is_not_a_filter(self):
+        out = self.out(self.dom('', '''
+          function () { ph('[data-switch="tile"] [data-value="s"]').click(); },
+          function () { window._a = {clear: ph("[data-index-clear]").hidden,
+                                     set: ph("[data-fbar-set]").textContent}; },
+          function () { ph('[data-value="Group"]').click(); },
+          function () { ph("[data-index-clear]").click(); },
+          function () { done({a: window._a, hash: location.hash,
+                              view: q('[data-index="photos"]').getAttribute("data-view-tile")}); }'''))
+        self.assertEqual((out['a']['clear'], out['a']['set']), (True, ''))
+        self.assertEqual(out['hash'], '#ph.tile=s')
+        self.assertEqual(out['view'], 's')
+
+    def test_show_more_adds_the_next_tiles(self):
+        out = self.out(self.dom('', '''
+          function () { window._b = ph("[data-index-more]").textContent; ph("[data-index-more]").click(); },
+          function () { done({before: window._b, after: ph("[data-index-more]").textContent,
+                              tiles: qa('[data-index="photos"] .pcard').length}); }'''))
+        self.assertEqual(out, {'before': 'Show 12 more', 'after': 'Show 6 more', 'tiles': 24})
+
+    # - reading the list -
+
+    def test_nothing_found_shows_a_sentence_and_a_way_back(self):
+        dom = self.dom('q=zzzz')
+        empty = re.search(r'<div class="list-empty" data-index-empty="">(.*?)</div>', dom, re.S)
+        self.assertIsNotNone(empty, 'no empty state')
+        self.assertIn('No record matches these choices.', empty.group(1))
+        self.assertIn('Clear filters', empty.group(1))
+        self.assertRegex(dom, r'<span class="fbar-size" hidden="">')
+
+    def test_a_new_page_size_keeps_the_first_row_in_view(self):
+        out = self.out(self.dom('page=6', '''
+          function () { rec('[data-switch="size"] [data-value="25"]').click(); },
+          function () { done({hash: location.hash, first: rec(".rrow").id}); }'''))
+        self.assertEqual(out, {'hash': '#page=3&size=25', 'first': 'rec-51'})
+
+    def test_next_moves_the_focus_to_the_count_line(self):
+        out = self.out(self.dom('', '''
+          function () { rec('[data-page-step="1"]').click(); },
+          function () { done(document.activeElement.hasAttribute("data-index-count")); }'''))
+        self.assertTrue(out)
+
+    def test_the_phone_sheet_says_what_it_will_show_and_closes(self):
+        out = self.out(self.dom('', '''
+          function () { rec("[data-fbar-toggle]").click(); },
+          function () { rec('[data-value="Letter"]').click(); },
+          function () { window._t = rec("[data-fbar-done]").textContent;
+                        window._open = rec("[data-fbar]").classList.contains("is-open");
+                        rec("[data-fbar-done]").click(); },
+          function () { window._closed = !rec("[data-fbar]").classList.contains("is-open");
+                        rec("[data-fbar-toggle]").click(); },
+          function () { rec("[data-fbar] .pill").dispatchEvent(new KeyboardEvent("keydown",
+                          {key: "Escape", bubbles: true})); },
+          function () { done({text: window._t, open: window._open, closed: window._closed,
+                              escaped: !rec("[data-fbar]").classList.contains("is-open")}); }''', width=390))
+        self.assertEqual(out, {'text': 'Show 15 records', 'open': True, 'closed': True, 'escaped': True})
 
 
 if __name__ == '__main__':

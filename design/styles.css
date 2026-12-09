@@ -635,7 +635,8 @@ ul.place-kind-list .where, ul.place-kind-list .ct { color: var(--muted); font-si
 .pill-menu { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 12rem;
              display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2);
              background: var(--paper); border: 1px solid var(--rule-strong); border-radius: var(--radius-md); }
-.pill-menu .pill { justify-content: space-between; }
+.pill-menu .pill { justify-content: space-between; gap: var(--space-3); white-space: normal; text-align: left; }
+.pill-menu .pill-n { flex: none; }
 .ctl { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 2.25rem; padding: 0 var(--space-3);
        border: 1px solid var(--rule-strong); border-radius: var(--radius-md); background: var(--paper); }
 .ctl > .icon { color: var(--muted); }
@@ -657,8 +658,8 @@ button.ctl:hover { border-color: var(--ink); }
               margin-right: -1.4rem; }
 .ctl-select > .icon:last-child { pointer-events: none; color: var(--ink); }
 .ctl select option { background: var(--paper); color: var(--ink); }
-.ctl-picker { position: relative; width: 11.5rem; max-width: 100%; }
-.ctl-search { flex: 1 1 11rem; }
+.ctl-picker { position: relative; width: 9.5rem; max-width: 100%; }
+.ctl-search { flex: 1 1 9rem; }
 .ctl:disabled, .ib:disabled { opacity: 0.45; cursor: default; }
 /* A joined switch: two to four choices in one box, the chosen one filled. */
 .seg { display: inline-flex; vertical-align: middle; border: 1px solid var(--rule-strong); border-radius: var(--radius-md); overflow: hidden; }
@@ -688,8 +689,8 @@ button.ctl:hover { border-color: var(--ink); }
 .fbar-more { display: contents; }
 .fbar-pills { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex: 1 1 100%; }
 .fbar-ctls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.fbar-find { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 11rem; }
-.fbar-toggle { display: none; }
+.fbar-find { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 9rem; }
+.fbar-toggle, .fbar-done { display: none; }
 .fbar-set { font-variant-numeric: tabular-nums; }
 .fbar-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
              font-size: var(--text-sm); color: var(--muted); }
@@ -706,11 +707,30 @@ button.ctl:hover { border-color: var(--ink); }
   .fbar.is-open .fbar-more { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); flex: 1 1 100%; }
   .fbar-ctls { flex-direction: column; align-items: stretch; }
   .ctl-picker { width: 100%; }
+  /* "More" opens in place on a phone, so it never runs off the screen. */
+  .pill-more { flex-direction: column; align-items: flex-start; }
+  .pill-more[open] { flex-basis: 100%; }
+  .pill-menu { position: static; min-width: 0; width: 100%; margin-top: var(--space-1); }
+  /* "Show 12 records": closes the sheet and goes to the list. */
+  .fbar.is-open .fbar-done { display: inline-flex; justify-content: center; background: var(--ink); color: var(--paper);
+                             border-color: var(--ink); font-weight: 700; }
 }
-/* The pages of a list, under it. */
+/* The pages of a list, under it; "Show 60 more" under a list that grows. */
 .pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3);
          max-width: 60rem; margin: var(--space-4) 0; font-size: var(--text-sm); }
 .pager-at { color: var(--muted); font-variant-numeric: tabular-nums; }
+.list-more { display: flex; margin: var(--space-4) auto; }
+.list-more[hidden] { display: none; }
+/* Nothing matches: the page's charm, one plain sentence, "Clear filters",
+   where the list would be. */
+.list-empty { max-width: 60rem; padding: var(--space-6) var(--space-3); text-align: center; color: var(--ink-soft);
+              border-top: var(--rule-heavy); }
+.list-empty[hidden] { display: none; }
+.list-empty-charm { display: block; width: auto; height: 3.25rem; margin: 0 auto var(--space-3); opacity: 0.85; }
+.list-empty p { margin: 0 0 var(--space-3); }
+[data-index-count]:focus { outline: none; }
+[data-index-count]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.rrow.is-found, .prow.is-found { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 
 /* A record row: the scan's small picture (the record tag as a badge in its
    corner) or, with no scan, the tag itself; the date as exact as known; the
@@ -731,6 +751,8 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .rrow-date small { display: block; color: var(--muted); font-size: var(--text-xs); }
 .rrow-num { float: left; min-width: 1.6em; color: var(--muted); font-size: var(--text-xs); line-height: 1.9; }
 .rrow-main { grid-area: main; min-width: 0; }
+/* A record with no facts has no last column: the title takes its room. */
+.rrow-main:last-child { grid-column-end: -1; }
 .rrow-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 .rrow-n { grid-area: n; text-align: right; color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
 .rrow-differ { color: var(--accent); font-weight: 700; }
@@ -755,8 +777,12 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 
 /* A picture card: its photo, else the page charm drawn large on a soft
    ground, so no card is a blank box; a few words in a dark corner badge. */
-ul.pcards { list-style: none; padding: 0; margin: 0; max-width: none; display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: var(--space-3); }
+ul.pcards { --card-min: 10rem; list-style: none; padding: 0; margin: 0; max-width: none; display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(min(var(--card-min), 100%), 1fr)); gap: var(--space-3); }
+/* Three tile sizes: data-size on the list, or a size switch whose key is a
+   display key (data-view-tile on the list's root). */
+ul.pcards[data-size="s"], [data-view-tile="s"] ul.pcards { --card-min: 7rem; }
+ul.pcards[data-size="l"], [data-view-tile="l"] ul.pcards { --card-min: 15rem; }
 ul.pcards > li { margin: 0; }
 .pcard { display: flex; flex-direction: column; height: 100%; overflow: hidden; text-decoration: none; color: var(--ink);
          background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-md); }
@@ -766,9 +792,23 @@ ul.pcards > li { margin: 0; }
 .pcard-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .pcard-pic.is-charm { display: flex; align-items: center; justify-content: center; background: var(--surface); }
 .pcard-pic.is-charm > .pcard-charm { width: auto; height: 58%; object-fit: contain; }
-.pcard-badge { position: absolute; left: var(--space-2); top: var(--space-2); display: inline-flex; align-items: center; gap: var(--space-1);
+/* "Whole picture": all of a tall letter or a panorama, on a soft ground. */
+.pcard.is-whole .pcard-pic { background: var(--surface); }
+.pcard.is-whole .pcard-pic > img:not(.pcard-charm) { object-fit: contain; }
+.pcard-badges { position: absolute; left: var(--space-2); right: var(--space-2); top: var(--space-2);
+                display: flex; flex-wrap: wrap; gap: var(--space-1); pointer-events: none; }
+.pcard-badge { display: inline-flex; align-items: center; gap: var(--space-1);
                padding: 0 0.4rem; border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.72); color: #fff;
                font-size: var(--text-xs); line-height: 1.6; }
+/* A photo tile: the caption and year over the picture's bottom edge, on a
+   dark fade, and no box under it. */
+.pcard.is-overlay { position: relative; }
+.pcard.is-overlay .pcard-pic { aspect-ratio: 1 / 1; }
+.pcard.is-overlay .pcard-body { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--space-5) var(--space-2) var(--space-2);
+                                background: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0)); }
+.pcard.is-overlay .pcard-title { color: #fff; font-weight: 600; font-size: var(--text-sm);
+                                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcard.is-overlay .pcard-sub { color: rgb(255 255 255 / 0.82); font-size: var(--text-xs); }
 .pcard-badge .icon { width: 0.95rem; height: 0.95rem; }
 .pcard-body { display: block; padding: var(--space-2) var(--space-3) var(--space-3); line-height: 1.35; }
 .pcard-title { display: block; color: var(--link); font-weight: 700; }
@@ -1052,8 +1092,10 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
     filter: drop-shadow(0 0 0.5px var(--ink-soft)) drop-shadow(0 0 0.5px var(--ink-soft)); }
 }
 @media print {
-  .page-symbol, .tl-mark, .home-curtain, .rrow-tag, .rrow-badge { display: none !important; }
-  .fbar, .pager { display: none !important; }
+  .page-symbol, .tl-mark, .home-curtain, .rrow-tag, .rrow-badge, .rrow-pic { display: none !important; }
+  .fbar, .pager, .list-more, .list-empty .ctl { display: none !important; }
+  /* No picture column on paper: the date, title and facts take the line. */
+  .rrow { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
   .icon-mark { filter: none !important; }
   .timeline li.tl-marked { list-style: disc; }
 }
@@ -1634,8 +1676,11 @@ a.ftree-node:hover { border-color: var(--link); }
 /* Place and event pages share the person page's head: a trail above the
    page type (.crumbs), the summary, then Key facts beside a map
    (.record-top, the map in .record-rail on a wide screen). */
-.crumbs { font-size: var(--text-sm); color: var(--muted); margin: 0 0 var(--space-3); }
-.crumbs a { color: var(--ink-soft); }
+.crumbs { font-size: var(--text-xs); color: var(--muted); margin: 0 0 var(--space-3); }
+/* Small and grey, so the trail reads as where the page sits, not as the
+   page's first links; the underline comes with the pointer or the focus. */
+.crumbs a { color: var(--muted); text-decoration: none; }
+.crumbs a:hover, .crumbs a:focus-visible { color: var(--ink); text-decoration: underline; }
 .crumb-sep { color: var(--muted); padding: 0 var(--space-1); }
 .record-summary p { margin: 0 0 var(--space-2); }
 .record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }

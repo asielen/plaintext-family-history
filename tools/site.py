@@ -23086,17 +23086,24 @@ class _SiteBuilder:
             'thumb': self._record_thumb(sid, page_dir) or '',
             'tag': self._record_tag_href(sid, page_dir) or ''}
 
-    def _person_row(self, pid: str, page_dir: Path) -> dict:
+    def _person_row(self, pid: str, page_dir: Path) -> dict | None:
         """One person as a person row (`person_row` in _parts.html,
         `personRow` in vendor/fha-index.js): href, name, years, line (how
         they are related to the home person, else where born), face (their
         portrait, else the drawn picture their own page shows) and drawn
-        (True for the drawn one). Ask only for someone the page may list."""
-        meta = self.person_meta[pid]
+        (True for the drawn one). None for anyone without a page of their
+        own (a living relative, a withheld person, an unknown id): the row
+        is a link to that page, so a list that forgets to check still
+        names nobody it should not."""
+        pid = normalize_id(pid)
+        meta = self.person_meta.get(pid)
+        if meta is None or pid not in self.person_pages:
+            return None
         shown = self._shown_row(meta)
         name = shown['name'] or fmt_id_display(pid)
         vitals = self._vitals_cached(pid)
-        born, died = (_humanize_edtf(str(vitals.get(k) or '').strip()) for k in ('birth', 'death'))
+        born, died = (_humanize_edtf(v) if v else ''
+                      for v in (str(vitals.get(k) or '').strip() for k in ('birth', 'death')))
         if born and died:
             plain = re.fullmatch(r'\d{4}', born) and re.fullmatch(r'\d{4}', died)
             years = f'{born}-{died}' if plain else f'{born} to {died}'
