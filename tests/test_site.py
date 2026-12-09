@@ -3751,7 +3751,7 @@ class HomeBannerSizesTests(_Base):
 
     def banner_html(self) -> str:
         html = self._read('index.html')
-        return re.search(r'<figure class="home-hero"[^>]*>(<picture>.*?</picture>)</figure>', html, re.S).group(1)
+        return re.search(r'<figure class="home-hero[^"]*"[^>]*>(<picture>.*?</picture>)</figure>', html, re.S).group(1)
 
     def sizes(self) -> dict:
         from PIL import Image
@@ -14085,7 +14085,11 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
     def test_the_build_says_the_check_used_the_out_of_date_catalog(self):
         # The other profile photos still publish, checked only against the
         # tags the catalog held at its last scan - and the build has to say so.
-        warnings = [m for m in self.after['messages'] if 'tags naming living people' in m]
+        # (The example's newspaper clipping is a document scan the photo
+        # catalog never holds, so the build also says that one went
+        # unchecked; that is the other wording, not this one.)
+        warnings = [m for m in self.after['messages']
+                    if 'checked for tags naming living people only against' in m]
         self.assertEqual(len(warnings), 1, self.after['messages'])
         self.assertIn('out of date', warnings[0])
         self.assertIn('fha photoindex', warnings[0])
