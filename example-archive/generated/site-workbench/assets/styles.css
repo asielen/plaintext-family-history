@@ -1668,7 +1668,8 @@ a.fha-name:hover { color: var(--accent); }
    the name's outer side, clear of the years. */
 .tl-place a { color: var(--ink); text-underline-position: right; }
 .tl-place-years { color: var(--muted); font-variant-numeric: tabular-nums; }
-.tl-place-none { border-color: var(--rule); background: none; }
+/* Lines outside every stay: no box at all, so nothing reads as an empty place. */
+.life-tl > .tl-place.tl-place-none { border-color: transparent; background: none; }
 ul.tl { list-style: none; margin: 0; padding: var(--space-1) 0; border-left: 3px solid var(--rule); max-width: none; }
 ul.tl li { position: relative; display: flex; flex-wrap: wrap; gap: 0 var(--space-4); align-items: baseline;
            margin: 0; padding: var(--space-1) 0 var(--space-1) var(--space-5); }
