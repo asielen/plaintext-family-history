@@ -11401,6 +11401,7 @@ class _SiteBuilder:
                              and o[len(o) - len(place_parts[i]):] == place_parts[i]
                              for j, o in enumerate(place_parts))]
         source_type = row['source_type'] or ''
+        pictures = self._source_pictures(row['title'] or fmt_id_display(sid), scans, page_dir)
         transcript, translation = self._source_texts(sid)
         transcript = self._source_text_view(transcript, scans, files, recordings)
         translation = self._source_text_view(translation, scans, files, recordings, 'tl')
@@ -11428,6 +11429,8 @@ class _SiteBuilder:
             # then its front, then the rest in the record's order. The same
             # web copies the Files list made, so nothing here is checked twice.
             'scans': scans,
+            # The same pictures as the viewer part draws them (`_viewer.html`).
+            'pictures': pictures,
             'household': self._source_household(sid, row, record_body, shown_rows, page_dir),
             # The marks in "What this record says", and the legend under it
             # only when one is used.
@@ -12028,6 +12031,36 @@ class _SiteBuilder:
             'unchecked': unchecked,
         }
 
+    def _source_pictures(self, title: str, scans: list[dict], page_dir: Path) -> list[dict]:
+        """A record's scans as the shared viewer's items (`_viewer.html`): the
+        web copy the Files list made, its shape (so the table holds the page's
+        place before it loads), "Page 2" for a record of several pages, what
+        the record says the page is as its caption, and for a record of
+        several pages a small copy for the strip along the bottom (made and
+        cached as a gallery tile is; one page needs no strip, so costs
+        nothing)."""
+        items = []
+        many = len(scans) > 1
+        for n, s in enumerate(scans, 1):
+            kind = (s.get('kind') or '').lower()
+            # What the record says the page is, when that is more than the chip's
+            # own "Page 2" ("Page, copy p2056", "Back"): never a bare "page" or "scan".
+            said = (bool(kind) and not s.get('kind_by_type')
+                    and not re.fullmatch(r'(page|scan|image|picture|file)( \d+)?', kind))
+            size = None
+            if s.get('path'):
+                try:
+                    size = _picture_size(resolve_path(s['path'], self.fha_config, self.archive_root))
+                except Exception:  # noqa: BLE001 - a size is a detail; leave it out
+                    size = None
+            alt = (f'Page {n} of {title}' if many else f'Scan of {title}') + (f', {kind}' if said else '')
+            items.append({
+                'index': n, 'src': s['thumb_href'], 'label': f'Page {n}' if many else 'The record',
+                'alt': alt, 'size': size, 'caption': s['kind'] if said else '',
+                'thumb': self._photo_thumb(s['path'], page_dir) if many and s.get('path') else None,
+            })
+        return items
+
     def _source_text_view(self, text: dict | None, scans: list[dict], files: list[dict],
                           recordings: list[dict], id_prefix: str = 'tr') -> dict | None:
         """A transcription or translation as its source page shows it (#704):
@@ -12044,9 +12077,7 @@ class _SiteBuilder:
         take `id_prefix` 'tl', so its anchors differ. A time in a
         transcript ("[00:14:32]") plays the record's recording from there
         when exactly one recording plays on the page, and `follow` names that
-        player for "Follow along". `alongside` says the "Read alongside the
-        pages" mode is offered: headings that found two or more pages of the
-        scan."""
+        player for "Follow along"."""
         if not text:
             return None
         playable = [r['entry'] for r in recordings if r['entry'].get('audio_id')]
@@ -12058,8 +12089,6 @@ class _SiteBuilder:
                 by_copy.setdefault(_page_match_key(s['copy']), k)
         pdf = next((f['link_href'] for f in files
                     if (f.get('link_href') or '').lower().endswith('.pdf')), None)
-        found: list[int] = []
-
         # The link is the site's own words, in its language, inside a text
         # that may run right to left.
         link_attrs = 'target="_blank" rel="noopener" lang="en" dir="ltr"'
@@ -12069,7 +12098,6 @@ class _SiteBuilder:
             if k is None and not by_copy and n < len(scans):
                 k = n   # no page carries a label: the text's order is the scan's
             if k is not None:
-                found.append(k)
                 return (f' <a class="tr-page-link" href="{html.escape(scans[k]["link_href"])}" '
                         f'{link_attrs} data-scan-goto="{k}">See this page</a>')
             if pdf and not scans:
@@ -12084,7 +12112,6 @@ class _SiteBuilder:
         body, pages = _transcript_to_html(text['text'], play=play, page_link=page_link,
                                           id_prefix=id_prefix)
         return {**text, 'html': self._markup(body), 'pages': pages,
-                'alongside': len(set(found)) >= 2 and len(scans) >= 2,
                 # The player "Follow along" listens to: only when the words
                 # carry times that play it.
                 'follow': play['audio_id'] if play and 'class="play-from tr-time"' in body else None}
