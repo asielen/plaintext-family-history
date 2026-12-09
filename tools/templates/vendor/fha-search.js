@@ -383,10 +383,40 @@
     if (!waiting && !finished) { finished = true; if (done) done(); }
   }
 
+  /* The small drawing beside each suggestion, so a person, a place and a
+   * record of one name are told apart at a glance: the same drawings as
+   * the site's icons (_icons.html), drawn in the text's colour. Hidden from
+   * a screen reader, which hears the group's heading instead. */
+  var KIND_ICONS = {
+    people: 'M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17',
+    places: 'M10 17.5C10 17.5 15 12.5 15 8A5 5 0 0 0 5 8C5 12.5 10 17.5 10 17.5ZM11.5 8A1.5 1.5 0 1 1 8.5 8A1.5 1.5 0 1 1 11.5 8Z',
+    sources: 'M5 2.5H12L15 5.5V17.5H5ZM12 2.5V5.5H15M7.5 9H12.5M7.5 12H12.5M7.5 15H10.5',
+    events: 'M10 3L11.8 7.6L16.5 7.8L12.8 10.8L14.1 15.5L10 12.8L5.9 15.5L7.2 10.8L3.5 7.8L8.2 7.6Z',
+    organizations: 'M13 7A3 3 0 1 1 7 7A3 3 0 1 1 13 7ZM7.8 9.2L6.5 17L10 15L13.5 17L12.2 9.2'
+  };
+  function kindIcon(d) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'icon combo-icon');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.5');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    var path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+    return svg;
+  }
+
   /* A text box that suggests as she types: the header search box, and the
    * person, place and record boxes on the index pages (vendor/fha-index.js).
-   * opts.options(query) gives [{text, detail, group, lead}], `lead` a line
-   * above the group ("Did you mean Hartley?"); opts.choose(option) runs on
+   * opts.options(query) gives [{text, detail, group, lead, kind}], `lead` a
+   * line above the group ("Did you mean Hartley?") and `kind` the search
+   * file's list it came from (people, places, ...), which draws its icon
+   * (KIND_ICONS); opts.choose(option) runs on
    * Enter or a click. Up and Down move through the list; Enter
    * takes the highlighted one, or with none highlighted runs opts.enter()
    * (when given) or takes the first; Escape closes the list, and a second
@@ -448,6 +478,7 @@
         li.id = listId + '-' + i;
         li.setAttribute('role', 'option');
         li.setAttribute('aria-selected', 'false');
+        if (opt.kind && KIND_ICONS[opt.kind]) li.appendChild(kindIcon(KIND_ICONS[opt.kind]));
         li.appendChild(el('span', 'combo-text', opt.text));
         if (opt.detail) li.appendChild(el('span', 'combo-detail', opt.detail));
         li.addEventListener('mousedown', function (ev) {

@@ -326,11 +326,16 @@ main { position: relative; max-width: var(--content-max); margin: var(--space-5)
 .site-hero + main { margin-top: calc(-1 * var(--sheet-overlap)); }
 main > :first-child, main > article > :first-child { margin-top: 0; }
 
+/* The footer: one centred row of quiet links and the privacy line. */
 .site-footer { max-width: var(--content-max); margin: 0 auto;
                padding: var(--space-5) clamp(1rem, 5vw, 4rem) var(--space-7);
-               color: var(--muted); font-size: var(--text-sm); }
+               color: var(--muted); font-size: var(--text-sm); text-align: center; }
 .site-footer p { margin-left: auto; margin-right: auto; }
 .site-footer a { color: var(--muted); }
+.footer-row { line-height: 2; }
+.footer-item { white-space: nowrap; }
+.footer-item + .footer-item::before { content: "\00b7"; padding: 0 0.6em 0 0.3em; }
+.footer-row .footer-note { white-space: normal; }
 
 /* The page's kind ("newspaper", "wedding") under its title. */
 .ids { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
@@ -354,25 +359,46 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; mar
 .home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); }
 .home-intro > p:first-child { color: var(--ink-soft); }
 
-/* The home page: the family line over the site's name, one sentence, the
-   search box and the featured ancestor beside them; then the featured
-   article, the family lines and the other ways in. Plain words and hairlines,
-   as everywhere; the only boxes are the image cards. */
-.home-top { display: flex; flex-wrap: wrap; gap: var(--space-5) var(--space-7); align-items: stretch; }
-.home-welcome { flex: 3 1 22rem; display: flex; flex-direction: column; justify-content: center; }
+/* The home page: one grid, the welcome and the search box in two thirds and
+   the featured ancestor in one, the same height; then the featured article,
+   the family lines as picture cards, the other ways in, the stories, and
+   the foot in three columns. */
+.home-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-5) var(--space-7);
+            align-items: stretch; }
+.home-top.is-alone { grid-template-columns: minmax(0, 1fr); }
+.home-welcome { display: flex; flex-direction: column; justify-content: center; }
 .home-welcome h1 { margin: var(--space-1) 0 var(--space-3); }
 .home-lede { font-size: var(--text-lg); max-width: 35rem; margin: 0 0 var(--space-4); }
-.site-search.home-search { position: relative; margin: 0; max-width: 35rem; width: 100%;
-                           order: 0; align-self: stretch; }   /* not the header box's place */
-.site-search.home-search input { width: 100%; font-size: var(--text-base); padding: 0.6em 0.2em; }
-.home-examples { color: var(--muted); font-size: var(--text-sm); margin: var(--space-2) 0 0; }
-.home-ancestor { flex: 1 1 16rem; max-width: 26rem; display: flex; flex-direction: column;
-                 color: var(--ink); text-decoration: none; }
-.home-ancestor-photo-link { display: block; }
+/* The search box: a 48px box with the magnifier inside and its own
+   button, not the header box's place in the masthead. */
+.site-search.home-search { position: relative; margin: 0; max-width: 40rem; width: 100%; order: 0; align-self: stretch;
+                           display: flex; align-items: center; gap: var(--space-2); min-height: 3rem;
+                           padding: 0 0.3rem 0 var(--space-3); border: 1px solid var(--rule-strong);
+                           border-radius: var(--radius-md); background: var(--paper); }
+.site-search.home-search:focus-within { border-color: var(--ink); }
+.site-search.home-search > .icon { flex: none; width: 1.25rem; height: 1.25rem; color: var(--muted); }
+.site-search.home-search input { flex: 1 1 auto; min-width: 0; width: auto; border: 0; background: transparent;
+                                 font-size: max(var(--text-base), 16px); padding: 0.6em 0; }
+.site-search.home-search input:focus { outline: none; }
+.site-search.home-search .home-search-go { flex: none; text-decoration: none; font: inherit; font-size: var(--text-sm); font-weight: 700; min-height: 2.4rem;
+                  padding: 0 var(--space-4); border: 0; border-radius: calc(var(--radius-md) - 2px);
+                  background: var(--ink); color: var(--paper); cursor: pointer; }
+.site-search.home-search .combo-list { top: calc(100% + 4px); left: 0; right: 0; width: auto; }
+.home-examples { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+                 color: var(--muted); font-size: var(--text-sm); margin: var(--space-3) 0 0; }
+a.pill { text-decoration: none; }
+.home-ancestor { display: flex; flex-direction: column; color: var(--ink); text-decoration: none; }
+/* The portrait fills what the welcome's height leaves, so the two columns
+   end together. */
+.home-ancestor-photo-link { display: block; flex: 1 1 auto; min-height: 11rem; position: relative; }
 a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 .home-ancestor:hover a.home-ancestor-name, a.home-ancestor-name:focus-visible { color: var(--link); }
-.home-ancestor-photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
-                       border-radius: var(--radius-md); background: var(--surface-sunken); }
+.home-ancestor-photo { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+                       object-position: center 25%; border-radius: var(--radius-md); background: var(--surface-sunken); }
+@media (max-width: 40rem) {
+  .home-top { grid-template-columns: minmax(0, 1fr); }
+  .home-ancestor-photo-link { aspect-ratio: 4 / 3; min-height: 0; }
+}
 .home-ancestor-none { display: flex; align-items: center; justify-content: center;
                       color: var(--muted); font-style: italic; font-size: var(--text-sm); }
 .home-ancestor-text { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); }
@@ -381,29 +407,89 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 .home-section { margin-top: var(--space-7); }
 /* "From the newspapers": the headline and the article's opening lines in
    the narrative serif, under the thick rule. */
-.featured-article { margin-top: var(--space-7); border-top: var(--rule-heavy); padding-top: var(--space-3); }
+.featured-article { margin-top: var(--space-7); border-top: var(--rule-heavy); padding-top: var(--space-4);
+                    display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.featured-pic { display: block; border-radius: var(--radius-md); overflow: hidden; background: var(--surface-sunken);
+                border: 1px solid var(--rule); }
+.featured-pic img { display: block; width: 100%; max-height: 20rem; object-fit: cover; object-position: top; }
 .featured-article h2 { margin: var(--space-1) 0 var(--space-2); }
 .featured-article h2 a { color: var(--ink); text-decoration: none; }
 .featured-article h2 a:hover { color: var(--link); }
 .featured-opening { font-family: var(--font-serif); font-size: var(--text-lg); line-height: 1.75;
                     max-width: var(--measure-prose); margin: 0 0 var(--space-2); }
-.featured-more { margin: 0; }
-/* "Start with a family line": one card per family name, its places in
-   the order the family reached them. */
-ul.family-lines { list-style: none; padding: 0; margin: var(--space-3) 0 0;
-                  display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--space-4); }
-.family-line { display: flex; flex-direction: column; gap: var(--space-1); height: 100%;
-               border-top: var(--rule-heavy); padding-top: var(--space-2); color: var(--ink); text-decoration: none; }
-.family-line-name { font-family: var(--font-serif); font-size: var(--text-xl); font-weight: 700; }
-.family-line:hover .family-line-name { color: var(--link); }
-.family-line-detail { font-size: var(--text-sm); color: var(--ink-soft); }
-.family-line-count { font-size: var(--text-xs); color: var(--muted); font-style: italic; }
-/* "Or explore another way": three columns that stack on a phone. */
-.home-ways { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-7); }
-.home-way { flex: 1 1 16rem; }
+.featured-people { color: var(--ink-soft); font-size: var(--text-sm); margin: 0 0 var(--space-2); }
+.featured-more { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.featured-more > a { font-weight: 700; }
+.featured-words { color: var(--muted); font-size: var(--text-sm); }
+@media (max-width: 40rem) {
+  .featured-article { grid-template-columns: minmax(0, 1fr); }
+  .featured-pic img { max-height: 14rem; }
+}
+/* "Or explore another way": the map takes the wide column, so its labels
+   read; the rest fill the grid beside and under it, and stack on a phone. */
+.home-ways { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4) var(--space-7); }
+@media (min-width: 52rem) {
+  .home-ways { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .home-way-map, .home-way-time { grid-column: span 2; }
+  .home-family-box { grid-column: 1 / -1; }
+  .home-family-box .home-family-pick { max-width: 40rem; }
+}
 .home-way h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
-               border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2); }
-.home-way h3:first-child { margin-top: var(--space-3); }
+               border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
+/* By chart: four small buttons, each with a drawing of its chart. */
+ul.home-charts { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.home-charts a { display: flex; align-items: center; gap: var(--space-2); min-height: 2.75rem; padding: 0 var(--space-3);
+                 border: 1px solid var(--rule-strong); border-radius: var(--radius-md); color: var(--ink);
+                 text-decoration: none; font-size: var(--text-sm); }
+.home-charts a:hover { border-color: var(--ink); }
+.home-charts .icon { width: 1.5rem; height: 1.5rem; flex: none; color: var(--accent, var(--link)); }
+.home-graves { display: flex; align-items: center; gap: var(--space-3); color: var(--ink); text-decoration: none; }
+.home-graves img { flex: none; }
+.home-graves span { text-decoration: underline; text-decoration-color: var(--rule-strong); }
+.home-graves:hover span { color: var(--link); }
+/* "Are you family?": a soft box with two name boxes and the button. */
+.home-family-box { background: var(--surface); border-radius: var(--radius-md); padding: 0 var(--space-4) var(--space-3); }
+.home-family-box h3 { border-top: 0; }
+.home-family-box p { margin: 0 0 var(--space-2); }
+.home-family-pick { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.home-family-pick .ctl-picker { flex: 1 1 8rem; width: auto; }
+/* Stories: the first story as a wide card, the newest newspaper stories
+   beside it. */
+.home-stories { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-5) var(--space-7);
+                align-items: start; }
+ul.pcards.home-story { margin: 0; grid-template-columns: minmax(0, 1fr); }
+.home-story .pcard-pic { aspect-ratio: 16 / 9; }
+.home-news h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: 0 0 var(--space-2); }
+@media (max-width: 48rem) { .home-stories { grid-template-columns: minmax(0, 1fr); } }
+/* The foot of the home page: three columns that stack on a phone. */
+.home-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--space-5) var(--space-7);
+             margin-top: var(--space-7); }
+.home-foot h2 { font-size: var(--text-xl); border-top: var(--rule-heavy); padding-top: var(--space-2); margin: 0 0 var(--space-3); }
+ul.home-recent { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
+ul.home-recent li { padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
+ul.home-recent small { display: block; color: var(--muted); font-size: var(--text-xs); }
+.home-foot .family-calendar-events { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
+.home-foot .family-calendar-events li { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-1) 0; }
+.cal-mark { flex: none; width: 1.4rem; height: 1.4rem; }
+.home-foot .cal-date { display: block; color: var(--muted); font-size: var(--text-xs); }
+/* A discovery as a card (Z1): the proving record's picture, the day, the
+   headline, what was found and the links behind it. */
+ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); max-width: 52rem; }
+.disc-card { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--space-4); align-items: start;
+             border-top: 1px solid var(--rule); padding-top: var(--space-3); }
+.disc-card:not(:has(.disc-pic)) { grid-template-columns: minmax(0, 1fr); }
+.disc-pic { display: block; border-radius: var(--radius-sm, 4px); overflow: hidden; background: var(--surface-sunken); }
+.disc-pic img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: top; }
+.disc-pic.is-tag { background: none; }
+.disc-pic.is-tag img { width: auto; aspect-ratio: auto; object-fit: contain; }
+.disc-date { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.disc-head { font-family: var(--font-serif); font-size: var(--text-xl); margin: var(--space-1) 0; line-height: 1.3; }
+.disc-text p { margin: 0 0 var(--space-2); }
+.disc-links { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.disc-cards.is-small .disc-card { grid-template-columns: 4rem minmax(0, 1fr); gap: var(--space-3); }
+.disc-cards.is-small .disc-card:not(:has(.disc-pic)) { grid-template-columns: minmax(0, 1fr); }
+.disc-cards.is-small .disc-head { font-size: var(--text-lg); }
+.disc-year { margin-top: var(--space-6); }
 
 /* A story page (story.html): the narrative serif on its 780px line, with
    "In this story" beside it on a wide screen and under it on a phone. A
@@ -549,6 +635,9 @@ ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--
 .combo-option { padding: var(--space-1) var(--space-3); cursor: pointer; }
 .combo-option[aria-selected="true"], .combo-option:hover { background: var(--surface); }
 .combo-text { color: var(--link); }
+/* The kind's drawing beside a suggestion (person, place, record). */
+.combo-icon { float: left; width: 1rem; height: 1rem; margin: 0.2em var(--space-2) 0 0; color: var(--muted); }
+.combo-icon ~ .combo-detail { margin-left: calc(1rem + var(--space-2)); }
 .combo-detail { display: block; color: var(--muted); font-size: var(--text-xs); }
 .combo-extra { border-top: 1px solid var(--rule); font-style: italic; }
 
@@ -791,7 +880,7 @@ ul.pcards > li { margin: 0; }
          background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-md); }
 .pcard:hover { border-color: var(--ink); }
 .pcard:hover .pcard-title { text-decoration: underline; }
-.pcard-pic { position: relative; display: block; aspect-ratio: 4 / 3; background: var(--surface-sunken); }
+.pcard-pic { position: relative; display: block; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-sunken); }
 .pcard-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .pcard-pic.is-charm { display: flex; align-items: center; justify-content: center; background: var(--surface); }
 .pcard-pic.is-charm > .pcard-charm { width: auto; height: 58%; object-fit: contain; }
@@ -816,6 +905,13 @@ ul.pcards > li { margin: 0; }
 .pcard-body { display: block; padding: var(--space-2) var(--space-3) var(--space-3); line-height: 1.35; }
 .pcard-title { display: block; color: var(--link); font-weight: 700; }
 .pcard-sub { display: block; margin-top: 2px; color: var(--muted); font-size: var(--text-sm); }
+.pcard-text { display: block; margin-top: var(--space-1); color: var(--ink-soft); font-size: var(--text-sm); }
+/* One of our drawings (a story's stand-in) is shown whole on the soft ground. */
+.pcard-pic.is-drawn { background: var(--surface); }
+.story-pcards .pcard-pic > img { object-position: center 30%; }
+.pcard-pic.is-drawn > img { object-fit: contain; padding: var(--space-2); box-sizing: border-box; }
+/* An event row shows its drawn life mark where a record shows its tag. */
+.rrow-mark { width: 1.9rem; height: 1.9rem; }
 
 /* Files & photos */
 ul.files { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
@@ -1089,8 +1185,10 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
      a thin light edge, so its outline still reads. Screen only: paper is
      white whatever the screen was set to, so a printed mark stays ink. */
   :root:not([data-fha-light]) .tl-mark, :root:not([data-fha-light]) .icon-mark,
-  :root:not([data-fha-light]) .home-curtain { filter: invert(1) hue-rotate(180deg); }
+  :root:not([data-fha-light]) .rrow-mark, :root:not([data-fha-light]) .home-curtain,
+  :root:not([data-fha-light]) .cal-mark { filter: invert(1) hue-rotate(180deg); }
   :root:not([data-fha-light]) .page-symbol, :root:not([data-fha-light]) .rrow-tag,
+  :root:not([data-fha-light]) .home-graves img, :root:not([data-fha-light]) .disc-pic.is-tag img,
   :root:not([data-fha-light]) .rrow-badge, :root:not([data-fha-light]) .pcard-charm {
     filter: drop-shadow(0 0 0.5px var(--ink-soft)) drop-shadow(0 0 0.5px var(--ink-soft)); }
 }

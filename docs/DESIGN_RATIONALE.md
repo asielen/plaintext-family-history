@@ -781,3 +781,27 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 **The rule (owner decision, 2026-12-08).** A person page and a photo page show what is known and ask the reader for nothing: no "Know a date, a place or a story?", no "Tell me what you know" at the foot of a person page, no "I know who this is" under an unidentified face. The thin page's line only says that almost nothing is recorded yet. The asks live on the two pages made for them, the Questions page and "Where the records differ", which keep their "Tell me what you know" links to `site: contact_email`.
 
 **Why.** A page that keeps asking reads as unfinished and puts the reader to work before it has shown them anything. Gathering the asks on pages that are about what is still unknown lets a relative who wants to help find every open question in one place, and lets everyone else simply read.
+
+---
+
+## 38. Seven menu items, and the rest in the footer
+
+**The rule.** The menu holds at most seven items: Home, People, Places, Sources, Photos, Charts and Stories & events, each only when its page is built. Stories and events are one page (decision 15), with the short newspaper stories as its third section, and `events.html` stays as a page that sends the reader on to its section. The family map is reached from the Places page and the home page, graves and the family calendar from the home page, and Discoveries, What's new, Questions and "Where the records differ" from the footer, each only while its page has something on it. The footer is one centred row. Its counts of people, places, records and photos are on the home page only, and no page prints the day the site was made.
+
+**Why.** Twelve items wrapped to three lines on a phone and pushed every page's words down, and a relative could not tell the main ways in from the small pages. Seven fit on two short lines and name what a reader came for. Every page still has a way in. The counts are on the home page alone because a quick build (`--changed`) rebuilds only the pages its edits reach: a count on every page would leave old numbers on the rest. A build date would make two builds of one archive differ, which breaks the check that the published example matches its archive, and the date a reader needs ("what is new") is on What's new.
+
+**Rejected.**
+
+- **Map, Events and Discoveries kept in the menu.** Each is one click from a page in the menu, and the menu is on every page.
+- **The build date in the footer.** It changes every page on every build, so a quick build could not leave a page alone and the example site could never be checked against its archive. If the owner wants it, it belongs on the home page only, read from the newest `reviewed:` day rather than the clock.
+
+## 39. The home page's first words stay as fast as before
+
+**The rule.** The home page does not load the chart-saving script, loads its own script (`vendor/fha-home.js`) only once the words are on the screen, and lets every picture below the first screen (family line charms, the curtain on a phone, the clipping) wait until it is near (`loading="lazy"`). The featured newspaper article needs a scan, so its card shows the real clipping. The Stories & events page's filter bars show only past twelve rows; a shorter list is a plain list.
+
+**Why.** On a slow line every byte that downloads beside the stylesheet holds the words back. With these, the new home page, longer than the old, paints its first words no later than the old one did (about 4.6 seconds against 4.7 at 400 kbit/s on a phone). A clipping the reader can see tells her at once that this is a real page from the past; an article with only typed words does not, and its page is a click away from the Stories list. A filter bar over five rows is more control than list.
+
+**Rejected.**
+
+- **A drawn stand-in for an article with no scan.** It would look like a clipping and is not one.
+- **The filter bar on every list.** On the example's two events it was taller than the list.

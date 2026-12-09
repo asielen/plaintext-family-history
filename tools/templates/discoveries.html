@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_discovery.html" import discovery_card %}
 {% block title %}Discoveries - {{ site_title }}{% endblock %}
 {% block content %}
 <article class="discoveries">
@@ -12,8 +13,19 @@
     <a href="#" data-wb-open-file="notes/discoveries.md">open file</a>
   </div>
   {% endif %}
-  {% if content_html %}
+  {% if years or content_html %}
   <p class="index-lede">Breakthroughs in the family research: each one says what was found and links the people and records that show it.</p>
+  {% endif %}
+  {% if years %}
+  {#- A card each (Z1), newest first; a year heading once the log spans
+      more than one year. -#}
+  {% for y in years %}
+  {% if by_year %}<h2 class="disc-year">{{ y.year or 'Undated' }}</h2>{% endif %}
+  <ul class="disc-cards">
+    {% for d in y.cards %}{{ discovery_card(d) }}{% endfor %}
+  </ul>
+  {% endfor %}
+  {% elif content_html %}
   {{ content_html }}
   {% else %}
   <p class="empty">No discoveries have been logged yet.</p>

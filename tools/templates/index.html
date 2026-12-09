@@ -1,5 +1,8 @@
 {% extends "base.html" %}
 {% from "_figures.html" import drawn_map, period_bar %}
+{% from "_icons.html" import icon %}
+{% from "_discovery.html" import discovery_card %}
+{% import "_parts.html" as parts %}
 {% block title %}{{ site_title }}{% endblock %}
 {% block banner %}
   {#- The banner photograph (site.hero). Its words sit on the sheet below.
@@ -21,25 +24,29 @@
     People, Places and Sources pages do that. Every name and count is one
     the site already shows. -#}
 <article class="home">
-  <div class="home-top">
+  {#- One grid (T9): the welcome and the search box take two thirds, the
+      featured ancestor one third, the two the same height. -#}
+  <div class="home-top{% if not featured_person %} is-alone{% endif %}">
     <div class="home-welcome">
       {#- A drawn curtain hung from the top of the sheet over the welcome:
           the home page's drawing. Decoration, shown only on a wide screen,
           never on paper. -#}
-      {% if curtain %}<img class="home-curtain" src="{{ curtain }}" width="520" height="82" alt="" aria-hidden="true">{% endif %}
+      {% if curtain %}<img class="home-curtain" src="{{ curtain }}" width="520" height="82" alt="" aria-hidden="true" loading="lazy">{% endif %}
       {% if hero.title %}<p class="page-kind home-family">{{ hero.title }}</p>{% endif %}
       <h1>{{ site_title }}{% if workbench %}
         <a class="wb-fix" href="#" data-wb-open="tpl-edit-home" style="font-size:1rem;font-weight:400">edit intro&hellip;</a>{% endif %}</h1>
       {% if hero.tagline %}<p class="home-lede">{{ hero.tagline }}</p>{% endif %}
       {% if show_search %}
-      {#- The same search file as the box in the header; without script,
-          Enter opens search.html with the words. -#}
+      {#- The same search file as the box in the header, with the same
+          suggestions as she types (vendor/fha-search.js), each with the
+          icon of its kind; without script, Enter opens search.html. -#}
       <form class="site-search home-search" action="search.html" method="get" role="search" data-root=".">
+        {{ icon('research') }}
         <label for="home-q" class="visually-hidden">Search this site</label>
         <input id="home-q" name="q" type="search" placeholder="Search a name, a town, a record" autocomplete="off">
-        <button type="submit" class="visually-hidden" tabindex="-1">Search</button>
+        <button type="submit" class="home-search-go">Search</button>
       </form>
-      {% if examples %}<p class="home-examples">Try: {% for x in examples %}<a href="search.html?q={{ x | urlencode }}">{{ x }}</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+      {% if examples %}<p class="home-examples"><span>Try:</span> {% for x in examples %}<a class="pill" href="search.html?q={{ x | urlencode }}">{{ x }}</a>{% endfor %}</p>{% endif %}
       {% endif %}
     </div>
     {% if featured_person %}
@@ -68,30 +75,34 @@
   {% endif %}
 
   {% if featured_article %}
-  {#- One article of `featured_min_words` words or more, picked at random by
-      vendor/fha-home.js from the list below; the build shows the oldest, so
-      the page is whole without script and in print. -#}
+  {#- One article of `featured_min_words` words or more that has a scan (T2),
+      picked at random by vendor/fha-home.js from the list below; the build
+      shows the oldest, so the page is whole without script and in print. -#}
   {% set fa = featured_article %}
   <section class="featured-article" aria-labelledby="featured-title" data-featured>
-    <p class="page-kind">From the newspapers<span data-f="where">{% if fa.where %} &middot; {{ fa.where }}{% endif %}</span><span data-f="date">{% if fa.date %} &middot; {{ fa.date }}{% endif %}</span></p>
-    <h2 id="featured-title"><a href="{{ fa.href }}" data-f="title">{{ fa.title }}</a></h2>
-    <p class="featured-opening" data-f="opening">{{ fa.opening }}</p>
-    <p class="featured-more"><span data-f="words">{{ '{:,}'.format(fa.words) }} words</span> &middot; <a href="{{ fa.href }}" data-f="read">Read the article</a>{% if featured_articles %}<span data-featured-another hidden> &middot; <a href="#" class="btn">Show another</a></span>{% endif %}</p>
-    <p class="note">Articles of {{ featured_min_words }} words or more{% if featured_articles %}, one picked at random each time the page opens{% endif %}.</p>
-    {% if featured_articles %}<script type="application/json" id="fha-featured-data">{{ featured_articles }}</script>
-    <script src="vendor/fha-home.js"></script>{% endif %}
+    <a class="featured-pic" href="{{ fa.href }}" data-f="pic" tabindex="-1" aria-hidden="true"><img src="{{ fa.thumb }}" alt="" data-f="thumb" loading="lazy"></a>
+    <div class="featured-text">
+      <p class="page-kind">From the newspapers<span data-f="where">{% if fa.where %} &middot; {{ fa.where }}{% endif %}</span><span data-f="date">{% if fa.date %} &middot; {{ fa.date }}{% endif %}</span></p>
+      <h2 id="featured-title"><a href="{{ fa.href }}" data-f="title">{{ fa.title }}</a></h2>
+      <p class="featured-opening" data-f="opening">{{ fa.opening }}</p>
+      <p class="featured-people" data-f="people"{% if not fa.people %} hidden{% endif %}>{{ fa.people }}</p>
+      <p class="featured-more"><a href="{{ fa.href }}" data-f="read">Read it</a> <span class="featured-words" data-f="words">{{ '{:,}'.format(fa.words) }} words</span>
+        {%- if featured_articles %} <button type="button" class="ctl" data-featured-another hidden>Show another</button>{% endif %}</p>
+    </div>
+    {% if featured_articles %}<script type="application/json" id="fha-featured-data">{{ featured_articles }}</script>{% endif %}
   </section>
   {% endif %}
 
   {% if family_lines %}
   <section class="home-section" aria-labelledby="family-lines">
     <h2 id="family-lines">Start with a family line</h2>
-    <ul class="family-lines">
-      {% for line in family_lines %}<li><a class="family-line" href="{{ line.href }}">
-        <span class="family-line-name">{{ line.name }}</span>
-        <span class="family-line-detail">{% if line.places %}{{ line.places | join(' → ') }}{% endif %}{% if line.places and line.first %} &middot; {% endif %}{% if line.first %}from {{ line.first }}{% endif %}</span>
-        <span class="family-line-count">{{ line.count }} {{ 'person' if line.count == 1 else 'people' }}</span>
-      </a></li>
+    {#- A picture card each (T3): the line's oldest portrait, else the
+        family charm; where the line moved, from when, and how many. -#}
+    <ul class="pcards home-lines" data-size="m">
+      {% for line in family_lines %}<li>{{ parts.card(line.href, line.name,
+          sub=(line.places | join(' → ')) ~ (' · ' if line.places and line.first else '') ~ (('from ' ~ line.first) if line.first else ''),
+          picture=line.picture, charm=family_charm,
+          lines=[line.count ~ (' person' if line.count == 1 else ' people')]) }}</li>
       {% endfor %}
     </ul>
   </section>
@@ -100,45 +111,78 @@
   <section class="home-section" aria-labelledby="other-ways">
     <h2 id="other-ways">Or explore another way</h2>
     <div class="home-ways">
-      <div class="home-way">
+      <div class="home-way home-way-map">
         <h3>By place</h3>
         {{ drawn_map(home_map, 'Places where the family lived, by how many people', fallback=home_places) }}
-        <p><a href="places.html">All {{ '{:,}'.format(place_count) }} {{ 'place' if place_count == 1 else 'places' }} &rarr;</a>{% if has_map %} &middot; <a href="map.html">The family's places on a map</a>{% endif %}</p>
+        <p><a href="places.html">All {{ '{:,}'.format(place_count) }} {{ 'place' if place_count == 1 else 'places' }}</a>{% if has_map %} &middot; <a href="map.html">The family's places on a map</a>{% endif %}</p>
       </div>
-      {% if periods %}
+      {% if has_charts %}
       <div class="home-way">
+        <h3>By chart</h3>
+        {#- Four ways to draw the family (T6), each a small drawing of its
+            chart; each opens the Charts page on that chart. -#}
+        <ul class="home-charts">
+          <li><a href="charts.html#type=pedigree">{{ icon('chart') }}Family tree</a></li>
+          <li><a href="charts.html#type=fan">{{ icon('chart-fan') }}Fan chart</a></li>
+          <li><a href="charts.html#type=descendants">{{ icon('chart-descendants') }}Descendants</a></li>
+          {% if has_related %}<li><a href="related.html">{{ icon('chart-related') }}How related</a></li>{% endif %}
+        </ul>
+      </div>
+      {% endif %}
+      {% if periods %}
+      <div class="home-way home-way-time">
         <h3>By time</h3>
         <p class="note">People born in each half century.</p>
         {{ period_bar(periods, 'People by the half century they were born in') }}
       </div>
       {% endif %}
+      {% if graves %}
       <div class="home-way">
-        {% if has_charts %}
-        <h3>By chart</h3>
-        <p><a href="charts.html">The family tree</a>{% if has_related %} &middot; <a href="related.html">How are two people related?</a>{% endif %}</p>
-        {% endif %}
-        {% if family_of %}
-        <h3>Are you family?</h3>
-        <p>Every person's page says how they are related to {{ family_of }}.</p>
-        {% endif %}
-        <h3>Everyone and everything</h3>
-        <p><a href="people.html">People</a> &middot; <a href="sources.html">Sources</a>{% if has_photos %} &middot; <a href="photos.html">Photos</a>{% endif %}{% if has_events %} &middot; <a href="events.html">Events</a>{% endif %}</p>
+        <h3>Graves to visit</h3>
+        <a class="home-graves" href="graves.html">{% if graves_charm %}<img src="{{ graves_charm }}" alt="" width="46" height="52" loading="lazy">{% endif %}
+          <span>{{ graves }} family {{ 'grave' if graves == 1 else 'graves' }}{% if graves_places %} in {{ graves_places }} {{ 'place' if graves_places == 1 else 'places' }}{% endif %}, with where to find each one</span></a>
       </div>
+      {% endif %}
+      {% if has_related or family_of %}
+      {#- "Are you family?" (T6): two names, and the button opens the
+          How-related page with both chosen. The pickers need the script
+          (vendor/fha-home.js); without it the link below does the same. -#}
+      <div class="home-way home-family-box">
+        <h3>Are you family?</h3>
+        <p>{% if has_related %}Pick two people to see how they are related.{% endif %}
+          {%- if family_of %} Every person's page says how they are related to {{ family_of }}.{% endif %}</p>
+        {% if has_related %}
+        <div class="home-family-pick" data-family hidden>
+          {{ parts.picker('a', 'First person', 'First name', ns='fam-') }}
+          {{ parts.picker('b', 'Second person', 'Second name', ns='fam-') }}
+          <button type="button" class="ctl" data-family-go disabled>Show how</button>
+        </div>
+        <p data-family-fallback><a href="related.html">How are two people related?</a></p>
+        {% endif %}
+      </div>
+      {% endif %}
     </div>
   </section>
 
-  {% if home_stories %}
+  {% if home_story or news_rows %}
   <section class="home-section" aria-labelledby="home-stories">
     <h2 id="home-stories">Stories</h2>
-    <ul class="story-cards">
-      {% for s in home_stories %}<li><a class="story-card" href="{{ s.href }}">
-        <span class="story-card-title">{{ s.title }}</span>
-        {% if s.summary %}<span class="story-card-summary">{{ s.summary }}</span>{% endif %}
-        {% if s.years %}<span class="story-card-years">{{ s.years }}</span>{% endif %}
-      </a></li>
-      {% endfor %}
-    </ul>
-    <p><a href="stories.html">All stories</a></p>
+    <div class="home-stories">
+      {% if home_story %}{% set s = home_story %}
+      <ul class="pcards home-story" data-size="l">
+        <li>{{ parts.card(s.href, s.title, sub=s.sub, picture=s.picture.src if s.picture else none,
+                          drawn=s.picture.drawn if s.picture else false, fit='whole' if s.picture and s.picture.drawn else 'cover',
+                          text=s.summary) }}</li>
+      </ul>
+      {% endif %}
+      {% if news_rows %}
+      <div class="home-news">
+        <h3>From the newspapers</h3>
+        <ul class="rrows">{% for r in news_rows %}{{ parts.record_row(r) }}{% endfor %}</ul>
+      </div>
+      {% endif %}
+    </div>
+    {% if has_stories %}<p><a href="stories.html">All stories &amp; events</a></p>{% endif %}
   </section>
   {% endif %}
 
@@ -163,63 +207,71 @@
   </section>
   {% endif -%}
 
-  {% if calendar %}
-  {#- fha.yaml `site: calendar: true` (TOOLING §12). The site is a snapshot,
-      so every month is rendered; the script shows the visitor's own month.
-      Without it the page shows the month it was built in, and every month
-      sits in the "All months" list below. -#}
-  {% macro cal_month(m) -%}
-  <h3>{{ m.name }}</h3>
-  {% if m.events %}
-  <ul class="index-list family-calendar-events">
-    {% for e in m.events %}<li class="cal-{{ e.type }}"><span class="cal-date">{{ e.date }}</span> - {{ e.html }}</li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="empty">Nothing on file for {{ m.name }} yet.</p>
-  {% endif %}
-  {%- endmacro %}
-  <section class="family-calendar" aria-labelledby="this-month">
-  <h2 id="this-month">This month in the family</h2>
-  <p class="note" id="cal-note">Showing {{ calendar.current.name }}, the month this copy of the site was made.</p>
-  <div id="cal-current">{{ cal_month(calendar.current) }}</div>
-  {% if wall_calendar %}<p><a href="calendar.html">See the whole year as a wall calendar.</a></p>
-  {% endif %}
-  <details class="cal-all">
-    <summary>All months</summary>
-    {% for m in calendar.months %}<div class="cal-month" id="cal-month-{{ m.num }}">{{ cal_month(m) }}</div>
-    {% endfor %}
-  </details>
-  <script>
-  (function () {
-    var month = new Date().getMonth() + 1;
-    var src = document.getElementById('cal-month-' + month);
-    var cur = document.getElementById('cal-current');
-    var note = document.getElementById('cal-note');
-    if (!src || !cur) { return; }
-    cur.innerHTML = src.innerHTML;
-    if (note) { note.hidden = true; }
-  })();
-  </script>
-  </section>
-  {% endif -%}
+  {% if recent or calendar or discovery_cards %}
+  {#- The foot of the page in three columns (T8): what is new, this month
+      in the family's past, and the latest discoveries. -#}
+  <div class="home-foot">
+    {% if recent %}
+    <section aria-labelledby="recently-added">
+      <h2 id="recently-added">Recently added</h2>
+      <ul class="home-recent">
+        {% for r in recent %}<li><span>{{ r.html }}<small>{{ r.label }} · {{ r.when }}</small></span></li>
+        {% endfor %}
+      </ul>
+      {% if has_whats_new %}<p><a href="whats-new.html">What's new on this site</a></p>{% endif %}
+    </section>
+    {% endif %}
 
-  {% if discoveries %}
-  <h2>Recent discoveries</h2>
-  <div class="discoveries-teaser">
-    {% for d in discoveries %}{{ d }}{% endfor %}
+    {% if calendar %}
+    {#- fha.yaml `site: calendar: true` (TOOLING §12). The site is a snapshot,
+        so every month is rendered; the script shows the visitor's own month.
+        Without it the page shows the month it was built in, and every month
+        sits in the "All months" list below. -#}
+    {% macro cal_month(m) -%}
+    <h3>{{ m.name }}</h3>
+    {% if m.events %}
+    <ul class="family-calendar-events">
+      {% for e in m.events %}<li class="cal-{{ e.type }}">{% if cal_marks.get(e.type) %}<img class="cal-mark" src="{{ cal_marks[e.type] }}" alt="" width="22" height="22" loading="lazy">{% endif %}<span><span class="cal-date">{{ e.date }}</span> {{ e.html }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">Nothing on file for {{ m.name }} yet.</p>
+    {% endif %}
+    {%- endmacro %}
+    <section class="family-calendar" aria-labelledby="this-month">
+    <h2 id="this-month">This month in the family</h2>
+    <p class="note" id="cal-note">Showing {{ calendar.current.name }}, the month this copy of the site was made.</p>
+    <div id="cal-current">{{ cal_month(calendar.current) }}</div>
+    {% if wall_calendar %}<p><a href="calendar.html">See the whole year as a wall calendar.</a></p>
+    {% endif %}
+    <details class="cal-all">
+      <summary>All months</summary>
+      {% for m in calendar.months %}<div class="cal-month" id="cal-month-{{ m.num }}">{{ cal_month(m) }}</div>
+      {% endfor %}
+    </details>
+    <script>
+    (function () {
+      var month = new Date().getMonth() + 1;
+      var src = document.getElementById('cal-month-' + month);
+      var cur = document.getElementById('cal-current');
+      var note = document.getElementById('cal-note');
+      if (!src || !cur) { return; }
+      cur.innerHTML = src.innerHTML;
+      if (note) { note.hidden = true; }
+    })();
+    </script>
+    </section>
+    {% endif -%}
+
+    {% if discovery_cards %}
+    <section aria-labelledby="home-discoveries">
+      <h2 id="home-discoveries">Discoveries</h2>
+      <ul class="disc-cards is-small">{% for d in discovery_cards %}{{ discovery_card(d, small=true) }}{% endfor %}</ul>
+      <p><a href="discoveries.html">All discoveries</a></p>
+    </section>
+    {% endif %}
   </div>
-  <p><a href="discoveries.html">All discoveries →</a></p>
   {% endif %}
-  {%- if has_whats_new %}
-  <p><a href="whats-new.html">What's new on this site</a></p>
-  {%- endif %}
-  {%- if statistics %}
-  <p><a href="statistics.html">Family statistics</a></p>
-  {%- endif %}
-  {%- if has_graves %}
-  <p><a href="graves.html">Graves to visit</a></p>
-  {%- endif %}
 
   {% if workbench %}
   {#- The owner's A to Z of everyone, with the "+" that makes a record for a
@@ -248,4 +300,16 @@
   {% endif %}
   {% endif %}
 </article>
+{#- The home page's own script (the article picker, the family pickers)
+    loads once the words are on the screen (vendor/fha-site.js). -#}
+{% if featured_articles or has_related %}<script type="fha/lazy" data-src="vendor/fha-home.js" data-near=".featured-article, .home-family-box"></script>{% endif %}
 {% endblock %}
+{#- The footer's counts (T10): only the home page shows them, so a quick
+    build that rebuilds only some pages never leaves a stale count on the
+    others. Each opens its list. -#}
+{% block footer_counts %}
+{%- for c in counts %} <span class="footer-item"><a href="{{ c.href }}">{{ '{:,}'.format(c.n) }} {{ c.word }}</a></span>{% endfor %}
+{%- if statistics %} <span class="footer-item"><a href="statistics.html">Family statistics</a></span>{% endif %}
+{%- endblock %}
+{#- No chart on the home page, so no "Save as a picture" script. -#}
+{% block save_chart_script %}{% endblock %}

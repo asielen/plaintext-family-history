@@ -1410,7 +1410,7 @@ class PersonPageTests(_Base):
         site from a folder would. Exactly one such line per page."""
         import re
         html = self._read(relpath)
-        links = re.findall(r'<p class="date-notation-link"><a href="([^"]+)">How to read the dates</a></p>', html)
+        links = re.findall(r'<span class="footer-item date-notation-link"><a href="([^"]+)">How to read the dates</a></span>', html)
         self.assertEqual(len(links), 1, relpath)
         page = (self.out_dir / relpath).parent / links[0]
         self.assertTrue(page.resolve().is_file(), f'{relpath} links to a missing {links[0]}')

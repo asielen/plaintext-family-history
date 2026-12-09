@@ -25,16 +25,15 @@
 {% if workbench %}{% include "workbench/_servebar.html" %}{% endif %}
 <header class="site-header">
   <a class="home-link" href="{{ root_prefix }}/index.html">{{ site_title }}</a>
+  {#- The menu: seven entries at most, so it stays on one line on a laptop
+      and two on a phone (docs/DESIGN.md, "Masthead"). The family map is
+      reached from Places, events from "Stories & events", and Discoveries,
+      Questions and "Where the records differ" from the footer below, which
+      every page carries. #}
   <nav class="site-nav" aria-label="Primary">
-    <a href="{{ root_prefix }}/index.html">Home</a>
-    {#- The indexes (TOOLING 12, "Indexes"): the way in to every person,
-        place, record and event, built for archives of thousands. #}
+    <a href="{{ root_prefix }}/index.html"{% if nav_current == 'home' %} aria-current="page"{% endif %}>Home</a>
     <a href="{{ root_prefix }}/people.html"{% if nav_current == 'people' %} aria-current="page"{% endif %}>People</a>
     <a href="{{ root_prefix }}/places.html"{% if nav_current == 'places' %} aria-current="page"{% endif %}>Places</a>
-    {#- The family map (map.html), built only when a place has a pin. #}
-    {%- if has_map %}
-    <a href="{{ root_prefix }}/map.html">Map</a>
-    {%- endif %}
     <a href="{{ root_prefix }}/sources.html"{% if nav_current == 'sources' %} aria-current="page"{% endif %}>Sources</a>
     {%- if has_photos %}
     <a href="{{ root_prefix }}/photos.html"{% if nav_current == 'photos' %} aria-current="page"{% endif %}>Photos</a>
@@ -43,23 +42,7 @@
     <a href="{{ root_prefix }}/charts.html"{% if nav_current == 'charts' %} aria-current="page"{% endif %}>Charts</a>
     {%- endif %}
     {%- if has_stories %}
-    <a href="{{ root_prefix }}/stories.html"{% if nav_current == 'stories' %} aria-current="page"{% endif %}>Stories</a>
-    {%- endif %}
-    {%- if has_events %}
-    <a href="{{ root_prefix }}/events.html"{% if nav_current == 'events' %} aria-current="page"{% endif %}>Events</a>
-    {%- endif %}
-    {#- Issue #121: discoveries.html always builds (build_discoveries_page runs
-        unconditionally), but with zero entries the home teaser that used to be
-        its only inbound link renders nothing at all - so this persistent nav
-        link is the page's sole route in on a fresh or quiet archive. #}
-    <a href="{{ root_prefix }}/discoveries.html">Discoveries</a>
-    {%- if questions_page_built %}
-    <a href="{{ root_prefix }}/questions.html">Questions</a>
-    {%- endif %}
-    {#- Every key fact whose records still disagree (records-differ.html,
-        written in every build, linked only when it lists one). #}
-    {%- if has_records_differ %}
-    <a href="{{ root_prefix }}/records-differ.html">Records differ</a>
+    <a href="{{ root_prefix }}/stories.html"{% if nav_current == 'stories' %} aria-current="page"{% endif %}>Stories &amp; events</a>
     {%- endif %}
   </nav>
   {%- if show_search %}
@@ -104,14 +87,25 @@
   <p>Linked preview - unredacted. Sharing still goes through <code>fha site --standalone</code>
   or <code>fha packet</code>. Every button is an <code>fha</code> command; the equivalent is
   echoed after each apply, and anything a button can't do yet comes with the manual recipe.</p>
-{% else %}
-  <p>{{ footer_note }}</p>
 {% endif %}
-  {#- One short line to the reader's legend for the marks a date can carry
-      (~ ? X / [..1920]), which lives on dates.html so it is written once.
-      Every page links it, because `fha site` prints a date as the record
-      stores it and any page can show a mark. #}
-  {% block date_link %}<p class="date-notation-link"><a href="{{ root_prefix }}/dates.html">How to read the dates</a></p>{% endblock %}
+  {#- One centred row (docs/DESIGN.md, "Footer"): the home page's counts,
+      then the pages the menu leaves out (Discoveries; What's new, Questions
+      and "Where the records differ" when they are built and have something
+      on them), the dates legend and what this copy leaves out. Nothing here
+      changes from page to page, so a quick build that rebuilds only some
+      pages never leaves two footers that disagree. #}
+  <p class="footer-row">
+    {%- block footer_counts %}{% endblock -%}
+    {%- if has_discoveries %} <span class="footer-item"><a href="{{ root_prefix }}/discoveries.html">Discoveries</a></span>{% endif %}
+    {%- if has_whats_new %} <span class="footer-item"><a href="{{ root_prefix }}/whats-new.html">What's new</a></span>{% endif %}
+    {%- if questions_page_built %} <span class="footer-item"><a href="{{ root_prefix }}/questions.html">Questions</a></span>{% endif %}
+    {%- if has_records_differ %} <span class="footer-item"><a href="{{ root_prefix }}/records-differ.html">Where the records differ</a></span>{% endif %}
+    {#- The reader's legend for the marks a date can carry (~ ? X /
+        [..1920]) lives on dates.html, so it is written once; every page
+        links it, because any page can show a mark. #}
+    {%- block date_link %} <span class="footer-item date-notation-link"><a href="{{ root_prefix }}/dates.html">How to read the dates</a></span>{% endblock %}
+    {%- if not workbench %} <span class="footer-item footer-note">{{ footer_note }}</span>{% endif -%}
+  </p>
 </footer>
 {% if workbench %}
 {% include "workbench/_modals.html" %}
@@ -119,6 +113,9 @@
 {% endif %}
 <script src="{{ root_prefix }}/vendor/fha-site.js" defer></script>
 {% if show_search %}<script src="{{ root_prefix }}/vendor/fha-search.js" defer></script>{% endif %}
-<script src="{{ root_prefix }}/vendor/fha-save-chart.js" defer></script>
+{#- The "Save as a picture" links under a chart; a page with no chart (the
+    home page) leaves it out, so it does not share a slow line with the
+    page's first words. #}
+{% block save_chart_script %}<script src="{{ root_prefix }}/vendor/fha-save-chart.js" defer></script>{% endblock %}
 </body>
 </html>

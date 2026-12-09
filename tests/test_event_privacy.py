@@ -665,17 +665,18 @@ class Fixture15WithheldLeavesNoTraceTests(_BuiltSite):
             self.assertNotIn("Livia&#39;s surprise party", text, rel)
 
     def test_the_events_index_lists_and_counts_only_the_shown_events(self) -> None:
-        # The Events page (TOOLING 12, "Indexes") is one more surface: one
-        # row per shown event, a count of those alone, and no row, kind or
-        # decade filter left behind by a withheld one.
-        page = self.page('events.html')
-        listed = re.findall(r'href="events/(e-[0-9a-z]{10})\.html"', page)
+        # The Events section of Stories & events (TOOLING 12) is one more
+        # surface: one row per shown event, and no row, kind or decade
+        # filter left behind by a withheld one.
+        page = self.page('stories.html')
+        section = re.search(r'<section class="stories-part" aria-labelledby="events">.*?</section>',
+                            page, re.S).group(0)
+        listed = re.findall(r'href="events/(e-[0-9a-z]{10})\.html"', section)
         self.assertEqual(sorted(listed), sorted(self.builder.event_views))
-        shown = len(self.builder.event_views)
-        self.assertIn(f'{shown} event{"" if shown == 1 else "s"}</p>', page)
         self.assertNotIn('Livia', page)
         self.assertNotIn('data-value="visit"', page, 'the withheld visit leaves no kind filter')
-        self.assertIn('<a href="./events.html">Events</a>', self.page('index.html'))
+        self.assertIn('url=stories.html#events', self.page('events.html'))
+        self.assertIn('<a href="./stories.html">Stories &amp; events</a>', self.page('index.html'))
 
     def test_each_surface_shows_the_shown_events_only(self) -> None:
         href = f'events/{E1}.html'

@@ -453,7 +453,7 @@ class TestChangedBuildBattery(_ArchiveCase):
         before the next, and be rebuilt."""
         self.edit(THOMAS, '# Thomas Edward Hartley\n', '# Thomas Edward Hartley\n\nHe kept bees.\n')
         self.assert_targeted(self.changed_build())
-        self.edit('documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p.txt',
+        self.edit('documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p/1883-hunters-return-fairview_s-ge9ac9h64p.txt',
                   'Fairview', 'Fair View')
         result = self.changed_build()
         self.assert_targeted(result)

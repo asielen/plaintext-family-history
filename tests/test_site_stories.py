@@ -19,10 +19,12 @@ one build of a copy of example-archive for the event page.
 
 import contextlib
 import io
+import os
 import re
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 import unittest
 from pathlib import Path
@@ -438,6 +440,15 @@ class NewspaperNameTests(_Stories):
         (self.archive_root / rel).write_bytes((' '.join(['word'] * 200)).encode('utf-8'))
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           (sid, rel, 'transcript'))
+        # The clipping's picture: the home page features only an article
+        # it can show.
+        from PIL import Image
+        scan = f'documents/newspaper/{sid}.jpg'
+        Image.new('RGB', (300, 400), (230, 220, 200)).save(self.archive_root / scan)
+        old = time.time() - 3600
+        os.utime(self.archive_root / scan, (old, old))
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          (sid, scan, 'clipping'))
 
     def test_the_paper_shows_on_the_card_the_stories_page_and_the_source_page(self):
         self._article('s-2222222222', 'newspaper: Fairview Champion\n')
@@ -447,7 +458,7 @@ class NewspaperNameTests(_Stories):
         self.assertIn('Fairview Champion', card)
         self.assertNotIn('family collection', card)
         stories = self.page('stories.html')
-        self.assertIn('<span class="index-line">Fairview Champion</span>', stories)
+        self.assertIn('<small class="rrow-line">Fairview Champion · Thomas Hartley</small>', stories)
         source = self.page('sources/s-2222222222.html')
         self.assertIn('Newspaper</dt><dd>Fairview Champion</dd>', source)
         self.assertIn('family collection (clipping)', source)   # still "Held at"
@@ -461,7 +472,7 @@ class NewspaperNameTests(_Stories):
         card = re.search(r'<section class="featured-article".*?</section>',
                          self.page('index.html'), re.S).group(0)
         self.assertIn('family collection (clipping)', card)
-        self.assertIn('<span class="index-line">family collection (clipping)</span>',
+        self.assertIn('<small class="rrow-line">family collection (clipping) · Thomas Hartley</small>',
                       self.page('stories.html'))
         source = self.page('sources/s-2222222222.html')
         self.assertNotIn('Newspaper</dt>', source)
@@ -532,7 +543,7 @@ class StoryBylineTests(_Stories):
 
 
 class StoryOrderTests(_Stories):
-    """"Latest stories" on the home page and the Stories page list the
+    """The home page's story card and the Stories page list the
     newest written first, by `created:`; stories with none follow, by the
     years they cover, as before."""
 
@@ -552,8 +563,9 @@ class StoryOrderTests(_Stories):
         def order(page: str) -> list[str]:
             return re.findall(r'href="(?:\./)?stories/(\w+)\.html"', page)
         self.assertEqual(order(self.page('stories.html')), ['newer', 'older', 'late', 'early'])
+        # The home page shows the newest one as its wide story card (T7).
         home = [s for s in order(self.page('index.html')) if s != 'index']
-        self.assertEqual(home[:3], ['newer', 'older', 'late'])
+        self.assertEqual(home, ['newer'])
 
 
 class ExampleArchiveStoryTests(unittest.TestCase):

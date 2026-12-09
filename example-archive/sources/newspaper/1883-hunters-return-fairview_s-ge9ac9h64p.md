@@ -14,10 +14,13 @@ people:
 places:
   - "[[l-7c1a9f4e22|Fairview]]"
 files:
-  - file: documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p.txt
+  - file: documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p/1883-hunters-return-fairview_s-ge9ac9h64p.txt
     role: transcript
     is_primary: true
     original_filename: 1883-hunters-return-fairview.txt
+  - file: documents/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p/1883-hunters-return-fairview_s-ge9ac9h64p.jpg
+    role: clipping
+    original_filename: 1883-hunters-return-fairview.jpg
 created: 2026-12-04
 ---
 

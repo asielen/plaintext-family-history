@@ -17,10 +17,12 @@ Built from a synthetic .cache/index.sqlite, as tests/test_site.py does.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -61,9 +63,11 @@ class _Home(base._Base):
             encoding='utf-8')
 
     def _article(self, sid, title, text, *, date='1883-12-20', source_type='newspaper',
-                 people=(), restricted=0, role='transcript', paper='Fairview Champion'):
+                 people=(), restricted=0, role='transcript', paper='Fairview Champion',
+                 scan=True):
         """A newspaper source with its transcription on disk, printed in
-        `paper` (its `newspaper:`) and kept in a family scrapbook."""
+        `paper` (its `newspaper:`) and kept in a family scrapbook; with
+        `scan`, the clipping's picture too, which a featured article needs."""
         self._seed_source(sid, title, source_type=source_type, restricted=restricted,
                           people=people,
                           frontmatter=(f'---\nid: {sid}\ntitle: "{title}"\n'
@@ -79,6 +83,16 @@ class _Home(base._Base):
             path.write_bytes(text.encode('utf-8'))
             self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                               (sid, rel, role))
+        if scan and site._PIL_AVAILABLE:
+            from PIL import Image
+            rel = f'documents/newspaper/{sid}.jpg'
+            img = self.archive_root / rel
+            img.parent.mkdir(parents=True, exist_ok=True)
+            Image.new('RGB', (300, 400), (230, 220, 200)).save(img)
+            old = time.time() - 3600       # settled: a file still being edited is never shown
+            os.utime(img, (old, old))
+            self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                              (sid, rel, 'clipping'))
 
     def _place(self, lid, name):
         self.conn.execute('INSERT INTO places(id, name) VALUES (?,?)', (lid, name))
@@ -107,6 +121,13 @@ class _Home(base._Base):
     def home(self) -> str:
         return self._read('index.html')
 
+    def card(self) -> str:
+        """The featured article's card, or '' when there is none. Its
+        title may also be among the newest newspaper stories further down
+        the page, which is not featuring it."""
+        m = re.search(r'<section class="featured-article".*?</section>', self.home(), re.S)
+        return m.group(0) if m else ''
+
     def featured_data(self) -> list | None:
         m = re.search(r'<script type="application/json" id="fha-featured-data">(.*?)</script>',
                       self.home(), re.S)
@@ -129,18 +150,32 @@ class FeaturedArticleTests(_Home):
         self.assertIn('Hunters return', home)
         self.assertIn('sources/s-1111111111.html', home)
         self.assertIn('220 words', home)
-        self.assertIn('Read the article', home)
+        self.assertIn('>Read it</a>', home)
+        # The clipping's small picture is the card's picture (T2).
+        card = re.search(r'<section class="featured-article".*?</section>', home, re.S).group(0)
+        self.assertRegex(card, r'<img src="media/thumbs/[^"]+" alt="" data-f="thumb"')
+        self.assertIn('Thomas Hartley', card)
         self.assertIn('Fairview Champion', home)
         self.assertIn('20 December 1883', home)
         # The opening lines, not the whole article.
         self.assertIn('The hunting party came home', home)
         self.assertNotIn(LONG_TEXT, home)
 
+    def test_an_article_with_no_scan_is_never_featured(self):
+        # The card shows the clipping itself, so a typed-up article with no
+        # picture of the page waits until one is added.
+        self._article('s-1111111111', 'No picture', LONG_TEXT, scan=False)
+        self._article('s-2222222222', 'With its clipping', LONG_TEXT, date='1890')
+        self._run()
+        self.assertNotIn('No picture', self.card())
+        self.assertIn('With its clipping', self.card())
+        self.assertIsNone(self.featured_data())
+
     def test_a_short_notice_is_never_featured(self):
         self._article('s-1111111111', 'Marriage notice', SHORT_TEXT, people=(THOMAS,))
         self._run()
-        self.assertNotIn('From the newspapers', self.home())
-        self.assertNotIn('Marriage notice', self.home())
+        self.assertNotIn('From the newspapers', self.card())
+        self.assertNotIn('Marriage notice', self.card())
 
     def test_the_bar_is_the_setting_and_defaults_to_150_words(self):
         self._article('s-1111111111', 'Just under', _words(149))
@@ -148,7 +183,7 @@ class FeaturedArticleTests(_Home):
         self._run()
         home = self.home()
         self.assertIn('Just at', home)
-        self.assertNotIn('Just under', home)
+        self.assertNotIn('Just under', self.card())
         self._config('  featured_article_min_words: 100\n')
         self._run()
         self.assertIn('Just under', self.home())
@@ -162,7 +197,7 @@ class FeaturedArticleTests(_Home):
                 res = self._run()
                 self.assertTrue(any('featured_article_min_words' in m and '150' in m
                                     for m in res['messages']), res['messages'])
-                self.assertNotIn('Just under', self.home())
+                self.assertNotIn('Just under', self.card())
 
     def test_whole_number_spellings_are_accepted(self):
         self._article('s-1111111111', 'Short piece', _words(120))
@@ -176,21 +211,21 @@ class FeaturedArticleTests(_Home):
     def test_only_newspapers_qualify(self):
         self._article('s-1111111111', 'A long letter', LONG_TEXT, source_type='letter')
         self._run()
-        self.assertNotIn('A long letter', self.home())
+        self.assertNotIn('A long letter', self.card())
 
     def test_a_scan_with_no_transcript_has_no_word_count(self):
         self._article('s-1111111111', 'Scan only', None)
         self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
                           ('s-1111111111', 'documents/newspaper/scan.jpg', 'front'))
         self._run()
-        self.assertNotIn('Scan only', self.home())
+        self.assertNotIn('Scan only', self.card())
 
     def test_an_unchecked_ai_reading_does_not_count(self):
         text = (_words(40) + '\n<!-- AI-DRAFT 2026-12-01 claude -->\n' + _words(300)
                 + '\n<!-- /AI-DRAFT -->\n')
         self._article('s-1111111111', 'Mostly unchecked', text)
         self._run()
-        self.assertNotIn('Mostly unchecked', self.home())
+        self.assertNotIn('Mostly unchecked', self.card())
 
     def test_oldest_article_is_the_one_in_the_page_and_builds_match(self):
         self._article('s-2222222222', 'Later article', LONG_TEXT, date='1890-01-01')
@@ -210,7 +245,7 @@ class FeaturedArticleTests(_Home):
         self._run()
         self.assertIn('Only article', self.home())
         self.assertIsNone(self.featured_data())
-        self.assertNotIn('Show another', self.home())
+        self.assertNotIn('Show another', self.card())
 
 
 class FeaturedArticlePrivacyTests(_Home):
@@ -393,12 +428,14 @@ class FamilyLineTests(_Home):
         self._config()
         self._run()
         home = self.home()
-        section = re.search(r'<ul class="family-lines">.*?</ul>', home, re.S).group(0)
+        section = re.search(r'<ul class="pcards home-lines".*?</ul>', home, re.S).group(0)
         self.assertLess(section.index('Hartley'), section.index('Cole'))
         self.assertIn('Easton → Fairview', section)
         self.assertIn('from 1810', section)
         self.assertIn('surnames/hartley.html', section)
         self.assertIn('2 people', section)
+        # No one in the line has a portrait: the card shows the family charm.
+        self.assertIn('<img class="pcard-charm" src="assets/symbols/page-family.svg"', section)
 
     def test_a_name_only_living_people_carry_is_not_a_line(self):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
@@ -458,7 +495,8 @@ class WaysInTests(_Home):
 
     def test_search_examples_are_names_on_the_page(self):
         self._run()
-        self.assertIn('Try: <a href="search.html?q=Hartley">Hartley</a>', self.home())
+        self.assertIn('<span>Try:</span> <a class="pill" href="search.html?q=Hartley">Hartley</a>',
+                      self.home())
         self._config('  search: false\n')
         self._run()
         self.assertNotIn('Try:', self.home())
@@ -469,7 +507,9 @@ class WaysInTests(_Home):
         home = self.home()
         self.assertNotIn('id="pedigree"', home)
         self.assertNotIn('pedigree-home-wrap', home)
-        self.assertIn('href="charts.html"', home)
+        # By chart: four buttons, each opening the Charts page on its chart.
+        for kind in ('pedigree', 'fan', 'descendants'):
+            self.assertIn(f'href="charts.html#type={kind}"', home)
         charts = self._read('charts.html')
         self.assertIn('id="pedigree"', charts)
         self.assertIn('Thomas Hartley', charts)
@@ -482,7 +522,7 @@ class WaysInTests(_Home):
         res = self._run()
         charts = self._read('charts.html')
         self.assertNotIn('id="pedigree"', charts)
-        self.assertIn('href="charts.html"', self.home())
+        self.assertIn('href="charts.html#type=pedigree"', self.home())
         dry = self._run(dry_run=True)
         self.assertEqual(dry['pages'], res['pages'])
 

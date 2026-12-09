@@ -329,7 +329,9 @@ CODE MAP
       ._story_views / ._story_mentions / .build_story_page /
           .build_stories_index: the owner's written stories (SPEC §17e) as
           stories/{slug}.html through the shared prose reader, what each
-          mentions, and stories.html with the short newspaper stories
+          mentions, and stories.html, "Stories & events": the stories as
+          picture cards (._story_picture, a drawn stand-in without one),
+          the events and the short newspaper stories as rows
       ._family_calendar        - site.calendar: every month's events for the
                                  home page's "This month in the family"
       ._calendar_event_is_shown - the site's own privacy rules, per event
@@ -349,10 +351,11 @@ CODE MAP
       ._maiden_form / ._distinguishing_line: "Edith Louise (Hartley)
           Bradford" and the line that tells two of one name apart
       ._link_sources: the people and places each record is listed under
-      .build_people_index / .build_sources_index / .build_events_index /
+      .build_people_index / .build_sources_index / .build_events_moved_page /
           .build_places_index (._place_parent, ._place_tree): people.html,
-          sources.html + data/sources-data.js, events.html, places.html, the
-          indexes for archives of thousands (TOOLING §12, "Indexes")
+          sources.html + data/sources-data.js, places.html, the indexes for
+          archives of thousands (TOOLING §12, "Indexes"); events.html sends
+          an old bookmark on to stories.html#events
       ._graves / .build_graves_page: graves.html, every family grave by
           burial place with map and directions links
       ._map_data / .build_map_page: map.html, a pin at each place with a
@@ -769,6 +772,20 @@ def placeholder_picture(person_id: str, sex: str | None) -> str:
     n = int(hashlib.sha1(person_id.strip().lower().encode('utf-8')).hexdigest(), 16)
     return f'{_PLACEHOLDER_DESIGNS[n % len(_PLACEHOLDER_DESIGNS)]}-{key}'
 
+
+# The drawn pictures a story with no photo of its own shows on its card
+# (design/placeholders/story-*.svg), in the hand of the person placeholders.
+_STORY_STANDINS = ('story-letters', 'story-book', 'story-lamp')
+
+
+def story_standin(slug: str) -> str:
+    """Which drawn picture a story with no photo shows on its card: a file
+    stem such as 'story-lamp', from the SHA-1 of the story's page name, so
+    one story keeps its picture on every build while a shelf of stories
+    looks varied. A story file carries no kind to choose by."""
+    n = int(hashlib.sha1(slug.strip().lower().encode('utf-8')).hexdigest(), 16)
+    return _STORY_STANDINS[n % len(_STORY_STANDINS)]
+
 # Saved web pictures (`_DerivativeCache`). Making a derivative means decoding the
 # full-size original - a 100 MB TIFF scan takes seconds - and the result depends
 # only on the original's bytes and the recipe below, so a rebuild reuses the copy
@@ -929,7 +946,16 @@ _HOME_LINE_PLACES = 4
 _HOME_PLACES = 6
 _HOME_MAP_PINS = 12      # the home map draws the places with the most people
 _BIRTH_PERIOD_YEARS = 50
-_HOME_STORIES = 3
+_HOME_STORIES = 3        # newest short newspaper stories beside the home story card
+_HOME_RECENT = 6         # "Recently added" lines in the home page's foot
+_HOME_DISCOVERIES = 3    # discovery cards in the home page's foot
+
+# "Stories & events" (stories.html): a section gets the shared filter bar and
+# pages only past this many items; under it the list is simply all there.
+# Reading time counts this many words a minute.
+_LIST_BAR_FROM = 12
+_STORIES_PAGE_SIZE = 25
+_READING_WORDS_A_MINUTE = 200
 
 
 # - The drawn map and the period bar (templates/_figures.html) -
@@ -6682,7 +6708,7 @@ _CRUMB_PARENTS = {
     'born.html': [_HOME_CRUMB, ('People', 'people.html')],
     'source.html': [_HOME_CRUMB, ('Sources', 'sources.html')],
     'map.html': [_HOME_CRUMB, ('Places', 'places.html')],
-    'story.html': [_HOME_CRUMB, ('Stories', 'stories.html')],
+    'story.html': [_HOME_CRUMB, ('Stories & events', 'stories.html')],
     'photo.html': [_HOME_CRUMB, ('Photos', 'photos.html')],
     'photo-gallery.html': [_HOME_CRUMB, ('Photos', 'photos.html')],
     'related.html': [_HOME_CRUMB, ('Charts', 'charts.html')],
@@ -7700,6 +7726,8 @@ class _SiteBuilder:
         # `_newspaper_stories` per page folder: every person page asks for
         # the same list, so it is built once per folder, not once a page.
         self._newspaper_stories_cache: dict[Path, list[dict]] = {}
+        # Each story card's picture (`_story_picture`), worked out once.
+        self._story_pictures: dict[str, tuple | None] = {}
         # The shared export reader's answer (`_lib.export_privacy`), read
         # once a build: it reads every person and source record, and four
         # pages ask (`_shared_export_privacy`). This builder's index and
@@ -11379,8 +11407,8 @@ class _SiteBuilder:
         ctx = {
             'display_id': fmt_id_display(eid), 'title': view.title, 'kind': view.kind,
             'kind_line': f'Event, {kind[:1].upper()}{kind[1:]}' if kind else 'Event',
-            'crumbs': [{'label': 'Events',
-                        'href': _rel_href(self.out_dir / 'events.html', page_dir)}],
+            'crumbs': [{'label': 'Stories & events',
+                        'href': _rel_href(self.out_dir / 'stories.html', page_dir) + '#events'}],
             'summary_html': summary_html, 'facts': facts,
             'series': self._event_series(eid, page_dir),
             'people': people, 'has_roles': any(p['role'] for p in people),
@@ -11394,7 +11422,7 @@ class _SiteBuilder:
                              if last_reviewed else None),
         }
         self._write_page(self.events_dir / _page_filename(eid), 'event.html',
-                         {'event': ctx, 'root_prefix': '..'})
+                         {'event': ctx, 'root_prefix': '..', 'nav_current': 'stories'})
         self._footnotes = None
 
     def _events_of_source(self, sid: str) -> list[str]:
@@ -17370,8 +17398,13 @@ class _SiteBuilder:
         sex = meta['sex'] if meta is not None else None
         if meta is None or (not self.linked and self._person_is_redacted(meta)):
             sex = None
-        stem = placeholder_picture(pid, sex)
+        return self._drawn_picture_href(placeholder_picture(pid, sex), page_dir)
 
+    def _drawn_picture_href(self, stem: str, page_dir: Path) -> str | None:
+        """The link from a page in `page_dir` to one ready-drawn picture
+        (design/placeholders/{stem}.svg: a person's or a story's), copied
+        into assets/placeholders/ the first time a page uses it. None when
+        the file is missing from the tools."""
         def copy() -> Path | None:
             src = Path(__file__).resolve().parent.parent / 'design' / 'placeholders' / f'{stem}.svg'
             dest = self.assets_dir / 'placeholders' / src.name
@@ -17379,9 +17412,11 @@ class _SiteBuilder:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
             except OSError as e:
+                what = ('stories with no photo; their cards show the story drawing instead'
+                        if stem.startswith('story-') else
+                        'people with no photo; their pages say "No photo yet" instead')
                 self.messages.append(
-                    f'WARNING: could not copy the picture {src.name} for people with no '
-                    f'photo ({e}); their pages say "No photo yet" instead. Run '
+                    f'WARNING: could not copy the picture {src.name} for {what} ({e}). Run '
                     '`fha update-tools` to restore the tools\' pictures.')
                 return None
             self._note_output(dest)
@@ -19208,9 +19243,20 @@ class _SiteBuilder:
         # An `![[S-id|Cap]]` in discoveries prose renders as a `<figure>` on the
         # home teaser; keep the same shape here so the full page matches.
         embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
-        content_html = _prose_to_html(body, render, embed, drop_private=not self.linked, keep_event=self._event_public) if body else ''
+        # Each entry as a card (Z1), newest first, under its year once the
+        # log spans more than one. A file with no recognisable entries (no
+        # `-` lines, no `##` sections) still shows as written.
+        cards = self._discovery_cards(self._discovery_entries, page_dir) if body else []
+        years: list[dict] = []
+        for card in cards:
+            if not years or years[-1]['year'] != card['year']:
+                years.append({'year': card['year'], 'cards': []})
+            years[-1]['cards'].append(card)
+        content_html = ('' if cards else _prose_to_html(body, render, embed, drop_private=not self.linked,
+                                                         keep_event=self._event_public) if body else '')
         self._write_page(self.out_dir / 'discoveries.html', 'discoveries.html', {
             'content_html': self._markup(content_html) if content_html else None,
+            'years': years, 'by_year': len(years) > 1,
             'root_prefix': '.',
         })
 
@@ -19244,6 +19290,85 @@ class _SiteBuilder:
         if self.linked or not text:
             return text
         return '\n'.join(_discovery_line_words(ln) for ln in text.split('\n'))
+
+    def _has_discoveries(self) -> bool:
+        """Does notes/discoveries.md hold an entry the site shows? The
+        footer links the Discoveries page only then."""
+        return bool(self._read_discoveries()[1])
+
+    def _discovery_cards(self, chunks: list[str], page_dir: Path) -> list[dict]:
+        """Discoveries as cards (Z1), newest first: a relative sees the day
+        it was found, a headline, the sentences that say what it was, the
+        picture of the record that proves it and links to the people and
+        records behind it.
+
+        Read from each entry as `fha confirm discovery` writes it
+        (`- 2026-07-03: Headline: what was found. [[p-…]] [[s-…]]`): the
+        headline is the words before the first colon after the day (else the
+        first sentence), the sentences the rest, and the links the ones
+        after the last sentence. A `##` entry's heading is its headline. The
+        picture is the scan of the first record the entry links that its
+        page shows (`_record_thumb`), else that record's tag; none when it
+        links no record the site shows. Every link and name goes through the
+        same renderer as the page's prose, so a withheld person reads as the
+        redaction label and a hidden record as words.
+
+        Each card: {'date', 'year', 'headline', 'body' (markup or None),
+        'links' (markup or None), 'thumb', 'tag', 'record'}."""
+        render = lambda tok, disp=None: self.render_token(tok, page_dir, disp)  # noqa: E731
+        embed = lambda t, c: self._render_embed(t, c, page_dir)  # noqa: E731
+        cards = []
+        for chunk in chunks:
+            lines = chunk.split('\n')
+            first = lines[0]
+            heading = bool(re.match(r'^\s*#{2,3}\s', first))
+            first = re.sub(r'^\s*(?:[-*+]|#{2,3})\s+', '', first)
+            date = year = ''
+            m = re.match(r'(\d{4}-\d{2}-\d{2})\s*[:.,]?\s*', first)
+            if m:
+                date = _long_date(m.group(1)) or m.group(1)
+                year = m.group(1)[:4]
+                first = first[m.end():]
+            rest = lines[1:]
+            links = re.findall(r'(?<!!)\[\[[^\[\]]+\]\]', chunk)
+            trailing = _DISCOVERY_TRAILING_LINKS_RE.search(first) if not heading else None
+            trail_links: list[str] = []
+            if trailing:
+                trail_links = re.findall(r'\[\[[^\[\]]+\]\]', trailing.group(2))
+                first = first[:trailing.start()] + trailing.group(1)
+            if heading:
+                headline, body = first.strip(), '\n'.join(rest).strip()
+            else:
+                cut = re.search(r':\s', first)
+                if cut is None:
+                    cut = re.search(r'[.!?]\s', first)
+                    headline = first[:cut.start() + 1] if cut else first
+                else:
+                    headline = first[:cut.start()]
+                body = (first[cut.end():] if cut else '') + ('\n' + '\n'.join(rest) if rest else '')
+                body = body.strip()
+            record = thumb = tag = None
+            for tok in links:
+                target = tok[2:-2].split('|', 1)[0].strip()
+                sid = normalize_id(target)
+                if sid in self.source_pages:
+                    record = _rel_href(self.sources_dir / _page_filename(sid), page_dir)
+                    thumb = self._record_thumb(sid, page_dir)
+                    tag = None if thumb else self._record_tag_href(sid, page_dir)
+                    break
+            cards.append({
+                'date': date, 'year': year,
+                'headline': self._plain_line(headline.strip()) or '',
+                'body': (self._markup(_prose_to_html(body, render, embed, drop_private=not self.linked,
+                                                     keep_event=self._event_public))
+                         if body else None),
+                'links': (self._markup(' · '.join(
+                    render(t[2:-2].partition('|')[0].strip(),
+                           t[2:-2].partition('|')[2].strip() or None) for t in trail_links))
+                          if trail_links else None),
+                'thumb': thumb, 'tag': tag, 'record': record})
+        cards.reverse()
+        return cards
 
     def _read_discoveries(self) -> tuple[str, list[str]]:
         """Read notes/discoveries.md and return (body_without_leading_H1,
@@ -22103,23 +22228,163 @@ class _SiteBuilder:
         self._newspaper_stories_cache[page_dir] = [dict(a) for a in out]
         return out
 
+    def _story_picture(self, slug: str, page_dir: Path) -> dict:
+        """The picture on a story's card: {'src', 'drawn'}. The story's own
+        first figure (`![[…]]`, the photo its page shows first) as a small
+        copy made and cached as a gallery tile is (`media/thumbs/`), past the
+        same gates as the figure on the story's page; else a drawn stand-in
+        (`story_standin`), so no card is a blank box. `src` is None only
+        when neither can be had."""
+        def find() -> tuple | None:
+            body = self._story_views()[slug]['body']
+            for m in re.finditer(r'!\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]', body):
+                resolved = self._resolve_image_source(
+                    m.group(1).strip(), use=f'the first picture of the story stories/{slug}.html')
+                if resolved is None:
+                    continue
+                if self.linked:
+                    return ('file', resolved)
+                if not _PIL_AVAILABLE:
+                    return None
+                dest = self._media_dest(self._display_path(resolved), 'thumbs')
+                if self._derive(resolved, dest, max_px=_THUMB_MAX_PX):
+                    return ('thumb', dest)
+            return None
+        made = self._memo(self._story_pictures, slug, find)
+        if made is not None:
+            kind, target = made
+            src = self._asset_href(target, page_dir) if kind == 'file' else _rel_href(target, page_dir)
+            return {'src': src, 'drawn': False}
+        return {'src': self._drawn_picture_href(story_standin(slug), page_dir), 'drawn': True}
+
+    def _story_cards(self, slugs: list[str], page_dir: Path) -> list[dict]:
+        """The cards for the given stories (U2): title, summary, the years
+        it covers and how long it takes to read ("3 min read"), its picture
+        (`_story_picture`) and the events it tells of, by their titles."""
+        views = self._story_views()
+        out = []
+        for slug, link in zip(slugs, self._story_links(slugs, page_dir)):
+            view = views[slug]
+            words = len(re.findall(r'\w+', re.sub(r'\[\[[^\]]*\]\]', ' x ', view['body'])))
+            minutes = max(1, round(words / _READING_WORDS_A_MINUTE))
+            years = _story_years(view['date'])
+            out.append({**link, 'years': years, 'minutes': minutes,
+                        'sub': ' · '.join(x for x in (years, f'{minutes} min read') if x),
+                        'picture': self._story_picture(slug, page_dir),
+                        'events': [self.event_views[e].title for e in view['events']
+                                   if e in self.event_views]})
+        return out
+
+    def _event_rows(self, page_dir: Path) -> list[dict]:
+        """Every event the shared reader shows, oldest first, as record rows
+        (`record_row`, U3): its drawn mark (the one its line on a person's
+        timeline shows, `timeline_mark`), else the event charm; its date;
+        its title; its kind and place; how many people it names; and the
+        first story that tells of it (U5)."""
+        rows = []
+        for eid, view in self.event_views.items():
+            date, _lo, _hi = self._event_date(view)
+            year = _search_year(date)
+            place = html.unescape(re.sub('<[^>]+>', '', self._event_place_html(view, page_dir)))
+            kind = ' '.join(str(view.kind or '').split())
+            kind_label = kind[:1].upper() + kind[1:]
+            people = len(view.people)
+            mark = timeline_mark(event_kind=kind) if kind else None
+            told = self._stories_mentioning('events', eid)
+            story = self._story_links(told[:1], page_dir)
+            rows.append({
+                'sort': (int(year) if year else 9999, _index_plain(view.title), eid),
+                'href': _rel_href(self.events_dir / _page_filename(eid), page_dir),
+                'title': view.title, 'date': _humanize_edtf(date) if date else '',
+                'kind': kind_label, 'held': place, 'people': '',
+                'count_text': f'{people} {"person" if people == 1 else "people"}' if people else '',
+                'tag': (self._symbol_href(mark, page_dir) if mark
+                        else self._symbol_href('page-event', page_dir)) or '',
+                'mark': bool(mark), 'thumb': '',
+                'story': ({'href': story[0]['href'], 'title': story[0]['title']} if story else None),
+                'year': year or '', 'decade': str(int(year) // 10 * 10) if year else 'undated',
+                'text': f'{view.title} {kind} {place}'})
+        rows.sort(key=lambda r: r['sort'])
+        for r in rows:
+            del r['sort']
+        return rows
+
+    def _newspaper_rows(self, page_dir: Path) -> list[dict]:
+        """The short newspaper stories (`_newspaper_stories`) as record rows
+        (U4): the clipping's small picture or the newspaper tag, the date,
+        the headline, the paper and who it is about (the names the search
+        file gives, so the row names no one the site leaves out)."""
+        entries = self._search_entries()
+        people = entries['people']
+        names = {_href_id(e['href']): _people_words(e, people) for e in entries['sources']}
+        rows = []
+        for n in self._newspaper_stories(page_dir):
+            sid = n['sid']
+            row = self._record_row(sid, page_dir)
+            year = _search_year(self.source_meta[sid]['date_edtf'])
+            row.update({'title': n['title'], 'kind': '', 'held': n['paper'],
+                        'people': names.get(sid, ''), 'facts': 0, 'differ': 0,
+                        'year': year or '',
+                        'decade': str(int(year) // 10 * 10) if year else 'undated',
+                        'text': f'{n["title"]} {n["paper"]} {names.get(sid, "")}'})
+            rows.append(row)
+        return rows
+
     def build_stories_index(self) -> None:
-        """`stories.html`: the written stories as cards (title, summary,
-        years), then "Short newspaper stories", the newspaper records the
-        site lists, each linking its source page."""
+        """`stories.html`, "Stories & events" (decision 15): the owner's
+        written stories as picture cards (`_story_cards`), every event as a
+        row with its drawn mark (`_event_rows`), and the short newspaper
+        stories as record rows (`_newspaper_rows`), each section left out
+        when it has nothing. A section over `_LIST_BAR_FROM` items gets the
+        shared filter bar and pages; a shorter one is simply all there."""
         self._page_label = 'stories.html'
         page_dir = self.out_dir
         slugs = [s for s, _v in self._sorted_stories()]
-        stories = [dict(link, years=_story_years(self._story_views()[s]['date']))
-                   for s, link in zip(slugs, self._story_links(slugs, page_dir))]
+        events = self._event_rows(page_dir)
+        news = self._newspaper_rows(page_dir)
+
+        def pills(rows: list[dict], key: str) -> list[dict]:
+            counts: dict[str, int] = {}
+            for r in rows:
+                if r[key]:
+                    counts[r[key]] = counts.get(r[key], 0) + 1
+            return [{'value': k, 'label': k, 'count': counts[k]}
+                    for k in sorted(counts, key=lambda k: (-counts[k], k.lower()))]
+
+        def decades(rows: list[dict]) -> list[dict]:
+            found = sorted({r['decade'] for r in rows if r['decade'] != 'undated'})
+            return ([{'value': d, 'label': f'{d}s'} for d in found]
+                    + ([{'value': 'undated', 'label': 'Undated'}]
+                       if any(r['decade'] == 'undated' for r in rows) else []))
+
+        def section(rows: list[dict], noun: tuple[str, str], key: str | None) -> dict:
+            bar = len(rows) > _LIST_BAR_FROM
+            size = _STORIES_PAGE_SIZE
+            return {'rows': rows, 'bar': bar, 'size': size,
+                    'pills': pills(rows, key) if bar and key else [],
+                    'decades': decades(rows) if bar else [],
+                    'count_text': (_index_range_text(1, min(len(rows), size), len(rows), len(rows), noun)
+                                   if bar else '')}
+
         self._write_page(self.out_dir / 'stories.html', 'stories.html', {
-            'root_prefix': '.', 'nav_current': 'stories', 'stories': stories,
-            'newspapers': self._newspaper_stories(page_dir)})
+            'root_prefix': '.', 'nav_current': 'stories',
+            'stories': self._story_cards(slugs, page_dir),
+            'events': section(events, ('event', 'events'), 'kind'),
+            'newspapers': section(news, ('story', 'stories'), 'held')})
+
+    def build_events_moved_page(self) -> None:
+        """`events.html`: the events are a section of "Stories & events"
+        now, so an old bookmark lands here and is sent on to
+        stories.html#events. Written only when there is an event to list."""
+        self._page_label = 'events.html'
+        if not self.event_views:
+            return
+        self._write_page(self.out_dir / 'events.html', 'events.html', {'root_prefix': '.'})
 
     def _stories_page_built(self) -> bool:
-        """Does this build write stories.html? When it has a story page or a
-        newspaper record to list."""
-        return bool(self._story_views() or self._public_newspapers())
+        """Does this build write stories.html? When it has a story page, a
+        newspaper record or an event to list."""
+        return bool(self._story_views() or self._public_newspapers() or self.event_views)
 
 
     # - home page: the ways in (TOOLING §12, "Home") -
@@ -22270,10 +22535,16 @@ class _SiteBuilder:
         transcription its page prints (`_source_texts`: unchecked AI readings
         and, on a shared build, private fences already cut) runs to
         `site.featured_article_min_words`. A scan with no transcript has no
-        word count and never qualifies. The browser picks from this list;
-        the build renders the first one, so the page is complete without
-        script and two builds of one archive are identical."""
+        word count and never qualifies. An article must also have a scan its
+        page shows (the clipping), whose small copy (`_record_thumb`) is the
+        card's picture: the card shows the real thing. `people` names those
+        the record's row names (the search file's own names, so no one the
+        site leaves out). The browser picks from this list; the build
+        renders the first one, so the page is complete without script and
+        two builds of one archive are identical."""
         out = []
+        entries = self._search_entries()
+        names = {_href_id(e['href']): _people_words(e, entries['people']) for e in entries['sources']}
         for sid in self._public_newspapers():
             row = self.source_meta[sid]
             transcript, _translation = self._source_texts(sid)
@@ -22282,7 +22553,11 @@ class _SiteBuilder:
             words = _word_count(transcript['text'])
             if words < self.featured_min_words:
                 continue
+            thumb = self._record_thumb(sid, page_dir)
+            if not thumb:
+                continue
             out.append({
+                'thumb': thumb, 'people': names.get(sid, ''),
                 'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
                 # A link typed into the title or the paper's name reads as
                 # words, a linked living or restricted person as the redaction
@@ -22331,7 +22606,7 @@ class _SiteBuilder:
         row = self.source_meta.get(sid)
         return (self._plain_line(str(row['repository'] or '')) or '') if row is not None else ''
 
-    def _family_lines(self) -> list[dict]:
+    def _family_lines(self, page_dir: Path) -> list[dict]:
         """"Start with a family line": the family names the site shows the
         most people under (`_HOME_FAMILY_LINES`), each with the places its
         people are most often found at (`_HOME_LINE_PLACES`) put in the order
@@ -22341,7 +22616,12 @@ class _SiteBuilder:
         carry is never here; the counts are of people the site shows. Names
         that tie on the count put the home person's own name first, then
         `root_person`'s, so the Hartley archive never leaves out the Hartleys
-        because B, C and D come first in the alphabet."""
+        because B, C and D come first in the alphabet.
+
+        Each card's picture (T3) is the chosen portrait of the earliest-born
+        person in the line who has one (a person with no birth year comes
+        after those with one), so the card shows the line's oldest face; a
+        line with no portrait shows the family charm drawn large."""
         home = self._home_seed()
         root = normalize_id(str(self.fha_config.get('root_person', '')))
 
@@ -22363,8 +22643,14 @@ class _SiteBuilder:
                                                 lid))[:_HOME_LINE_PLACES]
             top.sort(key=lambda lid: (ties[lid][1] is None, ties[lid][1] or 0,
                                       (self.place_names.get(lid) or '').lower(), lid))
+            pictured = sorted(
+                (pid for pid in grp['pids'] if self._profile_photo_file(pid) is not None),
+                key=lambda pid: (int(_search_year(self._vitals_cached(pid).get('birth')) or 9999),
+                                 pid))
             lines.append({'name': grp['display'], 'href': f'surnames/{grp["slug"]}.html',
                           'count': len(grp['pids']), 'first': first,
+                          'picture': (self._profile_photo_href(pictured[0], page_dir)
+                                      if pictured else None),
                           'places': [self.place_names.get(lid) or fmt_id_display(lid)
                                      for lid in top]})
         return lines
@@ -22526,8 +22812,6 @@ class _SiteBuilder:
             ]
 
         _body, entries = self._read_discoveries()
-        discoveries = [self._markup(_prose_to_html(self._discovery_words(chunk), render, embed, drop_private=not self.linked, keep_event=self._event_public))
-                       for chunk in entries]
 
         # Homepage intro: notes/home.md (markdown, human + AI curated) when present,
         # else a default line. Its [[links]] and ![[S-id|caption]] embeds resolve
@@ -22605,7 +22889,7 @@ class _SiteBuilder:
 
         # The ways in. Each is built from lists the site already shows, behind
         # the same gates, so none names or counts anyone a shared site leaves out.
-        family_lines = self._family_lines()
+        family_lines = self._family_lines(page_dir)
         ranked_places = self._home_places_ranked()
         home_places = ranked_places[:_HOME_PLACES]
         periods = _period_bar([{'label': p['label'], 'href': p['file'], 'count': len(p['people'])}
@@ -22623,14 +22907,39 @@ class _SiteBuilder:
             else:
                 family_of = self._shown_row(self.person_meta[anchor])['name'] or None
         featured_articles = self._featured_articles(page_dir)
-        # "Stories": the first few written stories in the Stories index's
-        # order, with "All stories" when the index is built.
-        story_slugs = [s for s, _v in self._sorted_stories()][:_HOME_STORIES]
-        home_stories = [dict(link, years=_story_years(self._story_views()[s]['date']))
-                        for s, link in zip(story_slugs, self._story_links(story_slugs, page_dir))]
+        # "Stories" (T7): the first written story in the Stories & events
+        # page's order as a wide picture card, then the newest short
+        # newspaper stories as record rows.
+        story_slugs = [s for s, _v in self._sorted_stories()][:1]
+        home_story = (self._story_cards(story_slugs, page_dir) or [None])[0]
+        news_rows = self._newspaper_rows(page_dir)
+        news_rows = sorted(news_rows, key=lambda r: (r['year'] or '0000'), reverse=True)[:_HOME_STORIES]
+        # "Recently added" (T8): the newest records, people and events from
+        # What's new's own months, behind its gates, so nothing here is
+        # something the shared pages do not show.
+        recent: list[dict] = []
+        for month in self._whats_new(page_dir)[0]:
+            for label, key in (('Record', 'new_records'), ('Person', 'new_pages'),
+                               ('Event', 'new_events')):
+                for link in month[key]:
+                    recent.append({'label': label, 'html': link, 'when': month['label']})
+        recent = recent[:_HOME_RECENT]
+        # The discoveries in the foot (T8), newest first, as cards (Z1).
+        discovery_cards = self._discovery_cards(entries[-_HOME_DISCOVERIES:], page_dir)
+        graves = self._graves()
+        # The footer's counts on the home page (T10, "Everyone" moved here):
+        # people as the search file lists them (so no one withheld is
+        # counted), and the places, records and photos that have pages.
+        counts = [(len(self._search_entries()['people']), 'person', 'people', 'people.html'),
+                  (len(self.place_pages), 'place', 'places', 'places.html'),
+                  (len(self.source_pages), 'record', 'records', 'sources.html')]
+        if self._galleries():
+            counts.append((len(self._photo_page_groups()), 'photo', 'photos', 'photos.html'))
+        counts = [{'n': n, 'word': one if n == 1 else many, 'href': href}
+                  for n, one, many, href in counts if n]
 
         self._write_page(self.out_dir / 'index.html', 'index.html', {
-            'surnames': surnames, 'discoveries': discoveries,
+            'surnames': surnames,
             'intro': intro, 'intro_raw': intro_raw, 'hero': hero, 'root_prefix': '.',
             # The drawn curtain across the top of the home page.
             'curtain': self._symbol_href('curtain', page_dir),
@@ -22640,13 +22949,26 @@ class _SiteBuilder:
                                   if len(featured_articles) > 1 else None),
             'featured_min_words': self.featured_min_words,
             'family_lines': family_lines, 'home_places': home_places,
+            'family_charm': self._symbol_href('page-family', page_dir),
             'home_map': self._home_place_map(ranked_places),
             'place_count': len(self.place_pages), 'periods': periods,
-            'examples': examples, 'family_of': family_of, 'home_stories': home_stories,
+            'examples': examples, 'family_of': family_of,
+            'home_story': home_story, 'news_rows': news_rows,
+            'has_stories': self._stories_page_built(),
+            'recent': recent, 'discovery_cards': discovery_cards,
+            'counts': counts, 'nav_current': 'home',
             'has_charts': self._charts_page_built(),
-            'has_graves': bool(self._graves()),
+            'graves': sum(len(g['rows']) for g in graves),
+            'graves_places': sum(1 for g in graves if g['registered']),
+            'graves_charm': self._symbol_href('page-graves', page_dir) if graves else None,
             'has_whats_new': self.show_whats_new,
             'statistics': self.show_statistics,
+            # The life mark beside each line of "This month in the family".
+            'cal_marks': {t: self._symbol_href(m, page_dir) for t, m in
+                          (('birth', 'mark-born'), ('baptism', 'mark-baptised'),
+                           ('marriage', 'mark-married'), ('death', 'mark-died'),
+                           ('burial', 'mark-buried'), ('immigration', 'mark-sailed'))}
+            if self.show_calendar and not self.workbench else {},
             # The workbench shows this week instead of the shared site's month
             # panel: it is the owner's daily view, as `fha report`'s is.
             'calendar': (self._family_calendar(page_dir)
@@ -23479,43 +23801,6 @@ class _SiteBuilder:
                 'name': self._maiden_form(pid, name), 'years': years,
                 'line': self._distinguishing_line(pid), 'face': face or '', 'drawn': drawn}
 
-    def build_events_index(self) -> None:
-        """`events.html` (TOOLING §12, "Indexes"): every event the shared
-        reader shows (`event_views`), as a dated list with its kind, place
-        and how many people it names, oldest first, filtered by kind and
-        decade in the browser. Built only when there is an event to list;
-        a withheld event is not counted anywhere."""
-        self._page_label = 'events.html'
-        if not self.event_views:
-            return
-        page_dir = self.out_dir
-        rows = []
-        for eid, view in self.event_views.items():
-            date, _lo, _hi = self._event_date(view)
-            year = _search_year(date)
-            place = self._event_place_html(view, page_dir)
-            people = len(view.people)
-            kind = (view.kind or '').strip()
-            bits = [kind[:1].upper() + kind[1:]] if kind else []
-            if people:
-                bits.append(f'{people} {"person" if people == 1 else "people"}')
-            rows.append({
-                'sort': (int(year) if year else 9999, _index_plain(view.title), eid),
-                'year': year, 'decade': str(int(year) // 10 * 10) if year else 'undated',
-                'kind': kind.lower(), 'title_html': self._markup(self._event_link(eid, page_dir)),
-                'text': f'{view.title} {kind} {html.unescape(re.sub("<[^>]+>", "", place))}',
-                'place_html': self._markup(place), 'line': ', '.join(bits)})
-        rows.sort(key=lambda r: r['sort'])
-        kinds = sorted({r['kind'] for r in rows if r['kind']})
-        decades = sorted({r['decade'] for r in rows if r['decade'] != 'undated'})
-        self._write_page(self.out_dir / 'events.html', 'events.html', {
-            'root_prefix': '.', 'linked': self.linked, 'rows': rows,
-            'count_text': _index_count_text(len(rows), len(rows), ('event', 'events')),
-            'kinds': [{'value': k, 'label': k[:1].upper() + k[1:]} for k in kinds],
-            'decades': [{'value': d, 'label': f'{d}s'} for d in decades]
-                       + ([{'value': 'undated', 'label': 'Undated'}]
-                          if any(r['decade'] == 'undated' for r in rows) else []),
-            'nav_current': 'events'})
 
     def _place_parent(self, lid: str) -> str | None:
         """The place a place sits `within:` that has a page here, walking past
@@ -24547,10 +24832,13 @@ class _SiteBuilder:
                                    or self.fha_config.get('archive_name') or '').strip()
                                or 'Family History Archive'),
                 'footer_note': (
-                    'Generated by fha site. Living people and restricted material are excluded from this snapshot.'
+                    'Living people and private records are left out of this copy.'
                     if not self.linked else
-                    'Generated by fha site (linked preview - unredacted; do not publish).'
+                    "The owner's preview: nothing is left out. Do not share it."
                 ),
+                # The footer's "What's new" link (base.html), on every page
+                # when whats-new.html is built.
+                'has_whats_new': self.show_whats_new,
                 # The search box in every page's header (base.html).
                 'show_search': self.show_search,
                 # The "Map" item in every page's menu, only when map.html is built.
@@ -24561,7 +24849,7 @@ class _SiteBuilder:
                 'questions_page_built': self.show_questions and bool(self._shared_questions_cache),
                 # The same for records-differ.html, written in every build.
                 'has_records_differ': bool(self._records_differ_cache),
-                # The "Events" link in the header: only when events.html is built.
+                # Whether stories.html has an Events section.
                 'has_events': bool(self.event_views),
                 # The "Photos" link: only when photos.html is built.
                 'has_photos': bool(self._galleries()),
@@ -24572,8 +24860,11 @@ class _SiteBuilder:
                 # from. With search off the page is still built for the
                 # "See how" links on person pages, which name both people.
                 'has_related': self.show_search and self._related_page_built(),
-                # The "Stories" link: only when stories.html is built.
+                # The "Stories & events" link: only when stories.html is built.
                 'has_stories': self._stories_page_built(),
+                # The footer's "Discoveries" link: only when the log has an
+                # entry, so it never opens on an empty page.
+                'has_discoveries': self._has_discoveries(),
             }
             # Workbench chrome (serve only). base.html gates the serve bar, the
             # CSRF meta tag, the workbench assets, and the modal templates on
@@ -24704,7 +24995,7 @@ class _SiteBuilder:
         self.build_people_index()
         self.build_places_index()
         self.build_sources_index()
-        self.build_events_index()
+        self.build_events_moved_page()
         if self.show_search:
             self.build_search_page()
         if self.show_statistics:
@@ -24977,6 +25268,7 @@ class _SiteBuilder:
                     ('related', self._related_page_built()),
                     ('stories', self._stories_page_built()), ('whats_new', self.show_whats_new),
                     ('statistics', self.show_statistics),
+                    ('discoveries', self._has_discoveries()),
                     ('calendar', self._wall_calendar_on())) if on},
             }
         aliases: dict[str, list] = {}
@@ -25326,8 +25618,8 @@ def _site_payload(
 _MENU_LABELS = {
     'search': 'Search', 'map': 'Map', 'questions': 'Questions', 'records_differ': 'Records differ',
     'events': 'Events', 'photos': 'Photos', 'charts': 'Charts', 'related': 'Related',
-    'stories': 'Stories', 'whats_new': "What's new", 'statistics': 'Statistics',
-    'calendar': 'Calendar',
+    'stories': 'Stories & events', 'whats_new': "What's new", 'statistics': 'Statistics',
+    'calendar': 'Calendar', 'discoveries': 'Discoveries',
 }
 
 
