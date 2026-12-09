@@ -226,7 +226,8 @@ class ExampleSiteTests(unittest.TestCase):
         html = self.page('discoveries.html')
         text = _words(html)
         self.assertIn('class="index-lede"', html)
-        self.assertIn('3 July 2026: Proved the parents', text)
+        # A card: the day in words, then the headline.
+        self.assertIn('3 July 2026 Proved the parents', text)
         self.assertNotIn('2026-07-03', text)
         self.assertRegex(text, r'See: Thomas Edward Hartley · Parents of Thomas Edward Hartley')
         self.assertIn('3 July 2026', _words(self.page('index.html')))
@@ -395,7 +396,7 @@ class RecordsDifferContactTests(unittest.TestCase):
         html = case.page()
         self.assertIn('href="mailto:keeper@example.com?subject=', html)
         self.assertIn('Tell me what you know', html)
-        self.assertIn('>Records differ</a>', case.page('index.html'))
+        self.assertIn('>Where the records differ</a>', case.page('index.html'))
 
     def test_without_an_address_the_page_says_whom_to_tell(self):
         case = self._build('')

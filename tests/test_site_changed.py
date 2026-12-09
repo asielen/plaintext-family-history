@@ -902,7 +902,13 @@ class TestChangedBuildMenu(_ArchiveCase):
         if not m:
             return None
         nav = re.sub(rb' aria-current="page"', b'', m.group(0))
-        return re.sub(rb'href="[./]*', b'href="', nav).decode('utf-8')
+        nav = re.sub(rb'href="[./]*', b'href="', nav).decode('utf-8')
+        # Records differ is a footer link; the rest of the footer row
+        # changes from page to page, so only that link is compared.
+        foot = re.search(rb'<p class="footer-row">.*?</p>', data, re.S)
+        if foot and b'records-differ.html' in foot.group(0):
+            nav += ' footer: Records differ'
+        return nav
 
     def test_a_fact_that_starts_to_differ_is_noted_and_its_pages_get_the_link(self) -> None:
         menus = {self.menu(d) for r, d in site_files(self.out).items() if r.endswith('.html')}

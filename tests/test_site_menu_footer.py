@@ -100,11 +100,10 @@ class FooterTests(_Site):
         self.assertIn('<span class="footer-item footer-note">Living people and private records '
                       'are left out of this copy.</span>', row)
 
-    def test_discoveries_is_linked_only_when_the_log_has_an_entry(self):
+    def test_discoveries_is_linked_from_every_page_even_before_the_first_entry(self):
+        # The page is always built; the footer is its way in (issue #121).
         self._run()
-        self.assertNotIn('discoveries.html', self.footer('index.html'))
-        self.discoveries('# Discoveries\n- 2026-07-03: Found him. [[s-1111111111]]\n')
-        self._run()
+        self.assertIn('<a href="./discoveries.html">Discoveries</a>', self.footer('index.html'))
         self.assertIn('<a href="./discoveries.html">Discoveries</a>', self.footer('people.html'))
 
     def test_the_home_page_leaves_out_the_chart_saving_script(self):

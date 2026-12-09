@@ -4089,7 +4089,7 @@ class ParallelPictureTests(_Base):
         self.assertEqual(len(self._cache_notes()), 1, 'only the public picture may be made')
         self.assertIn('image kept in the archive',
                       self._read('sources/s-2222222222.html'))
-        self.assertNotIn('private', self._read('index.html'))
+        self.assertNotIn('private.png', self._read('index.html'))  # the withheld file
 
     # - the switch, and workers that cannot work -
 
@@ -5704,21 +5704,21 @@ class DiscoveriesTests(_Base):
             '# Discoveries Log\n\n## 2026-06-01\nFirst win.\n\n## 2026-06-02\nSecond win.\n')
         self._run(linked=True)
         home = self._read('index.html')
-        self.assertIn('Recent discoveries', home)
+        self.assertIn('<h2 id="home-discoveries">Discoveries</h2>', home)
         self.assertIn('Second win.', home)
-        self.assertIn('discoveries.html', home)                  # link to full page
+        self.assertIn('<a href="discoveries.html">All discoveries</a>', home)  # the full page
 
     def test_missing_discoveries_file_is_fine(self):
         self._seed_person('p-aaaaaaaaaa', 'Dan')
         res = self._run(linked=True)
         self.assertEqual(res['status'], 'ok')
         self.assertIn('No discoveries', self._read('discoveries.html'))
-        self.assertNotIn('Recent discoveries', self._read('index.html'))
+        self.assertNotIn('id="home-discoveries"', self._read('index.html'))
 
     def test_discoveries_nav_link_present_with_zero_entries(self):
         # Issue #121: build_discoveries_page() always builds discoveries.html,
         # but with zero entries the home teaser above (its only other inbound
-        # link) renders nothing at all - so the persistent site nav is the
+        # link) renders nothing at all - so the footer on every page is the
         # page's sole route in on a fresh or quiet archive. Check it from both
         # a top-level page (home) and a nested one (a person page), since the
         # two use different root_prefix values.
@@ -5727,9 +5727,9 @@ class DiscoveriesTests(_Base):
         self.assertTrue((self.out_dir / 'discoveries.html').is_file())
         for relpath, prefix in (('index.html', '.'), ('persons/p-aaaaaaaaaa.html', '..')):
             html = self._read(relpath)
-            nav_block = html[html.index('site-nav'):html.index('</nav>')]
-            self.assertIn(f'href="{prefix}/discoveries.html"', nav_block, relpath)
-            self.assertIn('Discoveries', nav_block, relpath)
+            footer = html[html.index('class="footer-row"'):]
+            footer = footer[:footer.index('</p>')]
+            self.assertIn(f'href="{prefix}/discoveries.html">Discoveries</a>', footer, relpath)
 
     def test_cp1252_discoveries_file_reports_instead_of_crashing(self):
         # #68 in the one place in site.py that never went through
@@ -5751,7 +5751,7 @@ class DiscoveriesTests(_Base):
         self.assertEqual(res['status'], 'ok')
         # Fails closed: nothing from the file reaches either surface.
         self.assertIn('No discoveries', self._read('discoveries.html'))
-        self.assertNotIn('Recent discoveries', self._read('index.html'))
+        self.assertNotIn('id="home-discoveries"', self._read('index.html'))
         messages = res['messages']
         hits = [m for m in messages if 'notes/discoveries.md' in m]
         self.assertTrue(

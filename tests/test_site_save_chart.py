@@ -166,6 +166,8 @@ class SaveChartSiteTests(unittest.TestCase):
         self.assertTrue((self.out1 / 'vendor' / 'fha-save-chart.js').is_file())
         for page in self._pages():
             rel = page.relative_to(self.out1)
+            if rel.as_posix() == 'index.html':
+                continue    # the home page draws no chart, so it skips the script
             prefix = '/'.join(['..'] * (len(rel.parts) - 1)) or '.'
             self.assertIn(f'<script src="{prefix}/vendor/fha-save-chart.js" defer></script>',
                           page.read_text(encoding='utf-8'), rel)

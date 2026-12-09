@@ -39,7 +39,7 @@ RULES = ('beads', 'contour', 'lights', 'moons', 'stitch')
 # An <img> that a screen reader skips (empty alt text and aria-hidden), with
 # the width and height that save its room before the file loads.
 DECORATION = (r'<img class="{cls}" src="([^"]+)" width="(\d+)" height="(\d+)" '
-              r'alt="" aria-hidden="true">')
+              r'alt="" aria-hidden="true"(?: loading="lazy")?>')
 # A page's charm, or a source's record tag.
 PAGE_SYMBOL = r'page-symbol(?: record-tag)?'
 

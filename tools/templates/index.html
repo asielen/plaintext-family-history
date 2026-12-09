@@ -41,8 +41,7 @@
           suggestions as she types (vendor/fha-search.js), each with the
           icon of its kind; without script, Enter opens search.html. -#}
       <form class="site-search home-search" action="search.html" method="get" role="search" data-root=".">
-        {{ icon('research') }}
-        <label for="home-q" class="visually-hidden">Search this site</label>
+        <label for="home-q" class="home-search-label">{{ icon('research') }}<span class="visually-hidden">Search this site</span></label>
         <input id="home-q" name="q" type="search" placeholder="Search a name, a town, a record" autocomplete="off">
         <button type="submit" class="home-search-go">Search</button>
       </form>
@@ -122,10 +121,10 @@
         {#- Four ways to draw the family (T6), each a small drawing of its
             chart; each opens the Charts page on that chart. -#}
         <ul class="home-charts">
-          <li><a href="charts.html#type=pedigree">{{ icon('chart') }}Family tree</a></li>
-          <li><a href="charts.html#type=fan">{{ icon('chart-fan') }}Fan chart</a></li>
-          <li><a href="charts.html#type=descendants">{{ icon('chart-descendants') }}Descendants</a></li>
-          {% if has_related %}<li><a href="related.html">{{ icon('chart-related') }}How related</a></li>{% endif %}
+          <li><a href="charts.html#type=pedigree"><span>{{ icon('chart') }}Family tree</span></a></li>
+          <li><a href="charts.html#type=fan"><span>{{ icon('chart-fan') }}Fan chart</span></a></li>
+          <li><a href="charts.html#type=descendants"><span>{{ icon('chart-descendants') }}Descendants</span></a></li>
+          {% if has_related %}<li><a href="related.html"><span>{{ icon('chart-related') }}How related</span></a></li>{% endif %}
         </ul>
       </div>
       {% endif %}

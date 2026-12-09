@@ -301,16 +301,15 @@ class PageTests(_Base):
         pages = sum(1 for _ in self.out.rglob('*.html'))
         self.assertEqual(result['pages'], pages)
 
-    def test_the_map_is_linked_from_every_page_and_counted(self):
+    def test_the_map_is_linked_from_home_and_places_and_counted(self):
+        # The map sits under Places, not in the menu of seven.
         self.seed_family()
         self.claim('c-aaaaaaaaaa', 'residence', [THOMAS], FAIRVIEW)
         result = self.build()
         self.assertTrue((self.out / 'map.html').is_file())
-        for page in self.out.rglob('*.html'):
-            rel = page.relative_to(self.out)
-            prefix = '..' if len(rel.parts) > 1 else '.'
-            with self.subTest(str(rel)):
-                self.assertIn(f'href="{prefix}/map.html"', page.read_text(encoding='utf-8'))
+        for rel in ('index.html', 'places.html'):
+            with self.subTest(rel):
+                self.assertIn('href="map.html"', (self.out / rel).read_text(encoding='utf-8'))
         self.assertEqual(result['pages'], sum(1 for _ in self.out.rglob('*.html')))
         preview = self.build(dry_run=True)
         self.assertEqual(preview['pages'], result['pages'])

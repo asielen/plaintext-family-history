@@ -96,7 +96,9 @@
       pages never leaves two footers that disagree. #}
   <p class="footer-row">
     {%- block footer_counts %}{% endblock -%}
-    {%- if has_discoveries %} <span class="footer-item"><a href="{{ root_prefix }}/discoveries.html">Discoveries</a></span>{% endif %}
+    {#- The Discoveries page is always built, and this is its way in from
+        every page, even before the first entry. #}
+    {{- ' ' }}<span class="footer-item"><a href="{{ root_prefix }}/discoveries.html">Discoveries</a></span>
     {%- if has_whats_new %} <span class="footer-item"><a href="{{ root_prefix }}/whats-new.html">What's new</a></span>{% endif %}
     {%- if questions_page_built %} <span class="footer-item"><a href="{{ root_prefix }}/questions.html">Questions</a></span>{% endif %}
     {%- if has_records_differ %} <span class="footer-item"><a href="{{ root_prefix }}/records-differ.html">Where the records differ</a></span>{% endif %}

@@ -85,12 +85,12 @@ class RecordsDifferPageTests(base._Base):
         html = self.page()
         self.assertLess(html.index('>1838</span>'), html.index('>3 March 1840</span>'))
 
-    def test_the_menu_links_the_page_beside_questions(self):
+    def test_the_footer_links_the_page_beside_questions(self):
         self.differ()
         self.build()
         for rel in ('index.html', f'persons/{THOMAS}.html', PAGE):
-            self.assertIn('records-differ.html">Records differ</a>', self.page(rel))
-        self.assertIn('<a href="../records-differ.html">Records differ</a>',
+            self.assertIn('records-differ.html">Where the records differ</a>', self.page(rel))
+        self.assertIn('<a href="../records-differ.html">Where the records differ</a>',
                       self.page(f'persons/{THOMAS}.html'))
 
     def test_nothing_unsettled_says_so_plainly(self):

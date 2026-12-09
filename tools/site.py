@@ -19246,7 +19246,14 @@ class _SiteBuilder:
         # Each entry as a card (Z1), newest first, under its year once the
         # log spans more than one. A file with no recognisable entries (no
         # `-` lines, no `##` sections) still shows as written.
-        cards = self._discovery_cards(self._discovery_entries, page_dir) if body else []
+        # Cards only when every line he wrote belongs to an entry: a picture
+        # or a paragraph standing between entries would have no card to
+        # sit in, so such a file shows as written rather than lose it.
+        in_entries = sum(1 for chunk in self._discovery_entries
+                         for ln in chunk.split('\n') if ln.strip())
+        written = sum(1 for ln in body.split('\n') if ln.strip())
+        cards = (self._discovery_cards(self._discovery_entries, page_dir)
+                 if body and in_entries == written else [])
         years: list[dict] = []
         for card in cards:
             if not years or years[-1]['year'] != card['year']:
@@ -19290,11 +19297,6 @@ class _SiteBuilder:
         if self.linked or not text:
             return text
         return '\n'.join(_discovery_line_words(ln) for ln in text.split('\n'))
-
-    def _has_discoveries(self) -> bool:
-        """Does notes/discoveries.md hold an entry the site shows? The
-        footer links the Discoveries page only then."""
-        return bool(self._read_discoveries()[1])
 
     def _discovery_cards(self, chunks: list[str], page_dir: Path) -> list[dict]:
         """Discoveries as cards (Z1), newest first: a relative sees the day
@@ -19349,7 +19351,7 @@ class _SiteBuilder:
                 body = body.strip()
             record = thumb = tag = None
             for tok in links:
-                target = tok[2:-2].split('|', 1)[0].strip()
+                target, _disp = link_parts(*self._token_split(tok))
                 sid = normalize_id(target)
                 if sid in self.source_pages:
                     record = _rel_href(self.sources_dir / _page_filename(sid), page_dir)
@@ -19363,12 +19365,19 @@ class _SiteBuilder:
                                                      keep_event=self._event_public))
                          if body else None),
                 'links': (self._markup(' · '.join(
-                    render(t[2:-2].partition('|')[0].strip(),
-                           t[2:-2].partition('|')[2].strip() or None) for t in trail_links))
+                    render(*link_parts(*self._token_split(t))) for t in trail_links))
                           if trail_links else None),
                 'thumb': thumb, 'tag': tag, 'record': record})
         cards.reverse()
         return cards
+
+    @staticmethod
+    def _token_split(tok: str) -> tuple[str, str | None]:
+        """A written `[[target|display]]` (or `[[target#part]]`) as the
+        (target, display) `link_parts` reads, so a link written by Obsidian
+        link mode reads the same as one written with the bare ID."""
+        target, bar, display = tok[2:-2].partition('|')
+        return target.split('#', 1)[0], (display if bar else None)
 
     def _read_discoveries(self) -> tuple[str, list[str]]:
         """Read notes/discoveries.md and return (body_without_leading_H1,
@@ -22239,7 +22248,7 @@ class _SiteBuilder:
             body = self._story_views()[slug]['body']
             for m in re.finditer(r'!\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]', body):
                 resolved = self._resolve_image_source(
-                    m.group(1).strip(), use=f'the first picture of the story stories/{slug}.html')
+                    link_parts(m.group(1))[0], use=f'the first picture of the story stories/{slug}.html')
                 if resolved is None:
                     continue
                 if self.linked:
@@ -24864,7 +24873,6 @@ class _SiteBuilder:
                 'has_stories': self._stories_page_built(),
                 # The footer's "Discoveries" link: only when the log has an
                 # entry, so it never opens on an empty page.
-                'has_discoveries': self._has_discoveries(),
             }
             # Workbench chrome (serve only). base.html gates the serve bar, the
             # CSRF meta tag, the workbench assets, and the modal templates on
@@ -25268,7 +25276,6 @@ class _SiteBuilder:
                     ('related', self._related_page_built()),
                     ('stories', self._stories_page_built()), ('whats_new', self.show_whats_new),
                     ('statistics', self.show_statistics),
-                    ('discoveries', self._has_discoveries()),
                     ('calendar', self._wall_calendar_on())) if on},
             }
         aliases: dict[str, list] = {}

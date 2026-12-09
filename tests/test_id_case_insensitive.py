@@ -34,7 +34,9 @@ _TABLES = ('persons', 'sources', 'claims', 'claim_persons', 'relationships',
 def _uppercase_ids(root: Path) -> None:
     def up(m: re.Match) -> str:
         return f'{m.group(1).upper()}-{m.group(2).upper()}'
-    for dirpath, _dirs, files in os.walk(root):
+    # Bottom up, so a source folder named for its id (a source of several
+    # files keeps them in one) is renamed after the files inside it.
+    for dirpath, dirs, files in os.walk(root, topdown=False):
         for name in files:
             path = Path(dirpath) / name
             if path.suffix in ('.md', '.yaml', '.yml', '.txt', '.jsonl', '.csv'):
@@ -43,6 +45,10 @@ def _uppercase_ids(root: Path) -> None:
             new = _ID.sub(up, name)
             if new != name:
                 path.rename(path.with_name(new))
+        for name in dirs:
+            new = _ID.sub(up, name)
+            if new != name:
+                (Path(dirpath) / name).rename(Path(dirpath) / new)
 
 
 def _index_and_lint(root: Path) -> tuple[dict, list[str]]:

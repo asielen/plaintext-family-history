@@ -321,7 +321,7 @@ class SwitchTests(_Surnames):
         self.seed_kowalskis()
         self.build()
         # The family name is one of the home page's family lines.
-        self.assertIn('<a class="family-line" href="surnames/kowalski.html">', self.home())
+        self.assertIn('<a class="pcard" href="surnames/kowalski.html">', self.home())
         self.assertIn('<a href="./people.html">People</a>', self.home())
         self.assertNotIn('surnames/index.html', self.home())
         # An old bookmark to the family names list lands on the People page.
