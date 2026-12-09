@@ -811,7 +811,7 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Died at Fairview, Illinois, on 5 July 1891', html)
-        self.assertIn('at Lexington, Missouri', html)
+        self.assertIn('in Lexington', html)   # the short name, after the word a town takes
         self.assertNotIn('@ Lexington, Missouri', html)
 
     def test_timeline_place_tag_omitted_when_only_punctuation_differs(self):
@@ -949,7 +949,8 @@ class PersonPageTests(_Base):
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Traveled through Italy (Rome, Milan) and France (Paris, Lyon) in 1920', html)
+        # The line's own year sits beside it, so the sentence drops it.
+        self.assertIn('Traveled through Italy (Rome, Milan) and France (Paris, Lyon)', html)
         self.assertNotIn('at Italy and France (Rome, Milan, Paris, Lyon)', html)
         self.assertEqual(html.count('Italy'), 1)   # named once, not doubled
 
@@ -973,7 +974,7 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Born in Trinidad', html)
-        self.assertIn('at Trinidad and Tobago', html)   # full tag still prints
+        self.assertIn('in Trinidad and Tobago', html)   # full tag still prints
         self.assertIn('Tobago', html)                   # never silently dropped
 
     def test_timeline_place_tag_not_omitted_when_and_conjoined_part_unmentioned(self):
@@ -994,8 +995,8 @@ class PersonPageTests(_Base):
                          place_text='Italy and France', persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Traveled to Italy in 1920', html)
-        self.assertIn('at Italy and France', html)   # full tag still prints
+        self.assertIn('Traveled to Italy', html)
+        self.assertIn('in Italy and France', html)   # full tag still prints
         self.assertIn('France', html)                # never silently dropped
 
     def test_timeline_place_tag_not_omitted_for_scattered_and_conjoined_mentions(self):
@@ -1021,7 +1022,7 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Born in Trinidad; a witness later traveled to Tobago', html)
-        self.assertIn('at Trinidad and Tobago', html)   # full tag still prints, not suppressed
+        self.assertIn('in Trinidad and Tobago', html)   # full tag still prints, not suppressed
 
     def test_timeline_place_tag_omitted_for_oxford_comma_and_conjoined_mention(self):
         # Adversarial review, round 4 audit: an ordinary Oxford-style comma
@@ -1077,7 +1078,7 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Met George Washington while visiting', html)
-        self.assertIn('at Washington, D.C.', html)   # full tag still prints - never silently suppressed
+        self.assertIn('visiting in Washington', html)   # the place still prints - never silently suppressed
 
     def test_timeline_place_tag_still_omitted_when_leading_name_has_real_place_context(self):
         # Companion to the test above, pinning that finding 1's fix does not
@@ -1277,8 +1278,13 @@ class PersonPageTests(_Base):
         self.assertIn('<h3>Undated</h3>', timeline_html)
         self.assertLess(timeline_html.index('Lived in Millbrook'), timeline_html.index('<h3>Undated</h3>'))
         self.assertLess(timeline_html.index('<h3>Undated</h3>'), timeline_html.index('Worked as a farmer'))
+        # The shared page keeps it out of the timeline and lists it under
+        # it, "Also recorded, with no date", with no Undated heading.
         self._run(linked=True)
-        self.assertNotIn('Worked as a farmer', self._read('persons/p-aaaaaaaaaa.html'))
+        page = self._read('persons/p-aaaaaaaaaa.html')
+        self.assertNotIn('<h3>Undated</h3>', page)
+        listed = page[page.index('Also recorded, with no date'):]
+        self.assertIn('Worked as a farmer', listed)
 
     def test_timeline_collects_every_undated_entry_under_one_heading(self):
         # The other half of #128, and the one #129's heading made visible: a
@@ -1502,7 +1508,7 @@ class PersonPageTests(_Base):
     def test_alt_names_and_tags_in_header(self):
         self._seed_person(
             'p-aaaaaaaaaa', 'Margaret Hartley', surname='Hartley',
-            frontmatter_extra='name_at_birth: Margaret Cole\nalso_known_as: [Peggy]\ntags: [brick-wall, priority]')
+            frontmatter_extra='name_at_birth: Margaret Cole\nalso_known_as: [Peggy]\ntags: [Civil War widow, Quilter]')
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('class="alt-names person-line"', html)
@@ -1510,8 +1516,8 @@ class PersonPageTests(_Base):
         self.assertIn('also recorded as Peggy', html)            # also_known_as
         self.assertIn('Peggy', html)                             # also_known_as
         self.assertIn('class="tag-pill"', html)
-        self.assertIn('brick-wall', html)
-        self.assertIn('priority', html)
+        self.assertIn('Civil War widow', html)
+        self.assertIn('Quilter', html)
 
     def test_research_notes_private_fence(self):
         body = ('# P\n## Research Notes\nPublic research note.\n\n'
@@ -5487,7 +5493,7 @@ class PlacePageTests(_Base):
                                   'Married at Southampton', ('p-aaaaaaaaaa',))
         self._run(linked=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Married at Southampton at '
+        self.assertIn('Married at Southampton in '
                       '<a href="../places/l-1111111111.html">Hampton</a>', person_html)
 
     def test_timeline_place_partly_named_by_the_sentence_is_still_redundant(self):
@@ -5549,8 +5555,9 @@ class PlacePageTests(_Base):
                                   'Met George Washington while visiting', ('p-aaaaaaaaaa',))
         self._run(linked=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Met George Washington while visiting at '
-                      '<a href="../places/l-1111111111.html">Washington, D.C.</a>', person_html)
+        self.assertIn('Met George Washington while visiting in '
+                      '<a href="../places/l-1111111111.html" title="Washington, D.C.">Washington</a>',
+                      person_html)
         self.assertNotIn('Met George <a href="../places/l-1111111111.html">', person_html)
         self.assertNotIn('<a href="../places/l-1111111111.html">Washington</a> while', person_html)
 
@@ -13456,7 +13463,8 @@ class TimelineFamilyRowsTests(_Base):
         tl = self._timeline()
         self.assertIn('class="tl-family"', tl)
         self.assertRegex(tl, r'Father <a [^>]*>Caleb Comstock Hartley</a> died in Easton')
-        self.assertIn('<span class="tl-age">aged 5 or 6</span>', tl)
+        # Her age, named, so it never reads as her father's.
+        self.assertIn('<span class="tl-age">Margaret was 5 or 6</span>', tl)
 
     def test_child_birth_appears_once_as_family_row(self):
         self._family()
@@ -13467,7 +13475,7 @@ class TimelineFamilyRowsTests(_Base):
         self.assertEqual(len(ethel), 1)
         self.assertIn('Daughter <a', ethel[0])
         self.assertIn('born in Fairview', ethel[0])
-        self.assertIn('aged 30 or 31', ethel[0])
+        self.assertIn('Margaret was 30 or 31', ethel[0])
         self.assertEqual(tl.count('Ethel Cole'), 1)
 
     def test_child_birth_in_two_sources_appears_once(self):
@@ -13636,7 +13644,7 @@ class TimelineFamilyRowsTests(_Base):
                          roles={self.B: 'spouse', 'p-w000000001': 'spouse'})
         self.assertRegex(self._timeline(),
                          r'Brother <a [^>]*>Benjamin Hartley</a> married '
-                         r'<a [^>]*>Ada Moore</a>.*?<span class="tl-age">aged 28 or 29</span>')
+                         r'<a [^>]*>Ada Moore</a>.*?<span class="tl-age">Margaret was 28 or 29</span>')
 
     def test_record_naming_a_living_witness_still_gives_the_row(self):
         # SPEC §21: a record about the dead that also names a living person
@@ -13758,7 +13766,7 @@ class TimelineFamilyRowsTests(_Base):
         tl = self._timeline()
         # The row needs no pronoun: it opens on the tie, not on her.
         self.assertIn('Father <a', tl)
-        self.assertIn('aged 5 or 6', tl)
+        self.assertIn('Margaret was 5 or 6', tl)
         self.assertNotIn("Margaret's father", tl)
 
     def test_legend_only_with_family_rows(self):

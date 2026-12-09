@@ -409,7 +409,8 @@ class OneLinePerEventTests(unittest.TestCase):
         e = {'kind': 'own', 'mark': '../assets/symbols/mark-buried.svg',
              'date': '<time datetime="1949-01-03">3 January 1949</time>', 'type_word': '',
              'value': 'Buried', 'place': '<a href="../places/l-7c1a9f4e22.html">Fairview Cemetery</a>',
-             'place_redundant': False, 'age_text': '', 'listen': None, 'unconfirmed': False,
+             'place_short': '<a href="../places/l-7c1a9f4e22.html">Fairview Cemetery</a>',
+             'place_prep': 'at', 'place_redundant': False, 'age_text': '', 'listen': None, 'unconfirmed': False,
              'parked': '', 'confidence': '', 'same_as': self.PEOPLE}
         e.update(parts)
         cite = f'<sup class="fn-ref"><a href="#{anchor}">{sid}</a></sup>'
@@ -427,7 +428,8 @@ class OneLinePerEventTests(unittest.TestCase):
         'date': ({}, {'date': '<time datetime="1949-01">January 1949</time>'}),
         'type_word': ({}, {'type_word': 'burial'}),
         'value': ({}, {'value': 'Buried beside his wife'}),
-        'place': ({}, {'place': '<a href="../places/l-7c1a9f4e22.html">St. Mark&#39;s Churchyard</a>'}),
+        'place_short': ({}, {'place_short': '<a href="../places/l-7c1a9f4e22.html">St. Mark&#39;s Churchyard</a>'}),
+        'place_prep': ({}, {'place_prep': 'in'}),
         'place_redundant': ({}, {'place_redundant': True}),
         'age_text': ({}, {'age_text': 'age 108'}),
         'listen': ({}, {'listen': {'href': '../sources/s2.html#play-rec-1-60', 'audio_id': 'rec-1',
@@ -654,13 +656,14 @@ class OneLinePerEventPageTests(base._Base):
         self.assertIn('Born in New York', lines[0])
 
     def test_the_merged_line_shows_his_name_as_the_page_title_gives_it(self):
-        # A sentence that says more keeps its words, and the merged line
-        # writes his name as the page title does.
+        # A sentence that says more keeps its words, less his name and the
+        # date beside it (plan A1), so the two spellings make one line.
         lines = self.two_births('Thomas Hartley born about 1840 in New York, a twin',
                                 'Thomas Edward Hartley born about 1840 in New York, a twin')
         self.assertEqual(len(lines), 1)
         self.assertEqual(self.numbers(lines[0]), ['1', '2'])
-        self.assertIn('Thomas Edward Hartley born about 1840', lines[0])
+        self.assertIn('Born in New York, a twin', lines[0])
+        self.assertNotIn('Hartley born', lines[0])
 
     def test_the_owners_preview_keeps_a_line_per_record(self):
         self.two_births('Thomas Hartley born about 1840 in New York',
@@ -696,7 +699,7 @@ class OneLinePerEventPageTests(base._Base):
                                  ('c-bbbbbbbbbb', base.JOSEFA, 'Thomas E. Hartley reported a death')):
             self.line(cid, 's-aaaaaaaaaa', 'death', '1918-10-12', [dead, base.THOMAS],
                       words, 'Fairview', roles={dead: 'deceased', base.THOMAS: 'informant'})
-        self.assertEqual(len([x for x in self.timeline() if 'reported a death' in x]), 2)
+        self.assertEqual(len([x for x in self.timeline() if 'reported a death' in x.lower()]), 2)
 
     def test_two_burials_in_one_town_with_his_name_spelled_two_ways_stay_two_lines(self):
         self.place('l-7c1a9f4e22', 'Fairview')
@@ -708,7 +711,7 @@ class OneLinePerEventPageTests(base._Base):
                  "St. Mark's Churchyard, Fairview, Kansas")):
             self.line(cid, sid, 'burial', '1949-01-03', [base.THOMAS], words, where)
             self.conn.execute('UPDATE claims SET place_id = ? WHERE id = ?', ('l-7c1a9f4e22', cid))
-        self.assertEqual(len([x for x in self.timeline() if 'buried' in x]), 2)
+        self.assertEqual(len([x for x in self.timeline() if 'buried' in x.lower()]), 2)
 
 
 class ThomasBirthIsOneLineTests(unittest.TestCase):

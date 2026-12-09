@@ -77,16 +77,23 @@ class WordingTests(unittest.TestCase):
                          ('at', '214 North 5th Street'))
         self.assertIsNone(lived_at_words('Census household'))
 
-    def test_periods_follow_the_places_and_leave_out_undated_lines(self):
-        entries = [{'year': 1840, 'n': 1}, {'year': 1871, 'n': 2},
-                   {'year': 1885, 'n': 3}, {'year': None, 'n': 4}]
-        spans = [{'label': 'Easton', 'lo': 1850, 'hi': 1850},
-                 {'label': 'Fairview', 'lo': 1871, 'hi': 1885}]
-        periods = timeline_periods(entries, spans)
-        got = [([e['n'] for e in p['entries']], p.get('place')) for p in periods]
-        self.assertEqual(got[0][0], [1])          # before any place
-        self.assertFalse(got[0][1])
-        self.assertEqual([n for p, _ in got for n in p], [1, 2, 3])
+    def test_periods_hold_only_the_lines_that_happened_there(self):
+        # A line sits in a place's box only when it happened there, within
+        # the place's years; another place, or none, sits outside every box;
+        # a place with no line of its own is an empty box where its years
+        # fall; an undated line is in no period.
+        entries = [{'year': 1840, 'n': 1, 'place_key': 'new york'},
+                   {'year': 1871, 'n': 2, 'place_key': 'fairview'},
+                   {'year': 1880, 'n': 3, 'place_key': None},
+                   {'year': 1885, 'n': 4, 'place_key': 'fairview'},
+                   {'year': 1890, 'n': 5, 'place_key': 'fairview'},
+                   {'year': None, 'n': 6, 'place_key': 'fairview'}]
+        spans = [{'key': 'easton', 'label': 'Easton', 'lo': 1850, 'hi': 1850},
+                 {'key': 'fairview', 'label': 'Fairview', 'lo': 1871, 'hi': 1885}]
+        got = [([e['n'] for e in p['entries']], p['span']['label'] if p['span'] else None)
+               for p in timeline_periods(entries, spans)]
+        self.assertEqual(got, [([1], None), ([], 'Easton'), ([2], 'Fairview'), ([3], None),
+                               ([4], 'Fairview'), ([5], None)])
 
     def test_a_sentence_that_says_more_keeps_its_words(self):
         # A cause of death is not dropped for the short line, so two records
@@ -166,12 +173,37 @@ class PersonPageWordsTests(_Base):
         self.assertRegex(glance, r'Daughter <a[^>]*>Ethel Hartley</a>, with <a[^>]*>Margaret Cole</a>')
         self.assertNotIn('daughter of Thomas', glance)
 
-    def test_an_undated_line_is_left_out(self):
+    def test_an_undated_line_is_left_out_of_the_timeline_but_not_the_page(self):
+        # Plan A4: no undated line in the timeline, but no fact vanishes: an
+        # undated occupation is listed under it, with its record number.
         self._family()
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
-        self.assertNotIn('Bookkeeper', self._glance(page))
+        tl = page[page.index('<div class="timeline">'):page.index('also-recorded-head')]
+        self.assertNotIn('Bookkeeper', tl)
         self.assertNotIn('<h3>Undated</h3>', page)
+        also = page[page.index('Also recorded, with no date'):]
+        also = also[:also.index('</ul>')]
+        self.assertIn('Bookkeeper', also)
+        self.assertIn('fn-ref', also)
+        # A family tie the family sentences already say is not listed again.
+        self.assertNotIn('Margaret Cole', also)
+
+    def test_status_tags_stay_home_and_six_tags_show(self):
+        tags = ['brick-wall', 'priority', 'Railroad worker', 'Freemason', 'Odd Fellow',
+                'Civil War veteran', 'Grange member', 'Methodist', 'Bookkeeper']
+        self._family(tom_extra=f'tags: [{", ".join(tags)}]\n')
+        result = self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        pills = page[page.index('class="tag-pills"'):]
+        pills = pills[:pills.index('</ul></details>') if '</details>' in pills else pills.index('</ul>')]
+        self.assertNotIn('brick-wall', page)
+        self.assertNotIn('priority', pills)
+        self.assertFalse((self.out_dir / 'tags' / 'brick-wall.html').exists())
+        self.assertIn('+1<span class="visually-hidden"> more tags</span>', pills)
+        messages = result['messages']
+        self.assertTrue(any('brick-wall' in m and 'research status' in m for m in messages),
+                        messages)
 
     def test_the_workbench_keeps_undated_lines(self):
         self._family()
@@ -240,6 +272,21 @@ class PersonPageWordsTests(_Base):
         self.assertNotIn('five', foot)
         self.assertIn('Where did he die?', foot)
         self.assertLess(page.index('class="notes-pair"'), page.index('class="cite-page'))
+
+    def test_notes_past_four_lines_are_named_in_the_build_messages(self):
+        body = ('# Thomas\n\n## Research Notes\n- one\n- two\n- three\n- four\n- five\n'
+                '- six\n\n## Friends & Family\n')
+        self._family(tom_body=body)
+        result = self._run(linked=False)
+        messages = result['messages']
+        self.assertTrue(any('## Research Notes has 6 lines' in m and 'leaves 2 off' in m
+                            for m in messages), messages)
+
+    def test_the_workbench_shows_the_profiles_open_questions(self):
+        body = '# Thomas\n\n## Open Questions\n- Where did he die?\n\n## Friends & Family\n'
+        self._family(tom_body=body)
+        self._run(linked=True, workbench=True)
+        self.assertIn('Where did he die?', self._read(f'persons/{TOM}.html'))
 
     def test_no_notes_section_means_no_foot(self):
         self._family(tom_body='# Thomas\n\n## Research Notes\n\n## Friends & Family\n')

@@ -46,7 +46,7 @@ class AgeBetweenTests(unittest.TestCase):
 
     def test_age_phrase(self):
         self.assertEqual(_lib.age_phrase((0, 0)), 'under a year old')
-        self.assertEqual(_lib.age_phrase((0, 1)), 'not yet 2')
+        self.assertEqual(_lib.age_phrase((0, 1)), 'under 2')
         self.assertEqual(_lib.age_phrase((6, 6)), '6')
         self.assertEqual(_lib.age_phrase((5, 6)), '5 or 6')
 

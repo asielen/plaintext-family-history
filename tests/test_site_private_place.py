@@ -193,7 +193,7 @@ class SharedSitePagesTests(_Built):
         self.assertTown(page, 'Living in ')   # words and id: the id decides
         self.assertTown(page, 'Died in ')
         self.assertTown(page, 'Edith Hartley</a> born in ')   # his daughter's birth
-        self.assertTown(page, 'Funeral of Thomas Hartley</a> in ')   # an event line
+        self.assertTown(page, 'Funeral</a> in ')   # an event line, on his own page
 
     def test_the_where_they_lived_list_names_the_town_as_one_place(self) -> None:
         # The house is the town on the shared site, so his records at the
@@ -208,9 +208,12 @@ class SharedSitePagesTests(_Built):
         self.assertRegex(strip, FAIRVIEW_LINK)
         # 1866 to 1880 at the house and the town is one span; the death in
         # 1901 is 21 years on, so it is a mark of its own (the span rule).
+        # A box holds only the lines that happened there, so the 1872 tie
+        # (no place) and the burial at the sealed farm sit between boxes,
+        # each box with the years of its own lines.
         self.assertEqual(re.findall(r'class="tl-place-years">([^<]+)<', strip),
-                         ['1866 to 80', '1901'])
-        self.assertEqual(len(re.findall(FAIRVIEW_LINK, strip)), 2)
+                         ['1866', '1872 to 80', '1901', '1901'])
+        self.assertEqual(len(re.findall(FAIRVIEW_LINK, strip)), 4)
 
     def test_a_link_in_the_biography_names_the_town(self) -> None:
         self.assertTown(self.page(f'persons/{THOMAS}.html'), 'He kept the house at ')

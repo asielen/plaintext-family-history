@@ -6076,7 +6076,8 @@ def _shown_line(e: dict) -> tuple:
     # Hartley born ..." and "Thomas E. Hartley born ..." say the same thing.
     sentence = e['value_key'] if e.get('value_key') is not None else e.get('value')
     return (e.get('kind'), words(e.get('mark')), words(e.get('date')), words(e.get('type_word')),
-            words(sentence), '' if e.get('place_redundant') else words(e.get('place')),
+            words(sentence), '' if e.get('place_redundant') else words(
+                f"{e.get('place_prep') or ''} {e.get('place_short') or e.get('place') or ''}"),
             words(e.get('age_text')), listen, unconfirmed,
             words(e.get('parked')) if unconfirmed else '',
             e.get('confidence') == 'low' and not unconfirmed)
@@ -6195,6 +6196,10 @@ _KIND_WORDS = {
     'burial': ('buried', 'burial', 'interred'), 'cremation': ('cremated', 'cremation'),
     'marriage': ('married', 'marriage', 'wed'),
     'residence': ('lived', 'living', 'lives', 'resided', 'residing', 'resident', 'residence'),
+    'relationship': ('child', 'son', 'daughter', 'parent', 'parents', 'father', 'mother',
+                     'husband', 'wife', 'spouse', 'brother', 'sister', 'sibling', 'stepson',
+                     'stepdaughter', 'stepchild', 'stepfather', 'stepmother', 'biological',
+                     'relationship', 'relation', 'related'),
 }
 
 
@@ -6219,20 +6224,54 @@ _TIE_PHRASE_RE = re.compile(
     r'\s*(?:\([^)]*\))?\s*\.?\s*$', re.IGNORECASE)
 
 
-def tie_phrase(value: str | None, subtype: str | None) -> str:
-    """How two people knew each other, for one of them: "fellow lodge
-    member" from a record worded "A and B were fellow lodge members
-    (associates)", else the tie's own word ("associate", "friend",
-    "neighbor")."""
+# Words that carry a phrase on past its noun ("witnesses AT the wedding",
+# "partners IN the Fairview mill"): such a phrase cannot take "of Charley
+# Layng" after it without turning its meaning round.
+_TIE_QUALIFIER_RE = re.compile(
+    r'\b(?:at|in|on|of|for|with|from|during|by|to|near|under|since|until)\b', re.IGNORECASE)
+
+
+def _singular_word(word: str) -> str:
+    """One of them is a member, not "members"; a witness, not "witnesses"."""
+    if re.search(r'(ss|sh|ch|x)es$', word):
+        return word[:-2]
+    if re.search(r'[a-z]s$', word) and not re.search(r'(ss|us|is)$', word):
+        return word[:-1]
+    return word
+
+
+def tie_words(value: str | None, subtype: str | None, *, years=()) -> tuple[str, str]:
+    """How two people knew each other, for one of them, and the joiner that
+    puts the other's name after it, from a record worded "A and B were
+    fellow lodge members (associates)": ('fellow lodge member', ' of '),
+    read "Fellow lodge member of Charley Layng". A phrase that carries on
+    past its noun keeps its words and takes the name after a comma: "A and
+    B were both witnesses at the wedding" gives ('witness at the wedding',
+    ', with '), never "Witnesses at the wedding of Charley Layng". A year in
+    `years` (the line's own date) is left out of the words. With no phrase,
+    the tie's own word: ('neighbor', ' of ')."""
     m = _TIE_PHRASE_RE.match(' '.join(str(value or '').split()))
     if m:
         words = m.group('phrase').strip()
-        # One of them is a member, not "members": the last word singular.
-        if re.search(r'[a-z]s$', words) and not re.search(r'(ss|us|is)$', words):
-            words = words[:-1]
+        for y in years:
+            words = re.sub(rf'\s*\b(?:in|from|since|during|about|circa)?\s*\b{int(y)}s?\b',
+                           '', words, flags=re.IGNORECASE).strip()
+        words = re.sub(r'\s+(?:in|from|since|during|about|circa)$', '', words).strip(' ,')
         if words and len(words) <= 60:
-            return words[:1].lower() + words[1:]
-    return str(subtype or 'associate').strip().lower() or 'associate'
+            q = _TIE_QUALIFIER_RE.search(words)
+            head, rest = (words[:q.start()].rstrip(), words[q.start():]) if q else (words, '')
+            parts = head.split()
+            if parts:
+                parts[-1] = _singular_word(parts[-1])
+                head = ' '.join(parts)
+            words = head + (' ' + rest if rest else '')
+            return words[:1].lower() + words[1:], (', with ' if rest else ' of ')
+    return (str(subtype or 'associate').strip().lower() or 'associate'), ' of '
+
+
+def tie_phrase(value: str | None, subtype: str | None) -> str:
+    """The words of `tie_words` alone: "fellow lodge member"."""
+    return tie_words(value, subtype)[0]
 
 
 # "lived at 214 North 5th Street from about 1885": the address the record
@@ -6258,6 +6297,38 @@ def lived_at_words(value: str | None) -> tuple[str, str] | None:
     return m.group('prep').lower(), where
 
 
+# Words an old template used in tags: for the state of the research, which
+# a relative would read as a fact about the person (SPEC §9).
+_STATUS_TAGS = frozenset((
+    'brick-wall', 'brickwall', 'priority', 'high-priority', 'low-priority', 'todo', 'to-do',
+    'needs-review', 'needs-research', 'needs-work', 'needs-source', 'needs-sources',
+    'review', 'research', 'in-progress', 'wip', 'done', 'verified', 'unverified',
+    'follow-up', 'followup', 'check', 'unsourced', 'incomplete', 'stub'))
+
+
+def _same_town_words(written: str, registered: str) -> bool:
+    """True when a record's first place words name the registered town
+    itself, as "Fairview", "Fairview City", "City of Fairview" or "Fairview
+    Township" do; "Fairview Cemetery" names somewhere in it."""
+    w = ' '.join(str(written).lower().replace('.', ' ').split())
+    r = ' '.join(str(registered).lower().replace('.', ' ').split())
+    if not r:
+        return False
+    suffix = r'(?:city|town|township|twp|village|borough|county|co)'
+    return re.fullmatch(rf'(?:(?:city|town|village|borough)\s+of\s+)?{re.escape(r)}(?:\s+{suffix})?',
+                        w) is not None
+
+
+def _is_status_tag(tag: str) -> bool:
+    """True for a tag that reads as research status, not a fact about the
+    person: a known workflow word ("todo", "priority"), or lower-case words
+    joined by hyphens ("brick-wall", "needs-review"), the way the old
+    template wrote them. "Civil War veteran" and "Railroad worker" are not."""
+    t = str(tag).strip()
+    return (t.lower() in _STATUS_TAGS
+            or re.fullmatch(r'[a-z]+(?:-[a-z]+)+', t) is not None)
+
+
 def _tag_slug(tag: str) -> str:
     """A tag's page name: "Civil War veteran" is `civil-war-veteran`.
     Letters of any alphabet are kept, so "Weteran wojny" keeps its
@@ -6267,24 +6338,61 @@ def _tag_slug(tag: str) -> str:
 
 def timeline_periods(entries: list[dict], spans: list[dict]) -> list[dict]:
     """The timeline's lines beside where the person was living (decision
-    2): one period per place of the strip (`spans`: {'lo', 'hi', ...},
-    oldest first), each holding the lines from its first year until the
-    next place begins, the last until the end. Lines before the first place
-    form a period of their own with no place. `entries` carry a `year`
-    (None for an undated line, which no period holds). With no places, one
-    period holds every dated line.
+    2). A line sits in a place's box only when it happened there: its
+    `place_key` is the place's `key` and its `year` falls within the
+    place's years (`spans`: {'key', 'lo', 'hi', ...}, oldest first), so a
+    place's box ends with its last record there, not where the next place
+    begins. Lines that follow one another in one place share a box; a line
+    with another place, or none, sits outside every box. A place with no
+    line of its own (a census that makes no line) is an empty box where
+    its years fall. `entries` carry a `year`, None for an undated line,
+    which no period holds. With no places, one period holds every line.
 
-    Returns [{'span': the span dict or None, 'entries': [...]}]."""
+    Returns [{'span': the span dict or None, 'lo', 'hi': the box's years
+    (None outside a place), 'entries': [...]}]."""
     dated = [e for e in entries if e.get('year') is not None]
     if not spans:
-        return [{'span': None, 'entries': dated}] if dated else []
-    starts = [s['lo'] for s in spans]
-    lead = [e for e in dated if e['year'] < starts[0]]
-    out = [{'span': None, 'entries': lead}] if lead else []
+        return [{'span': None, 'lo': None, 'hi': None, 'entries': dated}] if dated else []
+    out: list[dict] = []
+    used: set[int] = set()
+    for e in dated:
+        span = next((i for i, s in enumerate(spans)
+                     if e.get('place_key') is not None and s.get('key') == e.get('place_key')
+                     and s['lo'] <= e['year'] <= s['hi']), None)
+        if span is not None:
+            used.add(span)
+        if out and out[-1]['_i'] == span:
+            out[-1]['entries'].append(e)
+        else:
+            out.append({'_i': span, 'span': spans[span] if span is not None else None,
+                        'entries': [e]})
     for i, s in enumerate(spans):
-        end = starts[i + 1] if i + 1 < len(spans) else None
-        out.append({'span': s, 'entries': [
-            e for e in dated if e['year'] >= s['lo'] and (end is None or e['year'] < end)]})
+        if i in used:
+            continue
+        at = next((n for n, p in enumerate(out)
+                   if (p['entries'][0]['year'] if p['entries'] else spans[p['_i']]['lo'])
+                   >= s['lo']), len(out))
+        out.insert(at, {'_i': i, 'span': s, 'entries': []})
+    # A place the lines leave and come back to is a box each time, each
+    # with the years of its own lines: the first from the place's first
+    # year, the last to its last, so "1871 to 80" and "1885", not the
+    # whole span twice.
+    boxes: dict[int, list[dict]] = {}
+    for p in out:
+        if p['_i'] is not None:
+            boxes.setdefault(p['_i'], []).append(p)
+    for i, group in boxes.items():
+        s = spans[i]
+        for n, p in enumerate(group):
+            if len(group) == 1:
+                p['lo'], p['hi'] = s['lo'], s['hi']
+                continue
+            years = [e['year'] for e in p['entries']] or [s['lo']]
+            p['lo'] = s['lo'] if n == 0 else min(years)
+            p['hi'] = s['hi'] if n == len(group) - 1 else max(years)
+    for p in out:
+        if p.pop('_i') is None:
+            p['lo'] = p['hi'] = None
     return out
 
 
@@ -6362,6 +6470,125 @@ def _set_aside_opening_name(text: str, names_by_person: dict[str, list[str]]
     pid, end = found[0]
     start = len(text) - len(text.lstrip())
     return f'\x00{pid}\x00' + text[end:], pid, text[start:end]
+
+
+# The roles a marriage record gives one of the couple.
+_SPOUSE_ROLES = frozenset(('', 'subject', 'spouse', 'bride', 'groom', 'husband', 'wife'))
+
+_TITLE_LEAD_RE = re.compile(r'(?:Mr|Mrs|Miss|Ms|Dr|Rev|Capt|Col|Sgt|Lt)\.?\s+')
+_MONTH_WORD = (r'(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|'
+               r'Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?')
+
+
+def _own_date_re(date_edtf) -> re.Pattern | None:
+    """The line's own date as a record may write it, by its year: "2 March
+    1948", "March 2, 1948", "Feb/Mar 1871", "1977", with a comma or "on"/"in"
+    before it. Only as exactly as the line's date says it: a line dated
+    1899 takes a bare "1899" off, never "9 September 1899", whose day the
+    line does not show."""
+    raw = str(date_edtf or '')
+    years = sorted(set(re.findall(r'\d{4}', raw)))
+    if not years:
+        return None
+    has_month = re.search(r'\d{4}-\d{2}', raw) is not None
+    has_day = re.search(r'\d{4}-\d{2}-\d{2}', raw) is not None
+    if has_day:
+        month = (rf'(?:\d{{1,2}}\s+)?{_MONTH_WORD}(?:\s*(?:/|or|-|to)\s*{_MONTH_WORD})?'
+                 rf'(?:\s+\d{{1,2}})?,?\s+')
+    elif has_month:
+        month = rf'{_MONTH_WORD}(?:\s*(?:/|or|-|to)\s*{_MONTH_WORD})?,?\s+'
+    else:
+        month = None
+    year = '|'.join(years)
+    lead = f'(?:{month})?' if month else ''
+    # A line dated "about 1840" shows "about"; the record's own "about
+    # 1840" or "circa 1840" says the same and goes with it.
+    if '~' in raw:
+        lead = r'(?:(?:about|abt\.?|circa|ca\.|c\.|around)\s+)?' + lead
+    return re.compile(rf'(?:,\s*|\s+(?:on|in|of)\s+|\s+)?\b{lead}(?:{year})\b(?!\s*(?:census|roster))',
+                      re.IGNORECASE)
+
+
+# A date the record qualifies ("before 1900", "about 1885") says something
+# the line's own date may not, so it stays.
+_DATE_QUALIFIER_BEFORE_RE = re.compile(
+    r'\b(?:before|after|by|until|till|since|from|around|about|abt\.?|circa|ca?\.|c|between|'
+    r'and|or|to|through|than)\s*$', re.IGNORECASE)
+
+
+def _strip_own_date(seg: str, pattern: re.Pattern) -> str:
+    """`seg` with the line's own date taken out wherever the record does not
+    qualify it."""
+    def drop(m: re.Match) -> str:
+        before = seg[:m.start()]
+        if _DATE_QUALIFIER_BEFORE_RE.search(before):
+            return m.group()
+        # The rest of a fuller date than the line shows ("5 July" before
+        # 1891 on a line dated 1891): the whole date stays.
+        if re.search(rf'(?:\b{_MONTH_WORD}\.?|\b\d{{1,2}}),?\s*$', before, re.IGNORECASE):
+            return m.group()
+        return ''
+    return pattern.sub(drop, seg)
+
+
+def strip_own_words(text: str, names, date_edtf) -> str:
+    """A record's sentence as one of the person's own timeline lines shows
+    it (plan A1): without the person's name it opens with ("Louisa May
+    Hartley died ..." reads "Died ..."), a title before it ("Mrs.") and a
+    description set off by commas after it ("Thomas Hartley, clerk of the
+    district court, spent a week hunting" reads "Spent a week hunting"),
+    and without the line's own date, which sits beside it ("died 2 March
+    1948 at her home" reads "died at her home"), then with a capital first
+    letter. A date inside brackets ("(1882 roster)") is the record's name
+    for itself and stays. `text` is HTML; a link's words are never cut. A
+    sentence that would be left with nothing keeps its words."""
+    original = text
+    lead = _TITLE_LEAD_RE.match(text)
+    body = text[lead.end():] if lead else text
+    end = _opening_name(body, list(names))
+    if end is not None:
+        rest = body[end:]
+        nxt = re.match(r'\s*(?:and|&)\b', rest)
+        if nxt is None:
+            # "Thomas Hartley, clerk of the district court, spent ...": the
+            # words between the commas describe him; the verb after them is
+            # the line.
+            appos = re.match(r'\s*,\s*([^,<>]{1,60}?),\s*(?=[a-z])', rest)
+            if appos and not re.match(r'\s*,\s*[a-z]+ed\b', rest):
+                rest = rest[appos.end():]
+            text = re.sub(r'^\s*[,:;\-–—]?\s*', '', rest)
+            # "was enslaved by", "was born": the line reads verb first.
+            text = re.sub(r'^(?:was|were)\s+(?=(?:\w+ed|born|buried|sold|held|taken|known)\b)',
+                          '', text, flags=re.IGNORECASE)
+    pattern = _own_date_re(date_edtf)
+    if pattern is not None:
+        parts = re.split(r'(<a\b.*?</a>|<[^>]+>)', text, flags=re.S)
+        depth = 0
+        for i, part in enumerate(parts):
+            if i % 2:
+                continue
+            out, last = [], 0
+            for m in re.finditer(r'[()]', part):
+                seg = part[last:m.start()]
+                out.append(_strip_own_date(seg, pattern) if depth == 0 else seg)
+                out.append(m.group())
+                depth = max(0, depth + (1 if m.group() == '(' else -1))
+                last = m.end()
+            seg = part[last:]
+            out.append(_strip_own_date(seg, pattern) if depth == 0 else seg)
+            parts[i] = ''.join(out)
+        text = ''.join(parts)
+        text = re.sub(r'\s+([,.;])', r'\1', text)
+        text = re.sub(r',\s*,', ',', text)
+        # Loose punctuation at either end, never the ";" that closes an
+        # escaped character ("&gt;").
+        text = re.sub(r'^[\s,;:]+', '', text)
+        text = re.sub(r'(&#?\w+;)?[\s,;:]*$', lambda m: m.group(1) or '', text, count=1)
+        text = re.sub(r'\(\s*\)', '', text)
+        text = re.sub(r'\s{2,}', ' ', text).strip()
+    if not re.sub(r'<[^>]+>', '', text).strip():
+        return original
+    return text[:1].upper() + text[1:] if text[:1].islower() else text
 
 
 def _drop_type_lead(value: str, claim_type) -> str:
@@ -7932,6 +8159,7 @@ class _SiteBuilder:
         self._place_tally: dict[str, tuple[set[str], set[str]]] = {}
         # `_person_place_spans`'s memo: (p-id, fold addresses) -> spans.
         self._place_spans_cache: dict[tuple[str, bool], list[dict]] = {}
+        self._place_parents: set[str] | None = None
         # `_search_organizations`'s memo, read by the place pages and the search file.
         self._organizations_cache: list[dict] | None = None
         self._index_entries: dict | None = None   # `_search_entries`, once per build
@@ -11542,24 +11770,25 @@ class _SiteBuilder:
         timeline = self._person_timeline(pid, page_dir, {r['audio_id'] for r in recordings})
         # Undated lines leave the timeline (plan A4): the family sentences
         # at the top already name the parents and children they carried.
-        # A tie the family sentences never say ("enslaved by", an
-        # employer) is a fact found nowhere else on the page, so it stays,
-        # under "Undated". The workbench keeps every undated line there, for
-        # its edit links.
+        # Any other undated fact (an occupation, "enslaved by", "raised her
+        # stepson Warren as her own") is found nowhere else on the page, so
+        # it is listed under the timeline. The workbench keeps every undated
+        # line, under "Undated", for its edit links.
         undated = [e for g in timeline if g['decade'] is None for e in g['entries']]
         timeline = [g for g in timeline if g['decade'] is not None]
         if not self.workbench:
+            # Outside the workbench an undated fact is not lost: it is listed
+            # under the timeline, "Also recorded, with no date", unless it is
+            # a family tie the family sentences already say in full.
             undated = [e for e in undated
-                       if e.get('kind') == 'own' and e.get('type') == 'relationship'
-                       and not e.get('family_tie')]
+                       if not _only_a_family_tie(e) or not e.get('composed')]
         # Where the person lived: the place strip beside the timeline.
         lived = self._person_places_lived(pid, page_dir)
         # Children and Lived in join Key facts after the marriage, before
         # the death (plan H).
         at = next((i for i, r in enumerate(summary)
                    if r['label'] in (_VITAL_LABELS['death'], _VITAL_LABELS['burial'])), len(summary))
-        summary[at:at] = self._family_fact_rows(
-            pid, self._person_places_lived(pid, page_dir, resting=False), page_dir)
+        summary[at:at] = self._family_fact_rows(pid, lived, page_dir)
         # The stories and photographs the page shows (none takes a footnote).
         written_stories = [
             dict(link, years=_story_years(self._story_views()[slug]['date']))
@@ -11591,9 +11820,9 @@ class _SiteBuilder:
             timeline = []
             undated = []
         periods = [{'place': p['span']['short'] if p['span'] else None,
-                    'years': p['span']['years'] if p['span'] else '',
-                    'lo': p['span']['lo'] if p['span'] else None,
-                    'hi': p['span']['hi'] if p['span'] else None,
+                    'years': place_span_years(p['lo'], p['hi']) if p['span'] else '',
+                    'lo': p['lo'],
+                    'hi': p['hi'],
                     'entries': p['entries']}
                    for p in timeline_periods([e for g in timeline for e in g['entries']],
                                              lived)]
@@ -11706,6 +11935,9 @@ class _SiteBuilder:
             'research_items': research_items[:_NOTE_ITEMS_MAX],
             'question_items': question_items[:_NOTE_ITEMS_MAX],
             'questions_more': self._person_questions_more(pid, len(question_items[:_NOTE_ITEMS_MAX])),
+            # The workbench shows every line of the profile's own Open
+            # Questions, for the owner at work.
+            'question_items_all': question_items if self.workbench else [],
             # Workbench-only per-entry views of the same two append-logs:
             # one edit button per entry (empty lists in standalone builds).
             'stories_entries': [{'html': self._markup(e['html']), 'raw': e['raw']}
@@ -12758,7 +12990,8 @@ class _SiteBuilder:
                 }
                 if t == 'marriage':
                     # Married names the husband or wife and links the
-                    # wedding's page when there is one (plan H).
+                    # wedding's page when there is one (plan H), one row per
+                    # marriage, oldest first (`_marriage_rows`).
                     row_out['spouse'], row_out['event'] = self._married_fact_parts(pid, r, page_dir)
                 if self.workbench:
                     # The wireframe puts an edit affordance on EVERY summary
@@ -12776,6 +13009,9 @@ class _SiteBuilder:
                         'place_id_raw': fmt_id_display(r['place_id']) if r['place_id'] else '',
                         'persons_ids': claim_persons.get(r['id'], ''),
                     })
+                if t == 'marriage':
+                    summary.extend(self._marriage_rows(pid, row_out, page_dir))
+                    continue
                 summary.append(row_out)
         # Workbench only (owner decision 2026-07-10, plan 17 BUILD §2.2/§8.3): a
         # provisional birth/death - the unsourced `birth:`/`death:` frontmatter
@@ -12831,6 +13067,50 @@ class _SiteBuilder:
             summary.sort(key=lambda row: order.get(row['label'], 99))
         return summary
 
+    def _spouse_key(self, pid: str, claim_id) -> frozenset:
+        """Whom a marriage record marries the person to: the other people
+        it names as husband, wife or one of the couple."""
+        return frozenset(
+            normalize_id(str(x['person_id'])) for x in self.conn.execute(
+                'SELECT person_id, role FROM claim_persons WHERE claim_id = ?', (claim_id,))
+            if normalize_id(str(x['person_id'])) != pid
+            and str(x['role'] or '').strip().lower() in _SPOUSE_ROLES)
+
+    def _marriage_groups(self, pid: str) -> list[list]:
+        """The person's accepted marriage records (`_person_vital_rows`), one
+        list per marriage (records naming the same husband or wife), the
+        earliest marriage first, undated last."""
+        groups: dict[frozenset, list] = {}
+        for r in self._person_vital_rows(pid):
+            if r['type'] == 'marriage':
+                groups.setdefault(self._spouse_key(pid, r['id']), []).append(r)
+        return sorted(groups.values(), key=lambda g: (
+            min((str(r['date_min'] or '') for r in g if r['date_min']), default='9999'),
+            min(str(r['id']) for r in g)))
+
+    def _marriage_rows(self, pid: str, base: dict, page_dir: Path) -> list[dict]:
+        """One Married key fact per marriage (`_marriage_groups`), each
+        naming the husband or wife with the date, place and wedding page of
+        that marriage's best record, and resting on that marriage's records
+        alone (`group_ids`), so a second marriage never reads as a version
+        of the first."""
+        rows = []
+        for n, group in enumerate(self._marriage_groups(pid)):
+            g = sorted(group, key=self._vital_order(group))[0]
+            row = dict(base, value=self._vital_when(g),
+                       place=self._place_html(g['place_text'], g['place_id'], page_dir),
+                       confidence=g['confidence'] or '', vital=g,
+                       group_ids=[x['id'] for x in group],
+                       fact_key='marriage' if n == 0 else f'marriage-{n + 1}')
+            row['spouse'], row['event'] = self._married_fact_parts(pid, g, page_dir)
+            if self.workbench:
+                row.update({'claim_id': fmt_id_display(g['id']), 'value_raw': g['value'] or '',
+                            'date_raw': g['date_edtf'] or '',
+                            'place_text_raw': self._place_label(g['place_text'], g['place_id']),
+                            'place_id_raw': fmt_id_display(g['place_id']) if g['place_id'] else ''})
+            rows.append(row)
+        return rows or [base]
+
     def _married_fact_parts(self, pid: str, r, page_dir: Path) -> tuple:
         """(spouse, event) for the Married key fact: the other person the
         picked marriage record marries the person to, linked, and the
@@ -12870,9 +13150,33 @@ class _SiteBuilder:
         family = self._close_family(pid)
         kids = [o for o, t in family.items() if t['kind'] == 'child' and t['nature'] != 'step']
         if kids:
-            names = [self._person_link(k, page_dir) for k in self._by_life(kids)]
+            # By marriage when the children have more than one other
+            # parent the page names: "4 · with Arthur Penrose: Paul, Mary
+            # Ann and James; with Harold Lindqvist: Joan".
+            groups: dict[str, list[str]] = {}
+            for k in self._by_life(kids):
+                # The child's other parent by birth: a stepmother who
+                # raised him is not whom he was born to.
+                others = [normalize_id(str(x['other_id'])) for x in self.conn.execute(
+                    "SELECT DISTINCT r.other_id FROM relationships r "
+                    "LEFT JOIN claims c ON c.id = r.claim_id "
+                    "WHERE r.person_id = ? AND r.rel = 'parent' "
+                    "AND LOWER(COALESCE(c.subtype, '')) NOT IN ('step', 'foster', 'adoptive') "
+                    "ORDER BY r.other_id", (k,))
+                    if normalize_id(str(x['other_id'])) != pid]
+                others = [o for o in others if o in self.person_meta and (
+                    self.linked or not self._person_is_redacted(self.person_meta[o]))]
+                groups.setdefault(others[0] if len(others) == 1 else '', []).append(k)
+            if len(groups) > 1:
+                # Dict order is the order of each group's eldest child.
+                parts = [(f'with {self._person_link(o, page_dir)}: ' if o else '')
+                         + _and_list([self._person_link(k, page_dir) for k in ks])
+                         for o, ks in groups.items()]
+                words = '; '.join(parts)
+            else:
+                words = _and_list([self._person_link(k, page_dir) for k in self._by_life(kids)])
             rows.append({'label': 'Children', 'fact': 'children',
-                         'value': self._markup(f'{len(kids)} · {_and_list(names)}'),
+                         'value': self._markup(f'{len(kids)} · {words}'),
                          'place': '', 'source_html': '', 'missing': False, 'provisional': False})
         places: list = []
         last = None
@@ -13107,12 +13411,20 @@ class _SiteBuilder:
         for row in vital_rows:
             picked_row = row.pop('vital')
             ftype = picked_row['type']
-            picked = next((rec for rec in accepted.get(ftype, [])
-                           if rec['id'] == picked_row['id']),
+            these = accepted.get(ftype, [])
+            aside = set_aside.get(ftype, [])
+            group = row.pop('group_ids', None)
+            if group is not None:
+                # One marriage of several: its own records, and only a
+                # version set aside that marries the person to the same one.
+                these = [rec for rec in these if rec['id'] in group]
+                spouse = self._spouse_key(pid, picked_row['id'])
+                aside = [rec for rec in aside if self._spouse_key(pid, rec['id']) == spouse]
+            fkey = row.pop('fact_key', None) or ftype
+            picked = next((rec for rec in these if rec['id'] == picked_row['id']),
                           None) or self._certainty_record(picked_row)
-            found = fact_certainty(self.conn, picked, accepted.get(ftype, []),
-                                   set_aside.get(ftype, []))
-            row['fact'] = ftype
+            found = fact_certainty(self.conn, picked, these, aside)
+            row['fact'] = fkey
             cites: list[str] = []
             for rec in found['agreeing']:
                 cite = self._cite_claim(rec['id'], rec['source_id'], page_dir)
@@ -13121,13 +13433,15 @@ class _SiteBuilder:
             html_out = '<sup class="fn-sep">,</sup>'.join(cites)
             word = _FACT_WORDS.get(found['level'])
             if word:
-                note = self._fact_note(ftype, row['label'], picked, found, page_dir)
+                note = self._fact_note(fkey, row['label'], picked, found, page_dir)
                 notes.append(note)
                 html_out += (f' <a class="fact-word fact-word-{found["level"]}" '
                              f'href="#{note["id"]}" data-fact-note="{note["id"]}">{word}</a>')
             row['source_html'] = self._markup(html_out)
         for row in summary:
             row.pop('vital', None)
+            row.pop('group_ids', None)
+            row.pop('fact_key', None)
         return notes
 
     def _fact_note(self, ftype: str, label: str, picked: dict, found: dict,
@@ -13865,6 +14179,15 @@ class _SiteBuilder:
         note_lists = tuple(
             [self._markup(_inline_html(item, render)) for item in _note_items(text)]
             for text in (research, open_qs))
+        if not self.workbench and problem is None:
+            # The foot shows four lines of each (plan I); say what it left
+            # off, so the owner can trim the section or accept it.
+            for heading, items in zip(('Research Notes', 'Open Questions'), note_lists):
+                if len(items) > _NOTE_ITEMS_MAX:
+                    left = len(items) - _NOTE_ITEMS_MAX
+                    self.messages.append(
+                        f'{row["path"]}: ## {heading} has {len(items)} lines; the person '
+                        f'page shows the first {_NOTE_ITEMS_MAX} and leaves {left} off the page.')
         if problem is not None:
             self.messages.append(
                 f'WARNING: a draft marker in {row["path"]} is damaged ({problem}) - '
@@ -14224,7 +14547,7 @@ class _SiteBuilder:
         # Cole". A record the rules do not cover keeps its own words.
         composed = (None if (not self.linked and self._claim_unworded(r['id']))
                     else self._composed_line(pid, r, place_text, place_id, page_dir,
-                                             value_text))
+                                             value_text, own_birth))
         type_word = _timeline_type_word(r['type'], bool(mark))
         if composed is not None:
             value_html = self._markup(composed)
@@ -14243,12 +14566,34 @@ class _SiteBuilder:
                 text = str(value_html)
                 if text[:1].islower():
                     value_html = self._markup(text[:1].upper() + text[1:])
+            if not self.workbench:
+                # The record's words without the person's own name or the
+                # line's own date (plan A1); the workbench keeps them as
+                # written, beside its editing links.
+                value_html = self._markup(strip_own_words(
+                    str(value_html), self._names_written(pid), r['date_edtf']))
+        # The place a kept sentence does not name, the short way and with
+        # the word its kind takes: "Bookkeeper, Plains Junction Railroad in
+        # Fairview", never "at Fairview City, Breton, Kansas".
+        place_short = self._place_short_html(place_text, place_id, page_dir)
+        short_words = re.sub(r'<[^>]+>', '', str(place_short)).strip()
+        # Named as a place: after "in", "at" and the like, so "Met George
+        # Washington" does not stand for Washington, D.C.
+        names_place = bool(short_words) and re.search(
+            rf'(?:\b(?:in|at|near|to|from|of|into|outside)\s+|,\s*)'
+            rf'{re.escape(html.unescape(short_words))}\b',
+            html.unescape(re.sub(r'<[^>]+>', ' ', str(value_html))), re.IGNORECASE) is not None
         entries.append({
             'date': self._date_html(r['date_edtf']), 'type': r['type'],
             'type_word': type_word,
             'value': value_html,
             'place': self._place_html(place_text, place_id, page_dir),
-            'place_redundant': composed is not None or mention is not None or named_by_link,
+            'place_redundant': (composed is not None or mention is not None or named_by_link
+                                or names_place),
+            'place_short': place_short,
+            'place_prep': self._place_prep(place_id, place_text),
+            'place_key': self._strip_key(place_text, place_id),
+            'composed': composed is not None,
             'source_html': self._markup(self._cite_claim(r['id'], r['source_id'], page_dir)) if r['source_id'] else '',
             'status': r['status'], 'confidence': r['confidence'] or '',
             'unconfirmed': r['status'] == 'suggested',
@@ -14295,6 +14640,25 @@ class _SiteBuilder:
             self._recorded_names_memo[pid] = names
         return self._recorded_names_memo[pid]
 
+    def _names_written(self, pid: str) -> list[str]:
+        """The names a record may write the person by, for taking that name
+        off the front of a timeline line: their recorded names
+        (`_recorded_names`), and each with a husband's or wife's surname in
+        place of their own ("Louisa May Hartley" for Louisa May Denton,
+        married to Calvin Hartley), since an obituary writes a married name."""
+        names = list(self._recorded_names(pid))
+        spouses = [normalize_id(str(r['other_id'])) for r in self.conn.execute(
+            "SELECT DISTINCT other_id FROM relationships WHERE person_id = ? AND rel = 'spouse'",
+            (pid,))]
+        for other in spouses:
+            meta = self.person_meta.get(other)
+            surname = str(meta['name'] or '').split()[-1:] if meta is not None else []
+            for n in list(names):
+                words = n.split()
+                if surname and len(words) > 1 and words[-1] != surname[0]:
+                    names.append(' '.join(words[:-1] + surname))
+        return names
+
     def _timeline_people(self, claim_id) -> tuple:
         """Who a timeline line is about, and in what role: two lines that
         read alike but are about other people (two deaths one man reported
@@ -14311,6 +14675,12 @@ class _SiteBuilder:
         Cemetery", "Born in New York". An unregistered place is judged by
         its first part as written. Judged on the place this build shows, so
         a private house shown as its town reads "in" the town."""
+        # A record naming a cemetery or a church inside a registered town
+        # reads "at" that place, which is the name the line shows.
+        if place_id and place_text:
+            _, short = self._place_short_words(place_text, place_id)
+            if _AT_PLACE_NAME_RE.search(short):
+                return 'at'
         place_text, place_id = self._shared_place(place_text, place_id)
         meta = self.place_meta.get(normalize_id(str(place_id))) if place_id else None
         if meta is None:
@@ -14337,7 +14707,7 @@ class _SiteBuilder:
         return ((row['sex'] if row is not None else '') or '').strip().upper()
 
     def _composed_line(self, pid: str, r, place_text, place_id, page_dir: Path,
-                       value_text: str) -> str | None:
+                       value_text: str, own_birth: dict | None = None) -> str | None:
         """The words of one of the person's own timeline lines, composed
         from the record (plan A): its type, its people and their roles, its
         place. None when the rules below do not cover the record, and the
@@ -14349,7 +14719,9 @@ class _SiteBuilder:
         Everyone named is named through the page's link reader, so a person
         the build withholds reads as it does everywhere else."""
         ctype = str(r['type'] or '').strip().lower()
-        place = str(self._place_html(place_text, place_id, page_dir))
+        # The most exact place only ("in Fairview"): Key facts and the strip
+        # carry its county and state.
+        place = str(self._place_short_html(place_text, place_id, page_dir))
         prep = self._place_prep(place_id, place_text)
         people = [(normalize_id(str(x['person_id'])), str(x['role'] or '').strip().lower())
                   for x in self.conn.execute(
@@ -14422,6 +14794,13 @@ class _SiteBuilder:
             nature = (str(r['subtype'] or '').strip().lower() or None)
             if nature == 'biological':
                 nature = None
+            # A family tie whose record says more than the tie ("raised her
+            # stepson Warren as her own") keeps its words.
+            if by_rel and set(by_rel) <= {'child', 'parent', 'spouse', 'sibling'}:
+                names = [str((self.person_meta.get(p) or {'name': ''})['name'] or '')
+                         for p, _role in people]
+                if record_says_more(value_text, 'relationship', names=names):
+                    return None
             if set(by_rel) == {'child'} and len(by_rel['child']) == 1:
                 child = by_rel['child'][0]
                 word = _family_word_for('child', self._person_sex(child), nature)
@@ -14433,7 +14812,11 @@ class _SiteBuilder:
                                      company=[link(normalize_id(str(o))) for o in co])
             if set(by_rel) == {'parent'}:
                 parents = self._by_name(by_rel['parent'])
-                if nature is None:
+                # "Born to" only on the day of the birth: a census naming
+                # her parents in June 1880 makes her their daughter then,
+                # not born then (plan Decision 1).
+                if (nature is None and own_birth and r['date_edtf']
+                        and str(own_birth['date_edtf'] or '') == str(r['date_edtf'])):
                     return tie_line_html('born to', [link(p) for p in parents], joiner=' ')
                 word = _family_word_for('child', self._person_sex(pid), nature)
                 return tie_line_html(word, [link(p) for p in parents])
@@ -14446,8 +14829,9 @@ class _SiteBuilder:
                                      joiner=' ')
             if by_rel and set(by_rel) <= {'friend', 'associate', 'neighbor'}:
                 ties = [o for k in sorted(by_rel) for o in by_rel[k]]
-                return tie_line_html(tie_phrase(value_text, r['subtype'] or next(iter(by_rel))),
-                                     [link(o) for o in ties])
+                words, joiner = tie_words(value_text, r['subtype'] or next(iter(by_rel)),
+                                          years=self._claim_years(r['date_edtf'], None) or ())
+                return tie_line_html(words, [link(o) for o in ties], joiner=joiner)
             return None
         return None
 
@@ -14479,18 +14863,15 @@ class _SiteBuilder:
             return (int(str(date_min)[:4]),) * 2
         return None
 
-    def _person_places_lived(self, pid: str, page_dir: Path, *,
-                             resting: bool = True) -> list[dict]:
-        """Where the person lived, as the place strip beside the timeline
-        draws it: the marks and spans of `_person_place_spans`, oldest first,
-        each named the way the timeline names a place (a link only to a
-        place with a page). Without `resting`, the places of the person's
-        death, burial or cremation are left out: the Lived in fact should
-        not end in a cemetery.
+    def _person_places_lived(self, pid: str, page_dir: Path) -> list[dict]:
+        """Where the person lived, as the place strip beside the timeline and
+        the Lived in fact show it: the homes of `_person_place_spans`
+        (`homes`), oldest first, each named the way the timeline names a
+        place (a link only to a place with a page).
 
-        Returns [{'label' (Markup), 'years', 'lo', 'hi'}]."""
+        Returns [{'label' (Markup), 'short', 'key', 'years', 'lo', 'hi'}]."""
         out = []
-        for s in self._person_place_spans(pid, resting=resting):
+        for s in self._person_place_spans(pid, homes=True):
             text, lid = s['label']
             out.append({'label': self._place_html(text, lid, page_dir),
                         'short': self._place_short_html(text, lid, page_dir),
@@ -14499,23 +14880,60 @@ class _SiteBuilder:
                         'lo': s['lo'], 'hi': s['hi']})
         return out
 
+    def _strip_key(self, place_text, place_id) -> str | None:
+        """The key a timeline line's place has on the place strip, read as
+        `_person_place_spans` reads a record's: the place this build shows,
+        an address as its town, a registered place by its id, else its words
+        in lower case. None for no place."""
+        text, lid = self._shared_place(place_text, place_id)
+        lid = normalize_id(str(lid)) if lid else None
+        if not lid and not (text and str(text).strip()):
+            return None
+        if lid and lid in self.place_meta:
+            if self._place_parents is None:
+                self._place_parents = {normalize_id(str(m['within']))
+                                       for m in self.place_meta.values() if m['within']}
+            if lid not in self._place_parents:
+                within = normalize_id(str(self.place_meta[lid]['within'] or ''))
+                if within and within in self.place_meta:
+                    lid = within
+        return lid or ' '.join(str(text).lower().split())
+
+    def _place_short_words(self, place_text, place_id) -> tuple[str, str]:
+        """(the whole name, the short name) a line gives a place, as this
+        build shows it. A registered town goes by its registry name
+        ("Fairview", where a census wrote "Fairview City, Breton, Kansas"),
+        but a record that names somewhere inside it keeps its own first
+        words ("Fairview Cemetery", "St. Mark's Churchyard"), so two burials
+        in one town never read as one."""
+        place_text, place_id = self._shared_place(place_text, place_id)
+        label = _scrub_internal_encoding(self._place_label(place_text, place_id)) or ''
+        short = label.split(',')[0].strip() or label
+        if place_id and place_id in self.place_names:
+            reg = _scrub_internal_encoding(self.place_names[place_id]) or ''
+            reg_short = reg.split(',')[0].strip()
+            if reg_short and (not short or _same_town_words(short, reg_short)):
+                label, short = reg or label, reg_short
+        return label, short
+
     def _place_short_html(self, place_text, place_id, page_dir: Path):
         """A place by the first part of its name ("Easton" for "Easton,
         Washington County, New York"), linked to its page when it has one:
         the place strip and the "Lived in" fact, where the whole name would
         crowd the line."""
+        label, short = self._place_short_words(place_text, place_id)
         place_text, place_id = self._shared_place(place_text, place_id)
-        label = _scrub_internal_encoding(self._place_label(place_text, place_id)) or ''
-        short = label.split(',')[0].strip() or label
         if not short:
             return self._markup('')
         if place_id and place_id in self.place_pages:
             href = html.escape(_rel_href(self.places_dir / _page_filename(place_id), page_dir), quote=True)
-            return self._markup(f'<a href="{href}" title="{html.escape(label, quote=True)}">{_escape(short)}</a>')
+            # The whole name on hover, when the short one leaves some off.
+            tip = f' title="{html.escape(label, quote=True)}"' if short != label else ''
+            return self._markup(f'<a href="{href}"{tip}>{_escape(short)}</a>')
         return self._markup(_escape(short))
 
     def _person_place_spans(self, pid: str, fold_addresses: bool = True, *,
-                            resting: bool = True) -> list[dict]:
+                            homes: bool = False) -> list[dict]:
         """The marks and spans of `_lib.place_spans` (TOOLING §12, "Where
         they lived") for one person, oldest first. The person page's place
         strip and a place page's "Who was here, when" both read this, so the
@@ -14536,12 +14954,16 @@ class _SiteBuilder:
         address counts as the town it is in. An address's own page asks with
         it off, so the house's page can draw who lived at the house.
 
-        Without `resting`, a death, burial or cremation gives no mark (the
-        Lived in fact).
+        With `homes` (the person page's strip and its Lived in fact) only
+        the places the person lived count: a residence, a census, their
+        birth and their death, and a place whose other records run over more
+        than one year (an occupation from 1978 to 2012). A week's hunting
+        trip, a degree or a wedding alone is not a home, and a burial or
+        cremation never is.
 
         Returns [{'key', 'label' ((text, l-id)), 'lo', 'hi', 'count'}];
         `key` is the l-id when the place is registered. Memoized per build."""
-        memo_key = (pid, fold_addresses, resting)
+        memo_key = (pid, fold_addresses, homes)
         if memo_key in self._place_spans_cache:
             return self._place_spans_cache[memo_key]
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
@@ -14560,7 +14982,7 @@ class _SiteBuilder:
             if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
                                     or self._source_hard_restricted(r['source_id'])):
                 continue
-            if not resting and r['type'] in ('death', 'burial', 'cremation'):
+            if homes and r['type'] in ('burial', 'cremation'):
                 continue
             if r['type'] in _VITAL_LABELS or r['type'] == 'divorce':
                 if not claim_is_own_vital(self.conn, pid, r['id'], r['type'],
@@ -14586,7 +15008,20 @@ class _SiteBuilder:
             key = lid or ' '.join(str(text).lower().split())
             marks.append({'key': key, 'lo': years[0], 'hi': years[1],
                           'when': r['date_min'] or '',
+                          'home': r['type'] in ('residence', 'census', 'birth', 'death'),
                           'label': (None if lid != r['place_id'] else text, lid)})
+        if homes:
+            # A place counts when a record there is a home, or its records
+            # there run over more than one year.
+            keep = set()
+            for k in {m['key'] for m in marks}:
+                here = [m for m in marks if m['key'] == k]
+                if (any(m['home'] for m in here)
+                        or max(m['hi'] for m in here) > min(m['lo'] for m in here)):
+                    keep.add(k)
+            marks = [m for m in marks if m['key'] in keep]
+        for m in marks:
+            m.pop('home', None)
         spans = place_spans(marks)
         self._place_spans_cache[memo_key] = spans
         return spans
@@ -14714,8 +15149,8 @@ class _SiteBuilder:
 
     def _family_entry(self, pid: str, ev: dict, page_dir: Path) -> dict:
         """One family row as a timeline entry: "Father Caleb Comstock Hartley
-        died in Easton", with "aged 5 or 6" (the person's age then) beside
-        it. The relative's name links to their page when there is one. A
+        died in Easton", with "Margaret was 5 or 6" (the person's age then)
+        beside it. The relative's name links to their page when there is one. A
         kind of happening with no verb of its own falls back to "Her father
         ... at Easton", the possessive from the person's recorded sex only
         (with none, the first word of their name, never a guess from the
@@ -14726,7 +15161,7 @@ class _SiteBuilder:
         first = ((row['name'] if row is not None else '') or fmt_id_display(pid)).split()[0]
         possessive = {'M': 'His', 'F': 'Her'}.get(sex, f"{first}'s")
         name = self._person_link(ev['relative_id'], page_dir)
-        place = str(self._place_html(ev['place_text'], ev['place_id'], page_dir))
+        place = str(self._place_short_html(ev['place_text'], ev['place_id'], page_dir))
         prep = self._place_prep(ev['place_id'], ev['place_text'])
         who = f'{_escape(_cap(str(ev["relation"])))} {name}'
         # Verb first and short, as the person's own lines (plan A): "Daughter
@@ -14741,12 +15176,15 @@ class _SiteBuilder:
         else:
             at = f' at {place}' if place else ''
             sentence = f'{_escape(possessive)} {_escape(ev["relation"])} {name}{at}'
+        # The age is the page's person's, never the relative's, so it says
+        # whose it is: "Terry was 53 or 54" beside "Father Harold Lindqvist
+        # died", where "aged 53 or 54" would read as Harold's age.
         age_text = ''
         if ev['age'] is not None:
-            phrase = age_phrase(ev['age'])
-            age_text = phrase if phrase.startswith('under') else f'aged {phrase}'
+            age_text = f'{_invite_name(str(row["name"] if row is not None else "") or "")} was {age_phrase(ev["age"])}'
         return {
             'kind': 'family', 'date': self._date_html(ev['date_edtf']), 'type': ev['type'],
+            'place_key': self._strip_key(ev['place_text'], ev['place_id']),
             'sentence': self._markup(sentence),
             'source_html': (self._markup(self._cite_claim(ev.get('claim_id'), ev['source_id'], page_dir))
                             if ev['source_id'] else ''),
@@ -14800,6 +15238,16 @@ class _SiteBuilder:
                 href = html.escape(_rel_href(self.events_dir / _page_filename(eid), page_dir), quote=True)
                 return f'<a href="{href}">Married {names}</a>{at}'
         if role == 'event':
+            # "Funeral of James Robert Bradford" on James's own page reads
+            # "Funeral": the page is his (plan A1).
+            title = str(view.title or '').strip()
+            for name in self._names_written(pid):
+                m = re.fullmatch(rf'(.+?)\s+(?:of|for)\s+{re.escape(name)}', title, re.IGNORECASE)
+                if m:
+                    href = html.escape(_rel_href(self.events_dir / _page_filename(eid), page_dir),
+                                       quote=True)
+                    link = f'<a href="{href}">{_escape(m.group(1))}</a>'
+                    break
             return f'{link}{at}'
         # "Attended the Hartley-Cole wedding": "the" when the title ends with
         # the kind of event it is, as a title like that names one of many.
@@ -14839,6 +15287,7 @@ class _SiteBuilder:
         mark = timeline_mark(event_kind=view.kind or '')
         return {
             'kind': 'event', 'date': self._date_html(ev['date_edtf']), 'type': ev['role'],
+            'place_key': self._strip_key(None, view.place) if view.place else None,
             'sentence': self._markup(sentence), 'source_html': self._markup(cites),
             'status': 'accepted', 'confidence': 'low' if all_low else '',
             'unconfirmed': False, 'parked': '', 'age_text': age,
@@ -19681,6 +20130,11 @@ class _SiteBuilder:
                 if ftype not in picked:
                     continue
                 records = accepted.get(ftype, [])
+                if ftype == 'marriage':
+                    # A second marriage is not a version of the first.
+                    spouse = self._spouse_key(pid, picked[ftype]['id'])
+                    records = [rec for rec in records
+                               if self._spouse_key(pid, rec['id']) == spouse]
                 pick = next((rec for rec in records if rec['id'] == picked[ftype]['id']), None)
                 if pick is None:
                     continue
@@ -24872,11 +25326,21 @@ class _SiteBuilder:
             raw = meta.get('tags')
             items = raw if isinstance(raw, list) else ([raw] if isinstance(raw, str) else [])
             seen: set[str] = set()
+            held: list[str] = []
             for t in items:
                 text = ' '.join(str(t).split()) if t is not None else ''
                 if text and text.lower() not in seen and _tag_slug(text):
                     seen.add(text.lower())
+                    if not self.workbench and _is_status_tag(text):
+                        held.append(text)
+                        continue
                     tags.append(text)
+            if held and row is not None:
+                # An old template put research status in tags:
+                # ("brick-wall"); a relative should not read it as a fact.
+                self.messages.append(
+                    f'{row["path"]}: tags {", ".join(held)} read as research status, so the '
+                    'family site leaves them off; they belong under ## Research Notes.')
             memo[pid] = tags
         return memo[pid]
 

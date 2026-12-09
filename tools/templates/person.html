@@ -42,7 +42,9 @@
   {% if person.tags %}
   {#- The owner's tags (SPEC §9), each opening the page of everyone who
       carries it. -#}
-  <ul class="tag-pills" aria-label="Tags">{% for t in person.tags %}<li class="tag-pill"><a href="{{ t.href }}">{{ t.text }}</a></li>{% endfor %}</ul>
+  {#- Six show; the rest open from "+N". -#}
+  <ul class="tag-pills" aria-label="Tags">{% for t in person.tags[:6] %}<li class="tag-pill"><a href="{{ t.href }}">{{ t.text }}</a></li>{% endfor %}
+    {%- if person.tags | length > 6 %}<li class="tag-more"><details><summary>+{{ person.tags | length - 6 }}<span class="visually-hidden"> more tags</span></summary><ul class="tag-pills">{% for t in person.tags[6:] %}<li class="tag-pill"><a href="{{ t.href }}">{{ t.text }}</a></li>{% endfor %}</ul></details></li>{% endif %}</ul>
   {% endif %}
   {% if person.summary_line %}<p class="person-summary">{{ person.summary_line }}</p>{% endif %}
   {% if person.kinship %}
@@ -214,13 +216,13 @@
   <li{% if cls %} class="{{ cls | join(' ') }}"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}<span class="tl-date">{{ e.date }}</span><span class="tl-what">
     {%- if e.kind == 'context' %}<span class="tl-label">Place history</span> {{ e.sentence }}
     {%- elif e.kind in ('event', 'family') %}{{ e.sentence }} {{ e.source_html }}
-    {%- else %}{% if e.type_word %}{{ e.type_word }}: {% endif %}{{ e.value }}{% if e.place and not e.place_redundant %} at {{ e.place }}{% endif %} {{ e.source_html }}{% endif %}
+    {%- else %}{% if e.type_word %}{{ e.type_word }}: {% endif %}{{ e.value }}{% if e.place_short and not e.place_redundant %} {{ e.place_prep }} {{ e.place_short }}{% endif %} {{ e.source_html }}{% endif %}
     {%- if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}
     {%- if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}
     {%- if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif -%}
   </span></li>
   {%- endmacro %}
-  {% if person.periods or person.undated %}<div class="timeline">{% endif %}
+  {% if person.periods or (workbench and person.undated) %}<div class="timeline">{% endif %}
   {% if person.periods %}
   <div class="life-tl{% if not person.lived %} life-tl-plain{% endif %}">
     {% for p in person.periods %}
@@ -241,10 +243,9 @@
   {% elif workbench %}
   <p class="empty">No dated events recorded yet.</p>
   {% endif %}
-  {% if person.undated %}
+  {% if workbench and person.undated %}
   {#- Undated: every undated line in the workbench, for its editing
-      links; elsewhere only a tie the family sentences never say ("enslaved
-      by"), which the page would otherwise not show at all. -#}
+      links. -#}
   <h3>Undated</h3>
   <ul class="tl">
     {%- for e in person.undated %}
@@ -252,11 +253,23 @@
     {%- endfor %}
   </ul>
   {% endif %}
-  {% if person.periods or person.undated %}</div>{% endif %}
+  {% if person.periods or (workbench and person.undated) %}</div>{% endif %}
+  {% if person.undated and not workbench %}
+  {#- Every other build: the undated facts the rest of the page does not
+      say (plan A4), in a plain list under the timeline, never in it. -#}
+  <h3 class="also-recorded-head">Also recorded, with no date</h3>
+  <ul class="also-recorded">
+    {%- for e in person.undated %}
+    <li>{% if e.type_word %}{{ e.type_word }}: {% endif %}{{ e.value }}{% if e.place_short and not e.place_redundant %} {{ e.place_prep }} {{ e.place_short }}{% endif %} {{ e.source_html }}
+      {%- if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif -%}
+    </li>
+    {%- endfor %}
+  </ul>
+  {% endif %}
   {#- One note under the timeline, saying only what the page shows. -#}
   {% if person.has_family_rows or person.lived %}
   <p class="note glance-note{% if person.has_family_rows %} timeline-legend{% endif %}">
-    {%- if person.has_family_rows %}The lighter lines are the family around {{ person.given }}: parents, brothers and sisters, husbands or wives, and children. Ages are worked out from the recorded dates, so "aged 5 or 6" means the records do not say which.{% endif %}
+    {%- if person.has_family_rows %}The lighter lines are the family around {{ person.given }}: parents, brothers and sisters, husbands or wives, and children. The ages are {{ person.given }}'s, worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
     {%- if person.lived %}{% if person.has_family_rows %} {% endif %}The places with their years are where the records place {{ person.given }}, worked out from censuses and other dated records.{% endif %}</p>
   {% endif %}
   {% if person.life_map %}
@@ -388,6 +401,10 @@
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
   {%- elif person.research_html %}<div class="prose">{{ person.research_html }}</div>{% endif %}
+  {% if person.question_items_all %}
+  <h2>Open questions</h2>
+  <ul class="wb-open-questions">{% for item in person.question_items_all %}<li>{{ item }}</li>{% endfor %}</ul>
+  {% endif %}
   {% if person.open_questions %}
   <h2>Question log</h2>
   {% for q in person.open_questions %}

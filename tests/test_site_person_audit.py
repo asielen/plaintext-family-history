@@ -1,0 +1,322 @@
+"""test_site_person_audit.py - a person page never says what its records do
+not (the audit of the person-words-facts build, 2026-12-09).
+
+Read on the example archive's shared site, as a relative reads it:
+
+- A family line's age is the page's person's, said so: "Terry was 53 or
+  54" beside "Father Harold Lindqvist died", never "aged 53 or 54", which
+  reads as Harold's age. A baby's age reads "under 2", not "not yet 2".
+- "Born to" only on a birth: a census naming Ethel's parents reads
+  "Daughter of Thomas Edward Hartley and Margaret A. Cole".
+- A line sits beside a place only when it happened there, and the places
+  beside the timeline and under Lived in are homes, not a hunting trip, a
+  degree or a cemetery.
+- A line that keeps its record's words drops the person's own name and the
+  line's own date, and names its place the short way, "in Fairview".
+- Key facts give one Married row per marriage, in date order, and the
+  children by marriage when there were several.
+"""
+from __future__ import annotations
+
+import html
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_site import _Base, site  # noqa: E402
+from example_site import example_site  # noqa: E402
+
+THOMAS, JAMES, ETHEL, FRANCES = 'p-de957bcda1', 'p-2b3c4d5e6f', 'p-c4b26bb4bc', 'p-83e768cacb'
+TERRY, HAROLD, JOAN, MARYANN = 'p-3676j3k7rk', 'p-rmmj9y23wm', 'p-0gzzc64207', 'p-8p7fdc9h7j'
+IDA, SUSAN, CALVIN, LOUISA = 'p-agg57k0gwy', 'p-f6atty1zaf', 'p-fa7541e871', 'p-nf819w33dy'
+CHARLEY = 'p-ajnng40q36'
+
+
+def _text(fragment: str) -> str:
+    """The words of a piece of a page, as a reader sees them."""
+    s = re.sub(r'<sup class="fn-(?:ref|sep)">.*?</sup>', '', fragment, flags=re.S)
+    s = re.sub(r'<span class="visually-hidden">.*?</span>', '', s, flags=re.S)
+    s = re.sub(r'<[^>]+>', ' ', s)
+    s = ' '.join(html.unescape(s).split())
+    return re.sub(r' ([,.;:)])', r'\1', s)
+
+
+def _timeline(page: str) -> str:
+    start = page.find('<div class="timeline">')
+    if start < 0:
+        return ''
+    end = page.find('<h2', start)
+    return page[start:end if end > 0 else len(page)]
+
+
+def _lines(page: str) -> list[dict]:
+    """Every timeline line: {'cls', 'date', 'what', 'age'}."""
+    out = []
+    for cls, body in re.findall(r'<li(?: class="([^"]*)")?>(.*?)</li>', _timeline(page), re.S):
+        date = re.search(r'<span class="tl-date">(.*?)</span><span class="tl-what">', body, re.S)
+        if not date:
+            continue
+        age = re.search(r'<span class="tl-age">(.*?)</span>', body, re.S)
+        what = body[date.end():]
+        what = re.sub(r'<span class="tl-age">.*?</span>', '', what, flags=re.S)
+        out.append({'cls': cls or '', 'date': _text(date.group(1)),
+                    'what': _text(what), 'age': _text(age.group(1)) if age else ''})
+    return out
+
+
+def _boxes(page: str) -> list[tuple[str, list[str]]]:
+    """The timeline cut by the place strip: (place words or '', [line words])."""
+    out = []
+    tl = _timeline(page)
+    for m in re.finditer(r'<p class="tl-place([^"]*)"[^>]*>(.*?)</p>\s*<ul class="tl">(.*?)</ul>', tl, re.S):
+        place = '' if 'tl-place-none' in m.group(1) else _text(m.group(2))
+        out.append((place, [_text(x) for x in re.findall(r'<li[^>]*>(.*?)</li>', m.group(3), re.S)]))
+    return out
+
+
+def _facts(page: str) -> list[tuple[str, str]]:
+    m = re.search(r'<dl class="summary">(.*?)</dl>', page, re.S)
+    return [(_text(dt), _text(dd)) for dt, dd in
+            re.findall(r'<dt[^>]*>(.*?)</dt>\s*<dd[^>]*>(.*?)</dd>', m.group(1), re.S)] if m else []
+
+
+class ExamplePagesTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out, _ = example_site(site)
+
+    def page(self, pid):
+        return (self.out / 'persons' / f'{pid}.html').read_text(encoding='utf-8')
+
+    def line(self, pid, start):
+        found = [e for e in _lines(self.page(pid)) if e['what'].startswith(start)]
+        self.assertTrue(found, f'{pid}: no line starting {start!r} in '
+                               f'{[e["what"] for e in _lines(self.page(pid))]}')
+        return found[0]
+
+    # 1. Whose age a family line gives
+
+    def test_a_family_line_says_whose_age_it_is(self):
+        father = self.line(TERRY, 'Father Harold Lindqvist died')
+        self.assertEqual(father['age'], 'Terry was 53 or 54')
+        self.assertNotIn('aged', father['what'])
+        mother = self.line(MARYANN, 'Mother Ida Mae Castle married Harold Lindqvist')
+        self.assertEqual(mother['age'], 'Mary was 11 or 12')
+        child = self.line(HAROLD, 'Child Terry Lindqvist born')
+        self.assertEqual(child['age'], 'Harold was 23 or 24')
+
+    def test_no_family_line_anywhere_reads_aged(self):
+        for f in sorted((self.out / 'persons').glob('p-*.html')):
+            for e in _lines(f.read_text(encoding='utf-8')):
+                if 'tl-family' in e['cls']:
+                    self.assertFalse(e['age'].startswith('aged'), (f.stem, e))
+
+    def test_a_baby_is_under_2_not_not_yet_2(self):
+        page = self.page(JOAN)
+        self.assertNotIn('not yet', page)
+        self.assertEqual(self.line(JOAN, 'Sister Susan Lindqvist married Glenn Avery')['age'],
+                         'Joan was under 2')
+
+    # 2. "Born to" only on a birth
+
+    def test_a_census_naming_the_parents_reads_daughter_of(self):
+        for pid in (ETHEL, FRANCES):
+            lines = [e['what'] for e in _lines(self.page(pid))]
+            self.assertFalse(any(w.startswith('Born to') for w in lines), (pid, lines))
+            self.line(pid, 'Daughter of Thomas Edward Hartley and Margaret A. Cole')
+
+    # 4 and 5. The place strip and Lived in
+
+    def test_a_line_sits_beside_the_place_it_happened_in(self):
+        boxes = _boxes(self.page(JAMES))
+        places = [p for p, _lines_ in boxes if p]
+        self.assertFalse(any(p.startswith('Fairview Cemetery') for p in places), boxes)
+        topeka = [lines for p, lines in boxes if p.startswith('Topeka')]
+        self.assertTrue(topeka and any('Died in Topeka' in x for x in topeka[0]), boxes)
+        for p, lines in boxes:
+            if p.startswith('Fairview'):
+                self.assertFalse(any('Topeka' in x for x in lines), boxes)
+
+    def test_lived_in_is_homes(self):
+        thomas = dict(_facts(self.page(THOMAS)))['Lived in']
+        self.assertNotIn('Marsh Creek', thomas)
+        self.assertTrue(thomas.startswith('New York') and thomas.endswith('Fairview'), thomas)
+        james = dict(_facts(self.page(JAMES)))['Lived in']
+        self.assertNotIn('Manhattan', james)
+        self.assertNotIn('Cemetery', james)
+        self.assertEqual(james, 'Fairview → Topeka')
+        strip = [p for p, _l in _boxes(self.page(THOMAS)) if p]
+        self.assertFalse(any('Marsh Creek' in p for p in strip), strip)
+
+    # 6 and 7. A kept sentence drops the name and the date, and names its
+    # place the short way
+
+    def test_a_kept_sentence_drops_the_name_and_the_date(self):
+        died = self.line(LOUISA, 'Died at her home in Fairview')
+        self.assertNotIn('1948', died['what'])
+        self.assertNotIn('Louisa', died['what'])
+        degree = self.line(JAMES, 'BA History, Kansas State University')
+        self.assertNotIn('1977', degree['what'])
+        self.line(JAMES, 'Funeral in Fairview')
+        hunt = self.line(THOMAS, 'Spent a week hunting on the Marsh Creek')
+        self.assertNotIn('Thomas', hunt['what'])
+        lodge = [e['what'] for e in _lines(self.page(CHARLEY))]
+        self.assertFalse(any(w.startswith('Charley Layng') for w in lodge), lodge)
+
+    def test_no_line_repeats_the_persons_name(self):
+        for f in sorted((self.out / 'persons').glob('p-*.html')):
+            page = f.read_text(encoding='utf-8')
+            name = re.search(r'<title>(.*?) - ', page).group(1)
+            for e in _lines(page):
+                if 'tl-family' not in e['cls'] and 'tl-event' not in e['cls']:
+                    self.assertFalse(e['what'].startswith(name), (f.stem, e))
+                if re.search(r'\d{1,2} [A-Z][a-z]+ \d{4}', e['date']):
+                    self.assertNotIn(e['date'], e['what'], (f.stem, e))
+
+    def test_a_kept_sentence_names_its_town_the_short_way(self):
+        clerk = self.line(THOMAS, 'Bookkeeper, Plains Junction Railroad')
+        self.assertEqual(clerk['what'], 'Bookkeeper, Plains Junction Railroad in Fairview')
+        # The school's name already says Fairview: no place is added.
+        teacher = self.line(JAMES, 'History teacher, then principal')
+        self.assertEqual(teacher['what'],
+                         'History teacher, then principal, Fairview Consolidated High School')
+
+    # 8. Married and Children
+
+    def test_one_married_row_per_marriage_in_date_order(self):
+        cases = {IDA: ['Arthur Penrose', 'Harold Lindqvist'],
+                 SUSAN: ['Glenn Avery', 'Neil Barlow', 'Victor Kemp'],
+                 MARYANN: ['Walter Briggs', 'Frank Odell'],
+                 CALVIN: ['Harriet Frances Webb', 'Louisa May Denton'],
+                 LOUISA: ['Edwin Pryor', 'Calvin George Hartley']}
+        for pid, spouses in cases.items():
+            married = [dd for dt, dd in _facts(self.page(pid)) if dt == 'Married']
+            self.assertEqual(len(married), len(spouses), (pid, married))
+            for dd, spouse in zip(married, spouses):
+                self.assertTrue(dd.startswith(spouse), (pid, married))
+                self.assertRegex(dd, r'\d{4}')
+
+    def test_children_by_marriage(self):
+        children = dict(_facts(self.page(IDA)))['Children']
+        self.assertRegex(children, r'with Arthur Penrose: Paul Penrose, Mary Ann Penrose '
+                                   r'and James Penrose')
+        self.assertRegex(children, r'with Harold Lindqvist: Joan Lindqvist')
+        self.assertLess(children.index('Arthur'), children.index('Harold'))
+
+
+class TiePhraseTests(unittest.TestCase):
+    """3. How two people knew each other is said for one of them without
+    turning it round."""
+
+    def test_a_bare_noun_phrase_takes_of(self):
+        self.assertEqual(site.tie_words('Thomas Hartley and Charley Layng were fellow lodge '
+                                        'members (associates)', 'associate'),
+                         ('fellow lodge member', ' of '))
+
+    def test_a_phrase_with_more_after_it_is_not_turned_round(self):
+        self.assertEqual(site.tie_words('A and B were both witnesses at the wedding', 'associate'),
+                         ('witness at the wedding', ', with '))
+        self.assertEqual(site.tie_words('A and B were business partners in the Fairview mill',
+                                        'associate'),
+                         ('business partner in the Fairview mill', ', with '))
+        # The line's own year is the date beside it, not part of the words.
+        self.assertEqual(site.tie_words('A and B were neighbors in 1880', 'neighbor', years=(1880,)),
+                         ('neighbor', ' of '))
+
+    def test_age_phrase_says_under_2(self):
+        self.assertEqual(site.age_phrase((0, 1)), 'under 2')
+
+
+class BuiltProbeTests(_Base):
+    """The auditor's own small archives."""
+
+    P = 'p-aaaaaaaaaa'
+
+    def test_a_wedding_far_from_home_sits_outside_the_home_box(self):
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'residence', 'Living in Easton',
+                         date_edtf='1850', place_text='Easton', persons=(self.P,))
+        self._seed_claim('c-0000000002', 's-1111111111', 'marriage', 'Married', date_edtf='1871',
+                         place_text='Fairview', persons=(self.P,))
+        self._run(linked=False)
+        boxes = _boxes(self._read(f'persons/{self.P}.html'))
+        easton = [lines for p, lines in boxes if p.startswith('Easton')]
+        self.assertTrue(easton, boxes)
+        self.assertFalse(any('Married' in x for x in easton[0]), boxes)
+        self.assertFalse(any(p.startswith('Fairview') for p, _l in boxes), boxes)
+
+    def test_the_death_town_is_a_home(self):
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'birth', 'Born', date_edtf='1840',
+                         place_text='Easton', persons=(self.P,), roles={self.P: 'child'})
+        self._seed_claim('c-0000000002', 's-1111111111', 'death', 'Died', date_edtf='1910',
+                         place_text='Fairview', persons=(self.P,), roles={self.P: 'deceased'})
+        self._seed_claim('c-0000000003', 's-1111111111', 'burial', 'Buried', date_edtf='1910',
+                         place_text='Hilltop Cemetery', persons=(self.P,),
+                         roles={self.P: 'deceased'})
+        self._run(linked=False)
+        self.assertEqual(dict(_facts(self._read(f'persons/{self.P}.html')))['Lived in'],
+                         'Easton → Fairview')
+
+
+
+class OwnWordsTests(unittest.TestCase):
+    """A kept sentence loses only what the line already shows."""
+
+    def strip(self, text, date):
+        return site.strip_own_words(text, ['Thomas Hartley', 'Louisa May Hartley'], date)
+
+    def test_a_fuller_date_than_the_line_shows_stays(self):
+        # The line says 1891; the record's day and month are more.
+        self.assertEqual(self.strip('Died at Fairview, on 5 July 1891', '1891'),
+                         'Died at Fairview, on 5 July 1891')
+        self.assertEqual(self.strip('Louisa May Hartley died 2 March 1948 at her home', '1948-03-02'),
+                         'Died at her home')
+
+    def test_a_qualified_date_stays(self):
+        self.assertEqual(self.strip('Moved to Millbrook before 1900 to farm', '1900'),
+                         'Moved to Millbrook before 1900 to farm')
+
+    def test_about_goes_with_an_about_date(self):
+        self.assertEqual(self.strip('Thomas Hartley born about 1840 in New York', '1840~'),
+                         'Born in New York')
+
+    def test_verb_first_after_the_name(self):
+        self.assertEqual(self.strip('Thomas Hartley was enslaved by a planter', None),
+                         'Enslaved by a planter')
+
+    def test_an_escaped_character_at_the_end_keeps_its_semicolon(self):
+        self.assertEqual(self.strip('Lived in Fairview &amp; &lt;i&gt;', '1880'),
+                         'Lived in Fairview &amp; &lt;i&gt;')
+
+
+class PlaceWordsTests(unittest.TestCase):
+
+    def test_the_town_by_its_registered_name_but_a_place_in_it_by_its_own(self):
+        for written in ('Fairview', 'Fairview City', 'City of Fairview', 'Fairview Township'):
+            self.assertTrue(site._same_town_words(written, 'Fairview'), written)
+        for written in ('Fairview Cemetery', "St. Mark's Churchyard", 'North Fairview'):
+            self.assertFalse(site._same_town_words(written, 'Fairview'), written)
+
+    def test_two_places_with_no_lines_are_two_empty_boxes(self):
+        spans = [{'key': 'a', 'lo': 1850, 'hi': 1850}, {'key': 'b', 'lo': 1860, 'hi': 1860}]
+        out = site.timeline_periods([], spans)
+        self.assertEqual([p['span']['key'] for p in out], ['a', 'b'])
+
+    def test_a_place_left_and_come_back_to_gives_each_box_its_years(self):
+        spans = [{'key': 'f', 'lo': 1871, 'hi': 1885}]
+        entries = [{'year': 1871, 'place_key': 'f'}, {'year': 1880, 'place_key': 'f'},
+                   {'year': 1883, 'place_key': 'm'}, {'year': 1885, 'place_key': 'f'}]
+        out = site.timeline_periods(entries, spans)
+        self.assertEqual([(p['lo'], p['hi']) for p in out],
+                         [(1871, 1880), (None, None), (1885, 1885)])
+
+
+if __name__ == '__main__':
+    unittest.main()

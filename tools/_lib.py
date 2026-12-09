@@ -10635,7 +10635,8 @@ def parse_questions(archive_root: Path, *, on_decode_error=None) -> dict[str, di
             # half matters: the kind slot is also a legal last given name, so
             # `smith__anne_research_P-….md` may be Anne Research Smith's own
             # record, and a profile's `## Open Questions` block belongs to no
-            # question scope (SPEC §16 homes it in the research companion).
+            # question scope (SPEC §16b: a profile's list is plain lines for
+            # relatives; question entries live in the research companion).
             if not is_person_file_kind(rpath, 'research'):
                 continue
             try:
@@ -31510,13 +31511,13 @@ def age_between(birth_edtf: str | None, event_edtf: str | None) -> tuple[int, in
 
 def age_phrase(age: tuple[int, int]) -> str:
     """An age from `age_between` in words: (0, 0) -> 'under a year old',
-    (0, 1) -> 'not yet 2', (6, 6) -> '6', (5, 6) -> '5 or 6'. Callers add the
-    verb ('She was 5 or 6', 'aged 5 or 6')."""
+    (0, 1) -> 'under 2', (6, 6) -> '6', (5, 6) -> '5 or 6'. Callers add the
+    verb ('Margaret was 5 or 6', 'aged 5 or 6')."""
     lo, hi = age
     if hi == 0:
         return 'under a year old'
     if lo == 0:
-        return f'not yet {hi + 1}'
+        return f'under {hi + 1}'
     if lo == hi:
         return str(lo)
     return f'{lo} or {hi}'
