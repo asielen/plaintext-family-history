@@ -462,6 +462,9 @@
   {%- macro plain_box(b) -%}
   {%- if b.kind == 'private' %}Private{% elif b.url %}<a href="{{ b.url }}">{{ b.name }}</a>{% else %}{{ b.name }}{% endif -%}
   {%- endmacro %}
+  {%- macro plain_list(boxes) -%}
+  {%- for b in boxes %}{{ plain_box(b) }}{% if loop.revindex == 2 %} and {% elif not loop.last %}, {% endif %}{% endfor -%}
+  {%- endmacro %}
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
   <div class="ptree" data-ptree>
@@ -480,9 +483,10 @@
     <div class="ptree-body" data-ptree-body style="--ptree-h-phone: {{ ft.height_phone }}px; --ptree-h-wide: {{ ft.height_wide }}px">
     <ul class="ptree-plain">
       {%- for row in ft.plain %}
-      <li>{{ row.label }}{% if row.people %}: {% for b in row.people %}{{ plain_box(b) }}{% if not loop.last %} and {% endif %}{% endfor %}{% endif %}
-        {%- if row.children %}. Children: {% for b in row.children %}{{ plain_box(b) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}.
-        {%- if row.sheet %} <a href="{{ row.sheet.href }}" aria-label="{{ row.sheet.title }}">Family group sheet</a>{% endif %}</li>
+      <li>{{ row.label }}{% if row.people %}: {{ plain_list(row.people) }}{% endif %}
+        {%- if row.children %}. {{ 'Child' if row.children | length == 1 else 'Children' }}: {{ plain_list(row.children) }}{% endif %}.
+        {#- The sheet's link goes nowhere on paper: left off there. #}
+        {%- if row.sheet %} <a class="ptree-sheet" href="{{ row.sheet.href }}" aria-label="{{ row.sheet.title }}">Family group sheet</a>{% endif %}</li>
       {%- endfor %}
     </ul>
     </div>

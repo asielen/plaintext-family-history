@@ -15043,7 +15043,8 @@ class _SiteBuilder:
         out = []
         shown = [b for b in parents if b['kind'] != 'empty']
         if shown:
-            out.append({'label': 'Parents', 'people': shown, 'children': [], 'sheet': None})
+            out.append({'label': 'Parents' if len(shown) > 1 else 'Parent',
+                        'people': shown, 'children': [], 'sheet': None})
         for u in unions:
             kids = [c['box'] for c in u['children'] if c['box']['kind'] != 'empty']
             if u['kind'] == 'marriage':
@@ -15053,7 +15054,8 @@ class _SiteBuilder:
                             'people': [spouse] if spouse and spouse['kind'] != 'empty' else [],
                             'children': kids, 'sheet': sheets.get(u.get('spouse_id'))})
             elif u['kind'] == 'other' and kids:
-                out.append({'label': 'Children', 'people': kids, 'children': [], 'sheet': None})
+                out.append({'label': 'Children' if len(kids) > 1 else 'Child',
+                            'people': kids, 'children': [], 'sheet': None})
         return out
 
     def _tree_sheets(self, pid: str, page_dir: Path) -> dict[str, dict]:

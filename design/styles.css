@@ -1206,6 +1206,7 @@ a.fha-name:hover { color: var(--accent); }
    drawing scrolls sideways in its own box when it is wider than the screen,
    opened on the person. The boxes, lines and colours are the charts'
    (.family-chart below). */
+.ptree { display: flex; flex-direction: column; }
 .ptree-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
                margin: 0 0 var(--space-3); }
 .ptree-body { overflow-x: auto; padding: var(--space-2) 0;
@@ -1213,11 +1214,15 @@ a.fha-name:hover { color: var(--accent); }
 @media (min-width: 48rem) {
   .ptree-body { min-height: calc(var(--ptree-h-wide, 0px) + 2 * var(--space-2)); }
 }
+/* Once the drawing is in, its own height is the section's. */
+.ptree-live .ptree-body { min-height: 0; }
 .ptree-body svg { display: block; max-width: none; height: auto; margin: 0 auto; }
 /* Until the drawing arrives the room is kept and holds the family as a
-   plain list; the switch and the key wait, unseen, in their places. */
+   plain list at its top; the switch and the key wait, unseen, below it, so
+   the section is as tall as it will be and nothing under it moves. */
 .ptree-plain { margin: 0; padding-left: var(--space-5); font-size: var(--text-sm); color: var(--ink-soft); }
 .ptree-plain li + li { margin-top: var(--space-1); }
+.ptree:not(.ptree-live) .ptree-body { order: -1; }
 .ptree:not(.ptree-live) .ptree-tools, .ptree:not(.ptree-live) .ptree-key { visibility: hidden; }
 .ptree-key { font-size: var(--text-xs); }
 .ptree-key:empty { display: none; }
@@ -1227,6 +1232,7 @@ a.fha-name:hover { color: var(--accent); }
 @media print { .ptree-tools { display: none; }
                .ptree-body { overflow: visible; padding: 0; min-height: 0; }
                .ptree:not(.ptree-live) .ptree-key { display: none; }
+               .ptree-sheet { display: none; }
                .ptree-body svg { max-width: 100%; } }
 
 /* Who shares records with the person (vendor/fha-swarm.js): a bubble per

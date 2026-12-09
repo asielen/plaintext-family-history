@@ -800,11 +800,11 @@ class WhileTheTreeLoadsTests(_TreeBase):
         # Never hidden: with script, without it, and on paper before it comes.
         self.assertIn('<div class="ptree" data-ptree>', tree)
         body = tree[tree.index('data-ptree-body'):tree.index('data-ptree-key')]
-        self.assertIn('Parents: <a href="p-8888888888.html">Abel Denton</a>', body)
+        self.assertIn('Parent: <a href="p-8888888888.html">Abel Denton</a>.', body)
         self.assertIn('Married 1903, her second marriage: <a href="p-3333333333.html">Calvin Hartley</a>.'
-                      ' Children: <a href="p-5555555555.html">Ada Hartley</a>.', body)
+                      ' Child: <a href="p-5555555555.html">Ada Hartley</a>.', body)
         # The family group sheets are reachable before the drawing too.
-        self.assertIn('<a href="../families/p-1111111111_p-3333333333.html" '
+        self.assertIn('<a class="ptree-sheet" href="../families/p-1111111111_p-3333333333.html" '
                       'aria-label="Family group sheet: Louisa and Calvin">Family group sheet</a>', body)
         # The stepson is the drawing's, not the plain list's.
         self.assertNotIn('Warren', body)
@@ -841,6 +841,36 @@ class WhileTheTreeLoadsTests(_TreeBase):
         self.assertIn('min-height: calc(var(--ptree-h-phone, 0px)', css)
         self.assertRegex(css, r'@media \(min-width: 48rem\) \{\s*\.ptree-body \{ min-height: calc\(var\(--ptree-h-wide')
         self.assertRegex(css, r'@media print \{[^@]*\.ptree-body \{[^}]*min-height: 0;')
+        # Once the drawing is in, its own height is the section's: a shorter
+        # drawing leaves no gap above the key.
+        self.assertIn('.ptree-live .ptree-body { min-height: 0; }', css)
+        # Until then the plain list sits at the top of the room, with the
+        # switches (hidden, keeping their place) below it, not above it.
+        self.assertIn('.ptree { display: flex; flex-direction: column; }', css)
+        self.assertIn('.ptree:not(.ptree-live) .ptree-body { order: -1; }', css)
+
+    def test_the_plain_list_reads_like_the_other_lines_and_prints_no_dead_link(self):
+        TwoMarriagesTests._family(self)
+        self._seed_person('p-0100000000', 'Ida Father', surname='Castle')
+        self._seed_person('p-0200000000', 'Ida Mother', surname='Castle', sex='F')
+        self._parent(TwoMarriagesTests.IDA, 'p-0100000000')
+        self._parent(TwoMarriagesTests.IDA, 'p-0200000000')
+        self._run(linked=False)
+        T = TwoMarriagesTests
+
+        def plain(pid):
+            tree = self._tree(pid)
+            return re.sub(r'<[^>]+>', '', tree[tree.index('class="ptree-plain"'):tree.index('</ul>')])
+
+        self.assertIn('Parents: Ida Father and Ida Mother.', plain(T.IDA))
+        self.assertIn('Children: James Penrose, Mary Ann Penrose and Paul Penrose.', plain(T.IDA))
+        self.assertIn('Children: Carl Lindqvist, Susan Lindqvist and Terry Lindqvist.', plain(T.HAROLD))
+        self.assertNotIn(' and Carl', plain(T.HAROLD))
+        self.assertIn('Parent: Harold Lindqvist.', plain(T.CARL))
+        self.assertIn('Child: Owen Lindqvist.', plain(T.CARL))
+        # "Family group sheet" goes nowhere on paper: it is left off there.
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'@media print \{[^@]*\.ptree-sheet \{ display: none; \}')
 
     @unittest.skipUnless(HAS_NODE, 'node is not installed')
     def test_a_wide_tree_is_drawn_again_for_the_paper(self):
@@ -966,6 +996,91 @@ class WhileTheTreeLoadsTests(_TreeBase):
         self.assertEqual(got, ['Shade by branch', 'Shade by branch', 'Shade men and women'])
         html = (ROOT / 'tools' / 'templates' / 'charts.html').read_text(encoding='utf-8')
         self.assertIn('<span data-chart-shade-label>Shade by branch</span>', html)
+
+    def _paper(self, pid, view='hourglass'):
+        """{'svg', 'note', 'scale'} of the view drawn for the paper, or None."""
+        script = ('const C = require(process.argv[1]); const cfg = JSON.parse(process.argv[2]);'
+                  'const d = C.paperView(cfg, process.argv[3], true);'
+                  'process.stdout.write(JSON.stringify(d && {svg: d.svg, note: d.note || "",'
+                  ' scale: C.printScale(+/viewBox="0 0 ([\\d.]+) /.exec(d.svg)[1])}));')
+        data = _DATA.search(self._page(pid)).group(1)
+        r = subprocess.run(['node', '-e', script, str(CHARTS_JS), data, view],
+                           capture_output=True, text=True, encoding='utf-8')
+        if r.returncode:
+            raise AssertionError(r.stderr)
+        return json.loads(r.stdout)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_paper_says_when_the_step_family_is_left_off(self):
+        TwoMarriagesTests._family(self)
+        self._run(linked=False)
+        self.assertEqual(self._paper(TwoMarriagesTests.IDA)['note'], 'Step-family left off to fit the page.')
+        self.assertEqual(self._paper(TwoMarriagesTests.HAROLD)['note'], 'Step-family left off to fit the page.')
+        # A family that fits says nothing.
+        self.assertEqual(self._paper(TwoMarriagesTests.CARL)['note'], '')
+        js = CHARTS_JS.read_text(encoding='utf-8')
+        tree = js[js.index('function personTree'):]
+        self.assertIn('drawn.note', tree)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_each_family_is_read_together(self):
+        # Row by row, Susan (Harold's, on the second row) was read after
+        # Joan and the Penroses. Each marriage's family is read together.
+        TwoMarriagesTests._family(self)
+        self._run(linked=False)
+        T = TwoMarriagesTests
+        page = self._page(T.HAROLD)
+        for width in (350, 900, 1200):
+            svg = draw(page, 'hourglass', width=width)['svg']
+            got = re.findall(r'aria-label="([A-Z][a-z]+(?: Ann)? [A-Z][a-z]+)[,"]', svg)
+            self.assertEqual(got[:2], ['Ida Castle', 'Joan Lindqvist'], width)
+            self.assertEqual(set(got[2:5]), {'Terry Lindqvist', 'Carl Lindqvist', 'Susan Lindqvist'}, width)
+            self.assertEqual(got[5], 'Arthur Penrose', width)
+            self.assertEqual(set(got[6:]), {'Paul Penrose', 'Mary Ann Penrose', 'James Penrose'}, width)
+            self.assertLess(svg.index('aria-current="page"'), svg.index('aria-label="Ida Castle'))
+
+    def _two_big_marriages(self):
+        self._louisa()
+        for pid, name, parents in (('p-4444444445', 'Clara Pryor', ('p-1111111111', 'p-2222222222')),
+                                   ('p-4444444446', 'Hugh Pryor', ('p-1111111111', 'p-2222222222')),
+                                   ('p-5555555556', 'Ruth Hartley', ('p-1111111111', 'p-3333333333')),
+                                   ('p-5555555557', 'Owen Hartley', ('p-1111111111', 'p-3333333333'))):
+            self._seed_person(pid, name, surname=name.split()[1])
+            for par in parents:
+                self._parent(pid, par)
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_two_big_marriages_print_as_a_drawing_with_one_marriage_a_row(self):
+        # Married twice with children in each: the hourglass is too wide for
+        # the paper even without the step-family. Each marriage on its own
+        # row is narrow enough, so a drawing prints, not the plain list.
+        self._two_big_marriages()
+        self._run(linked=False)
+        got = self._paper('p-1111111111')
+        self.assertIsNotNone(got)
+        self.assertGreaterEqual(got['scale'], 0.8)
+        self.assertIn('chart-stacked', got['svg'])
+        for name in ('Edwin Pryor', 'Calvin Hartley', 'Nora Pryor', 'Clara Pryor', 'Hugh Pryor',
+                     'Ada Hartley', 'Ruth Hartley', 'Owen Hartley', 'Abel Denton'):
+            self.assertIn(f'aria-label="{name}', got['svg'])
+        self.assertEqual(got['note'], 'Step-family left off to fit the page.')
+        # Each family read together, the first marriage first.
+        svg = got['svg']
+        at = {n: svg.index(f'aria-label="{n}') for n in
+              ('Abel Denton', 'Edwin Pryor', 'Nora Pryor', 'Clara Pryor', 'Hugh Pryor',
+               'Calvin Hartley', 'Ada Hartley', 'Ruth Hartley', 'Owen Hartley')}
+        self.assertLess(at['Abel Denton'], at['Edwin Pryor'])
+        self.assertLess(at['Edwin Pryor'], min(at['Nora Pryor'], at['Clara Pryor'], at['Hugh Pryor']))
+        self.assertLess(max(at['Nora Pryor'], at['Clara Pryor'], at['Hugh Pryor']), at['Calvin Hartley'])
+        self.assertLess(at['Calvin Hartley'], min(at['Ada Hartley'], at['Ruth Hartley'], at['Owen Hartley']))
+        # No line through a box.
+        boxes = [tuple(map(float, b)) for b in re.findall(
+            r'<rect x="([\d.-]+)" y="([\d.-]+)" width="(\d+)" height="(\d+)"', svg)]
+        for x, y1, y2 in re.findall(r'class="chart-line[^"]*" d="M([\d.-]+) ([\d.-]+)V([\d.-]+)"', svg):
+            x, y1, y2 = float(x), float(y1), float(y2)
+            for bx, by, bw, bh in boxes:
+                self.assertFalse(bx < x < bx + bw and min(y1, y2) < by + 1 and max(y1, y2) > by + bh - 1,
+                                 (x, y1, y2, bx, by))
 
 
 # The worked example's people, for the fixtures borrowed above.
