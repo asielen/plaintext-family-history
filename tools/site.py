@@ -18311,16 +18311,17 @@ class _SiteBuilder:
         cropped = abs(drawn - ratio) > 1e-6
         focus = ''
         if cropped:
-            centre = self._face_centre(p.get('path') or '')
+            # The share of the picture the crop shows along the side it cuts.
+            across = ratio > drawn
+            seen = drawn / ratio if across else ratio / drawn
+            centre = self._face_centre(p.get('path') or '', seen, 0 if across else 1)
             if centre:
                 # How far along the free space the crop sits so the faces'
                 # centre is in the middle of what shows (0 to 100%).
-                if ratio > drawn:
-                    seen = drawn / ratio
+                if across:
                     x = min(max((centre[0] - seen / 2) / (1 - seen), 0), 1)
                     focus = f'{round(x * 100)}% 50%'
                 else:
-                    seen = ratio / drawn
                     y = min(max((centre[1] - seen / 2) / (1 - seen), 0), 1)
                     focus = f'50% {round(y * 100)}%'
         out = dict(p, box=box, cropped=cropped, focus=focus)
@@ -18329,10 +18330,15 @@ class _SiteBuilder:
             out['href'] = p['full_href']
         return out
 
-    def _face_centre(self, path: str) -> tuple[float, float] | None:
-        """The middle of the faces marked on a photo, as fractions of its
-        upright picture (x across, y down), or None without any. Only the
-        regions' places are read, never their names."""
+    def _face_centre(self, path: str, seen: float = 1.0, axis: int = 0) -> tuple[float, float] | None:
+        """Where a crop of a photo should centre so the most marked faces
+        show, as fractions of its upright picture (x across, y down), or
+        None without any. `seen` is the share of the picture the crop shows
+        along `axis` (0 across, 1 down). When every face fits in that share,
+        the middle of them all; when they do not, the middle of the largest
+        group that fits, so a panorama with a face at each end never centres
+        on the empty middle; when no two fit together, the first face. Only
+        the regions' places are read, never their names."""
         if not path or self.photos_conn is None:
             return None
         try:
@@ -18359,7 +18365,22 @@ class _SiteBuilder:
             centres.append((x, y))
         if not centres:
             return None
-        return (sum(c[0] for c in centres) / len(centres), sum(c[1] for c in centres) / len(centres))
+        # The largest run of faces, in order along the cut side, that fits
+        # in what the crop shows; the earliest run wins a tie.
+        ordered = sorted(range(len(centres)), key=lambda i: (centres[i][axis], i))
+        best = []
+        for start in range(len(ordered)):
+            run = [i for i in ordered[start:]
+                   if centres[i][axis] - centres[ordered[start]][axis] <= seen]
+            if len(run) > len(best):
+                best = run
+        if len(best) == 1:
+            best = [0]       # no two fit together: the first face marked
+        group = [centres[i] for i in best]
+        lo, hi = min(c[axis] for c in group), max(c[axis] for c in group)
+        other = sum(c[1 - axis] for c in group) / len(group)
+        middle = (lo + hi) / 2
+        return (middle, other) if axis == 0 else (other, middle)
 
     def _place_gallery_rows(self, lid: str, scope=None, claim_rows=None) -> list:
         """The catalog rows of a place's photos: the pictures of the photo

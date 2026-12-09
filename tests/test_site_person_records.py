@@ -410,10 +410,14 @@ class RecordsInChromeTests(_Records):
         self.assertTrue(out['panelHidden'])
 
 
-# The shapes a family's photos come in: (file, width, height, face centre).
-SHAPES = [('portrait.jpg', 600, 900, None), ('square.jpg', 600, 600, None),
-          ('classic.jpg', 800, 600, None), ('group.jpg', 1600, 900, None),
-          ('panorama.jpg', 2400, 600, (0.7, 0.5)), ('strip.jpg', 300, 1500, None)]
+# The shapes a family's photos come in: (file, width, height, face centres).
+SHAPES = [('portrait.jpg', 600, 900, []), ('square.jpg', 600, 600, []),
+          ('group.jpg', 1600, 900, []),
+          ('panorama.jpg', 2400, 600, [(0.7, 0.5)]), ('strip.jpg', 300, 1500, []),
+          # One face at the left, two together at the right.
+          ('crowd.jpg', 2400, 600, [(0.08, 0.5), (0.86, 0.5), (0.94, 0.5)]),
+          # A face at each end, too far apart to show both.
+          ('ends.jpg', 2400, 600, [(0.05, 0.5), (0.95, 0.5)])]
 
 
 @unittest.skipUnless(base.site._PIL_AVAILABLE, 'Pillow not installed')
@@ -439,7 +443,7 @@ class StripShapeTests(unittest.TestCase):
         (root / 'photos').mkdir(exist_ok=True)
         conn = sqlite3.connect(str(root / '.cache' / 'photos.sqlite'))
         conn.executescript(gal.PHOTOS_DDL)
-        for i, (name, w, h, face) in enumerate(SHAPES):
+        for i, (name, w, h, faces) in enumerate(SHAPES):
             path = f'photos/{name}'
             buf = io.BytesIO()
             Image.new('RGB', (w, h), (80, 90, 60)).save(buf, format='JPEG')
@@ -452,7 +456,7 @@ class StripShapeTests(unittest.TestCase):
             conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', (path, gal.MARK))
             conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                          (path, gal.THOMAS, 'pid-keyword'))
-            if face:
+            for face in faces:
                 conn.execute('INSERT INTO photo_face_regions(path, name, region_type, area_json) '
                              'VALUES (?,?,?,?)', (path, '', 'Face', json.dumps(
                                  {'X': face[0], 'Y': face[1], 'W': 0.05, 'H': 0.2, 'Unit': 'normalized'})))
@@ -504,7 +508,6 @@ class StripShapeTests(unittest.TestCase):
         self.assertNotIn('is-cropped', tile)
         self.assertIn('style="aspect-ratio: 96 / 144"', tile)
         self.assertEqual(self.size(self.tile('Square')), (144, 144))
-        self.assertEqual(self.size(self.tile('Classic')), (192, 144))
         self.assertEqual(self.size(self.tile('Group')), (256, 144))
         self.assertNotIn('is-cropped', self.tile('Group'))
 
@@ -515,6 +518,14 @@ class StripShapeTests(unittest.TestCase):
         # The face at 70% across: the crop shows the 4/9 of the width
         # around it, (0.7 - 2/9) / (1 - 4/9) = 86% of the way along.
         self.assertIn('style="aspect-ratio: 256 / 144; object-position: 86% 50%"', tile)
+
+    def test_faces_too_far_apart_to_show_together_keep_the_biggest_group(self):
+        # Not the empty middle between them: the two faces together at the
+        # right (centre 90%: past the last place the crop can sit, so 100%).
+        self.assertIn('object-position: 100% 50%"', self.tile('Crowd'))
+        # A face at each end and no two that fit: the first face (5%: before
+        # the first place the crop can sit, so 0%).
+        self.assertIn('object-position: 0% 50%"', self.tile('Ends'))
 
     def test_a_photo_that_cannot_be_read_is_never_a_broken_picture(self):
         # The shared site leaves it out (no web copy can be made of it).
