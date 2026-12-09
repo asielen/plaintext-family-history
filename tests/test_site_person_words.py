@@ -186,6 +186,21 @@ class PersonPageWordsTests(_Base):
         self.assertIn('1 · ', children)
         self.assertIn('Ethel Hartley', children)
 
+    def test_lived_in_leaves_out_where_he_died_and_lies(self):
+        # A cemetery is where he rests, not where he lived; the place strip
+        # still marks it, but the Lived in fact does not.
+        self._family()
+        self._seed_claim('c-0000000006', 's-1111111111', 'burial', 'Buried',
+                         date_edtf='1910', place_text='Hilltop Cemetery, Easton',
+                         persons=(TOM,), roles={TOM: 'deceased'})
+        self._run(linked=False)
+        page = self._read(f'persons/{TOM}.html')
+        lived = page[page.index('id="fact-lived-in"'):]
+        lived = lived[:lived.index('</dd>')]
+        self.assertIn('Madison', lived)
+        self.assertIn('Fairview', lived)
+        self.assertNotIn('Hilltop', lived)
+
     def test_tags_link_to_a_page_of_everyone_carrying_them(self):
         self._family(tom_extra='tags: [Freemason, Railroad worker]\n')
         self._seed_person(CHARLEY, 'Charley Layng', surname='Layng',

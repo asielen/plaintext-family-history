@@ -11214,7 +11214,8 @@ class _SiteBuilder:
         # the death (plan H).
         at = next((i for i, r in enumerate(summary)
                    if r['label'] in (_VITAL_LABELS['death'], _VITAL_LABELS['burial'])), len(summary))
-        summary[at:at] = self._family_fact_rows(pid, lived, page_dir)
+        summary[at:at] = self._family_fact_rows(
+            pid, self._person_places_lived(pid, page_dir, resting=False), page_dir)
         # The stories and photographs the page shows (none takes a footnote).
         written_stories = [
             dict(link, years=_story_years(self._story_views()[slug]['date']))
@@ -14019,12 +14020,15 @@ class _SiteBuilder:
         # A sentence that says more than the short line would (a cause of
         # death, "at his home") keeps its words, so two records that tell it
         # differently still read differently on the page.
+        # A residence's address counts as said, since the line shows it;
+        # anything past it ("at age 79") is not.
         if ctype in ('birth', 'baptism', 'christening', 'death', 'burial', 'cremation',
-                     'marriage') or (ctype == 'residence' and lived_at_words(value_text) is None):
+                     'marriage', 'residence'):
             names = [str((self.person_meta.get(p) or {'name': ''})['name'] or '')
                      for p, _role in people]
+            address = (lived_at_words(value_text) or ('', ''))[1] if ctype == 'residence' else ''
             if record_says_more(value_text, ctype, names=names,
-                                place=f'{place_text or ""} {self._place_label(place_text, place_id) or ""}'):
+                                place=f'{place_text or ""} {self._place_label(place_text, place_id) or ""} {address}'):
                 return None
 
         if ctype in ('birth', 'baptism', 'christening', 'death', 'burial', 'cremation'):
@@ -14121,7 +14125,8 @@ class _SiteBuilder:
         span of years ("1869/1874"), else the year the date names ("1885~"
         is 1885, "[..1920]" is 1920, a decade "188X" its first year).
         None for an undated record."""
-        years = [int(y) for y in re.findall(r'\d{4}', str(date_edtf or ''))]
+        years = [int(y.replace('X', '0').replace('x', '0'))
+                 for y in re.findall(r'(?<!\d)\d{2}[\dXx]{2}(?![\dXx])', str(date_edtf or ''))]
         if '/' in str(date_edtf or '') and len(years) >= 2:
             return (min(years[0], years[-1]), max(years[0], years[-1]))
         if years:
@@ -14130,15 +14135,18 @@ class _SiteBuilder:
             return (int(str(date_min)[:4]),) * 2
         return None
 
-    def _person_places_lived(self, pid: str, page_dir: Path) -> list[dict]:
+    def _person_places_lived(self, pid: str, page_dir: Path, *,
+                             resting: bool = True) -> list[dict]:
         """Where the person lived, as the place strip beside the timeline
         draws it: the marks and spans of `_person_place_spans`, oldest first,
         each named the way the timeline names a place (a link only to a
-        place with a page).
+        place with a page). Without `resting`, the places of the person's
+        death, burial or cremation are left out: the Lived in fact should
+        not end in a cemetery.
 
         Returns [{'label' (Markup), 'years', 'lo', 'hi'}]."""
         out = []
-        for s in self._person_place_spans(pid):
+        for s in self._person_place_spans(pid, resting=resting):
             text, lid = s['label']
             out.append({'label': self._place_html(text, lid, page_dir),
                         'short': self._place_short_html(text, lid, page_dir),
@@ -14162,7 +14170,8 @@ class _SiteBuilder:
             return self._markup(f'<a href="{href}" title="{html.escape(label, quote=True)}">{_escape(short)}</a>')
         return self._markup(_escape(short))
 
-    def _person_place_spans(self, pid: str, fold_addresses: bool = True) -> list[dict]:
+    def _person_place_spans(self, pid: str, fold_addresses: bool = True, *,
+                            resting: bool = True) -> list[dict]:
         """The marks and spans of `_lib.place_spans` (TOOLING §12, "Where
         they lived") for one person, oldest first. The person page's place
         strip and a place page's "Who was here, when" both read this, so the
@@ -14183,9 +14192,12 @@ class _SiteBuilder:
         address counts as the town it is in. An address's own page asks with
         it off, so the house's page can draw who lived at the house.
 
+        Without `resting`, a death, burial or cremation gives no mark (the
+        Lived in fact).
+
         Returns [{'key', 'label' ((text, l-id)), 'lo', 'hi', 'count'}];
         `key` is the l-id when the place is registered. Memoized per build."""
-        memo_key = (pid, fold_addresses)
+        memo_key = (pid, fold_addresses, resting)
         if memo_key in self._place_spans_cache:
             return self._place_spans_cache[memo_key]
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
@@ -14203,6 +14215,8 @@ class _SiteBuilder:
         for r in rows:
             if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
                                     or self._source_hard_restricted(r['source_id'])):
+                continue
+            if not resting and r['type'] in ('death', 'burial', 'cremation'):
                 continue
             if r['type'] in _VITAL_LABELS or r['type'] == 'divorce':
                 if not claim_is_own_vital(self.conn, pid, r['id'], r['type'],
