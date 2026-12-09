@@ -1,0 +1,462 @@
+/* fha-viewer.js: the picture viewer (tools/templates/_viewer.html).
+ *
+ * A picture on a dark table, with its tools on it, arrows at its edges and
+ * a strip of its versions (or a record's pages) along the bottom. The page
+ * is complete without this file: the first picture shows, the strip is
+ * links to each picture, and every part marked for one version shows with
+ * its name. This file adds, for every [data-viewer] root on the page:
+ *
+ *   - Stepping: the arrows, the strip and the left and right arrow keys
+ *     show one item at a time; the chip says which ("Back · 3 of 3"); the
+ *     full-size button opens the one in view; every part of the root marked
+ *     `data-viewer-for="1 3"` shows only while item 1 or 3 is in view.
+ *     The table takes the shape of the picture in view (`data-ar`). The
+ *     root hears `fha:viewer` (detail {index, label}) on each change.
+ *   - Zoom: the zoom buttons, the + and - keys (0 fits it back), the mouse
+ *     wheel with Ctrl (or Cmd) held, and two fingers on a phone. Zoomed in,
+ *     the picture moves by dragging it (mouse or one finger) and by the
+ *     arrow keys, which turn to the next picture once it is at its edge. A
+ *     plain wheel or swipe always scrolls the page: the picture never holds
+ *     the page still. With `data-viewer-keep-zoom` on the root the zoom
+ *     stays when the picture changes (the pages of one record).
+ *   - Rotate: the rotate button and the R key turn the picture in view a
+ *     quarter turn, for reading only; the file is not changed. Each
+ *     picture keeps its own turn, or with `data-viewer-keep-turn` on the
+ *     root every picture turns together (the pages of one record).
+ *   - Faces: boxes drawn over the picture as fractions of it, each name
+ *     placed where it covers no face and no other name (below the box
+ *     first, then above, then to the side). The face-tag button hides
+ *     them; pointing at a face, or at a name in the root's list
+ *     (`data-face`), still shows that one and lights its name.
+ *
+ * `window.FhaViewer.setup(root)` runs one more root added later. Nothing
+ * is fetched or stored. Also loadable from node (module.exports), so the
+ * build's tests can check the zoom steps, the arrow keys, the turns and the
+ * label places. */
+(function () {
+  'use strict';
+
+  var STEPS = [1, 1.5, 2, 3, 4, 6];
+  var MAX = STEPS[STEPS.length - 1];
+  var GAP = 3;   // pixels between a face's box and its name
+
+  /* The next zoom step from `current` in direction `dir` (+1 in, -1 out),
+   * held between the smallest and the largest; `current` may sit between
+   * steps after a pinch. */
+  function nextZoom(current, dir) {
+    var i;
+    if (dir > 0) {
+      for (i = 0; i < STEPS.length; i++) if (STEPS[i] > current + 0.001) return STEPS[i];
+      return MAX;
+    }
+    for (i = STEPS.length - 1; i >= 0; i--) if (STEPS[i] < current - 0.001) return STEPS[i];
+    return 1;
+  }
+
+  function clampZoom(z) { return Math.max(1, Math.min(MAX, z)); }
+
+  /* Does a `data-viewer-for` list ("1 3") hold item `index`? */
+  function owns(list, index) {
+    return (' ' + list + ' ').indexOf(' ' + index + ' ') >= 0;
+  }
+
+  /* What an arrow key does to a zoomed picture scrolled to `scroll` of
+   * `max` along its axis, in a window `size` wide, going `dir` (-1, +1):
+   * {pan: the new scroll} while there is more picture that way, else
+   * {turn: dir}, the next or previous picture. Unzoomed, it turns. */
+  function arrowMove(zoomed, scroll, max, size, dir) {
+    if (zoomed) {
+      var step = Math.max(40, Math.round(size * 0.8));
+      if (dir < 0 && scroll > 0) return { pan: Math.max(0, scroll - step) };
+      if (dir > 0 && scroll < max - 1) return { pan: Math.min(max, scroll + step) };
+    }
+    return { turn: dir };
+  }
+
+  /* A picture drawn `w` by `h` and turned `turn` quarter turns clockwise:
+   * the room it takes ({w, h}) and the transform that sets it in that room
+   * from its top left corner. */
+  function turned(w, h, turn) {
+    turn = ((turn % 4) + 4) % 4;
+    if (turn === 1) return { w: h, h: w, transform: 'translate(' + h + 'px,0) rotate(90deg)' };
+    if (turn === 2) return { w: w, h: h, transform: 'translate(' + w + 'px,' + h + 'px) rotate(180deg)' };
+    if (turn === 3) return { w: h, h: w, transform: 'translate(0,' + w + 'px) rotate(270deg)' };
+    return { w: w, h: h, transform: '' };
+  }
+
+  /* The turns of every item after a quarter turn of item `at` (from 1):
+   * that item alone, or with `keep` every item, so a sideways ledger read
+   * page after page stays turned. */
+  function turnAll(turns, at, keep) {
+    var next = (turns[at - 1] + 1) % 4;
+    return turns.map(function (t, n) { return keep || n === at - 1 ? next : t; });
+  }
+
+  /* The table's shape for a picture "w / h" turned `turn` quarter turns. */
+  function turnedRatio(ar, turn) {
+    var m = /^\s*([\d.]+)\s*\/\s*([\d.]+)\s*$/.exec(ar || '');
+    if (!m) return ar || '4 / 3';
+    return turn % 2 ? m[2] + ' / ' + m[1] : m[1] + ' / ' + m[2];
+  }
+
+  function overlap(a, b) {
+    var w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+    var h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+
+
+  /* Where each face's name goes, on a picture `width` by `height` pixels.
+   * `faces` are {x, y, w, h, lw, lh}: the box and the name's size. Each
+   * name tries below its box, above it, then right and left, and takes the
+   * first place that covers no face, no name already placed, and stays on
+   * the picture; failing all, the place that covers least. Returns
+   * [{side, x, y}], the name's corner on the picture. */
+  function placeLabels(faces, width, height) {
+    var placed = [];
+    return faces.map(function (f, n) {
+      var cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+      function along(x) { return Math.max(0, Math.min(width - f.lw, x)); }
+      var tries = [
+        { side: 'below', x: along(cx - f.lw / 2), y: f.y + f.h + GAP },
+        { side: 'above', x: along(cx - f.lw / 2), y: f.y - GAP - f.lh },
+        { side: 'right', x: f.x + f.w + GAP, y: cy - f.lh / 2 },
+        { side: 'left', x: f.x - GAP - f.lw, y: cy - f.lh / 2 }
+      ];
+      var best = null;
+      tries.forEach(function (t) {
+        var r = { x: t.x, y: t.y, w: f.lw, h: f.lh };
+        var cost = 0;
+        faces.forEach(function (o, m) { if (m !== n) cost += overlap(r, o); });
+        placed.forEach(function (p) { cost += overlap(r, p); });
+        var out = Math.max(0, -r.x) + Math.max(0, r.x + r.w - width) +
+                  Math.max(0, -r.y) + Math.max(0, r.y + r.h - height);
+        cost += out * (r.h + r.w);
+        if (!best || cost < best.cost) best = { side: t.side, x: t.x, y: t.y, cost: cost };
+      });
+      placed.push({ x: best.x, y: best.y, w: f.lw, h: f.lh });
+      return { side: best.side, x: best.x, y: best.y };
+    });
+  }
+
+
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { nextZoom: nextZoom, clampZoom: clampZoom, owns: owns,
+                       placeLabels: placeLabels, arrowMove: arrowMove, turned: turned,
+                       turnedRatio: turnedRatio, turnAll: turnAll, STEPS: STEPS };
+    return;
+  }
+
+  function setup(root) {
+    if (root.__fhaViewer) return root.__fhaViewer;
+    var items = Array.prototype.slice.call(root.querySelectorAll('[data-viewer-item]'));
+    if (!items.length) return null;
+    var stage = root.querySelector('[data-viewer-stage]');
+    var viewport = root.querySelector('[data-viewer-viewport]');
+    var chip = root.querySelector('[data-viewer-chip]');
+    var full = root.querySelector('[data-viewer-full]');
+    var facesButton = root.querySelector('[data-viewer-faces]');
+    var rotateButton = root.querySelector('[data-viewer-rotate]');
+    var zoomButtons = Array.prototype.slice.call(root.querySelectorAll('[data-viewer-zoom]'));
+    var arrows = Array.prototype.slice.call(root.querySelectorAll('[data-viewer-step]'));
+    var keepZoom = root.hasAttribute('data-viewer-keep-zoom');
+    var keepTurn = root.hasAttribute('data-viewer-keep-turn');
+    var count = items.length;
+    var at = 1;
+    var zoom = 1;
+    var turns = items.map(function () { return 0; });
+    root.setAttribute('data-viewer-on', '');
+
+    function current() { return items[at - 1]; }
+    function img() { return current().querySelector('img'); }
+    function frame() { return current().querySelector('.ws-frame'); }
+    function label(i) { return items[i - 1].getAttribute('data-label') || String(i); }
+
+    // The tools that need script show now; the full-size link needed none.
+    zoomButtons.concat(arrows).forEach(function (b) { b.hidden = false; });
+    if (facesButton) facesButton.hidden = false;
+    if (rotateButton) rotateButton.hidden = false;
+
+    /* Each name where it covers no face and no other name. */
+    function layoutFaces() {
+      var item = current();
+      var fr = frame();
+      var boxes = Array.prototype.slice.call(item.querySelectorAll('.face-box'));
+      if (!fr || !boxes.length || !fr.clientWidth) return;
+      var faces = boxes.map(function (b) {
+        var name = b.querySelector('.face-name');
+        return { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight,
+                 lw: name ? name.offsetWidth : 0, lh: name ? name.offsetHeight : 0 };
+      });
+      placeLabels(faces, fr.clientWidth, fr.clientHeight).forEach(function (p, n) {
+        var name = boxes[n].querySelector('.face-name');
+        if (!name) return;
+        name.style.left = Math.round(p.x - faces[n].x) + 'px';
+        name.style.top = Math.round(p.y - faces[n].y) + 'px';
+        name.setAttribute('data-side', p.side);
+      });
+    }
+
+    /* The table takes the shape of the picture in view, turned. */
+    function shape() {
+      if (!stage) return;
+      var ar = current().getAttribute('data-ar');
+      if (ar) stage.style.setProperty('--ar', turnedRatio(ar, turns[at - 1]));
+    }
+
+    /* A turned picture: its frame drawn turned inside a box of the room
+     * it takes, so the table centres it and a zoomed one scrolls. */
+    function placeTurn() {
+      var item = current(), fr = frame(), picture = img();
+      var turn = turns[at - 1];
+      item.classList.toggle('is-turned', turn % 2 === 1);
+      if (!fr || !picture) return;
+      if (!turn) {
+        fr.style.transform = '';
+        item.style.width = item.style.height = '';
+        item.classList.remove('is-rotated');
+        return;
+      }
+      item.classList.add('is-rotated');
+      var t = turned(picture.offsetWidth, picture.offsetHeight, turn);
+      item.style.width = t.w + 'px';
+      item.style.height = t.h + 'px';
+      fr.style.transform = t.transform;
+    }
+
+    function setTools() {
+      zoomButtons.forEach(function (b) {
+        var what = b.getAttribute('data-viewer-zoom');
+        b.disabled = what === 'in' ? zoom >= MAX : zoom <= 1;
+      });
+      arrows.forEach(function (b) {
+        var d = parseInt(b.getAttribute('data-viewer-step'), 10);
+        b.disabled = (d < 0 && at <= 1) || (d > 0 && at >= count);
+      });
+    }
+
+    /* Zoom to `z`, keeping the point (`px`, `py`, on the screen) still. */
+    function setZoom(z, px, py) {
+      z = clampZoom(z);
+      var picture = img();
+      if (!picture || !viewport) return;
+      if (!picture.naturalWidth) {
+        picture.addEventListener('load', function again() {
+          picture.removeEventListener('load', again);
+          setZoom(z, px, py);
+        });
+        return;
+      }
+      var box = viewport.getBoundingClientRect();
+      if (px === undefined) { px = box.left + box.width / 2; py = box.top + box.height / 2; }
+      var before = current().getBoundingClientRect();
+      var fx = before.width ? (px - before.left) / before.width : 0.5;
+      var fy = before.height ? (py - before.top) / before.height : 0.5;
+      zoom = z;
+      if (z <= 1) {
+        picture.style.width = '';
+        viewport.classList.remove('is-zoomed');
+        placeTurn();
+      } else {
+        if (!viewport.classList.contains('is-zoomed')) {
+          // The width it fits at, measured before the size is let go.
+          picture.setAttribute('data-fit', String(picture.offsetWidth));
+        }
+        var fit = parseFloat(picture.getAttribute('data-fit')) || picture.offsetWidth;
+        viewport.classList.add('is-zoomed');
+        picture.style.width = Math.round(fit * z) + 'px';
+        placeTurn();
+        var after = current().getBoundingClientRect();
+        viewport.scrollLeft += (after.left + fx * after.width) - px;
+        viewport.scrollTop += (after.top + fy * after.height) - py;
+      }
+      setTools();
+      layoutFaces();
+    }
+
+    function show(index) {
+      index = Math.max(1, Math.min(count, index));
+      var kept = keepZoom ? zoom : 1;
+      if (zoom !== 1) setZoom(1);
+      at = index;
+      items.forEach(function (it, n) { it.hidden = n !== at - 1; });
+      root.querySelectorAll('[data-viewer-for]').forEach(function (el) {
+        el.hidden = !owns(el.getAttribute('data-viewer-for'), at);
+      });
+      root.querySelectorAll('[data-viewer-show]').forEach(function (a) {
+        if (a.getAttribute('data-viewer-show') === String(at)) a.setAttribute('aria-current', 'true');
+        else a.removeAttribute('aria-current');
+      });
+      if (chip) chip.textContent = label(at) + ' · ' + at + ' of ' + count;
+      if (full) full.href = img().getAttribute('src');
+      shape();
+      setTools();
+      var picture = img();
+      function ready() {
+        placeTurn();
+        if (kept > 1) setZoom(kept);
+        layoutFaces();
+      }
+      if (picture.complete) ready();
+      else picture.addEventListener('load', function once() {
+        picture.removeEventListener('load', once);
+        ready();
+      });
+      var ev;
+      try {
+        ev = new CustomEvent('fha:viewer', { detail: { index: at, label: label(at) } });
+      } catch (e) {
+        ev = document.createEvent('CustomEvent');
+        ev.initCustomEvent('fha:viewer', false, false, { index: at, label: label(at) });
+      }
+      root.dispatchEvent(ev);
+    }
+
+    function rotate() {
+      var z = zoom;
+      if (zoom !== 1) setZoom(1);
+      turns = turnAll(turns, at, keepTurn);
+      shape();
+      placeTurn();
+      if (z > 1) setZoom(z);
+      layoutFaces();
+    }
+
+    arrows.forEach(function (b) {
+      b.addEventListener('click', function () {
+        show(at + parseInt(b.getAttribute('data-viewer-step'), 10));
+      });
+    });
+    root.querySelectorAll('[data-viewer-show]').forEach(function (a) {
+      a.addEventListener('click', function (ev) {
+        if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return;
+        ev.preventDefault();
+        show(parseInt(a.getAttribute('data-viewer-show'), 10));
+      });
+    });
+    zoomButtons.forEach(function (b) {
+      b.addEventListener('click', function () {
+        var what = b.getAttribute('data-viewer-zoom');
+        setZoom(what === 'fit' ? 1 : nextZoom(zoom, what === 'in' ? 1 : -1));
+      });
+    });
+    if (rotateButton) rotateButton.addEventListener('click', rotate);
+    if (facesButton) {
+      facesButton.addEventListener('click', function () {
+        var on = facesButton.getAttribute('aria-pressed') !== 'true';
+        facesButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+        facesButton.setAttribute('title', on ? 'Face tags: shown' : 'Face tags: hidden');
+        root.classList.toggle('faces-off', !on);
+      });
+    }
+
+    // Keys: anywhere in the viewer, never while typing.
+    root.addEventListener('keydown', function (ev) {
+      var t = ev.target;
+      if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      var k = ev.key;
+      if (k === '+' || k === '=') { ev.preventDefault(); setZoom(nextZoom(zoom, 1)); }
+      else if (k === '-' || k === '_') { ev.preventDefault(); setZoom(nextZoom(zoom, -1)); }
+      else if (k === '0') { ev.preventDefault(); setZoom(1); }
+      else if ((k === 'r' || k === 'R') && rotateButton) { ev.preventDefault(); rotate(); }
+      else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+        var dir = k === 'ArrowLeft' ? -1 : 1;
+        var move = arrowMove(zoom > 1, viewport ? viewport.scrollLeft : 0,
+                             viewport ? viewport.scrollWidth - viewport.clientWidth : 0,
+                             viewport ? viewport.clientWidth : 0, dir);
+        if (move.pan !== undefined) { ev.preventDefault(); viewport.scrollLeft = move.pan; }
+        else if (count > 1 && at + dir >= 1 && at + dir <= count) { ev.preventDefault(); show(at + dir); }
+      } else if ((k === 'ArrowUp' || k === 'ArrowDown') && zoom > 1 && viewport) {
+        var up = arrowMove(true, viewport.scrollTop, viewport.scrollHeight - viewport.clientHeight,
+                           viewport.clientHeight, k === 'ArrowUp' ? -1 : 1);
+        if (up.pan !== undefined) { ev.preventDefault(); viewport.scrollTop = up.pan; }
+      }
+    });
+
+    if (viewport) {
+      // The wheel zooms only with Ctrl or Cmd held; a plain wheel scrolls
+      // the page, zoomed or not (the table hides its own scroll bars).
+      viewport.addEventListener('wheel', function (ev) {
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        setZoom(zoom * Math.exp(-ev.deltaY * 0.0025), ev.clientX, ev.clientY);
+      }, { passive: false });
+
+      // Two fingers zoom; one finger, or the mouse, drags a zoomed picture.
+      var pointers = {};
+      var pinch = null, drag = null;
+      function list() { return Object.keys(pointers).map(function (k) { return pointers[k]; }); }
+      function spread(ps) { return Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y); }
+      viewport.addEventListener('pointerdown', function (ev) {
+        pointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+        var ps = list();
+        if (ps.length === 2) {
+          pinch = { d: spread(ps), z: zoom };
+          drag = null;
+        } else if (ps.length === 1 && zoom > 1 && (ev.pointerType !== 'mouse' || ev.button === 0)) {
+          drag = { x: ev.clientX, y: ev.clientY, l: viewport.scrollLeft, t: viewport.scrollTop };
+          viewport.classList.add('is-dragging');
+          if (viewport.setPointerCapture) viewport.setPointerCapture(ev.pointerId);
+          ev.preventDefault();
+        }
+      });
+      viewport.addEventListener('pointermove', function (ev) {
+        if (!pointers[ev.pointerId]) return;
+        pointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+        var ps = list();
+        if (pinch && ps.length === 2) {
+          var d = spread(ps);
+          if (pinch.d > 0) {
+            setZoom(pinch.z * d / pinch.d, (ps[0].x + ps[1].x) / 2, (ps[0].y + ps[1].y) / 2);
+          }
+        } else if (drag) {
+          viewport.scrollLeft = drag.l - (ev.clientX - drag.x);
+          viewport.scrollTop = drag.t - (ev.clientY - drag.y);
+        }
+      });
+      function end(ev) {
+        delete pointers[ev.pointerId];
+        if (list().length < 2) pinch = null;
+        if (drag) { drag = null; viewport.classList.remove('is-dragging'); }
+      }
+      viewport.addEventListener('pointerup', end);
+      viewport.addEventListener('pointercancel', end);
+      viewport.addEventListener('pointerleave', function (ev) { if (ev.pointerType === 'mouse') end(ev); });
+    }
+
+    // A face and its name light up together, tags on or off.
+    function light(face, on) {
+      root.querySelectorAll('[data-face]').forEach(function (el) {
+        if (el.getAttribute('data-face') === face) el.classList.toggle('is-lit', on);
+      });
+    }
+    root.querySelectorAll('[data-face]').forEach(function (el) {
+      var face = el.getAttribute('data-face');
+      el.addEventListener('mouseenter', function () { light(face, true); });
+      el.addEventListener('mouseleave', function () { light(face, false); });
+      el.addEventListener('focusin', function () { light(face, true); });
+      el.addEventListener('focusout', function () { light(face, false); });
+    });
+
+    var resizing = null;
+    window.addEventListener('resize', function () {
+      clearTimeout(resizing);
+      resizing = setTimeout(function () {
+        if (zoom !== 1) setZoom(1);
+        placeTurn();
+        layoutFaces();
+      }, 120);
+    });
+
+    show(1);
+    var api = { show: show, zoom: setZoom, rotate: rotate, at: function () { return at; } };
+    root.__fhaViewer = api;
+    return api;
+  }
+
+  window.FhaViewer = { setup: setup };
+  function start() { document.querySelectorAll('[data-viewer]').forEach(setup); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();

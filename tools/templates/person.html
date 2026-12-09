@@ -298,10 +298,10 @@
   {% endif %}{% if person.photos or person.related_photos %}
   <h2 id="photos">Photographs</h2>
   {%- if person.photos %}
-  <div class="photo-strip">
+  <div class="photo-strip" data-popup-group data-popup-title="{{ person.name }}"{% if person.gallery %} data-popup-gallery="{{ person.gallery.id }}"{% endif %}>
     {% for p in person.photos %}
     <figure>
-      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or person.name }}" loading="lazy"></a>{% endif %}
+      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}"{% if p.popup %} data-popup='{{ p.popup | tojson }}'{% endif %}>{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or person.name }}" loading="lazy"></a>{% endif %}
       {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
     </figure>
     {% endfor %}
@@ -311,10 +311,10 @@
   {#- Photos marked RELATED: for this person: ones they took, their house,
       their things. They are not in them, so the heading never says so. #}
   <h3 id="photos-connected">Connected to {{ person.given }}</h3>
-  <div class="photo-strip photo-strip-related">
+  <div class="photo-strip photo-strip-related" data-popup-group data-popup-title="Connected to {{ person.given }}">
     {% for p in person.related_photos %}
     <figure>
-      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or ('Connected to ' ~ person.given) }}" loading="lazy"></a>{% endif %}
+      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}"{% if p.popup %} data-popup='{{ p.popup | tojson }}'{% endif %}>{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or ('Connected to ' ~ person.given) }}" loading="lazy"></a>{% endif %}
       {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
     </figure>
     {% endfor %}
@@ -605,5 +605,8 @@
 {%- endif %}
 {%- if person.fact_notes or person.set_aside %}
 <script src="{{ root_prefix }}/vendor/fha-facts.js" defer></script>
+{%- endif %}
+{%- if person.photos or person.related_photos %}
+<script src="{{ root_prefix }}/vendor/fha-popup.js" defer></script>
 {%- endif %}
 {% endblock %}
