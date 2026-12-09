@@ -143,14 +143,15 @@ class PageMarkupTests(unittest.TestCase):
             self.assertIn('<h2 class="facts-head"', html, rel)
             self.assertNotRegex(html, r'<p class="facts-head"[^>]*>(Key facts|Family|Roles)<', rel)
 
-    def test_photo_page_detail_headings_follow_details(self):
-        # "Details" is an h2, so its parts are h3: a screen reader's list of
-        # headings no longer skips a level. (The example build has no photo
-        # pages, so this reads the template.)
+    def test_photo_page_headings_never_skip_a_level(self):
+        # The page's sections are h2 under its h1, and the groups of "Where
+        # this photo appears" are h3 under theirs: a screen reader's list of
+        # headings skips no level. (This reads the template.)
         tpl = (ROOT / 'tools' / 'templates' / 'photo.html').read_text(encoding='utf-8')
-        details = tpl.split('<section class="photo-details">', 1)[1].split('</section>', 1)[0]
-        self.assertNotIn('<h4>', details)
-        self.assertIn('<h3>The original</h3>', details)
+        self.assertNotIn('<h4', tpl)
+        before, appears = tpl.split('<h2>Where this photo appears</h2>', 1)
+        self.assertNotIn('<h3', before)
+        self.assertIn('<h3 class="appears-h">', appears)
 
     def test_files_are_named_in_words_not_by_file_name_or_role_key(self):
         pages = sorted((self.out / 'sources').glob('*.html'))
@@ -168,11 +169,13 @@ class PageMarkupTests(unittest.TestCase):
     def test_one_photo_is_not_see_all_one_photo(self):
         # The example build has no photo catalog, so this reads the
         # template that writes the line under a place or event strip (a
-        # person page has "All N photos" by its heading instead).
+        # person page has "All N photos" by its heading instead). One
+        # photo is already in the strip, so it gets no line at all (plan B).
         for name in ('_page.html',):
             tpl = (ROOT / 'tools' / 'templates' / name).read_text(encoding='utf-8')
-            line = tpl.split('class="photo-strip-more"', 1)[1].split('</p>', 1)[0]
-            self.assertIn('== 1 %}See the photo{% else %}See all', line, name)
+            before, line = tpl.split('<p class="photo-strip-more">', 1)
+            self.assertTrue(before.rstrip().endswith('.count > 1 %}'), name)
+            self.assertNotIn('See the photo', tpl, name)
 
 
 class FileKindTests(unittest.TestCase):
@@ -207,8 +210,11 @@ class StylesheetTests(unittest.TestCase):
     def test_the_header_search_lines_up_with_the_sheet(self):
         self.assertRegex(CSS, r'\.site-search\s*\{[^}]*max-width:\s*var\(--content-max\)')
 
-    def test_lightbox_buttons_are_big_enough_to_tap(self):
-        self.assertRegex(CSS, r'\.lightbox-tools a, \.lightbox-tools \.btn\s*\{[^}]*min-height:\s*44px')
+    def test_photo_buttons_are_big_enough_to_tap(self):
+        # The photo page's tools and the pop-up's buttons grow to 44 pixels
+        # under a finger.
+        self.assertRegex(CSS, r'@media \(pointer: coarse\) \{\s*\.ws-tools \.ib, \.popup \.ib \{ width: 2\.75rem; '
+                              r'height: 2\.75rem; \}')
 
     def test_a_table_caption_sits_above_the_table(self):
         self.assertRegex(CSS, r'caption\.note\s*\{\s*display:\s*table-caption')

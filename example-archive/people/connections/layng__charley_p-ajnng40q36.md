@@ -6,6 +6,7 @@ sex: M
 living: false
 # birth:   # an honest guess is fine - a tool will remind you to add a source later
 # death:   # an honest guess is fine here too; leave commented until you know
+tags: [Freemason]
 created: 2026-06-30
 tier: curated
 ---

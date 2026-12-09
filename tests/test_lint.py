@@ -6187,6 +6187,17 @@ class FormatterTests(unittest.TestCase):
         self.assertIn('    note: Named P-2222222222 in the will\n', out)   # free text kept
         self.assertLess(out.index('## Sources'), out.index('## Biography'))
 
+    def test_profile_open_questions_sit_between_research_notes_and_friends(self) -> None:
+        # SPEC §16: a profile's short ## Open Questions list follows
+        # ## Research Notes, so lint --fix puts one written out of place back.
+        text = ('---\nid: p-1111111111\nname: Jane Doe\n---\n\n# Jane Doe\n\n'
+                '## Sources\n\n## Open Questions\n- When did she die?\n\n'
+                '## Research Notes\nA lead.\n\n## Friends & Family\nA neighbor.\n')
+        out, fixes, manual = self._fmt(text, 'person')
+        self.assertEqual(manual, [])
+        self.assertLess(out.index('## Research Notes'), out.index('## Open Questions'))
+        self.assertLess(out.index('## Open Questions'), out.index('## Friends & Family'))
+
     def test_unsafe_frontmatter_left_alone(self) -> None:
         # A repeated key: YAML keeps the last one, so moving keys could change
         # which value wins - the header is left exactly as written.

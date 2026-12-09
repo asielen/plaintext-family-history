@@ -200,7 +200,8 @@ class WhatMakesAPageThinTests(_StubBase):
         self._run(linked=False)
         page = self._read(f'persons/{self.ADA}.html')
         self.assertNotIn('thin-invite', page)
-        self.assertIn('Ada Jane Hartley was enslaved by', _visible(page))
+        # Her own line, verb first, under the timeline's undated list.
+        self.assertIn('Enslaved by Thomas Edward Hartley', _visible(page))
 
     def test_a_newspaper_clipping_lifts_the_page(self):
         self._ada()

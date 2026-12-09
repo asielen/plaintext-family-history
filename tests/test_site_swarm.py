@@ -295,12 +295,29 @@ class SwarmPageTests(_SwarmBase):
         family = page.index('<h2 id="family">Family</h2>')
         heading = page.index('<h3 id="shared-records">Who shares records with Thomas Hartley</h3>')
         self.assertLess(family, heading)
-        self.assertLess(page.index('class="ftree-body"'), heading)
+        self.assertLess(page.index('class="ptree-body"'), heading)
         self.assertLess(heading, page.index('</section>', family))
         # Loaded once the page's words are on the screen (fha-site.js).
-        self.assertIn('<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".swarm, .person-map"></script>', page)
-        self.assertIn('<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".swarm, .person-map"></script>', page)
+        near = '.family-tree, .swarm, .person-map'
+        self.assertIn(f'<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near="{near}"></script>', page)
+        self.assertIn(f'<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near="{near}"></script>', page)
         self.assertTrue((self.out_dir / 'vendor' / 'fha-swarm.js').is_file())
+
+    def test_the_words_come_first_and_sit_beside_the_chart_on_a_wide_screen(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._seed_source('s-1111111111', '1880 census', people=(T, W))
+        self._run(linked=False)
+        page = self._read(f'persons/{T}.html')
+        body = page[page.index('<div class="swarm-body">'):page.index('<noscript>', page.index('class="swarm"'))]
+        # On a phone the description, key and size note come before the chart.
+        side = body.index('<div class="swarm-side">')
+        for part in ('class="swarm-lede"', 'class="swarm-key"', 'class="note swarm-size"'):
+            self.assertLess(side, body.index(part))
+            self.assertLess(body.index(part), body.index('class="swarm-chart"'))
+        css = (Path(__file__).resolve().parent.parent / 'design' / 'styles.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'@media \(min-width: 48rem\) \{\s*\.swarm-body:has\(> \.swarm-chart:not\(\[hidden\]\)\) \{'
+                              r'[^}]*grid-template-areas: "chart side"')
 
     def test_without_a_family_tree_the_chart_has_a_section_of_its_own(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')

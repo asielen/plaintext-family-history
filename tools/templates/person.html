@@ -41,6 +41,13 @@
     {%- if plain %}{% if ns.lead %} <span class="alt-sep">·</span> {% endif %}also recorded as {{ plain | join(', ') }}{% endif -%}
   </p>
   {% endif %}
+  {% if person.tags %}
+  {#- The owner's tags (SPEC §9), each opening the page of everyone who
+      carries it. -#}
+  {#- Six show; the rest open from "+N". -#}
+  <ul class="tag-pills" aria-label="Tags">{% for t in person.tags[:6] %}<li class="tag-pill"><a href="{{ t.href }}">{{ t.text }}</a></li>{% endfor %}
+    {%- if person.tags | length > 6 %}<li class="tag-more"><details><summary>+{{ person.tags | length - 6 }}<span class="visually-hidden"> more tags</span></summary><ul class="tag-pills">{% for t in person.tags[6:] %}<li class="tag-pill"><a href="{{ t.href }}">{{ t.text }}</a></li>{% endfor %}</ul></details></li>{% endif %}</ul>
+  {% endif %}
   {% if person.summary_line %}<p class="person-summary">{{ person.summary_line }}</p>{% endif %}
   {% if person.kinship %}
   <p class="kin-line">{% if person.kinship.lead_html %}{{ person.kinship.lead_html }}{% endif %}{% if person.kinship.ahnentafel %} <span class="ahnentafel-no" title="In the family numbering each father is twice his child's number and each mother is twice plus one.">ancestor no. {{ person.kinship.ahnentafel }}</span>{% endif %}{% if person.kinship.note %} <span class="note">({{ person.kinship.note }})</span>{% endif %}{% if person.kinship.see_how %} <a class="kin-see-how" href="{{ person.kinship.see_how }}">See how</a>{% endif %}</p>
@@ -51,9 +58,6 @@
   {% if workbench and person.open_review_count %}
   <p class="wb-pointer">{{ person.open_review_count }} open review item{{ 's' if person.open_review_count != 1 else '' }} involve{{ '' if person.open_review_count != 1 else 's' }} this person -
     <a href="{{ root_prefix }}/review">open the review queue</a>.</p>
-  {% endif %}
-  {% if person.tags %}
-  <ul class="tag-pills" aria-label="Tags">{% for t in person.tags[:3] %}<li class="tag-pill">{{ t }}</li>{% endfor %}</ul>
   {% endif %}
 
   {#- A button for anyone who does not know the browser's Print menu (#707).
@@ -80,7 +84,7 @@
     <dd><span class="empty">not recorded</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-fill="mtype={{ row.label }}">add</a>{% endif %}</dd>
     {%- else %}
-    <dd>{{ row.value }}{% if row.place %}{% if row.value %} - {% endif %}{{ row.place }}{% endif %} {{ row.source_html }}{% if row.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if row.provisional %}<span class="wb-estimate">estimate - unsourced</span>{% if workbench %}
+    <dd>{% if row.spouse %}{{ row.spouse }}{% if row.value or row.place %}, {% endif %}{% endif %}{{ row.value }}{% if row.place %}{% if row.value %} - {% endif %}{{ row.place }}{% endif %} {{ row.source_html }}{% if row.event %} <span class="fact-event">{{ row.event }}</span>{% endif %}{% if row.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if row.provisional %}<span class="wb-estimate">estimate - unsourced</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-prefill='{{ {"mtype": row.label, "mdate": row.date_raw, "mplace": row.place_raw} | tojson }}'>edit</a>{% endif %}{% endif %}
       {%- if workbench and not row.provisional and row.claim_id -%}
       {#- A sourced vital's edit opens the CLAIM editor prefilled with the
@@ -170,21 +174,21 @@
   {#- The page's own menu (#606): plain words, one per section that is on
       the page. A section with nothing in it is not listed. -#}
   {%- set menu = [] %}
-  {%- if person.timeline or person.lived %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
+  {%- if person.timeline or person.lived or person.undated %}{% set _ = menu.append(('timeline', 'At a glance')) %}{% endif %}
   {%- if person.biography_html %}{% set _ = menu.append(('life-story', 'Life story')) %}{% endif %}
   {%- if person.stories_html or person.written_stories or person.newspaper_stories %}{% set _ = menu.append(('stories', 'Stories')) %}{% endif %}
-  {%- if person.family_tree or person.family %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}
+  {%- if person.family_tree or person.friends %}{% set _ = menu.append(('family' if person.family_tree else 'friends', 'Family')) %}
   {%- elif person.shared_records %}{% set _ = menu.append(('shared-records', 'Family')) %}{% endif %}
   {%- set has_records = person.sources or person.set_aside or person.set_aside_only or workbench %}
   {%- if has_records %}{% set _ = menu.append(('records', 'Records')) %}{% endif %}
-  {%- if person.research_html %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
+  {%- if (person.research_items or person.question_items) and not workbench or (workbench and person.research_html) %}{% set _ = menu.append(('research-notes', 'Research notes')) %}{% endif %}
   {%- if menu | length > 2 %}
   <nav class="page-menu" aria-label="On this page">{% for anchor, label in menu %}<a href="#{{ anchor }}">{{ label }}</a>{% endfor %}</nav>
   {%- endif %}
 
   {#- A section with nothing in it is left out, heading and all (#606): a
       page with no dated record and no place has no "Life at a glance". -#}
-  {% if person.timeline or person.lived or workbench %}
+  {% if person.timeline or person.lived or person.undated or workbench %}
   <h2 id="timeline">Life at a glance</h2>
   {% endif %}
   {% if person.has_qa_badges %}
@@ -198,67 +202,78 @@
   {% if person.has_place_history %}
   <p class="note">Lines marked Place history are background about the places, not records of the family.</p>
   {% endif %}
-  {#- Where the person lived (#606): the span rule's marks and spans, oldest
-      first, beside the timeline. -#}
-  {% if person.lived or person.timeline %}<div class="glance">{% endif %}
-  {% if person.lived %}
-  <ol class="lived-strip" aria-label="Where {{ person.given }} lived">
-    {% for s in person.lived %}
-    <li class="lived-{{ 'span' if s.lo != s.hi else 'mark' }}"><span class="lived-years">{{ s.years }}</span> <span class="lived-place">{{ s.label }}</span></li>
-    {% endfor %}
-  </ol>
-  {% endif %}
-  {% if person.timeline %}
-  <div class="timeline">
-    {% for group in person.timeline %}
-      {#- #129: an undated group (decade is None) still gets its own explicit
-          heading, so it never reads as belonging to the decade printed just
-          above it. -#}
-      <h3>{{ group.decade or 'Undated' }}</h3>
-      <ul>
-        {% for e in group.entries %}
-        {#- #127 (reopened): only add a trailing place mention when the
-            claim's sentence (e.value) does not already state that place
-            naturally - and when it must be added, phrase it as prose ("at
-            Place"), not a bare "@ Place" tag. "Already state" (site.py's
-            `_place_mention_span`) counts a match on just the place's
-            leading, reader-recognizable name too, not only the whole
-            hierarchical label - so "resided at the family home" does not
-            grow a redundant "at the family home, Cook County, Illinois".
-            When the sentence does state it and the place is registered and
-            linkable, e.value already carries the place-page link on those
-            words, so nothing is lost by leaving the trailing mention off.
-            When it is NOT linkable (finding 1 follow-up, #127 reopened),
-            e.value ALSO already carries the label's own droppable qualifier
-            (", Dutchess County, New York") spliced in right after the
-            matched words - not a separate template-level append after this
-            whole line, which used to attach the qualifier to whatever
-            place-shaped word happened to follow the mention in the
-            sentence instead of the mention itself (#180 post-merge
-            follow-up, finding 2; see site.py's `_timeline_value_html`
-            docstring). -#}
-        {% if e.kind == 'context' %}
-        <li class="tl-context"><span class="tl-label">Place history</span> {{ e.sentence }}</li>
-        {% elif e.kind == 'event' %}
-        <li class="tl-event{% if e.mark %} tl-marked{% endif %}">{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}{% if e.date %}{{ e.date }} - {% endif %}{{ e.sentence }} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
-        {% elif e.kind == 'family' %}
-        <li class="tl-family">{% if e.date %}{{ e.date }} - {% endif %}{{ e.sentence }} {{ e.source_html }}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
-        {% else %}
-        <li{% if e.mark %} class="tl-marked"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}{% if e.date %}{{ e.date }} - {% endif %}{% if e.type_word %}{{ e.type_word }}: {% endif %}{{ e.value }}{% if e.place and not e.place_redundant %} at {{ e.place }}{% endif %} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{{ tl_thumb(e.record_thumb) }}</li>
-        {% endif %}
-        {% endfor %}
-      </ul>
+  {#- Life at a glance (plan A): one short line per dated happening, verb
+      first, never repeating the page's own name or the line's own date
+      (site.py `_composed_line`, `life_line_html`). Where the person was
+      living runs down the left edge, each place beside the lines of its
+      years (`timeline_periods`). Undated lines are left out (the family
+      sentences at the top already say who the parents and children are),
+      except a tie those sentences never say. -#}
+  {%- macro tl_line(e) -%}
+  {%- set cls = [] %}
+  {%- if e.kind == 'context' %}{% set _ = cls.append('tl-context') %}
+  {%- elif e.kind == 'event' %}{% set _ = cls.append('tl-event') %}
+  {%- elif e.kind == 'family' or e.family_tie %}{% set _ = cls.append('tl-family') %}{% endif %}
+  {%- if e.mark %}{% set _ = cls.append('tl-marked') %}{% endif %}
+  <li{% if cls %} class="{{ cls | join(' ') }}"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}<span class="tl-date">{{ e.date }}</span><span class="tl-what">
+    {%- if e.kind == 'context' %}<span class="tl-label">Place history</span> {{ e.sentence }}
+    {%- elif e.kind in ('event', 'family') %}{{ e.sentence }} {{ e.source_html }}
+    {%- else %}{% if e.type_word %}{{ e.type_word }}: {% endif %}{{ e.value }}{% if e.place_short and not e.place_redundant %} {{ e.place_prep }} {{ e.place_short }}{% endif %} {{ e.source_html }}{% endif %}
+    {%- if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}
+    {%- if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}
+    {%- if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif -%}
+    {{- tl_thumb(e.record_thumb) }}
+  </span></li>
+  {%- endmacro %}
+  {% if person.periods or (workbench and person.undated) %}<div class="timeline">{% endif %}
+  {% if person.periods %}
+  <div class="life-tl{% if not person.lived %} life-tl-plain{% endif %}">
+    {% for p in person.periods %}
+    {%- if person.lived %}
+    {%- if p.place %}
+    <p class="tl-place{% if p.lo != p.hi %} tl-place-span{% endif %}"><span><span class="visually-hidden">In </span>{{ p.place }}<br><span class="tl-place-years">{{ p.years }}</span></span></p>
+    {%- else %}
+    <p class="tl-place tl-place-none" aria-hidden="true"></p>
+    {%- endif %}
+    {%- endif %}
+    <ul class="tl">
+      {%- for e in p.entries %}
+      {{ tl_line(e) }}
+      {%- endfor %}
+    </ul>
     {% endfor %}
   </div>
-  {% elif not person.lived and workbench %}
+  {% elif workbench %}
   <p class="empty">No dated events recorded yet.</p>
   {% endif %}
-  {% if person.lived or person.timeline %}</div>{% endif %}
+  {% if workbench and person.undated %}
+  {#- Undated: every undated line in the workbench, for its editing
+      links. -#}
+  <h3>Undated</h3>
+  <ul class="tl">
+    {%- for e in person.undated %}
+    {{ tl_line(e) }}
+    {%- endfor %}
+  </ul>
+  {% endif %}
+  {% if person.periods or (workbench and person.undated) %}</div>{% endif %}
+  {% if person.undated and not workbench %}
+  {#- Every other build: the undated facts the rest of the page does not
+      say (plan A4), in a plain list under the timeline, never in it. -#}
+  <h3 class="also-recorded-head">Also recorded, with no date</h3>
+  <ul class="also-recorded">
+    {%- for e in person.undated %}
+    <li>{% if e.type_word %}{{ e.type_word }}: {% endif %}{{ e.value }}{% if e.place_short and not e.place_redundant %} {{ e.place_prep }} {{ e.place_short }}{% endif %} {{ e.source_html }}
+      {%- if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif -%}
+    </li>
+    {%- endfor %}
+  </ul>
+  {% endif %}
   {#- One note under the timeline, saying only what the page shows. -#}
   {% if person.has_family_rows or person.lived %}
   <p class="note glance-note{% if person.has_family_rows %} timeline-legend{% endif %}">
-    {%- if person.has_family_rows %}The lighter lines are events in the family around {{ person.name }}: the births, marriages and deaths of parents, brothers and sisters, husbands or wives, and children, while {{ person.name }} was alive. Ages are worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
-    {%- if person.lived %}{% if person.has_family_rows %} {% endif %}The list of places with their years is where the records place {{ person.given }}, worked out from censuses and other dated records; a gap is years no record covers.{% endif %}</p>
+    {%- if person.has_family_rows %}The lighter lines are the family around {{ person.given }}: parents, brothers and sisters, husbands or wives, and children. The ages are {{ person.given }}'s, worked out from the recorded dates, so "5 or 6" means the records do not say which.{% endif %}
+    {%- if person.lived %}{% if person.has_family_rows %} {% endif %}The places with their years are where the records place {{ person.given }}, worked out from censuses and other dated records.{% endif %}</p>
   {% endif %}
   {% if person.life_map %}
   {#- The map of the places in the life (#606), turned on with
@@ -306,12 +321,13 @@
   {%- set strip = person.strip %}
   <div class="sect-head"><h2 id="photos">Photos &amp; media</h2>
     {%- if strip.gallery and strip.gallery.count > 1 %}<a class="sect-more" href="{{ strip.gallery.href }}">All {{ '{:,}'.format(strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
-  <ul class="pcards pcards-strip">
+  <ul class="pcards pcards-strip" data-popup-group data-popup-title="{{ person.name }}"{% if person.gallery %} data-popup-gallery="{{ person.gallery.id }}"{% endif %}>
     {%- for p in strip.tiles %}
     <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=(none if p.standin else p.href),
                       charm=(symbol('page-photo') if p.standin else none), strip=true,
                       size=p.box, cropped=p.cropped, focus=p.focus,
-                      attrs=(none if p.page_href else {'target': '_blank', 'rel': 'noopener'})) }}</li>
+                      attrs=({'data-popup': p.popup_json} if p.popup_json else none) if p.page_href
+                            else {'target': '_blank', 'rel': 'noopener'}) }}</li>
     {%- endfor %}
     {%- if strip.more %}
     <li>{{ parts.card(strip.gallery.href, '+' ~ '{:,}'.format(strip.more) ~ ' more', 'Open gallery', strip=true) }}</li>
@@ -364,10 +380,14 @@
   {% endif %}
   {% endif %}
 
-  {% if person.research_html or workbench %}
-  <h2 id="research-notes">Research Notes{% if workbench %}
-    <a class="wb-fix" href="#" data-wb-open="tpl-add-research" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">add&hellip;</a>{% endif %}</h2>
-  {%- if workbench and person.research_entries %}
+  {% if workbench %}
+  {#- The workbench keeps the whole of Research Notes, one edit button per
+      entry, and the question log naming the person (read here, never
+      edited: a question is answered through the research log). A page for
+      the family shows the short sections at its foot instead (plan I). -#}
+  <h2 id="research-notes">Research Notes
+    <a class="wb-fix" href="#" data-wb-open="tpl-add-research" data-wb-args='{{ {"person_id": person.display_id} | tojson }}' style="font-weight:400">add&hellip;</a></h2>
+  {%- if person.research_entries %}
   {% for e in person.research_entries %}
   <div class="wb-log-entry">{{ e.html }}
     <a class="wb-entry-edit" href="#" data-wb-open="tpl-edit-note"
@@ -375,21 +395,12 @@
        data-wb-prefill='{{ {"text": e.raw} | tojson }}'>edit&hellip;</a></div>
   {% endfor %}
   {%- elif person.research_html %}<div class="prose">{{ person.research_html }}</div>{% endif %}
+  {% if person.question_items_all %}
+  <h2>Open questions</h2>
+  <ul class="wb-open-questions">{% for item in person.question_items_all %}<li>{{ item }}</li>{% endfor %}</ul>
   {% endif %}
-
-  {#- Linked-or-workbench (issue #117): open questions naming this person,
-      from notes/questions.md and every person's own research file alike -
-      read here, never edited (a question is answered/closed through the
-      research log itself, not from a person page). `person.open_questions`
-      is already built empty except when `self.linked` (site.py's
-      build_person_page - workbench always implies linked), so no separate
-      `workbench` check is needed here: a plain `--linked` preview shows
-      this section too, matching this codebase's own boundary for
-      real-but-not-yet-publishable content (`--linked`'s
-      drop_private/redaction rules elsewhere on this page), even though a
-      '## Q:' block still carries no `restricted:` field of its own. -#}
   {% if person.open_questions %}
-  <h2>Open Questions</h2>
+  <h2>Question log</h2>
   {% for q in person.open_questions %}
   <div>
     <h3>{{ q.heading }}</h3>
@@ -397,6 +408,7 @@
     <p class="wb-later">raised in {{ q.file }}</p>
   </div>
   {% endfor %}
+  {% endif %}
   {% endif %}
 
   {#- Workbench only (the ctx key is empty in every other build). A click opens
@@ -419,10 +431,16 @@
   {% macro shared_records_block(sr, level) -%}
   <div class="swarm" data-swarm>
   <h{{ level }} id="shared-records">Who shares records with {{ sr.name }}</h{{ level }}>
+  {#- On a wide screen the chart sits at the left and the words beside it;
+      on a phone the words come first, then the chart. #}
+  <div class="swarm-body">
+  <div class="swarm-side">
   <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
-  <div class="swarm-chart" hidden></div>
   <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>
   <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
+  </div>
+  <div class="swarm-chart" hidden></div>
+  </div>
   <noscript>
   <ol class="swarm-list">
   {%- for n in sr.nodes %}
@@ -437,104 +455,54 @@
   </div>
   {%- endmacro %}
 
+  {% if person.friends and (person.family_tree or person.shared_records) %}<div class="family-pair">{% endif %}
   {% if person.family_tree %}
-  {#- The Family section (#606, #612): one family tree, up to four views,
-      chosen with a no-script switch (the radios and the Step-family box sit
-      before .ftree-body so `:checked ~ .ftree-body` reaches the views).
-      Print keeps the chosen view. -#}
-  {% macro ftree_box(b) -%}
-  {%- set cls = 'ftree-node' ~ (' ftree-me' if b.me else '') ~ (' ftree-step' if b.step else '') ~ (' ftree-stepfam' if b.stepfam else '') ~ (' ftree-hypothesis' if b.hypothesis else '') ~ (' ftree-sex-' ~ b.sex if b.sex else '') -%}
-  {%- if b.kind == 'shown' %}<a class="{{ cls }}" href="{{ b.url }}">{{ b.name }}{% if b.years %}<small>{{ b.years }}</small>{% endif %}{% if b.sub %}<small>{{ b.sub }}</small>{% endif %}{% if b.hypothesis %}<small>unsourced hypothesis</small>{% endif %}</a>
-  {%- elif b.kind == 'private' %}<span class="ftree-node ftree-private{% if b.step %} ftree-step{% endif %}{% if b.stepfam %} ftree-stepfam{% endif %}">Private</span>
-  {%- elif b.kind == 'empty' %}<span class="ftree-node ftree-empty{% if b.stepfam %} ftree-stepfam{% endif %}">Not recorded</span>
-  {%- else %}<span class="{{ cls }}">{{ b.name }}{% if b.years %}<small>{{ b.years }}</small>{% endif %}{% if b.sub %}<small>{{ b.sub }}</small>{% endif %}{% if b.hypothesis %}<small>unsourced hypothesis</small>{% endif %}</span>{% endif %}
-  {%- endmacro %}
-  {% macro ftree_union(u) -%}
-  <div class="ftree-u{% if u.stepfam %} ftree-stepfam{% endif %}"><div class="ftree-mline">{% if u.label %}<span>{{ u.label }}</span>{% endif %}</div>{% if u.children %}<div class="ftree-stem"></div><div class="ftree-kids">{% for k in u.children %}{{ ftree_box(k) }}{% endfor %}</div>{% endif %}{% if u.caption %}<p class="ftree-caption">{{ u.caption }}</p>{% endif %}</div>
-  {%- endmacro %}
+  {#- The Family section (#606, #612): one family tree, up to three views,
+      drawn by the Charts page's own renderer (vendor/fha-charts.js) from
+      the data under it. The renderer loads once the page's words are on
+      the screen and the browser keeps it, so the words come no later and
+      the next page draws at once. Until it draws, and with no script, the
+      family is a plain list in the room the drawing will take, with the
+      family group sheets; the room and the key line are kept from the
+      start, so nothing below moves when the drawing replaces the list. -#}
   {% set ft = person.family_tree %}
+  {%- macro plain_box(b) -%}
+  {%- if b.kind == 'private' %}Private{% elif b.url %}<a href="{{ b.url }}">{{ b.name }}</a>{% else %}{{ b.name }}{% endif -%}
+  {%- endmacro %}
+  {%- macro plain_list(boxes) -%}
+  {%- for b in boxes %}{{ plain_box(b) }}{% if loop.revindex == 2 %} and {% elif not loop.last %}, {% endif %}{% endfor -%}
+  {%- endmacro %}
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
-  {%- if ft.views | length > 1 %}
-  {% for v in ft.views %}<input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-{{ v.key }}"{% if v.key == ft.default %} checked{% endif %}><label for="ftree-{{ v.key }}" class="ftree-label">{{ v.label }}</label>
-  {% endfor %}
-  {%- endif %}
-  {%- if ft.stepfam %}
-  <input type="checkbox" class="ftree-stepswitch" id="ftree-stepfam" checked><label for="ftree-stepfam" class="ftree-steplabel">Step-family</label>
-  {%- endif %}
-  <div class="ftree-body">
-  {%- for v in ft.views %}
-  <div class="ftree-view ftree-view-{{ v.key }}{% if ft.views | length == 1 %} ftree-only{% endif %}" aria-label="{{ v.label }}">
-    {%- if v.key == 'hourglass' %}
-    <div class="ftree-scroll"><div class="ftree-hg">
-      {%- if v.parents %}
-      <div class="ftree-hg-parents{% if v.me_col == 1 %} ftree-hg-parents-start{% endif %}{% if v.me_col_nostep == 1 %} ftree-hg-parents-start-nostep{% endif %}" style="--ftree-col: {{ v.me_col }}; --ftree-col-nostep: {{ v.me_col_nostep }}"><div class="ftree-row">{% for b in v.parents %}{{ ftree_box(b) }}{% endfor %}</div><div class="ftree-stem"></div></div>
+  <div class="ptree" data-ptree>
+    {%- if ft.views | length > 1 or ft.stepfam %}
+    <div class="ptree-tools">
+      {%- if ft.views | length > 1 %}
+      <span class="text-switch" role="group" aria-label="Show the family as">
+        {%- for v in ft.views %}<button type="button" data-ptree-view="{{ v.key }}" aria-pressed="{{ 'true' if v.key == ft.default else 'false' }}">{{ v.label }}</button>{% endfor -%}
+      </span>
       {%- endif %}
-      {%- for c in v.line %}
-      {%- if c.type == 'box' %}
-      <div class="ftree-cell{% if c.stepfam %} ftree-stepfam{% endif %}">{{ ftree_box(c.box) }}</div>
-      {%- else %}
-      {{ ftree_union(c) }}
+      {%- if ft.stepfam %}
+      <button type="button" class="toggle" data-ptree-step aria-pressed="true">Step-family</button>
       {%- endif %}
-      {%- endfor %}
-    </div></div>
-    {%- if v.extra %}
-    <div class="ftree-extra">{% for c in v.extra %}{{ ftree_union(c) }}{% endfor %}</div>
-    {%- endif %}
-    {%- elif v.key == 'descendants' %}
-    <div class="ftree-row">{{ ftree_box(v.me) }}</div>
-    {%- for g in v.groups %}
-    <div class="ftree-dgroup{% if g.stepfam %} ftree-stepfam{% endif %}">
-      <p class="ftree-union-head">{% if g.spouse %}{{ ftree_box(g.spouse) }}{% endif %}{% if g.label %}<span class="ftree-union-note">{{ g.label }}</span>{% endif %}</p>
-      <div class="ftree-dgrid">
-        <p class="ftree-dhead">Children</p><p class="ftree-dhead">Grandchildren</p>
-        {%- for r in g.rows %}
-        <div class="ftree-dchild">{{ ftree_box(r.box) }}{% if r.spouses %}<span class="ftree-spouses">married {% for s in r.spouses %}{% if s.kind == 'shown' %}<a href="{{ s.url }}">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}{% if s.hypothesis %} (unsourced hypothesis){% endif %}{% if not loop.last %}{{ ' and ' if loop.revindex == 2 else ', ' }}{% endif %}{% endfor %}</span>{% endif %}</div>
-        <div class="ftree-dkids">{% for k in r.kids %}{{ ftree_box(k) }}{% endfor %}</div>
-        {%- endfor %}
-      </div>
     </div>
-    {%- endfor %}
-    {%- else %}
-    {%- for r in v.rows %}
-    <div class="ftree-row">{% for b in r %}{{ ftree_box(b) }}{% endfor %}</div>
-    {%- endfor %}
-    {%- if v.key == 'chart' %}
-    <p class="note">The line from {{ person.name }} down to {% if v.home %}{{ v.home }}, {% endif %}the person the family chart starts from.{% if v.href and has_charts %} <a href="{{ v.href }}">Open the full chart</a>{% endif %}</p>
     {%- endif %}
-    {%- endif %}
-    {%- if v.legend %}
-    <p class="note ftree-key">{% for k in v.legend %}<span{% if k.stepfam %} class="ftree-stepfam"{% endif %}>{{ k.text }}</span>{% if not loop.last %} {% endif %}{% endfor %}</p>
-    {%- endif %}
+    <div class="ptree-body" data-ptree-body style="{% for band, h in ft.heights %}--ptree-h-{{ band }}: {{ h }}px{% if not loop.last %}; {% endif %}{% endfor %}">
+    <ul class="ptree-plain">
+      {%- for row in ft.plain %}
+      <li>{{ row.label }}{% if row.people %}: {{ plain_list(row.people) }}{% endif %}
+        {%- if row.children %}. {{ 'Child' if row.children | length == 1 else 'Children' }}: {{ plain_list(row.children) }}{% endif %}.
+        {#- The sheet's link goes nowhere on paper: left off there. #}
+        {%- if row.sheet %} <a class="ptree-sheet" href="{{ row.sheet.href }}" aria-label="{{ row.sheet.title }}">Family group sheet</a>{% endif %}</li>
+      {%- endfor %}
+    </ul>
+    </div>
+    <p class="note ptree-key" data-ptree-key>{{ ft.key }}</p>
+    <script type="application/json" class="ptree-data">{{ ft.data_json | safe }}</script>
   </div>
-  {%- endfor %}
-  </div>
-  {%- if ft.views | selectattr('key', 'equalto', 'hourglass') | list %}
-  {#- Bring the person's own box into view when the hourglass is wider
-      than the screen; without script the line simply starts at the left. -#}
-  <script>(function () {
-    function centre() {
-      document.querySelectorAll('.ftree-scroll').forEach(function (s) {
-        var me = s.querySelector('.ftree-me');
-        if (!me || !s.clientWidth || s.scrollWidth <= s.clientWidth) return;
-        var off = me.getBoundingClientRect().left - s.getBoundingClientRect().left;
-        s.scrollLeft += off - (s.clientWidth - me.offsetWidth) / 2;
-      });
-    }
-    centre();
-    document.querySelectorAll('.family-tree input').forEach(function (r) {
-      r.addEventListener('change', centre);
-    });
-  })();</script>
-  {%- endif %}
-  {%- if person.family_groups %}
-  {#- One family group sheet per marriage that has a page. -#}
-  <p class="ftree-links">Family group sheet: {% for g in person.family_groups %}<a href="{{ g.href }}">with {{ g.spouse }}</a>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
-  {%- endif %}
+  <noscript><style>.ptree-tools, .ptree-key { display: none; } .ptree-body { min-height: 0 !important; }</style></noscript>
   {%- if has_charts %}
-  {#- The Charts page draws a fan, pedigree or descendants from anyone;
-      the link opens it on this person. -#}
-  <p class="ftree-links"><a href="../charts.html#start={{ person.chart_id }}">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from {{ person.name }})</span></p>
+  <p class="ptree-charts"><a href="../charts.html#start={{ person.chart_id }}">Explore other charts &rarr;</a></p>
   {%- endif %}
   {%- if person.shared_records %}
   {{ shared_records_block(person.shared_records, 3) }}
@@ -546,15 +514,20 @@
   </section>
   {% endif %}
 
-  {% if person.family %}
-  <h2 id="friends">Friends &amp; Family</h2>
-  {% for group in person.family %}
-  <h3>{{ group.label }}</h3>
-  <ul>
-    {% for m in group.members %}<li>{{ m }}</li>{% endfor %}
-  </ul>
-  {% endfor %}
+  {% if person.friends %}
+  {#- Friends & associates (plan F): a ruled list, the name at the left and
+      how they knew the person at the right, beside the Family section on a
+      wide screen. The section in the person's file keeps its name, `##
+      Friends & Family`. -#}
+  <section class="friends" aria-labelledby="friends">
+  <h2 id="friends">Friends &amp; associates</h2>
+  <dl class="friends-list">
+    {% for f in person.friends %}<div><dt>{{ f.name }}</dt>{% if f.how %}<dd>{{ f.how }}</dd>{% endif %}</div>
+    {% endfor %}
+  </dl>
+  </section>
   {% endif %}
+  {% if person.friends and (person.family_tree or person.shared_records) %}</div>{% endif %}
 
   {% if person.fact_notes %}
   {#- How firmly a Key fact is known (#705), only where it matters: a fact
@@ -594,6 +567,28 @@
   </noscript>
   {% endif %}
 
+  {% if not workbench and (person.research_items or person.question_items) %}
+  {#- The page closes with two short lists written in the person's own file
+      (plan I): Research notes at the left, Open questions in a soft box at
+      the right, at most four lines each. A section the file does not have
+      is not shown; nothing here comes from the question log. -#}
+  <div class="notes-pair" id="research-notes">
+    {% if person.research_items %}
+    <section class="notes-research" aria-labelledby="notes-research-head">
+      <h2 id="notes-research-head">Research notes</h2>
+      <ul>{% for item in person.research_items %}<li>{{ item }}</li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+    {% if person.question_items %}
+    <section class="notes-questions" aria-labelledby="notes-questions-head">
+      <h2 id="notes-questions-head">Open questions</h2>
+      <ul>{% for item in person.question_items %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% if person.questions_more %}<p class="notes-more"><a href="{{ person.questions_more.href }}">All {{ person.questions_more.count }} open questions →</a></p>{% endif %}
+    </section>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {#- How to cite this page, and when its facts were last checked (#606).
       The date is the latest review of an accepted claim about the person,
       read from the records, so two builds print the same page. -#}
@@ -601,11 +596,16 @@
 
 </article>{% if person.has_play %}
 {% include "_recording_script.html" %}{% endif %}
-{#- The bubble chart and the life map draw with D3 and the world outline,
-    the biggest files on the page. They wait for the page's words and load
-    when their section nears the screen or once the page is idle
-    (vendor/fha-site.js), so a slow line shows the person first. -#}
-{%- set near = '.swarm, .person-map' %}
+{#- The family tree, the bubble chart and the life map draw with the Charts
+    page's renderer, D3 and the world outline, the biggest files on the
+    page. They wait for the page's words and load when their section nears
+    the screen or once the page is idle (vendor/fha-site.js), so a slow
+    line shows the person first. The renderer comes first: it is the
+    smallest and the nearest the top. -#}
+{%- set near = ('.family-tree, ' if person.family_tree else '') ~ '.swarm, .person-map' %}
+{%- if person.family_tree %}
+<script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-charts.js" data-near="{{ near }}"></script>
+{%- endif %}
 {%- if person.shared_records or person.life_map %}
 <script type="fha/lazy" data-src="{{ root_prefix }}/vendor/d3.min.js" data-near="{{ near }}"></script>
 {%- endif %}
@@ -619,5 +619,8 @@
 {%- endif %}
 {%- if person.fact_notes or person.set_aside %}
 <script src="{{ root_prefix }}/vendor/fha-facts.js" defer></script>
+{%- endif %}
+{%- if person.strip and person.strip.tiles | selectattr('popup_json') | list %}
+<script src="{{ root_prefix }}/vendor/fha-popup.js" defer></script>
 {%- endif %}
 {% endblock %}

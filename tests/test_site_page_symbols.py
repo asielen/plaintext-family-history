@@ -298,13 +298,15 @@ class SitePageTests(_Base):
         self._run()
         timeline = self._timeline_part(self._read(f'persons/{self.PID}.html'))
         born = re.search(r'<li class="tl-marked">' + DECORATION.format(cls='tl-mark')
-                         + r'<span class="date-words" title="1840~">about 1840</span> - Thomas born',
+                         + r'<span class="tl-date"><span class="date-words" title="1840~">about 1840'
+                         r'</span></span><span class="tl-what">Born',
                          timeline)
         self.assertIsNotNone(born, timeline)
         self.assertEqual(born.group(1), '../assets/symbols/mark-born.svg')
         self.assertEqual(_symbol_size(timeline, 'tl-mark'), [(15, 15)])
         # A relationship has no mark and keeps its plain bullet.
-        self.assertIn('<li>1880 - Thomas is a son', timeline)
+        self.assertIn('<li><span class="tl-date">1880</span><span class="tl-what">Thomas is a son',
+                      timeline)
         self.assertEqual(len(_symbol_src(timeline, 'tl-mark')), 1)
 
     def test_a_residence_line_keeps_its_bullet(self):
@@ -315,7 +317,9 @@ class SitePageTests(_Base):
                          date_edtf='1885', place_text='Fairview', persons=(self.PID,))
         self._run()
         timeline = self._timeline_part(self._read(f'persons/{self.PID}.html'))
-        self.assertIn('<li>1885 - Thomas lived in Fairview', timeline)
+        # Said short, verb first, without his name (plan A).
+        self.assertIn('<li><span class="tl-date">1885</span><span class="tl-what">Living in Fairview',
+                      timeline)
         self.assertNotIn('mark-moved', timeline)
 
     def test_key_facts_show_the_timelines_marks(self):
@@ -431,15 +435,18 @@ class RolesMarkTests(_Person):
         page = self.page()
         timeline = self._timeline_part(page)
         mark = DECORATION.format(cls='tl-mark')
-        for stem, line in (('mark-joined', '1882 - Member, Fairview Lodge'),
-                           ('mark-worked', '1870 - Worked for the railroad')):
+        for stem, line in (('mark-joined', '<span class="tl-date">1882</span>'
+                                           '<span class="tl-what">Member, Fairview Lodge'),
+                           ('mark-worked', '<span class="tl-date">1870</span>'
+                                           '<span class="tl-what">Worked for the railroad')):
             with self.subTest(stem):
                 found = re.search(r'<li class="tl-marked">' + mark + re.escape(line), timeline)
                 self.assertIsNotNone(found, timeline)
                 self.assertEqual(found.group(1), f'../assets/symbols/{stem}.svg')
                 self.assertIn(f'src="../assets/symbols/{stem}.svg"', _roles_panel(page))
         # A family tie is no role and keeps its bullet.
-        self.assertIn('<li>1860 - Son of the household', timeline)
+        self.assertIn('<li><span class="tl-date">1860</span><span class="tl-what">Son of the household',
+                      timeline)
 
 
 def _print_blocks(css: str) -> list[str]:
@@ -533,8 +540,10 @@ class StylesheetTests(unittest.TestCase):
         for cls in ('.tl-mark', '.icon-mark', '.home-curtain'):
             self.assertRegex(dark, re.escape(cls) + r'[^{]*\{ filter: invert\(1\)')
         # A charm keeps its colours, with a thin light edge for its outline.
-        # The record tags and charms in lists and cards are the same drawings.
-        self.assertRegex(dark, r'\.page-symbol, [^{]*\.rrow-tag,[^{]*\.rrow-badge, [^{]*\.pcard-charm \{\s*'
+        # The record tags and charms in lists, cards and person rows (a
+        # photo page's places and albums) are the same drawings.
+        self.assertRegex(dark, r'\.page-symbol, [^{]*\.rrow-tag,[^{]*\.rrow-badge, [^{]*\.pcard-charm,'
+                               r'[^{]*\.prow-face\.is-charm img \{\s*'
                                r'filter: drop-shadow\(0 0 0\.5px var\(--ink-soft\)\) '
                                r'drop-shadow\(0 0 0\.5px var\(--ink-soft\)\); \}')
 

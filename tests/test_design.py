@@ -307,10 +307,11 @@ class IconTests(unittest.TestCase):
     def test_every_icon_on_the_example_site_sits_beside_a_word(self):
         # Beside a word in its labelled dt or span, or inside a control whose
         # words say the same (a pill, a drop-down's label, a Filters or
-        # Previous button); an icon button's word is its aria-label, which a
-        # screen reader reads and the tooltip shows (docs/DESIGN.md, "Shared
+        # Previous button, a link such as "Next photo"); an icon button's
+        # word is its aria-label, which a screen reader reads and the tooltip
+        # shows, and an icon button may be a link (docs/DESIGN.md, "Shared
         # parts").
-        tags = ('dt', 'span', 'button', 'summary', 'label')
+        tags = ('dt', 'span', 'button', 'summary', 'label', 'a')
         pages = sorted(SHOWCASE.rglob('*.html'))
         self.assertTrue(pages)
         seen = 0
@@ -330,7 +331,7 @@ class IconTests(unittest.TestCase):
                     begin, tag = max(opened)
                     end = html.index(f'</{tag}>', at)
                     words = re.sub(r'<svg.*?</svg>|<[^>]+>', '', html[begin:end], flags=re.S).strip()
-                    if not words and tag == 'button':
+                    if not words and tag in ('button', 'a'):
                         label = re.search(r'aria-label="([^"]*)"', html[begin:html.index('>', begin)])
                         words = label.group(1) if label else ''
                     self.assertTrue(words, 'an icon with no word beside it')
