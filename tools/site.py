@@ -6438,11 +6438,14 @@ def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> 
       census naming her parents, a lodge roster, a week's hunting trip),
       sits in the box of the home whose years hold it, and outside every
       box when none does (a degree taken between two stays at home).
-    - Two stays at one home with a line between them, and no other home in
-      the years between, are one box over both: a line with no place, at
-      that home, or at a place that is not a home (a job in another town,
-      a degree), which reads as away by its own place words. With nothing
-      between, the span rule's gap stands: two stays, two boxes.
+    - A line at a place that is not a home, inside a stay's years (a
+      one-year job in another town), sits inside that stay's box and says
+      its own town.
+    - Two stays at one home with a line between them that has no place
+      (or is at that home), and no other home or line at another place in
+      the years between, are one box over both (a degree elsewhere between
+      them keeps them two). With nothing between, the span rule's gap
+      stands: two stays, two boxes.
     - No box is ever drawn empty: a home no line falls in is a plain line
       in its place in time, from `home_line(span)` (an entry with a
       `year`, or None to leave it off), and stays under Lived in.
@@ -6455,18 +6458,15 @@ def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> 
     dated = [e for e in entries if e.get('year') is not None]
     if not spans:
         return [{'span': None, 'lo': None, 'hi': None, 'entries': dated}] if dated else []
-    # One box over two stays at one home that no other home comes between,
-    # when a line does: one with no place, at that home, or at a place
-    # that is not a home (a job in another town stays outside by its own
-    # place words, inside the stay).
-    span_keys = {s['key'] for s in spans}
+    # One box over two stays at one home that nothing else comes between.
     homes: list[dict] = []
     for s in spans:
         last = homes[-1] if homes else None
         if (last is not None and last['key'] == s['key'] and not any(
-                e.get('place_key') in span_keys and e.get('place_key') != s['key']
+                e.get('place_key') is not None and e.get('place_key') != s['key']
                 and last['hi'] < e['year'] < s['lo'] for e in dated)
-                and any(last['hi'] < e['year'] < s['lo'] for e in dated)):
+                and any(e.get('place_key') in (None, s['key'])
+                        and last['hi'] < e['year'] < s['lo'] for e in dated)):
             homes[-1] = dict(last, hi=max(last['hi'], s['hi']))
             continue
         homes.append(dict(s))
@@ -6592,9 +6592,17 @@ def _set_aside_opening_name(text: str, names_by_person: dict[str, list[str]]
 
 
 # The records that say where a person lived, and so open a stay in the
-# place strip and Lived in (TOOLING §12): a job or an event elsewhere is a
-# line away from home, never a home.
+# place strip and Lived in on their own (TOOLING §12). Records of any other
+# kind open one only when, at one place, they run over two or more years.
 _HOME_CLAIM_TYPES = frozenset(('residence', 'census', 'birth', 'death'))
+
+# Buildings no one lives in (SPEC §12 place kinds, and the same words as
+# the last word of a name): a birth or death there counts for its town.
+_NOT_A_HOME_KINDS = frozenset(('cemetery', 'church', 'school', 'hospital', 'institution',
+                               'military', 'station', 'business'))
+_NOT_A_HOME_NAME_RE = re.compile(
+    r"\b(?:cemetery|graveyard|churchyard|church|chapel|cathedral|hospital|sanitarium|"
+    r"asylum|school|college|university)(?:'s)?\.?\s*$", re.IGNORECASE)
 
 # The roles a marriage record gives one of the couple.
 _SPOUSE_ROLES = frozenset(('', 'subject', 'spouse', 'bride', 'groom', 'husband', 'wife'))
@@ -6651,8 +6659,9 @@ _DANGLING_END_RE = re.compile(
 def _cut_own_date(text: str, pattern: re.Pattern, where: str) -> str:
     """`text` without the line's own date as one whole phrase at one place:
     `lead` ("In 1871 Thomas Hartley moved ..."), `verb` straight after the
-    first word ("died 2 March 1948 at her home") or `tail` ("... to Kansas
-    in 1871"). Never out of the middle of a sentence, a link, brackets or
+    first word ("died 2 March 1948 at her home"), `mid` as an "in"/"on"
+    phrase with a comma or a place phrase after it ("married Margaret Cole
+    in 1871 at Fairview") or `tail` ("... to Kansas in 1871"). Never out of the middle of a sentence, a link, brackets or
     a fuller or qualified date ("before 1900", "the 4th of July, 1941"),
     and never when what is left would not read as a clause: then the
     sentence keeps its date."""
@@ -6661,6 +6670,11 @@ def _cut_own_date(text: str, pattern: re.Pattern, where: str) -> str:
         rx = rf'^\s*(?:(?:in|on)\s+)?(?P<d>{core})\s*,?\s+(?=\S)'
     elif where == 'verb':
         rx = rf'^(?P<v>[A-Za-z]+)\s+(?:(?:in|on)\s+)?(?P<d>{core})\s*,?\s+(?=\S)'
+    elif where == 'mid':
+        # "married Margaret Cole in 1871 at Fairview": a whole "in"/"on"
+        # date phrase with a comma or another place phrase straight after.
+        rx = (rf'\s+(?:in|on)\s+(?P<d>{core})'
+              r'(?=\s*,|\s+(?:in|at|on|near|of|to|from|with|by)\s)')
     else:
         rx = rf'(?:,\s*|\s+(?:on|in|of)\s+|\s+)(?P<d>{core})\s*\.?\s*$'
     m = re.search(rx, text, re.IGNORECASE)
@@ -6682,6 +6696,8 @@ def _cut_own_date(text: str, pattern: re.Pattern, where: str) -> str:
         new = text[m.end():]
     elif where == 'verb':
         new = m.group('v') + ' ' + text[m.end():]
+    elif where == 'mid':
+        new = text[:m.start()] + text[m.end():]
     else:
         new = text[:m.start()]
     plain = re.sub(r'<[^>]+>', '', new).strip(' ,;:.')
@@ -6726,6 +6742,7 @@ def strip_own_words(text: str, names, date_edtf) -> str:
                           '', text, flags=re.IGNORECASE)
     if pattern is not None:
         text = _cut_own_date(text, pattern, 'verb')
+        text = _cut_own_date(text, pattern, 'mid')
         text = _cut_own_date(text, pattern, 'tail')
         text = re.sub(r'\s+([,.;])', r'\1', text)
         text = re.sub(r',\s*,', ',', text)
@@ -15292,11 +15309,14 @@ class _SiteBuilder:
         it off, so the house's page can draw who lived at the house.
 
         With `homes` (the person page's strip and its Lived in fact) only
-        the records of where the person lived count: a residence, a census,
-        their birth and their death. A job in another town, a week's
-        hunting trip, a degree or a wedding is not a home, however many
-        years its records run over, and neither splits a stay; a burial or
-        cremation never is a home.
+        the places the person lived count: one where a residence, census,
+        birth or death record puts them, or where their records of any kind
+        run over two or more years (an occupation from 1978 to 2012). Every
+        record at such a place marks it, so the 1871 wedding in Fairview
+        opens the Fairview stay the 1880 census continues. A one-year job,
+        a week's hunting trip or a degree elsewhere is not a home and gives
+        no mark, so it never splits a stay; a burial or cremation never
+        marks a home.
 
         Returns [{'key', 'label' ((text, l-id)), 'lo', 'hi', 'count'}];
         `key` is the l-id when the place is registered. Memoized per build."""
@@ -15319,7 +15339,7 @@ class _SiteBuilder:
             if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
                                     or self._source_hard_restricted(r['source_id'])):
                 continue
-            if homes and r['type'] not in _HOME_CLAIM_TYPES:
+            if homes and r['type'] in ('burial', 'cremation'):
                 continue
             if r['type'] in _VITAL_LABELS or r['type'] == 'divorce':
                 if not claim_is_own_vital(self.conn, pid, r['id'], r['type'],
@@ -15335,6 +15355,29 @@ class _SiteBuilder:
             lid = lid or None
             if not lid and not (text and str(text).strip()):
                 continue
+            own_words = lid == (r['place_id'] or None)
+            if homes:
+                # A hospital, a church, a cemetery or another building no
+                # one lives in never opens a stay of its own: a birth or a
+                # death there counts for the town it is in, and for no
+                # place when there is none.
+                seen: set = set()
+                while (lid and lid in self.place_meta and lid not in seen
+                       and str(self.place_meta[lid]['kind'] or '').strip().lower()
+                       in _NOT_A_HOME_KINDS):
+                    seen.add(lid)
+                    lid = normalize_id(str(self.place_meta[lid]['within'] or '')) or None
+                    own_words = False
+                if seen and not (lid and lid in self.place_meta):
+                    continue
+                first = str(text or '').split(',')[0]
+                if _NOT_A_HOME_NAME_RE.search(first):
+                    if lid:
+                        own_words = False
+                    else:
+                        text = str(text).split(',', 1)[1].strip() if ',' in str(text) else ''
+                        if not text:
+                            continue
             if fold_addresses and lid and lid in self.place_meta and lid not in parents:
                 # An address (a place within another, with none inside it)
                 # counts as the town it is in: the strip says Fairview, not
@@ -15345,7 +15388,25 @@ class _SiteBuilder:
             key = lid or ' '.join(str(text).lower().split())
             marks.append({'key': key, 'lo': years[0], 'hi': years[1],
                           'when': r['date_min'] or '',
-                          'label': (None if lid != r['place_id'] else text, lid)})
+                          'home': r['type'] in _HOME_CLAIM_TYPES,
+                          'label': (text if own_words and lid == (r['place_id'] or None)
+                                    else None, lid)})
+        if homes:
+            # A place is a home when a home record puts the person there,
+            # or the records there together run over two or more years (a
+            # job from 1978 to 2012, two jobs in different years). Every
+            # record at a home is a mark of it, so a wedding there next to a
+            # census stretches the stay; a place that is not a home gives
+            # no mark at all, so a one-year job elsewhere never splits one.
+            keep = set()
+            for k in {m['key'] for m in marks}:
+                here = [m for m in marks if m['key'] == k]
+                if (any(m['home'] for m in here)
+                        or max(m['hi'] for m in here) > min(m['lo'] for m in here)):
+                    keep.add(k)
+            marks = [m for m in marks if m['key'] in keep]
+        for m in marks:
+            m.pop('home', None)
         spans = place_spans(marks)
         self._place_spans_cache[memo_key] = spans
         return spans

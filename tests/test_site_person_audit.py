@@ -152,6 +152,29 @@ class ExamplePagesTests(unittest.TestCase):
         strip = [p for p, _l in _boxes(self.page(THOMAS)) if p]
         self.assertFalse(any('Marsh Creek' in p for p in strip), strip)
 
+    # Round 5: a stay is opened by a home record or by records over two or
+    # more years at one place; a line at that place next to it in time
+    # joins it.
+    def test_thomas_wedding_opens_his_fairview_stay(self):
+        boxes = _boxes(self.page(THOMAS))
+        self.assertEqual([p for p, _l in boxes], ['New York 1840', '', 'Fairview 1871 to 85'], boxes)
+        self.assertTrue(any('Married' in x for x in boxes[2][1]), boxes)
+        self.assertTrue(any('Living in Easton' in x for x in boxes[1][1]), boxes)
+
+    def test_james_teaching_years_are_a_stay(self):
+        boxes = _boxes(self.page(JAMES))
+        self.assertEqual([p for p, _l in boxes],
+                         ['Fairview 1955', '', 'Fairview 1978 to 2012', 'Topeka 2015', ''], boxes)
+        self.assertTrue(any('Manhattan' in x for x in boxes[1][1]), boxes)
+        self.assertTrue(any('Funeral' in x for x in boxes[4][1]), boxes)
+
+    def test_louisa_weddings_sit_in_her_fairview_stay(self):
+        boxes = _boxes(self.page(LOUISA))
+        fairview = [lines for p, lines in boxes if p.startswith('Fairview')]
+        self.assertTrue(fairview, boxes)
+        self.assertTrue(any('Married Edwin Pryor' in x for x in fairview[0]), boxes)
+        self.assertTrue(any('Married Calvin' in x for x in fairview[0]), boxes)
+
     # 6 and 7. A kept sentence drops the name and the date, and names its
     # place the short way
 
@@ -241,6 +264,10 @@ class BuiltProbeTests(_Base):
 
     P = 'p-aaaaaaaaaa'
 
+    def _place(self, lid, name, kind, within=None):
+        self.conn.execute('INSERT INTO places(id, name, hierarchy, within, kind) VALUES (?,?,?,?,?)',
+                          (lid, name, name, within, kind))
+
     def test_a_wedding_far_from_home_sits_outside_the_home_box(self):
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
         self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
@@ -284,11 +311,6 @@ class BuiltProbeTests(_Base):
                          date_edtf='1876', persons=(self.P,))
         self._seed_claim('c-0000000004', 's-1111111111', 'census', 'Living in Fairview',
                          date_edtf='1880', place_text='Fairview', persons=(self.P,))
-        # A second year at the Topeka office: records over more than one
-        # year still do not make a home.
-        self._seed_claim('c-0000000005', 's-1111111111', 'occupation',
-                         'Clerk at the Topeka land office', date_edtf='1877',
-                         place_text='Topeka', persons=(self.P,))
         self._run(linked=False)
         page = self._read(f'persons/{self.P}.html')
         self.assertEqual(dict(_facts(page))['Lived in'], 'Fairview')
@@ -297,9 +319,78 @@ class BuiltProbeTests(_Base):
         place, lines = boxes[0]
         self.assertTrue(place.startswith('Fairview') and '1870 to 80' in place, place)
         # The jobs inside the stay; the census lines are the box itself.
-        self.assertEqual(lines, ['1875 Clerk at the Topeka land office', '1876 Clerk',
-                                 '1877 Clerk at the Topeka land office'], boxes)
+        self.assertEqual(lines, ['1875 Clerk at the Topeka land office', '1876 Clerk'], boxes)
         self.assertFalse([p for p, _l in _boxes(page) if not p], _boxes(page))
+
+    def test_a_hospital_named_inside_a_registered_town_is_the_town(self):
+        # The delta 2 probe: the death record names Fairview Hospital, filed
+        # under registered Fairview. The stay is Fairview, never the hospital.
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._place('l-1111111111', 'Fairview', 'town')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'census', 'Living in Easton',
+                         date_edtf='1880', place_text='Easton', persons=(self.P,))
+        self._seed_claim('c-0000000002', 's-1111111111', 'death', 'Died', date_edtf='1900',
+                         place_text='Fairview Hospital, Fairview, Kansas', persons=(self.P,),
+                         roles={self.P: 'deceased'})
+        self.conn.execute("UPDATE claims SET place_id = 'l-1111111111' WHERE id = 'c-0000000002'")
+        self._run(linked=False)
+        page = self._read(f'persons/{self.P}.html')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton → Fairview')
+        self.assertFalse([p for p, _l in _boxes(page) if 'Hospital' in p], _boxes(page))
+
+    def test_a_registered_hospital_with_no_town_is_no_stay(self):
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._place('l-2222222222', 'Mercy Hospital', 'hospital')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'census', 'Living in Easton',
+                         date_edtf='1880', place_text='Easton', persons=(self.P,))
+        self._seed_claim('c-0000000002', 's-1111111111', 'death', 'Died', date_edtf='1900',
+                         persons=(self.P,), roles={self.P: 'deceased'})
+        self.conn.execute("UPDATE claims SET place_id = 'l-2222222222' WHERE id = 'c-0000000002'")
+        self._run(linked=False)
+        self.assertEqual(dict(_facts(self._read(f'persons/{self.P}.html')))['Lived in'],
+                         'Easton')
+
+    def test_a_death_at_a_hospital_is_a_stay_in_its_town(self):
+        # Delta 2: a building never opens a stay of its own; the death
+        # counts for the town the hospital is in.
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'census', 'Living in Easton',
+                         date_edtf='1880', place_text='Easton', persons=(self.P,))
+        self._seed_claim('c-0000000002', 's-1111111111', 'death', 'Died', date_edtf='1900',
+                         place_text='Fairview Hospital, Fairview, Kansas',
+                         persons=(self.P,), roles={self.P: 'deceased'})
+        self._run(linked=False)
+        page = self._read(f'persons/{self.P}.html')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton → Fairview')
+        self.assertFalse([p for p, _l in _boxes(page) if 'Hospital' in p], _boxes(page))
+
+    def test_a_hospital_with_no_town_is_no_stay(self):
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'census', 'Living in Easton',
+                         date_edtf='1880', place_text='Easton', persons=(self.P,))
+        self._seed_claim('c-0000000002', 's-1111111111', 'death', 'Died', date_edtf='1900',
+                         place_text='Mercy Hospital', persons=(self.P,),
+                         roles={self.P: 'deceased'})
+        self._run(linked=False)
+        page = self._read(f'persons/{self.P}.html')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Easton')
+
+    def test_records_over_two_years_at_a_place_open_a_stay(self):
+        # Round 5 (a): two jobs at Topeka in different years are a stay there.
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'census', 'Living in Fairview',
+                         date_edtf='1870', place_text='Fairview', persons=(self.P,))
+        for n, year in ((2, '1885'), (3, '1887')):
+            self._seed_claim(f'c-000000000{n}', 's-1111111111', 'occupation', 'Clerk',
+                             date_edtf=year, place_text='Topeka', persons=(self.P,))
+        self._run(linked=False)
+        page = self._read(f'persons/{self.P}.html')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Fairview → Topeka')
 
     def test_a_job_line_away_says_its_own_town(self):
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
@@ -379,6 +470,16 @@ class OwnWordsTests(unittest.TestCase):
     def test_a_year_in_the_middle_stays(self):
         text = 'Worked at the 1860 job with a long description of the work'
         self.assertEqual(self.strip(text, '1860'), text)
+
+    def test_a_date_phrase_before_a_place_phrase_goes(self):
+        # Delta 2: marriage records are often worded this way.
+        self.assertEqual(self.strip('Thomas Hartley married Margaret Cole in 1871 at Fairview',
+                                    '1871'), 'Married Margaret Cole at Fairview')
+        self.assertEqual(self.strip('Thomas Hartley married Margaret Cole on 4 March 1871, at home',
+                                    '1871-03-04'), 'Married Margaret Cole, at home')
+        # No "in" or "on" before it: not a date phrase.
+        self.assertEqual(self.strip('Thomas Hartley was buried 1941 in plot 1941-B', '1941'),
+                         'Buried in plot 1941-B')
 
     def test_a_trailing_date_goes(self):
         self.assertEqual(self.strip('Thomas Hartley moved to Kansas in 1871', '1871'),
@@ -466,11 +567,11 @@ class PlaceWordsTests(unittest.TestCase):
                    {'year': 1905, 'n': 3, 'place_key': 'f'}]
         self.assertEqual(self._boxes(entries, spans), [([1, 2, 3], 1871, 1905)])
 
-    def test_a_line_away_from_home_does_not_split_a_stay(self):
-        # Delta audit S1, (a): James's 1977 Manhattan degree between
-        # Fairview in 1955 and 1978 to 2012 is not a home, so it does not
-        # split Fairview; it sits inside, saying "in Manhattan" itself. The
-        # Fairview funeral after the Topeka death still sits outside.
+    def test_a_line_at_another_place_keeps_two_stays_apart(self):
+        # (a) James: the 1977 Manhattan degree between Fairview in 1955 and
+        # 1978 to 2012 sits outside, and the Fairview funeral after the
+        # Topeka death sits outside the Topeka box. A line elsewhere INSIDE
+        # one stay's years stays inside it (the Topeka clerk probe).
         spans = [{'key': 'f', 'lo': 1955, 'hi': 1955}, {'key': 'f', 'lo': 1978, 'hi': 2012},
                  {'key': 't', 'lo': 2015, 'hi': 2015}]
         entries = [{'year': 1955, 'n': 1, 'place_key': 'f'},
@@ -479,7 +580,8 @@ class PlaceWordsTests(unittest.TestCase):
                    {'year': 2015, 'n': 4, 'place_key': 't'},
                    {'year': 2015, 'n': 5, 'place_key': 'f'}]
         self.assertEqual(self._boxes(entries, spans),
-                         [([1, 2, 3], 1955, 2012), ([4], 2015, 2015), ([5], None, None)])
+                         [([1], 1955, 1955), ([2], None, None), ([3], 1978, 2012),
+                          ([4], 2015, 2015), ([5], None, None)])
 
     def test_another_home_between_keeps_two_stays_apart(self):
         spans = [{'key': 'f', 'lo': 1955, 'hi': 1955}, {'key': 't', 'lo': 1965, 'hi': 1965},
