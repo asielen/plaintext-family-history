@@ -813,11 +813,15 @@ class WhileTheTreeLoadsTests(_TreeBase):
     def _room(self, pids):
         # The page keeps exactly the drawing's height on a phone and on a
         # wide screen, and the key line already says what the drawing's will.
+        # The drawing fits 2, 4, 5 and 6 children across in the four bands
+        # of screen width (the tree's box on a phone, from 48rem, from 57rem
+        # and from 68.125rem, where the sheet stops growing at 1052px).
         for pid in pids:
             page = self._page(pid)
-            m = re.search(r'--ptree-h-phone: (\d+)px; --ptree-h-wide: (\d+)px', page)
+            m = re.search(r'--ptree-h-phone: (\d+)px; --ptree-h-mid: (\d+)px; '
+                          r'--ptree-h-wide: (\d+)px; --ptree-h-widest: (\d+)px', page)
             self.assertIsNotNone(m, pid)
-            for width, want in ((350, m.group(1)), (900, m.group(2))):
+            for width, want in ((350, m.group(1)), (700, m.group(2)), (900, m.group(3)), (1052, m.group(4))):
                 svg = draw(page, 'hourglass', width=width)['svg']
                 self.assertEqual(re.search(r' height="(\d+)"', svg).group(1), want, (pid, width))
             key = re.search(r'data-ptree-key>([^<]*)</p>', page).group(1)
@@ -832,18 +836,87 @@ class WhileTheTreeLoadsTests(_TreeBase):
     @unittest.skipUnless(HAS_NODE, 'node is not installed')
     def test_the_room_is_kept_for_a_big_family_too(self):
         TwoMarriagesTests._family(self)
+        nine = self._big_family('Nine', [9])
+        twice = self._big_family('Twice', [9, 5], parents=1)
         self._run(linked=False)
         T = TwoMarriagesTests
-        self._room([T.IDA, T.HAROLD, T.SUSAN, T.PAUL])
+        self._room([T.IDA, T.HAROLD, T.SUSAN, T.PAUL, nine, twice])
+
+    def _big_family(self, label, counts, parents=0, alone=0):
+        """A person with `parents` parents, a marriage for each count in
+        `counts` with that many children, and `alone` children of no
+        recorded marriage; the person's id."""
+        n = len(getattr(self, '_made', []))
+        self._made = getattr(self, '_made', []) + [label]
+        base = 9000000000 - n * 1000
+
+        def pid(k):
+            return 'p-%010d' % (base + k)
+
+        me = pid(0)
+        self._seed_person(me, f'{label} Mason', surname='Mason', sex='M')
+        for k in range(parents):
+            self._seed_person(pid(1 + k), f'{label} Parent{k} Mason', surname='Mason')
+            self._parent(me, pid(1 + k))
+        for m, count in enumerate(counts):
+            wife = pid(10 + m)
+            self._seed_person(wife, f'{label} Wife{m} Reed', surname='Reed', sex='F')
+            self._spouses(me, wife, f'{1890 + 10 * m}-01-01')
+            for k in range(count):
+                kid = pid(100 + 50 * m + k)
+                self._seed_person(kid, f'Kid{k} {label}{m} Mason', surname='Mason')
+                self._parent(kid, me)
+                self._parent(kid, wife)
+        for k in range(alone):
+            kid = pid(900 + k)
+            self._seed_person(kid, f'Lone{k} {label} Mason', surname='Mason')
+            self._parent(kid, me)
+        return me
+
+    @unittest.skipUnless(HAS_NODE, 'node is not installed')
+    def test_a_tree_taller_than_a_sheet_prints_as_the_list(self):
+        # A stacked tree taller than one sheet left "Family" alone on a blank
+        # page and cut boxes in half. Every view printed fits one sheet once
+        # shrunk to the paper, or the plain list prints instead.
+        tall = [self._big_family('Three', [1, 3, 9], parents=2, alone=2),
+                self._big_family('Nines', [9, 9], parents=2, alone=9),
+                self._big_family('Fives', [5, 5, 5], alone=4)]
+        fits = self._big_family('Twice', [9, 5], parents=1)
+        self._run(linked=False)
+        got = json.loads(subprocess.run(
+            ['node', '-e', 'const C = require(process.argv[1]); process.stdout.write(JSON.stringify(C.PRINT_HEIGHT))',
+             str(CHARTS_JS)], capture_output=True, text=True).stdout)
+        self.assertEqual(got, 880)
+        for pid in [*tall, fits]:
+            for view in ('ancestors', 'hourglass', 'descendants'):
+                drawn = self._paper(pid, view)
+                if drawn:
+                    h = float(re.search(r'viewBox="0 0 [\d.]+ ([\d.]+)"', drawn['svg']).group(1))
+                    self.assertLessEqual(h * drawn["scale"], 880, (pid, view))
+        # A family that fits a sheet still prints as a drawing.
+        self.assertIsNotNone(self._paper(fits))
 
     def test_the_room_is_kept_by_the_stylesheet_and_not_on_paper(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         self.assertIn('min-height: calc(var(--ptree-h-phone, 0px)', css)
-        self.assertRegex(css, r'@media \(min-width: 48rem\) \{\s*\.ptree-body \{ min-height: calc\(var\(--ptree-h-wide')
+        for width, var in (('48rem', 'mid'), ('57rem', 'wide'), ('68.125rem', 'widest')):
+            self.assertRegex(css, r'@media \(min-width: ' + re.escape(width) +
+                             r'\) \{\s*\.ptree-body \{ min-height: calc\(var\(--ptree-h-' + var + r',')
         self.assertRegex(css, r'@media print \{[^@]*\.ptree-body \{[^}]*min-height: 0;')
-        # Once the drawing is in, its own height is the section's: a shorter
-        # drawing leaves no gap above the key.
-        self.assertIn('.ptree-live .ptree-body { min-height: 0; }', css)
+        # The first drawing keeps the room, so nothing below it moves; once
+        # the reader picks another view or the screen's width changes, the
+        # drawing's own height is the section's.
+        self.assertNotIn('.ptree-live .ptree-body { min-height: 0; }', css)
+        self.assertIn('.ptree-free .ptree-body { min-height: 0; }', css)
+        js = CHARTS_JS.read_text(encoding='utf-8')
+        tree = js[js.index('function personTree'):]
+        self.assertEqual(tree.count("root.classList.add('ptree-free')"), 1)
+        self.assertIn('function free()', tree)
+        self.assertEqual(len(re.findall(r'free\(\); render\(\)', tree)), 3)   # view, step-family, resize
+        # A desktop's sideways scrollbar under a drawing wider than its box
+        # takes its height out of the box's padding, not out of the page.
+        self.assertIn('var bar = body.offsetHeight - body.clientHeight;', tree)
+        self.assertIn("body.style.paddingTop = body.style.paddingBottom = '';", tree)
         # Until then the plain list sits at the top of the room, with the
         # switches (hidden, keeping their place) below it, not above it.
         self.assertIn('.ptree { display: flex; flex-direction: column; }', css)

@@ -1211,11 +1211,21 @@ a.fha-name:hover { color: var(--accent); }
                margin: 0 0 var(--space-3); }
 .ptree-body { overflow-x: auto; padding: var(--space-2) 0;
               min-height: calc(var(--ptree-h-phone, 0px) + 2 * var(--space-2)); }
+/* The tree fits 2, 4, 5 and then 6 children across as the screen widens
+   (the sheet stops growing at 68.125rem), so the room follows. */
 @media (min-width: 48rem) {
+  .ptree-body { min-height: calc(var(--ptree-h-mid, 0px) + 2 * var(--space-2)); }
+}
+@media (min-width: 57rem) {
   .ptree-body { min-height: calc(var(--ptree-h-wide, 0px) + 2 * var(--space-2)); }
 }
-/* Once the drawing is in, its own height is the section's. */
-.ptree-live .ptree-body { min-height: 0; }
+@media (min-width: 68.125rem) {
+  .ptree-body { min-height: calc(var(--ptree-h-widest, 0px) + 2 * var(--space-2)); }
+}
+/* The first drawing keeps the room, so nothing below it moves; once the
+   reader picks another view or the screen's width changes, the drawing's
+   own height is the section's. */
+.ptree-free .ptree-body { min-height: 0; }
 .ptree-body svg { display: block; max-width: none; height: auto; margin: 0 auto; }
 /* Until the drawing arrives the room is kept and holds the family as a
    plain list at its top; the switch and the key wait, unseen, below it, so

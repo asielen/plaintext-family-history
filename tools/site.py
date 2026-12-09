@@ -4488,9 +4488,12 @@ def _age_at_death_text(dates: dict | None) -> str:
 # `hgColumns`, `hourglassSvg`) lays it out, for the room the page keeps for
 # it before the drawing arrives: a box's height, the gaps above and below
 # the line, the drop to a row of children and the gap between rows; and
-# the widths the drawing usually has on a phone and on a wider screen.
+# for each band of screen width design/styles.css keeps the room in, a
+# width of the tree's box there that fits as many children across as the
+# whole band does at its narrowest: 2 on a phone, 4 from 48rem, 5 from
+# 57rem and 6 from 68.125rem, where the sheet stops at 1052px.
 _HG_BOX_W, _HG_BOX_H, _HG_GAP, _HG_UP, _HG_DOWN, _HG_DROP, _HG_ROW_GAP = 150, 50, 16, 34, 34, 12, 24
-_PTREE_PHONE_WIDTH, _PTREE_WIDE_WIDTH = 350, 900
+_PTREE_WIDTHS = (('phone', 350), ('mid', 700), ('wide', 900), ('widest', 1052))
 
 
 def _hg_columns(count: int, width: int, groups: int) -> int:
@@ -15373,8 +15376,8 @@ class _SiteBuilder:
                 # list in the room the drawing will take, its key already
                 # written, so nothing on the page moves when it is drawn.
                 'plain': self._tree_plain(parents, unions, sheets),
-                'height_phone': _hourglass_height(model, _PTREE_PHONE_WIDTH) if model else 0,
-                'height_wide': _hourglass_height(model, _PTREE_WIDE_WIDTH) if model else 0,
+                'heights': [(band, _hourglass_height(model, width) if model else 0)
+                            for band, width in _PTREE_WIDTHS],
                 'key': _hourglass_key(model) if model else ''}
 
     def _tree_plain(self, parents: list, unions: list, sheets: dict) -> list[dict]:

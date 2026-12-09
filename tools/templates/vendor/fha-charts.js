@@ -522,8 +522,11 @@
   /* Paper: the width of a printed page's text in CSS pixels (A4 or Letter
    * with the site's 1.5cm margins), and the smallest the tree may be
    * shrunk to fit it and still be read. Past that the page prints the
-   * family as the plain list the page carried before the drawing. */
-  var PRINT_WIDTH = 680, MIN_PRINT_SCALE = 0.8;
+   * family as the plain list the page carried before the drawing. The
+   * drawing must also fit one sheet's height (Letter, the shorter, less
+   * the "Family" heading kept with it): a drawing cannot break between
+   * its boxes, and one taller than a sheet would be cut through them. */
+  var PRINT_WIDTH = 680, MIN_PRINT_SCALE = 0.8, PRINT_HEIGHT = 880;
 
   /* What a drawing of `width` CSS pixels shrinks to on paper. */
   function printScale(width) { return Math.min(1, PRINT_WIDTH / Math.max(width, 1)); }
@@ -533,13 +536,24 @@
     return m ? parseFloat(m[1]) : 0;
   }
 
+  function svgHeight(svg) {
+    var m = /viewBox="0 0 [\d.]+ ([\d.]+)"/.exec(svg || '');
+    return m ? parseFloat(m[1]) : 0;
+  }
+
+  /* Whether a drawing prints readably on one sheet. */
+  function fitsPaper(svg) {
+    var scale = printScale(svgWidth(svg));
+    return scale >= MIN_PRINT_SCALE && svgHeight(svg) * scale <= PRINT_HEIGHT;
+  }
+
   /* A view of the person page's tree drawn for the paper: at the paper's
    * width; when the hourglass is still too wide to read once shrunk to the
    * page, without the step-family, and then with each marriage on its own
    * row; null when even that is too wide (the page then prints its plain
    * list). `note` says when the step-family was left off. */
   function paperView(cfg, view, step) {
-    var fits = function (d) { return printScale(svgWidth(d.svg)) >= MIN_PRINT_SCALE; };
+    var fits = function (d) { return fitsPaper(d.svg); };
     var full = personView(cfg, view, PRINT_WIDTH, step);
     if (fits(full) || view !== 'hourglass') return fits(full) ? full : null;
     var tries = [personView(cfg, view, PRINT_WIDTH, false), personView(cfg, view, PRINT_WIDTH, false, true)];
@@ -1024,7 +1038,7 @@
     birthParents: birthParents, childrenIndex: childrenIndex, sideOf: sideOf, fanSvg: fanSvg,
     pedigreeSvg: pedigreeSvg, descendantRows: descendantRows, descendantsSvg: descendantsSvg,
     hourglassSvg: hourglassSvg, personView: personView, personKey: personKey,
-    printScale: printScale, paperView: paperView, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE,
+    printScale: printScale, paperView: paperView, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE, PRINT_HEIGHT: PRINT_HEIGHT,
     draw: draw, chartTitle: chartTitle, legend: legend, selectionHtml: selectionHtml, tiles: tiles,
     printLines: printLines, tileLines: tileLines,
     slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords,
@@ -1228,6 +1242,7 @@
     }
 
     function show(drawn) {
+      body.style.paddingTop = body.style.paddingBottom = '';
       body.innerHTML = drawn.svg;
       var svg = body.querySelector('svg');
       if (svg && !svg.getAttribute('width')) {
@@ -1241,6 +1256,15 @@
     function render() {
       drawnWidth = body.clientWidth || 900;
       show(personView(cfg, view, drawnWidth, step));
+      // A desktop's sideways scrollbar under a drawing wider than its box
+      // takes its height out of the box's padding, so the box stays the
+      // height the page kept for it.
+      var bar = body.offsetHeight - body.clientHeight;
+      if (bar > 0) {
+        var pad = parseFloat(global.getComputedStyle(body).paddingTop) || 0;
+        body.style.paddingTop = '0px';
+        body.style.paddingBottom = Math.max(0, 2 * pad - bar) + 'px';
+      }
       Array.prototype.forEach.call(buttons, function (b) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-ptree-view') === view));
       });
@@ -1265,10 +1289,15 @@
       keyLine.textContent = '';
     }
 
+    // The first drawing keeps the room the page held for it, so nothing
+    // below moves when it arrives; a drawing the reader asks for takes its
+    // own height.
+    function free() { root.classList.add('ptree-free'); }
+
     Array.prototype.forEach.call(buttons, function (b) {
-      b.addEventListener('click', function () { view = b.getAttribute('data-ptree-view'); render(); });
+      b.addEventListener('click', function () { view = b.getAttribute('data-ptree-view'); free(); render(); });
     });
-    if (stepBtn) stepBtn.addEventListener('click', function () { step = !step; render(); });
+    if (stepBtn) stepBtn.addEventListener('click', function () { step = !step; free(); render(); });
     // The hourglass fits its rows of children to the screen: drawn again
     // when the screen's width changes by more than a little.
     var timer = null;
@@ -1276,7 +1305,7 @@
       if (printing) return;
       if (timer) global.clearTimeout(timer);
       timer = global.setTimeout(function () {
-        if (Math.abs((body.clientWidth || 0) - drawnWidth) > 40) render();
+        if (Math.abs((body.clientWidth || 0) - drawnWidth) > 40) { free(); render(); }
       }, 150);
     });
     global.addEventListener('beforeprint', forPaper);

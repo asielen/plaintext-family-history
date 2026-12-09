@@ -480,7 +480,7 @@
       {%- endif %}
     </div>
     {%- endif %}
-    <div class="ptree-body" data-ptree-body style="--ptree-h-phone: {{ ft.height_phone }}px; --ptree-h-wide: {{ ft.height_wide }}px">
+    <div class="ptree-body" data-ptree-body style="{% for band, h in ft.heights %}--ptree-h-{{ band }}: {{ h }}px{% if not loop.last %}; {% endif %}{% endfor %}">
     <ul class="ptree-plain">
       {%- for row in ft.plain %}
       <li>{{ row.label }}{% if row.people %}: {{ plain_list(row.people) }}{% endif %}
