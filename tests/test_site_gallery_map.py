@@ -262,6 +262,21 @@ class GalleryScriptTests(unittest.TestCase):
         self.assertEqual(got['where'], 'named')
         self.assertTrue(got['noVersionButtons'])
 
+    def test_the_back_button_closes_the_popup_and_leaves_no_stray_step(self):
+        # On a phone, Back closes the photo instead of leaving the page;
+        # Escape or Close takes the pop-up's step off, so the next Back
+        # leaves the page in one press.
+        r = subprocess.run(['node', str(ROOT / 'tests' / 'js' / 'viewer_harness.js')],
+                           capture_output=True, text=True, check=True)
+        got = json.loads(r.stdout)
+        self.assertEqual(got['historyPushedOnce'], 1)
+        self.assertTrue(got['historyBackCloses'])
+        self.assertEqual(got['historyBackCallsBack'], 0)
+        self.assertTrue(got['historyEscapeClosed'])
+        self.assertEqual(got['historyEscapeBacks'], 1)
+        self.assertEqual(got['historyAfterBacks'], 1)
+        self.assertEqual(got['historyPushedTotal'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

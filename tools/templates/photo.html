@@ -9,10 +9,11 @@
     a strip through its versions (_viewer.html, vendor/fha-viewer.js); the
     inspector beside it describes the version in view, each value once with
     the versions it belongs to (`data-viewer-for`); Previous and Next at the
-    top step through the gallery the reader came from. Under it: what is
-    written on the object, what it shows as evidence, and where the photo
-    appears. Without script the front shows, every version's details show
-    with its name, and the strip is links to each picture. Every name,
+    top step through the gallery the reader came from. The inspector also
+    holds what is written on the object, for every version. Under it: what
+    it shows as evidence, and where the photo appears. Without script the
+    front shows, every version's details show with its name, and the strip
+    is links to each picture. Every name,
     place and count here is one the site already shows. #}
 {%- macro insp_row(r) -%}
 <div class="insp-row"{% if r.for %} data-viewer-for="{{ r.for }}"{% endif %}>
@@ -28,7 +29,6 @@
 {%- endmacro %}
 <article class="photo-page" data-photo-page>
   <header class="photo-head">
-    <p class="photo-kind">Photo{% for a in photo.albums %}{% if loop.first %} · {% else %}, {% endif %}<a href="{{ a.href }}">{{ a.title }}</a>{% endfor %}</p>
     <h1>{{ photo.title }}</h1>
   </header>
 
@@ -42,12 +42,41 @@
     <script type="application/json" data-photo-trails>{{ photo.trails | tojson }}</script>
     {%- endif %}
     <div class="ws-body">
-      {{ viewer.stage(photo.pictures, faces=photo.face_count > 0, label='The photo') }}
+      {{ viewer.stage(photo.pictures, faces=photo.face_count > 0, label='The photo', rotate=true) }}
       <aside class="insp" aria-label="About this photo">
         <dl class="insp-kv">
           {%- for r in photo.inspector.primary %}
           {{ insp_row(r) }}
           {%- endfor %}
+          {#- What is written on the object, whichever version is in view:
+              one block per side with words, the same words on two sides
+              once, naming both (#704); the shown side's block is lit, and
+              its name shows that side in the picture. #}
+          {%- if photo.written %}
+          <div class="insp-row insp-written">
+            <dt>Written on it</dt>
+            <dd>
+              <ul class="photo-written" data-written>
+                {%- for w in photo.written %}
+                {%- if w.apart %}
+                {#- Words read from a side the archive has no picture of (an
+                    envelope not scanned): named in plain words, with nothing
+                    to view. #}
+                <li data-written-for="{{ w.versions | join(' ') }}">
+                  <p class="written-on">{{ w.label }} <span class="written-label">(no picture of it here)</span></p>
+                  <blockquote class="photo-inscription">{{ w.text }}</blockquote>
+                </li>
+                {%- else %}
+                <li data-written-for="{{ w.versions | join(' ') }}">
+                  <p class="written-on">{% for v in w.shown %}<a href="{{ v.href }}" data-viewer-show="{{ v.index }}" title="Show the {{ v.label | lower }} in the picture">{{ v.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if w.label %} <span class="written-label">(the words of {{ w.label }})</span>{% endif %}</p>
+                  <blockquote class="photo-inscription">{{ w.text }}</blockquote>
+                </li>
+                {%- endif %}
+                {%- endfor %}
+              </ul>
+            </dd>
+          </div>
+          {%- endif %}
         </dl>
         {%- if photo.people or photo.unknown %}
         <h2 class="insp-h">People <span class="count">{{ photo.people | length + photo.unknown | length }}</span></h2>
@@ -73,32 +102,6 @@
     </div>
     {{ viewer.film(photo.pictures) }}
   </div>
-
-  {#- What is written on the object: one block per side with words, the
-      same words on two sides once, naming both (#704). The block of the
-      side in view is lit. #}
-  {%- if photo.written %}
-  <section class="photo-written-section">
-    <h2>Written on it</h2>
-    <ul class="photo-written" data-written>
-      {%- for w in photo.written %}
-      {%- if w.apart %}
-      {#- Words read from a side the archive has no picture of (an envelope
-          not scanned): named in plain words, with nothing to view. #}
-      <li data-written-for="{{ w.versions | join(' ') }}">
-        <p class="written-on">{{ w.label }} <span class="written-label">(no picture of it here)</span></p>
-        <blockquote class="photo-inscription">{{ w.text }}</blockquote>
-      </li>
-      {%- else %}
-      <li data-written-for="{{ w.versions | join(' ') }}">
-        <p class="written-on">{% for v in w.shown %}<a href="{{ v.href }}" data-viewer-show="{{ v.index }}" title="Show the {{ v.label | lower }} in the picture above"><img class="thumb" src="{{ v.href }}" alt="" width="32" height="32" loading="lazy">{{ v.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if w.label %} <span class="written-label">(the words of {{ w.label }})</span>{% endif %}</p>
-        <blockquote class="photo-inscription">{{ w.text }}</blockquote>
-      </li>
-      {%- endif %}
-      {%- endfor %}
-    </ul>
-  </section>
-  {%- endif %}
 
   {%- if photo.source and photo.source.claims %}
   <section class="photo-evidence">

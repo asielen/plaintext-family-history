@@ -7559,6 +7559,14 @@ def _photo_caption_shown(caption: str | None) -> str:
     return ''
 
 
+def _photo_title_from_place(place: str, date: str) -> str:
+    """A photo page's title when nothing names the photo or who is in it:
+    "Photo taken in Fairview, 1925", or "Photo taken in 1925", else ''."""
+    if place:
+        return f'Photo taken in {place}' + (f', {date}' if date else '')
+    return f'Photo taken in {date}' if date else ''
+
+
 def _photo_title_from_people(people: list[dict]) -> str:
     """A photo page's title from who is in it, when it has no caption:
     "Photo of Caleb Hartley and Chastina Reed", three names at most."""
@@ -7587,21 +7595,27 @@ def _photo_comment_parts(comment: str | None, caption: str | None = None) -> tup
     return own, ai
 
 
-# The keywords the photo tools write for their own use: a person's or a
-# record's code, and `SOURCE:`, `DATE:`, `ALBUM:`, `RELATED:` and `PUBLISH:`.
-# The page says what each of them means in words of its own (the people, the
-# record, the date, the album), so the shared site leaves the codes off.
-_PHOTO_CODE_KEYWORD_RE = re.compile(r'^\s*(SOURCE|DATE|ALBUM|RELATED|PUBLISH)\s*:', re.I)
+# The keywords the photo tools write for their own use: `SOURCE:`, `DATE:`,
+# `ALBUM:`, `RELATED:`, `PUBLISH:`, `PERSON:`, `FACE:` and any other word in
+# capitals before a colon. The page says what they mean in words of its own
+# (the people, the record, the date, the album), and a tool's word can carry a
+# name, so the shared site leaves every one of them off, and every keyword
+# with a record's code anywhere in it.
+_PHOTO_CODE_KEYWORD_RE = re.compile(r'^\s*[A-Z][A-Z0-9_ -]*:')
 
 
 def _photo_keyword_chips(keywords: list[str], *, linked: bool,
-                         private: set[str] | None = None) -> list[str]:
+                         private: set[str] | None = None,
+                         faces: set[str] | None = None) -> list[str]:
     """The keywords a photo page shows as chips, in the file's order, each
     once. The owner's own preview shows every keyword as written. The
-    shared site leaves off the tools' codes (`_PHOTO_CODE_KEYWORD_RE`, an
-    id), shows a Lightroom keyword path ("People|Hartley") by its last
-    part, and leaves off a keyword that is the name of a living or private
-    person (`private`, folded), which would tie them to the photo."""
+    shared site leaves off the tools' codes (`_PHOTO_CODE_KEYWORD_RE`, or a
+    record's code anywhere in it), shows a Lightroom keyword path
+    ("People|Hartley") by its last part, and leaves off a keyword that is
+    the name of a living or private person (`private`, folded) or the name
+    on a face of this photo the page does not name (`faces`, folded: a
+    face it calls "Not identified", a nickname that could be anyone), which
+    would say who that face is."""
     out: list[str] = []
     seen: set[str] = set()
     for kw in keywords:
@@ -7609,13 +7623,15 @@ def _photo_keyword_chips(keywords: list[str], *, linked: bool,
         if not text:
             continue
         if not linked:
-            if _PHOTO_CODE_KEYWORD_RE.match(text) or is_valid_id(text):
+            if _PHOTO_CODE_KEYWORD_RE.match(text) or ID_RE.search(text):
                 continue
             if '|' in text:
                 text = text.rsplit('|', 1)[1].strip()
                 if not text:
                     continue
             if private and text.casefold() in private:
+                continue
+            if faces and text.casefold() in faces:
                 continue
         if text.casefold() in seen:
             continue
@@ -7699,6 +7715,18 @@ def _photo_file_meta(path: Path) -> dict:
     finally:
         Image.MAX_IMAGE_PIXELS = limit
     return out
+
+
+# A value that is a place on a disk ("C:\\Scans\\box 3", "/Users/ann/Photos/x"):
+# a scanner or a photo program sometimes writes the file's folder as its
+# Source or Creator, which says nothing to a reader and names the owner's
+# folders and, often, his own name.
+_DISK_PATH_RE = re.compile(r'^\s*(?:[A-Za-z]:[\\/]|[\\/]|~[\\/])|\\|[^\s/]+/[^\s/]+/')
+
+
+def _is_disk_path(text: str) -> bool:
+    """Is `text` a file or folder path rather than words?"""
+    return bool(text) and not re.match(r'^\s*https?://', text, re.I) and bool(_DISK_PATH_RE.search(text))
 
 
 def _file_date_words(text: str) -> str:
@@ -16631,7 +16659,7 @@ class _SiteBuilder:
         named "John Smith" where two people have that name ties to no one,
         yet one of them may be the living cousin. The photo then stays off
         the shared build like any photo showing a living person, and its box
-        is never labelled "Unidentified", which would invite a relative to
+        is never labelled "Not identified", which would invite a relative to
         name him (SPEC §20 rule 8).
 
         A face tag settles the name, as it does for `_region_is_person`: when
@@ -17113,7 +17141,7 @@ class _SiteBuilder:
         A face whose name means exactly one person (a face tag, else the
         name, as `_region_is_person` reads it) is boxed with that person's
         name. A face whose name means nobody in the archive is
-        "Unidentified". A name that could be several people is left
+        "Not identified". A name that could be several people is left
         unboxed, since the box would be a guess; on a shared build a name
         that could be a private person keeps the photo off the site
         altogether (`_group_face_names_redacted`). Boxes are fractions of the
@@ -17152,7 +17180,7 @@ class _SiteBuilder:
                 boxes.append({**place, 'face': pid, 'label': people_keys[pid], 'unknown': False})
             elif not hit:
                 face = f'unknown-{len(unknown) + 1}'
-                boxes.append({**place, 'face': face, 'label': 'Unidentified', 'unknown': True})
+                boxes.append({**place, 'face': face, 'label': 'Not identified', 'unknown': True})
                 unknown.append({'face': face})
         return boxes, unknown
 
@@ -17286,8 +17314,18 @@ class _SiteBuilder:
             if row is None:
                 continue
             e = people[pid]
-            rows.append({**row, 'years': '', 'line': line(gallery_link(e.get('gallery')),
-                                             'in the life story' if e.get('story') else '')})
+            # "Thomas's page · Thomas's photos", as in the owner's mock-up;
+            # the life story when the photo sits in it.
+            given = _escape(_invite_name(self._shown_row(self.person_meta[pid])['name'] or ''))
+            page = html.escape(row['href'], quote=True)
+            bits = [f'<a href="{page}">{given}&#8217;s page</a>']
+            gid = e.get('gallery')
+            if gid and gid in self._galleries():
+                g_href = html.escape(_rel_href(self.galleries_dir / f'{gid}.html', page_dir), quote=True)
+                bits.append(f'<a href="{g_href}">{given}&#8217;s photos</a>')
+            if e.get('story'):
+                bits.append(f'<a href="{page}#life-story">In the life story</a>')
+            rows.append({**row, 'years': '', 'line': line(*bits)})
         if rows:
             groups.append({'label': 'People', 'rows': rows})
         for label, found, folder, stem in (('Places', places, self.places_dir, 'page-place'),
@@ -17346,15 +17384,56 @@ class _SiteBuilder:
         return trails
 
     def _photo_file_meta_cached(self, path: str) -> dict:
-        """`_photo_file_meta` for a catalog path, read once per build."""
-        if path not in self._file_meta_cache:
+        """`_photo_file_meta` for a catalog path, read once per build and
+        kept between builds in `.cache/site-file-meta.json`, keyed by the
+        file's size and time, as the web pictures are: a second build of a
+        library of thousands of scans opens none of them again."""
+        if path in self._file_meta_cache:
+            return self._file_meta_cache[path]
+        try:
+            disk = resolve_path(path, self.fha_config, self.archive_root)
+            st = disk.stat() if disk is not None else None
+        except Exception:  # noqa: BLE001 - an unresolvable row has no details
+            disk, st = None, None
+        stamp = [st.st_size, st.st_mtime_ns] if st is not None else None
+        saved = self._file_meta_saved().get(path)
+        if stamp is not None and saved and saved.get('stamp') == stamp and isinstance(saved.get('meta'), dict):
+            meta = saved['meta']
+        else:
+            meta = _photo_file_meta(disk) if disk is not None else _photo_file_meta(Path(''))
+            if stamp is not None:
+                self._file_meta_saved()[path] = {'stamp': stamp, 'meta': meta}
+                self._file_meta_dirty = True
+        self._file_meta_cache[path] = meta
+        return meta
+
+    def _file_meta_path(self) -> Path:
+        return self.archive_root / '.cache' / 'site-file-meta.json'
+
+    def _file_meta_saved(self) -> dict:
+        """The header reads earlier builds saved (`_photo_file_meta_cached`)."""
+        if getattr(self, '_file_meta_store', None) is None:
             try:
-                disk = resolve_path(path, self.fha_config, self.archive_root)
-            except Exception:  # noqa: BLE001 - an unresolvable row has no details
-                disk = None
-            self._file_meta_cache[path] = (_photo_file_meta(disk) if disk is not None
-                                           else _photo_file_meta(Path('')))
-        return self._file_meta_cache[path]
+                data = json.loads(self._file_meta_path().read_text(encoding='utf-8'))
+                self._file_meta_store = data if isinstance(data, dict) else {}
+            except (OSError, ValueError):
+                self._file_meta_store = {}
+        return self._file_meta_store
+
+    def _save_file_meta(self) -> None:
+        """Write the header reads for the next build; a folder that cannot
+        be written only means they are read again."""
+        if not getattr(self, '_file_meta_dirty', False):
+            return
+        try:
+            target = self._file_meta_path()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix('.tmp')
+            tmp.write_text(json.dumps(self._file_meta_store, sort_keys=True), encoding='utf-8')
+            os.replace(tmp, target)
+            self._file_meta_dirty = False
+        except OSError:
+            pass
 
     def _photo_keywords(self, path: str) -> list[str]:
         """One file's keywords as the catalog read them, in order."""
@@ -17363,6 +17442,32 @@ class _SiteBuilder:
                 'SELECT keyword FROM photo_keywords WHERE path = ? ORDER BY rowid', (path,))]
         except (sqlite3.DatabaseError, AttributeError):
             return []
+
+    def _unnamed_face_names(self, versions: list[dict], shown: set[str]) -> set[str]:
+        """The names written on this photo's faces that the page does not
+        name, folded: a face it calls "Not identified", a name that could
+        be several people, one the page may not show. A keyword with one
+        of them would say who the face is (`_photo_keyword_chips`). A name
+        that settles on a person the page shows stays."""
+        if self.linked:
+            return set()
+        tags, names = self._face_names()
+        out: set[str] = set()
+        for v in versions:
+            try:
+                rows = self.photos_conn.execute(
+                    'SELECT name FROM photo_face_regions WHERE path = ?', (v['path'],)).fetchall()
+            except sqlite3.DatabaseError:
+                continue
+            for (name,) in rows:
+                name = ' '.join(str(name or '').split())
+                if not name:
+                    continue
+                hit = tags.get(name) or names.get(name) or set()
+                if len(hit) == 1 and next(iter(hit)) in shown:
+                    continue
+                out.add(name.casefold())
+        return out
 
     def _private_keyword_names(self) -> set[str]:
         """The names, other spellings and face tags of everyone the shared
@@ -17465,10 +17570,11 @@ class _SiteBuilder:
         else:
             date_text = str(date or '')
         # The page's heading: the caption, else the photo's title, else its
-        # record's, else who is in it (the owner's order, 9 December 2026).
+        # record's, else who is in it (the owner's order, 9 December 2026),
+        # else where and when it was taken.
         title = (_photo_title_from_caption(caption) or main['title']
                  or (source['title'] if source else '') or _photo_title_from_people(people)
-                 or ', '.join(['Photo'] + [w for w in (place_words, date_text) if w]))
+                 or _photo_title_from_place(place_words, date_text) or 'Photo')
         return {'versions': versions, 'sid': sid, 'source': source, 'people': people,
                 'unknown': unknown, 'face_count': face_count, 'date': date, 'date_how': date_how,
                 'date_text': date_text, 'texts': texts, 'caption': caption,
@@ -17576,19 +17682,22 @@ class _SiteBuilder:
                 per[i] = per.get(i, '') + span
         primary.append(self._insp_row('Caption', {i: esc(h) for i, h in per.items()}, versions, '-',
                                       name_values=False))
-        if self.linked:
-            per = {}
-            for v in versions:
-                own, ai = _photo_comment_parts(v['comment'], v['caption'])
-                parts = []
-                if own:
-                    parts.append('<p class="insp-mark">Written by a person</p>'
-                                 f'<p class="insp-note">{_escape(own)}</p>')
-                if ai:
-                    parts.append('<p class="insp-mark">AI summary</p>'
-                                 + ''.join(f'<p>{_escape(p)}</p>' for p in ai))
-                per[v['index']] = esc(''.join(parts)) if parts else ''
-            primary.append(self._insp_row('Notes', per, versions, None))
+        # Notes: the words a person wrote in the file's comment show on
+        # every build; the AI's reading after them, and anything typed
+        # after it, only in the owner's own preview.
+        per = {}
+        for v in versions:
+            own, ai = _photo_comment_parts(v['comment'], v['caption'])
+            parts = []
+            if own:
+                mark = '<p class="insp-mark">Written by a person</p>' if self.linked and ai else ''
+                parts.append(mark + ''.join(f'<p class="insp-note">{_escape(t)}</p>'
+                                            for t in re.split(r'\n\s*\n', own) if t.strip()))
+            if ai and self.linked:
+                parts.append('<p class="insp-mark">AI summary</p>'
+                             + ''.join(f'<p>{_escape(p)}</p>' for p in ai))
+            per[v['index']] = esc(''.join(parts)) if parts else ''
+        primary.append(self._insp_row('Notes', per, versions, None))
         places = facts['places']
         if places:
             where = esc(', '.join(str(p) for p in places))
@@ -17613,38 +17722,31 @@ class _SiteBuilder:
                 per[v['index']] = photo_date
         primary.append(self._insp_row('Date taken', per, versions, 'Unknown'))
         private = self._private_keyword_names()
+        faces = self._unnamed_face_names(versions, {p['face'] for p in facts['people']})
         per = {}
         for v in versions:
             chips = _photo_keyword_chips(self._photo_keywords(v['path']), linked=self.linked,
-                                         private=private)
+                                         private=private, faces=faces)
             per[v['index']] = esc(''.join(f'<li>{_escape(c)}</li>' for c in chips)) if chips else ''
         keywords = self._insp_row('Keywords', per, versions, None, name_values=False)
         if keywords:
             keywords['chips'] = True
         primary.append(keywords)
 
-        per = {}
-        for w in facts['texts']['written']:
-            if w.get('apart'):
-                head = f'<p class="written-on">{_escape(w["label"])}</p>'
-            elif w['label']:
-                head = f'<p class="written-on">The words of {_escape(w["label"])}</p>'
-            else:
-                head = ''
-            block = f'{head}<blockquote class="photo-inscription">{_escape(w["text"])}</blockquote>'
-            for i in w['versions']:
-                per[i] = per.get(i, '') + block
-        secondary.append(self._insp_row('Written on it', {i: esc(h) for i, h in per.items()},
-                                        versions, None, name_values=False))
         metas = {v['index']: self._photo_file_meta_cached(v['path']) for v in versions}
         secondary.append(self._insp_row(
             'Date created', {i: text(_file_date_words(m['created'])) for i, m in metas.items()},
             versions, 'Unknown'))
-        secondary.append(self._insp_row('Source', {i: text(m['source']) for i, m in metas.items()},
+        def words(value: str) -> object:
+            # A folder on the owner's disk is no source or creator a reader
+            # can use, and names his folders: the shared site leaves it off.
+            return '' if not self.linked and _is_disk_path(value) else text(value)
+
+        secondary.append(self._insp_row('Source', {i: words(m['source']) for i, m in metas.items()},
                                         versions, 'Unknown'))
         secondary.append(self._insp_row('Copyright', {i: text(m['copyright']) for i, m in metas.items()},
                                         versions, None))
-        secondary.append(self._insp_row('Creator', {i: text(m['creator']) for i, m in metas.items()},
+        secondary.append(self._insp_row('Creator', {i: words(m['creator']) for i, m in metas.items()},
                                         versions, None))
         per = {}
         for v in versions:
@@ -17711,10 +17813,11 @@ class _SiteBuilder:
             rows[p['face']] = row
         items = []
         for v in versions:
+            size = _picture_size(resolve_path(v['path'], self.fha_config, self.archive_root))
             items.append({'index': v['index'], 'src': v['href'], 'label': v['label'],
                           'what': v['what'], 'alt': f'{v["label"]}: {title}',
-                          'thumb': self._photo_thumb(v['path'], page_dir) or v['href'],
-                          'faces': v['faces']})
+                          'thumb': self._photo_thumb(v['path'], page_dir),
+                          'faces': v['faces'], 'size': size})
         trails = self._photo_trails(key, page_dir)
         ctx = {
             'key': key, 'title': title, 'pictures': items, 'versions': versions,
@@ -25257,6 +25360,7 @@ class _SiteBuilder:
         if self.show_statistics:
             self.build_statistics_page()
         self._finish_pictures()
+        self._save_file_meta()
         if self.needs_serial_rebuild:
             return 0   # `_site_payload` builds again, one picture at a time
         if plan is None:

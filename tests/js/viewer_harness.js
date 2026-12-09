@@ -150,4 +150,32 @@ const out = {};
   out.noVersionButtons = !byText('Front');
 }
 
+// The browser's Back button closes the pop-up and leaves the reader on the
+// page; closing it with Escape or Close takes its history step off again,
+// so the next Back leaves the page as it should.
+{
+  const win = {
+    listeners: {}, pushed: 0, backs: 0,
+    history: { pushState() { win.pushed += 1; }, back() { win.backs += 1; } },
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+    popstate() { (this.listeners.popstate || []).forEach(f => f({})); }
+  };
+  const doc = new Doc();
+  const rows = [{ h: 'a.html', w: 'a.jpg' }, { h: 'b.html', w: 'b.jpg' }];
+  const v = popup.popup(doc, win);
+  v.open(() => rows, 0);
+  doc.key('ArrowRight');
+  out.historyPushedOnce = win.pushed;
+  win.popstate();
+  out.historyBackCloses = !v.state().open;
+  out.historyBackCallsBack = win.backs;
+  v.open(() => rows, 1);
+  doc.key('Escape');
+  out.historyEscapeBacks = win.backs;
+  out.historyEscapeClosed = !v.state().open;
+  win.popstate();   // the step Escape took off arrives: nothing more happens
+  out.historyAfterBacks = win.backs;
+  out.historyPushedTotal = win.pushed;
+}
+
 console.log(JSON.stringify(out));
