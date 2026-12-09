@@ -446,6 +446,38 @@ class ReadAlongsideTests(_SourcePage):
         self.assertNotIn('has-facts', wide)
         self.assertGreater(wide.index('id="says"'), wide.index('class="source-record"'))
 
+    def test_a_long_list_of_facts_goes_under_the_frame_not_beside_a_short_scan(self):
+        self.seed_pages(['p1'], 'Dear sister')
+        for n in range(9):
+            self.claim(f'c-longlist{n}', 's-eeeeeeeeee', 'residence', '1880', [MARGARET])
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertNotIn('has-facts', page)
+        self.assertGreater(page.index('id="says"'), page.index('class="source-record"'))
+        self.assertLess(page.index('id="says"'), page.index('data-source-text'))
+
+    def test_a_short_list_stays_beside_the_scan(self):
+        page = self.seed_pages(['p1'], 'Dear sister')
+        self.assertIn('has-facts', page)
+
+    def test_a_tie_that_is_not_family_never_reads_family_tie(self):
+        import _lib
+        for nature in sorted(_lib.RELATIONSHIP_NATURES):
+            word = site._claim_supports_word('relationship', nature)
+            kin = nature not in (_lib.SOCIAL_TIE_SUBTYPES | {'member-of', 'employer', 'employee',
+                                                            'enslaver', 'enslaved-by'})
+            with self.subTest(nature):
+                self.assertEqual(word == 'Family tie', kin, word)
+        self.assertEqual(site._claim_supports_word('relationship', None), 'Family tie')
+        self.assertEqual(site._claim_supports_word('relationship', 'member-of'), 'Membership')
+
+    def test_a_lodge_roster_page_has_no_family_tie(self):
+        from example_site import example_site
+        out, _ = example_site(site)
+        roster = (out / 'sources' / 's-3m7k9n2p4q.html').read_text(encoding='utf-8')
+        self.assertIn('Membership', roster)
+        self.assertNotIn('Family tie', roster)
+
     def test_sections_are_a_step_under_the_title_and_lists_end_with_the_facts(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         self.assertRegex(css, r'article\.source h2 \{ font-size: var\(--text-lg\)')

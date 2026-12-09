@@ -778,6 +778,68 @@ class TestChangedBuildRelatedSources(_ArchiveCase):
         self.assertFalse(any(f's:{e}' in result['rebuilt'] for e in site_changes_pending))
 
 
+class TestChangedBuildGoneRelated(_ArchiveCase):
+    """Two records of one household name each other under Related sources.
+    When one goes, the other must not keep a link to it."""
+
+    CLAIM = '''- value: Hartley household in {year}
+  id: c-cc0000000{n}
+  type: residence
+  persons:
+    - "[[p-de957bcda1|Thomas Edward Hartley]]"
+  date: "{year}"
+  status: accepted
+  reviewed: 2026-06-14
+  reviewed_by: human
+  roles:
+    head: p-de957bcda1
+'''
+    HEAD = '''---
+id: s-cc0000000{n}
+title: {year} census, Hartley
+source_type: census
+source_date: {year}
+source_class: original
+citation: A made-up page.
+---
+
+## Claims
+```yaml
+{claim}```
+'''
+
+    def prepare_archive(self) -> None:
+        for n, year in ((1, 1930), (2, 1931)):
+            text = self.HEAD.format(n=n, year=year, claim=self.CLAIM.format(year=year, n=n))
+            path = self.root / 'sources' / 'census' / f'{year}-census-hartley_s-cc0000000{n}.md'
+            path.write_text(text, encoding='utf-8', newline='\n')
+
+    def page(self, sid: str) -> str:
+        return (self.out / 'sources' / f'{sid}.html').read_text(encoding='utf-8')
+
+    def test_a_deleted_record_leaves_no_link_on_the_page_that_listed_it(self) -> None:
+        self.assertIn('s-cc00000001.html', self.page('s-cc00000002'))
+        (self.root / 'sources' / 'census' / '1930-census-hartley_s-cc00000001.md').unlink()
+        result = self.changed_build()
+        self.assertNotIn('s:s-cc00000001', result['rebuilt'])
+        self.assertIn('s:s-cc00000002', result['rebuilt'])
+        self.assertFalse((self.out / 'sources' / 's-cc00000001.html').exists())
+        self.assertNotIn('s-cc00000001.html', self.page('s-cc00000002'))
+
+    def test_a_record_that_stays_but_changes_notes_the_page_that_lists_it(self) -> None:
+        self.edit('sources/census/1930-census-hartley_s-cc00000001.md',
+                  'title: 1930 census, Hartley', 'title: 1930 census, Hartley household')
+        result = self.changed_build()
+        self.assertIn('s:s-cc00000001', result['rebuilt'])
+        want = full_build_files(site, self.root, self.out)
+        got = site_files(self.out)
+        # The page that lists it is either rebuilt now (it is the next record
+        # in date order) or noted as waiting for a full build; never silent.
+        waiting = {e for e, reason in self.pending() if reason == 'related'}
+        if got['sources/s-cc00000002.html'] != want['sources/s-cc00000002.html']:
+            self.assertIn('s-cc00000002', waiting)
+
+
 class TestChangedBuildPictureBack(_ArchiveCase):
     """A picture missing at the last build that comes back is shown."""
 

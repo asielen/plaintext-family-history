@@ -7080,6 +7080,27 @@ def _css_without_comments(css: str) -> str:
 
 # What a claim supports, as the "What this record says" table names it.
 _CLAIM_SUPPORTS = {'relationship': 'Family tie', 'note': 'Note', 'event': 'Event'}
+# What a relationship claim of a non-family nature (SPEC §8.2) supports, in
+# the claim's own word: "Membership", never "Family tie".
+_NON_KIN_NATURE_WORDS = {
+    'member-of': 'Membership', 'employer': 'Employer', 'employee': 'Employee',
+    'enslaver': 'Enslaver', 'enslaved-by': 'Enslaved by',
+}
+
+
+def _claim_supports_word(claim_type, subtype) -> str:
+    """The bold word a claim row gives for what it supports: its type in
+    words ("Birth"), and for a relationship the nature when it is not a
+    family one ("Associate", "Membership"), so only a family tie reads
+    "Family tie"."""
+    nature = str(subtype or '').strip().lower()
+    if claim_type == 'relationship':
+        if nature in SOCIAL_TIE_SUBTYPES:
+            return nature.capitalize()
+        if nature in _NON_KIN_NATURE_WORDS:
+            return _NON_KIN_NATURE_WORDS[nature]
+    return _CLAIM_SUPPORTS.get(claim_type, _source_type_label(claim_type))
+
 
 # How a claim compares with the conclusion on the person's page, as the
 # claims table marks it: the mark, and the words a screen reader and the
@@ -7889,6 +7910,7 @@ class _SiteBuilder:
         # (`_note_related_sources`, `_source_step`).
         self._related_pending: dict[str, list[tuple[str, str]]] = {}
         self._held_pages: dict[Path, bytes] = {}
+        self._related_chosen: dict[str, list[str]] = {}
         self._facts_by_place: dict[str, list] | None = None
         self._source_dated: list[tuple] | None = None
         self._source_claim_counts: dict[str, int] = {}
@@ -10580,10 +10602,7 @@ class _SiteBuilder:
                 # to, and the way back to the Key fact it came from (#705).
                 'row_id': self._claim_row_anchor(c['id']),
                 'back_html': self._row_back_html(c, about, page_dir),
-                'supports': (str(c['subtype']).strip().capitalize()
-                             if c['type'] == 'relationship'
-                             and str(c['subtype'] or '').strip().lower() in SOCIAL_TIE_SUBTYPES
-                             else _CLAIM_SUPPORTS.get(c['type'], _source_type_label(c['type']))),
+                'supports': _claim_supports_word(c['type'], c['subtype']),
                 'mark': self._claim_mark(c, pairs, about),
                 'used_on_html': self._markup(', '.join(self._person_link(pid, page_dir)
                                                        for pid in about)),
@@ -11017,6 +11036,7 @@ class _SiteBuilder:
                     chosen.append((other, group[other]))
         if chosen:
             self._related_pending[sid] = chosen
+            self._related_chosen[sid] = [other for other, _why in chosen]
         return bool(chosen)
 
     def _facts_at_place(self, lid: str) -> list[tuple[str, int, int, frozenset]]:
@@ -25159,6 +25179,8 @@ class _SiteBuilder:
                     rec['differ'] = self._source_differ_counts[rid]
                 if rid in self._source_page_ctx:
                     rec['ctx'] = _encode_page_value(self._source_page_ctx[rid])
+                if self._related_chosen.get(rid):
+                    rec['related'] = list(self._related_chosen[rid])
             elif kind == 'l' and rid in self._place_tally:
                 pids, sids = self._place_tally[rid]
                 rec['tally'] = [sorted(pids), sorted(sids)]

@@ -549,10 +549,29 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # sources" are not (that would be every record of a place or period):
     # they are noted for the next full build.
     steps = old_reach.get('steps') or {}
+    # Who listed a record last build (each page's own list of related
+    # records, kept in the build record): a page must not keep a link to a
+    # record that is gone or that a shared build now withholds, so those
+    # pages are rebuilt at once; for any other change the count or title
+    # they show may be stale, which waits for the next full build.
+    listed_by: dict[str, set[str]] = {}
+    for key, rec in units.items():
+        if key.startswith('s:'):
+            for other in rec.get('related') or ():
+                listed_by.setdefault(other, set()).add(key[2:])
     for sid in sorted(sources):
         for other in (*steps.get(sid, ()), *builder.source_step_ids(sid)):
             if other and other in builder.source_pages:
                 rebuild.add(f's:{other}')
+        gone = (sid not in builder.source_pages
+                or (not builder.linked and sid in builder._sources_naming_living))
+        for lister in sorted(listed_by.get(sid, ()) - {sid}):
+            if lister not in builder.source_pages:
+                continue
+            if gone:
+                rebuild.add(f's:{lister}')
+            elif f's:{lister}' not in rebuild:
+                deferred.append((lister, 'related'))
         if sid in builder.source_pages:
             deferred += [(other, 'related') for other in sorted(builder.sources_that_may_list(sid))
                          if f's:{other}' not in rebuild]
