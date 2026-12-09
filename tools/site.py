@@ -14422,7 +14422,7 @@ class _SiteBuilder:
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.value, c.date_edtf, c.date_min, c.source_id, "
-            "c.reviewed, c.confidence FROM claims c "
+            "c.reviewed, c.confidence, c.subtype FROM claims c "
             "JOIN claim_persons cp ON c.id = cp.claim_id "
             "WHERE cp.person_id = ? AND c.status IN ('disputed', 'superseded') "
             f"AND COALESCE(c.negated, 0) = 0 {living_filter} "
@@ -14448,7 +14448,7 @@ class _SiteBuilder:
             words = ('' if not self.linked and self._claim_unworded(r['id'])
                      else self._value_words(r['value'])) or (r['date_edtf'] or '')
             item = f'&ldquo;{_escape(words)}&rdquo;' if words else _escape(
-                _CLAIM_SUPPORTS.get(r['type'], _source_type_label(r['type'])))
+                _claim_supports_word(r['type'], r['subtype']))
             when = _long_date(r['reviewed'])
             item += (f', <span class="set-aside-word">set aside</span> {when}' if when
                      else ', <span class="set-aside-word">set aside</span>')
