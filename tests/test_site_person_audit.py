@@ -379,6 +379,66 @@ class BuiltProbeTests(_Base):
         page = self._read(f'persons/{self.P}.html')
         self.assertEqual(dict(_facts(page))['Lived in'], 'Easton')
 
+    def test_a_one_year_job_in_a_later_home_town_opens_nothing(self):
+        # Delta 2, round 3: the auditor's homes probe. Topeka is a home in
+        # 1890 to 95, but the 1875 clerk job there is one year between two
+        # Fairview censuses, so it opens nothing and sits in the Fairview box.
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        rows = [('census', 'Living in Easton', '1850', 'Easton'),
+                ('census', 'Living in Fairview', '1870', 'Fairview'),
+                ('occupation', 'Clerk at the Topeka land office', '1875', 'Topeka'),
+                ('occupation', 'Clerk', '1876', None),
+                ('census', 'Living in Fairview', '1880', 'Fairview'),
+                ('residence', 'Living in Topeka', '1890', 'Topeka'),
+                ('residence', 'Living in Topeka', '1895', 'Topeka'),
+                ('residence', 'Living in Fairview', '1900', 'Fairview')]
+        for n, (kind, value, year, place) in enumerate(rows, 1):
+            self._seed_claim(f'c-00000000{n:02d}', 's-1111111111', kind, value,
+                             date_edtf=year, place_text=place, persons=(self.P,))
+        self._seed_claim('c-0000000099', 's-1111111111', 'death', 'Died', date_edtf='1910',
+                         place_text='Fairview', persons=(self.P,), roles={self.P: 'deceased'})
+        self._run(linked=False)
+        page = self._read(f'persons/{self.P}.html')
+        self.assertEqual(dict(_facts(page))['Lived in'],
+                         'Easton → Fairview → Topeka → Fairview')
+        boxes = _boxes(page)
+        self.assertFalse([p for p, _l in boxes if p.startswith('Topeka 1875')], boxes)
+        first = next((lines for p, lines in boxes if p.startswith('Fairview 1870 to 80')), None)
+        self.assertIsNotNone(first, boxes)
+        self.assertIn('1875 Clerk at the Topeka land office', first, boxes)
+        self.assertIn('1876 Clerk', first, boxes)
+        places = [p for p, _l in boxes if p]
+        self.assertIn('Topeka 1890 to 95', places, boxes)
+        self.assertIn('Fairview 1900 to 10', places, boxes)
+
+    def test_a_church_service_in_a_home_town_opens_no_box_between_farms(self):
+        # Delta 2, round 3, the place probe: a hospital death makes
+        # Fairview a home, but one 1872 church service there sits between
+        # two farm stays and opens nothing.
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._place('l-1111111111', 'Fairview', 'town')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        rows = [('c-0000000001', 'residence', 'Living at Hartley Farm', '1868', 'Hartley Farm'),
+                ('c-0000000002', 'residence', 'Living at Hartley Farm', '1870', 'Hartley Farm'),
+                ('c-0000000003', 'event', 'Attended a church service', '1872',
+                 "St. Mark's Church, Fairview"),
+                ('c-0000000004', 'residence', 'Living at Hall Farm', '1873', 'Hall Farm'),
+                ('c-0000000005', 'residence', 'Living at Hall Farm', '1880', 'Hall Farm')]
+        for cid, kind, value, year, place in rows:
+            self._seed_claim(cid, 's-1111111111', kind, value, date_edtf=year,
+                             place_text=place, persons=(self.P,))
+        self._seed_claim('c-0000000006', 's-1111111111', 'death', 'Died', date_edtf='1900',
+                         place_text='Fairview Hospital, Fairview', persons=(self.P,),
+                         roles={self.P: 'deceased'})
+        self.conn.execute("UPDATE claims SET place_id = 'l-1111111111' "
+                          "WHERE id IN ('c-0000000003', 'c-0000000006')")
+        self._run(linked=False)
+        page = self._read(f'persons/{self.P}.html')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Hartley Farm → Hall Farm → Fairview')
+        self.assertFalse([p for p, _l in _boxes(page) if p.startswith('Fairview 1872')],
+                         _boxes(page))
+
     def test_records_over_two_years_at_a_place_open_a_stay(self):
         # Round 5 (a): two jobs at Topeka in different years are a stay there.
         self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')

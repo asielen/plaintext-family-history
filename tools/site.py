@@ -6440,7 +6440,8 @@ def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> 
       box when none does (a degree taken between two stays at home).
     - A line at a place that is not a home, inside a stay's years (a
       one-year job in another town), sits inside that stay's box and says
-      its own town.
+      its own town. So does a line at a place that is a home only at
+      another time, when the stay runs on both sides of its year.
     - Two stays at one home with a line between them that has no place
       (or is at that home), and no other home or line at another place in
       the years between, are one box over both (a degree elsewhere between
@@ -6474,8 +6475,15 @@ def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> 
 
     def home_of(e: dict) -> int | None:
         pk = e.get('place_key')
-        held = [i for i, h in enumerate(homes) if h['lo'] <= e['year'] <= h['hi']
+        y = e['year']
+        held = [i for i, h in enumerate(homes) if h['lo'] <= y <= h['hi']
                 and (pk not in keys or h['key'] == pk)]
+        if not held and pk in keys:
+            # A line at a place that is a home at another time (the 1875
+            # Topeka job, Topeka home from 1890) sits in a stay elsewhere
+            # only when that stay runs on both sides of it; at a stay's
+            # edge it stands outside (the funeral back home after a death).
+            held = [i for i, h in enumerate(homes) if h['lo'] < y < h['hi']]
         return held[-1] if held else None
 
     placed = [(e, home_of(e)) for e in dated]
@@ -15522,14 +15530,16 @@ class _SiteBuilder:
         it off, so the house's page can draw who lived at the house.
 
         With `homes` (the person page's strip and its Lived in fact) only
-        the places the person lived count: one where a residence, census,
-        birth or death record puts them, or where their records of any kind
-        run over two or more years (an occupation from 1978 to 2012). Every
-        record at such a place marks it, so the 1871 wedding in Fairview
-        opens the Fairview stay the 1880 census continues. A one-year job,
-        a week's hunting trip or a degree elsewhere is not a home and gives
-        no mark, so it never splits a stay; a burial or cremation never
-        marks a home.
+        the places the person lived count, judged run by run: a run of
+        records at one place, in date order, is a stay when it holds a
+        residence, census, birth or death record or runs over two or more
+        years (an occupation from 1978 to 2012). Every record in the run
+        marks it, so the 1871 wedding in Fairview opens the Fairview stay
+        the 1880 census continues. A one-year job, a week's hunting trip or
+        a degree on its own gives no mark, even where the person lives at
+        another time, so it never opens or splits a stay; a burial or
+        cremation never marks a home, and a building no one lives in counts
+        as its town.
 
         Returns [{'key', 'label' ((text, l-id)), 'lo', 'hi', 'count'}];
         `key` is the l-id when the place is registered. Memoized per build."""
@@ -15605,19 +15615,25 @@ class _SiteBuilder:
                           'label': (text if own_words and lid == (r['place_id'] or None)
                                     else None, lid)})
         if homes:
-            # A place is a home when a home record puts the person there,
-            # or the records there together run over two or more years (a
-            # job from 1978 to 2012, two jobs in different years). Every
-            # record at a home is a mark of it, so a wedding there next to a
-            # census stretches the stay; a place that is not a home gives
-            # no mark at all, so a one-year job elsewhere never splits one.
-            keep = set()
-            for k in {m['key'] for m in marks}:
-                here = [m for m in marks if m['key'] == k]
-                if (any(m['home'] for m in here)
-                        or max(m['hi'] for m in here) > min(m['lo'] for m in here)):
-                    keep.add(k)
-            marks = [m for m in marks if m['key'] in keep]
+            # Judged run by run, never over the whole life: a run of marks
+            # at one place, in date order, is a stay when it holds a home
+            # record or runs over two or more years (a job from 1978 to
+            # 2012, two jobs in different years). Every mark in such a run
+            # is the stay's, so a wedding next to a census stretches it. A
+            # run that is neither (an 1875 job at Topeka between two
+            # Fairview censuses, even when Topeka is home in 1890) gives no
+            # mark: it opens nothing and splits nothing.
+            marks.sort(key=lambda m: (m['lo'], m['when'], m['hi']))
+            runs: list[list[dict]] = []
+            for m in marks:
+                if runs and runs[-1][0]['key'] == m['key']:
+                    runs[-1].append(m)
+                else:
+                    runs.append([m])
+            marks = [m for run in runs
+                     if any(m['home'] for m in run)
+                     or max(m['hi'] for m in run) > min(m['lo'] for m in run)
+                     for m in run]
         for m in marks:
             m.pop('home', None)
         spans = place_spans(marks)
