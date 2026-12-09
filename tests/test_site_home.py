@@ -443,15 +443,16 @@ class WaysInTests(_Home):
         self._run()
         self.assertFalse((self.out_dir / 'born' / '1950.html').exists())
         self.assertNotIn('1950 to 1999', self.home())
-        m = re.search(r'1800 to 1849</a><span class="dots"></span><span class="ct">(\d+)', self.home())
+        m = re.search(r'aria-label="1800 to 1849, (\d+) people"', self.home())
         self.assertEqual(m.group(1), '2')
         for page in (self.out_dir / 'born').glob('*.html'):
             self.assertNotIn('Living Larry', page.read_text(encoding='utf-8'))
 
     def test_by_place_counts_only_people_the_site_shows(self):
+        # By place is a drawn map, so the place needs a position to be a pin.
+        self.conn.execute('UPDATE places SET lat = 39.56, lon = -95.12 WHERE id = ?', (FAIRVIEW,))
         self._run()
-        m = re.search(r'Fairview</a><span class="dots"></span><span class="ct">(\d+) (person|people)',
-                      self.home())
+        m = re.search(r'aria-label="Fairview, (\d+) (person|people)"', self.home())
         self.assertEqual(m.group(1), '1')
         self.assertIn('All 1 place', self.home())
 

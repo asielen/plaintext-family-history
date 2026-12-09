@@ -321,7 +321,7 @@ CODE MAP
           ancestor who has died) and the newspaper articles long enough to
           feature (site.featured_article_min_words), from the newspaper
           records that pass the shared gates (._public_newspapers)
-      ._family_lines / ._home_places / ._birth_periods: "Start with a
+      ._family_lines / ._home_places_ranked / ._birth_periods: "Start with a
           family line", "By place" and "By time" (._group_place_ties: where
           a family name's people are found, and from when)
       .build_charts_page / .build_birth_period_pages: charts.html (the home
@@ -927,8 +927,352 @@ _FEATURED_OPENING_WORDS = 45
 _HOME_FAMILY_LINES = 4
 _HOME_LINE_PLACES = 4
 _HOME_PLACES = 6
+_HOME_MAP_PINS = 12      # the home map draws the places with the most people
 _BIRTH_PERIOD_YEARS = 50
 _HOME_STORIES = 3
+
+
+# - The drawn map and the period bar (templates/_figures.html) -
+#
+# Two small figures that list pages place: a map of where the family's places
+# are, drawn when the site is built, and a bar of periods as wide as their
+# share of people. Both are plain markup (an inline SVG of real links; a list
+# of links), so they need no script and no connection.
+
+_DM_MAX_PINS = 60
+# The map is laid out twice, for a narrow and a wide box, because the words
+# on it must stay readable from 300px up and an SVG scales its words with its
+# picture. The template shows the one that fits (and the figure stops at
+# 36rem, so the wide layout is never blown up past 1.2 times).
+_DM_VARIANTS = (
+    {'key': 'sm', 'w': 320, 'font': 12, 'r_min': 4.5, 'r_max': 11.0, 'tap': 12.0},
+    {'key': 'lg', 'w': 480, 'font': 12, 'r_min': 5.0, 'r_max': 13.0, 'tap': 12.0},
+)
+# The least a map covers, in degrees of latitude: about 40 km, so a family in
+# one county is spread across the picture, not bunched in its middle.
+_DM_MIN_SPAN = 0.4
+# The land outline is the world at 1:110m, too coarse to draw a state with, so
+# it is drawn only when the map covers at least this many degrees across.
+_DM_LAND_MIN_SPAN = 24.0
+_DM_LABEL_CHARS = 18
+
+
+@functools.lru_cache(maxsize=1)
+def _world_land_rings() -> tuple:
+    """The land of the world as lists of (lon, lat) rings, read from the
+    outline the family map already ships (`templates/vendor/fha-world.js`,
+    Natural Earth 1:110m, public domain; see vendor/licenses/README.txt).
+    Nothing is fetched. An unreadable file gives no rings, and the map is
+    drawn without land."""
+    path = Path(__file__).parent / 'templates' / 'vendor' / 'fha-world.js'
+    try:
+        text = path.read_text(encoding='utf-8')
+        marker = 'window.FHA_WORLD = '
+        topo = json.loads(text[text.rindex(marker) + len(marker):text.rindex('}') + 1])
+        sx, sy = topo['transform']['scale']
+        tx, ty = topo['transform']['translate']
+        arcs = []
+        for arc in topo['arcs']:
+            x = y = 0
+            pts = []
+            for dx, dy in arc:
+                x += dx
+                y += dy
+                pts.append((x * sx + tx, y * sy + ty))
+            arcs.append(pts)
+
+        def arc_points(i: int) -> list:
+            return arcs[i] if i >= 0 else arcs[~i][::-1]
+
+        rings = []
+        for geom in topo['objects']['land']['geometries']:
+            polys = geom['arcs'] if geom['type'] == 'MultiPolygon' else [geom['arcs']]
+            for poly in polys:
+                for ring in poly[:1]:          # outer rings only: no lakes
+                    pts: list = []
+                    for i in ring:
+                        seg = arc_points(i)
+                        pts.extend(seg[1:] if pts else seg)
+                    if len(pts) >= 4:
+                        # A ring that crosses the 180th meridian jumps from
+                        # +180 to -180; carry on past it instead, so it is
+                        # one shape (the map tries it a world to the side too).
+                        shift, prev = 0.0, pts[0][0]
+                        flat = []
+                        for lo, la in pts:
+                            if lo - prev > 180:
+                                shift -= 360
+                            elif prev - lo > 180:
+                                shift += 360
+                            prev = lo
+                            flat.append((lo + shift, la))
+                        rings.append(tuple(flat))
+        return tuple(rings)
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return ()
+
+
+def _dm_simplify(pts: list, tol: float) -> list:
+    """Douglas-Peucker: the points of an open line that keep it within `tol`
+    of the original (iterative, so a long coastline cannot overflow the stack)."""
+    if len(pts) < 3:
+        return pts
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        a, b = stack.pop()
+        (ax, ay), (bx, by) = pts[a], pts[b]
+        dx, dy = bx - ax, by - ay
+        norm = math.hypot(dx, dy)
+        far, far_d = -1, tol
+        for i in range(a + 1, b):
+            px, py = pts[i]
+            d = (math.hypot(px - ax, py - ay) if norm == 0
+                 else abs(dy * (px - ax) - dx * (py - ay)) / norm)
+            if d > far_d:
+                far, far_d = i, d
+        if far >= 0:
+            keep[far] = True
+            stack.extend(((a, far), (far, b)))
+    return [p for p, k in zip(pts, keep) if k]
+
+
+def _dm_clip(ring: list, x0: float, y0: float, x1: float, y1: float) -> list:
+    """Sutherland-Hodgman: a polygon cut to a rectangle."""
+    def clip(poly, inside, cross):
+        out = []
+        for i, cur in enumerate(poly):
+            prev = poly[i - 1]
+            if inside(cur):
+                if not inside(prev):
+                    out.append(cross(prev, cur))
+                out.append(cur)
+            elif inside(prev):
+                out.append(cross(prev, cur))
+        return out
+
+    def at_x(xc):
+        return lambda p, q: (xc, p[1] + (q[1] - p[1]) * (xc - p[0]) / (q[0] - p[0]))
+
+    def at_y(yc):
+        return lambda p, q: (p[0] + (q[0] - p[0]) * (yc - p[1]) / (q[1] - p[1]), yc)
+
+    for inside, cross in ((lambda p: p[0] >= x0, at_x(x0)), (lambda p: p[0] <= x1, at_x(x1)),
+                          (lambda p: p[1] >= y0, at_y(y0)), (lambda p: p[1] <= y1, at_y(y1))):
+        if not ring:
+            break
+        ring = clip(ring, inside, cross)
+    return ring
+
+
+def _dm_land(project, w: float, h: float, bounds: tuple) -> list:
+    """The land inside `bounds` (lon_lo, lon_hi, lat_lo, lat_hi) as SVG path
+    pieces for a picture `w` by `h`: each ring (a world to either side as
+    well, for a map across the 180th meridian) cut to the picture, thinned to
+    what the picture can show, and written as whole-number steps, a few bytes
+    a point, so a world outline stays small in the page."""
+    lon_lo, lon_hi, lat_lo, lat_hi = bounds
+    out = []
+    for base in _world_land_rings():
+        lats = [p[1] for p in base]
+        if max(lats) < lat_lo or min(lats) > lat_hi:
+            continue
+        lons = [p[0] for p in base]
+        for turn in (-360, 0, 360):
+            if max(lons) + turn < lon_lo or min(lons) + turn > lon_hi:
+                continue
+            pts = _dm_clip([project(lo + turn, la) for lo, la in base], -6, -6, w + 6, h + 6)
+            if len(pts) < 3:
+                continue
+            ints: list = []
+            for x, y in _dm_simplify(pts, w * 0.0022):
+                pt = (round(x), round(y))
+                if not ints or pt != ints[-1]:
+                    ints.append(pt)
+            if len(ints) < 3:
+                continue
+            steps = ' '.join(f'{q[0] - o[0]} {q[1] - o[1]}' for o, q in zip(ints, ints[1:]))
+            out.append(f'M{ints[0][0]} {ints[0][1]}l{steps}z')
+    return out
+
+
+def _dm_num(v: float) -> str:
+    s = f'{v:.1f}'
+    return s[:-2] if s.endswith('.0') else s
+
+
+def _dm_nice_step(span: float) -> float:
+    """A graticule step in degrees that gives about four lines across."""
+    for step in (0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 45):
+        if span / step <= 6:
+            return step
+    return 90
+
+
+def _drawn_map(places: list[dict], max_pins: int = _DM_MAX_PINS) -> dict:
+    """A small map made at build time, for `drawn_map()` in
+    templates/_figures.html. `places` is [{'name', 'href', 'count', 'lat',
+    'lon'}]; the caller has already applied the site's rules for which
+    places may be shown, so this draws exactly what it is given. A place
+    with no usable coordinates is not drawn and is counted in `left_out`.
+
+    The map picks its own extent from the pins (never less than a few
+    degrees, so one town is not blown up past recognition), is laid out
+    once per `_DM_VARIANTS` size, and each layout has: the land outline when
+    the map covers a wide area (clipped and simplified to the picture), a
+    faint graticule, and a pin per place sized by its count with its label
+    on the side that is free (a label that fits nowhere is left off; the pin
+    keeps its name for a screen reader and a tooltip).
+
+    `max_pins` keeps the places with the most people and counts the rest in
+    `more`, so a long list stays light in the page; the caller says where
+    the others are ("All 60 places").
+
+    Returns {'variants': [...], 'drawn': n, 'more': n, 'left_out': n,
+    'span': degrees}; `variants` is [] when nothing can be drawn."""
+    usable, left_out = [], 0
+    for p in places:
+        lat, lon = p.get('lat'), p.get('lon')
+        if (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
+                and -90 <= lat <= 90 and -180 <= lon <= 180):
+            usable.append(p)
+        else:
+            left_out += 1
+    out = {'variants': [], 'drawn': 0, 'more': 0, 'left_out': left_out, 'span': 0.0}
+    if not usable:
+        return out
+    usable.sort(key=lambda p: (-int(p.get('count') or 0), str(p.get('name') or '').lower(),
+                               str(p.get('href') or '')))
+    out['more'] = max(0, len(usable) - max_pins)
+    usable = usable[:max_pins]
+    lats = [p['lat'] for p in usable]
+    lons = [p['lon'] for p in usable]
+    mid_lat = (min(lats) + max(lats)) / 2
+    kx = max(math.cos(math.radians(mid_lat)), 0.2)
+    # Map units are degrees of latitude: x is longitude narrowed by kx.
+    xs = [lon * kx for lon in lons]
+    dw = max(max(xs) - min(xs), _DM_MIN_SPAN)
+    dh = max(max(lats) - min(lats), _DM_MIN_SPAN * 0.6)
+    cx = (max(xs) + min(xs)) / 2
+    cy = (max(lats) + min(lats)) / 2
+    max_count = max(int(p.get('count') or 0) for p in usable) or 1
+    out['drawn'] = len(usable)
+    for v in _DM_VARIANTS:
+        w, font = v['w'], v['font']
+        pad_x, pad_y = w * 0.13, w * 0.09
+        s = (w - 2 * pad_x) / dw
+        h = dh * s + 2 * pad_y
+        if h > w * 0.8:
+            s = (w * 0.8 - 2 * pad_y) / dh
+            h = w * 0.8
+        h = max(h, w * 0.5)
+        h = round(h)
+        out['span'] = round(w / s, 1)
+
+        def project(lon, lat, s=s, w=w, h=h):
+            return ((lon * kx - cx) * s + w / 2, (cy - lat) * s + h / 2)
+
+        # The land, only on a wide map, clipped to the picture.
+        land = []
+        if w / s >= _DM_LAND_MIN_SPAN:
+            lon_lo = (cx - w / 2 / s) / kx - 1
+            lon_hi = (cx + w / 2 / s) / kx + 1
+            lat_lo, lat_hi = cy - h / 2 / s - 1, cy + h / 2 / s + 1
+            land = _dm_land(project, w, h, (lon_lo, lon_hi, lat_lo, lat_hi))
+        # The graticule: meridians and parallels at a round step.
+        grid = []
+        step = _dm_nice_step(w / s)
+        lon_a, lon_b = (cx - w / 2 / s) / kx, (cx + w / 2 / s) / kx
+        k = math.ceil(lon_a / step)
+        while k * step <= lon_b and len(grid) < 40:
+            x, _y = project(k * step, cy)
+            grid.append(f'M{_dm_num(x)} 0V{h}')
+            k += 1
+        lat_a, lat_b = cy - h / 2 / s, cy + h / 2 / s
+        k = math.ceil(lat_a / step)
+        while k * step <= lat_b and len(grid) < 80:
+            _x, y = project(cx / kx, k * step)
+            grid.append(f'M0 {_dm_num(y)}H{w}')
+            k += 1
+        # Pins, then labels. Every pin is an obstacle before any label is
+        # placed; the biggest place gets the first choice of side.
+        pins = []
+        for p in usable:
+            x, y = project(p['lon'], p['lat'])
+            n = int(p.get('count') or 0)
+            r = v['r_min'] + (v['r_max'] - v['r_min']) * math.sqrt(n / max_count)
+            pins.append({'x': x, 'y': y, 'r': r, 'p': p, 'n': n})
+        boxes = [(q['x'] - q['r'] - 1, q['y'] - q['r'] - 1, q['x'] + q['r'] + 1, q['y'] + q['r'] + 1)
+                 for q in pins]
+
+        def free(b):
+            if b[0] < 2 or b[2] > w - 2 or b[1] < 2 or b[3] > h - 2:
+                return False
+            return not any(b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1]
+                           for o in boxes)
+
+        cw = font * 0.56
+        drawn_pins = []
+        for q in pins:
+            p = q['p']
+            name = str(p.get('name') or '')
+            label = None
+            # The whole name, or a long one cut with an ellipsis; never a
+            # different name. No free side: no label (the pin keeps its name).
+            for text in (name if len(name) <= _DM_LABEL_CHARS else name[:_DM_LABEL_CHARS - 1] + '…',):
+                if not text:
+                    continue
+                tw = (len(text) + 1 + len(f"{q['n']:,}")) * cw + 3     # the name, a space, the count
+                gap = q['r'] + 3
+                for side in ('right', 'left', 'above', 'below'):
+                    if side == 'right':
+                        b = (q['x'] + gap, q['y'] - font * 0.75, q['x'] + gap + tw, q['y'] + font * 0.3)
+                        tx, ty, anchor = b[0], q['y'] + font * 0.35, 'start'
+                    elif side == 'left':
+                        b = (q['x'] - gap - tw, q['y'] - font * 0.75, q['x'] - gap, q['y'] + font * 0.3)
+                        tx, ty, anchor = b[2], q['y'] + font * 0.35, 'end'
+                    elif side == 'above':
+                        b = (q['x'] - tw / 2, q['y'] - gap - font * 1.05, q['x'] + tw / 2, q['y'] - gap)
+                        tx, ty, anchor = q['x'], q['y'] - gap - font * 0.2, 'middle'
+                    else:
+                        b = (q['x'] - tw / 2, q['y'] + gap, q['x'] + tw / 2, q['y'] + gap + font * 1.05)
+                        tx, ty, anchor = q['x'], q['y'] + gap + font * 0.8, 'middle'
+                    if free(b):
+                        boxes.append(b)
+                        label = {'text': text, 'x': tx, 'y': ty, 'anchor': anchor}
+                        break
+                if label:
+                    break
+            n = q['n']
+            drawn_pins.append({
+                'x': round(q['x'], 1), 'y': round(q['y'], 1), 'r': round(q['r'], 1),
+                'tap': round(max(q['r'], v['tap']), 1), 'name': name, 'count': n,
+                'href': p.get('href') or '',
+                'count_text': f'{n:,}',
+                'label': ({'text': label['text'], 'x': round(label['x'], 1),
+                           'y': round(label['y'], 1), 'anchor': label['anchor']}
+                          if label else None)})
+        # Smallest last so a small pin over a big one stays clickable.
+        drawn_pins.sort(key=lambda d: -d['r'])
+        out['variants'].append({'key': v['key'], 'w': w, 'h': h, 'land': ''.join(land),
+                                'grid': ''.join(grid), 'pins': drawn_pins})
+    return out
+
+
+def _period_bar(periods: list[dict]) -> list[dict]:
+    """The segments of a bar of periods, for `period_bar()` in
+    templates/_figures.html. `periods` is [{'label', 'href', 'count'}] in
+    the order to show. Each segment's `share` is its percentage of the
+    people (one decimal), so its width means something; the readable minimum
+    that keeps a small period pressable is the style sheet's `min-width`,
+    which takes only what it needs from the rest. A period with no people is
+    left out. `count_text` is the count with its thousands separator."""
+    rows = [p for p in periods if int(p.get('count') or 0) > 0]
+    total = sum(int(p['count']) for p in rows)
+    return [dict(p, share=round(int(p['count']) * 100 / total, 1), count_text=f"{int(p['count']):,}")
+            for p in rows]
+
 
 # Server-side hop SAFETY NET for each curated person's descendant-explorer
 # BFS (#152 review fix, P2 - performance; raised + re-scoped by a second
@@ -22025,9 +22369,25 @@ class _SiteBuilder:
                                      for lid in top]})
         return lines
 
-    def _home_places(self) -> list[dict]:
-        """"By place": the places with pages where the records put the most
-        people the site shows (`_HOME_PLACES`), each with that count. Only
+    def _home_place_map(self, ranked: list[dict]) -> dict:
+        """"By place" as a drawn map (`_drawn_map`): every place
+        `_home_places_ranked` gives, so the same places and counts under the
+        same rules (a place with a page, accepted claims the site may show,
+        people with a page), each at its own coordinates or those of the
+        first public place above it (`_place_coords`, which never uses a
+        restricted place's). A place with no position is counted in
+        `left_out`."""
+        pins = []
+        for pl in ranked:
+            coords = self._place_coords(pl['lid'])
+            pins.append({'name': pl['name'], 'href': pl['href'], 'count': pl['count'],
+                         'lat': coords[0] if coords else None,
+                         'lon': coords[1] if coords else None})
+        return _drawn_map(pins, max_pins=_HOME_MAP_PINS)
+
+    def _home_places_ranked(self) -> list[dict]:
+        """Every place with a page where the records put people the site
+        shows, most people first, as [{'lid', 'name', 'href', 'count'}]. Only
         accepted claims the site may show count, and only people with a
         page on this build, so no number counts anyone left out."""
         seen: dict[str, set[str]] = {}
@@ -22053,9 +22413,9 @@ class _SiteBuilder:
             seen.setdefault(lid, set()).add(pid)
         ranked = sorted(seen, key=lambda lid: (-len(seen[lid]),
                                                (self.place_names.get(lid) or '').lower(), lid))
-        return [{'name': self.place_names.get(lid) or fmt_id_display(lid),
+        return [{'lid': lid, 'name': self.place_names.get(lid) or fmt_id_display(lid),
                  'href': f'places/{_page_filename(lid)}', 'count': len(seen[lid])}
-                for lid in ranked[:_HOME_PLACES]]
+                for lid in ranked]
 
     def _birth_periods(self) -> list[dict]:
         """"By time": the people the search file lists (the site's gates and
@@ -22246,9 +22606,10 @@ class _SiteBuilder:
         # The ways in. Each is built from lists the site already shows, behind
         # the same gates, so none names or counts anyone a shared site leaves out.
         family_lines = self._family_lines()
-        home_places = self._home_places()
-        periods = [{'label': p['label'], 'href': p['file'], 'count': len(p['people'])}
-                   for p in self._birth_periods()]
+        ranked_places = self._home_places_ranked()
+        home_places = ranked_places[:_HOME_PLACES]
+        periods = _period_bar([{'label': p['label'], 'href': p['file'], 'count': len(p['people'])}
+                               for p in self._birth_periods()])
         # "Try:" searches: the first family names and places shown above,
         # which the search box is sure to find.
         examples = ([line['name'] for line in family_lines[:2]]
@@ -22279,6 +22640,7 @@ class _SiteBuilder:
                                   if len(featured_articles) > 1 else None),
             'featured_min_words': self.featured_min_words,
             'family_lines': family_lines, 'home_places': home_places,
+            'home_map': self._home_place_map(ranked_places),
             'place_count': len(self.place_pages), 'periods': periods,
             'examples': examples, 'family_of': family_of, 'home_stories': home_stories,
             'has_charts': self._charts_page_built(),

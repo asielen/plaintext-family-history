@@ -24,9 +24,12 @@
  *   sources  - sources.html: every record, from data/sources-data.js, in
  *              the filter bar's reference form: kind pills, person and
  *              place pickers, decade and order drop-downs, search, pages.
- *   events   - events.html: every event, filtered by kind and decade.
  *   places   - places.html: places as a tree, with a box that finds one.
- *   surname  - surnames/{name}.html: the people, 50 at a time.
+ *   any other word (events, surname, a person's records): a list already
+ *              in the page, run from its rows' data-f-* / data-s-* /
+ *              data-text (domPage). A page with its own data file adds
+ *              its word to FhaIndex.pages (docs/DESIGN.md, "Building a
+ *              list").
  *
  * The picker (picker()) is the box that chooses one person, place or
  * record: it suggests as she types, with each person's years and one line
@@ -98,7 +101,7 @@
     if (state.q && cfg.query) {
       // Best match first, unless she chose a sort: "Newest first" still
       // holds after she types a word.
-      out = cfg.query(out, state.q);
+      out = cfg.query(out, state.q, state);
       if (state.sort && cfg.sorts && cfg.sorts[state.sort]) out.sort(cfg.sorts[state.sort]);
       return out;
     }
@@ -264,18 +267,17 @@
   function peopleConfig(names) {
     return {
       filters: {},
-      query: function (rows, q) {
+      query: function (rows, q, state) {
         var api = searchApi();
         if (!api || !names) return [];
         var found = api.search({ fold: names.fold, people: rows }, q).people;
-        if (stateSort === 'born') found.sort(function (a, b) { return bornOf(a) - bornOf(b); });
+        if (state && state.sort === 'born') found.sort(function (a, b) { return bornOf(a) - bornOf(b); });
         return found;
       },
       sorts: {},
       noun: ['person', 'people']
     };
   }
-  var stateSort = '';
 
   function bornOf(row) {
     var y = parseInt(row.born, 10);
@@ -347,11 +349,72 @@
     });
   }
 
+  /* A list's own keys in the address. Two lists on one page (a person's
+   * Records and Photos) keep apart by a short prefix: "rec.type=Census"
+   * belongs to the list whose namespace is "rec"; a key with no dot to the
+   * list with none. `scoped` takes one list's keys out of the whole
+   * address, `unscoped` puts them back beside the other lists' keys. */
+  function scoped(full, ns) {
+    var p = ns ? ns + '.' : '';
+    var out = {};
+    Object.keys(full).forEach(function (k) {
+      if (p) { if (k.indexOf(p) === 0) out[k.slice(p.length)] = full[k]; }
+      else if (k.indexOf('.') < 0) out[k] = full[k];
+    });
+    return out;
+  }
+
+  function unscoped(full, ns, local) {
+    var p = ns ? ns + '.' : '';
+    var out = {};
+    Object.keys(full).forEach(function (k) {
+      var mine = p ? k.indexOf(p) === 0 : k.indexOf('.') < 0;
+      if (!mine) out[k] = full[k];
+    });
+    Object.keys(local).forEach(function (k) { out[p + k] = local[k]; });
+    return out;
+  }
+
+  /* What the text after # says: choices ("type=Census&page=2") or an
+   * anchor ("main", "rec-27"). An anchor keeps `last`, the choices made
+   * before it, so "Skip to the page" or a footnote does not wipe the
+   * filters: {choices, anchor}. */
+  function readAddress(hash, last) {
+    var text = String(hash || '').replace(/^#/, '');
+    if (text && text.indexOf('=') < 0) {
+      var id = text;
+      try { id = decodeURIComponent(text); } catch (e) { /* keep it as typed */ }
+      return { choices: last || '', anchor: id };
+    }
+    return { choices: text, anchor: '' };
+  }
+
+  /* What a picker suggests from choices the page gives itself (a gallery's
+   * "Any person" over the people in it): `list` is [{value, text, detail}];
+   * every word typed must start a word of the text; at most eight. */
+  function localOptions(list, query) {
+    var words = plain(query).split(/\s+/).filter(Boolean);
+    if (!words.length || plain(query).replace(/\s+/g, '').length < 2) return [];
+    var out = [];
+    (list || []).some(function (o) {
+      var have = plain(o.text).split(/\s+/);
+      var ok = words.every(function (w) {
+        return have.some(function (h) { return h.indexOf(w) === 0; });
+      });
+      if (ok) out.push({ text: o.text, detail: o.detail || '', value: o.value });
+      return out.length >= PICKER_LIMIT;
+    });
+    return out;
+  }
+
   var api = { parseHash: parseHash, hashOf: hashOf, select: select, plain: plain,
               countText: countText, rangeText: rangeText, groupCounts: groupCounts,
               sourceConfig: sourceConfig, peopleConfig: peopleConfig,
               pickerOptions: pickerOptions, idOf: idOf, placeMatches: placeMatches,
               peopleWords: peopleWords, heldKey: heldKey, facets: facets,
+              scoped: scoped, unscoped: unscoped, readAddress: readAddress,
+              localOptions: localOptions, chosenKeys: chosenKeys,
+              keepOnClear: keepOnClear, pageHolding: pageHolding,
               PAGE_SIZE: PAGE_SIZE };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -366,18 +429,28 @@
     return node;
   }
 
-  function currentState() {
-    return parseHash(window.location.hash);
+  /* The whole address's choices. An anchor after # ("#main", a footnote's
+   * "#rec-27") keeps the last choices (`readAddress`). */
+  var lastChoices = '';
+  function addressState() {
+    var read = readAddress(window.location.hash, lastChoices);
+    if (!read.anchor) lastChoices = read.choices;
+    return parseHash(read.choices);
   }
 
-  /* Change the address after # to `state`: a new history entry for a
-   * filter or a sort (so Back undoes it), the same entry for typing and
-   * for "Show 50 more". */
+  function addressAnchor() {
+    return readAddress(window.location.hash, lastChoices).anchor;
+  }
+
+  /* Change the address after # to `state` (every list's keys): a new
+   * history entry for a filter or a sort (so Back undoes it), the same
+   * entry for typing, for "Show 50 more" and for finding an anchor. */
   function setState(state, replace) {
     var text = hashOf(state);
+    lastChoices = text;
     var target = text ? '#' + text : window.location.pathname + window.location.search;
     if (replace) {
-      try { window.history.replaceState(null, '', text ? '#' + text : target); return; } catch (e) { /* fall through */ }
+      try { window.history.replaceState(null, '', target); return; } catch (e) { /* fall through */ }
     }
     if (text) window.location.hash = text;
     else {
@@ -386,14 +459,29 @@
     }
   }
 
-  /* The picker: a box that chooses one person, place or record. `list` is
-   * the people, places or records to choose from; `opts.choose(id)` runs
-   * with the chosen one's id, and `opts.clear()` when she empties the box. */
-  function picker(input, names, list, kind, opts) {
+  /* A list's namespace: data-ns on its root, else on its filter bar. */
+  function nsOf(root) {
+    var bar = root.querySelector('[data-fbar]');
+    return root.getAttribute('data-ns') || (bar && bar.getAttribute('data-ns')) || '';
+  }
+
+  /* One list's view of the address: its own keys in, its own keys out. */
+  function addressView(ns) {
+    return {
+      get: function () { return scoped(addressState(), ns); },
+      set: function (local, replace) { setState(unscoped(addressState(), ns, local), replace); }
+    };
+  }
+
+  /* The picker: a box that chooses one person, place or record. `options`
+   * is function(query) giving [{text, detail, value}]; `opts.choose(id)`
+   * runs with the chosen one's id, and `opts.clear()` when she empties the
+   * box. */
+  function comboPicker(input, options, opts) {
     var search = window.FhaSearch;
     if (!search || !search.combobox) return null;
     var box = search.combobox(input, {
-      options: function (query) { return pickerOptions(names, list, kind, query); },
+      options: options,
       choose: function (opt) {
         input.value = opt.text;
         opts.choose(opt.value, opt.entry);
@@ -408,36 +496,36 @@
     });
     return box;
   }
+
+  /* The picker over the search file's people, places or records. */
+  function picker(input, names, list, kind, opts) {
+    return comboPicker(input, function (query) { return pickerOptions(names, list, kind, query); }, opts);
+  }
   api.picker = picker;
 
-  /* One index list: the filters, sort, count and paging over `rows`, kept
-   * in step with the address. `cfg.render(row)` builds one row.
-   *
-   * The controls it runs are the shared parts (_parts.html; docs/DESIGN.md,
-   * "Shared parts"), found by their data- attributes inside `root`:
-   *   [data-filter=key] [data-value]   pills (buttons, aria-pressed) or
-   *                                    plain links (aria-current)
-   *   [data-pill-more]                 the "More" fold of rare pills
-   *   [data-select=key]                a drop-down; key "sort" picks a sort
-   *   [data-switch=key] [data-value]   a joined switch; key "size" is the
-   *                                    rows on each page
-   *   [data-picker=key]                a person or place picker (bindPickers)
-   *   [data-index-q]                   the search field
-   *   [data-index-count]               the count line
-   *   [data-index-clear]               "Clear filters"
-   *   [data-fbar-toggle]               "Filters", on a phone
-   *   [data-index-pager]               Previous, "Page 2 of 5", Next; without
-   *                                    one the list grows by "Show 50 more"
-   *                                    ([data-index-more]) instead
-   * Every choice is a key after # in the address; `page` and `size` are the
-   * pager's. `cfg.filters[key](row, value)` tests a row; `cfg.facet[key](row)`
-   * gives a row's value for a key whose pills count what each would show;
-   * `cfg.after(state, list)` runs after each redraw, for a page's own keys
-   * (a Grid / Map switch). */
-  var KEPT = { sort: true, size: true, page: true, show: true };
+  /* Keys that are not filters: the sort, the page and its size, "Show 50
+   * more", and the list's display keys (a Grid / Map switch, the tile
+   * size). They are kept by "Clear filters" and never counted as a filter. */
+  function chosenKeys(state, display) {
+    var KEPT = { sort: true, size: true, page: true, show: true };
+    return Object.keys(state).filter(function (k) {
+      return !KEPT[k] && !(display && display.indexOf(k) >= 0) && state[k];
+    });
+  }
 
-  function chosenKeys(state) {
-    return Object.keys(state).filter(function (k) { return !KEPT[k] && state[k]; });
+  /* What "Clear filters" leaves: the sort, the page size and the display
+   * keys (the page starts again at 1). */
+  function keepOnClear(state, display) {
+    var out = {};
+    Object.keys(state).forEach(function (k) {
+      if (k === 'sort' || k === 'size' || (display && display.indexOf(k) >= 0)) out[k] = state[k];
+    });
+    return out;
+  }
+
+  /* The page of `size` rows that holds row number `index` (from 0). */
+  function pageHolding(index, size) {
+    return Math.floor(Math.max(0, index) / Math.max(1, size)) + 1;
   }
 
   function without(state, key) {
@@ -468,6 +556,44 @@
     return { list: list === null ? select(rows, state, cfg) : list, counts: counts };
   }
 
+  /* One list (docs/DESIGN.md, "Shared parts" and "Building a list"): the
+   * filters, sort, count and paging over `rows`, kept in step with the
+   * address. The controls are the shared parts, found by their data-
+   * attributes inside `root`:
+   *   [data-filter=key] [data-value]   pills (buttons, aria-pressed) or
+   *                                    plain links (aria-current)
+   *   [data-pill-more]                 the "More" fold of rare pills
+   *   [data-select=key]                a drop-down; key "sort" picks a sort
+   *   [data-switch=key] [data-value]   a joined switch; key "size" is the
+   *                                    rows on each page
+   *   [data-picker=key]                a picker (bindPickers)
+   *   [data-index-q]                   the search field
+   *   [data-index-count]               the count line
+   *   [data-index-clear]               "Clear filters"
+   *   [data-fbar-toggle]               "Filters", on a phone
+   *   [data-fbar-done]                 "Show 12 records", which closes it
+   *   [data-index-pager]               Previous, "Page 2 of 5", Next
+   *   [data-index-more]                "Show 60 more" (data-step; with
+   *                                    data-more-auto it also loads as the
+   *                                    reader scrolls to it)
+   * cfg (every field but render optional):
+   *   render(row)          the row's element
+   *   filters[key](row, v) does the row pass choice v of key
+   *   facet[key](row)      the row's value for key, so its pills count
+   *   query(rows, q, state) the rows the words find, best first
+   *   sorts[key](a, b)     a sort; sortDefault the one used with none
+   *   group(sort)          function(row) giving its heading, or null
+   *   anchor(row, id)      does the row hold the element #id
+   *   display              keys that change how the list looks, not
+   *                        which rows (kept by Clear, never counted)
+   *   idle(state, act)     true when the list should not show (People
+   *                        before a name is typed); with act, show the rest
+   *   after(state, list)   runs after each redraw
+   *   noun                 ['record', 'records']
+   *   emptyText            the sentence when nothing matches
+   * The root may set data-ns (its address keys' prefix), data-page-size
+   * and data-display ("view tiles"); the filter bar's own data-ns,
+   * data-page-size and data-display count the same. */
   function lister(root, rows, cfg) {
     var listEl = root.querySelector('[data-index-list]');
     var countEl = root.querySelector('[data-index-count]');
@@ -475,24 +601,57 @@
     var pagerEl = root.querySelector('[data-index-pager]');
     var clearEl = root.querySelector('[data-index-clear]');
     var bar = root.querySelector('[data-fbar]');
+    var doneEl = root.querySelector('[data-fbar-done]');
     var qEl = root.querySelector('[data-index-q]');
-    var size0 = parseInt(root.getAttribute('data-page-size'), 10) || PAGE_SIZE;
+    var ns = nsOf(root);
+    var view = addressView(ns);
+    function attr(name) {
+      return root.getAttribute(name) || (bar && bar.getAttribute(name)) || '';
+    }
+    var size0 = parseInt(attr('data-page-size'), 10) || PAGE_SIZE;
+    var step = (moreEl && parseInt(moreEl.getAttribute('data-step'), 10)) || size0;
+    var display = (cfg.display || []).concat(attr('data-display').split(/\s+/).filter(Boolean));
+    if (!cfg.noun) cfg.noun = [attr('data-noun-one') || 'entry', attr('data-noun') || 'entries'];
     var timer = null;
-    var at = { page: 1, pages: 1 };
+    var at = { page: 1, pages: 1, first: 0, list: [] };
+    var emptyEl = root.querySelector('[data-index-empty]');
 
     function sizeOf(state) {
       var s = parseInt(state.size, 10);
       return s > 0 ? Math.min(s, 500) : size0;
     }
 
+    /* The block in the list's place when nothing matches: the page's
+     * charm, one plain sentence and "Clear filters". */
+    function empty() {
+      if (emptyEl || !listEl) return emptyEl;
+      emptyEl = el('div', 'list-empty');
+      emptyEl.setAttribute('data-index-empty', '');
+      var charm = root.querySelector('.page-symbol') || document.querySelector('h1 .page-symbol');
+      if (charm) {
+        var img = el('img', 'list-empty-charm');
+        img.src = charm.getAttribute('src');
+        img.alt = '';
+        img.setAttribute('aria-hidden', 'true');
+        emptyEl.appendChild(img);
+      }
+      emptyEl.appendChild(el('p', null, cfg.emptyText || attr('data-empty-text') ||
+        'Nothing here matches these choices.'));
+      var again = el('button', 'ctl', 'Clear filters');
+      again.type = 'button';
+      again.addEventListener('click', clear);
+      emptyEl.appendChild(again);
+      emptyEl.hidden = true;
+      listEl.parentNode.insertBefore(emptyEl, listEl.nextSibling);
+      return emptyEl;
+    }
+
     function apply() {
-      var state = currentState();
-      stateSort = state.sort || '';
-      // The box shows the words in the address: an A to Z link (no words
-      // after #) empties it, as it empties the list.
+      var state = view.get();
       if (qEl && document.activeElement !== qEl) qEl.value = state.q || '';
       if (cfg.idle && cfg.idle(state)) {
         cfg.idle(state, true);
+        if (emptyEl) emptyEl.hidden = true;
         return;
       }
       var done = facets(rows, state, cfg);
@@ -508,6 +667,8 @@
       } else {
         last = Math.min(list.length, Math.max(size, parseInt(state.show, 10) || size));
       }
+      at.first = first;
+      at.list = list;
       var group = !state.q && cfg.group && cfg.group(state.sort || cfg.sortDefault);
       var groups = group ? groupCounts(list, group) : null;
       while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
@@ -525,18 +686,28 @@
         }
         listEl.appendChild(cfg.render(row));
       });
+      var nothing = !list.length && rows.length > 0;
+      if (nothing) empty();
+      if (emptyEl) emptyEl.hidden = !nothing;
+      listEl.hidden = nothing;
+      root.querySelectorAll('.fbar-size').forEach(function (n) { n.hidden = nothing; });
       if (countEl) {
         countEl.textContent = pagerEl ? rangeText(first + 1, last, list.length, rows.length, cfg.noun)
                                       : countText(last, list.length, cfg.noun);
       }
-      if (moreEl) moreEl.hidden = !!pagerEl || list.length <= last;
+      if (moreEl) {
+        moreEl.hidden = !!pagerEl || list.length <= last;
+        if (moreEl.hasAttribute('data-step')) {
+          moreEl.textContent = 'Show ' + number(Math.min(step, list.length - last)) + ' more';
+        }
+      }
       if (pagerEl) {
         pagerEl.hidden = at.pages <= 1;
         var where = pagerEl.querySelector('[data-page-at]');
         if (where) where.textContent = 'Page ' + number(at.page) + ' of ' + number(at.pages);
         pagerEl.querySelectorAll('[data-page-step]').forEach(function (b) {
-          var step = parseInt(b.getAttribute('data-page-step'), 10);
-          b.disabled = step < 0 ? at.page <= 1 : at.page >= at.pages;
+          var by = parseInt(b.getAttribute('data-page-step'), 10);
+          b.disabled = by < 0 ? at.page <= 1 : at.page >= at.pages;
         });
       }
       root.querySelectorAll('[data-filter]').forEach(function (box) {
@@ -580,22 +751,93 @@
           b.setAttribute('aria-pressed', b.getAttribute('data-value') === v ? 'true' : 'false');
         });
       });
-      var set = chosenKeys(state).length;
+      // A display key's value on the root ("data-view-tile=s"), for the
+      // style sheet: the tile size, Grid or Map.
+      display.forEach(function (k) {
+        var g = root.querySelector('[data-switch="' + k + '"]');
+        var v = state[k] || (g && g.getAttribute('data-default')) || '';
+        if (v) root.setAttribute('data-view-' + k, v); else root.removeAttribute('data-view-' + k);
+      });
+      var set = chosenKeys(state, display).length;
       if (clearEl) clearEl.hidden = !set;
       root.querySelectorAll('[data-fbar-set]').forEach(function (n) {
         n.textContent = set ? ' (' + set + ')' : '';
       });
+      if (doneEl) {
+        doneEl.textContent = 'Show ' + number(list.length) + ' ' +
+          (list.length === 1 ? cfg.noun[0] : cfg.noun[1]);
+      }
       if (cfg.after) cfg.after(state, list);
     }
 
     /* A new choice: a new history entry (so Back undoes it), back to the
      * first page. */
     function choose(change) {
-      var next = currentState();
+      var next = view.get();
       change(next);
       delete next.page;
       delete next.show;
-      setState(next);
+      view.set(next);
+    }
+
+    function clear() {
+      view.set(keepOnClear(view.get(), display));
+    }
+
+    /* An anchor after # names an element the list may hold on another page
+     * (a footnote's "#rec-27"): find the page that holds it, show that
+     * page, then scroll to it. Anything else on the page is left to the
+     * browser. */
+    function reveal(id) {
+      if (!id || document.getElementById(id)) return false;
+      var holds = cfg.anchor || function (row) { return row && row.id === id; };
+      var state = view.get();
+      var list = facets(rows, state, cfg).list;
+      var index = -1;
+      list.some(function (row, i) { if (holds(row, id)) { index = i; return true; } return false; });
+      if (index < 0) {
+        // Not under the choices made: look in the whole list.
+        var all = keepOnClear(state, display);
+        var full = facets(rows, all, cfg).list;
+        full.some(function (row, i) { if (holds(row, id)) { index = i; return true; } return false; });
+        if (index < 0) return false;
+        state = all;
+      }
+      var size = sizeOf(state);
+      if (pagerEl) {
+        var page = pageHolding(index, size);
+        if (page > 1) state.page = String(page); else delete state.page;
+      } else if (index >= size) {
+        state.show = String(pageHolding(index, step) * step);
+      }
+      view.set(state, true);
+      apply();
+      var target = document.getElementById(id);
+      if (target) {
+        if (target.scrollIntoView) target.scrollIntoView({ block: 'center' });
+        target.classList.add('is-found');
+      }
+      return true;
+    }
+
+    function closeSheet(focusList) {
+      if (!bar || !bar.classList.contains('is-open')) return;
+      bar.classList.remove('is-open');
+      var toggle = bar.querySelector('[data-fbar-toggle]');
+      if (toggle) toggle.setAttribute('aria-expanded', 'false');
+      if (focusList) toTheList();
+      else if (toggle) toggle.focus();
+    }
+
+    /* Focus the count line and bring the list's top into view, below the
+     * bar that stays at the top. */
+    function toTheList() {
+      if (countEl) {
+        if (!countEl.hasAttribute('tabindex')) countEl.setAttribute('tabindex', '-1');
+        try { countEl.focus({ preventScroll: true }); } catch (e) { countEl.focus(); }
+      }
+      var top = listEl.getBoundingClientRect().top - (bar ? bar.offsetHeight : 0) - 8;
+      if (window.scrollBy && (top < 0 || top > window.innerHeight * 0.6)) window.scrollBy(0, top);
     }
 
     root.querySelectorAll('[data-filter]').forEach(function (box) {
@@ -629,7 +871,18 @@
         b.addEventListener('click', function () {
           var v = b.getAttribute('data-value');
           var dflt = g.getAttribute('data-default') || (key === 'size' ? String(size0) : '');
-          choose(function (next) { next[key] = v === dflt ? '' : v; });
+          var next = view.get();
+          next[key] = v === dflt ? '' : v;
+          if (key === 'size') {
+            // Keep her place: the page that holds the first row she saw.
+            var page = pageHolding(at.first, sizeOf(next));
+            if (page > 1) next.page = String(page); else delete next.page;
+            delete next.show;
+          } else if (display.indexOf(key) < 0) {
+            delete next.page;
+            delete next.show;
+          }
+          view.set(next);
         });
       });
     });
@@ -640,20 +893,14 @@
       });
       more.addEventListener('keydown', function (ev) {
         if (ev.key === 'Escape' && more.open) {
+          ev.stopPropagation();
           more.open = false;
           var summary = more.querySelector('summary');
           if (summary) summary.focus();
         }
       });
     });
-    if (clearEl) {
-      clearEl.addEventListener('click', function () {
-        var now = currentState();
-        var next = {};
-        ['sort', 'size'].forEach(function (k) { if (now[k]) next[k] = now[k]; });
-        setState(next);
-      });
-    }
+    if (clearEl) clearEl.addEventListener('click', clear);
     if (bar) {
       var toggle = bar.querySelector('[data-fbar-toggle]');
       if (toggle) {
@@ -663,85 +910,125 @@
           toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
         });
       }
+      bar.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') closeSheet(false);
+      });
     }
+    if (doneEl) doneEl.addEventListener('click', function () { closeSheet(true); });
     if (pagerEl) {
       pagerEl.querySelectorAll('[data-page-step]').forEach(function (b) {
         b.addEventListener('click', function () {
-          var next = currentState();
+          var next = view.get();
           var page = at.page + parseInt(b.getAttribute('data-page-step'), 10);
           if (page < 1 || page > at.pages) return;
           if (page === 1) delete next.page; else next.page = String(page);
-          setState(next);
-          // Back to the top of the list, below the bar that stays in view.
-          var top = listEl.getBoundingClientRect().top - (bar ? bar.offsetHeight : 0) - 8;
-          if (top < 0 && window.scrollBy) window.scrollBy(0, top);
+          view.set(next);
+          toTheList();
         });
       });
     }
     if (qEl) {
+      var short = qEl.getAttribute('data-short-placeholder');
+      if (short && window.matchMedia) {
+        var long = qEl.getAttribute('placeholder');
+        var narrow = window.matchMedia('(max-width: 40rem)');
+        var fit = function () { qEl.setAttribute('placeholder', narrow.matches ? short : long); };
+        fit();
+        if (narrow.addEventListener) narrow.addEventListener('change', fit);
+      }
       qEl.addEventListener('input', function () {
         clearTimeout(timer);
         timer = setTimeout(function () {
-          var next = currentState();
+          var next = view.get();
           next.q = qEl.value.trim();
           delete next.show;
           delete next.page;
-          setState(next, true);
+          view.set(next, true);
           apply();
         }, 120);
       });
       if (qEl.form) qEl.form.addEventListener('submit', function (ev) { ev.preventDefault(); });
     }
     if (moreEl) {
+      var grow = function () {
+        var next = view.get();
+        var size = sizeOf(next);
+        next.show = String(Math.max(size, parseInt(next.show, 10) || size) + step);
+        view.set(next, true);
+        apply();
+      };
       moreEl.addEventListener('click', function (ev) {
         ev.preventDefault();
-        var next = currentState();
-        var size = sizeOf(next);
-        next.show = String(Math.max(size, parseInt(next.show, 10) || size) + size);
-        setState(next, true);
-        apply();
+        grow();
       });
+      if (moreEl.hasAttribute('data-more-auto') && typeof IntersectionObserver === 'function') {
+        new IntersectionObserver(function (seen) {
+          if (seen.some(function (e) { return e.isIntersecting; }) && !moreEl.hidden) grow();
+        }, { rootMargin: '400px 0px' }).observe(moreEl);
+      }
     }
-    if (!rows.length) return { apply: function () {} };   // the page says why it is empty
-    window.addEventListener('hashchange', apply);
+    if (!rows.length) return { apply: function () {}, view: view };   // the page says why it is empty
+    window.addEventListener('hashchange', function () {
+      var id = addressAnchor();
+      if (id) { reveal(id); return; }
+      apply();
+    });
     root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; });
     apply();
-    return { apply: apply };
+    var start = addressAnchor();
+    if (start) reveal(start);
+    return { apply: apply, view: view, reveal: reveal };
   }
   api.lister = lister;
 
-  /* The person and place pickers of a filter bar ([data-picker=person] or
-   * [data-picker=place]): choosing one sets that key in the address,
-   * emptying the box clears it. `names` is data/search-data.js; without it
-   * the pickers hide. */
-  function bindPickers(root, names) {
+  /* The pickers of a filter bar ([data-picker=key]): choosing one sets that
+   * key in the list's address, emptying the box clears it. The choices are
+   * the page's own when it gives them (a <script type="application/json"
+   * data-picker-options="key"> of [{value, text, detail}] inside `root`,
+   * matched by `localOptions`), else the search file's people (or places,
+   * for key "place"). With neither the picker hides. */
+  function bindPickers(root, names, ns) {
+    var view = addressView(ns === undefined ? nsOf(root) : ns);
     root.querySelectorAll('[data-picker]').forEach(function (input) {
       var key = input.getAttribute('data-picker');
-      var kind = key === 'place' ? 'places' : 'people';
       var wrap = input.closest('[data-picker-wrap]');
-      if (!names || !names[kind]) { if (wrap) wrap.hidden = true; return; }
-      var list = names[kind];
-      function show() {
-        var id = currentState()[key];
+      var given = root.querySelector('script[data-picker-options="' + key + '"]');
+      var local = null;
+      if (given) {
+        try { local = JSON.parse(given.textContent || '[]'); } catch (e) { local = null; }
+      }
+      var kind = key === 'place' ? 'places' : 'people';
+      var list = local || (names && names[kind]);
+      if (!list) { if (wrap) wrap.hidden = true; return; }
+      function nameOf(id) {
+        if (local) {
+          var o = local.filter(function (x) { return x.value === id; })[0];
+          return o ? o.text : '';
+        }
         var entry = list.filter(function (e) { return idOf(e.href) === id; })[0];
-        if (document.activeElement !== input) input.value = entry ? entry.name : '';
+        return entry ? entry.name : '';
+      }
+      function show() {
+        if (document.activeElement !== input) input.value = nameOf(view.get()[key]);
       }
       show();
-      picker(input, names, list, kind, {
+      var options = local ? function (query) { return localOptions(local, query); }
+                          : function (query) { return pickerOptions(names, list, kind, query); };
+      comboPicker(input, options, {
         choose: function (id) {
-          var next = currentState();
+          var next = view.get();
           next[key] = id;
           delete next.show;
           delete next.page;
-          setState(next);
+          view.set(next);
         },
         clear: function () {
-          var next = currentState();
+          var next = view.get();
           if (!next[key]) return;
           delete next[key];
           delete next.show;
           delete next.page;
-          setState(next);
+          view.set(next);
         }
       });
       window.addEventListener('hashchange', show);
@@ -786,6 +1073,7 @@
     var line = [r.kind, r.held, r.people].filter(Boolean).join(' · ');
     if (line) main.appendChild(el('small', 'rrow-line', line));
     li.appendChild(main);
+    if (!r.facts && !r.differ) return li;   // no empty column
     var n = el('span', 'rrow-n', r.facts ? r.facts + (r.facts === 1 ? ' fact' : ' facts') : '');
     if (r.differ) {
       var mark = el('span', 'rrow-differ', '⚠ ' + r.differ);
@@ -879,44 +1167,89 @@
     return lister(root, names.people, cfg);
   }
 
-  /* A list already on the page (events, a surname's people): the filters
-   * read each row's data-f-* words, the sorts its data-s-* numbers, and the
-   * box its text. */
+  /* A list already on the page (events, a surname's people, a person's
+   * records): every row is in the HTML, and the shared parts around it work
+   * on the rows' own attributes (docs/DESIGN.md, "Building a list"):
+   *   pills [data-filter=key], drop-downs [data-select=key]
+   *                       keep rows whose data-f-key is the value chosen
+   *   pickers [data-picker=key]
+   *                       keep rows whose data-f-key holds the chosen id
+   *                       among its words ("p-0001 p-0002")
+   *   the sort drop-down  each <option value=key> sorts by the rows'
+   *                       data-s-{data-by or key} number, highest first
+   *                       with data-desc="true"; sort links [data-sort] too
+   *   the search field    every word typed in the row's data-text, else
+   *                       its text
+   * The first sort option is the order with none chosen, unless the root
+   * says data-sort-default. */
   function domPage(root) {
     var listEl = root.querySelector('[data-index-list]');
     if (!listEl) return null;
+    // A row's attributes are on its <li>, or on the card link inside it.
+    function own(li, name) {
+      var v = li.getAttribute(name);
+      if (v === null && li.firstElementChild) v = li.firstElementChild.getAttribute(name);
+      return v;
+    }
     var rows = Array.prototype.slice.call(listEl.children).map(function (li, i) {
-      return { el: li, order: i, text: plain(li.getAttribute('data-text') || li.textContent) };
+      return { el: li, order: i, text: plain(own(li, 'data-text') || li.textContent) };
     });
+    function word(row, key) { return own(row.el, 'data-f-' + key) || ''; }
     var filters = {};
+    var facet = {};
     root.querySelectorAll('[data-filter]').forEach(function (group) {
       var key = group.getAttribute('data-filter');
-      filters[key] = function (row, v) { return row.el.getAttribute('data-f-' + key) === v; };
+      filters[key] = function (row, v) { return word(row, key) === v; };
+      if (group.querySelector('[data-count]')) facet[key] = function (row) { return word(row, key); };
+    });
+    root.querySelectorAll('select[data-select]').forEach(function (s) {
+      var key = s.getAttribute('data-select');
+      if (key === 'sort' || key === 'size') return;
+      filters[key] = function (row, v) { return word(row, key) === v; };
+    });
+    root.querySelectorAll('[data-picker]').forEach(function (input) {
+      var key = input.getAttribute('data-picker');
+      filters[key] = function (row, v) { return word(row, key).split(/\s+/).indexOf(v) >= 0; };
     });
     var sorts = {};
-    var sortDefault = root.getAttribute('data-sort-default') || '';
-    root.querySelectorAll('[data-sort]').forEach(function (a) {
-      var key = a.getAttribute('data-sort');
-      var desc = a.getAttribute('data-desc') === 'true';
+    function bySort(key, field, desc) {
       sorts[key] = function (x, y) {
-        var a1 = parseFloat(x.el.getAttribute('data-s-' + key.replace(/^-/, '')));
-        var b1 = parseFloat(y.el.getAttribute('data-s-' + key.replace(/^-/, '')));
+        var a1 = parseFloat(own(x.el, 'data-s-' + field));
+        var b1 = parseFloat(own(y.el, 'data-s-' + field));
         if (isNaN(a1)) a1 = desc ? -Infinity : Infinity;
         if (isNaN(b1)) b1 = desc ? -Infinity : Infinity;
         return (desc ? b1 - a1 : a1 - b1) || x.order - y.order;
       };
+    }
+    var sortDefault = root.getAttribute('data-sort-default') || '';
+    root.querySelectorAll('[data-sort]').forEach(function (a) {
+      var key = a.getAttribute('data-sort');
+      bySort(key, a.getAttribute('data-by') || key.replace(/^-/, ''), a.getAttribute('data-desc') === 'true');
     });
-    return lister(root, rows, {
-      filters: filters, sorts: sorts, sortDefault: sortDefault,
+    var sortBox = root.querySelector('select[data-select="sort"]');
+    if (sortBox) {
+      Array.prototype.forEach.call(sortBox.options, function (o, i) {
+        if (!o.value) return;
+        bySort(o.value, o.getAttribute('data-by') || o.value, o.getAttribute('data-desc') === 'true');
+        if (!sortDefault && i === 0) sortDefault = o.value;
+      });
+    }
+    var view = lister(root, rows, {
+      filters: filters, facet: facet, sorts: sorts, sortDefault: sortDefault,
       query: function (list, q) {
         var words = plain(q).split(/\s+/).filter(Boolean);
         return list.filter(function (row) {
           return words.every(function (w) { return row.text.indexOf(w) >= 0; });
         });
       },
+      anchor: function (row, id) {
+        return row.el.id === id || !!row.el.querySelector('[id="' + id.replace(/["\\]/g, '') + '"]');
+      },
       render: function (row) { return row.el; },
       noun: [root.getAttribute('data-noun-one') || 'entry', root.getAttribute('data-noun') || 'entries']
     });
+    bindPickers(root, window.FHA_SEARCH || null);
+    return view;
   }
 
   /* The places tree: the box shows the places whose name holds the words,
@@ -943,7 +1276,7 @@
     });
 
     function apply() {
-      var state = currentState();
+      var state = addressState();
       var seen = placeMatches(nodes, state.q);
       nodes.forEach(function (n, i) {
         n.el.hidden = !seen.visible[i];
@@ -981,7 +1314,7 @@
     root.querySelectorAll('[data-sort]').forEach(function (a) {
       a.addEventListener('click', function (ev) {
         ev.preventDefault();
-        var next = currentState();
+        var next = addressState();
         next.sort = a.getAttribute('data-sort') === 'name' ? '' : a.getAttribute('data-sort');
         setState(next);
       });
@@ -991,7 +1324,7 @@
       qEl.addEventListener('input', function () {
         clearTimeout(timer);
         timer = setTimeout(function () {
-          var next = currentState();
+          var next = addressState();
           next.q = qEl.value.trim();
           setState(next, true);
           apply();
@@ -1004,13 +1337,18 @@
     apply();
   }
 
+  /* What runs each list root (`.index-page[data-index=kind]`): a page with
+   * a list from its own data file adds its kind here, in a script loaded
+   * after this one (FhaIndex.pages.photos = function (root) {...}); any
+   * other kind is a list already in the page (domPage). */
+  var pages = { sources: sourcesPage, people: peoplePage, places: placesPage };
+  api.pages = pages;
+  api.domPage = domPage;
+
   document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('.index-page[data-index]').forEach(function (root) {
-      var kind = root.getAttribute('data-index');
-      if (kind === 'sources') sourcesPage(root);
-      else if (kind === 'people') peoplePage(root);
-      else if (kind === 'places') placesPage(root);
-      else domPage(root);
+      var own = pages[root.getAttribute('data-index')];
+      if (own) own(root); else domPage(root);
     });
   });
 })();
