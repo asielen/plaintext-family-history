@@ -270,7 +270,7 @@ Two lists on one page (a person's Records and Photos) each take a namespace, `ns
 <ul class="rrows">{% for r in rows %}{{ parts.record_row(r) }}{% endfor %}</ul>
 ```
 
-**Person row** (`.prow`, in a `ul.prows`). One person in a list: a small round portrait, or the drawn placeholder their own page shows, the name as a link with how they are related (or where they were born) under it, and their years on the right. `_person_row` in `site.py` gives the dict, and gives None for anyone without a page of their own (a living relative, a withheld person), so a list that forgets to check still names nobody it should not; skip the None. `personRow` in `vendor/fha-index.js` draws it. It takes `attrs` as the record row does.
+**Person row** (`.prow`, in a `ul.prows`). One person in a list: a small round portrait, or the drawn placeholder their own page shows, the name as a link with how they are related (or where they were born) under it, and their years on the right. `_person_row` in `site.py` gives the dict, and gives None for anyone without a page of their own (a living relative, a withheld person), so a list that forgets to check still names nobody it should not; skip the None. A list that names people the tree has no record for (a source's "People named") builds the dict itself with an empty `href` and `face`: the name then reads as plain words, not a link, and a small drawn person stands where the portrait would be. It only ever does this for a name the record itself gives. `personRow` in `vendor/fha-index.js` draws the same, both ways. It takes `attrs` as the record row does.
 
 ```jinja
 <ul class="prows">{% for p in people %}{{ parts.person_row(p) }}{% endfor %}</ul>

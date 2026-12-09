@@ -588,6 +588,7 @@ from _lib import (
     link_field_refs,
     link_parts,
     resolve_typed_ref,
+    yaml_list_link_text,
     strip_link_wrapper,
     same_name_key,
     strip_unaccepted_drafts,
@@ -10533,6 +10534,12 @@ class _SiteBuilder:
             # the son is not listed, linked or labelled, and the claim's
             # wording, which names him, gives way to the people it is about.
             shown_people = self._shown_claim_people(c['id'])
+            # Someone the tree has no record for is not named in a cell: an
+            # id means nothing to a reader (the People named list has the
+            # name, when the record gives one). The workbench keeps its
+            # "+" to start their record.
+            shown_people = [pid for pid in shown_people
+                            if pid in self.person_meta or self.workbench]
             persons_html = ', '.join(self._person_link(pid, page_dir) for pid in shown_people)
             # Whose fact it is, among the people the page may name: the
             # page it is used on, and the page its mark is read against.
@@ -10799,29 +10806,78 @@ class _SiteBuilder:
             return len(claim_place_parts(mine['place_text'])) < len(claim_place_parts(page['place_text']))
         return False
 
+    def _source_listed_names(self, sid: str) -> list[tuple[str, str, str]]:
+        """What the record's own `people:` list says about each entry, in
+        the order written: (id, name, kind) where kind is 'known' (an id or a
+        name the index resolves to a person), 'ghost' (an id with no record,
+        `name` its link text, maybe empty) or 'name' (words that resolve to
+        nothing, listed as written). A link to a place or anything else that
+        is not a person is left out."""
+        row = self.source_meta.get(sid)
+        if row is None:
+            return []
+        try:
+            meta = parse_frontmatter_strict(
+                (self.archive_root / row['path']).read_text(encoding='utf-8-sig')) or {}
+        except (OSError, UnicodeDecodeError):
+            return []
+        value = meta.get('people')
+        items = value if isinstance(value, list) else ([value] if value else [])
+        out: list[tuple[str, str, str]] = []
+        for item in items:
+            text = (yaml_list_link_text(item) if isinstance(item, list) else str(item)).strip()
+            wrapped = re.fullmatch(r'\[\[(.*?)\]\]', text, re.S)
+            inner = wrapped.group(1) if wrapped else text
+            target, _, shown = inner.partition('|')
+            target = target.split('#', 1)[0].strip()
+            shown = shown.strip()
+            if not target:
+                continue
+            pid = resolve_typed_ref(target, self.alias_map, want='P')
+            pid = normalize_id(pid) if pid else ''
+            if pid in self.person_meta:
+                out.append((pid, '', 'known'))
+            elif pid:
+                out.append((pid, shown, 'ghost'))
+            elif id_type_of(target):
+                pass    # a link to a place or other record, not a person
+            elif not resolve_typed_ref(target, self.alias_map):
+                out.append(('', shown or target, 'name'))
+        return out
+
     def _source_people_named(self, sid: str, shown_rows: list, page_dir: Path) -> list[dict]:
         """"People named" on a source page: everyone the shown claims name
         and everyone in the record's `people:` list, in that order, each
         once, with their part in the record in plain words (head of
-        household, witness) and how they are related to the home person,
-        else "Not in the tree yet" when they have no page.
+        household, witness), never how they are kin to anyone.
 
-        On a shared build only people the page may name are listed
-        (`_shown_claim_people`, `_person_is_redacted`), and a name that
-        resolves to no record is left out, so a living, unknown,
-        restricted or by-request person leaves no line and no count."""
-        order: list[str] = []
-        roles: dict[str, list[str]] = {}
+        Someone with no page of their own is listed as plain words, no link:
+        a person the record names but the tree has no record for, by the name
+        the record gives (link text, or the words in the `people:` list), as
+        "not in the tree yet". An id with no name is left out, since a code
+        tells a reader nothing. On a shared build a person the page may not
+        name (`_shown_claim_people`, `_person_is_redacted`) leaves no line
+        and no count."""
+        listed = self._source_listed_names(sid)
+        ghost_names = {pid: name for pid, name, kind in listed if kind == 'ghost' and name}
+        order: list[tuple[str, str]] = []
+        roles: dict[tuple[str, str], list[str]] = {}
 
-        def add(pid: str, rs) -> None:
+        def add(key: tuple[str, str], rs) -> None:
+            if key not in roles:
+                order.append(key)
+                roles[key] = []
+            roles[key].extend(r for r in rs if r not in roles[key])
+
+        def add_person(pid: str, rs) -> None:
             meta = self.person_meta.get(pid)
-            if meta is None or (not self.linked and self._person_is_redacted(meta)):
+            if meta is None:
+                if pid in ghost_names:
+                    add(('ghost', pid), rs)
                 return
-            person = self._shown_row(meta)['id']
-            if person not in roles:
-                order.append(person)
-                roles[person] = []
-            roles[person].extend(r for r in rs if r not in roles[person])
+            if not self.linked and self._person_is_redacted(meta):
+                return
+            add(('person', self._shown_row(meta)['id']), rs)
 
         for c in shown_rows:
             shown = set(self._shown_claim_people(c['id']))
@@ -10831,22 +10887,33 @@ class _SiteBuilder:
                     'ORDER BY position', (c['id'],)))
             for pid, rs in roles_by_person(pairs).items():
                 if pid in shown:
-                    add(pid, rs)
+                    add_person(pid, rs)
         for r in self.conn.execute(
                 'SELECT person_id FROM source_people WHERE source_id = ? ORDER BY rowid', (sid,)):
-            add(normalize_id(str(r['person_id'] or '')), ())
-        # Each as a person row whose line is the part they play in this
-        # record, nothing about how they are kin to anyone. Someone with no
-        # page of their own is listed as plain words.
+            add_person(normalize_id(str(r['person_id'] or '')), ())
+        for pid, name, kind in listed:
+            if kind == 'known':
+                add_person(pid, ())
+            elif kind == 'ghost':
+                add_person(pid, ())
+            elif name:
+                add(('name', name.casefold()), ())
+        free = {name.casefold(): name for _pid, name, kind in listed if kind == 'name'}
         out = []
-        for pid in order:
-            role = _role_words(roles[pid])
+        for key in order:
+            kind, ident = key
+            role = _role_words(roles[key])
             role = role[:1].upper() + role[1:]
-            row = self._person_row(pid, page_dir)
+            row = self._person_row(ident, page_dir) if kind == 'person' else None
             if row is None:
-                name = html.unescape(re.sub(r'<[^>]+>', '', self._person_link(pid, page_dir)))
+                if kind == 'person':
+                    name = html.unescape(re.sub(r'<[^>]+>', '', self._person_link(ident, page_dir)))
+                elif kind == 'ghost':
+                    name = ghost_names[ident]
+                else:
+                    name = free[ident]
                 row = {'href': '', 'name': name, 'years': '', 'face': '', 'drawn': False}
-                role = f'{role} \u00b7 not in the tree yet' if role else 'Not in the tree yet'
+                role = f'{role} · not in the tree yet' if role else 'Not in the tree yet'
             row['line'] = role
             out.append(row)
         return out

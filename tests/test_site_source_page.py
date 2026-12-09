@@ -954,6 +954,51 @@ class PeopleNamedTests(_SourcePage):
         self.assertEqual(named.count('<li class="prow">'), 4)   # Thomas, Margaret, Roland, Stella
 
 
+class PeopleNotInTheTreeTests(_SourcePage):
+    """A list of lodge members names people who have no record. The page
+    lists them by the name the record gives, as plain words, and never
+    prints a code."""
+
+    GHOST1, GHOST2, GHOST3 = 'p-zzzzzzzza1', 'p-zzzzzzzza2', 'p-zzzzzzzza3'
+
+    def seed(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        extra = (f'people:\n  - "[[{THOMAS}]]"\n  - "Jonas Pike"\n'
+                 f'  - "[[{self.GHOST1}|Hiram Coombs]]"\n  - "[[{self.GHOST3}]]"\n')
+        self.source('s-lodgelist1', 'Lodge picnic list', source_type='other',
+                    date='1885', extra=extra)
+        self.claim('c-lodgelist1', 's-lodgelist1', 'residence', '1885',
+                   [THOMAS, self.GHOST1, self.GHOST2, self.GHOST3],
+                   roles={self.GHOST2: 'witness'})
+
+    def named(self, page):
+        named = page[page.index('<h2 id="people-named">'):]
+        return named[:named.index('</ul>')]
+
+    def test_a_name_the_record_gives_is_listed_with_no_link_on_both_builds(self):
+        self.seed()
+        self.build()
+        linked = self.root / 'linked'
+        self.build(linked=True, out=linked)
+        for out in (self.out, linked):
+            named = self.named(self.page('s-lodgelist1', out))
+            self.assertIn('Jonas Pike', named)
+            self.assertIn('Hiram Coombs', named)
+            self.assertEqual(named.count('<li class="prow">'), 3)   # Thomas, Jonas, Hiram
+            self.assertNotIn('<a href="../persons/p-zzz', named)
+            self.assertIn('Not in the tree yet', named)
+
+    def test_no_page_prints_a_code_or_a_dangling_mark(self):
+        self.seed()
+        self.build()
+        page = self.page('s-lodgelist1')
+        for ghost in (self.GHOST1, self.GHOST2, self.GHOST3):
+            self.assertNotIn(ghost, page)
+        self.assertNotRegex(page, r'<mark>\[p-')
+        self.assertNotIn('[p-', page)
+
+
 class RelatedSourcesTests(_SourcePage):
     def test_same_household_as_record_cards_and_where_held_links_nothing(self):
         self.seed_census()
@@ -1066,6 +1111,15 @@ class ScriptTests(unittest.TestCase):
     def test_the_script_parses(self):
         r = subprocess.run(['node', '--check', str(SOURCE_JS)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_browsers_person_row_draws_a_name_with_no_page_as_the_macro_does(self):
+        js = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js').read_text(encoding='utf-8')
+        row = js[js.index('function personRow'):js.index('api.personRow')]
+        self.assertIn("'prow-name'", row)
+        self.assertIn('personIcon()', row)
+        self.assertIn('if (p.href)', row)
+        macro = (ROOT / 'tools' / 'templates' / '_parts.html').read_text(encoding='utf-8')
+        self.assertIn('<span class="prow-name">', macro)
 
 
 if __name__ == '__main__':
