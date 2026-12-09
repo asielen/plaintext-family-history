@@ -137,46 +137,32 @@
 
   
   
-  
-  
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
-  <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-ancestors"><label for="ftree-ancestors" class="ftree-label">Ancestors</label>
-  <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-hourglass" checked><label for="ftree-hourglass" class="ftree-label">Hourglass</label>
-  
-  <div class="ftree-body">
-  <div class="ftree-view ftree-view-ancestors" aria-label="Ancestors">
-    <div class="ftree-row"><a class="ftree-node ftree-sex-m" href="p-rmmj9y23wm.html">Harold Lindqvist<small>1872 to 1950</small></a><span class="ftree-node ftree-empty">Not recorded</span></div>
-    <div class="ftree-row"><span class="ftree-node ftree-me">Terry Lindqvist<small>1896 to 1970</small></span></div>
-    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span>&#34;Not recorded&#34; is a parent or partner the records do not name yet.</span></p>
+  <div class="ptree" data-ptree>
+    <div class="ptree-tools">
+      <span class="text-switch" role="group" aria-label="Show the family as"><button type="button" data-ptree-view="ancestors" aria-pressed="false">Ancestors</button><button type="button" data-ptree-view="hourglass" aria-pressed="true">Hourglass</button></span>
+    </div>
+    <div class="ptree-body" data-ptree-body style="--ptree-h-phone: 162px; --ptree-h-mid: 162px; --ptree-h-wide: 162px; --ptree-h-widest: 162px">
+    <ul class="ptree-plain">
+      <li>Parent: <a href="p-rmmj9y23wm.html">Harold Lindqvist</a>.</li>
+    </ul>
+    </div>
+    <p class="note ptree-key" data-ptree-key>Pale blue boxes are men and lilac boxes women. “Not recorded” is a parent or partner the records do not name yet.</p>
+    <script type="application/json" class="ptree-data">{"start": "p-3676j3k7rk", "prefix": "../", "people": {"p-3676j3k7rk": {"n": "Terry Lindqvist", "y": "1896–1970", "s": "", "u": "persons/p-3676j3k7rk.html", "b": 1896, "p": [["p-rmmj9y23wm", "", ""]]}, "p-rmmj9y23wm": {"n": "Harold Lindqvist", "y": "1872–1950", "s": "m", "u": "persons/p-rmmj9y23wm.html", "b": 1872}}, "default": "hourglass", "hourglass": {"name": "Terry Lindqvist", "parents": [{"kind": "shown", "name": "Harold Lindqvist", "url": "p-rmmj9y23wm.html", "years": "1872 to 1950", "me": false, "step": false, "hypothesis": false, "sex": "m"}, {"kind": "empty", "name": "Not recorded", "url": null, "years": "", "me": false, "step": false, "sex": ""}], "line": [{"type": "box", "box": {"kind": "stub", "name": "Terry Lindqvist", "url": null, "years": "1896 to 1970", "me": true, "step": false, "hypothesis": false, "sex": ""}, "stepfam": false}], "extra": []}, "sheets": {}}</script>
   </div>
-  <div class="ftree-view ftree-view-hourglass" aria-label="Hourglass">
-    <div class="ftree-scroll"><div class="ftree-hg">
-      <div class="ftree-hg-parents ftree-hg-parents-start ftree-hg-parents-start-nostep" style="--ftree-col: 1; --ftree-col-nostep: 1"><div class="ftree-row"><a class="ftree-node ftree-sex-m" href="p-rmmj9y23wm.html">Harold Lindqvist<small>1872 to 1950</small></a><span class="ftree-node ftree-empty">Not recorded</span></div><div class="ftree-stem"></div></div>
-      <div class="ftree-cell"><span class="ftree-node ftree-me">Terry Lindqvist<small>1896 to 1970</small></span></div>
-    </div></div>
-    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span>&#34;Not recorded&#34; is a parent or partner the records do not name yet.</span></p>
-  </div>
-  </div><script>(function () {
-    function centre() {
-      document.querySelectorAll('.ftree-scroll').forEach(function (s) {
-        var me = s.querySelector('.ftree-me');
-        if (!me || !s.clientWidth || s.scrollWidth <= s.clientWidth) return;
-        var off = me.getBoundingClientRect().left - s.getBoundingClientRect().left;
-        s.scrollLeft += off - (s.clientWidth - me.offsetWidth) / 2;
-      });
-    }
-    centre();
-    document.querySelectorAll('.family-tree input').forEach(function (r) {
-      r.addEventListener('change', centre);
-    });
-  })();</script><p class="ftree-links"><a href="../charts.html#start=p-3676j3k7rk">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from Terry Lindqvist)</span></p>
+  <noscript><style>.ptree-tools, .ptree-key { display: none; } .ptree-body { min-height: 0 !important; }</style></noscript>
+  <p class="ptree-charts"><a href="../charts.html#start=p-3676j3k7rk">Explore other charts &rarr;</a></p>
   <div class="swarm" data-swarm>
   <h3 id="shared-records">Who shares records with Terry Lindqvist</h3>
+  <div class="swarm-body">
+  <div class="swarm-side">
   <p class="swarm-lede">Each bubble is someone named in the same records or photographs as Terry. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
-  <div class="swarm-chart" hidden></div>
   <ul class="swarm-key" hidden aria-label="Key"><li><span class="swarm-dot swarm-immediate" aria-hidden="true"></span>Immediate family</li><li><span class="swarm-dot swarm-close" aria-hidden="true"></span>Close family</li><li><span class="swarm-dot swarm-family" aria-hidden="true"></span>Other family</li><li><span class="swarm-dot swarm-other" aria-hidden="true"></span>Other connections</li></ul>
   <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
+  </div>
+  <div class="swarm-chart" hidden></div>
+  </div>
   <noscript>
   <ol class="swarm-list">
     <li><a href="p-scy53nxt2z.html">Arthur Penrose</a>: 1 shared source</li>
@@ -227,8 +213,9 @@
   <p class="cite-page">Cite this page: "Terry Lindqvist (1896 to 1970)." The Hartley Family Archive. Facts last checked 4 December 2026.</p>
 
 </article>
-<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".swarm, .person-map"></script>
-<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/fha-charts.js" data-near=".family-tree, .swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".family-tree, .swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".family-tree, .swarm, .person-map"></script>
 
 <div class="print-foot">
   <p class="print-only">Printed from The Hartley Family Archive: Terry Lindqvist (1896 to 1970). Facts last checked 4 December 2026.</p>

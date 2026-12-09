@@ -320,7 +320,8 @@ class ChartReviewFixTests(_ChartsBase):
                 const s = C.initialState(data, '#start=p-aaaaaaaaaa&type=descendants');
                 const d = C.draw(data, s);
                 out([d.svg, C.legend(d.marks, s)]);""", data)
-            self.assertRegex(res[0], r'chart-spouse chart-guess[^>]*>[^<]*<text[^>]*>m\. Maybe Wife')
+            self.assertRegex(res[0], r'chart-spouse chart-guess[^>]*aria-label="Maybe Wife"')
+            self.assertIn('class="chart-marriage chart-line-guess"', res[0])
             self.assertIn('unsourced guess', res[1])
 
     def test_a_guessed_step_parent_keeps_its_nature(self):
@@ -404,7 +405,7 @@ class ChartDrawingTests(_ChartsBase):
         self.assertIn('Chastina Reed', drawn['pedigree']['svg'])
         self.assertIn('Blue: father’s side. Lilac: mother’s side.', drawn['fan_legend'])
         desc = drawn['desc_calvin']
-        self.assertIn('m. Private', desc)
+        self.assertRegex(desc, r'chart-spouse chart-private[^>]*aria-label="Private"')
         self.assertIn('chart-private', desc)
         # Nothing is drawn under the grown son's Private card.
         self.assertEqual(desc.count('class="chart-line'), 1)
@@ -504,6 +505,86 @@ class ChartDrawingTests(_ChartsBase):
     def test_saved_file_name_is_the_title_never_an_id(self):
         self.assertEqual(_node("out(C.slug('Ancestors of Józef Wróbel, 4 generations fan'))", {}),
                          'ancestors-of-jozef-wrobel-4-generations-fan')
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class MarriageDrawingTests(unittest.TestCase):
+    """A man married twice, with a child by each wife and a son whose
+    mother is not recorded: the Descendants chart shows each marriage as
+    its own row in date order, each child under the right one."""
+
+    DATA = {'start': 'p-a', 'people': {
+        'p-a': {'n': 'Thomas Hartley', 'y': '1846–1913', 's': 'm',
+                'sp': [['p-b', '1871'], ['p-c', '1890']]},
+        'p-b': {'n': 'Margaret Cole', 'y': '1850–1888', 's': 'f', 'sp': [['p-a', '1871']]},
+        'p-c': {'n': 'Harriet Webb', 'y': '', 's': 'f', 'sp': [['p-a', '1890']]},
+        'p-d': {'n': 'Calvin Hartley', 'y': '', 's': 'm', 'p': [['p-a', '', ''], ['p-b', '', '']]},
+        'p-e': {'n': 'Warren Hartley', 'y': '', 's': 'm', 'p': [['p-a', '', ''], ['p-c', '', '']]},
+        'p-f': {'n': 'Abel Hartley', 'y': '', 's': 'm', 'p': [['p-a', '', '']]}}}
+
+    def _desc(self):
+        return _node("out(C.draw(data, C.initialState(data, '#type=descendants')).svg)", self.DATA)
+
+    def test_each_marriage_is_its_own_row_with_its_children_under_it(self):
+        svg = self._desc()
+        names = re.findall(r'class="chart-node[^"]*"[^>]*aria-label="([^",]+)', svg)
+        # The son with no recorded mother hangs from his father first; then
+        # each marriage in date order, its children under it.
+        self.assertEqual(names, ['Thomas Hartley', 'Abel Hartley', 'Margaret Cole', 'Calvin Hartley',
+                                 'Harriet Webb', 'Warren Hartley'])
+        ys = {n: float(y) for n, y in re.findall(
+            r'aria-label="([^",]+)[^"]*"[^>]*><rect x="[\d.]+" y="([\d.]+)"', svg)}
+        self.assertLess(ys['Margaret Cole'], ys['Calvin Hartley'])
+        self.assertLess(ys['Calvin Hartley'], ys['Harriet Webb'])
+        self.assertLess(ys['Harriet Webb'], ys['Warren Hartley'])
+        labels = re.findall(r'class="chart-marriage-label"[^>]*>([^<]+)<', svg)
+        self.assertEqual(labels, ['m. 1871', 'm. 1890'])
+
+    def test_a_marriage_is_two_thin_lines_with_the_year_above(self):
+        svg = self._desc()
+        path = re.search(r'class="chart-marriage" d="M([\d.]+) ([\d.]+)H([\d.]+)M([\d.]+) ([\d.]+)H([\d.]+)"', svg)
+        self.assertIsNotNone(path, svg)
+        x1, y1, x2, x1b, y2, x2b = map(float, path.groups())
+        self.assertEqual((x1, x2), (x1b, x2b))
+        self.assertAlmostEqual(y2 - y1, 3)
+        label = re.search(r'class="chart-marriage-label" x="[\d.]+" y="([\d.]+)"', svg)
+        self.assertLess(float(label.group(1)), y1)
+
+    def test_the_hourglass_centres_the_parents_and_drops_the_stem_below_the_lines(self):
+        model = {'name': 'Calvin Hartley',
+                 'parents': [{'kind': 'shown', 'name': 'Thomas Hartley', 'sex': 'm'},
+                             {'kind': 'shown', 'name': 'Margaret Cole', 'sex': 'f'}],
+                 'line': [{'type': 'box', 'box': {'kind': 'shown', 'name': 'Calvin Hartley', 'me': True}},
+                          {'type': 'union', 'kind': 'marriage', 'short': 'm. 1898', 'stepfam': False,
+                           'label': 'married 1898',
+                           'sheet': {'href': '../families/f.html',
+                                     'title': 'Family group sheet: Calvin and Louisa'},
+                           'children': [{'kind': 'shown', 'name': 'Ada Hartley'}]},
+                          {'type': 'box', 'box': {'kind': 'shown', 'name': 'Louisa Denton'}}],
+                 'extra': []}
+        svg = _node('out(C.hourglassSvg(data, {width: 900}, null))', model)
+        marriages = re.findall(r'class="chart-marriage" d="M([\d.]+) ([\d.]+)H([\d.]+)M[\d.]+ ([\d.]+)H', svg)
+        self.assertEqual(len(marriages), 2)
+        stems = re.findall(r'class="chart-line" d="M([\d.]+) ([\d.]+)V([\d.]+)"', svg)
+        me = re.search(r'aria-current="page"><rect x="([\d.]+)" y="[\d.]+" width="(\d+)"', svg)
+        centre = float(me.group(1)) + float(me.group(2)) / 2
+        # The parents' double line sits centred over him, one stem down.
+        px1, py1, px2, py2 = map(float, marriages[0])
+        self.assertAlmostEqual((px1 + px2) / 2, centre)
+        stem = [s for s in stems if abs(float(s[0]) - centre) < 0.01]
+        self.assertEqual(len(stem), 1)
+        self.assertGreaterEqual(float(stem[0][1]), py2)
+        # Each child's line drops from the middle of the marriage, below
+        # both lines (and below the sheet symbol on it).
+        mx1, my1, mx2, my2 = map(float, marriages[1])
+        drop = [s for s in stems if abs(float(s[0]) - (mx1 + mx2) / 2) < 0.01]
+        self.assertTrue(drop)
+        self.assertGreater(float(drop[0][1]), my2)
+        # The sheet symbol sits on the line and names the couple; no words.
+        self.assertIn('<a class="chart-sheet-link" href="../families/f.html" '
+                      'aria-label="Family group sheet: Calvin and Louisa">'
+                      '<title>Family group sheet: Calvin and Louisa</title>', svg)
+        self.assertIn('>m. 1898</text>', svg)
 
 
 if __name__ == '__main__':

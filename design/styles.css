@@ -1440,109 +1440,50 @@ a.fha-name:hover { color: var(--accent); }
 }
 .person-map-stops { padding-left: var(--space-5); margin: var(--space-2) 0 0; }
 
-/* The Family section's family tree: boxes in rows, up to four views chosen
-   by a no-script switch (the radios and the Step-family box sit before
-   .ftree-body). Boxes are tree boxes: 6px corners, a grey outline, pale blue
-   for a man and lilac for a woman; the person's own box has a 2px ink
-   outline. A dashed box is a stepchild or a husband's or wife's other
-   family, a dotted one a parent not yet recorded, and "Private" a living
-   relative. */
-.ftree-mode, .ftree-stepswitch { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.ftree-label, .ftree-steplabel { cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong);
-               margin-right: var(--space-4); font-size: var(--text-sm); }
-.ftree-steplabel::before { content: "\2610\00a0"; }
-.ftree-stepswitch:checked + .ftree-steplabel::before { content: "\2611\00a0"; }
-.ftree-mode:checked + .ftree-label { font-weight: 700; text-decoration-color: var(--ink); }
-.ftree-mode:focus-visible + .ftree-label,
-.ftree-stepswitch:focus-visible + .ftree-steplabel { outline: 2px solid var(--link); outline-offset: 2px; }
-.ftree-stepswitch:not(:checked) ~ .ftree-body .ftree-stepfam { display: none; }
-.ftree-view { display: none; padding: var(--space-4) 0; }
-.ftree-view.ftree-only,
-#ftree-ancestors:checked ~ .ftree-body .ftree-view-ancestors,
-#ftree-hourglass:checked ~ .ftree-body .ftree-view-hourglass,
-#ftree-descendants:checked ~ .ftree-body .ftree-view-descendants,
-#ftree-chart:checked ~ .ftree-body .ftree-view-chart { display: block; }
-.ftree-row { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2) var(--space-3);
-             margin-bottom: var(--space-4); }
-.ftree-node { display: inline-block; min-width: 9rem; max-width: 14rem; padding: var(--space-2) var(--space-3);
-              border: 1px solid var(--rule-strong); border-radius: var(--radius-md); background: var(--surface);
-              color: var(--ink); text-align: center; font-size: var(--text-sm); line-height: 1.35; }
-.ftree-node.ftree-sex-m { background: var(--tree-blue); }
-.ftree-node.ftree-sex-f { background: var(--tree-lilac); }
-a.ftree-node { text-decoration: none; }
-a.ftree-node:hover { border-color: var(--link); }
-.ftree-node small { display: block; color: var(--muted); font-size: var(--text-xs); }
-.ftree-me { border: 2px solid var(--ink); font-weight: 700; }
-.ftree-step { border-style: dashed; }
-.ftree-empty { border-style: dotted; color: var(--muted); font-style: italic; background: transparent; }
-.ftree-private { color: var(--muted); font-variant: small-caps; }
-.ftree-union-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
-.ftree-union-note { color: var(--muted); font-size: var(--text-xs); font-style: italic; }
-.ftree-key { font-size: var(--text-xs); }
-/* Hourglass: the parents over the person, then one line left to right.
-   Each marriage is a black rule at box height with its label on it, a stem,
-   and the children stacked under it with a caption. Wider than a phone, it
-   scrolls sideways inside its own box. */
-.ftree-scroll { overflow-x: auto; }
-.ftree-hg { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; align-items: start;
-            width: max-content; margin: 0 auto; }
-/* The parents sit over the person without widening the person's column
-   (contain: inline-size gives the block no width of its own), so the
-   marriage rule still meets the person's box. They hang centred over the
-   person, or from the person's left edge when the person is first in the
-   line, where centring would push the father past the start. */
-.ftree-hg-parents { grid-row: 1; display: flex; flex-direction: column; align-items: center;
-                    contain: inline-size; min-width: 0; }
-.ftree-hg-parents .ftree-row { flex-wrap: nowrap; margin-bottom: 0; width: max-content; }
-.ftree-hg-parents-start .ftree-row { align-self: flex-start; }
-/* The page gives the person's column with and without the step-family
-   cells on the left; unticking Step-family moves the parents with them. */
-.ftree-hg > .ftree-hg-parents { grid-column: var(--ftree-col); }
-.ftree-stepswitch:not(:checked) ~ .ftree-body .ftree-hg > .ftree-hg-parents { grid-column: var(--ftree-col-nostep); }
-.ftree-stepswitch:not(:checked) ~ .ftree-body .ftree-hg-parents-start-nostep .ftree-row { align-self: flex-start; }
-.ftree-hg > .ftree-cell, .ftree-hg > .ftree-u { grid-row: 2; }
-.ftree-cell { display: flex; justify-content: center; }
-.ftree-cell .ftree-node { min-height: 3.25rem; min-width: 8rem; }
-.ftree-u { display: flex; flex-direction: column; align-items: center; min-width: 9rem; }
-/* The marriage rule sits at the middle of the boxes beside it (they are at
-   least 3.25rem tall), with its label just above it. */
-.ftree-mline { align-self: stretch; display: flex; align-items: flex-end; justify-content: center;
-               height: 1.625rem; border-bottom: 2px solid var(--ink); }
-.ftree-mline span { padding: 0 var(--space-2) 2px; color: var(--muted); font-size: var(--text-xs);
-                    font-style: italic; white-space: nowrap; }
-.ftree-stem { width: 2px; height: var(--space-3); margin: 0 auto; background: var(--ink); }
-.ftree-kids { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2);
-              border-top: 2px solid var(--ink); }
-.ftree-kids .ftree-node { min-width: 8rem; }
-/* On a phone the boxes narrow so a one-marriage family fits the screen. */
-@media (max-width: 30rem) {
-  .ftree-hg .ftree-node { min-width: 5.5rem; max-width: 6.5rem; padding: var(--space-1) var(--space-2); }
-  .ftree-hg .ftree-kids .ftree-node { min-width: 5.5rem; }
-  .ftree-u { min-width: 5.5rem; }
-  .ftree-caption { max-width: 6.5rem; }
+/* The Family section's family tree: drawn by the Charts page's renderer
+   (vendor/fha-charts.js) once the page's words are showing. A joined
+   switch picks the view and a toggle shows or hides the step-family; the
+   drawing scrolls sideways in its own box when it is wider than the screen,
+   opened on the person. The boxes, lines and colours are the charts'
+   (.family-chart below). */
+.ptree { display: flex; flex-direction: column; }
+.ptree-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
+               margin: 0 0 var(--space-3); }
+.ptree-body { overflow-x: auto; padding: var(--space-2) 0;
+              min-height: calc(var(--ptree-h-phone, 0px) + 2 * var(--space-2)); }
+/* The tree fits 2, 4, 5 and then 6 children across as the screen widens
+   (the sheet stops growing at 68.125rem), so the room follows. */
+@media (min-width: 48rem) {
+  .ptree-body { min-height: calc(var(--ptree-h-mid, 0px) + 2 * var(--space-2)); }
 }
-.ftree-caption { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--text-xs); text-align: center; }
-.ftree-u.ftree-stepfam > .ftree-mline { border-bottom-style: dashed; }
-.ftree-u.ftree-stepfam > .ftree-kids { border-top-style: dashed; }
-.ftree-extra { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-5); margin-top: var(--space-4); }
-.ftree-extra .ftree-mline { display: none; }
-/* A row of its own under the line (children whose other parent the
-   records do not name): no stub bar, which would point at whoever stands
-   above it in the line; the caption says whose children they are. */
-.ftree-extra .ftree-stem { display: none; }
-.ftree-extra .ftree-kids { border-top: 0; }
-/* Descendants: two fixed columns, Children and Grandchildren; each child's
-   own children sit on the child's row. They stay two columns on a phone. */
-.ftree-dgroup { margin: var(--space-4) 0 0 var(--space-3); padding-left: var(--space-4); border-left: 2px solid var(--ink); }
-.ftree-dgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--space-2) var(--space-4);
-               align-items: center; }
-.ftree-dhead { margin: 0; color: var(--muted); font-size: var(--text-xs); }
-.ftree-dchild { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.ftree-dkids { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.ftree-dgrid .ftree-node { min-width: 0; max-width: 100%; }
-.ftree-spouses { color: var(--muted); font-size: var(--text-xs); }
-@media print { .ftree-mode, .ftree-label, .ftree-stepswitch, .ftree-steplabel { display: none; }
-               .ftree-scroll { overflow: visible; } }
+@media (min-width: 57rem) {
+  .ptree-body { min-height: calc(var(--ptree-h-wide, 0px) + 2 * var(--space-2)); }
+}
+@media (min-width: 68.125rem) {
+  .ptree-body { min-height: calc(var(--ptree-h-widest, 0px) + 2 * var(--space-2)); }
+}
+/* The first drawing keeps the room, so nothing below it moves; once the
+   reader picks another view or the screen's width changes, the drawing's
+   own height is the section's. */
+.ptree-free .ptree-body { min-height: 0; }
+.ptree-body svg { display: block; max-width: none; height: auto; margin: 0 auto; }
+/* Until the drawing arrives the room is kept and holds the family as a
+   plain list at its top; the switch and the key wait, unseen, below it, so
+   the section is as tall as it will be and nothing under it moves. */
+.ptree-plain { margin: 0; padding-left: var(--space-5); font-size: var(--text-sm); color: var(--ink-soft); }
+.ptree-plain li + li { margin-top: var(--space-1); }
+.ptree:not(.ptree-live) .ptree-body { order: -1; }
+.ptree:not(.ptree-live) .ptree-tools, .ptree:not(.ptree-live) .ptree-key { visibility: hidden; }
+.ptree-key { font-size: var(--text-xs); }
+.ptree-key:empty { display: none; }
+.ptree-charts { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
+/* A Private card on the family group sheet. */
+.ftree-private { color: var(--muted); font-variant: small-caps; }
+@media print { .ptree-tools { display: none; }
+               .ptree-body { overflow: visible; padding: 0; min-height: 0; }
+               .ptree:not(.ptree-live) .ptree-key { display: none; }
+               .ptree-sheet { display: none; }
+               .ptree-body svg { max-width: 100%; } }
 
 /* Who shares records with the person (vendor/fha-swarm.js): a bubble per
    person under the family tree, the person in an ink circle at the middle,
@@ -1551,8 +1492,18 @@ a.ftree-node:hover { border-color: var(--link); }
    they share. A faded bubble has no page. The colours are the site's own
    tokens, so custom.css can retint them. */
 .swarm { margin-top: var(--space-6); }
-.swarm-lede { max-width: var(--measure); color: var(--ink-soft); }
+.swarm-lede { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
 .swarm-chart { position: relative; max-width: 56rem; margin: var(--space-4) auto 0; }
+/* Wide: the chart at the left, the words, key and size note beside it. A
+   phone keeps the page order: the words first, then the chart. */
+@media (min-width: 48rem) {
+  .swarm-body:has(> .swarm-chart:not([hidden])) {
+    display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(14rem, 1fr);
+    grid-template-areas: "chart side"; gap: var(--space-6); align-items: center; }
+  .swarm-body > .swarm-side { grid-area: side; }
+  .swarm-body > .swarm-chart { grid-area: chart; margin: 0; }
+  .swarm-body .swarm-key { flex-direction: column; }
+}
 .swarm-chart svg { display: block; width: 100%; height: auto; }
 .swarm-ring { fill: none; stroke: var(--rule-strong); stroke-dasharray: 2 4; }
 .swarm-hub circle { fill: var(--ink); }
@@ -1629,7 +1580,9 @@ a.ftree-node:hover { border-color: var(--link); }
 .family-chart .chart-hub text { fill: var(--paper); }
 .family-chart .chart-private rect, .family-chart .chart-private path { fill: var(--paper); }
 .family-chart .chart-private text { fill: var(--muted); font-variant: small-caps; letter-spacing: var(--tracking-caps); }
-.family-chart .chart-spouse text { fill: var(--ink-soft); }
+.family-chart .chart-sex-m rect { fill: var(--tree-blue); }
+.family-chart .chart-sex-f rect { fill: var(--tree-lilac); }
+.family-chart .chart-step rect { stroke-dasharray: 4 3; }
 .family-chart .chart-empty rect, .family-chart .chart-empty path { fill: none; stroke: var(--rule-strong); stroke-dasharray: 4 3; }
 .family-chart .chart-empty-text { fill: var(--muted); font-style: italic; }
 .family-chart .chart-weak { opacity: 0.55; }
@@ -1640,6 +1593,27 @@ a.ftree-node:hover { border-color: var(--link); }
 .family-chart .chart-line-weak { stroke-dasharray: 6 2 1 2; }
 .family-chart .chart-line-guess { stroke-dasharray: 1 3; }
 .family-chart .chart-line-other { stroke-dasharray: 8 4; }
+.family-chart .chart-line-step { stroke-dasharray: 4 3; }
+/* A marriage: two thin ink lines 3px apart, "m. 1871" small over them, and
+   on a person page a small sheet symbol on them for the family group
+   sheet. The children's line drops from below both lines. */
+.family-chart .chart-marriage { fill: none; stroke: var(--ink); stroke-width: 1.2; }
+.family-chart .chart-marriage-step { stroke-dasharray: 4 3; }
+.family-chart .chart-marriage-label, .family-chart .chart-caption { fill: var(--muted); }
+.family-chart .chart-caption { font-style: italic; }
+.family-chart .chart-sheet-ring { fill: var(--paper); stroke: var(--ink); stroke-width: 1.3; }
+.family-chart .chart-sheet-hit { fill: transparent; stroke: none; pointer-events: all; }
+.family-chart .chart-sheet-link path { fill: none; stroke: var(--ink); stroke-width: 1.1; }
+.family-chart .chart-sheet-link:hover .chart-sheet-ring, .family-chart .chart-sheet-link:focus-visible .chart-sheet-ring { stroke: var(--link); stroke-width: 2; }
+.family-chart .chart-sheet-link:focus { outline: none; }
+/* On a person page each box is a link to that person's page. */
+.family-chart a.chart-node:hover rect, .family-chart a.chart-node:focus-visible rect { stroke: var(--link); stroke-width: 2.5; }
+.family-chart a.chart-node:focus { outline: none; }
+.family-chart g.chart-node:not([role]) { cursor: default; }
+.family-chart a { text-decoration: none; }
+/* The lines of a family (descendants, the person page's hourglass) in a
+   darker ink than a pedigree's, so the joins read at a glance. */
+.chart-descendants .chart-line, .chart-hourglass .chart-line { stroke: var(--ink-soft); stroke-width: 1.4; }
 /* The relationship page (related.html, vendor/fha-relate.js): the answer in
    serif, then a tree of only the people who connect them in the Charts
    page's boxes, each box a link to that person's page. */
@@ -2097,24 +2071,6 @@ main select:focus { border-bottom-color: var(--ink); }
 .print-button:hover { color: var(--ink); }
 .print-button:hover .print-button-label { text-decoration-color: var(--ink); }
 .print-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-/* A family tree too wide for the paper (fha-site.js sets the class while
-   printing): the boxes narrow as on a phone and the marriage labels may
-   wrap, so the tree needs less shrinking to fit. Its small words (years,
-   captions, marriages) go one step larger, so after the fit (at most 0.8)
-   they still print at about 9pt. */
-.ftree-print-compact .ftree-hg .ftree-node { min-width: 5.5rem; max-width: 7.5rem; }
-.ftree-print-compact .ftree-hg .ftree-kids .ftree-node { min-width: 5.5rem; }
-.ftree-print-compact .ftree-u { min-width: 5.5rem; }
-.ftree-print-compact .ftree-caption { max-width: 7.5rem; }
-.ftree-print-compact .ftree-mline span { white-space: normal; max-width: 8rem; text-align: center; line-height: 1.15; }
-.ftree-print-compact .ftree-node small, .ftree-print-compact .ftree-caption,
-.ftree-print-compact .ftree-mline span { font-size: var(--text-sm); }
-/* A tree still too wide at the smallest readable size wraps onto more
-   lines: the parents on a line of their own, then the couples. */
-.ftree-print-wrap .ftree-hg { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start;
-                              width: auto; row-gap: var(--space-4); }
-.ftree-print-wrap .ftree-hg > .ftree-hg-parents { flex-basis: 100%; contain: none; }
-
 /* The wall calendar page (calendar.html): the same grid markup as the private
    printed calendar, in the site's colours. */
 .wall-calendar { max-width: none; }
@@ -2257,8 +2213,10 @@ main select:focus { border-bottom-color: var(--ink); }
      for a photo, the graves page's note about its map
      links, and the build's own note. The foot of the sheet already names
      the page (and on a person page, when its facts were checked), so the
-     cite line stays off paper too. */
-  .swarm, .ftree-links, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
+     cite line stays off paper too. The owner's research labels under a
+     name ("brick-wall", "railroad") are notes for the researcher, not part
+     of a handout. */
+  .tag-pills, .swarm, .ftree-links, .ptree-charts, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
   .site-footer, .screen-only, .elsewhere,
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
@@ -2317,12 +2275,9 @@ main select:focus { border-bottom-color: var(--ink); }
                                              position: static; overflow: visible; }
   .scan-view.is-sideways img { position: static !important; width: auto !important; max-width: 100% !important;
                                margin: 0 auto; }
-  /* The family tree stays whole on its sheet with its heading; one taller
-     than a sheet breaks between boxes, never through one. A tree wider than
-     the paper is fitted by fha-site.js; without script it prints at full
-     size and is cut at the paper's edge (not, as before, at its scroll box). */
-  .ftree-view, .ftree-node { break-inside: avoid; }
-  .ftree-scroll { overflow: visible; }
+  /* The family tree stays whole on its sheet, fitted to the paper's width
+     (the drawing scales with its own proportions). */
+  .ptree-body svg { break-inside: avoid; }
   /* Life at a glance: a grid row does not split across sheets, so on paper
      each place is a plain line over the lines of its years and a long
      timeline runs on to the next sheet; a line is never split, and a place

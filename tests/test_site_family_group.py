@@ -170,8 +170,9 @@ class FamilyGroupTests(_Base):
         self.assertIn('Ada Hartley', second)
         self.assertNotIn('Nora Pryor', second)
         page = self._read('persons/p-aaaaaaaaaa.html')
-        links = page[page.index('Family group sheet'):]
-        self.assertLess(links.index('with Edwin Pryor'), links.index('with Calvin Hartley'))
+        links = page[page.index('class="ptree-plain"'):]
+        self.assertLess(links.index('aria-label="Family group sheet: Louisa and Edwin"'),
+                        links.index('aria-label="Family group sheet: Louisa and Calvin"'))
         self.assertIn('href="../families/p-aaaaaaaaaa_p-bbbbbbbbbb.html"', links)
         # The children's own family pages link back up.
         self.assertIn('href="../families/p-aaaaaaaaaa_p-cccccccccc.html"',

@@ -336,7 +336,14 @@ class PlaceWordsTests(unittest.TestCase):
                    {'year': 1885, 'n': 4, 'place_key': 'f'}]
         self.assertEqual(self._boxes(entries, spans), [([1, 2, 3, 4], 1871, 1885)])
 
-    def test_two_stays_with_nothing_between_are_one_box(self):
+    def test_two_stays_with_nothing_else_between_stay_two_boxes(self):
+        # Louisa: married in Fairview 1895 and 1903, died there in 1948,
+        # nothing recorded between: two stays, as the span rule draws them.
+        spans = [{'key': 'f', 'lo': 1895, 'hi': 1903}, {'key': 'f', 'lo': 1948, 'hi': 1948}]
+        entries = [{'year': 1895, 'n': 1, 'place_key': 'f'}, {'year': 1948, 'n': 2, 'place_key': 'f'}]
+        self.assertEqual(self._boxes(entries, spans), [([1], 1895, 1903), ([2], 1948, 1948)])
+
+    def test_a_line_between_two_stays_joins_them(self):
         # (b), (c): a line with no place between two stays at one home.
         spans = [{'key': 'f', 'lo': 1871, 'hi': 1875}, {'key': 'f', 'lo': 1900, 'hi': 1905}]
         entries = [{'year': 1871, 'n': 1, 'place_key': 'f'}, {'year': 1890, 'n': 2, 'place_key': None},
