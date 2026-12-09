@@ -55,7 +55,7 @@
 
   var CLUSTER_PX = 28;     // pins closer than this on the map's drawing are one pin
   var UNITS = 40;          // grid rows to a column's width (site.py _TILE_UNITS)
-  var BALANCE_CROP = 0.2;  // the most of a tile's height that evening a column may crop
+  var BALANCE_CROP = 0.2;  // the most of a tile that evening a column may crop
   var EAGER = 6;           // tiles whose pictures load with the page
   var NO_DATE = 'No date yet';
   var NO_ALBUM = 'No album';
@@ -251,26 +251,49 @@
     return { places: out, foot: foot };
   }
 
-  /* Rows to add to the last tile of each shorter column of one stretch so
-   * every column ends level with the longest, where that crops the tile by
-   * at most `most` of its height; a column it would crop more is left
-   * short. Returns the rows to add per tile (0 for most). */
+  /* Rows to add to (or, below zero, take from) the last tile of each
+   * column of one stretch so the columns end level. Each last tile may
+   * lose at most `most` of what shows of it to the crop, whether it grows
+   * (cropping its sides) or shrinks (cropping its top and foot), so the level
+   * chosen is the one the most columns can reach, the lowest of those
+   * that the fewest tiles are changed for; a column that cannot reach it
+   * is left as it is. Nothing changes when the change would move any tile
+   * to another column. Returns the rows per tile (0 for most). */
   function wallEven(spans, cols, most) {
+    var limit = most === undefined ? BALANCE_CROP : most;
     var placed = wallPlaces(spans, cols);
     var extra = spans.map(function () { return 0; });
     if (spans.length < 2) return extra;
-    var level = Math.max.apply(null, placed.foot);
     var last = {};
     placed.places.forEach(function (p, i) { last[p.col] = i; });
-    Object.keys(last).forEach(function (col) {
-      var i = last[col];
-      var add = level - placed.foot[col];
-      var drawn = spans[i] - 1;
-      if (add > 0 && drawn > 0 && add / (drawn + add) <= (most === undefined ? BALANCE_CROP : most)) {
-        extra[i] = add;
-      }
+    var ends = Object.keys(last).map(function (col) {
+      var i = last[col], drawn = spans[i] - 1, foot = placed.foot[col];
+      // Shrinking by d crops d / drawn; growing by d crops d / (drawn + d).
+      return { i: i, foot: foot, lo: foot - Math.floor(drawn * limit),
+               hi: foot + Math.floor(drawn * limit / (1 - limit)) };
     });
-    return extra;
+    var best = null;
+    ends.forEach(function (e) {
+      [e.lo, e.foot, e.hi].forEach(function (level) {
+        var reach = 0, moved = 0;
+        ends.forEach(function (f) {
+          if (f.lo <= level && level <= f.hi) {
+            reach += 1;
+            if (f.foot !== level) moved += 1;
+          }
+        });
+        if (!best || reach > best.reach || (reach === best.reach && (moved < best.moved ||
+            (moved === best.moved && level < best.level)))) {
+          best = { level: level, reach: reach, moved: moved };
+        }
+      });
+    });
+    ends.forEach(function (e) {
+      if (e.lo <= best.level && best.level <= e.hi) extra[e.i] = best.level - e.foot;
+    });
+    var after = wallPlaces(spans.map(function (n, i) { return n + extra[i]; }), cols).places;
+    var same = after.every(function (p, i) { return p.col === placed.places[i].col; });
+    return same ? extra : spans.map(function () { return 0; });
   }
 
   /* Which headings of the wall to keep, given each group's {label,
@@ -447,7 +470,7 @@
         : wallEven(spans, cols);
       run.forEach(function (li, i) {
         li.style.setProperty('--span', String(spans[i] + extra[i]));
-        li.classList.toggle('is-evened', extra[i] > 0);
+        li.classList.toggle('is-evened', extra[i] !== 0);
       });
     });
   }

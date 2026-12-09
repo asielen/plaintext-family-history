@@ -93,11 +93,13 @@ class WallScriptTests(unittest.TestCase):
                                          {'col': 0, 'row': 30}, {'col': 2, 'row': 30}])
         self.assertEqual(got['foot'], [60, 60, 60])
 
-    def test_a_short_column_end_is_evened_only_within_the_crop_limit(self):
-        # Column ends 61, 41, 51: the 41 column's last tile would lose a
-        # third of itself, so it stays short; the 51 column's loses a sixth.
+    def test_column_ends_meet_within_the_crop_limit(self):
+        # Column ends 61, 41, 51: the longest gives up a sixth of its tile
+        # and the shortest grows by a fifth, so all three end at 51.
         got = _node('return g.wallEven([61, 41, 51], 3, 0.2);')
-        self.assertEqual(got, [0, 0, 10])
+        self.assertEqual(got, [-10, 10, 0])
+        # Ends 81 and 31 are too far apart for any level: nothing moves.
+        self.assertEqual(_node('return g.wallEven([81, 31], 2, 0.2);'), [0, 0])
         self.assertEqual(_node('return g.wallEven([61], 3, 0.2);'), [0])
 
     def test_small_decades_share_one_heading(self):
