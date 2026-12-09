@@ -10650,8 +10650,9 @@ class WorkbenchModeTests(_Base):
                           tier='curated')
         self._run_wb()
         wb = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('ftree-hypothesis', wb)
-        self.assertIn('unsourced hypothesis', wb)
+        from test_site_family_tree import flat_hourglass, tree_data
+        self.assertRegex(flat_hourglass(tree_data(wb)['hourglass']),
+                         r'<parents><b shown[^>]* hypothesis>Hyp Parent</b>')
         # The add-family lookup's generic '+ create' suppression travels on
         # the modal markup (data-wb-nocreate) - creation belongs to the
         # modal's own typed-name path (round-3 codex sibling finding).
@@ -10661,7 +10662,7 @@ class WorkbenchModeTests(_Base):
         _sh.rmtree(self.out_dir, ignore_errors=True)
         self._run(linked=False)
         std = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('ftree-hypothesis', std)
+        self.assertNotIn('"hypothesis"', std)
         self.assertNotIn('Hyp Parent', std)
 
     def test_hypothesis_spouse_and_child_join_the_chart_wings(self):
@@ -10686,14 +10687,15 @@ class WorkbenchModeTests(_Base):
                           tier='curated')
         self._run_wb()
         wb = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('ftree-hypothesis', wb)
-        self.assertIn('Hyp Spouse', wb)
-        self.assertIn('Hyp Child', wb)
+        from test_site_family_tree import flat_hourglass, tree_data
+        hour = flat_hourglass(tree_data(wb)['hourglass'])
+        self.assertRegex(hour, r'<b shown[^>]* hypothesis>Hyp Spouse</b>')
+        self.assertRegex(hour, r'<b shown[^>]* hypothesis>Hyp Child</b>')
         import shutil as _sh
         _sh.rmtree(self.out_dir, ignore_errors=True)
         self._run(linked=False)
         std = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('ftree-hypothesis', std)
+        self.assertNotIn('"hypothesis"', std)
         self.assertNotIn('Hyp Spouse', std)
         self.assertNotIn('Hyp Child', std)
 
@@ -12218,11 +12220,14 @@ class VitalSubjectScopingTests(_Base):
         self._seed_rel(self.MOM, 'child', self.SON)
         self._run(linked=True)
         html = self._read(f'persons/{self.SON}.html')
-        tree = html[html.index('class="family-tree"'):]
-        self.assertEqual(
-            tree.count('<small>b. 1888</small>'), 2,     # the Ancestors and Hourglass views
-            'exactly one chart node - the son\'s own - may carry his birth '
-            'year; his mother\'s ancestor slot must not repeat it')
+        from test_site_family_tree import tree_data
+        data = tree_data(html)
+        self.assertIn('1888', data['people'][self.SON]['y'])
+        self.assertNotIn('1888', data['people'][self.MOM].get('y', ''),
+                         'his mother\'s box must not repeat his birth year')
+        self.assertTrue(data['hourglass']['parents'])
+        for parent in data['hourglass']['parents']:
+            self.assertNotIn('1888', parent.get('years') or '')
 
     def test_a_relative_on_a_death_record_gets_no_died_row(self):
         # SPEC §8.3 has no role word for the deceased, so a death claim can

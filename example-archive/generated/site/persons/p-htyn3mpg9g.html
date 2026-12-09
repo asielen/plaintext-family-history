@@ -105,47 +105,27 @@
   
 
   
-  
-  
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
-  <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-ancestors"><label for="ftree-ancestors" class="ftree-label">Ancestors</label>
-  <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-hourglass" checked><label for="ftree-hourglass" class="ftree-label">Hourglass</label>
-  
-  <div class="ftree-body">
-  <div class="ftree-view ftree-view-ancestors" aria-label="Ancestors">
-    <div class="ftree-row"><a class="ftree-node ftree-sex-m" href="p-de957bcda1.html">Thomas Edward Hartley<small>b. abt. 1840</small></a><a class="ftree-node ftree-sex-f" href="p-cd795c61e0.html">Margaret A. Cole</a><span class="ftree-node ftree-empty">Not recorded</span><span class="ftree-node ftree-empty">Not recorded</span></div>
-    <div class="ftree-row"><a class="ftree-node ftree-sex-m" href="p-fa7541e871.html">Calvin George Hartley</a><a class="ftree-node ftree-sex-f" href="p-nf819w33dy.html">Louisa May Denton<small>d. 1948</small></a></div>
-    <div class="ftree-row"><span class="ftree-node ftree-me ftree-sex-f">Ada Jane Hartley</span></div>
-    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span>&#34;Not recorded&#34; is a parent or partner the records do not name yet.</span></p>
+  <div class="ptree" data-ptree hidden>
+    <div class="ptree-tools">
+      <span class="text-switch" role="group" aria-label="Show the family as"><button type="button" data-ptree-view="ancestors" aria-pressed="false">Ancestors</button><button type="button" data-ptree-view="hourglass" aria-pressed="true">Hourglass</button></span>
+    </div>
+    <div class="ptree-body" data-ptree-body></div>
+    <p class="note ptree-key" data-ptree-key></p>
+    <script type="application/json" class="ptree-data">{"start": "p-htyn3mpg9g", "prefix": "../", "people": {"p-cd795c61e0": {"n": "Margaret A. Cole", "y": "", "s": "f", "u": "persons/p-cd795c61e0.html", "sp": [["p-de957bcda1", "1871"]]}, "p-de957bcda1": {"n": "Thomas Edward Hartley", "y": "b. abt. 1840", "s": "m", "u": "persons/p-de957bcda1.html", "b": 1840, "sp": [["p-cd795c61e0", "1871"]]}, "p-fa7541e871": {"n": "Calvin George Hartley", "y": "", "s": "m", "u": "persons/p-fa7541e871.html", "p": [["p-cd795c61e0", "", ""], ["p-de957bcda1", "", ""]], "sp": [["p-nf819w33dy", "1903"]]}, "p-htyn3mpg9g": {"n": "Ada Jane Hartley", "y": "", "s": "f", "u": "persons/p-htyn3mpg9g.html", "p": [["p-fa7541e871", "", ""], ["p-nf819w33dy", "", ""]]}, "p-nf819w33dy": {"n": "Louisa May Denton", "y": "d. 1948", "s": "f", "u": "persons/p-nf819w33dy.html", "sp": [["p-fa7541e871", "1903"]]}}, "default": "hourglass", "hourglass": {"name": "Ada Jane Hartley", "parents": [{"kind": "shown", "name": "Calvin George Hartley", "url": "p-fa7541e871.html", "years": "", "me": false, "step": false, "hypothesis": false, "sex": "m"}, {"kind": "shown", "name": "Louisa May Denton", "url": "p-nf819w33dy.html", "years": "d. 1948", "me": false, "step": false, "hypothesis": false, "sex": "f"}], "line": [{"type": "box", "box": {"kind": "stub", "name": "Ada Jane Hartley", "url": null, "years": "", "me": true, "step": false, "hypothesis": false, "sex": "f"}, "stepfam": false}], "extra": []}, "sheets": {}}</script>
   </div>
-  <div class="ftree-view ftree-view-hourglass" aria-label="Hourglass">
-    <div class="ftree-scroll"><div class="ftree-hg">
-      <div class="ftree-hg-parents ftree-hg-parents-start ftree-hg-parents-start-nostep" style="--ftree-col: 1; --ftree-col-nostep: 1"><div class="ftree-row"><a class="ftree-node ftree-sex-m" href="p-fa7541e871.html">Calvin George Hartley</a><a class="ftree-node ftree-sex-f" href="p-nf819w33dy.html">Louisa May Denton<small>d. 1948</small></a></div><div class="ftree-stem"></div></div>
-      <div class="ftree-cell"><span class="ftree-node ftree-me ftree-sex-f">Ada Jane Hartley</span></div>
-    </div></div>
-    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span></p>
-  </div>
-  </div><script>(function () {
-    function centre() {
-      document.querySelectorAll('.ftree-scroll').forEach(function (s) {
-        var me = s.querySelector('.ftree-me');
-        if (!me || !s.clientWidth || s.scrollWidth <= s.clientWidth) return;
-        var off = me.getBoundingClientRect().left - s.getBoundingClientRect().left;
-        s.scrollLeft += off - (s.clientWidth - me.offsetWidth) / 2;
-      });
-    }
-    centre();
-    document.querySelectorAll('.family-tree input').forEach(function (r) {
-      r.addEventListener('change', centre);
-    });
-  })();</script><p class="ftree-links"><a href="../charts.html#start=p-htyn3mpg9g">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from Ada Jane Hartley)</span></p>
+  <p class="ptree-charts"><a href="../charts.html#start=p-htyn3mpg9g">Explore other charts &rarr;</a></p>
   <div class="swarm" data-swarm>
   <h3 id="shared-records">Who shares records with Ada Jane Hartley</h3>
+  <div class="swarm-body">
+  <div class="swarm-side">
   <p class="swarm-lede">Each bubble is someone named in the same records or photographs as Ada. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
-  <div class="swarm-chart" hidden></div>
   <ul class="swarm-key" hidden aria-label="Key"><li><span class="swarm-dot swarm-immediate" aria-hidden="true"></span>Immediate family</li></ul>
   <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
+  </div>
+  <div class="swarm-chart" hidden></div>
+  </div>
   <noscript>
   <ol class="swarm-list">
     <li><a href="p-fa7541e871.html">Calvin George Hartley</a> <span class="swarm-rel">(father)</span>: 2 shared sources</li>
@@ -177,8 +157,9 @@
   <p class="cite-page">Cite this page: "Ada Jane Hartley." The Hartley Family Archive. Facts last checked 17 July 2026.</p>
 
 </article>
-<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".swarm, .person-map"></script>
-<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/fha-charts.js" data-near=".family-tree, .swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".family-tree, .swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".family-tree, .swarm, .person-map"></script>
 
 <div class="print-foot">
   <p class="print-only">Printed from The Hartley Family Archive: Ada Jane Hartley. Facts last checked 17 July 2026.</p>

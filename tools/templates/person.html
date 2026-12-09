@@ -425,10 +425,16 @@
   {% macro shared_records_block(sr, level) -%}
   <div class="swarm" data-swarm>
   <h{{ level }} id="shared-records">Who shares records with {{ sr.name }}</h{{ level }}>
+  {#- On a wide screen the chart sits at the left and the words beside it;
+      on a phone the words come first, then the chart. #}
+  <div class="swarm-body">
+  <div class="swarm-side">
   <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
-  <div class="swarm-chart" hidden></div>
   <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>
   <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
+  </div>
+  <div class="swarm-chart" hidden></div>
+  </div>
   <noscript>
   <ol class="swarm-list">
   {%- for n in sr.nodes %}
@@ -444,103 +450,37 @@
   {%- endmacro %}
 
   {% if person.family_tree %}
-  {#- The Family section (#606, #612): one family tree, up to four views,
-      chosen with a no-script switch (the radios and the Step-family box sit
-      before .ftree-body so `:checked ~ .ftree-body` reaches the views).
-      Print keeps the chosen view. -#}
-  {% macro ftree_box(b) -%}
-  {%- set cls = 'ftree-node' ~ (' ftree-me' if b.me else '') ~ (' ftree-step' if b.step else '') ~ (' ftree-stepfam' if b.stepfam else '') ~ (' ftree-hypothesis' if b.hypothesis else '') ~ (' ftree-sex-' ~ b.sex if b.sex else '') -%}
-  {%- if b.kind == 'shown' %}<a class="{{ cls }}" href="{{ b.url }}">{{ b.name }}{% if b.years %}<small>{{ b.years }}</small>{% endif %}{% if b.sub %}<small>{{ b.sub }}</small>{% endif %}{% if b.hypothesis %}<small>unsourced hypothesis</small>{% endif %}</a>
-  {%- elif b.kind == 'private' %}<span class="ftree-node ftree-private{% if b.step %} ftree-step{% endif %}{% if b.stepfam %} ftree-stepfam{% endif %}">Private</span>
-  {%- elif b.kind == 'empty' %}<span class="ftree-node ftree-empty{% if b.stepfam %} ftree-stepfam{% endif %}">Not recorded</span>
-  {%- else %}<span class="{{ cls }}">{{ b.name }}{% if b.years %}<small>{{ b.years }}</small>{% endif %}{% if b.sub %}<small>{{ b.sub }}</small>{% endif %}{% if b.hypothesis %}<small>unsourced hypothesis</small>{% endif %}</span>{% endif %}
-  {%- endmacro %}
-  {% macro ftree_union(u) -%}
-  <div class="ftree-u{% if u.stepfam %} ftree-stepfam{% endif %}"><div class="ftree-mline">{% if u.label %}<span>{{ u.label }}</span>{% endif %}</div>{% if u.children %}<div class="ftree-stem"></div><div class="ftree-kids">{% for k in u.children %}{{ ftree_box(k) }}{% endfor %}</div>{% endif %}{% if u.caption %}<p class="ftree-caption">{{ u.caption }}</p>{% endif %}</div>
-  {%- endmacro %}
+  {#- The Family section (#606, #612): one family tree, up to three views,
+      drawn by the Charts page's own renderer (vendor/fha-charts.js) from
+      the data under it. The renderer loads once the page's words are on
+      the screen and the browser keeps it, so the words come no later and
+      the next page draws at once. Without script the Family sentences at
+      the top stand in, and the family group sheets are listed here. -#}
   {% set ft = person.family_tree %}
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
-  {%- if ft.views | length > 1 %}
-  {% for v in ft.views %}<input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-{{ v.key }}"{% if v.key == ft.default %} checked{% endif %}><label for="ftree-{{ v.key }}" class="ftree-label">{{ v.label }}</label>
-  {% endfor %}
-  {%- endif %}
-  {%- if ft.stepfam %}
-  <input type="checkbox" class="ftree-stepswitch" id="ftree-stepfam" checked><label for="ftree-stepfam" class="ftree-steplabel">Step-family</label>
-  {%- endif %}
-  <div class="ftree-body">
-  {%- for v in ft.views %}
-  <div class="ftree-view ftree-view-{{ v.key }}{% if ft.views | length == 1 %} ftree-only{% endif %}" aria-label="{{ v.label }}">
-    {%- if v.key == 'hourglass' %}
-    <div class="ftree-scroll"><div class="ftree-hg">
-      {%- if v.parents %}
-      <div class="ftree-hg-parents{% if v.me_col == 1 %} ftree-hg-parents-start{% endif %}{% if v.me_col_nostep == 1 %} ftree-hg-parents-start-nostep{% endif %}" style="--ftree-col: {{ v.me_col }}; --ftree-col-nostep: {{ v.me_col_nostep }}"><div class="ftree-row">{% for b in v.parents %}{{ ftree_box(b) }}{% endfor %}</div><div class="ftree-stem"></div></div>
+  <div class="ptree" data-ptree hidden>
+    {%- if ft.views | length > 1 or ft.stepfam %}
+    <div class="ptree-tools">
+      {%- if ft.views | length > 1 %}
+      <span class="text-switch" role="group" aria-label="Show the family as">
+        {%- for v in ft.views %}<button type="button" data-ptree-view="{{ v.key }}" aria-pressed="{{ 'true' if v.key == ft.default else 'false' }}">{{ v.label }}</button>{% endfor -%}
+      </span>
       {%- endif %}
-      {%- for c in v.line %}
-      {%- if c.type == 'box' %}
-      <div class="ftree-cell{% if c.stepfam %} ftree-stepfam{% endif %}">{{ ftree_box(c.box) }}</div>
-      {%- else %}
-      {{ ftree_union(c) }}
+      {%- if ft.stepfam %}
+      <button type="button" class="toggle" data-ptree-step aria-pressed="true">Step-family</button>
       {%- endif %}
-      {%- endfor %}
-    </div></div>
-    {%- if v.extra %}
-    <div class="ftree-extra">{% for c in v.extra %}{{ ftree_union(c) }}{% endfor %}</div>
-    {%- endif %}
-    {%- elif v.key == 'descendants' %}
-    <div class="ftree-row">{{ ftree_box(v.me) }}</div>
-    {%- for g in v.groups %}
-    <div class="ftree-dgroup{% if g.stepfam %} ftree-stepfam{% endif %}">
-      <p class="ftree-union-head">{% if g.spouse %}{{ ftree_box(g.spouse) }}{% endif %}{% if g.label %}<span class="ftree-union-note">{{ g.label }}</span>{% endif %}</p>
-      <div class="ftree-dgrid">
-        <p class="ftree-dhead">Children</p><p class="ftree-dhead">Grandchildren</p>
-        {%- for r in g.rows %}
-        <div class="ftree-dchild">{{ ftree_box(r.box) }}{% if r.spouses %}<span class="ftree-spouses">married {% for s in r.spouses %}{% if s.kind == 'shown' %}<a href="{{ s.url }}">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}{% if s.hypothesis %} (unsourced hypothesis){% endif %}{% if not loop.last %}{{ ' and ' if loop.revindex == 2 else ', ' }}{% endif %}{% endfor %}</span>{% endif %}</div>
-        <div class="ftree-dkids">{% for k in r.kids %}{{ ftree_box(k) }}{% endfor %}</div>
-        {%- endfor %}
-      </div>
     </div>
-    {%- endfor %}
-    {%- else %}
-    {%- for r in v.rows %}
-    <div class="ftree-row">{% for b in r %}{{ ftree_box(b) }}{% endfor %}</div>
-    {%- endfor %}
-    {%- if v.key == 'chart' %}
-    <p class="note">The line from {{ person.name }} down to {% if v.home %}{{ v.home }}, {% endif %}the person the family chart starts from.{% if v.href and has_charts %} <a href="{{ v.href }}">Open the full chart</a>{% endif %}</p>
     {%- endif %}
-    {%- endif %}
-    {%- if v.legend %}
-    <p class="note ftree-key">{% for k in v.legend %}<span{% if k.stepfam %} class="ftree-stepfam"{% endif %}>{{ k.text }}</span>{% if not loop.last %} {% endif %}{% endfor %}</p>
-    {%- endif %}
+    <div class="ptree-body" data-ptree-body></div>
+    <p class="note ptree-key" data-ptree-key></p>
+    <script type="application/json" class="ptree-data">{{ ft.data_json | safe }}</script>
   </div>
-  {%- endfor %}
-  </div>
-  {%- if ft.views | selectattr('key', 'equalto', 'hourglass') | list %}
-  {#- Bring the person's own box into view when the hourglass is wider
-      than the screen; without script the line simply starts at the left. -#}
-  <script>(function () {
-    function centre() {
-      document.querySelectorAll('.ftree-scroll').forEach(function (s) {
-        var me = s.querySelector('.ftree-me');
-        if (!me || !s.clientWidth || s.scrollWidth <= s.clientWidth) return;
-        var off = me.getBoundingClientRect().left - s.getBoundingClientRect().left;
-        s.scrollLeft += off - (s.clientWidth - me.offsetWidth) / 2;
-      });
-    }
-    centre();
-    document.querySelectorAll('.family-tree input').forEach(function (r) {
-      r.addEventListener('change', centre);
-    });
-  })();</script>
-  {%- endif %}
   {%- if person.family_groups %}
-  {#- One family group sheet per marriage that has a page. -#}
-  <p class="ftree-links">Family group sheet: {% for g in person.family_groups %}<a href="{{ g.href }}">with {{ g.spouse }}</a>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+  <noscript><p class="ftree-links">Family group sheet: {% for g in person.family_groups %}<a href="{{ g.href }}">with {{ g.spouse }}</a>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p></noscript>
   {%- endif %}
   {%- if has_charts %}
-  {#- The Charts page draws a fan, pedigree or descendants from anyone;
-      the link opens it on this person. -#}
-  <p class="ftree-links"><a href="../charts.html#start={{ person.chart_id }}">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from {{ person.name }})</span></p>
+  <p class="ptree-charts"><a href="../charts.html#start={{ person.chart_id }}">Explore other charts &rarr;</a></p>
   {%- endif %}
   {%- if person.shared_records %}
   {{ shared_records_block(person.shared_records, 3) }}
@@ -627,11 +567,16 @@
 
 </article>{% if person.has_play %}
 {% include "_recording_script.html" %}{% endif %}
-{#- The bubble chart and the life map draw with D3 and the world outline,
-    the biggest files on the page. They wait for the page's words and load
-    when their section nears the screen or once the page is idle
-    (vendor/fha-site.js), so a slow line shows the person first. -#}
-{%- set near = '.swarm, .person-map' %}
+{#- The family tree, the bubble chart and the life map draw with the Charts
+    page's renderer, D3 and the world outline, the biggest files on the
+    page. They wait for the page's words and load when their section nears
+    the screen or once the page is idle (vendor/fha-site.js), so a slow
+    line shows the person first. The renderer comes first: it is the
+    smallest and the nearest the top. -#}
+{%- set near = ('.family-tree, ' if person.family_tree else '') ~ '.swarm, .person-map' %}
+{%- if person.family_tree %}
+<script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-charts.js" data-near="{{ near }}"></script>
+{%- endif %}
 {%- if person.shared_records or person.life_map %}
 <script type="fha/lazy" data-src="{{ root_prefix }}/vendor/d3.min.js" data-near="{{ near }}"></script>
 {%- endif %}
