@@ -1314,17 +1314,25 @@
       const bySite = {};
       const seen = new Map();
       const bad = [];
+      // Every line not queued, with the reason: written out afterwards
+      // (writeNotImported), so a list kept elsewhere can be kept in step.
+      const notImported = [];
+      const leave = (e, reason) => notImported.push({ file: e.file, line: e.line || null,
+        url: e.address || String(e.raw || '').trim(), reason });
       let twice = 0;
       for (const { f, p } of parsed) {
         for (const e of p.entries) {
+          e.file = f.name;
           if (e.error) {
             bad.push(f.name + (e.line ? ' line ' + e.line + ': ' + e.raw.trim() : '') + ' (' + e.error + ')');
+            leave(e, 'not understood: ' + e.error);
             continue;
           }
           const k = e.site + ' ' + e.key;
           const first = seen.get(k);
           if (first) {
             twice++;
+            leave(e, 'listed twice in these lists');
             for (const n of e.record.foundFor) if (first.record.foundFor.indexOf(n) < 0) first.record.foundFor.push(n);
             continue;
           }
@@ -1353,7 +1361,10 @@
           }
           inQueue++;
           const had = Array.isArray(prev.foundFor) ? prev.foundFor : [];
-          if (!e.record.foundFor.some((n) => had.indexOf(n) < 0)) continue;
+          const newName = e.record.foundFor.some((n) => had.indexOf(n) < 0);
+          leave(e, CB().isDone(prev) ? 'already saved by the batch'
+            : newName ? 'already in the queue (the person named was added to it)' : 'already in the queue');
+          if (!newName) continue;
           if (CB().isDone(prev)) savedNamed++;
           else merge[siteName].push(e);
         }
@@ -1375,6 +1386,7 @@
             if (!r.held[sk]) continue;
             fresh[siteName] = fresh[siteName].filter((x) => x !== e);
             inArchive++;
+            leave(e, 'already in your archive');
           }
         }
       }
@@ -1462,7 +1474,43 @@
         if (notes.length) text += ' Keep ' + notes.join(', ') + ': ' + (notes.length === 1 ? 'it still holds' : 'they still hold') + ' your notes.';
         if (done.length) text += ' You can delete ' + done.join(', ') + ' now.';
       }
+      // Written even when nothing was left out, so an earlier import's file
+      // never stays behind describing lines since fixed.
+      {
+        const where = writeNotImported(notImported);
+        if (where && notImported.length) text += ' The ' + plural(notImported.length, 'line', 'lines') + ' not imported, each with its reason, ' +
+          'are saved in ' + where + '.';
+      }
       listSay(text, bad.length || seenNote ? 'warn' : total ? 'ok' : '');
+    }
+
+    // The lines an import did not queue, as a JSON list in the download
+    // folder: { file, line, url, reason }. Written for a picked file too
+    // (which the panel cannot change). Its name does not start with
+    // batch-add, so it is never read as a list. Answers where it went, or ''.
+    function writeNotImported(items) {
+      try {
+        if (!chrome.downloads || !chrome.downloads.download) return '';
+        const folder = String(hooks.folder() || 'fha-inbox').replace(/\/+$/, '');
+        const name = 'not-imported.json';
+        const body = JSON.stringify({
+          note: 'Lines the capture add-on did not queue from the lists it last read, each with the reason. ' +
+            'Replaced by the next import.',
+          written: new Date().toISOString(),
+          items,
+        }, null, 2) + '\n';
+        const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
+        chrome.downloads.download({ url, filename: folder + '/' + name, conflictAction: 'overwrite', saveAs: false }, (id) => {
+          void chrome.runtime.lastError;
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+          if (id != null && chrome.downloads.erase) {
+            setTimeout(() => chrome.downloads.erase({ id }, () => void chrome.runtime.lastError), 5000);
+          }
+        });
+        return folder + '/' + name;
+      } catch (e) {
+        return '';
+      }
     }
 
     // The lists in the download folder, through the archive's helper. `auto`

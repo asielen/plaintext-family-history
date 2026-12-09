@@ -2819,7 +2819,7 @@ test('a list in the download folder is queued as the panel opens: deduped, Seen 
   await until(() => /^Added/.test(listsSay(p)), 'the list was added');
   assert.strictEqual(listsSay(p), 'Added 3 records (Ancestry 1, Find a Grave 1, Newspapers.com 1). Skipped 1 already ' +
     'in the queue, 1 already in your archive, 1 listed twice and 2 lines not understood. Press Start ' +
-    'to download them.');
+    'to download them. The 5 lines not imported, each with its reason, are saved in fha-inbox/not-imported.json.');
   const A = p.storage.ancBatchLedger;
   assert.deepStrictEqual(A.order, ['90001:1000002', '90001:1000001']);
   assert.strictEqual(A.items['90001:1000001'].url, CALVIN, 'the address is rebuilt from the id');
@@ -2941,6 +2941,17 @@ test('without the archive connection: Check says how, and a picked list file is 
   assert.strictEqual(p.batchEl('lists-detail'), undefined, 'no list of lines is shown');
   assert.deepStrictEqual(p.storage.ancBatchLedger.order, ['90001:1000001', '90002:2000001']);
   assert.deepStrictEqual(p.navigations, []);
+  // The lines not queued are saved with their reasons, for a list kept elsewhere.
+  const out = p.downloads.filter((d) => /not-imported\.json$/.test(d.filename));
+  assert.strictEqual(out.length, 1);
+  assert.match(listsSay(p), /The 2 lines not imported, each with its reason, are saved in .*not-imported\.json\./);
+  // A later import that leaves nothing out replaces the file with an empty list.
+  input.files = [{ name: 'batch-add-fresh.txt', text: async () => 'https://www.ancestry.com/discoveryui-content/view/7000001:90007\n' }];
+  await input.fire('change');
+  await until(() => /^Added 1 record/.test(listsSay(p)), 'the clean list was added');
+  const outs = p.downloads.filter((d) => /not-imported\.json$/.test(d.filename));
+  assert.strictEqual(outs.length, 2, 'the file is replaced by a clean import');
+  assert.doesNotMatch(listsSay(p), /not imported/);
   // A picked file of notes alone is kept: it is his (second re-audit 2).
   input.files = [{ name: 'batch-add-notes.txt', text: async () => '# still to look for: Harriet\n' },
     { name: 'batch-add-done.txt', text: async () => ETHEL + '\n' }];
