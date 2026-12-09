@@ -949,10 +949,9 @@ body.lightbox-open { overflow: hidden; }
 @media (prefers-color-scheme: dark) { .lightbox { background: #000; } }
 
 /* A source page: the scan large, with zoom buttons and a row of pages under
-   it, and the transcription under that, in the record column (see "A source
-   page's frame", below). The picture never floats over the text; a zoomed
-   picture scrolls inside its frame. */
-.source-top { display: grid; gap: var(--space-5); margin: 0; }
+   it, in the record column (see "A source page's frame", below); the
+   transcription is full width under the frame. A zoomed picture scrolls
+   inside its frame. */
 .source-scan { margin: 0; }
 .scan-view { overflow: auto; max-height: 80vh; background: var(--surface-sunken);
              border-radius: var(--radius-md); text-align: center; }
@@ -973,13 +972,16 @@ ol.scan-pages img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-rad
                     background: var(--surface-sunken); display: block; }
 ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offset: 1px; }
 .source-text h2 { margin-top: 0; }
-/* "Read alongside the text" pins the scan at the top of the record column
-   while the text is read; fha-source.js sets is-alongside, and only on a
-   screen wide enough to offer it. The pinned picture takes half the screen,
-   so the words under it stay readable. */
-.source-scan.is-alongside { position: sticky; top: 0; z-index: 1; background: var(--page);
-                            padding: var(--space-2) 0; }
-.source-scan.is-alongside .scan-view { max-height: 45vh; }
+/* "Read alongside the text" lifts the scan out of the record column and
+   pins it at the side of the screen while the text is read; fha-source.js
+   sets is-alongside (and is-beside-scan on the text, which makes room), and
+   only on a screen wide enough to offer it. The column keeps its height. */
+.source-scan.is-alongside { position: fixed; top: var(--space-4); right: var(--space-4); z-index: 2;
+                            width: min(28rem, 36vw); max-height: calc(100vh - 2 * var(--space-4)); overflow: auto;
+                            background: var(--page); padding: var(--space-3); border-radius: var(--radius-md);
+                            box-shadow: 0 2px 14px rgba(0, 0, 0, 0.18); }
+.source-scan.is-alongside .scan-view { max-height: 50vh; }
+.source-text.is-beside-scan { max-width: calc(100% - min(28rem, 36vw) - var(--space-6)); }
 /* A transcription: the transcriber's lines kept as typed, Markdown's shapes
    given, the transcriber's own marks ("[illegible]", "____") set lightly
    apart but never changed. */
@@ -1101,10 +1103,10 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 .cite-copy[hidden] { display: none; }
 .cite-copied { color: var(--muted); font-style: italic; }
 /* A source page's frame: the title, the facts and the citation in the
-   right column, the record (its scan, then its transcription) in the left,
-   one grid. In the page the title comes first, so a screen reader and a
-   phone meet it before the record; the columns put the record at the left
-   from 48rem. The charm or tag beside the title hangs in the gap between
+   right column, then what the record says and who it names; the scan in the
+   left, one grid. The transcription runs full width under the frame. In the
+   page the title comes first, so a screen reader and a phone meet it before
+   the record; the columns put the record at the left from 48rem. The charm or tag beside the title hangs in the gap between
    the columns, which is wide enough for it from 80rem. */
 .source-frame { display: grid; gap: var(--space-5); margin: 0 0 var(--space-6); }
 .source-head h1 { font-size: var(--text-xl); margin: var(--space-1) 0 var(--space-3); }
@@ -1114,11 +1116,17 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
                              column-gap: var(--space-6); }
   .source-frame.has-record .source-head { grid-column: 2; grid-row: 1; }
   .source-frame.has-record .source-record { grid-column: 1; grid-row: 1; }
+  .source-frame.has-facts .source-record { grid-row: 1 / span 2; }
+  .source-frame.has-facts .source-facts { grid-column: 2; grid-row: 2; }
 }
 @media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
-/* The sections under the frame take the heading size of the frame's title. */
-article.source h2 { font-size: var(--text-xl); margin-top: var(--space-6); }
-article.source .source-text h2 { margin-top: 0; }
+/* The sections of the page are a step under the frame's title, at every width. */
+article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
+.source-facts h2:first-child { margin-top: 0; }
+.source-facts > * + h2 { margin-top: var(--space-6); }
+/* Every list on the page ends where the facts and the citation end. */
+article.source ul.prows, article.source ul.rrows { max-width: none; }
+.mark-legend .legend-item { white-space: nowrap; }
 /* The citation: a soft box, the small Copy button at its corner. */
 .cite-box { display: flex; gap: var(--space-3); align-items: flex-start; margin: var(--space-4) 0;
             padding: var(--space-3) var(--space-4); background: var(--surface); border-radius: var(--radius-md); }
@@ -2183,7 +2191,7 @@ main select:focus { border-bottom-color: var(--ink); }
   .site-footer, .screen-only, .elsewhere,
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
-  .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
+  .scan-view, .source-text .transcript, .photo-viewport { max-height: none; overflow: visible; }
   /* A wide table prints whole rather than cut at the scroll edge. A census
      household fits the paper's width: its answers wrap onto a second line
      rather than run off the edge. */
@@ -2225,9 +2233,13 @@ main select:focus { border-bottom-color: var(--ink); }
   /* A record says what it is before its scan, on the same sheet: the kind
      line and title move above the scan, and the scan is capped so both fit
      on a Letter or A4 sheet under the site's name. */
-  /* Only a source with a scan is reordered: a flex article will not split,
-     so a text-only source printed its first sheet with the site name alone. */
+  /* The frame is a block on paper, so the title, the scan and the facts
+     follow one another and the page splits where a sheet ends: a grid or flex
+     article will not split, which once printed a first sheet with the site
+     name alone. */
   .source-frame { display: block; }
+  .source-scan.is-alongside { position: static; width: auto; box-shadow: none; }
+  .source-text.is-beside-scan { max-width: none; }
   .source-head h1 { margin-bottom: var(--space-4); break-after: avoid; }
   .source-step { display: none; }
   main .scan-view img { max-height: 7in !important; }

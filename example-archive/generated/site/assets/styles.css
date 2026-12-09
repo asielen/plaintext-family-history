@@ -690,7 +690,6 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .lightbox .btn[disabled] { opacity: 0.5; }
 body.lightbox-open { overflow: hidden; }
 @media (prefers-color-scheme: dark) { .lightbox { background: #000; } }
-.source-top { display: grid; gap: var(--space-5); margin: 0; }
 .source-scan { margin: 0; }
 .scan-view { overflow: auto; max-height: 80vh; background: var(--surface-sunken);
              border-radius: var(--radius-md); text-align: center; }
@@ -708,9 +707,12 @@ ol.scan-pages img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-rad
                     background: var(--surface-sunken); display: block; }
 ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offset: 1px; }
 .source-text h2 { margin-top: 0; }
-.source-scan.is-alongside { position: sticky; top: 0; z-index: 1; background: var(--page);
-                            padding: var(--space-2) 0; }
-.source-scan.is-alongside .scan-view { max-height: 45vh; }
+.source-scan.is-alongside { position: fixed; top: var(--space-4); right: var(--space-4); z-index: 2;
+                            width: min(28rem, 36vw); max-height: calc(100vh - 2 * var(--space-4)); overflow: auto;
+                            background: var(--page); padding: var(--space-3); border-radius: var(--radius-md);
+                            box-shadow: 0 2px 14px rgba(0, 0, 0, 0.18); }
+.source-scan.is-alongside .scan-view { max-height: 50vh; }
+.source-text.is-beside-scan { max-width: calc(100% - min(28rem, 36vw) - var(--space-6)); }
 .transcript { font-family: var(--font-serif); font-size: var(--text-base);
               line-height: 1.6; max-width: var(--measure-prose); }
 .transcript p, .transcript li { white-space: pre-wrap; }
@@ -801,10 +803,15 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
                              column-gap: var(--space-6); }
   .source-frame.has-record .source-head { grid-column: 2; grid-row: 1; }
   .source-frame.has-record .source-record { grid-column: 1; grid-row: 1; }
+  .source-frame.has-facts .source-record { grid-row: 1 / span 2; }
+  .source-frame.has-facts .source-facts { grid-column: 2; grid-row: 2; }
 }
 @media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
-article.source h2 { font-size: var(--text-xl); margin-top: var(--space-6); }
-article.source .source-text h2 { margin-top: 0; }
+article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
+.source-facts h2:first-child { margin-top: 0; }
+.source-facts > * + h2 { margin-top: var(--space-6); }
+article.source ul.prows, article.source ul.rrows { max-width: none; }
+.mark-legend .legend-item { white-space: nowrap; }
 .cite-box { display: flex; gap: var(--space-3); align-items: flex-start; margin: var(--space-4) 0;
             padding: var(--space-3) var(--space-4); background: var(--surface); border-radius: var(--radius-md); }
 .cite-text { flex: 1; min-width: 0; margin: 0; max-width: none; font-family: var(--font-serif);
@@ -1521,7 +1528,7 @@ main select:focus { border-bottom-color: var(--ink); }
   .site-footer, .screen-only, .elsewhere,
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
-  .scan-view, .source-top .transcript, .photo-viewport { max-height: none; overflow: visible; }
+  .scan-view, .source-text .transcript, .photo-viewport { max-height: none; overflow: visible; }
   .table-scroll { overflow: visible; }
   .household-table { width: 100%; }
   .household-table td, .household-table th { white-space: normal; padding-right: var(--space-2); }
@@ -1551,6 +1558,8 @@ main select:focus { border-bottom-color: var(--ink); }
   main img:not(.person-portrait) { max-height: 3.3in !important; width: auto; max-width: 100%; }
   main .photo-frame img { max-height: 8.5in !important; }
   .source-frame { display: block; }
+  .source-scan.is-alongside { position: static; width: auto; box-shadow: none; }
+  .source-text.is-beside-scan { max-width: none; }
   .source-head h1 { margin-bottom: var(--space-4); break-after: avoid; }
   .source-step { display: none; }
   main .scan-view img { max-height: 7in !important; }
