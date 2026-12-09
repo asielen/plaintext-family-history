@@ -832,7 +832,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "a12a77f0b35067ae8c017d9d926d53b270cb69f5750fcea5ca7e1ea4ca8832bf",
+      "sha256": "745fd5b51f4c6c85edb63c4f1f2384f362f6816905246ad0cafb2bfbc21343d3",
       "spec_version": "2.70",
       "src": "design/styles.css"
     },
@@ -2106,7 +2106,7 @@
     {
       "path": ".fha/tools/templates/search.html",
       "category": "operating",
-      "sha256": "24ce1f133e815f8d4ea3a665a47e8370a4b4a1a0392f0e8cc17c4ed39d784f49",
+      "sha256": "1f6bfc09712f029fba4e54ffb8ef8e27939928f0ac1eccae8d824dc13e8aec0e",
       "spec_version": "2.70",
       "src": "tools/templates/search.html"
     },
@@ -2148,7 +2148,7 @@
     {
       "path": ".fha/tools/templates/surname.html",
       "category": "operating",
-      "sha256": "d68ec330cab6a2b5dfb0c398ea0da1fb9a6ac855b833eafad4cc7318cba8bb90",
+      "sha256": "784b4382a8819727f850702bc106f162fd3db72ebee7bd5ea82db03c7e2f1fdf",
       "spec_version": "2.70",
       "src": "tools/templates/surname.html"
     },
