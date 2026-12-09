@@ -210,7 +210,9 @@ class _Base(unittest.TestCase):
         life story's chapters repeat places and lines from it."""
         start = html.index('<div class="timeline">')
         end = html.find('<p class="note glance-note', start)
-        return html[start:end if end != -1 else len(html)]
+        part = html[start:end if end != -1 else len(html)]
+        # The places run down the timeline's edge, inside it (plan A).
+        return re.sub(r'<p class="tl-place[^"]*"[^>]*>.*?</p>', '', part, flags=re.S)
 
 
 
@@ -685,8 +687,8 @@ class PersonPageTests(_Base):
         self.assertIn('Lived in Fairview', html)                 # parked present
         self.assertIn('flag-unconfirmed', html)                  # ...and marked
         self.assertNotIn('Bookkeeper (unreviewed)', html)        # suggested excluded from timeline
-        self.assertIn('1840s', html)                             # decade grouping
-        self.assertIn('1880s', html)
+        self.assertIn('<span class="tl-date">1840</span>', html)  # each line dated
+        self.assertIn('<span class="tl-date">1880</span>', html)
 
     def test_public_timeline_is_accepted_only_with_low_confidence_flag(self):
         # The published standalone timeline shows settled facts only; an
@@ -809,7 +811,7 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Died at Fairview, Illinois, on 5 July 1891', html)
-        self.assertIn('at Lexington, Missouri', html)
+        self.assertIn('in Lexington', html)   # the short name, after the word a town takes
         self.assertNotIn('@ Lexington, Missouri', html)
 
     def test_timeline_place_tag_omitted_when_only_punctuation_differs(self):
@@ -947,7 +949,8 @@ class PersonPageTests(_Base):
                          persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Traveled through Italy (Rome, Milan) and France (Paris, Lyon) in 1920', html)
+        # The line's own year sits beside it, so the sentence drops it.
+        self.assertIn('Traveled through Italy (Rome, Milan) and France (Paris, Lyon)', html)
         self.assertNotIn('at Italy and France (Rome, Milan, Paris, Lyon)', html)
         self.assertEqual(html.count('Italy'), 1)   # named once, not doubled
 
@@ -971,7 +974,7 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Born in Trinidad', html)
-        self.assertIn('at Trinidad and Tobago', html)   # full tag still prints
+        self.assertIn('in Trinidad and Tobago', html)   # full tag still prints
         self.assertIn('Tobago', html)                   # never silently dropped
 
     def test_timeline_place_tag_not_omitted_when_and_conjoined_part_unmentioned(self):
@@ -992,8 +995,8 @@ class PersonPageTests(_Base):
                          place_text='Italy and France', persons=('p-aaaaaaaaaa',))
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Traveled to Italy in 1920', html)
-        self.assertIn('at Italy and France', html)   # full tag still prints
+        self.assertIn('Traveled to Italy', html)
+        self.assertIn('in Italy and France', html)   # full tag still prints
         self.assertIn('France', html)                # never silently dropped
 
     def test_timeline_place_tag_not_omitted_for_scattered_and_conjoined_mentions(self):
@@ -1019,7 +1022,7 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Born in Trinidad; a witness later traveled to Tobago', html)
-        self.assertIn('at Trinidad and Tobago', html)   # full tag still prints, not suppressed
+        self.assertIn('in Trinidad and Tobago', html)   # full tag still prints, not suppressed
 
     def test_timeline_place_tag_omitted_for_oxford_comma_and_conjoined_mention(self):
         # Adversarial review, round 4 audit: an ordinary Oxford-style comma
@@ -1075,7 +1078,7 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Met George Washington while visiting', html)
-        self.assertIn('at Washington, D.C.', html)   # full tag still prints - never silently suppressed
+        self.assertIn('visiting in Washington', html)   # the place still prints - never silently suppressed
 
     def test_timeline_place_tag_still_omitted_when_leading_name_has_real_place_context(self):
         # Companion to the test above, pinning that finding 1's fix does not
@@ -1164,7 +1167,7 @@ class PersonPageTests(_Base):
         # parenthetical or an unedited `[..YYYY]` date bracket accidentally
         # left in place_text used to leak straight onto the page.
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley')
-        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',))
+        self._seed_source('s-1111111111', 'Record', people=('p-aaaaaaaaaa',), source_type='letter')
         self._seed_claim('c-1111111111', 's-1111111111', 'residence',
                          'Moved to Millbrook to farm', status='accepted',
                          date_edtf='1900',
@@ -1246,14 +1249,12 @@ class PersonPageTests(_Base):
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         start = html.index('<div class="timeline">')
-        end = html.index('</div>', start)
-        timeline_html = html[start:end]
-        headings = re.findall(r'<h3>([^<]*)</h3>', timeline_html)
-        self.assertEqual(headings, ['1930s', '1940s'])   # each decade heading exactly once
-        # Both 1930s entries land in the one 1930s block, ahead of the 1940s block.
+        timeline_html = html[start:html.find('<h2', start)]
+        # The timeline has no decade headings now (plan A), but the order
+        # still reads the shown date: both 1930s lines come before 1945.
+        self.assertEqual(re.findall(r'<h3>([^<]*)</h3>', timeline_html), [])
         self.assertLess(timeline_html.index('Lived in Millbrook'), timeline_html.index('Lived in Fairview'))
-        self.assertLess(timeline_html.index('Lived in Fairview'), timeline_html.index('<h3>1940s</h3>'))
-        self.assertLess(timeline_html.index('<h3>1940s</h3>'), timeline_html.index('Worked as a clerk'))
+        self.assertLess(timeline_html.index('Lived in Fairview'), timeline_html.index('Worked as a clerk'))
 
     def test_timeline_undated_entries_get_their_own_heading(self):
         # #129: undated entries rendered directly beneath the most recent
@@ -1268,15 +1269,22 @@ class PersonPageTests(_Base):
                          status='accepted', date_edtf='1930', persons=('p-aaaaaaaaaa',))
         self._seed_claim('c-2222222222', 's-1111111111', 'occupation', 'Worked as a farmer',
                          status='accepted', date_edtf=None, persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        # Only the workbench keeps undated lines now (plan A4), after the
+        # dated ones under their own heading.
+        self._run(linked=True, workbench=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         start = html.index('<div class="timeline">')
-        end = html.index('</div>', start)
-        timeline_html = html[start:end]
-        self.assertIn('<h3>1930s</h3>', timeline_html)
+        timeline_html = html[start:]
         self.assertIn('<h3>Undated</h3>', timeline_html)
-        self.assertLess(timeline_html.index('<h3>1930s</h3>'), timeline_html.index('<h3>Undated</h3>'))
+        self.assertLess(timeline_html.index('Lived in Millbrook'), timeline_html.index('<h3>Undated</h3>'))
         self.assertLess(timeline_html.index('<h3>Undated</h3>'), timeline_html.index('Worked as a farmer'))
+        # The shared page keeps it out of the timeline and lists it under
+        # it, "Also recorded, with no date", with no Undated heading.
+        self._run(linked=True)
+        page = self._read('persons/p-aaaaaaaaaa.html')
+        self.assertNotIn('<h3>Undated</h3>', page)
+        listed = page[page.index('Also recorded, with no date'):]
+        self.assertIn('Worked as a farmer', listed)
 
     def test_timeline_collects_every_undated_entry_under_one_heading(self):
         # The other half of #128, and the one #129's heading made visible: a
@@ -1296,11 +1304,11 @@ class PersonPageTests(_Base):
                          status='accepted', date_edtf='1930', persons=('p-aaaaaaaaaa',))
         self._seed_claim('c-3333333333', 's-1111111111', 'note', 'No date at all',
                          status='accepted', date_edtf=None, persons=('p-aaaaaaaaaa',))
-        self._run(linked=True)
+        self._run(linked=True, workbench=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         start = html.index('<div class="timeline">')
-        timeline_html = html[start:html.index('</div>', start)]
-        self.assertEqual(re.findall(r'<h3>([^<]*)</h3>', timeline_html), ['1930s', 'Undated'])
+        timeline_html = html[start:html.find('<h2', start)]
+        self.assertEqual(re.findall(r'<h3>([^<]*)</h3>', timeline_html), ['Undated'])
         self.assertLess(timeline_html.index('<h3>Undated</h3>'),
                         timeline_html.index('Unreadable date entry'))
         self.assertLess(timeline_html.index('<h3>Undated</h3>'),
@@ -1327,8 +1335,8 @@ class PersonPageTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         start = html.index('<div class="timeline">')
         timeline_html = html[start:html.index('</div>', start)]
-        self.assertEqual(re.findall(r'<h3>([^<]*)</h3>', timeline_html), ['1850s', '1920s'])
-        self.assertLess(timeline_html.index('Interval entry'), timeline_html.index('<h3>1920s</h3>'))
+        self.assertEqual(re.findall(r'<h3>([^<]*)</h3>', timeline_html), [])
+        self.assertLess(timeline_html.index('Interval entry'), timeline_html.index('January entry'))
         self.assertLess(timeline_html.index('January entry'), timeline_html.index('June entry'))
 
     def test_family_and_source_footnotes(self):
@@ -1500,7 +1508,7 @@ class PersonPageTests(_Base):
     def test_alt_names_and_tags_in_header(self):
         self._seed_person(
             'p-aaaaaaaaaa', 'Margaret Hartley', surname='Hartley',
-            frontmatter_extra='name_at_birth: Margaret Cole\nalso_known_as: [Peggy]\ntags: [brick-wall, priority]')
+            frontmatter_extra='name_at_birth: Margaret Cole\nalso_known_as: [Peggy]\ntags: [Civil War widow, Quilter]')
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('class="alt-names person-line"', html)
@@ -1508,8 +1516,8 @@ class PersonPageTests(_Base):
         self.assertIn('also recorded as Peggy', html)            # also_known_as
         self.assertIn('Peggy', html)                             # also_known_as
         self.assertIn('class="tag-pill"', html)
-        self.assertIn('brick-wall', html)
-        self.assertIn('priority', html)
+        self.assertIn('Civil War widow', html)
+        self.assertIn('Quilter', html)
 
     def test_research_notes_private_fence(self):
         body = ('# P\n## Research Notes\nPublic research note.\n\n'
@@ -1517,7 +1525,7 @@ class PersonPageTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'P', body=body)
         self._run(linked=True)
         linked = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Research Notes', linked)
+        self.assertIn('Research notes</h2>', linked)
         self.assertIn('Public research note', linked)
         self.assertIn('Secret hunch', linked)                    # kept in the preview
         self._run(linked=False)
@@ -5295,9 +5303,9 @@ class TimelinePlaceHistoryTests(_Base):
     def test_context_rows_sit_between_own_rows(self):
         self._seed((1856, 1875))
         self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertLess(page.index('1856 - '), page.index('From 1858'))
-        self.assertLess(page.index('From 1861'), page.index('1875 - '))
+        page = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertLess(page.index('>1856<'), page.index('From 1858'))
+        self.assertLess(page.index('From 1861'), page.index('>1875<'))
 
     def test_shared_site_shows_them_too_and_stays_the_same_build_to_build(self):
         # Place history names no people, so a shared page may carry it.
@@ -5521,7 +5529,7 @@ class PlacePageTests(_Base):
                                   'Lived in Fairview', ('p-aaaaaaaaaa',))
         self._run(linked=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Lived in <a href="../places/l-1111111111.html">Fairview</a>', person_html)
+        self.assertIn('Living in <a href="../places/l-1111111111.html">Fairview</a>', person_html)
         self.assertEqual(person_html.count('Fairview'), 1)          # named once, not doubled
         self.assertNotIn(' at <a href="../places/l-1111111111.html">', person_html)
 
@@ -5556,7 +5564,7 @@ class PlacePageTests(_Base):
                                   'Married at Southampton', ('p-aaaaaaaaaa',))
         self._run(linked=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Married at Southampton at '
+        self.assertIn('Married at Southampton in '
                       '<a href="../places/l-1111111111.html">Hampton</a>', person_html)
 
     def test_timeline_place_partly_named_by_the_sentence_is_still_redundant(self):
@@ -5618,8 +5626,9 @@ class PlacePageTests(_Base):
                                   'Met George Washington while visiting', ('p-aaaaaaaaaa',))
         self._run(linked=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Met George Washington while visiting at '
-                      '<a href="../places/l-1111111111.html">Washington, D.C.</a>', person_html)
+        self.assertIn('Met George Washington while visiting in '
+                      '<a href="../places/l-1111111111.html" title="Washington, D.C.">Washington</a>',
+                      person_html)
         self.assertNotIn('Met George <a href="../places/l-1111111111.html">', person_html)
         self.assertNotIn('<a href="../places/l-1111111111.html">Washington</a> while', person_html)
 
@@ -9331,7 +9340,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         self.assertNotIn('Open questions, hunches, and brick walls', html)
         self.assertNotIn('Delete this line', html)
         self.assertNotIn('Biography</h2>', html)
-        self.assertNotIn('Research Notes</h2>', html)
+        self.assertNotIn('Research notes</h2>', html)
         # No stray literal markdown punctuation either (the issue's second
         # symptom - raw backticks reads as broken output even standalone
         # from the "is this real content" question).
@@ -9352,7 +9361,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         self.assertNotIn('Open questions, hunches, and brick walls', html)
         self.assertNotIn('This block stays in your local', html)  # the private-fence example
         self.assertNotIn('Biography</h2>', html)
-        self.assertNotIn('Research Notes</h2>', html)
+        self.assertNotIn('Research notes</h2>', html)
 
     def test_real_biography_content_still_publishes(self):
         # The positive case: genuine prose that happens to share a few words
@@ -9372,7 +9381,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Life story</h2>', html)
         self.assertIn('crossed the plains twice', html)
-        self.assertIn('Research Notes</h2>', html)
+        self.assertIn('Research notes</h2>', html)
         self.assertIn('Carrow County probate index', html)
 
     def test_one_section_filled_other_still_placeholder(self):
@@ -9392,7 +9401,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Life story</h2>', html)
         self.assertIn("father's farm", html)
-        self.assertNotIn('Research Notes</h2>', html)
+        self.assertNotIn('Research notes</h2>', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
 
     def test_placeholder_saved_by_a_windows_editor_is_still_omitted(self):
@@ -9413,7 +9422,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         self.assertNotIn('Write their story in plain sentences', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
         self.assertNotIn('Biography</h2>', html)
-        self.assertNotIn('Research Notes</h2>', html)
+        self.assertNotIn('Research notes</h2>', html)
 
 
 class LinkSchemeTests(unittest.TestCase):
@@ -11359,24 +11368,23 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
 
 class OpenQuestionsSectionTests(_Base):
     """Issue #117: a person referenced by a `## Q:` block's `refs:` sees that
-    question on their own page. Gated on `linked` (workbench always implies
-    linked, see the _SiteBuilder constructor), not narrowed to `workbench`
-    alone: a `## Q:` block still carries no `restricted:` field of its own,
-    but `--linked` is this codebase's own established boundary for
-    real-but-not-yet-publishable content (`drop_private=not self.linked`,
-    `_person_is_redacted`'s `self.linked` check, both elsewhere on this same
-    page) - an owner's own local `--linked` preview never leaves their
-    machine, so it is treated the same way. The STANDALONE (published) build
-    is the one place this must never appear (issue #117's reopening: it was
-    gated so narrowly - workbench-only - that even the reporter's own
-    unredacted `--linked` preview build showed nothing)."""
+    question on their own page in the workbench, where the owner works on
+    it. Plan I4 (the family-site redesign) moved it there from his --linked
+    preview: a page for the family, the preview of it included, shows only
+    the short Open Questions written in the person's own file. The tests
+    below run the workbench build; the privacy gates they check hold there
+    as they did in the preview."""
 
     def _write_questions_md(self, text: str) -> None:
         path = self.archive_root / 'notes' / 'questions.md'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8')
 
-    def test_open_question_shows_in_linked_and_workbench_not_standalone(self):
+    def test_open_question_shows_in_the_workbench_only(self):
+        # Plan I4: the question log is the owner's working list, so it shows
+        # in the workbench, where he works on it. A page for the family, his
+        # own --linked preview of it included, shows only the short Open
+        # Questions written in the person's own file.
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe', tier='curated')
         self._write_questions_md(
             '# Open Questions\n\n'
@@ -11390,34 +11398,20 @@ class OpenQuestionsSectionTests(_Base):
         wb = self._run(linked=True, workbench=True)
         self.assertTrue(wb.ok, wb.messages)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Open Questions', html)
+        self.assertIn('Question log', html)
         self.assertIn('When did Jane arrive in Kansas?', html)
         self.assertIn('Census says 1880', html)
         self.assertIn('notes/questions.md', html)   # provenance caption
 
-        # Plain `--linked` (no workbench) - the archive owner's own
-        # unredacted local preview: the same section, same content. This is
-        # the case issue #117's reopening found broken (nothing rendered).
         import shutil as _sh
-        _sh.rmtree(self.out_dir, ignore_errors=True)
-        lo = self._run(linked=True, workbench=False)
-        self.assertTrue(lo.ok, lo.messages)
-        lo_html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Open Questions', lo_html)
-        self.assertIn('When did Jane arrive in Kansas?', lo_html)
-        self.assertIn('Census says 1880', lo_html)
-        self.assertIn('notes/questions.md', lo_html)
-
-        # Standalone (public) build of the SAME archive: none of it. The
-        # privacy boundary that matters - published output never carries an
-        # un-vetted question about a possibly-living third party - must hold.
-        _sh.rmtree(self.out_dir, ignore_errors=True)
-        std = self._run(linked=False)
-        self.assertTrue(std.ok, std.messages)
-        std_html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertNotIn('Open Questions', std_html)
-        self.assertNotIn('When did Jane arrive in Kansas?', std_html)
-        self.assertNotIn('Census says 1880', std_html)
+        for linked in (True, False):
+            _sh.rmtree(self.out_dir, ignore_errors=True)
+            res = self._run(linked=linked)
+            self.assertTrue(res.ok, res.messages)
+            page = self._read('persons/p-aaaaaaaaaa.html')
+            self.assertNotIn('Question log', page)
+            self.assertNotIn('When did Jane arrive in Kansas?', page)
+            self.assertNotIn('Census says 1880', page)
 
     def test_a_ref_naming_the_same_person_twice_does_not_double_render(self):
         # A `refs:` list is free-text-typed by a human; `refs: [P-x, P-x]` is
@@ -11481,7 +11475,7 @@ class OpenQuestionsSectionTests(_Base):
             '  - (human, 2026-06-01) Both lived in the same county in 1880.\n'
             '\n## Research Log\n\n*(none yet)*\n',
             encoding='utf-8')
-        lo = self._run(linked=True, workbench=False)
+        lo = self._run(linked=True, workbench=True)
         self.assertTrue(lo.ok, lo.messages)
         for pid in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
             html = self._read(f'persons/{pid}.html')
@@ -11527,7 +11521,7 @@ class OpenQuestionsSectionTests(_Base):
             '  - (human, 2026-06-01) A sealed adoption record hints at this; '
             'Rae asked never to have it discussed.\n',
             encoding='utf-8')
-        lo = self._run(linked=True, workbench=False)
+        lo = self._run(linked=True, workbench=True)
         self.assertTrue(lo.ok, lo.messages)
         for pid in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
             html = self._read(f'persons/{pid}.html')
@@ -11570,7 +11564,7 @@ class OpenQuestionsSectionTests(_Base):
             '  - (human, 2026-06-01) A sealed adoption record hints at this; '
             'Rae asked never to have it discussed.\n',
             encoding='utf-8')
-        lo = self._run(linked=True, workbench=False)
+        lo = self._run(linked=True, workbench=True)
         self.assertTrue(lo.ok, lo.messages)
         rae_html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertNotIn('half-sibling', rae_html)
@@ -11604,7 +11598,7 @@ class OpenQuestionsSectionTests(_Base):
             '  - (human, 2026-06-01) A sealed adoption record ties the three '
             'together; Rae asked never to have it discussed.\n'
         )
-        lo = self._run(linked=True, workbench=False)
+        lo = self._run(linked=True, workbench=True)
         self.assertTrue(lo.ok, lo.messages)
         for pid in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'p-cccccccccc'):
             html = self._read(f'persons/{pid}.html')
@@ -11636,7 +11630,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Should never render while this mismatch stands.\n',
             encoding='utf-8')
-        lo = self._run(linked=True, workbench=False)
+        lo = self._run(linked=True, workbench=True)
         self.assertTrue(lo.ok, lo.messages)
         html = self._read('persons/p-bbbbbbbbbb.html')
         self.assertNotIn('Mismatched filename vs frontmatter id', html)
@@ -11676,7 +11670,7 @@ class OpenQuestionsSectionTests(_Base):
             '  - (human, 2026-06-01) A sealed adoption record hints at this; '
             'Rae asked never to have it discussed.\n',
             encoding='utf-8')
-        lo = self._run(linked=True, workbench=False)
+        lo = self._run(linked=True, workbench=True)
         self.assertTrue(lo.ok, lo.messages)
         otto_html = self._read('persons/p-bbbbbbbbbb.html')
         self.assertNotIn("sealed adoption", otto_html)
@@ -11702,7 +11696,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Should never render without a resolvable owner.\n',
             encoding='utf-8')
-        lo = self._run(linked=True, workbench=False)
+        lo = self._run(linked=True, workbench=True)
         self.assertTrue(lo.ok, lo.messages)
         otto_html = self._read('persons/p-bbbbbbbbbb.html')
         self.assertNotIn('No id anywhere at all', otto_html)
@@ -11742,7 +11736,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Same dangling id, a different file entirely.\n',
             encoding='utf-8')
-        res = self._run(linked=True, workbench=False)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         messages = res['messages']
         dangling = [m for m in messages if 'p-zzzzzzzzzz' in m.lower()]
@@ -11815,7 +11809,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Should be withheld - the frontmatter above will not parse.\n',
             encoding='utf-8')
-        res = self._run(linked=True, workbench=False)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         otto_html = self._read('persons/p-bbbbbbbbbb.html')
         self.assertNotIn('Some question about Otto', otto_html)
@@ -11854,7 +11848,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Should be withheld - the frontmatter above will not parse.\n',
             encoding='utf-8')
-        res = self._run(linked=True, workbench=False)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         messages = res['messages']
         trouble = [m for m in messages if 'rae__reticent_research.md' in m]
@@ -11891,7 +11885,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Should be withheld - no id anywhere.\n',
             encoding='utf-8')
-        res = self._run(linked=True, workbench=False)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         messages = res['messages']
         trouble = [m for m in messages if 'unclaimed__owner_research.md' in m]
@@ -11934,7 +11928,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Should be withheld - the id: value is malformed.\n',
             encoding='utf-8')
-        res = self._run(linked=True, workbench=False)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         messages = res['messages']
         trouble = [m for m in messages if 'stray__owner_research.md' in m]
@@ -11971,7 +11965,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Should be withheld - no profile for the owner.\n',
             encoding='utf-8')
-        res = self._run(linked=True, workbench=False)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         otto_html = self._read('persons/p-bbbbbbbbbb.html')
         self.assertNotIn('Whose file is this anyway?', otto_html)
@@ -12019,7 +12013,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Also should be withheld - no profile for the owner.\n',
             encoding='utf-8')
-        res = self._run(linked=True, workbench=False)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         messages = res['messages']
         origin_msgs = [
@@ -12067,7 +12061,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Second one.\n',
             encoding='utf-8')
-        res = self._run(linked=True, workbench=False)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         otto_html = self._read('persons/p-bbbbbbbbbb.html')
         self.assertNotIn('First question naming Otto', otto_html)
@@ -12104,7 +12098,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) One of these three refs does not resolve.\n'
         )
-        res = self._run(linked=True, workbench=False)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         for pid in ('p-aaaaaaaaaa', 'p-bbbbbbbbbb'):
             html = self._read(f'persons/{pid}.html')
@@ -12138,7 +12132,7 @@ class OpenQuestionsSectionTests(_Base):
             '- context:\n'
             '  - (human, 2026-06-01) Two conflicting county records.\n',
             encoding='utf-8')
-        lo = self._run(linked=True, workbench=False)
+        lo = self._run(linked=True, workbench=True)
         self.assertTrue(lo.ok, lo.messages)
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Where was Pat actually born?', html)
@@ -12155,7 +12149,7 @@ class OpenQuestionsSectionTests(_Base):
         bad = self.archive_root / 'notes' / 'questions.md'
         bad.parent.mkdir(parents=True, exist_ok=True)
         bad.write_bytes('## Q: Kraków connection?\n- status: open\n'.encode('cp1252'))
-        res = self._run(linked=True)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         messages = res['messages']
         self.assertTrue(
@@ -12177,7 +12171,7 @@ class OpenQuestionsSectionTests(_Base):
             '## Q: Healthy question?\n- status: open\n- refs: [P-aaaaaaaaaa]\n'
             '- context:\n  - (human, 2026-06-01) Still readable.\n'
         )
-        res = self._run(linked=True)
+        res = self._run(linked=True, workbench=True)
         self.assertTrue(res.ok, res.messages)
         messages = res['messages']
         self.assertTrue(
@@ -13544,8 +13538,9 @@ class TimelineFamilyRowsTests(_Base):
         self._family()
         tl = self._timeline()
         self.assertIn('class="tl-family"', tl)
-        self.assertRegex(tl, r'Her father <a [^>]*>Caleb Comstock Hartley</a> died at Easton\.')
-        self.assertIn('She was 5 or 6.', tl)
+        self.assertRegex(tl, r'Father <a [^>]*>Caleb Comstock Hartley</a> died in Easton')
+        # Her age, named, so it never reads as her father's.
+        self.assertIn('<span class="tl-age">Margaret was 5 or 6</span>', tl)
 
     def test_child_birth_appears_once_as_family_row(self):
         self._family()
@@ -13554,9 +13549,9 @@ class TimelineFamilyRowsTests(_Base):
         rows = re.findall(r'<li class="tl-family">.*?</li>', tl, re.S)
         ethel = [r for r in rows if 'Ethel Cole' in r]
         self.assertEqual(len(ethel), 1)
-        self.assertIn('Her daughter', ethel[0])
-        self.assertIn('was born at Fairview.', ethel[0])
-        self.assertIn('She was 30 or 31.', ethel[0])
+        self.assertIn('Daughter <a', ethel[0])
+        self.assertIn('born in Fairview', ethel[0])
+        self.assertIn('Margaret was 30 or 31', ethel[0])
         self.assertEqual(tl.count('Ethel Cole'), 1)
 
     def test_child_birth_in_two_sources_appears_once(self):
@@ -13584,11 +13579,12 @@ class TimelineFamilyRowsTests(_Base):
                          date_edtf='1890-04-02', persons=[G, self.M],
                          roles={G: 'deceased', self.M: 'informant'})
         tl = self._timeline()
-        line = re.search(r'<li[^>]*>(?:<img[^>]*>)?<time datetime="1890-04-02">2 April 1890</time> - Josiah Hartley died.*?</li>',
+        line = re.search(r'<li[^>]*>(?:<img[^>]*>)?<span class="tl-date"><time datetime="1890-04-02">2 April 1890</time></span>'
+                         r'<span class="tl-what">[^<]*Josiah Hartley died.*?</li>',
                          tl, re.S).group(0)
         self.assertNotIn('tl-age', line)
         # Her own residence line still says how old she was.
-        self.assertRegex(tl, r'lived in Fairview.*?aged 21 or 22')
+        self.assertRegex(tl, r'Lived in Fairview.*?aged 21 or 22')
 
     def test_father_death_with_about_birth_gives_no_age(self):
         # Born "about 1871", father died 1870: he may have died before she
@@ -13599,19 +13595,19 @@ class TimelineFamilyRowsTests(_Base):
         self.conn.execute("UPDATE claims SET date_edtf='1870', date_min='1870-01-01', "
                           "date_max='1870-12-31' WHERE id='c-fd0000001'")
         tl = self._timeline()
-        father = re.search(r'<li class="tl-family">(?:(?!</li>).)*Her father.*?</li>', tl, re.S).group(0)
-        self.assertIn('died at Easton.', father)
-        self.assertNotIn('She was', father)
+        father = re.search(r'<li class="tl-family">(?:(?!</li>).)*Father <a.*?</li>', tl, re.S).group(0)
+        self.assertIn('died in Easton', father)
+        self.assertNotIn('tl-age', father)
 
     def test_living_relative_gives_no_row(self):
         self._family()
         self._brother(living='true')
         tl = self._timeline()
-        self.assertNotIn('Her brother', tl)
+        self.assertNotIn('Brother <a', tl)
         self.assertNotIn('Benjamin', tl)
         self.assertNotIn('Living Person', tl)
         # The private preview shows him.
-        self.assertIn('Her brother', self._timeline(linked=True))
+        self.assertIn('Brother <a', self._timeline(linked=True))
 
     def test_unknown_relative_gives_no_row(self):
         self._family()
@@ -13629,30 +13625,30 @@ class TimelineFamilyRowsTests(_Base):
         self._seed_claim('c-bd0000001', 's-5555555555', 'death', 'Benjamin died',
                          date_edtf='1950', persons=[self.B], roles={self.B: 'deceased'})
         tl = self._timeline()
-        self.assertIn('Benjamin Hartley</a> was born', tl)      # 1875, inside her life
+        self.assertIn('Benjamin Hartley</a> born', tl)      # 1875, inside her life
         self.assertNotIn('Benjamin Hartley</a> died', tl)        # 1950, after her last record
 
     def test_restricted_claim_gives_no_row(self):
         self._family(father_claim_restricted=True)
-        self.assertNotIn('Her father', self._timeline())
-        self.assertIn('Her father', self._timeline(linked=True))
+        self.assertNotIn('Father <a', self._timeline())
+        self.assertIn('Father <a', self._timeline(linked=True))
 
     def test_hard_restricted_source_gives_no_row(self):
         self._family(father_source_restricted=1)
-        self.assertNotIn('Her father', self._timeline())
-        self.assertIn('Her father', self._timeline(linked=True))
+        self.assertNotIn('Father <a', self._timeline())
+        self.assertIn('Father <a', self._timeline(linked=True))
 
     def test_tie_on_restricted_source_gives_no_row(self):
         # The only record that he is her father is restricted (a DNA match,
         # say): the shared page does not say "her father" on its strength.
         self._family(tie_source_restricted=1)
-        self.assertNotIn('Her father', self._timeline())
+        self.assertNotIn('Father <a', self._timeline())
 
     def test_parked_relative_claim_linked_only(self):
         self._family(father_death_status='suggested', father_death_reviewed='2026-01-01')
-        self.assertNotIn('Her father', self._timeline())
+        self.assertNotIn('Father <a', self._timeline())
         tl = self._timeline(linked=True)
-        self.assertRegex(tl, r'Her father .*?unconfirmed - parked 2026-01-01')
+        self.assertRegex(tl, r'Father <a .*?unconfirmed - parked 2026-01-01')
 
     def test_accepted_record_beats_more_exact_parked_one_in_preview(self):
         # In his private preview, Ethel's birth he accepted (the bible, year
@@ -13669,7 +13665,7 @@ class TimelineFamilyRowsTests(_Base):
                  if 'Ethel Cole' in r]
         self.assertEqual(len(ethel), 1)
         self.assertNotIn('unconfirmed', ethel[0])
-        self.assertTrue(ethel[0].startswith('<li class="tl-family">1902 - '), ethel[0])
+        self.assertTrue(ethel[0].startswith('<li class="tl-family"><span class="tl-date">1902</span>'), ethel[0])
 
     def test_undated_accepted_record_does_not_hide_dated_family_row(self):
         # An accepted bible entry with no date cannot place Ethel's birth on
@@ -13684,11 +13680,12 @@ class TimelineFamilyRowsTests(_Base):
                          roles={self.E: 'child', self.M: 'parent'},
                          status='suggested', reviewed='2026-01-01')
         tl = self._timeline(linked=True)
-        self.assertRegex(tl, r'Her daughter .*?unconfirmed')
+        self.assertRegex(tl, r'Daughter <a .*?unconfirmed')
         self.assertNotIn('Ethel register entry', tl)
-        # The bible entry he accepted (with its place) is not hidden behind
-        # the unconfirmed row.
-        self.assertIn('Ethel birth entry', tl)
+        # The bible entry he accepted has no date, so it leaves the timeline
+        # (plan A4), but the page still lists it among the records.
+        self.assertNotIn('Ethel birth entry', tl)
+        self.assertIn('s-4444444444.html', self._read(f'persons/{self.M}.html'))
 
     def test_undated_death_does_not_hide_dated_burial(self):
         # A will calls him "the late Caleb" (a death with no date); the
@@ -13700,7 +13697,7 @@ class TimelineFamilyRowsTests(_Base):
                          date_edtf='1877-06-01', place_text='Easton', persons=[self.F],
                          roles={self.F: 'deceased'})
         tl = self._timeline()
-        self.assertRegex(tl, r'Her father <a [^>]*>Caleb Comstock Hartley</a> was buried at Easton\.')
+        self.assertRegex(tl, r'Father <a [^>]*>Caleb Comstock Hartley</a> buried in Easton')
 
     def test_marriage_to_living_person_dropped(self):
         self._family()
@@ -13722,8 +13719,8 @@ class TimelineFamilyRowsTests(_Base):
                          date_edtf='1900', persons=[self.B, 'p-w000000001'],
                          roles={self.B: 'spouse', 'p-w000000001': 'spouse'})
         self.assertRegex(self._timeline(),
-                         r'Her brother <a [^>]*>Benjamin Hartley</a> married '
-                         r'<a [^>]*>Ada Moore</a>\. She was 28 or 29\.')
+                         r'Brother <a [^>]*>Benjamin Hartley</a> married '
+                         r'<a [^>]*>Ada Moore</a>.*?<span class="tl-age">Margaret was 28 or 29</span>')
 
     def test_record_naming_a_living_witness_still_gives_the_row(self):
         # SPEC §21: a record about the dead that also names a living person
@@ -13735,22 +13732,22 @@ class TimelineFamilyRowsTests(_Base):
             'INSERT INTO claim_persons(claim_id, person_id, position, role) VALUES (?,?,?,?)',
             ('c-fd0000001', 'p-x000000001', 5, 'informant'))
         tl = self._timeline()
-        self.assertIn('Her father', tl)
+        self.assertIn('Father <a', tl)
         self.assertNotIn('Walter', tl)
         self.assertNotIn('Living Person', tl)
 
     def test_own_row_age(self):
         self._family()
         tl = self._timeline()
-        self.assertRegex(tl, r'lived in Fairview.*?<span class="tl-age">aged 21 or 22</span>')
-        own_birth = re.search(r'<li[^>]*>(?:<img[^>]*>)?1871 - Margaret born.*?</li>', tl, re.S).group(0)
+        self.assertRegex(tl, r'Lived in Fairview.*?<span class="tl-age">aged 21 or 22</span>')
+        own_birth = re.search(r'<li[^>]*>(?:<img[^>]*>)?<span class="tl-date">1871</span><span class="tl-what">Born.*?</li>', tl, re.S).group(0)
         self.assertNotIn('tl-age', own_birth)
 
     def test_half_sibling_word(self):
         self._family()
         self._brother()
         tl = self._timeline()
-        self.assertIn('Her brother', tl)       # his mother unrecorded: plain
+        self.assertIn('Brother <a', tl)       # his mother unrecorded: plain
         self._seed_person('p-mo00000001', 'Ann Cole', surname='Cole3', sex='F')
         self._seed_person('p-mo00000002', 'Sarah Lane', surname='Lane', sex='F')
         self._seed_claim('c-mrel00001', 's-3333333333', 'relationship', 'Ann is her mother',
@@ -13763,7 +13760,7 @@ class TimelineFamilyRowsTests(_Base):
                          roles={self.B: 'child', 'p-mo00000002': 'parent'})
         self._seed_rel(self.B, 'parent', 'p-mo00000002', claim_id='c-brel00002')
         self._seed_rel('p-mo00000002', 'child', self.B, claim_id='c-brel00002')
-        self.assertIn('Her half-brother', self._timeline())
+        self.assertIn('Half-brother <a', self._timeline())
 
     def test_by_request_relative_gives_no_row_anywhere_on_the_page(self):
         # A brother who asked to be left out (SPEC §19 by-request): no row,
@@ -13779,7 +13776,7 @@ class TimelineFamilyRowsTests(_Base):
         tl = self._timeline()
         self.assertNotIn('Benjamin', tl)
         self.assertNotIn('1875', tl)
-        self.assertNotIn('Her brother', tl)
+        self.assertNotIn('Brother <a', tl)
 
     def test_restricted_parent_is_no_route_to_a_sibling(self):
         # The only tie between Margaret and Benjamin runs through a father
@@ -13802,7 +13799,7 @@ class TimelineFamilyRowsTests(_Base):
         self._brother()
         self.conn.execute("UPDATE persons SET living = 'unknown' WHERE id = ?", (self.F,))
         tl = self._timeline()
-        self.assertIn('Her brother', tl)
+        self.assertIn('Brother <a', tl)
         self.assertNotIn('Caleb', tl)
         self.assertNotIn('Living Person', tl)
 
@@ -13826,7 +13823,7 @@ class TimelineFamilyRowsTests(_Base):
         self._seed_rel(self.B, 'parent', 'p-mo00000002', claim_id='c-brel00002')
         self._seed_rel('p-mo00000002', 'child', self.B, claim_id='c-brel00002')
         tl = self._timeline()
-        self.assertIn('Her half-brother', tl)
+        self.assertIn('Half-brother <a', tl)
         self.assertNotIn('Sarah', tl)
 
     def test_shared_death_record_stays_her_own_line(self):
@@ -13838,13 +13835,15 @@ class TimelineFamilyRowsTests(_Base):
                          roles={self.M: 'deceased', self.E: 'deceased'})
         tl = self._timeline()
         self.assertIn('Both died in the fire', tl)
-        self.assertRegex(tl, r'Her daughter <a [^>]*>Ethel Cole</a> died')
+        self.assertRegex(tl, r'Daughter <a [^>]*>Ethel Cole</a> died')
 
     def test_unknown_sex_uses_name(self):
         self._family(margaret_sex='')
         tl = self._timeline()
-        self.assertIn("Margaret's father", tl)
-        self.assertIn('Margaret was 5 or 6.', tl)
+        # The row needs no pronoun: it opens on the tie, not on her.
+        self.assertIn('Father <a', tl)
+        self.assertIn('Margaret was 5 or 6', tl)
+        self.assertNotIn("Margaret's father", tl)
 
     def test_legend_only_with_family_rows(self):
         self._family()
@@ -15383,19 +15382,19 @@ class PersonPageHeadTests(_Base):
         self.assertIn('aged 100', line)
         self.assertNotIn('101', line.split('aged', 1)[1])
 
-    def test_the_owners_summary_and_at_most_three_tags(self):
+    def test_the_owners_summary_and_every_tag(self):
         self._seed_life('summary: Railroad bookkeeper in Fairview.\n'
-                        'tags: [railroad, brick-wall, veteran, lodge]')
+                        'tags: [railroad, veteran, lodge, Railroad]')
         self._run()
         html = self._read(f'persons/{self.PID}.html')
         self.assertIn('<p class="person-summary">Railroad bookkeeper in Fairview.</p>', html)
-        # The research tags are the owner's notes: never on the shared site.
-        self.assertNotIn('class="tag-pill"', html)
-        self.assertNotIn('brick-wall', html)
+        # Every tag shows on every build, each once, opening its page
+        # (SPEC §9, plan H).
+        self.assertEqual(html.count('class="tag-pill"'), 3)
+        self.assertIn('<a href="../tags/lodge.html">lodge</a>', html)
         self._run(linked=True)
         html = self._read(f'persons/{self.PID}.html')
         self.assertEqual(html.count('class="tag-pill"'), 3)
-        self.assertNotIn('lodge', html)
 
     def test_died_or_buried_never_both(self):
         self._seed_life()

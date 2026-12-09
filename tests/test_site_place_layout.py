@@ -154,13 +154,18 @@ class SharedFairviewTests(unittest.TestCase):
         self.assertIn('depot clock', _section(self.page, 'history'))
 
     def test_who_was_here_draws_the_same_years_as_the_persons_own_page(self):
-        strip = re.search(r'<ol class="lived-strip".*?</ol>', self.thomas, re.S).group(0)
-        at_fairview = [_text(y) for y, place in re.findall(
-            r'<span class="lived-years">(.*?)</span> <span class="lived-place">(.*?)</span>',
-            strip, re.S) if _text(place) == 'Fairview']
+        # The places down his timeline's edge: "In Fairview<br>1871 to 80".
+        at_fairview = [_text(y) for place, y in re.findall(
+            r'<p class="tl-place[^"]*"><span><span class="visually-hidden">In </span>(.*?)<br>'
+            r'<span class="tl-place-years">(.*?)</span>', self.thomas, re.S)
+            if _text(place) == 'Fairview']
         self.assertTrue(at_fairview)
+        # His page draws one stay, 1871 to 85 (the 1883 hunting trip is
+        # inside it); the place page marks his records here, "1871 to 80,
+        # 1885", the hunt elsewhere between. Both run from 1871 to 1885.
+        self.assertEqual(at_fairview, ['1871 to 85'])
         row = _row_of(self.page, 'Thomas Edward Hartley')
-        self.assertTrue(row.startswith('Thomas Edward Hartley ' + ', '.join(at_fairview)), row)
+        self.assertTrue(row.startswith('Thomas Edward Hartley 1871 to 80, 1885'), row)
 
     def test_a_bar_for_a_span_and_a_dot_for_one_record(self):
         who = _section(self.page, 'who-was-here')

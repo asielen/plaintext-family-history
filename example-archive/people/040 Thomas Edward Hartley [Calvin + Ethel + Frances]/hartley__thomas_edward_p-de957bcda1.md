@@ -6,7 +6,7 @@ name_variants: [T. E. Hartley]
 profile_photo: thomas-hartley-portrait.jpg
 sex: M
 living: false
-tags: [brick-wall, railroad]
+tags: [Railroad worker, Freemason]
 summary: Railroad bookkeeper who raised three children in Fairview, Kansas.
 page_sections: map, roles
 relationships:
@@ -90,11 +90,17 @@ He spent most of his adult life in [[l-7c1a9f4e22|Fairview]], Kansas. He married
 *(none yet)*
 
 ## Research Notes
-His death has not been found. The family remembers him living to a great age in Fairview; the Breton County probate index is the next place to look.
+- His death has not been found. The family remembers him living to a great age in Fairview.
+- The 1850 and 1880 censuses agree he was born in New York about 1840; no birth record has been found.
 
 <!-- private -->
 A living cousin mentioned a family story that Thomas left New York after a falling-out with a brother; unverified, and it names people who may still be living, so keep it out of anything shared until confirmed.
 <!-- /private -->
+
+## Open Questions
+- When and where did he die?
+- How did he meet Margaret?
+- Why did he leave New York for Kansas?
 
 ## Friends & Family
 - [[p-ajnng40q36|Charley Layng]] - fellow member, Fairview Masonic Lodge No. 12, 1882 [[s-3m7k9n2p4q]]
