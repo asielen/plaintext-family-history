@@ -629,7 +629,7 @@
     {
       "path": ".fha/design/design-system.html",
       "category": "operating",
-      "sha256": "f3c69f95df68825857ad656479e65516b23a376e2fdfa19fed73ad690d1ad970",
+      "sha256": "f0533e2ffc3920794a730f34ed10df08c2f2cb892ef871d1fca9c2cc75043efa",
       "spec_version": "2.71",
       "src": "design/design-system.html"
     },
@@ -809,6 +809,27 @@
       "src": "design/placeholders/silhouette-unknown.svg"
     },
     {
+      "path": ".fha/design/placeholders/story-book.svg",
+      "category": "operating",
+      "sha256": "4f8425cec854d33c4c2a445354919dcbabcc514e37c44d6189dd62a83f0bd5b2",
+      "spec_version": "2.71",
+      "src": "design/placeholders/story-book.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/story-lamp.svg",
+      "category": "operating",
+      "sha256": "e449ee3d4eebbef23d70e4f0e4ee604abca82e2e3468e7ca5f1bbe8294a19af9",
+      "spec_version": "2.71",
+      "src": "design/placeholders/story-lamp.svg"
+    },
+    {
+      "path": ".fha/design/placeholders/story-letters.svg",
+      "category": "operating",
+      "sha256": "0cae74f70f593ea22fea1bf11bc000955fe3abb685c20a87bc9c4c8f73cd596d",
+      "spec_version": "2.71",
+      "src": "design/placeholders/story-letters.svg"
+    },
+    {
       "path": ".fha/design/placeholders/theatre-female.svg",
       "category": "operating",
       "sha256": "5aacc7e5c1cec55125a58c848d6a605db73601498205fd92e83870217c1c979a",
@@ -832,7 +853,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "a9e38f5183f49de6729c4e6087e46391934e4bcf9237efb2d3b2985f024df98a",
+      "sha256": "24fb8408c840a3d6496b99cf35b9ae16f73c7da7ed23de63983edf8c2cb66ce7",
       "spec_version": "2.71",
       "src": "design/styles.css"
     },
@@ -1210,7 +1231,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "555efe17097d0d7b21a65dfede5ea8d8a1d8f1d205495d4dac18bb3445159860",
+      "sha256": "70b08d269b7f7c74a01684b1a8f18227c95c9065b25cc168324b2ed2010b7b13",
       "spec_version": "2.71",
       "src": "docs/DESIGN.md"
     },
@@ -1798,7 +1819,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "17766db902a87b9a2ed83105174b1a35cb795ce290ccaa81ee255d2d3e28134b",
+      "sha256": "ef5807f3c0a0294a628904cd8f3e20c89a2a90fc5ec7096c58457da0213dd0d2",
       "spec_version": "2.71",
       "src": "tools/site.py"
     },
@@ -1824,6 +1845,13 @@
       "src": "tools/stubs.py"
     },
     {
+      "path": ".fha/tools/templates/_discovery.html",
+      "category": "operating",
+      "sha256": "98b544db1003c6f67aff04b91d408fa0c04e8c5141a0580b280aa1e1a85a0c09",
+      "spec_version": "2.71",
+      "src": "tools/templates/_discovery.html"
+    },
+    {
       "path": ".fha/tools/templates/_figures.html",
       "category": "operating",
       "sha256": "537e6695060934433373faf19f4d8cb973cafebc18d5b620e15cdadcec76d91f",
@@ -1833,7 +1861,7 @@
     {
       "path": ".fha/tools/templates/_icons.html",
       "category": "operating",
-      "sha256": "41547a584a56ac89933911f22de0022827df4c0e7cc5466cf025626b69084aa2",
+      "sha256": "6932d71ead93d0e82f831f461c011d98745a5d2ef9c043082abe2e2dae4d4a01",
       "spec_version": "2.71",
       "src": "tools/templates/_icons.html"
     },
@@ -1861,7 +1889,7 @@
     {
       "path": ".fha/tools/templates/_parts.html",
       "category": "operating",
-      "sha256": "97188f0348e877b5da90504c58b0107481dfb83a6fc09a8215a43d9062ed8d77",
+      "sha256": "43f29a49e611c0bbc0d78ac579aba058969e3c2520a818562687b1d676682f64",
       "spec_version": "2.71",
       "src": "tools/templates/_parts.html"
     },
@@ -1896,7 +1924,7 @@
     {
       "path": ".fha/tools/templates/base.html",
       "category": "operating",
-      "sha256": "05a2972c4a48cddfa31bf479b3fea25e792ed667769ad34d84698d1dfe632a21",
+      "sha256": "9383560054d629f0c6f50954d122c59d0749d954bc91faeebdb3e65b0820ecaa",
       "spec_version": "2.71",
       "src": "tools/templates/base.html"
     },
@@ -1931,7 +1959,7 @@
     {
       "path": ".fha/tools/templates/discoveries.html",
       "category": "operating",
-      "sha256": "9c79da867362503b892115c2050236b6514fc6a0dd7e109da46e1ff0b9e2f0a8",
+      "sha256": "3d6c253fca7232ecb345812db7d634fc38234f07786be352dc8017733d8f3e3d",
       "spec_version": "2.71",
       "src": "tools/templates/discoveries.html"
     },
@@ -1945,7 +1973,7 @@
     {
       "path": ".fha/tools/templates/events.html",
       "category": "operating",
-      "sha256": "17af3aeaa3e6c12a5631fc29afc928f27d347e97451fba689061734b4f5316a5",
+      "sha256": "7bca1ca091d4c8a506a41dbe7a53aa581fc871f0afd6cc59a9a5f130cb44c45e",
       "spec_version": "2.71",
       "src": "tools/templates/events.html"
     },
@@ -1980,7 +2008,7 @@
     {
       "path": ".fha/tools/templates/index.html",
       "category": "operating",
-      "sha256": "1cb97e458d2f117bbef7e4233b4dc95923d89e2e6e7a72a758285e29ad47968a",
+      "sha256": "0302c1e214809e293159aa172c080742126f98aa072a28d9fedc8019b7769a56",
       "spec_version": "2.71",
       "src": "tools/templates/index.html"
     },
@@ -2127,7 +2155,7 @@
     {
       "path": ".fha/tools/templates/stories.html",
       "category": "operating",
-      "sha256": "bb2582bef2801f4b6e5081b0d36df506ccc6cfafa239139c823eb3af623ce367",
+      "sha256": "9f501228427eb9a7034553c64ab5e9055f7c685b8d378e1cf74ded76febf7d9d",
       "spec_version": "2.71",
       "src": "tools/templates/stories.html"
     },
@@ -2197,7 +2225,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-home.js",
       "category": "operating",
-      "sha256": "ff7c532d64ceca8b4033e084db90d8b964de0e537c3e528df77e93313ce7e741",
+      "sha256": "34100d30884ba7880fad168b627b31cb8798a05920bef71fb383554b493d742c",
       "spec_version": "2.71",
       "src": "tools/templates/vendor/fha-home.js"
     },
@@ -2246,7 +2274,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-search.js",
       "category": "operating",
-      "sha256": "42a4f861e7199739e679868797924d03101a5de3011a4af56e3669a5552867a7",
+      "sha256": "6484c206221e1dc0ab7d6f30db78afc2a4c0140f3c075f9f088420768c076f52",
       "spec_version": "2.71",
       "src": "tools/templates/vendor/fha-search.js"
     },
@@ -2472,13 +2500,13 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "a6cdc1e76720dacf2744c7f1fe9fa8f19af46a9cd4bf178d0673eff1f6281c6e",
+      "sha256": "14227265a4233bb3983cbc3e6e64d19c9f666040d8ddb9cd53bb65e05ed06d35",
       "spec_version": "2.71"
     },
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "8ccfb75658c086b393956ff0dbb2ff74e173b29c60b9e0dd4ebaebe18fb22d19",
+      "sha256": "e071c835807f9c9cb1d9d08730d25c748c5733673b4907fc8b71ae327054bf6f",
       "spec_version": "2.71"
     },
     {
@@ -2527,7 +2555,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "2a6ec65d450adaee8d7af4ef6057e4e97dbcf2de7f3fbb31b23950c55287c128",
+      "sha256": "ac8688072bdad3fb730669c351c203f67f46979d7274e4ac40680a6d53d1eefb",
       "spec_version": "2.71",
       "src": "TOOLING.md"
     },
@@ -2599,7 +2627,7 @@
     {
       "path": "notes/home.md",
       "category": "skeleton",
-      "sha256": "03edfe23f04ac75de7efb27fec5829612a86e94d592480b8584177be15d7ebbc",
+      "sha256": "802e9a0ea4aaf5ebba65e6d81a98cfc196d54db71d32655038478fd14e1fa55a",
       "spec_version": "2.71",
       "src": "archive-template/notes/home.md"
     },
