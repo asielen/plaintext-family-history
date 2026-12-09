@@ -1,0 +1,67 @@
+{#- A page built only from the shared parts as docs/DESIGN.md ("Building a
+    list") says to use them: two lists already in the page, each with its
+    own filter bar. tests/test_site_shared_parts.py renders it with invented
+    rows and opens it in Chrome.
+
+    records  a records table: kind pills with counts, a person picker over
+             the page's own people, a decade drop-down, a sort drop-down,
+             search, 10 / 25 / 50 rows a page
+    photos   photo tiles in namespace "ph": kind pills, a tile-size switch
+             (a display key), "Show 12 more" -#}
+{% import "_parts.html" as parts -%}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared parts</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the page</a>
+<main id="main">
+<article class="index-page" data-index="records" data-noun-one="record" data-noun="records"
+         data-empty-text="No record matches these choices.">
+  <h1>Records</h1>
+  {%- call parts.filter_bar('Choose which records to show',
+        search={'label': 'Search the records', 'placeholder': 'Search titles and people', 'short': 'Search records'},
+        pills={'key': 'type', 'label': 'Kind of record', 'options': kinds, 'all_count': records | length},
+        sizes=[10, 25, 50], size=10, count='Showing 1 to 10 of ' ~ records | length ~ ' records') %}
+    {{ parts.picker('person', 'Person', 'Any person', options=people) }}
+    {{ parts.dropdown('decade', 'Decade', decades, any='Any decade', icon_name='date') }}
+    {{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first', 'by': 'year'},
+                                        {'value': 'new', 'label': 'Newest first', 'by': 'year', 'desc': true}],
+                      icon_name='sort') }}
+  {%- endcall %}
+  <ul class="rrows" data-index-list>
+    {%- for r in records %}
+    {{ parts.record_row(r, {'data-f-type': r.kind, 'data-f-decade': r.decade, 'data-f-person': r.pids,
+                            'data-s-year': r.year, 'data-text': r.title ~ ' ' ~ r.people}) }}
+    {%- endfor %}
+  </ul>
+  {{ parts.pager() }}
+</article>
+<article class="index-page" data-index="photos" data-noun-one="photo" data-noun="photos">
+  <h2>Photos</h2>
+  {%- call parts.filter_bar('Choose which photos to show',
+        pills={'key': 'type', 'label': 'Kind of photo', 'options': photo_kinds, 'all_count': photos | length},
+        size=12, ns='ph', display='tile', count='Showing 12 of ' ~ photos | length ~ ' photos') %}
+    {{ parts.switch('tile', 'Tile size', [{'value': 's', 'label': 'S'}, {'value': 'm', 'label': 'M'},
+                                          {'value': 'l', 'label': 'L'}], 'm') }}
+  {%- endcall %}
+  <ul class="pcards" data-index-list>
+    {%- for p in photos %}
+    <li>{{ parts.card(p.href, p.title, p.year, picture=p.picture, badges=p.badges, overlay=true,
+                      attrs={'data-f-type': p.kind}) }}</li>
+    {%- endfor %}
+  </ul>
+  {{ parts.more(12) }}
+</article>
+</main>
+<script src="fha-search.js"></script>
+<script src="fha-index.js"></script>
+{%- if probe %}
+<script>{{ probe | safe }}</script>
+{%- endif %}
+</body>
+</html>

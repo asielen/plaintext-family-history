@@ -82,6 +82,9 @@
     rides up over its foot. The home page fills it from site.hero. #}
 {% block banner %}{% endblock %}
 <main id="main" tabindex="-1">
+{#- The breadcrumb, small and grey above the title, on every page but the
+    home page: `crumbs` is set by the builder (`_page_crumbs`). -#}
+{% block crumbs %}{% if crumbs %}{% import "_parts.html" as parts %}{{ parts.breadcrumb(crumbs) }}{% endif %}{% endblock %}
 {% block content %}{% endblock %}
 {#- The foot of a printed sheet, inside main so it stays with the page's
     last lines and never lands alone on a sheet of its own (the site footer

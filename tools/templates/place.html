@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, label_icon %}
-{% from "_page.html" import crumbs, key_facts, page_menu, photo_strip, sources_list, cite_line %}
+{% from "_page.html" import key_facts, page_menu, photo_strip, sources_list, cite_line %}
 {% block title %}{{ place.name }} - {{ site_title }}{% endblock %}
 {% block content %}
 {%- macro who_row(r) %}
@@ -18,7 +18,6 @@
     here and when, what happened there, its history, photos and sources.
     A section with nothing in it is left out. -#}
 <article class="place">
-  {{ crumbs(place.crumbs) }}
   <p class="page-kind">Place</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ place.name }}</h1>
   {#- What the place is, from its `kind:`, and where ("Cemetery, Breton

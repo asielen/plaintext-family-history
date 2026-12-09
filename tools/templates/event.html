@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, label_icon %}
-{% from "_page.html" import crumbs, key_facts, page_menu, photo_strip, sources_list, cite_line %}
+{% from "_page.html" import key_facts, page_menu, photo_strip, sources_list, cite_line %}
 {% block title %}{{ event.title }} - {{ site_title }}{% endblock %}
 {% block content %}
 {#- One wedding, funeral or reunion (SPEC §15a), laid out like a person's
@@ -10,7 +10,6 @@
     records and photos this site shows on their own. Nothing here says
     anyone or anything was left off. An event has no timeline of its own. -#}
 <article class="event">
-  {{ crumbs(event.crumbs) }}
   <p class="page-kind">{{ event.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ event.title }}</h1>
   {% if event.summary_html %}<div class="person-summary record-summary">{{ event.summary_html }}</div>{% endif %}
