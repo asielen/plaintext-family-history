@@ -8,10 +8,11 @@
     JavaScript off; vendor/fha-gallery.js reads the whole list from the
     gallery's own data file and adds the filters, the sort, the tile size and
     "Show 60 more", with the index pages' lister (vendor/fha-index.js), a
-    Map view, and a viewer that opens a tile large with Previous and Next.
+    Map view, and the photo pop-up (vendor/fha-popup.js), which opens a tile
+    large with its versions, people and place, and Previous and Next.
     Every tile has fixed dimensions, so the page does not jump as pictures
     load. -#}
-<article class="gallery-page" data-gallery="{{ gallery.id }}" data-page-size="{{ gallery.page_size }}">
+<article class="gallery-page" data-gallery="{{ gallery.id }}" data-gallery-title="{{ gallery.title }}" data-page-size="{{ gallery.page_size }}">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ 'Album' if gallery.kind == 'album' else 'Photos' }}: {{ gallery.title }}</h1>
   {#- The page whose photos these are is the last step of the breadcrumb
       above the title (`_page_crumbs`). -#}
@@ -45,7 +46,7 @@
     {%- if r.group is defined %}
     <li class="index-group"><span class="index-group-name">{{ r.group }}</span> <span class="index-group-count">{{ '{:,}'.format(r.count) }}</span></li>
     {%- else %}
-    <li class="gallery-tile"><a href="{{ r.h }}"><img src="{{ r.t }}" alt="{{ r.c or 'Photo' }}" width="160" height="160" loading="lazy"></a>{% if r.n %}<span class="tile-note">{{ r.n }}</span>{% endif %}<span class="tile-caption">{{ r.c }}{% if r.c and r.y %}, {% endif %}{{ r.y }}</span></li>
+    <li class="gallery-tile"><a href="{{ r.h }}"><img src="{{ r.t }}" alt="{{ r.c or 'Photo' }}" width="160" height="160" loading="lazy"></a>{% if r.n %}<span class="tile-note">{{ r.n }}</span>{% endif %}<span class="tile-caption">{{ r.line }}</span></li>
     {%- endif %}
     {%- endfor %}
   </ul>
@@ -63,5 +64,6 @@
 <script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-map.js" data-near=".gallery-page"></script>
 {%- endif %}
 <script src="{{ root_prefix }}/vendor/fha-index.js" defer></script>
+<script src="{{ root_prefix }}/vendor/fha-popup.js" defer></script>
 <script src="{{ root_prefix }}/vendor/fha-gallery.js" defer></script>
 {% endblock %}

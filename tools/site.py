@@ -8072,6 +8072,14 @@ def _photo_caption_shown(caption: str | None) -> str:
     return ''
 
 
+def _photo_title_from_place(place: str, date: str) -> str:
+    """A photo page's title when nothing names the photo or who is in it:
+    "Photo taken in Fairview, 1925", or "Photo taken in 1925", else ''."""
+    if place:
+        return f'Photo taken in {place}' + (f', {date}' if date else '')
+    return f'Photo taken in {date}' if date else ''
+
+
 def _photo_title_from_people(people: list[dict]) -> str:
     """A photo page's title from who is in it, when it has no caption:
     "Photo of Caleb Hartley and Chastina Reed", three names at most."""
@@ -8083,6 +8091,202 @@ def _photo_title_from_people(people: list[dict]) -> str:
     if len(names) == 1:
         return f'Photo of {names[0]}'
     return f'Photo of {", ".join(names[:-1])} and {names[-1]}'
+
+
+def _photo_comment_parts(comment: str | None, caption: str | None = None) -> tuple[str, list[str]]:
+    """A photo file's comment (its UserComment) taken apart: (the family's
+    own words, the AI's reading as paragraphs). The AI's part is
+    `_photo_ai_text`; the family's words are what comes before it."""
+    ai = _photo_ai_text(comment, caption)
+    text = (comment or '').strip()
+    own, cut = _photo_split_ai(text)
+    if not cut and text:
+        # A trailing `AI:` or `Model:` paragraph (`fha photoindex set-summary`).
+        paras = re.split(r'\n\s*\n', text)
+        if re.match(r'^\s*(AI|Model):', paras[-1], re.I):
+            own = '\n\n'.join(paras[:-1]).strip()
+    return own, ai
+
+
+# The keywords the photo tools write for their own use: `SOURCE:`, `DATE:`,
+# `ALBUM:`, `RELATED:`, `PUBLISH:`, `PERSON:`, `FACE:` and any other word in
+# capitals before a colon. The page says what they mean in words of its own
+# (the people, the record, the date, the album), and a tool's word can carry a
+# name, so the shared site leaves every one of them off, and every keyword
+# with a record's code anywhere in it.
+_PHOTO_CODE_KEYWORD_RE = re.compile(r'^\s*[A-Z][A-Z0-9_ -]*:')
+
+
+def _photo_keyword_chips(keywords: list[str], *, linked: bool,
+                         private: set[str] | None = None,
+                         faces: set[str] | None = None) -> list[str]:
+    """The keywords a photo page shows as chips, in the file's order, each
+    once. The owner's own preview shows every keyword as written. The
+    shared site leaves off the tools' codes (`_PHOTO_CODE_KEYWORD_RE`, or a
+    record's code anywhere in it), shows a Lightroom keyword path
+    ("People|Hartley") by its last part, and leaves off a keyword that is
+    the name of a living or private person (`private`, folded) or the name
+    on a face of this photo the page does not name (`faces`, folded: a
+    face it calls "Not identified", a nickname that could be anyone), which
+    would say who that face is."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for kw in keywords:
+        text = ' '.join(str(kw or '').split())
+        if not text:
+            continue
+        if not linked:
+            if _PHOTO_CODE_KEYWORD_RE.match(text) or ID_RE.search(text):
+                continue
+            if '|' in text:
+                text = text.rsplit('|', 1)[1].strip()
+                if not text:
+                    continue
+            if private and text.casefold() in private:
+                continue
+            if faces and text.casefold() in faces:
+                continue
+        if text.casefold() in seen:
+            continue
+        seen.add(text.casefold())
+        out.append(text)
+    return out
+
+
+def _meta_text(value) -> str:
+    """One value read from a picture's header, as text: bytes decoded,
+    stray NULs and spaces off."""
+    if value is None:
+        return ''
+    if isinstance(value, (list, tuple)):
+        return ', '.join(t for t in (_meta_text(v) for v in value) if t)
+    if isinstance(value, bytes):
+        for enc in ('utf-8', 'latin-1'):
+            try:
+                value = value.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+    return ' '.join(str(value).replace('\x00', ' ').split())
+
+
+def _xmp_value(xmp: str, tag: str) -> str:
+    """The value of one XMP property (`dc:rights`, `photoshop:Source`) as
+    written: an attribute, a plain element, or the items of an rdf list
+    joined with commas. '' when the packet does not have it."""
+    t = re.escape(tag)
+    m = re.search(r'\s' + t + r'\s*=\s*"([^"]*)"', xmp) or re.search(r"\s" + t + r"\s*=\s*'([^']*)'", xmp)
+    if m:
+        return ' '.join(html.unescape(m.group(1)).split())
+    m = re.search(r'<' + t + r'(?:\s[^>]*)?>(.*?)</' + t + r'>', xmp, re.S)
+    if not m:
+        return ''
+    body = m.group(1)
+    items = re.findall(r'<rdf:li(?:\s[^>]*)?>(.*?)</rdf:li>', body, re.S)
+    parts = items if items else [body]
+    words = [' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', p)).split()) for p in parts]
+    return ', '.join(w for w in words if w)
+
+
+# The format of `.cache/site-file-meta.json` (`_SiteBuilder._file_meta_saved`):
+# a change to what `_photo_file_meta` returns bumps it, and the saved reads
+# of the old format are read again.
+_FILE_META_VERSION = 1
+_FILE_META_KEYS = ('created', 'source', 'copyright', 'creator')
+
+
+def _file_meta_entry_ok(entry) -> bool:
+    """Is a saved header read whole: a `stamp` of size and time and a `meta`
+    with every field, each a string?"""
+    if not isinstance(entry, dict):
+        return False
+    stamp, meta = entry.get('stamp'), entry.get('meta')
+    return (isinstance(stamp, list) and len(stamp) == 2 and all(isinstance(n, int) for n in stamp)
+            and isinstance(meta, dict) and all(isinstance(meta.get(k), str) for k in _FILE_META_KEYS))
+
+
+def _photo_file_meta(path: Path) -> dict:
+    """What a picture file says of itself that the photo catalog does not
+    keep: when the file was made (`created`, the scan's or camera's date as
+    written), where it came from (`source`), its `copyright` and its
+    `creator`, read from its own header (Exif, XMP and IPTC, the fields a
+    photo program fills in). Every value is as written; '' when blank or
+    when the file cannot be read. Only the header is read."""
+    out = {'created': '', 'source': '', 'copyright': '', 'creator': ''}
+    if not _PIL_AVAILABLE:
+        return out
+    limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
+    try:
+        with Image.open(path) as im:
+            exif = im.getexif()
+            try:
+                sub = exif.get_ifd(0x8769)
+            except Exception:  # noqa: BLE001 - a broken Exif block has no sub-block
+                sub = {}
+            xmp = im.info.get('xmp') or im.info.get('XML:com.adobe.xmp') or b''
+            if not xmp and hasattr(im, 'tag_v2'):
+                xmp = im.tag_v2.get(700) or b''
+            xmp = _meta_text(xmp) if isinstance(xmp, (bytes, str)) else ''
+            iptc = {}
+            try:
+                from PIL import IptcImagePlugin
+                iptc = IptcImagePlugin.getiptcinfo(im) or {}
+            except Exception:  # noqa: BLE001 - no IPTC block, or one Pillow cannot read
+                iptc = {}
+            out['created'] = (_meta_text(sub.get(0x9004)) or _meta_text(exif.get(0x9004))
+                              or _xmp_value(xmp, 'xmp:CreateDate'))
+            out['source'] = _xmp_value(xmp, 'photoshop:Source') or _meta_text(iptc.get((2, 115)))
+            out['copyright'] = (_meta_text(exif.get(0x8298)) or _xmp_value(xmp, 'dc:rights')
+                                or _meta_text(iptc.get((2, 116))))
+            out['creator'] = (_meta_text(exif.get(0x013B)) or _xmp_value(xmp, 'dc:creator')
+                              or _meta_text(iptc.get((2, 80))))
+    except Exception:  # noqa: BLE001 - these are details; an unreadable file has none
+        pass
+    finally:
+        Image.MAX_IMAGE_PIXELS = limit
+    return out
+
+
+# A value that is a place on a disk ("C:\\Scans\\box 3", "/Users/ann/Photos"):
+# a scanner or a photo program sometimes writes the file's folder as its
+# Source or Creator, which says nothing to a reader and names the owner's
+# folders and, often, his own name. Only an unmistakable path counts: a drive
+# letter, a network share, a path from the top of a disk or a home folder
+# with at least two parts, or any backslash. A slash date ("12/03/1950"),
+# "and/or", "A/B/C Photo Co." and a web address are words.
+def _is_disk_path(text: str) -> bool:
+    """Is `text` a file or folder path rather than words?"""
+    t = (text or '').strip()
+    if not t:
+        return False
+    if '\\' in t or re.match(r'[A-Za-z]:/', t):
+        return True
+    if t.startswith('~/'):
+        rest = t[2:]
+    elif t.startswith('/'):
+        rest = t.lstrip('/')
+    else:
+        return False
+    return len([part for part in rest.split('/') if part.strip()]) >= 2
+
+
+def _file_date_words(text: str) -> str:
+    """A file's own date ("2024:03:12 10:22:01", "2024-03-12T10:22") as a
+    reader says it ("12 March 2024"); anything else as written."""
+    m = re.match(r'\s*(\d{4})[:-](\d{2})[:-](\d{2})', text or '')
+    if m and m.group(2) != '00' and m.group(3) != '00':
+        return _humanize_edtf(f'{m.group(1)}-{m.group(2)}-{m.group(3)}')
+    return (text or '').strip()
+
+
+def _caption_with_year(caption: str, year: str) -> str:
+    """A gallery tile's line: the caption and the year, the year left off
+    when the caption already ends with it ("circa 1895", not "circa 1895,
+    1895")."""
+    caption, year = (caption or '').strip(), str(year or '').strip()
+    if year and re.search(r'\b' + re.escape(year) + r'\W*$', caption):
+        return caption
+    return ', '.join(p for p in (caption, year) if p)
 
 
 def _question_mailto(email: str, heading: str) -> str:
@@ -8350,6 +8554,10 @@ class _SiteBuilder:
         self._galleries_of: dict[str, list[str]] = {}    # photo group -> its galleries
         self._photo_titles: dict[str, str] = {}   # photo group -> its page's title, for tiles
         self._photo_web: dict[str, dict] = {}     # photo group -> its page's web pictures
+        # What each photo page shows, worked out once (`_photo_facts`): the
+        # person pages' pop-up and the galleries read the same facts.
+        self._photo_facts_cache: dict[str, dict | None] = {}
+        self._file_meta_cache: dict[str, dict] = {}
         self._rows_by_key: dict[str, list] | None = None
         self._group_years: dict[str, str] | None = None
         self._group_albums_cache: dict[str, set[str]] | None = None
@@ -12087,6 +12295,11 @@ class _SiteBuilder:
         photos = self._photo_strip(self._person_photo_rows(pid) + self._embed_photo_rows(),
                                    page_dir, _STRIP_MAX)
         related_photos = self._person_related_photos(pid, page_dir, photos, _STRIP_MAX)
+        # A photo with a page of its own opens large in the photo pop-up
+        # (vendor/fha-popup.js) from the strip, with its versions and people.
+        for p in photos + related_photos:
+            if p.get('page_href') and p.get('key'):
+                p['popup'] = self._photo_popup_item(p['key'], page_dir, gallery=pid)
         # A page with almost nothing on it (#606's thin page: a name and a
         # relationship) shows the header, the family sentences, the family
         # tree, the records and one plain line saying so. Anything else the
@@ -17768,7 +17981,7 @@ class _SiteBuilder:
         named "John Smith" where two people have that name ties to no one,
         yet one of them may be the living cousin. The photo then stays off
         the shared build like any photo showing a living person, and its box
-        is never labelled "Unidentified", which would invite a relative to
+        is never labelled "Not identified", which would invite a relative to
         name him (SPEC §20 rule 8).
 
         A face tag settles the name, as it does for `_region_is_person`: when
@@ -17851,7 +18064,8 @@ class _SiteBuilder:
                 if key in self._photo_page_groups() else None)
         if self.linked:
             href = self._asset_href(resolved, page_dir)
-            return {'href': href, 'full_href': href, 'caption': caption, 'page_href': page}
+            return {'href': href, 'full_href': href, 'caption': caption, 'page_href': page,
+                    'key': key}
         if not _PIL_AVAILABLE:
             return None
         self._warn_if_moved_sealed(resolved)
@@ -17866,7 +18080,7 @@ class _SiteBuilder:
         # Its drawn size (9rem wide, 10rem tall at most), so the strip keeps
         # its place while the pictures arrive.
         return {'href': thumb or href, 'full_href': href, 'caption': caption, 'page_href': page,
-                'size': _drawn_size(resolved, 144, 160)}
+                'size': _drawn_size(resolved, 144, 160), 'key': key}
 
     # - photo pages (TOOLING §12, "Photo pages") -
 
@@ -18071,10 +18285,13 @@ class _SiteBuilder:
         if note:
             item['n'] = note
         web = self._photo_web.get(key)
-        if web:
-            item['w'] = web['w']
-            if web['b']:
-                item['b'] = web['b']
+        # What the pop-up shows of it (`_photo_popup_item`): its web picture,
+        # its date, its versions, the people in it and where it was taken.
+        # The pop-up adds `#in=` and the gallery's id to the page's address.
+        pop = self._photo_popup_item(key, page_dir) or {}
+        for short, long in (('w', 'w'), ('dt', 'd'), ('v', 'v'), ('p', 'p'), ('pl', 'l')):
+            if pop.get(long):
+                item[short] = pop[long]
         if places is not None:
             spots = []
             for lid in self._photo_place_ids(key, web['sid'] if web else None):
@@ -18138,7 +18355,7 @@ class _SiteBuilder:
             if label != last:
                 rows.append({'group': label, 'count': decade_counts[label]})
                 last = label
-            rows.append(it)
+            rows.append({**it, 'line': _caption_with_year(it.get('c', ''), it.get('y', ''))})
         decades = sorted({it['d'] for it in items if 'd' in it})
         self._write_page(self.galleries_dir / f'{gid}.html', 'photo-gallery.html', {
             'root_prefix': '..', 'nav_current': 'photos',
@@ -18164,7 +18381,8 @@ class _SiteBuilder:
         if g is None:
             return None
         n = len(g['keys'])
-        return {'href': _rel_href(self.galleries_dir / f'{gid}.html', page_dir), 'count': n}
+        return {'href': _rel_href(self.galleries_dir / f'{gid}.html', page_dir), 'count': n,
+                'id': gid}
 
     def build_photos_index(self) -> None:
         """`photos.html`, the way in to every gallery: the albums, then the
@@ -18207,7 +18425,8 @@ class _SiteBuilder:
         try:
             rows = self.photos_conn.execute(
                 'SELECT path, caption, title, is_primary, source_id, variant_role, variant_copy, '
-                'user_comment, size FROM photos WHERE (group_id = ? OR path = ?) AND path NOT LIKE ?',
+                'user_comment, size, edtf, sublocation, city, state, country '
+                'FROM photos WHERE (group_id = ? OR path = ?) AND path NOT LIKE ?',
                 (key, key, f'{_MISSING_PREFIX}%')).fetchall()
         except sqlite3.DatabaseError:
             return []
@@ -18244,7 +18463,7 @@ class _SiteBuilder:
         A face whose name means exactly one person (a face tag, else the
         name, as `_region_is_person` reads it) is boxed with that person's
         name. A face whose name means nobody in the archive is
-        "Unidentified". A name that could be several people is left
+        "Not identified". A name that could be several people is left
         unboxed, since the box would be a guess; on a shared build a name
         that could be a private person keeps the photo off the site
         altogether (`_group_face_names_redacted`). Boxes are fractions of the
@@ -18283,7 +18502,7 @@ class _SiteBuilder:
                 boxes.append({**place, 'face': pid, 'label': people_keys[pid], 'unknown': False})
             elif not hit:
                 face = f'unknown-{len(unknown) + 1}'
-                boxes.append({**place, 'face': face, 'label': 'Unidentified', 'unknown': True})
+                boxes.append({**place, 'face': face, 'label': 'Not identified', 'unknown': True})
                 unknown.append({'face': face})
         return boxes, unknown
 
@@ -18363,64 +18582,285 @@ class _SiteBuilder:
                 out.append(lid)
         return out
 
-    def _photo_appears(self, key: str, sid: str | None, page_dir: Path) -> list[dict]:
-        """The pages that show this photo in their strips, and its source's
-        page: what a reader follows to see it in context."""
-        labels = list(self._photo_seen_on.get(key, []))
-        if sid and f'sources/{sid}.html' not in labels:
-            labels.insert(0, f'sources/{sid}.html')
-        out = []
-        for label in labels:
-            folder, _, name = label.partition('/')
+    def _photo_appears(self, key: str, page_dir: Path) -> list[dict]:
+        """"Where this photo appears", in groups: People, Places, Events,
+        and Albums and stories, each a list of rows (`person_row` in
+        _parts.html) and each thing once. A person's row is their page, with
+        their gallery as a second link on it and a note when the photo sits
+        in their life story; a place or an event the same; an album and a
+        written story a row each, with the drawn charm of its kind. Built
+        from the pages that showed the photo (`_photo_seen_on`, in strips,
+        a life story or a story's figures) and the galleries that hold it.
+        A group with nothing in it is left out."""
+        people: dict[str, dict] = {}
+        places: dict[str, dict] = {}
+        events: dict[str, dict] = {}
+        stories: list[str] = []
+        albums: list[str] = []
+        for label in self._photo_seen_on.get(key, []):
+            path, _, mark = label.partition('#')
+            folder, _, name = path.partition('/')
             rid = name[:-5] if name.endswith('.html') else name
-            if folder == 'persons' and rid in self.person_meta:
-                title = self._shown_row(self.person_meta[rid])['name'] or fmt_id_display(rid)
-                what = 'Person'
+            if folder == 'persons' and rid in self.person_pages:
+                people.setdefault(rid, {})['story' if mark == 'life-story' else 'page'] = True
             elif folder == 'places' and rid in self.place_pages:
-                title, what = self.place_names.get(rid) or fmt_id_display(rid), 'Place'
+                places.setdefault(rid, {})['page'] = True
             elif folder == 'events' and rid in self.event_views:
-                title, what = self.event_views[rid].title, 'Event'
-            elif folder == 'sources' and rid in self.source_meta:
-                title, what = self.source_meta[rid]['title'] or fmt_id_display(rid), 'Source'
-            else:
+                events.setdefault(rid, {})['page'] = True
+            elif folder == 'stories' and rid in self._story_views() and rid not in stories:
+                stories.append(rid)
+        for gid in self._galleries_of.get(key, ()):
+            kind = self._galleries()[gid]['kind']
+            target = {'person': people, 'place': places, 'event': events}.get(kind)
+            if target is None:
+                albums.append(gid)
+            elif kind != 'person' or gid in self.person_pages:
+                target.setdefault(gid, {})['gallery'] = gid
+
+        def gallery_link(gid: str | None) -> str:
+            if not gid or gid not in self._galleries():
+                return ''
+            n = len(self._galleries()[gid]['keys'])
+            href = _rel_href(self.galleries_dir / f'{gid}.html', page_dir)
+            words = 'the photo' if n == 1 else f'all {n:,} photos'
+            return f'<a href="{html.escape(href, quote=True)}">{words[:1].upper()}{words[1:]}</a>'
+
+        def line(*parts: str) -> object:
+            return self._markup(' · '.join(p for p in parts if p))
+
+        in_photo = {p['face'] for p in self._photo_people(key, page_dir)}
+        groups = []
+        rows = []
+        for pid in sorted(people, key=lambda p: (p not in in_photo, p)):
+            row = self._person_row(pid, page_dir)
+            if row is None:
                 continue
-            out.append({'href': _rel_href(self.out_dir / label, page_dir), 'title': title,
-                        'what': what})
+            e = people[pid]
+            # "Thomas's page · Thomas's photos", as in the owner's mock-up;
+            # the life story when the photo sits in it.
+            given = _escape(_invite_name(self._shown_row(self.person_meta[pid])['name'] or ''))
+            page = html.escape(row['href'], quote=True)
+            bits = [f'<a href="{page}">{given}&#8217;s page</a>']
+            gid = e.get('gallery')
+            if gid and gid in self._galleries():
+                g_href = html.escape(_rel_href(self.galleries_dir / f'{gid}.html', page_dir), quote=True)
+                bits.append(f'<a href="{g_href}">{given}&#8217;s photos</a>')
+            if e.get('story'):
+                bits.append(f'<a href="{page}#life-story">In the life story</a>')
+            rows.append({**row, 'years': '', 'line': line(*bits)})
+        if rows:
+            groups.append({'label': 'People', 'rows': rows})
+        for label, found, folder, stem in (('Places', places, self.places_dir, 'page-place'),
+                                           ('Events', events, self.events_dir, 'page-event')):
+            rows = []
+            for rid, e in found.items():
+                title = (self.place_names.get(rid) or fmt_id_display(rid) if folder == self.places_dir
+                         else self.event_views[rid].title)
+                rows.append({'href': _rel_href(folder / _page_filename(rid), page_dir), 'name': title,
+                             'years': '', 'line': line(gallery_link(e.get('gallery'))),
+                             'face': '', 'charm': self._symbol_href(stem, page_dir) or ''})
+            rows.sort(key=lambda r: _index_plain(r['name']))
+            if rows:
+                groups.append({'label': label, 'rows': rows})
+        rows = []
+        for gid in albums:
+            g = self._galleries()[gid]
+            n = len(g['keys'])
+            rows.append({'href': _rel_href(self.galleries_dir / f'{gid}.html', page_dir),
+                         'name': g['title'], 'years': '',
+                         'line': f'Album, {n:,} photo{"" if n == 1 else "s"}', 'face': '',
+                         'charm': self._symbol_href('page-gallery', page_dir) or ''})
+        for slug in stories:
+            view = self._story_views()[slug]
+            rows.append({'href': _rel_href(self.stories_dir / f'{slug}.html', page_dir),
+                         'name': view['title'], 'years': '', 'line': 'Story', 'face': '',
+                         'charm': self._symbol_href('page-story', page_dir) or ''})
+        if rows:
+            groups.append({'label': 'Albums and stories', 'rows': rows})
+        return groups
+
+    def _photo_trails(self, key: str, page_dir: Path) -> list[dict]:
+        """The galleries this photo is in, each with the photos either side
+        of it there: Previous and Next at the top of the workshop step
+        through the gallery the reader came from (`#in=` in the address,
+        which the pop-up and these links carry), else the first album the
+        photo is in, else its first gallery. [{'id', 'title', 'href', 'at',
+        'count', 'prev', 'next'}], the default first."""
+        trails = []
+        pages = self._photo_page_groups()
         for gid in self._galleries_of.get(key, ()):
             g = self._galleries()[gid]
-            out.append({'href': _rel_href(self.galleries_dir / f'{gid}.html', page_dir),
-                        'title': g['title'],
-                        'what': 'Album' if g['kind'] == 'album' else 'Gallery'})
+            keys = [k for k in g['keys'] if k in pages]
+            if key not in keys or len(keys) < 2:
+                continue
+            at = keys.index(key)
+
+            def page(k: str) -> str:
+                return _rel_href(self.photos_dir / photo_page_name(k), page_dir) + f'#in={gid}'
+            trails.append({'id': gid, 'title': g['title'], 'kind': g['kind'],
+                           'href': _rel_href(self.galleries_dir / f'{gid}.html', page_dir),
+                           'at': at + 1, 'count': len(keys),
+                           'prev': page(keys[at - 1]) if at > 0 else '',
+                           'next': page(keys[at + 1]) if at + 1 < len(keys) else ''})
+        trails.sort(key=lambda t: t['kind'] != 'album')
+        return trails
+
+    def _photo_file_meta_cached(self, path: str) -> dict:
+        """`_photo_file_meta` for a catalog path, read once per build and
+        kept between builds in `.cache/site-file-meta.json`, keyed by the
+        file's size and time, as the web pictures are: a second build of a
+        library of thousands of scans opens none of them again. A saved
+        entry is used only when it is whole (`_file_meta_entry_ok`), so a
+        damaged file or one written by an older release only means the
+        files are read again."""
+        if path in self._file_meta_cache:
+            return self._file_meta_cache[path]
+        try:
+            disk = resolve_path(path, self.fha_config, self.archive_root)
+            st = disk.stat() if disk is not None else None
+        except Exception:  # noqa: BLE001 - an unresolvable row has no details
+            disk, st = None, None
+        stamp = [st.st_size, st.st_mtime_ns] if st is not None else None
+        saved = self._file_meta_saved().get(path)
+        if stamp is not None and _file_meta_entry_ok(saved) and saved['stamp'] == stamp:
+            meta = dict(saved['meta'])
+        else:
+            meta = _photo_file_meta(disk) if disk is not None else _photo_file_meta(Path(''))
+            if stamp is not None:
+                self._file_meta_saved()[path] = {'stamp': stamp, 'meta': meta}
+                self._file_meta_dirty = True
+        self._file_meta_cache[path] = meta
+        return meta
+
+    def _file_meta_path(self) -> Path:
+        return self.archive_root / '.cache' / 'site-file-meta.json'
+
+    def _file_meta_saved(self) -> dict:
+        """The header reads earlier builds saved (`_photo_file_meta_cached`),
+        path to entry. A file of another format version, or one that cannot
+        be read, counts as empty."""
+        if getattr(self, '_file_meta_store', None) is None:
+            store: dict = {}
+            try:
+                data = json.loads(self._file_meta_path().read_text(encoding='utf-8'))
+                if (isinstance(data, dict) and data.get('version') == _FILE_META_VERSION
+                        and isinstance(data.get('files'), dict)):
+                    store = data['files']
+            except (OSError, ValueError):
+                pass
+            self._file_meta_store = store
+        return self._file_meta_store
+
+    def _prune_file_meta(self) -> None:
+        """Forget the header reads of files no longer on disk (a full build
+        only): a renamed or deleted scan leaves nothing behind."""
+        store = self._file_meta_saved()
+        for path in list(store):
+            try:
+                disk = resolve_path(path, self.fha_config, self.archive_root)
+                gone = disk is None or not disk.is_file()
+            except Exception:  # noqa: BLE001 - a path that no longer resolves is gone
+                gone = True
+            if gone:
+                del store[path]
+                self._file_meta_dirty = True
+
+    def _save_file_meta(self) -> None:
+        """Write the header reads for the next build; a folder that cannot
+        be written only means they are read again."""
+        if not getattr(self, '_file_meta_dirty', False):
+            return
+        try:
+            target = self._file_meta_path()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix('.tmp')
+            tmp.write_text(json.dumps({'version': _FILE_META_VERSION, 'files': self._file_meta_store},
+                                      sort_keys=True), encoding='utf-8')
+            os.replace(tmp, target)
+            self._file_meta_dirty = False
+        except OSError:
+            pass
+
+    def _photo_keywords(self, path: str) -> list[str]:
+        """One file's keywords as the catalog read them, in order."""
+        try:
+            return [r[0] for r in self.photos_conn.execute(
+                'SELECT keyword FROM photo_keywords WHERE path = ? ORDER BY rowid', (path,))]
+        except (sqlite3.DatabaseError, AttributeError):
+            return []
+
+    def _unnamed_face_names(self, versions: list[dict], shown: set[str]) -> set[str]:
+        """The names written on this photo's faces that the page does not
+        name, folded: a face it calls "Not identified", a name that could
+        be several people, one the page may not show. A keyword with one
+        of them would say who the face is (`_photo_keyword_chips`). A name
+        that settles on a person the page shows stays."""
+        if self.linked:
+            return set()
+        tags, names = self._face_names()
+        out: set[str] = set()
+        for v in versions:
+            try:
+                rows = self.photos_conn.execute(
+                    'SELECT name FROM photo_face_regions WHERE path = ?', (v['path'],)).fetchall()
+            except sqlite3.DatabaseError:
+                continue
+            for (name,) in rows:
+                name = ' '.join(str(name or '').split())
+                if not name:
+                    continue
+                hit = tags.get(name) or names.get(name) or set()
+                if len(hit) == 1 and next(iter(hit)) in shown:
+                    continue
+                out.add(name.casefold())
         return out
 
-    def build_photo_page(self, key: str) -> None:
-        """One photo's page (TOOLING §12, "Photo pages"): the picture large,
-        with zoom and its face boxes; its versions (front, back, restored
-        copy, crops) as a row that swaps the picture; who is in it and how
-        they are related; what it shows as evidence when it is a source;
-        what is written on its back; the details the archive holds; and the
-        pages it appears on. Only what the archive holds is shown, and a
-        section with nothing in it is left out."""
+    def _private_keyword_names(self) -> set[str]:
+        """The names, other spellings and face tags of everyone the shared
+        site keeps private, folded: a keyword that is one of them is left
+        off a photo page, as it would tie that person to the photo."""
+        if getattr(self, '_private_kw_cache', None) is None:
+            out: set[str] = set()
+            if not self.linked:
+                tags, names = self._face_names()
+                for table in (tags, names):
+                    for name, pids in table.items():
+                        if any(self._pid_is_redacted(p) for p in pids):
+                            out.add(' '.join(str(name).split()).casefold())
+            self._private_kw_cache = out
+        return self._private_kw_cache
+
+    def _photo_facts(self, key: str) -> dict | None:
+        """What one photo's page shows, worked out once per build
+        (`_photo_facts_now`): the person pages' pop-up and the galleries read
+        the same facts before the page itself is written."""
+        return self._memo(self._photo_facts_cache, key, lambda: self._photo_facts_now(key))
+
+    def _photo_facts_now(self, key: str) -> dict | None:
+        """The facts of one photo (`_photo_facts`): its versions (each with
+        its web picture, its face boxes and what its file says), its record,
+        its people, its date and how it is known, its text read once
+        (`_photo_texts`), its places and its title. Links are written from
+        photos/, so they serve any page one folder deep (persons/,
+        galleries/). None when no picture could be made."""
         page_dir = self.photos_dir
-        self._page_label = f'photos/{photo_page_name(key)}'
         versions = []
         for r in self._photo_versions(key):
             href = self._photo_version_href(r['path'], page_dir)
             if href is None:
                 continue
             label, what = _version_words(r['variant_role'], r['variant_copy'])
+            loc = ', '.join(t for t in (' '.join(str(r[c] or '').split())
+                                        for c in ('sublocation', 'city', 'state', 'country')) if t)
             versions.append({'path': r['path'], 'href': href, 'label': label, 'what': what,
                              'role': (r['variant_role'] or 'front').lower(),
                              'copy': r['variant_copy'], 'bytes': r['size'],
-                             'ai': _photo_ai_text(r['user_comment'], r['caption']),
+                             'comment': r['user_comment'],
                              'caption': (r['caption'] or '').strip(),
-                             'title': (r['title'] or '').strip(), 'source_id': r['source_id']})
+                             'title': (r['title'] or '').strip(), 'source_id': r['source_id'],
+                             'edtf': (r['edtf'] or '').strip(), 'location': loc})
         if not versions:
-            self._page_label = ''
-            self.messages.append(
-                f'WARNING: no picture could be made for the photo {self._photo_pages[key]["path"]}, '
-                'so it has no page of its own.')
-            return
+            return None
         sid = next((normalize_id(str(v['source_id'])) for v in versions
                     if v['source_id'] and normalize_id(str(v['source_id'])) in self.source_pages), None)
         source = self._source_page_ctx.get(sid) if sid else None
@@ -18434,7 +18874,7 @@ class _SiteBuilder:
             for f in v['faces']:
                 if f['unknown']:   # numbered across the whole photo
                     f['face'] = f'v{i}-{f["face"]}'
-            unknown += [{'face': f'v{i}-{x["face"]}'} for x in u]
+            unknown += [{'face': f'v{i}-{x["face"]}', 'v': i} for x in u]
             face_count += len(v['faces'])
         main = versions[0]
         date = None
@@ -18443,9 +18883,7 @@ class _SiteBuilder:
                 'SELECT edtf_resolved FROM photo_groups WHERE group_id = ?', (key,)).fetchone()
             date = g[0] if g else None
             if date is None:
-                one = self.photos_conn.execute('SELECT edtf, date_pattern FROM photos WHERE path = ?',
-                                               (main['path'],)).fetchone()
-                date = one[0] if one else None
+                date = main['edtf'] or None
         except sqlite3.DatabaseError:
             pass
         date_how = None
@@ -18463,46 +18901,285 @@ class _SiteBuilder:
                 'middle of a line, so its page shows the text whole. Put each label at the start '
                 'of its own line in the photo program.')
         caption = texts['captions'][0]['text'] if texts['captions'] else ''
+        by_index = {v['index']: v for v in versions}
+        for group in texts['captions'] + texts['written']:
+            group['shown'] = [by_index[i] for i in group['versions']]
+        place_ids = self._photo_place_ids(key, sid)
         places = self._photo_places(key, sid, page_dir)
         place_words = html.unescape(re.sub('<[^>]+>', '', str(places[0]))) if places else ''
-        title = ((source['title'] if source else '') or main['title']
-                 or _photo_title_from_caption(caption) or _photo_title_from_people(people)
-                 or ', '.join(['Photo'] + [w for w in (place_words, str(date or '')) if w]))
+        if date_how == "The record's date":
+            # The record's date comes as its page shows it (HTML); the
+            # pop-up and the heading want its words.
+            date_text = html.unescape(re.sub('<[^>]+>', '', str(date or '')))
+        elif date and not self.linked:
+            date_text = _humanize_edtf(str(date))
+        else:
+            date_text = str(date or '')
+        # The page's heading: the caption, else the photo's title, else its
+        # record's, else who is in it (the owner's order, 9 December 2026),
+        # else where and when it was taken.
+        title = (_photo_title_from_caption(caption) or main['title']
+                 or (source['title'] if source else '') or _photo_title_from_people(people)
+                 or _photo_title_from_place(place_words, date_text) or 'Photo')
+        return {'versions': versions, 'sid': sid, 'source': source, 'people': people,
+                'unknown': unknown, 'face_count': face_count, 'date': date, 'date_how': date_how,
+                'date_text': date_text, 'texts': texts, 'caption': caption,
+                'place_ids': place_ids, 'places': places, 'title': title}
+
+    def _photo_popup_item(self, key: str, page_dir: Path, gallery: str | None = None) -> dict | None:
+        """One photo as the photo pop-up shows it (vendor/fha-popup.js): `h`
+        its page (with `#in=` the gallery it was opened from), `w` the web
+        picture, `c` its title, `d` its date in words, `v` its versions as
+        [label, picture] when it has more than one, `p` the people in it
+        and `l` where it was taken, each [name, page]. None for a photo
+        with no page of its own."""
+        if key not in self._photo_page_groups():
+            return None
+        facts = self._photo_facts(key)
+        if facts is None:
+            return None
+        href = _rel_href(self.photos_dir / photo_page_name(key), page_dir)
+        if gallery and gallery in self._galleries():
+            href += f'#in={gallery}'
+        item = {'h': href, 'w': facts['versions'][0]['href'], 'c': facts['title']}
+        if facts['date_text']:
+            item['d'] = facts['date_text']
+        if len(facts['versions']) > 1:
+            item['v'] = [[v['label'], v['href']] for v in facts['versions']]
+        people = []
+        for p in facts['people']:
+            pid = p['face']
+            link = (_rel_href(self.persons_dir / _page_filename(pid), page_dir)
+                    if pid in self.person_pages else '')
+            people.append([p['name'], link])
+        if people:
+            item['p'] = people
+        spots = [[self.place_names.get(lid) or fmt_id_display(lid),
+                  _rel_href(self.places_dir / _page_filename(lid), page_dir)]
+                 for lid in facts['place_ids']]
+        if spots:
+            item['l'] = spots
+        return item
+
+    def _insp_row(self, label: str, per: dict, versions: list[dict], blank: str | None,
+                  *, name_values: bool = True, hide: set | None = None) -> dict | None:
+        """One row of the photo inspector: `label` and the value of each
+        version (`per`, index -> HTML). Versions with the same value share
+        it, so the page holds each value once; each value names the
+        versions it belongs to (`data-viewer-for`), and the viewer shows the
+        one of the version in view. A blank is `blank` ("-", "Unknown"), or
+        with `blank` None the row hides while such a version is shown; the
+        row also hides for the versions in `hide`. None when no version has
+        anything to show."""
+        order = [v['index'] for v in versions]
+        names = {v['index']: v['label'] for v in versions}
+        groups: list[list] = []
+        for i in order:
+            value = per.get(i) or ''
+            if not value:
+                if blank is None or (hide and i in hide):
+                    continue
+                value = self._markup(f'<span class="insp-blank">{_escape(blank)}</span>')
+            for g in groups:
+                if g[0] == value:
+                    g[1].append(i)
+                    break
+            else:
+                groups.append([value, [i]])
+        if not groups:
+            return None
+        shown = sorted(i for g in groups for i in g[1])
+        several = len(groups) > 1
+        return {'label': label,
+                'for': ' '.join(map(str, shown)) if len(shown) < len(order) else '',
+                'vals': [{'html': value,
+                            'for': ' '.join(map(str, idx)) if several else '',
+                            'of': ', '.join(names[i] for i in idx) if several and name_values else ''}
+                           for value, idx in groups]}
+
+    def _photo_inspector(self, key: str, facts: dict, page_dir: Path) -> dict:
+        """The inspector beside the picture (the owner's list, 9 December
+        2026): first the photo as its file describes it (Title, Caption,
+        Notes, Location, Date taken, Keywords), then the file of the version
+        in view (what is written on it, Date created, Source, Copyright,
+        Creator, Dimensions, and the record it is). Each row's values are
+        per version (`_insp_row`). Everything is shown as written. Notes
+        (the file's UserComment) show only in the owner's own preview, as
+        the AI's reading always has: a note typed after it cannot be told
+        apart from it."""
+        versions = facts['versions']
+        esc = self._markup
+
+        def text(value: str) -> object:
+            return esc(_escape(value)) if value else ''
+
+        primary, secondary = [], []
+        primary.append(self._insp_row('Title', {v['index']: text(v['title']) for v in versions},
+                                      versions, '-'))
+        captions = facts['texts']['captions']
+        per: dict[int, str] = {}
+        for c in captions:
+            if len(captions) > 1 or c['label']:
+                of = c['label'] or ', '.join(v['label'] for v in c['shown'])
+                of = f'<span class="caption-of">{_escape(of)}: </span>'
+            else:
+                of = ''
+            span = f'<span class="photo-caption">{of}{_escape(c["text"])}</span>'
+            for i in c['for']:
+                per[i] = per.get(i, '') + span
+        primary.append(self._insp_row('Caption', {i: esc(h) for i, h in per.items()}, versions, '-',
+                                      name_values=False))
+        # Notes: the words a person wrote in the file's comment show on
+        # every build; the AI's reading after them, and anything typed
+        # after it, only in the owner's own preview.
+        per = {}
+        for v in versions:
+            own, ai = _photo_comment_parts(v['comment'], v['caption'])
+            parts = []
+            if own:
+                mark = '<p class="insp-mark">Written by a person</p>' if self.linked and ai else ''
+                parts.append(mark + ''.join(f'<p class="insp-note">{_escape(t)}</p>'
+                                            for t in re.split(r'\n\s*\n', own) if t.strip()))
+            if ai and self.linked:
+                parts.append('<p class="insp-mark">AI summary</p>'
+                             + ''.join(f'<p>{_escape(p)}</p>' for p in ai))
+            per[v['index']] = esc(''.join(parts)) if parts else ''
+        primary.append(self._insp_row('Notes', per, versions, None))
+        places = facts['places']
+        if places:
+            where = esc(', '.join(str(p) for p in places))
+            per = {v['index']: where for v in versions}
+        elif self.linked:
+            per = {v['index']: text(v['location']) for v in versions}
+        else:
+            per = {}
+        primary.append(self._insp_row('Location', per, versions, 'Unknown'))
+        photo_date = ''
+        if facts['date']:
+            words = (esc(str(facts['date'])) if facts['date_how'] == "The record's date"
+                     else self._date_html(facts['date']))
+            photo_date = esc(f'{words} <small class="insp-how">{_escape(facts["date_how"] or "")}</small>')
+        per = {}
+        for v in versions:
+            own = v['edtf']
+            if own and own != str(facts['date'] or ''):
+                how = 'A best guess, written on the photo' if '~' in own else 'Written on the photo'
+                per[v['index']] = esc(f'{self._date_html(own)} <small class="insp-how">{how}</small>')
+            else:
+                per[v['index']] = photo_date
+        primary.append(self._insp_row('Date taken', per, versions, 'Unknown'))
+        private = self._private_keyword_names()
+        faces = self._unnamed_face_names(versions, {p['face'] for p in facts['people']})
+        per = {}
+        for v in versions:
+            chips = _photo_keyword_chips(self._photo_keywords(v['path']), linked=self.linked,
+                                         private=private, faces=faces)
+            per[v['index']] = esc(''.join(f'<li>{_escape(c)}</li>' for c in chips)) if chips else ''
+        keywords = self._insp_row('Keywords', per, versions, None, name_values=False)
+        if keywords:
+            keywords['chips'] = True
+        primary.append(keywords)
+
+        metas = {v['index']: self._photo_file_meta_cached(v['path']) for v in versions}
+        secondary.append(self._insp_row(
+            'Date created', {i: text(_file_date_words(m['created'])) for i, m in metas.items()},
+            versions, 'Unknown'))
+        def words(value: str) -> object:
+            # A folder on the owner's disk is no source or creator a reader
+            # can use, and names his folders: the shared site leaves it off.
+            return '' if not self.linked and _is_disk_path(value) else text(value)
+
+        # A source left off as a folder is not "Unknown": the file does say
+        # something, so the row is left out for that version.
+        foldered = {i for i, m in metas.items() if not self.linked and _is_disk_path(m['source'])}
+        secondary.append(self._insp_row('Source', {i: words(m['source']) for i, m in metas.items()},
+                                        versions, 'Unknown', hide=foldered))
+        secondary.append(self._insp_row('Copyright', {i: text(m['copyright']) for i, m in metas.items()},
+                                        versions, None))
+        secondary.append(self._insp_row('Creator', {i: words(m['creator']) for i, m in metas.items()},
+                                        versions, None))
+        per = {}
+        for v in versions:
+            size = _picture_size(resolve_path(v['path'], self.fha_config, self.archive_root))
+            bits = []
+            if size:
+                bits.append(f'{size[0]:,} by {size[1]:,} pixels')
+            if v['bytes']:
+                bits.append(format_size(v['bytes']))
+            per[v['index']] = text(' · '.join(bits))
+        secondary.append(self._insp_row('Dimensions', per, versions, None))
+        if self.linked or facts['sid']:
+            # A file name often says who is in the picture: a shared build
+            # names the files only of a photo that is a record, whose page
+            # lists them already.
+            secondary.append(self._insp_row(
+                'File', {v['index']: text(Path(_live_alias(v['path'])).name) for v in versions},
+                versions, None))
+        source = facts['source']
+        if source and facts['sid']:
+            href = _rel_href(self.sources_dir / _page_filename(facts['sid']), page_dir)
+            link = esc(f'<a href="{html.escape(href, quote=True)}">{_escape(source["title"] or "Its record")}</a>')
+            secondary.append(self._insp_row('Used as a record', {v['index']: link for v in versions},
+                                            versions, None))
+        return {'primary': [r for r in primary if r], 'secondary': [r for r in secondary if r]}
+
+    def build_photo_page(self, key: str) -> None:
+        """One photo's page (TOOLING §12, "Photo pages"), a workshop: the
+        picture on a dark table with its tools (face tags, zoom, fit, full
+        size), arrows and a strip through its versions (front, back,
+        restored copy, crops), and beside it the inspector, which describes
+        the version in view (`_photo_inspector`) and lists who is in it.
+        Under it: what is written on the object, what it shows as evidence
+        when it is a record, and where the photo appears, in groups. Only
+        what the archive holds is shown, and a section with nothing in it is
+        left out."""
+        page_dir = self.photos_dir
+        self._page_label = f'photos/{photo_page_name(key)}'
+        facts = self._photo_facts(key)
+        if facts is None:
+            self._page_label = ''
+            self.messages.append(
+                f'WARNING: no picture could be made for the photo {self._photo_pages[key]["path"]}, '
+                'so it has no page of its own.')
+            return
+        versions = facts['versions']
+        sid, source = facts['sid'], facts['source']
+        title = facts['title']
         self._photo_titles[key] = title
-        # The gallery's viewer shows these same web pictures; the photos/
+        # The gallery's pop-up shows these same web pictures; the photos/
         # and galleries/ folders are at one depth, so the hrefs carry over.
         backs_shown = [v for v in versions if _version_parts(v['role'])[0] == 'back']
         self._photo_web[key] = {'w': versions[0]['href'],
                                 'b': backs_shown[0]['href'] if backs_shown else None,
                                 'sid': sid}
-        by_index = {v['index']: v for v in versions}
-        for group in texts['captions'] + texts['written']:
-            group['shown'] = [by_index[i] for i in group['versions']]
-        # The AI's reading: only in the owner's own preview and workbench.
-        # photokin's block runs to the end of the comment, so a note the owner
-        # typed after it (a cousin's phone number) would go out with it.
-        ai = next((v['ai'] for v in versions if v['ai']), []) if self.linked else []
-        files = []
+        rows = {}
+        for p in facts['people']:
+            row = self._person_row(p['face'], page_dir)
+            if row is not None:
+                row = {**row, 'line': p['kin'] or row['line']}
+            else:   # no page of their own: the name, as words
+                row = {'href': '', 'name': p['name'], 'years': '', 'line': p['kin'] or '',
+                       'face': '', 'drawn': True}
+            rows[p['face']] = row
+        items = []
         for v in versions:
             size = _picture_size(resolve_path(v['path'], self.fha_config, self.archive_root))
-            # A file name often says who is in the picture: a shared build
-            # names the files only of a photo that is a source, whose record
-            # page lists them already.
-            name = Path(_live_alias(v['path'])).name if (self.linked or sid) else None
-            if size or name:
-                files.append({'label': v['label'], 'name': name,
-                              'size': f'{size[0]:,} by {size[1]:,} pixels' if size else None,
-                              'bytes': format_size(v['bytes']) if v['bytes'] else None})
+            items.append({'index': v['index'], 'src': v['href'], 'label': v['label'],
+                          'what': v['what'], 'alt': f'{v["label"]}: {title}',
+                          'thumb': self._photo_thumb(v['path'], page_dir),
+                          'faces': v['faces'], 'size': size})
+        trails = self._photo_trails(key, page_dir)
         ctx = {
-            'title': title, 'caption': caption, 'versions': versions, 'face_count': face_count,
-            'people': people, 'unknown': unknown, 'date_how': date_how,
-            # The record's date comes from its source page, already in words.
-            'date': date if date_how == "The record's date" else self._date_html(date),
-            'places': places, 'captions': texts['captions'], 'written': texts['written'],
-            'ai': ai,
+            'key': key, 'title': title, 'pictures': items, 'versions': versions,
+            'face_count': facts['face_count'],
+            'people': [{**p, 'row': rows.get(p['face'])} for p in facts['people']],
+            'unknown': facts['unknown'],
+            'written': facts['texts']['written'],
+            'inspector': self._photo_inspector(key, facts, page_dir),
             'source': ({**source, 'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir)}
                        if source else None),
-            'files': files, 'appears': self._photo_appears(key, sid, page_dir),
+            'appears': self._photo_appears(key, page_dir),
+            'trails': trails,
             'albums': [{'title': self._galleries()[g]['title'],
                         'href': _rel_href(self.galleries_dir / f'{g}.html', page_dir)}
                        for g in self._galleries_of.get(key, ())
@@ -19462,6 +20139,28 @@ class _SiteBuilder:
                                     'media': f'(max-width: {_HERO_PHONE_MAX_CSS}px)'}
         return picture
 
+    def _note_photo_in_writing(self, target: str) -> None:
+        """Note that the page being built shows the photo `target` in its
+        writing (a person's life story, a written story's figures), so the
+        photo's own page can list it under "Where this photo appears"."""
+        label = self._page_label or ''
+        if label.startswith('persons/'):
+            label += '#life-story'
+        elif not label.startswith('stories/'):
+            return
+        try:
+            path = self._resolve_photo_ref(target.strip())
+        except Exception:  # noqa: BLE001 - a reference that resolves nowhere is not a use
+            path = None
+        if not path:
+            return
+        key = self._path_group_key(path)
+        if key not in self._photo_page_groups():
+            return
+        seen = self._photo_seen_on.setdefault(key, [])
+        if label not in seen:
+            seen.append(label)
+
     def _render_embed(self, target: str, caption: str, page_dir: Path, *,
                       number: int | None = None, link_href: str | None = None) -> str:
         """A `![[S-id|Caption]]` prose embed → a responsive <figure>. The image is
@@ -19486,6 +20185,7 @@ class _SiteBuilder:
         if not href:
             self.messages.append(f'WARNING: embed {target!r} matched no publishable photo; skipped.')
             return ''
+        self._note_photo_in_writing(target)
         caption = _scrub_internal_encoding(caption) if caption else caption
         cap = _escape(caption) if caption else ''
         # `alt` is an HTML attribute - a caption like `" onerror="alert(1)` would
@@ -26103,6 +26803,9 @@ class _SiteBuilder:
         if self.show_statistics:
             self.build_statistics_page()
         self._finish_pictures()
+        if plan is None:
+            self._prune_file_meta()
+        self._save_file_meta()
         if self.needs_serial_rebuild:
             return 0   # `_site_payload` builds again, one picture at a time
         if plan is None:
