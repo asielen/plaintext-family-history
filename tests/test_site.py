@@ -2418,7 +2418,7 @@ class AssetTests(_Base):
         strip = html[strip_start:html.index('</li>', strip_start)]
         self.assertIn('jane.jpg', strip)
         page = 'photos/' + site.photo_page_name('g1')
-        self.assertIn(f'<a class="pcard is-strip" href="../{page}"', strip)
+        self.assertRegex(strip, f'<a class="pcard is-strip[^"]*" href="../{page}"')
         self.assertNotIn('target="_blank"', strip)
         photo = self._read(page)
         self.assertRegex(photo, r'<a class="btn" href="[^"]*jane\.jpg" data-full-size>Full size</a>')
