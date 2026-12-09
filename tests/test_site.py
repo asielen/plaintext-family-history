@@ -3706,6 +3706,120 @@ class UprightWebPictureTests(_Base):
         self.assert_media_upright()
 
 
+class HomeBannerSizesTests(_Base):
+    """The home page's banner photo took half the bytes a relative on a slow
+    phone line waited through before the first words. Every phone (a screen
+    up to 600px wide, whatever its density) now gets a smaller copy, a wide
+    screen the same copy as before, and the picture is asked for only after
+    the page is laid out. Both copies are saved for reuse like every other
+    picture."""
+
+    _image = DerivativeCacheTests._image
+    _media = DerivativeCacheTests._media
+    _cache_notes = DerivativeCacheTests._cache_notes
+    _cache_dir = DerivativeCacheTests._cache_dir
+    _run_spied = DerivativeCacheTests._run_spied
+
+    def banner(self, name='reunion.png', size=(2000, 1500)):
+        self._image(f'photos/1950/{name}', size=size)
+        (self.archive_root / 'fha.yaml').write_text(
+            f'roots:\n  photos: photos\nsite:\n  hero: {name}\n', encoding='utf-8')
+
+    def banner_html(self) -> str:
+        html = self._read('index.html')
+        return re.search(r'<div class="site-hero"[^>]*>\s*(<picture>.*?</picture>)', html, re.S).group(1)
+
+    def sizes(self) -> dict:
+        from PIL import Image
+        return {rel: Image.open(io.BytesIO(data)).size for rel, data in self._media().items()}
+
+    def test_every_phone_gets_the_phone_copy_and_a_wide_screen_the_usual_one(self):
+        self.banner()
+        res = self._run(linked=False)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        full = site.media_file_name('reunion.png')
+        small = full.replace('.jpg', '-800.jpg')
+        self.assertEqual(self.sizes(), {f'hero/{full}': (1200, 900), f'hero/{small}': (800, 600)})
+        # The wide screen's copy is the one every other picture gets.
+        expected = self.archive_root / 'expected.jpg'
+        self.assertTrue(site._make_derivative(self.archive_root / 'photos/1950/reunion.png', expected))
+        self.assertEqual(self._media()[f'hero/{full}'], expected.read_bytes())
+        # Chosen by the screen's width, never its density, each copy with its
+        # own size so the page does not move when it arrives.
+        self.assertEqual(
+            self.banner_html(),
+            f'<picture><source media="(max-width: 600px)" srcset="media/hero/{small}" '
+            f'width="800" height="600"><img src="media/hero/{full}" width="1200" height="900" '
+            'alt="" loading="lazy" fetchpriority="low" decoding="async"></picture>')
+
+    def test_the_phone_copy_is_wide_and_tall_enough_for_the_band(self):
+        # Every case: (original, the phone copy or None for one copy).
+        cases = {
+            'ordinary 3:2': ((3000, 2000), (800, 533)),
+            'square': ((1600, 1600), (800, 800)),
+            'long strip': ((2850, 500), None),
+            'wide 2:1': ((4000, 2000), (800, 400)),
+            'upright': ((1500, 2000), None),
+            'small': ((700, 400), None),
+        }
+        for what, (original, want) in cases.items():
+            with self.subTest(what):
+                got = site._hero_phone_size(original)
+                self.assertEqual(got, want)
+                if got:
+                    self.assertGreaterEqual(got[0], site._HERO_PHONE_MIN_WIDTH)
+                    self.assertGreaterEqual(got[1], site._HERO_PHONE_BAND_CSS * site._HERO_PHONE_DENSITY)
+
+    def test_the_band_sizes_are_the_stylesheets(self):
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.site-hero \{[^}]*\}', css).group(0)
+        self.assertIn('min-height: clamp(7.5rem, 22vw, 15.625rem)', rule)
+        self.assertEqual(site._HERO_PHONE_BAND_CSS, 7.5 * 16)
+        self.assertLess(site._HERO_PHONE_BAND_CSS, 0.22 * site._HERO_PHONE_MAX_CSS * 1.1)
+
+    def test_a_long_strip_upright_or_small_banner_keeps_one_copy(self):
+        for name, size in (('strip.png', (2850, 500)), ('upright.png', (1500, 2000)),
+                           ('small.png', (700, 400))):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                self.banner(name, size)
+                self._run(linked=False)
+                self.assertEqual(list(self._media()), [f'hero/{site.media_file_name(name)}'])
+                html = self.banner_html()
+                self.assertNotIn('<source', html)
+                w, h = list(self.sizes().values())[0]
+                self.assertIn(f'width="{w}" height="{h}"', html)
+
+    def test_a_second_build_makes_neither_copy_again(self):
+        self.banner()
+        _first, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, ['reunion.png', 'reunion.png'])
+        self.assertEqual(len(self._cache_notes()), 2)
+        media = self._media()
+        _second, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, [])
+        self.assertEqual(self._media(), media)
+
+    def test_a_new_banner_picture_is_made_and_the_old_one_goes(self):
+        self.banner()
+        self._run(linked=False)
+        self.banner('wedding.png', size=(1800, 1200))
+        _res, decoded = self._run_spied(linked=False)
+        self.assertEqual(decoded, ['wedding.png', 'wedding.png'])
+        full = site.media_file_name('wedding.png')
+        self.assertEqual(sorted(self._media()),
+                         [f'hero/{full.replace(".jpg", "-800.jpg")}', f'hero/{full}'])
+
+    def test_the_owners_preview_shows_the_original(self):
+        self.banner()
+        self._run(linked=True)
+        html = self.banner_html()
+        self.assertIn('reunion.png', html)
+        self.assertNotIn('<source', html)
+        self.assertFalse((self.out_dir / 'media').exists())
+
+
 class _InlineExecutor:
     """A stand-in for ProcessPoolExecutor that runs each job the moment it is
     handed over, in this process, and records what it was given. It keeps the

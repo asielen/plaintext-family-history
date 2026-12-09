@@ -711,6 +711,41 @@ _DERIVATIVE_MAX_PX = 1200
 # derivative is kept light - crisp at portrait size, tiny for the tree thumbnail.
 _PROFILE_MAX_PX = 512
 _FACE_MAX_PX = 128   # a face crop is portrait-sized at most (calendar, trees)
+# The home banner's copy for phones (`_hero_phone_size`). A screen up to
+# `_HERO_PHONE_MAX_CSS` CSS pixels wide takes it (the `<source media>` in
+# index.html), whatever its pixel density, so every phone gets it. The band is
+# the screen's width and, on such a screen, `clamp(7.5rem, 22vw, 15.625rem)`
+# tall (design/styles.css, `.site-hero`): 7.5rem, 120px, below 545px wide and
+# at most 132px at 600. `object-fit: cover` fills it, so the copy has to be at
+# least `_HERO_PHONE_MIN_WIDTH` wide and the band's 120px at three times the
+# pixels tall, or a long thin photo is stretched on the phone.
+_HERO_PHONE_MAX_CSS = 600
+_HERO_PHONE_MIN_WIDTH = 800
+_HERO_PHONE_BAND_CSS = 120
+_HERO_PHONE_DENSITY = 3
+# A phone copy is made only when it has at most this share of the full copy's
+# pixels (bytes follow pixels): an upright, a long thin or a small photo keeps
+# its one copy, since a second would save the phone little.
+_HERO_PHONE_MAX_SHARE = 0.5
+
+
+def _hero_phone_size(original: tuple[int, int]) -> tuple[int, int] | None:
+    """The phone copy of a home banner photo `original` pixels in size
+    (upright), or None when the photo keeps one copy: the smallest copy at
+    least `_HERO_PHONE_MIN_WIDTH` wide and `_HERO_PHONE_BAND_CSS` x
+    `_HERO_PHONE_DENSITY` tall, made only when it has at most
+    `_HERO_PHONE_MAX_SHARE` of the pixels of the usual copy (the original
+    fitted in `_DERIVATIVE_MAX_PX`). A 2000x1500 photo gets 800x600 beside
+    1200x900; a 2850x500 strip, a 1500x2000 upright photo and a 700x400
+    photo keep one copy."""
+    w, h = original
+    if w < 1 or h < 1:
+        return None
+    full = min(1.0, _DERIVATIVE_MAX_PX / max(w, h))
+    scale = max(_HERO_PHONE_MIN_WIDTH / w, _HERO_PHONE_BAND_CSS * _HERO_PHONE_DENSITY / h)
+    if scale * scale > _HERO_PHONE_MAX_SHARE * full * full:
+        return None
+    return max(1, round(w * scale)), max(1, round(h * scale))
 
 # A person with no photo gets one of five ready-drawn pictures on their page,
 # in the version for a man, a woman, or a person whose sex is not recorded
@@ -5649,15 +5684,20 @@ def _shown_line(e: dict) -> tuple:
     printed, the kind word, the sentence, the place when the line adds it,
     the age, the "listen" link, and the unconfirmed, parked and
     low-confidence flags. Spacing aside, two lines with the same parts look
-    the same on the page."""
+    the same on the page, but for how the sentence writes the name it opens
+    with when that is one of the line's own people (`value_key`)."""
     def words(v):
         return ' '.join(str(v or '').split())
     listen = e.get('listen')
     listen = ((listen.get('href'), listen.get('audio_id'), listen.get('seconds'))
               if listen else None)
     unconfirmed = bool(e.get('unconfirmed'))
+    # The sentence with the opening name set aside when it is the name of
+    # one of the line's own people (`_set_aside_opening_name`): "Thomas
+    # Hartley born ..." and "Thomas E. Hartley born ..." say the same thing.
+    sentence = e['value_key'] if e.get('value_key') is not None else e.get('value')
     return (e.get('kind'), words(e.get('mark')), words(e.get('date')), words(e.get('type_word')),
-            words(e.get('value')), '' if e.get('place_redundant') else words(e.get('place')),
+            words(sentence), '' if e.get('place_redundant') else words(e.get('place')),
             words(e.get('age_text')), listen, unconfirmed,
             words(e.get('parked')) if unconfirmed else '',
             e.get('confidence') == 'low' and not unconfirmed)
@@ -5671,13 +5711,25 @@ def _merge_agreeing_lines(entries: list[dict]) -> list[dict]:
     numbers join the first line's ("1, 2"), each source once. Two lines a
     reader could tell apart, by a word, a place, a date, a flag or a link,
     stay two lines, and so do two that name other people, so neither a
-    disagreement nor somebody else's event is ever hidden."""
+    disagreement nor somebody else's event is ever hidden.
+
+    The one difference that does not keep two lines apart is how the
+    sentence writes the name it opens with, when that name is one of the
+    line's own people and both lines are about the same people in the same
+    roles: "Thomas Hartley born about 1840" and "Thomas E. Hartley born
+    about 1840" are one line (owner's decision). The merged line shows the
+    wording of the first of its lines that writes the page's own person's
+    name as the page title does (`title_name`), and with none, the first
+    line's wording; either way the words are one record's own."""
     out: list[dict] = []
     for e in entries:
         prev = out[-1] if out else None
         people = e.get('same_as')
         if (prev is not None and people is not None and prev.get('same_as') == people
                 and _shown_line(prev) == _shown_line(e)):
+            if e.get('title_name') and not prev.get('title_name'):
+                prev['value'] = e['value']
+                prev['title_name'] = True
             cites = prev.setdefault('cites', [])
             for sid, cite in e.get('cites') or []:
                 if cite and all(sid != s for s, _c in cites):
@@ -5687,6 +5739,82 @@ def _merge_agreeing_lines(entries: list[dict]) -> list[dict]:
             continue
         out.append(e)
     return out
+
+
+def _given_word(word: str, pool: set[str], used: set[str]) -> str | None:
+    """The recorded given name `word` stands for, or None: the word itself,
+    written exactly as the record writes it, or a capital letter with or
+    without a full stop ("E", "E.") standing for one of `pool` that starts
+    with it. A recorded word already in `used` cannot stand twice."""
+    if word in pool:
+        return word if word not in used else None
+    m = re.fullmatch(r'([A-Z])\.?', word)
+    if not m:
+        return None
+    for given in sorted(pool):
+        if given[:1] == m.group(1) and given not in used:
+            return given
+    return None
+
+
+def _opening_name(text: str, names: list[str]) -> int | None:
+    """Where a name of one person ends, when `text` (a timeline sentence as
+    HTML) opens with it, else None.
+
+    The name as a sentence writes it is free text the owner typed, so it is
+    read against the person's own recorded names (`names`: the record's
+    `name:` and its public `name_variants:`) and nothing else, as one name:
+    the first given name of one of them, or its initial; then any of their
+    given names or initials, each recorded word once; ending at the first
+    surname written out. Words match as the record writes them, capitals
+    included, and an initial is a capital letter. "Thomas Hartley", "Thomas
+    E. Hartley" and "T. E. Hartley" all open with Thomas Edward Hartley's
+    name; "Edward Hartley" (no first name) does not, nor "Hartley" alone,
+    nor "Tom Hartley", which no record of his gives. In "John Mason mason in
+    Leeds" the name is "John Mason": the lower-case "mason" after it is the
+    record's own word and stays in the sentence."""
+    split = [n.split() for n in names if str(n or '').strip()]
+    split = [[_escape(w) for w in p] for p in split if len(p) > 1]
+    if not split:
+        return None
+    firsts = {p[0] for p in split}
+    givens = {w for p in split for w in p[:-1]}
+    lasts = {p[-1] for p in split}
+    words = list(re.finditer(r'\S+', text[:400]))
+    if not words or text[:words[0].start()].strip():
+        return None
+    used: set[str] = set()
+    for i, m in enumerate(words[:8]):
+        word = m.group()
+        bare = word.rstrip(',;:')
+        if i > 0 and bare in lasts:
+            return m.start() + len(bare)
+        if bare != word:
+            return None
+        given = _given_word(word, firsts if i == 0 else givens, used)
+        if given is None:
+            return None
+        used.add(given)
+    return None
+
+
+def _set_aside_opening_name(text: str, names_by_person: dict[str, list[str]]
+                            ) -> tuple[str, str, str] | None:
+    """(the sentence with its opening name replaced by a mark for whose it
+    is, that person's id, the name as written) when `text` opens with the
+    name of exactly one of `names_by_person` (`_opening_name`), else None.
+
+    `_merge_agreeing_lines` compares two lines by this, so two records that
+    spell one man's name differently but say the same thing read as one
+    line. A name that fits two of the line's people is left as written, so
+    it never stands for the wrong one."""
+    found = [(pid, end) for pid, names in sorted(names_by_person.items())
+             if (end := _opening_name(text, names)) is not None]
+    if len(found) != 1:
+        return None
+    pid, end = found[0]
+    start = len(text) - len(text.lstrip())
+    return f'\x00{pid}\x00' + text[end:], pid, text[start:end]
 
 
 def _drop_type_lead(value: str, claim_type) -> str:
@@ -7435,6 +7563,7 @@ class _SiteBuilder:
         self._family_kin = None
         self._close_family_memo: dict[str, dict] = {}   # `_close_family`, per person
         self._family_tie_memo: dict[str, set[str]] = {}
+        self._recorded_names_memo: dict[str, list[str]] = {}
         self._edge_ok_memo: dict[tuple, bool] = {}       # `_family_filters`' tie test
         self._family_life_cache: dict = {}   # person_life_dates, for the stepchild rule
         self._family_life_shown_cache: dict = {}   # the same, from shown records only
@@ -13387,6 +13516,12 @@ class _SiteBuilder:
             # close family (`_only_a_family_tie`).
             family_tie = (r['type'] == 'relationship'
                           and r['id'] in self._family_tie_claims(pid))
+            same_as = self._timeline_people(r['id'])
+            # The sentence with its opening name set aside, when that name is
+            # one of the line's own people, so two records spelling one name
+            # differently can be one line on a shared page.
+            aside = (None if self.linked else _set_aside_opening_name(
+                str(value_html), {p: self._recorded_names(p) for p, _role in same_as}))
             entries.append({
                 'date': self._date_html(r['date_edtf']), 'type': r['type'],
                 'type_word': _timeline_type_word(r['type'], bool(mark)),
@@ -13404,8 +13539,14 @@ class _SiteBuilder:
                 # The drawn mark for a birth, a marriage, a move and so on.
                 'mark': self._symbol_href(mark, page_dir) if mark else None,
                 'family_tie': family_tie,
-                'same_as': self._timeline_people(r['id']),
-                'cites': [(normalize_id(str(r['source_id'])), self._cite_claim(r['id'], r['source_id'], page_dir))]
+                'same_as': same_as,
+                'value_key': aside[0] if aside else None,
+                # The name written as the page title gives it: the wording a
+                # merged line prefers (`_merge_agreeing_lines`).
+                'title_name': bool(aside) and aside[1] == pid
+                              and same_name_key(aside[2]) == same_name_key(
+                                  str(self.person_meta[pid]['name'] or '')),
+                'cites':[(normalize_id(str(r['source_id'])), self._cite_claim(r['id'], r['source_id'], page_dir))]
                          if r['source_id'] else [],
             })
         if entries:
@@ -13425,6 +13566,19 @@ class _SiteBuilder:
                 'SELECT other_id, claim_id FROM relationships WHERE person_id = ?', (pid,))
                 if r['claim_id'] and r['other_id'] in family} if family else set()
         return self._family_tie_memo[pid]
+
+    def _recorded_names(self, pid: str) -> list[str]:
+        """A person's own recorded names, as a timeline sentence may open
+        with them (`_opening_name`): the record's `name:` and its public
+        `name_variants:` (`person_variants`), never a name kept private."""
+        if pid not in self._recorded_names_memo:
+            row = self.person_meta.get(pid)
+            names = [str(row['name'])] if row is not None and row['name'] else []
+            names += [str(v['variant']) for v in self.conn.execute(
+                'SELECT variant FROM person_variants WHERE person_id = ?', (pid,))
+                if v['variant']]
+            self._recorded_names_memo[pid] = names
+        return self._recorded_names_memo[pid]
 
     def _timeline_people(self, claim_id) -> tuple:
         """Who a timeline line is about, and in what role: two lines that
@@ -17497,18 +17651,50 @@ class _SiteBuilder:
         catalogued photo goes through the strip's privacy gate; a hand-written
         path/filename resolves directly on disk (no catalog / exiftool needed).
         Standalone emits an EXIF-stripped derivative; linked points at the file."""
+        picture = self._web_picture(ref, page_dir, subdir, use=use)
+        return picture['src'] if picture else None
+
+    def _web_picture(self, ref: str, page_dir: Path, subdir: str, use: str | None = None,
+                     phone: bool = False) -> dict | None:
+        """`_image_href`'s picture as {'src', 'width', 'height', 'phone'}, or
+        None. `width` and `height` are the copy's, read from the original's
+        header (`_drawn_size`), or None when it cannot be read.
+
+        `phone` (the home banner) asks for a second, smaller copy for phones
+        on a shared build (`_hero_phone_size`), named as the usual one with
+        "-{its longest edge}" after the hash: the banner on a phone is a
+        strip a few hundred pixels wide, and the full copy would share a slow
+        line with what the page's words wait for. It comes back as 'phone':
+        {'src', 'width', 'height', 'media'} for a `<source>`, else None (the
+        linked preview, which points at the original, or a photo that keeps
+        one copy). Both copies go through `_derive`, so they are saved for
+        reuse and made by the workers like every other picture; the full
+        copy's bytes do not change."""
         resolved = self._resolve_image_source(ref, use=use)
         if resolved is None:
             return None
         if self.linked:
-            return self._asset_href(resolved, page_dir)
+            return {'src': self._asset_href(resolved, page_dir), 'width': None,
+                    'height': None, 'phone': None}
         if not _PIL_AVAILABLE:
             return None
         dest = self._media_dest(ref, subdir)
         if not self._derive(resolved, dest):
             return None
         self._warn_if_published_photo_went_unchecked()
-        return _rel_href(dest, page_dir)
+        size = _drawn_size(resolved, _DERIVATIVE_MAX_PX, _DERIVATIVE_MAX_PX)
+        picture = {'src': _rel_href(dest, page_dir), 'width': size[0] if size else None,
+                   'height': size[1] if size else None, 'phone': None}
+        original = _drawn_size(resolved, 1 << 30, 1 << 30) if phone and size else None
+        small = _hero_phone_size(original) if original else None
+        if small:
+            edge = max(small)
+            copy = dest.with_name(f'{dest.stem}-{edge}{dest.suffix}')
+            if self._derive(resolved, copy, edge):
+                picture['phone'] = {'src': _rel_href(copy, page_dir), 'width': small[0],
+                                    'height': small[1],
+                                    'media': f'(max-width: {_HERO_PHONE_MAX_CSS}px)'}
+        return picture
 
     def _render_embed(self, target: str, caption: str, page_dir: Path, *,
                       number: int | None = None, link_href: str | None = None) -> str:
@@ -21927,8 +22113,9 @@ class _SiteBuilder:
             hero_tagline = None
         hero_image = None
         if hero_ref:
-            hero_image = self._image_href(hero_ref, page_dir, 'hero',
-                                          use='the homepage banner (site: hero)')
+            hero_image = self._web_picture(hero_ref, page_dir, 'hero',
+                                           use='the homepage banner (site: hero)',
+                                           phone=True)
             if not hero_image:
                 self.messages.append(
                     f'WARNING: site.hero {hero_ref!r} matched no publishable photo; using the default banner.')

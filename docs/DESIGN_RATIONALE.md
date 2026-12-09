@@ -222,6 +222,22 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 **Rejected.** Folding by `corroborates:` links: in a real archive about a third of linked clusters hold records whose years cannot overlap, so the links would hide conflicts (lint W174 reports them). Storing a "move" record: no source states a move, so it would be a fact with no evidence.
 
+### The home banner waits for the words
+
+**The rule.** The home page's banner photo is asked for only after the page is laid out, at low priority. A screen up to 600px wide, which is every phone whatever its pixel density, takes a phone copy: the smallest copy at least 800 pixels wide and 360 tall (the phone band's 120px at three times the pixels), made only when it has at most half the pixels of the usual copy, so a long thin, an upright or a small photo keeps one copy. A wider screen keeps the usual 1200px copy. The band shows its plain grey until the picture arrives.
+
+**Why.** The banner is decoration (it carries no words and is hidden from screen readers), and fetched with the page it shares a slow phone line with the stylesheet the words wait for, which holds the first words back by about two seconds. Waiting for layout keeps the picture off the line until the stylesheet is in. The phone copy is chosen by the screen's width, since a choice by pixel density sends most phones, at three times the pixels, the full copy. It is tall enough that a long thin photo is not stretched in the 120px band, and an ordinary photo's phone copy is under half the bytes.
+
+**Rejected.** A stronger JPEG compression for every picture: it changes every saved picture in every archive, which then has to be made again from the originals. Leaving the banner off phones: the banner is the welcome the owner chose. Choosing the copy by pixel density (`srcset` with `sizes`): most phones take the full copy.
+
+### One shared timeline line when records spell a name differently
+
+**The rule.** On the shared site, two lines in a row on a person's timeline that look the same, record numbers aside, and are about the same people in the same roles are one line with each record's number. How the sentence writes the name it opens with does not keep them apart, when that name is one of the line's own people as their record gives it: "Thomas Hartley born about 1840 in New York" from one census and "Thomas E. Hartley born about 1840 in New York" from another are one line, numbered 1 and 2. This is the owner's decision. The line shows the wording of the first record that writes the person's name as the page title does, and otherwise the first record's wording. The owner's preview and the workbench keep one line per record.
+
+**Why.** Records spell a name the way the clerk heard it, and a relative reading two lines that differ only by a middle initial sees the same fact twice. The people on the claim decide who the name means, so two different people with similar names never share a line: a name counts only when it opens the sentence and is one of that person's own recorded names as written: a first name or its capital initial, then given names or initials, each recorded word once, ending at the first surname written out. A word after the name, such as a lower-case trade that happens to be the surname, stays in the sentence. The wording shown is always one record's own, never a sentence the site put together.
+
+**Rejected.** Matching names by how alike they look: two cousins whose names differ by one letter are two people. Rewriting the merged line with the page title's name: it would show words no record holds. Setting aside every name in the sentence: a name later in a sentence may be a parent or a witness the claim does not list, so two records naming different fathers would read as one line.
+
 ### Which record a page leads with
 
 **The rule.** When a person's accepted records of one fact disagree, every page, chart, view and export leads with the version the records best support, counted the way "how firmly a fact is known" counts them (SPEC §8.5), with a record that fits two versions counted for both. A version that gives a date always leads one that gives only a place. The more exact date decides only between records that agree, or between versions of equal weight. The owner's ruling needs no step of its own: a record he set aside is no longer accepted.

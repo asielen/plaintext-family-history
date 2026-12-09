@@ -1,9 +1,17 @@
 {% extends "base.html" %}
 {% block title %}{{ site_title }}{% endblock %}
 {% block banner %}
-  {#- The banner photograph (site.hero). Its words sit on the sheet below. -#}
+  {#- The banner photograph (site.hero). Its words sit on the sheet below.
+      A screen up to 600px wide, every phone whatever its density, takes the
+      phone copy (<source media>). The picture is asked for only once the
+      page is laid out, after the stylesheet, and behind the fonts
+      (loading="lazy", fetchpriority="low"), so on a slow line it never
+      shares the line with what the words wait for. -#}
   <div class="site-hero{% if not hero.image %} site-hero-default{% endif %}" aria-hidden="true">
-    {% if hero.image %}<img src="{{ hero.image }}" alt="">{% endif %}
+    {% if hero.image %}<picture>
+      {%- if hero.image.phone %}<source media="{{ hero.image.phone.media }}" srcset="{{ hero.image.phone.src }}" width="{{ hero.image.phone.width }}" height="{{ hero.image.phone.height }}">{% endif -%}
+      <img src="{{ hero.image.src }}"
+      {%- if hero.image.width %} width="{{ hero.image.width }}" height="{{ hero.image.height }}"{% endif %} alt="" loading="lazy" fetchpriority="low" decoding="async"></picture>{% endif %}
   </div>
 {% endblock %}
 {% block content %}
