@@ -793,12 +793,21 @@ def placeholder_picture(person_id: str, sex: str | None) -> str:
 _STORY_STANDINS = ('story-letters', 'story-book', 'story-lamp')
 
 
-def story_standin(slug: str) -> str:
+def story_standin(slug: str, taken=()) -> str:
     """Which drawn picture a story with no photo shows on its card: a file
     stem such as 'story-lamp', from the SHA-1 of the story's page name, so
     one story keeps its picture on every build while a shelf of stories
-    looks varied. A story file carries no kind to choose by."""
+    looks varied. A story file carries no kind to choose by.
+
+    `taken` names drawings already on the page (the home page's family
+    lines): the pick steps on from the name's own to the next one not
+    taken, so the Hartley and Bradford cards differ until every drawing is
+    in use, and only then repeats the name's own."""
     n = int(hashlib.sha1(slug.strip().lower().encode('utf-8')).hexdigest(), 16)
+    for step in range(len(_STORY_STANDINS)):
+        stem = _STORY_STANDINS[(n + step) % len(_STORY_STANDINS)]
+        if stem not in taken:
+            return stem
     return _STORY_STANDINS[n % len(_STORY_STANDINS)]
 
 # Saved web pictures (`_DerivativeCache`). Making a derivative means decoding the
@@ -22867,8 +22876,11 @@ class _SiteBuilder:
             if href and origin not in used:
                 used.add(origin)
                 return {'picture': href, 'drawn': False}
-        return {'picture': self._drawn_picture_href(story_standin(grp['display']), page_dir),
-                'drawn': True}
+        # A drawing no other card above has, while any is left (the set of
+        # stand-ins is shared with the story card below, in `used`).
+        stem = story_standin(grp['display'], used)
+        used.add(stem)
+        return {'picture': self._drawn_picture_href(stem, page_dir), 'drawn': True}
 
     def _home_place_map(self, ranked: list[dict]) -> dict:
         """"By place" as a drawn map (`_drawn_map`): every place
@@ -23148,10 +23160,12 @@ class _SiteBuilder:
         # newspaper stories as record rows.
         story_slugs = [s for s, _v in self._sorted_stories()][:1]
         home_story = (self._story_cards(story_slugs, page_dir) or [None])[0]
-        if (home_story and home_story.get('picture') and not home_story['picture'].get('drawn')
-                and self._picture_origin(home_story['picture'].get('src'), page_dir) in used_pictures):
-            home_story['picture'] = {'src': self._drawn_picture_href(story_standin(story_slugs[0]), page_dir),
-                                     'drawn': True}
+        if (home_story and home_story.get('picture')
+                and (home_story['picture'].get('drawn')
+                     or self._picture_origin(home_story['picture'].get('src'), page_dir) in used_pictures)):
+            home_story['picture'] = {
+                'src': self._drawn_picture_href(story_standin(story_slugs[0], used_pictures), page_dir),
+                'drawn': True}
         news_rows = self._newspaper_rows(page_dir)
         news_rows = sorted(news_rows, key=lambda r: (r['year'] or '0000'), reverse=True)[:_HOME_STORIES]
         # "Recently added" (T8): the newest records, people and events from

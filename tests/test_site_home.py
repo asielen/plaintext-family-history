@@ -811,6 +811,56 @@ class HomeTopTests(_Home):
             self.assertRegex(css, r'\.home-top\.portrait-' + size + r' \{[^}]*--portrait-w: ' + rem)
 
 
+class HomeDeltaTests(_Home):
+    """The delta audit (9 Dec): four family cards with no picture differ,
+    the name boxes show their words, four periods fit a phone, no blank
+    under the story card, and a photo in the owner's words stays modest."""
+
+    CSS = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+
+    def test_a_stand_in_steps_on_past_the_ones_taken(self):
+        first = site.story_standin('Hartley')
+        second = site.story_standin('Hartley', {first})
+        third = site.story_standin('Hartley', {first, second})
+        self.assertEqual(len({first, second, third}), 3)
+        # Once every drawing is in use, the name's own comes back.
+        self.assertEqual(site.story_standin('Hartley', set(site._STORY_STANDINS)), first)
+
+    def test_family_cards_without_pictures_get_different_drawings(self):
+        for n, surname in enumerate(('Hartley', 'Bradford', 'Cole')):
+            pid = f'p-{"abc"[n] * 10}'
+            self._seed_person(pid, f'Ann {surname}', surname=surname)
+            self._born(pid, 1850 + n)
+        self._config(root='p-aaaaaaaaaa')
+        self._run()
+        lines = re.search(r'<ul class="pcards home-lines".*?</ul>', self.home(), re.S).group(0)
+        drawn = re.findall(r'assets/placeholders/(story-[a-z]+)\.svg', lines)
+        self.assertEqual(len(drawn), 3)
+        self.assertEqual(len(set(drawn)), 3, drawn)
+
+    def test_the_name_boxes_say_short_words_and_take_the_width(self):
+        template = (ROOT / 'tools' / 'templates' / 'index.html').read_text(encoding='utf-8')
+        self.assertIn("'A name'", template)
+        self.assertIn("'Another name'", template)
+        self.assertRegex(self.CSS, r'\.home-family-pick \.ctl-picker \{ flex: 1 1 100%;')
+
+    def test_four_periods_share_a_line_on_a_phone(self):
+        self.assertRegex(self.CSS, r'@media \(max-width: 40rem\) \{ \.home-way-time \.period-bar li '
+                                   r'\{ min-width: calc\(25% - 1px\); \} \}')
+
+    def test_the_newspaper_stories_sit_under_the_story_card(self):
+        rule = re.search(r'\n\.home-stories \{([^}]*)\}', self.CSS).group(1)
+        self.assertIn('grid-template-columns: minmax(0, 1fr);', rule)
+
+    def test_a_photo_in_the_owners_words_stands_beside_them(self):
+        rule = re.search(r'\n\.home-intro figure\.embed \{([^}]*)\}', self.CSS).group(1)
+        self.assertIn('float: right', rule)
+        self.assertIn('width: min(50%, 22rem)', rule)
+        home_md = (ROOT / 'example-archive' / 'notes' / 'home.md').read_text(encoding='utf-8')
+        self.assertNotIn('above', home_md)
+        self.assertFalse(home_md.lstrip().startswith('#'))
+
+
 class FeaturedOpeningTests(_Home):
     def test_a_first_line_in_capitals_or_the_title_is_skipped(self):
         self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')

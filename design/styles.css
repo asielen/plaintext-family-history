@@ -324,19 +324,27 @@ main > :first-child, main > article > :first-child:not(.home-hero) { margin-top:
 .home-hero img { display: block; width: 100%; height: auto; max-height: min(30vh, 20rem); min-height: 9rem;
                  object-fit: cover; background: var(--surface-sunken); }
 
-/* The footer: one centred row of quiet links and the privacy line. */
+/* The footer: centred lines of quiet links and the privacy line. */
 .site-footer { max-width: var(--content-max); margin: 0 auto;
-               padding: var(--space-5) clamp(1rem, 5vw, 4rem) var(--space-7);
+               padding: var(--space-5) var(--sheet-pad-x) var(--space-7);
                color: var(--muted); font-size: var(--text-sm); text-align: center; }
 .site-footer p { margin-left: auto; margin-right: auto; }
 .site-footer a { color: var(--muted); }
-/* One centred row (Z7). Each item carries the dot that follows it and
-   stays whole, so when the row wraps a dot ends a line and never starts
-   one. On a phone the closing sentence may break inside itself. */
-.footer-row { line-height: 2; }
+/* Centred lines (Z7): the counts, the other pages, the privacy line. The
+   row is not capped at the reading measure, so on a screen 48rem wide or
+   more each line stays whole and its dots sit only between two links.
+   Narrower, the links wrap with space between them and no dots at all, so
+   no line starts or ends with one. The closing sentence may break inside
+   itself. */
+.footer-row { line-height: 2; max-width: none; }
+.footer-line { display: block; }
 .footer-item { white-space: nowrap; }
 .footer-item:not(:last-child)::after { content: "\00b7"; padding: 0 0.3em 0 0.6em; }
-@media (max-width: 40rem) { .footer-row .footer-note { white-space: normal; } }
+.footer-row .footer-note { white-space: normal; }
+@media (max-width: 48rem) {
+  .footer-item { display: inline-block; margin: 0 0.5em; }
+  .footer-item:not(:last-child)::after { content: none; }
+}
 
 /* The page's kind ("newspaper", "wedding") under its title. */
 .ids { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0 0 var(--space-5); }
@@ -357,7 +365,13 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; mar
 .tag-pill + .tag-pill::before { content: "\00b7"; font-style: normal; padding: 0 0.45em; }
 
 /* Homepage intro (notes/home.md). First paragraph reads as a lead. */
-.home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); }
+.home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); display: flow-root; }
+/* A photo in the owner's words stands at about half the column, beside
+   them, so the newspaper article and the family lines stay near the top.
+   On a phone it takes the width above the words. */
+.home-intro figure.embed { float: right; width: min(50%, 22rem); margin: 0.3rem 0 var(--space-3) var(--space-5); }
+.home-intro figure.embed .embed-img { width: 100%; height: auto; max-height: none; }
+@media (max-width: 40rem) { .home-intro figure.embed { float: none; width: auto; margin: 0 0 var(--space-4); } }
 .home-intro > p:first-child { color: var(--ink-soft); }
 
 /* The home page: one grid, the welcome and the search box beside the
@@ -450,6 +464,8 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 }
 .home-way-map .drawn-map { max-width: none; }
 .home-way-time .period-bar li { min-width: 6rem; }
+/* On a phone four periods share one line, each a quarter at least. */
+@media (max-width: 40rem) { .home-way-time .period-bar li { min-width: calc(25% - 1px); } }
 .home-way-time .pb-label { white-space: nowrap; }
 .home-way h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
                border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
@@ -471,17 +487,17 @@ ul.home-charts { list-style: none; padding: 0; margin: 0; display: grid;
 .home-family-box h3 { border-top: 0; }
 .home-family-box p { margin: 0 0 var(--space-2); }
 .home-family-pick { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.home-family-pick .ctl-picker { flex: 1 1 8rem; width: auto; }
+/* Each name box takes the box's width, so its words show whole in the
+   narrow column. */
+.home-family-pick .ctl-picker { flex: 1 1 100%; width: auto; }
 .home-family-note { flex: 1 1 100%; margin: 0; min-height: 1.5em; }
 /* Stories: the first story as a wide card, the newest newspaper stories
-   beside it. */
-.home-stories { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-5) var(--space-7);
-                align-items: start; }
+   under it. One card beside a list of three left a blank under the card,
+   so the two stack at every width. */
+.home-stories { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 ul.pcards.home-story { margin: 0; grid-template-columns: minmax(0, 1fr); }
-.home-stories.is-one { grid-template-columns: minmax(0, 1fr); }
-.home-stories.is-one .home-news { max-width: var(--measure-prose); }
+.home-news { max-width: var(--measure-prose); }
 .home-news h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: 0 0 var(--space-2); }
-@media (max-width: 48rem) { .home-stories { grid-template-columns: minmax(0, 1fr); } }
 /* The wide picture card (T7, the mock-up's story card): the picture at the
    left, the words beside it; it stacks on a phone. */
 ul.pcards.is-wide { grid-template-columns: minmax(0, 1fr); max-width: 52rem; }

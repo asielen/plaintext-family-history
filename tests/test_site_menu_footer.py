@@ -249,6 +249,21 @@ class FooterLayoutTests(unittest.TestCase):
         self.assertNotIn('.footer-item + .footer-item::before', self.CSS)
         self.assertRegex(self.CSS, r'\.footer-item:not\(:last-child\)::after\s*\{[^}]*content:\s*"\\00b7"')
 
+    def test_no_line_starts_or_ends_with_a_dot(self):
+        # Delta audit, 9 Dec: `p { max-width: var(--measure) }` capped the
+        # row, so it wrapped on a wide screen with a dot ending the line.
+        # Each line now stays whole where it has dots, and has none where
+        # it may wrap.
+        row = re.search(r'\n\.footer-row \{([^}]*)\}', self.CSS).group(1)
+        self.assertIn('max-width: none', row)
+        self.assertRegex(self.CSS, r'\n\.footer-line \{ display: block; \}')
+        narrow = re.search(r'@media \(max-width: 48rem\) \{\s*\.footer-item \{[^}]*\}\s*'
+                           r'\.footer-item:not\(:last-child\)::after \{ content: none; \}', self.CSS)
+        self.assertIsNotNone(narrow)
+        base = (ROOT / 'tools' / 'templates' / 'base.html').read_text(encoding='utf-8')
+        foot = base[base.index('<p class="footer-row">'):base.index('</footer>')]
+        self.assertEqual(foot.count('<span class="footer-line">'), 3)
+
     def test_the_home_page_prints_without_its_controls(self):
         start = self.CSS.index('@media print')
         printed = self.CSS[start:]

@@ -175,8 +175,8 @@
           {%- if family_of %} Every person's page says how they are related to {{ family_of }}.{% endif %}</p>
         {% if has_related %}
         <div class="home-family-pick" data-family hidden>
-          {{ parts.picker('a', 'First person', 'First name', ns='fam-') }}
-          {{ parts.picker('b', 'Second person', 'Second name', ns='fam-') }}
+          {{ parts.picker('a', 'First person', 'A name', ns='fam-') }}
+          {{ parts.picker('b', 'Second person', 'Another name', ns='fam-') }}
           <button type="button" class="ctl" data-family-go disabled>Show how</button>
           <p class="note home-family-note" data-family-note aria-live="polite"></p>
         </div>

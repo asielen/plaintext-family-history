@@ -87,14 +87,17 @@
   or <code>fha packet</code>. Every button is an <code>fha</code> command; the equivalent is
   echoed after each apply, and anything a button can't do yet comes with the manual recipe.</p>
 {% endif %}
-  {#- One centred row (docs/DESIGN.md, "Footer"): the home page's counts,
-      then the pages the menu leaves out (Discoveries; What's new, Questions
-      and "Where the records differ" when they are built and have something
-      on them), the dates legend and what this copy leaves out. Nothing here
+  {#- Centred lines of quiet links (docs/DESIGN.md, "Footer"): the home
+      page's counts; the pages the menu leaves out (Discoveries; What's new,
+      Questions and "Where the records differ" when they are built and have
+      something on them) and the dates legend; then what this copy leaves
+      out. Each line is short enough to stay whole on a wide screen, so a
+      dot only ever sits between two links on one line. Nothing here
       changes from page to page, so a quick build that rebuilds only some
       pages never leaves two footers that disagree. #}
   <p class="footer-row">
-    {%- block footer_counts %}{% endblock -%}
+    <span class="footer-line">{%- block footer_counts %}{% endblock -%}</span>
+    <span class="footer-line">
     {#- The Discoveries page is always built, and this is its way in from
         every page, even before the first entry. #}
     {{- ' ' }}<span class="footer-item"><a href="{{ root_prefix }}/discoveries.html">Discoveries</a></span>
@@ -105,7 +108,8 @@
         [..1920]) lives on dates.html, so it is written once; every page
         links it, because any page can show a mark. #}
     {%- block date_link %} <span class="footer-item date-notation-link"><a href="{{ root_prefix }}/dates.html">How to read the dates</a></span>{% endblock %}
-    {%- if not workbench %} <span class="footer-item footer-note">{{ footer_note }}</span>{% endif -%}
+</span>
+    {%- if not workbench %} <span class="footer-line"><span class="footer-item footer-note">{{ footer_note }}</span></span>{% endif -%}
   </p>
 </footer>
 {% if workbench %}
