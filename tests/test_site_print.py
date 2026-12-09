@@ -221,10 +221,12 @@ class PrintSiteTests(unittest.TestCase):
         # The grid does not split across pages, so a long timeline used to
         # move whole to the next sheet and leave half a page empty.
         block = _print_block(STYLES.read_text(encoding='utf-8'))
-        self.assertRegex(block, r'\.glance\s*\{[^}]*display:\s*block')
-        # ...but each place on the strip, and each row of a place page's
-        # "Who was here" chart, stays whole, and the year scale keeps with it.
-        self.assertRegex(block, r'\.lived-strip li\s*\{[^}]*break-inside:\s*avoid')
+        self.assertRegex(block, r'\.life-tl\s*\{[^}]*display:\s*block')
+        # ...but each line, and each row of a place page's "Who was here"
+        # chart, stays whole, a place keeps with its first line, and the
+        # year scale keeps with the first row.
+        self.assertRegex(block, r'ul\.tl li\s*\{[^}]*break-inside:\s*avoid')
+        self.assertRegex(block, r'\.tl-place\s*\{[^}]*break-after:\s*avoid')
         self.assertRegex(block, r'\.who-row\s*\{[^}]*break-inside:\s*avoid')
         self.assertRegex(block, r'\.who-axis\s*\{[^}]*break-after:\s*avoid')
 

@@ -125,6 +125,8 @@ class _Base(unittest.TestCase):
                       f'  value: "{c.get("value", "lived on the farm")}"',
                       f'  persons: [{", ".join(c["persons"])}]',
                       '  status: accepted', '  confidence: low']
+            if c.get('date'):
+                lines.append(f'  date: "{c["date"]}"')
             if c.get('anchor'):
                 lines.append(f'  anchor: "{c["anchor"]}"')
             if c.get('roles'):
@@ -504,7 +506,9 @@ class PersonPageTests(_Base):
         self.assertIn('Tell me about the farm.', self.person_page(ASKER))
 
     def test_a_timeline_fact_from_the_recording_has_a_listen_link(self):
-        self.source()
+        # A dated fact: a family page leaves undated lines out (plan A).
+        self.source(claims=[{'id': 'c-aaaaaaaa01', 'persons': [GRANDPA], 'anchor': '00:14:32',
+                             'date': '1950'}])
         self.build()
         html = self.person_page()
         self.assertIn(f'<a class="play-from" href="../sources/{SID}.html#play-rec-1-872" '
