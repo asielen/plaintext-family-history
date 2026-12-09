@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.69, 2026-12-07**
+**Version 2.71, 2026-12-09**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -317,8 +317,10 @@ birth: 1840~                     # optional PROVISIONAL estimate (unsourced); ED
 birth_place: Easton, New York    #   birth/death claim. Linter tracks these toward a source.
 death: 1941                      #   birth_place / death_place: optional, as written, unsourced,
 death_place: Riverton, California   # going with the estimate beside them
-tags: [brick-wall]               # optional; the owner's own labels for finding and grouping people
-                                 #   (research status, a project) - never facts; shown on the site
+tags: [Railroad worker]          # optional; the owner's own labels for grouping people (a trade,
+                                 #   a lodge, a project) - never facts; the site shows them under the
+                                 #   name, each linking to a page of everyone carrying it, so research
+                                 #   status belongs in ## Research Notes, not here
 summary: Railroad bookkeeper who raised three children in Fairview.   # optional; who this person
                                  #   was, in one sentence of the owner's words; reads as story (below)
 page_sections: map, roles        # optional; extra parts of THIS person's site page the owner
@@ -1068,6 +1070,9 @@ Per the filename grammars of §13, a person, stub or curated alike (§9), has, i
 ## Research Notes
 (hunches, leads, brick walls - see §16b; a question goes in the research file or `notes/questions.md`, §17b)
 
+## Open Questions
+(optional, never scaffolded: a short list of what the family still wonders about this person, for relatives to read - see §16b)
+
 ## Friends & Family
 (non-relative connections and context - the FAN club)
 ```
@@ -1085,6 +1090,8 @@ Every document a tool writes or scaffolds (a profile, a source record, a generat
 Every profile carries its own `## Research Notes` section (above): free prose for hunches, leads and brick walls, the lightweight default home for working notes on this person.
 
 A research file holds what outgrows that: `## Research Notes` (the overflow, not a duplicate of the profile's section) and `## Open Questions` (this person's questions and working answers, in the §17b entry form). **It exists only once something is written in it.** No tool scaffolds an empty one: `fha person new`, `fha stubs` and `fha person promote` never create it, and a tool that writes this person's first question or overflow note creates the file at that moment. A research file holding nothing but its scaffold is clutter and may be deleted. A person with both keeps the profile's `## Research Notes` as the short version; tooling never reconciles the two.
+
+A profile may also carry a short `## Open Questions` list of its own: plain lines a relative can read (`- When and where did he die?`), not §17b entries. No tool reads it as a question, scaffolds it, or adds to it. The site shows the profile's `## Research Notes` and `## Open Questions` together at the foot of the person page, at most four lines of each (list items, or paragraphs when there is no list), private and AI-draft text withheld as anywhere else (§16c); a section the profile does not have shows nothing.
 
 The `## Sources` section is never hand-maintained; it is generated from cited claims (§21b).
 
@@ -1309,7 +1316,7 @@ An AI photo-categorization pipeline (a separate tool, not part of this kit) is a
 5. **AI output stays marked as AI** (analysis keywords, marker blocks); human captions are preserved.
 6. AI-derived assertions raised into claims enter at `status: suggested`.
 7. **A wrongly-embedded keyword is cleared or corrected only through `fha source clear-keyword`, never by hand**: the same durable-layer discipline as every other write in this section; the stray value comes out of every keyword field and a correction goes into all of them (rule 3). Scope is documents-root only (photos-root person-keyword correction is a separate, undesigned decision); `fha lint --with-exif` is what finds the candidates. A family-site keyword (rule 9: `PUBLISH:`, `RELATED:`, `ALBUM:`) is the owner's own mark, not a record's identity, and is corrected with `fha photoindex publish --remove`, or in a photo manager.
-8. **Face regions are read, never written.** A photo manager that marks faces (Lightroom, digiKam, Picasa, Apple Photos on export) stores each as a named box in the photo's XMP (the Metadata Working Group `mwg-rs:Regions` list). The photo index reads those boxes and keeps each as its name and its position as fractions of the picture's width and height, in its cache (`.cache/photos.sqlite`), never in a record. A box's name resolves to a person the way a face tag does (rule 4, `face_tags:`); one that resolves to no one is an unidentified face. No tool writes, moves or removes a region: they are the photo manager's, and the cache is rebuilt from the photos. Public output follows the photo's own rule (§21): a photo showing a living person stays withheld, so no living person's box ever ships (except on a photo the owner placed by hand, §21, which still never names them), and a box that resolves to no one ships, where the photo does, labelled "Unidentified". A box whose name could be a living, unknown or restricted person withholds the photo the same way, even when the name is shared by several people and so resolves to none of them: such a face is never shown as "Unidentified". A face tag settles the name: when a person's `face_tags:` carries it, only the tagged people count, and a bare `p-` keyword on the photo (what `fha photoindex tag-person` writes) narrows a shared name to the person it names. This hold applies wherever the site picks a photo itself (strips, galleries, photo pages, a source's own page, an event's photos, an automatic portrait); a photo the owner placed by hand still shows where it was placed, with the usual build warning and lint W197 (§21). While a photo is held for a shared name, the build closes with a note naming the photo, never the person, and how to settle the face. A box whose name is shared only by people who are not private is not drawn, since it cannot say which of them it is.
+8. **Face regions are read, never written.** A photo manager that marks faces (Lightroom, digiKam, Picasa, Apple Photos on export) stores each as a named box in the photo's XMP (the Metadata Working Group `mwg-rs:Regions` list). The photo index reads those boxes and keeps each as its name and its position as fractions of the picture's width and height, in its cache (`.cache/photos.sqlite`), never in a record. A box's name resolves to a person the way a face tag does (rule 4, `face_tags:`); one that resolves to no one is an unidentified face. No tool writes, moves or removes a region: they are the photo manager's, and the cache is rebuilt from the photos. Public output follows the photo's own rule (§21): a photo showing a living person stays withheld, so no living person's box ever ships (except on a photo the owner placed by hand, §21, which still never names them), and a box that resolves to no one ships, where the photo does, labelled "Not identified". A box whose name could be a living, unknown or restricted person withholds the photo the same way, even when the name is shared by several people and so resolves to none of them: such a face is never shown as "Not identified". A face tag settles the name: when a person's `face_tags:` carries it, only the tagged people count, and a bare `p-` keyword on the photo (what `fha photoindex tag-person` writes) narrows a shared name to the person it names. This hold applies wherever the site picks a photo itself (strips, galleries, photo pages, a source's own page, an event's photos, an automatic portrait); a photo the owner placed by hand still shows where it was placed, with the usual build warning and lint W197 (§21). While a photo is held for a shared name, the build closes with a note naming the photo, never the person, and how to settle the face. A box whose name is shared only by people who are not private is not drawn, since it cannot say which of them it is.
 9. **Photos marked for the family site.** Three keywords say what the shared family site does with a photo that is not a source. `fha photoindex publish` writes each into all three keyword fields (rule 3); a photo manager can add them by hand. Case and spacing do not matter. Like every keyword, they count for the whole physical photo: marking the front marks its back.
    - **`PUBLISH: Family Site`** marks the photo for the site. It is the one switch: without it, a photo that is not a source stays off a shared site (§21), whatever else it carries.
    - **`RELATED: p-…`**, **`RELATED: e-…`**, **`RELATED: l-…`** tie the photo to a person, an event or a place it belongs with but does not show: a photo the person took, their house, the hall where the reunion was held. A bare `p-` keyword (rule 4) still means the person is in the photo; `RELATED:` never does, so it adds no one to a face count or to a packet's "photos of them".

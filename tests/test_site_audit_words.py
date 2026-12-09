@@ -175,13 +175,15 @@ class ExampleSiteTests(unittest.TestCase):
     def test_timeline_lines_read_as_a_life_not_as_records(self):
         html = self.page(f'persons/{THOMAS_EA}.html')
         timeline = _words(_between(html, 'id="timeline"', 'class="note glance-note'))
-        self.assertIn('June 1880 - bookkeeper, Plains Junction Railroad', timeline)
-        self.assertIn('February or March 1871 - Hartley-Cole wedding', timeline)
+        self.assertIn('June 1880 Bookkeeper, Plains Junction Railroad', timeline)
+        # His own wedding says whom he married (plan A).
+        self.assertIn('February or March 1871 Married Margaret A. Cole in Fairview', timeline)
         for machine in ('occupation:', 'relationship:', 'event:', 'birth:', 'residence:',
                         '(undated)', '1880-06'):
             self.assertNotIn(machine, timeline)
-        # The undated lines still sit under their own heading.
-        self.assertIn('Undated', timeline)
+        # A family page leaves undated lines out (plan A); the workbench
+        # keeps them.
+        self.assertNotIn('Undated', timeline)
 
     def test_place_timeline_drops_the_type_word_the_line_already_says(self):
         html = self.page(f'places/{FAIRVIEW_EA}.html')

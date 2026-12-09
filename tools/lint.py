@@ -1708,8 +1708,9 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             # comes back so the kind is decided by CONTENT here too: a file
             # named `…_research_P-….md` that carries a person record is that
             # person's profile (SPEC §13's kind slot is also a legal last given
-            # name), and SPEC §16 homes no ## Open Questions in a profile. Reading it as research pulled her whole
-            # file into the E009 scope.
+            # name), and a profile's own ## Open Questions is a plain list for
+            # relatives (SPEC §16b), never §17b question entries. Reading it as
+            # research pulled her whole file into the E009 scope.
             if rec is not None and is_person_file_kind(path, 'research', rec['meta']):
                 text = read_text_or_report(path, on_decode_error=on_decode_error)
                 if text is not None:
@@ -8327,7 +8328,7 @@ _CLAIM_ID_FIELDS = {'id', 'persons', 'roles', 'place', 'corroborates',
 # SPEC §14 / §16: the usual `##` section order.
 _SOURCE_SECTION_ORDER = ['Claims', 'Stories', 'Notes']
 _PERSON_SECTION_ORDER = ['Sources', 'Biography', 'Stories', 'Research Notes',
-                         'Friends & Family']
+                         'Open Questions', 'Friends & Family']
 
 _FMT_KEY_RE = re.compile(r'([A-Za-z_][\w-]*)\s*:(?:\s|$)')
 _FMT_FENCE_RE = re.compile(r'^\s*(```|~~~)')

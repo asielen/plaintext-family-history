@@ -5,10 +5,12 @@
  * file (data/gallery-{id}.js, window.FHA_GALLERY), written by fha site with
  * one entry per physical photo:
  *   h  the photo's own page      t  its small picture
- *   w  its web picture           b  the web picture of its back, if any
+ *   w  its web picture
  *   c  its caption               y  its year, d its decade (when dated)
  *   a  the albums it is in       n  "Front + back", "4 versions"
  *   l  where it was taken: positions in the file's `places` list
+ *   dt its date in words         v  its versions, [[label, picture], ...]
+ *   p  the people in it          pl where it was taken, each [[name, page]]
  * and `places`, the places with a page and a map position that a photo is
  * tied to: {n name, h page, la latitude, lo longitude}.
  *
@@ -23,11 +25,10 @@
  *     Pins closer than CLUSTER_PX on screen are drawn as one pin with the
  *     total. Choosing a pin shows that place's photos; a line under the
  *     map counts the photos with no known place and shows them.
- *   - the viewer: a click on a tile opens the photo large, with Previous
- *     and Next through the photos as listed, its caption, a Front and Back
- *     switch when it has a back, and "Open this photo's page". The arrow
- *     keys move, Escape closes, and focus stays inside until it closes,
- *     then returns to the tile.
+ *   - the photo pop-up (vendor/fha-popup.js): a click on a tile opens the
+ *     photo large, with Previous and Next through the photos as listed,
+ *     its caption, date, versions, people and place, and a button to its
+ *     page.
  *
  * Text from the data goes in as text nodes and attributes, never as HTML.
  * Nothing is fetched or stored. Also loadable from node (module.exports),
@@ -143,144 +144,29 @@
     return pins <= (labelAll || 12);
   }
 
-  /* What a key does in the viewer showing photo `at` of `count`:
-   * {at, close}, or null for a key it does not use. The arrows stop at the
-   * first and last photo; Escape closes. */
-  function viewerKey(at, count, key) {
-    if (key === 'Escape') return { at: at, close: true };
-    if (key === 'ArrowLeft') return { at: Math.max(0, at - 1), close: false };
-    if (key === 'ArrowRight') return { at: Math.min(count - 1, at + 1), close: false };
-    return null;
+  /* A tile's line: the caption and the year, the year left off when the
+   * caption already ends with it ("circa 1895", not "circa 1895, 1895"). */
+  function captionLine(caption, year) {
+    caption = String(caption || '').trim();
+    year = String(year || '').trim();
+    var end = caption.replace(/[^0-9A-Za-z]+$/, '');
+    var before = end.charAt(end.length - year.length - 1);
+    if (year && end.slice(-year.length) === year && !/[0-9A-Za-z]/.test(before)) {
+      return caption;
+    }
+    return [caption, year].filter(Boolean).join(', ');
   }
 
-  /* Where Tab goes from stop `i` of `n` in the viewer, so focus never
-   * leaves it while it is open: from the last to the first (and, with
-   * Shift, the first to the last); from outside the stops (the viewer
-   * itself, or the page after a click on the picture) to the first or, with
-   * Shift, the last; else -1 for the browser's own move. */
-  function trapFocus(i, n, shift) {
-    if (!n) return -1;
-    if (i < 0) return shift ? n - 1 : 0;
-    if (!shift && i === n - 1) return 0;
-    if (shift && i === 0) return n - 1;
-    return -1;
-  }
-
-  /* The photo viewer, built in `doc` (the page's document, or a stand-in
-   * for the tests). `list()` gives the photos as currently listed.
-   *
-   * The keys are heard on the whole document while it is open, so they
-   * work wherever focus is: on a button, on the viewer itself after a
-   * click on the picture, or on the page. The viewer can take focus
-   * itself (tabindex -1) and takes it on open, so opening the last photo,
-   * or the only one, never focuses a button that is about to be disabled;
-   * and a button about to be disabled hands focus to the viewer first. */
-  function viewer(list, doc) {
-    function el(tag, cls, text) {
-      var node = doc.createElement(tag);
-      if (cls) node.className = cls;
-      if (text) node.textContent = text;
-      return node;
-    }
-    var box = el('div', 'lightbox');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-modal', 'true');
-    box.setAttribute('aria-label', 'Photo viewer');
-    box.setAttribute('tabindex', '-1');
-    box.hidden = true;
-    var figure = el('figure', 'lightbox-figure');
-    var img = el('img');
-    figure.appendChild(img);
-    var caption = el('figcaption');
-    figure.appendChild(caption);
-    box.appendChild(figure);
-    var tools = el('p', 'lightbox-tools');
-    var where = el('span', 'lightbox-where');
-    var prev = el('button', 'btn', 'Previous');
-    var next = el('button', 'btn', 'Next');
-    var flip = el('button', 'btn', 'View the back');
-    var page = el('a', 'btn', "Open this photo's page");
-    var close = el('button', 'btn', 'Close');
-    [prev, next, flip, close].forEach(function (b) { b.type = 'button'; });
-    [where, prev, next, flip, page, close].forEach(function (n) {
-      tools.appendChild(n);
-      tools.appendChild(doc.createTextNode(' '));
-    });
-    box.appendChild(tools);
-    doc.body.appendChild(box);
-    var at = -1, back = false, opener = null;
-
-    function disable(button, off) {
-      if (off && doc.activeElement === button) box.focus();
-      button.disabled = off;
-    }
-    function show() {
-      var rows = list();
-      var row = rows[at];
-      if (!row) return;
-      img.src = back && row.b ? row.b : (row.w || row.t);
-      img.alt = (back ? 'Back: ' : '') + (row.c || 'Photo');
-      caption.textContent = [row.c, row.y, row.n].filter(Boolean).join(', ');
-      where.textContent = (at + 1) + ' of ' + rows.length;
-      disable(prev, at <= 0);
-      disable(next, at >= rows.length - 1);
-      if (!row.b && doc.activeElement === flip) box.focus();
-      flip.hidden = !row.b;
-      flip.textContent = back ? 'View the front' : 'View the back';
-      page.href = row.h;
-    }
-    function onKey(ev) {
-      if (box.hidden) return;
-      if (ev.key === 'Tab') {
-        // Focus stays inside the viewer while it is open.
-        var stops = Array.prototype.filter.call(
-          box.querySelectorAll('button, a[href]'),
-          function (n) { return !n.hidden && !n.disabled; });
-        var to = trapFocus(stops.indexOf(doc.activeElement), stops.length, ev.shiftKey);
-        if (to >= 0) { ev.preventDefault(); stops[to].focus(); }
-        return;
-      }
-      var move = viewerKey(at, list().length, ev.key);
-      if (!move) return;
-      ev.preventDefault();
-      if (move.close) shut();
-      else if (move.at !== at) step(move.at - at);
-    }
-    function open(i, from) {
-      at = i;
-      back = false;
-      opener = from || null;
-      box.hidden = false;
-      doc.body.classList.add('lightbox-open');
-      show();
-      box.focus();
-      doc.addEventListener('keydown', onKey);
-    }
-    function shut() {
-      box.hidden = true;
-      doc.body.classList.remove('lightbox-open');
-      doc.removeEventListener('keydown', onKey);
-      if (opener && opener.focus) opener.focus();
-    }
-    function step(d) {
-      var n = at + d;
-      if (n < 0 || n >= list().length) return;
-      at = n;
-      back = false;
-      show();
-    }
-    prev.addEventListener('click', function () { step(-1); });
-    next.addEventListener('click', function () { step(1); });
-    flip.addEventListener('click', function () { back = !back; show(); });
-    close.addEventListener('click', shut);
-    box.addEventListener('click', function (ev) { if (ev.target === box) shut(); });
-    return { open: open, box: box, state: function () { return { at: at, back: back, open: !box.hidden }; } };
+  /* One gallery row as the photo pop-up (vendor/fha-popup.js) shows it. */
+  function popupItem(row) {
+    return { h: row.h, w: row.w || row.t, c: row.c, d: row.dt || row.y,
+             v: row.v, p: row.p, l: row.pl };
   }
 
   if (typeof module === 'object' && module.exports) {
     module.exports = { galleryConfig: galleryConfig, numbered: numbered,
                        placeCounts: placeCounts, clusterPins: clusterPins,
-                       viewerKey: viewerKey, trapFocus: trapFocus, viewer: viewer,
+                       captionLine: captionLine, popupItem: popupItem,
                        labelsAll: labelsAll,
                        CLUSTER_PX: CLUSTER_PX };
     return;
@@ -307,7 +193,7 @@
     a.appendChild(img);
     li.appendChild(a);
     if (row.n) li.appendChild(el('span', 'tile-note', row.n));
-    li.appendChild(el('span', 'tile-caption', [row.c, row.y].filter(Boolean).join(', ')));
+    li.appendChild(el('span', 'tile-caption', captionLine(row.c, row.y)));
     return li;
   }
 
@@ -419,15 +305,18 @@
     }
 
     var grid = root.querySelector('[data-index-list]');
-    var light = viewer(function () { return current; }, document);
+    // A tile opens in the photo pop-up, through the photos as listed.
     grid.addEventListener('click', function (ev) {
       var a = ev.target.closest && ev.target.closest('a[data-row], .gallery-tile a');
-      if (!a || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return;
+      if (!a || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button || !window.FhaPopup) return;
       var tiles = Array.prototype.slice.call(grid.querySelectorAll('.gallery-tile a'));
       var at = tiles.indexOf(a);
       if (at < 0) return;
       ev.preventDefault();
-      light.open(at, a);
+      window.FhaPopup.open(function () { return current.map(popupItem); }, at, a, {
+        title: root.getAttribute('data-gallery-title') || '',
+        gallery: root.getAttribute('data-gallery') || ''
+      });
     });
 
     var map = mapView(root, data, index, listed);
