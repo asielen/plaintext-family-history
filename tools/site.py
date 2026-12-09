@@ -14591,8 +14591,12 @@ class _SiteBuilder:
             return
         groups: dict[str, list[dict]] = {}
         for p in data['places']:
+            # The country from the places it sits in (hierarchy or
+            # `within:`, as the Places list reads them), so a cemetery hung
+            # within its town is listed under the town's country.
+            above = self._place_where(p['id'])
             parts = [x.strip() for x in p['label'].split(',')]
-            country = parts[-1] if len(parts) > 1 and parts[-1] else ''
+            country = above[-1] if above else (parts[-1] if len(parts) > 1 and parts[-1] else '')
             groups.setdefault(country, []).append(p)
         ordered = [{'country': k or 'Other places', 'places': groups[k]}
                    for k in sorted(groups, key=lambda k: (k == '', fold_accents(k).lower()))]
@@ -20814,7 +20818,19 @@ class _SiteBuilder:
         value = self._strip_place_words(value, lid)
         if at and not re.search(re.escape(re.sub(r'<[^>]+>', '', at)), re.sub(r'<[^>]+>', '', value)):
             value += f' {prep} {at}'
-        rest = [p for p in shown if p != opened]
+        rest = []
+        for p in shown:
+            if p == opened:
+                continue
+            # A name the sentence already says ("Baptism of Amos Calwell")
+            # is linked where it stands, not said again in front.
+            for name in sorted(self._names_written(p), key=len, reverse=True):
+                m = re.search(rf'(?<![\w>]){re.escape(_escape(name))}(?![\w<])(?![^<]*</a>)', value)
+                if name and m:
+                    value = value[:m.start()] + link(p) + value[m.end():]
+                    break
+            else:
+                rest.append(p)
         if opened is None and rest:
             if lower_start:
                 value = value[:1].lower() + value[1:]
@@ -26000,7 +26016,9 @@ class _SiteBuilder:
         for r in rows:
             lid = _href_id(r['href'])
             meta = self.place_meta.get(lid)
-            if meta is None:
+            # A pin is a place the family was: a country or a state with no
+            # one recorded at it itself would read "Canada 0".
+            if meta is None or not r['people']:
                 continue
             pins.append({'name': r['name'], 'href': r['href'], 'count': r['people'],
                          'lat': meta['lat'], 'lon': meta['lon']})

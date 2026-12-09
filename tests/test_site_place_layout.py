@@ -515,7 +515,7 @@ class TimelineLineTests(unittest.TestCase):
 
     def test_an_events_line_cites_a_withheld_member_record_as_restricted(self):
         records = _section(self.page, 'records')
-        restricted = re.search(r'<li class="rrow no-pic" id="fn-(\d+)">.*?<span class="redacted">',
+        restricted = re.search(r'<li class="rrow is-withheld" id="fn-(\d+)">.*?<span class="redacted">',
                                records, re.S).group(1)
         self.assertIn(f'href="#fn-{restricted}"', self._line('Funeral of James Robert Bradford'))
 

@@ -225,7 +225,7 @@
   <ul class="rrows">
     {%- for r in place.records %}
     {%- if r.plain %}
-    <li class="rrow no-pic" id="{{ r.id }}"><span class="rrow-date"><span class="rrow-num">{{ r.num }}</span></span><span class="rrow-main">{{ r.plain }}</span></li>
+    <li class="rrow is-withheld" id="{{ r.id }}"><span class="rrow-pic" aria-hidden="true"></span><span class="rrow-date"><span class="rrow-num">{{ r.num }}</span></span><span class="rrow-main">{{ r.plain }}</span></li>
     {%- else %}
     {{ parts.record_row(r) }}
     {%- endif %}

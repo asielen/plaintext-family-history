@@ -603,21 +603,6 @@ ul.index-rows li { margin: 0; }
 h2.index-letter { font-size: var(--text-xl); margin: var(--space-5) 0 var(--space-1); }
 .index-surnames { columns: 2 18rem; column-gap: var(--space-6); max-width: none; }
 .index-surnames li { break-inside: avoid; }
-ul.place-tree, ul.place-tree ul { list-style: none; padding-left: 0; margin: 0; }
-ul.place-tree ul { padding-left: var(--space-5); }
-ul.place-tree { border-top: var(--rule-heavy); max-width: 60rem; }
-ul.place-tree li { padding: 0.3em 0; border-bottom: 1px solid var(--rule); }
-ul.place-tree li:last-child { border-bottom: none; }
-ul.place-tree summary { cursor: pointer; }
-ul.place-tree .ct { color: var(--muted); font-size: var(--text-sm); }
-.place-heading { font-weight: 700; }
-/* The Places index's second list: every place under what it is (its kind:). */
-.place-kinds { margin-top: var(--space-6); }
-.place-kinds h3 { font-size: var(--text-lg); margin: var(--space-5) 0 var(--space-1); }
-ul.place-kind-list { list-style: none; padding-left: 0; margin: 0; border-top: var(--rule-heavy); max-width: 60rem; }
-ul.place-kind-list li { padding: 0.3em 0; border-bottom: 1px solid var(--rule); }
-ul.place-kind-list li:last-child { border-bottom: none; }
-ul.place-kind-list .where, ul.place-kind-list .ct { color: var(--muted); font-size: var(--text-sm); }
 /* On a phone the year goes above the entry, and the entry takes the whole
    width (stretch), so a long title wraps inside the line instead of
    widening it past the screen. */
@@ -2218,12 +2203,15 @@ a.ctl:hover { border-color: var(--ink); }
 /* The wide drawn map across the top of a list (drawn_map with wide): the
    short wide layout on a box 40rem and up, the ordinary ones below. */
 .drawn-map.dm-wide { max-width: none; }
-.dm-xl { display: none; }
-@container (min-width: 40rem) { .dm-wide .dm-sm, .dm-wide .dm-lg { display: none; } .dm-wide .dm-xl { display: block; } }
+.dm-wide .dm-svg.dm-xl { display: none; }
+@container (min-width: 40rem) { .dm-wide .dm-svg.dm-sm, .dm-wide .dm-svg.dm-lg { display: none; }
+                                .dm-wide .dm-svg.dm-xl { display: block; } }
 
 /* A place row's own photo: a rounded square, not a round face. */
 .prow-face.is-pic { border-radius: var(--radius-md); }
-.place-rows .prow-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 40rem) {
+  .place-rows .prow-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 
 /* A place page's head (plan W3): Key facts at the left; at the right the
    map as tall as the facts and, under it, the place elsewhere. */
@@ -2286,9 +2274,15 @@ a.ctl:hover { border-color: var(--ink); }
 .map-journey-picker .ctl-picker { width: 18rem; }
 .combo-option:has(.combo-face) { display: flex; align-items: center; gap: var(--space-2); }
 .combo-face { flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%; object-fit: cover; background: var(--surface-sunken); }
+.map-panel h2 { font-size: 1.35rem; line-height: 1.2; }
 .map-panel h3 { font-size: var(--text-sm); margin: var(--space-3) 0 var(--space-1); }
 .map-busiest { list-style: none; padding: 0; margin: 0; }
-.map-busiest .map-follow, .map-panel p > .map-follow:first-child { margin-left: 0; }
+/* In the summary a name is a link-like button that opens that pin or line. */
+.map-busiest .map-follow, .map-panel p > .map-follow:first-child {
+  margin: 0; padding: 0; border: 0; background: none; font: inherit; color: var(--link); cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--rule-strong); text-underline-offset: 0.15em; }
+.map-busiest .map-follow:hover, .map-panel p > .map-follow:first-child:hover { text-decoration-color: currentColor; }
+.map-busiest li { margin: var(--space-1) 0; }
 .map-rows { margin-bottom: var(--space-5); }
 .map-moves { margin: var(--space-5) 0; }
 .map-moves > summary { cursor: pointer; font-weight: 700; }
