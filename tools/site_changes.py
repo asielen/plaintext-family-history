@@ -53,8 +53,10 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     `_SWARM_CAP`, when the change was a rename that kept their records);
     every person page when a family tie, the home person, an Ancestry tree
     number or `notes/research-log.md` changed;
-  - source pages: the changed sources, and every source whose claims or
-    `people:` name one of the people reached;
+  - source pages: the changed sources, every source whose claims or
+    `people:` name one of the people reached, and the records their pages
+    name (the ones before and after in date order, at the same place and
+    time, of the same event: `source_page_neighbours`);
   - place pages: the places of those claims, before and after, a changed
     place, every place inside it (and their claims' people and sources) and
     every place above (`within:`); every place page when a story changed;
@@ -68,6 +70,9 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
   - `kin`: the people whose relationship to the home person now reads
     differently; the source pages that name them keep the old wording (`*`
     when the home person or their name changed);
+  - `related`: a source page that might list a changed record under "Related
+    sources" (a record of the same event, or with a fact at the same small
+    place); it keeps its old rows, and `fha lint` counts them;
   - `privacy`: every record a privacy decision changed for, `*` for a
     changed photo catalog (face tags, share marks) or fha.yaml (what is
     shared). Pages that must go are deleted at once; the pages that named
@@ -303,6 +308,8 @@ def record_reach(builder) -> dict:
         places.setdefault(normalize_id(str(sid)), set()).add(lid)
     sources = {sid: [sorted(people.get(sid, ())), sorted(places.get(sid, ()))]
                for sid in set(people) | set(places)}
+    steps = {sid: [other or '' for other in builder.source_step_ids(sid)]
+             for sid in builder.source_pages if builder.source_step_ids(sid) != (None, None)}
     records: dict[str, str] = {}
     for rid, path in conn.execute('SELECT id, path FROM persons'):
         if path:
@@ -355,7 +362,7 @@ def record_reach(builder) -> dict:
             unit = f'l:{lid}' if lid else None
         if unit:
             cited.setdefault(normalize_id(str(token)), set()).add(unit)
-    return {'sources': sources, 'records': records, 'attached': attached,
+    return {'sources': sources, 'steps': steps, 'records': records, 'attached': attached,
             'generated': sorted(generated), 'events': events,
             'cited_by': {rid: sorted(keys) for rid, keys in cited.items()},
             'questions': {rel: sorted(pids) for rel, pids in builder.question_refs.items()}}
@@ -536,6 +543,38 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
                       places=places, events=events,
                       all_people=all_people, all_places=all_places, units=units)
+    # A source page ends with the records before and after it in date order:
+    # a changed record's own neighbours, where it stood and where it stands
+    # now, are rebuilt with it. The pages that might list it under "Related
+    # sources" are not (that would be every record of a place or period):
+    # they are noted for the next full build.
+    steps = old_reach.get('steps') or {}
+    # Who listed a record last build (each page's own list of related
+    # records, kept in the build record): a page must not keep a link to a
+    # record that is gone or that a shared build now withholds, so those
+    # pages are rebuilt at once; for any other change the count or title
+    # they show may be stale, which waits for the next full build.
+    listed_by: dict[str, set[str]] = {}
+    for key, rec in units.items():
+        if key.startswith('s:'):
+            for other in rec.get('related') or ():
+                listed_by.setdefault(other, set()).add(key[2:])
+    for sid in sorted(sources):
+        for other in (*steps.get(sid, ()), *builder.source_step_ids(sid)):
+            if other and other in builder.source_pages:
+                rebuild.add(f's:{other}')
+        gone = (sid not in builder.source_pages
+                or (not builder.linked and sid in builder._sources_naming_living))
+        for lister in sorted(set(listed_by.get(sid, ())) - {sid}):
+            if lister not in builder.source_pages:
+                continue
+            if gone:
+                rebuild.add(f's:{lister}')
+            elif f's:{lister}' not in rebuild:
+                deferred.append((lister, 'related'))
+        if sid in builder.source_pages:
+            deferred += [(other, 'related') for other in sorted(builder.sources_that_may_list(sid))
+                         if f's:{other}' not in rebuild]
     # Prose that links a record by name or ID ([[p-…]]) shows its name, or
     # stops linking when its page goes.
     cited = {**(old_reach.get('cited_by') or {})}
@@ -823,6 +862,9 @@ def finish_build(archive_root: Path, out_dir: Path, *, mode: str, deferred) -> l
     if count:
         lines.append(f'{count} record(s) changed in ways this quick build left for the next '
                      'full build; run `fha site` to bring every page up to date.')
+    if any(reason == 'related' for _e, reason in entries):
+        lines.append('"Related sources" on some record pages may be out of date until the next '
+                     'full build (`fha site`).')
     if any(reason == 'kin' for _e, reason in entries):
         lines.append('Relationship wording on some pages may be out of date until the next '
                      'full build (`fha site`).')
@@ -952,6 +994,9 @@ def pending_pages(archive_root: Path, out_dir: Path, conn) -> set[str] | None:
     for entry, reason in entries:
         if entry == '*' or reason == 'unknown':
             return None
+        if reason == 'related':
+            files.add(f'sources/{normalize_id(entry)}.html')
+            continue
         if reason == 'kin':
             for (sid,) in conn.execute(
                     'SELECT DISTINCT c.source_id FROM claims c JOIN claim_persons cp '

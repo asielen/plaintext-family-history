@@ -223,7 +223,7 @@ class SharedSitePagesTests(_Built):
         page = self.page(f'sources/{BIBLE}.html')
         self.assertNotIn(PRIVATE, page)
         # marriage, two births, residence, death and burial at the house
-        self.assertEqual(len(re.findall('<td>' + FAIRVIEW_LINK + '</td>', page)), 6)
+        self.assertEqual(len(re.findall('say-detail">(?:[^<]|<(?!/span))*?' + FAIRVIEW_LINK, page)), 6)
 
     def test_source_page_key_facts_name_the_town_once(self) -> None:
         # Five claims at the house and one spelled out to it: the record's

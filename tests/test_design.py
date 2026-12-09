@@ -267,9 +267,6 @@ class ClaimsTableDateTests(unittest.TestCase):
         self.assertRegex(rule, r'white-space:\s*normal')
 
     def test_the_claims_and_children_tables_mark_their_date_column(self):
-        source = (TEMPLATES / 'source.html').read_text(encoding='utf-8')
-        self.assertIn('<td class="date-cell">{{ c.date }}</td>', source)
-        self.assertIn('<th class="date-cell">Date</th>', source)
         family = (TEMPLATES / 'family.html').read_text(encoding='utf-8')
         self.assertIn('<td class="date-cell">{{ c.years }}</td>', family)
 

@@ -678,15 +678,44 @@ class TestChangedBuildBigRecord(_ArchiveCase):
 
 
 class TestChangedBuildKinship(_ArchiveCase):
-    """Source pages say how each person named is related to the home person."""
+    """A census household table says how each person in it is related to the
+    home person; the other source pages say only the part a person plays."""
+
+    def prepare_archive(self) -> None:
+        text = """---
+id: s-ce19200001
+title: 1965 census, Bradford household
+source_type: census
+source_date: 1965
+source_class: original
+citation: A made-up census page.
+people:
+  - "[[p-2b3c4d5e6f|James Robert Bradford]]"
+---
+
+## Claims
+```yaml
+```
+
+## Household
+```yaml
+columns: [Name, Relation]
+rows:
+  - person: "[[p-2b3c4d5e6f|James Robert Bradford]]"
+    answers: ["Bradford, James", Son]
+```
+"""
+        path = self.root / 'sources' / 'census' / '1965-census-bradford-household_s-ce19200001.md'
+        path.write_text(text, encoding='utf-8', newline='\n')
 
     def test_family_tie_rejected(self) -> None:
         """Every person page is rebuilt; the source pages that print a
-        changed relationship (here `s-fd4567890e`'s "great-great-grandson")
+        changed relationship (here the household table of a 1965 census,
+        `s-ce19200001`)
         are noted for the next full build, which brings them up to date."""
         self.edit('sources/other/hartley-family-notes_s-fa1234567b.md',
-                  '    - "[[p-8h9jkambne|Harriet Frances Webb]]"\n  status: accepted',
-                  '    - "[[p-8h9jkambne|Harriet Frances Webb]]"\n  status: rejected')
+                  '    - "[[p-cd795c61e0|Margaret A. Cole]]"\n  status: accepted',
+                  '    - "[[p-cd795c61e0|Margaret A. Cole]]"\n  status: rejected')
         result = self.changed_build()
         self.assert_targeted(result)
         self.assertTrue({f'p:{p}' for p in ('p-de957bcda1', 'p-2b3c4d5e6f')}
@@ -697,10 +726,138 @@ class TestChangedBuildKinship(_ArchiveCase):
         self.assert_matches_full_but_pending()
         want = full_build_files(site, self.root, self.out)
         got = site_files(self.out)
-        self.assertNotEqual(got['sources/s-fd4567890e.html'], want['sources/s-fd4567890e.html'])
+        # A census household table prints how each person is related to the
+        # home person, so the 1965 census (naming James, whose words changed,
+        # and none of the changed record's people) keeps the old wording
+        # until a full build.
+        self.assertNotEqual(got['sources/s-ce19200001.html'], want['sources/s-ce19200001.html'])
         self.assertEqual([k for k in got if k.startswith('persons/') and got[k] != want[k]], [])
         self.full_build()
         self.assert_matches_full()
+
+
+class TestChangedBuildRelatedSources(_ArchiveCase):
+    """A source page names the records before and after it in date order
+    and some related ones. A quick build rebuilds the changed record's page
+    and the pages that sat next to it, before and after the edit; pages that
+    only might list it as related wait for a full build, and say so."""
+
+    HUNTERS = 'sources/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p.md'
+    SID = 's-ge9ac9h64p'
+
+    def steps(self) -> set[str]:
+        """The records the changed one's own page links to, before and after."""
+        page = (self.out / 'sources' / f'{self.SID}.html').read_text(encoding='utf-8')
+        return set(re.findall(r'rel="(?:prev|next)" href="(s-[0-9a-z]+)\.html"', page))
+
+    def test_a_moved_record_rebuilds_its_old_and_new_neighbours_only(self) -> None:
+        old = self.steps()
+        self.assertTrue(old)
+        self.edit(self.HUNTERS, "source_date: '1883-12-20'", "source_date: '1960-01-01'")
+        result = self.changed_build()
+        new = self.steps()
+        self.assertNotEqual(old, new)
+        for sid in old | new | {self.SID}:
+            self.assertIn(f's:{sid}', result['rebuilt'])
+        self.assert_matches_full_but_pending_or_exact()
+
+    def assert_matches_full_but_pending_or_exact(self) -> None:
+        want = full_build_files(site, self.root, self.out)
+        got = site_files(self.out)
+        stale = {k for k in got if k.startswith('sources/') and got[k] != want[k]}
+        waiting = {f'sources/{e}.html' for e, reason in self.pending() if reason == 'related'}
+        self.assertLessEqual(stale, waiting, stale - waiting)
+
+    def test_a_page_that_may_list_a_changed_record_is_noted_not_rebuilt(self) -> None:
+        self.edit(self.HUNTERS, 'title: ', 'title: A new title, ')
+        result = self.changed_build()
+        self.assertIn(f's:{self.SID}', result['rebuilt'])
+        self.assert_matches_full_but_pending_or_exact()
+        site_changes_pending = [e for e, reason in self.pending() if reason == 'related']
+        self.assertTrue(all(e.startswith('s-') for e in site_changes_pending))
+        self.assertFalse(any(f's:{e}' in result['rebuilt'] for e in site_changes_pending))
+
+    def test_editing_a_record_no_page_lists_does_not_stop_the_build(self) -> None:
+        """A record that is in no page's Related sources (and no neighbour's
+        Earlier or Later) is the common case: the quick build must still
+        rebuild its page, not stop on the empty list."""
+        pages = {p.stem: p.read_text(encoding='utf-8')
+                 for p in (self.out / 'sources').glob('s-*.html')}
+        related = {sid: ''.join(re.findall(
+            r'<section class="source-related".*?</section>', text, re.S))
+            for sid, text in pages.items()}
+        unlisted = [sid for sid in sorted(pages)
+                    if not any(f'{sid}.html' in text
+                               for other, text in related.items() if other != sid)]
+        self.assertTrue(unlisted, 'the example archive has a record nobody links')
+        sid = unlisted[0]
+        path = next(self.root.glob(f'sources/**/*_{sid}.md'))
+        rel = path.relative_to(self.root).as_posix()
+        self.edit(rel, 'title: ', 'title: A new title, ')
+        result = self.changed_build()
+        self.assertIn(f's:{sid}', result['rebuilt'])
+
+
+class TestChangedBuildGoneRelated(_ArchiveCase):
+    """Two records of one household name each other under Related sources.
+    When one goes, the other must not keep a link to it."""
+
+    CLAIM = '''- value: Hartley household in {year}
+  id: c-cc0000000{n}
+  type: residence
+  persons:
+    - "[[p-de957bcda1|Thomas Edward Hartley]]"
+  date: "{year}"
+  status: accepted
+  reviewed: 2026-06-14
+  reviewed_by: human
+  roles:
+    head: p-de957bcda1
+'''
+    HEAD = '''---
+id: s-cc0000000{n}
+title: {year} census, Hartley
+source_type: census
+source_date: {year}
+source_class: original
+citation: A made-up page.
+---
+
+## Claims
+```yaml
+{claim}```
+'''
+
+    def prepare_archive(self) -> None:
+        for n, year in ((1, 1930), (2, 1931)):
+            text = self.HEAD.format(n=n, year=year, claim=self.CLAIM.format(year=year, n=n))
+            path = self.root / 'sources' / 'census' / f'{year}-census-hartley_s-cc0000000{n}.md'
+            path.write_text(text, encoding='utf-8', newline='\n')
+
+    def page(self, sid: str) -> str:
+        return (self.out / 'sources' / f'{sid}.html').read_text(encoding='utf-8')
+
+    def test_a_deleted_record_leaves_no_link_on_the_page_that_listed_it(self) -> None:
+        self.assertIn('s-cc00000001.html', self.page('s-cc00000002'))
+        (self.root / 'sources' / 'census' / '1930-census-hartley_s-cc00000001.md').unlink()
+        result = self.changed_build()
+        self.assertNotIn('s:s-cc00000001', result['rebuilt'])
+        self.assertIn('s:s-cc00000002', result['rebuilt'])
+        self.assertFalse((self.out / 'sources' / 's-cc00000001.html').exists())
+        self.assertNotIn('s-cc00000001.html', self.page('s-cc00000002'))
+
+    def test_a_record_that_stays_but_changes_notes_the_page_that_lists_it(self) -> None:
+        self.edit('sources/census/1930-census-hartley_s-cc00000001.md',
+                  'title: 1930 census, Hartley', 'title: 1930 census, Hartley household')
+        result = self.changed_build()
+        self.assertIn('s:s-cc00000001', result['rebuilt'])
+        want = full_build_files(site, self.root, self.out)
+        got = site_files(self.out)
+        # The page that lists it is either rebuilt now (it is the next record
+        # in date order) or noted as waiting for a full build; never silent.
+        waiting = {e for e, reason in self.pending() if reason == 'related'}
+        if got['sources/s-cc00000002.html'] != want['sources/s-cc00000002.html']:
+            self.assertIn('s-cc00000002', waiting)
 
 
 class TestChangedBuildPictureBack(_ArchiveCase):

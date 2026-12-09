@@ -394,6 +394,7 @@ import contextlib
 import datetime
 import functools
 import hashlib
+import bisect
 import html
 import io
 import json
@@ -409,6 +410,7 @@ import tempfile
 import time
 import unicodedata
 import warnings
+import zlib
 from collections import deque
 from pathlib import Path
 from typing import NamedTuple
@@ -590,6 +592,8 @@ from _lib import (
     link_field_refs,
     link_parts,
     resolve_typed_ref,
+    SOCIAL_TIE_SUBTYPES,
+    yaml_list_link_text,
     strip_link_wrapper,
     same_name_key,
     strip_unaccepted_drafts,
@@ -7137,6 +7141,12 @@ def _search_year(value) -> str:
     return m.group(1) if m else ''
 
 
+def _year_of(value) -> int | None:
+    """The year at the front of an ISO date as a number, or None."""
+    year = _search_year(value)
+    return int(year) if year else None
+
+
 # - the optional statistics page (`site: statistics: true`, TOOLING §12) -
 
 # Fewer people than this and a figure is not worth printing: one long life
@@ -7592,25 +7602,27 @@ def _reliability_words(source_class: str | None, information: set[str]) -> str:
 def _record_kind_words(source_class: str | None, information: set[str]) -> str:
     """The same two facts as `_reliability_words`, for a relative on the
     shared site, who does not know "secondhand information": what kind of
-    record it is and who gave what it says. "The original record. What it
-    says came from people who were there."; empty when neither is known."""
-    kind = {'original': 'The original record.',
-            'derivative': 'A copy or index of the original record.',
-            # An interview, a memoir or a compiled family history: the line
+    record it is and who gave what it says, on one line for the "Kind of
+    record" fact. "Original record · told by people who were there";
+    empty when neither is known."""
+    kind = {'original': 'Original record',
+            'derivative': 'Copy or index of the original',
+            # An interview, a memoir or a compiled family history: the part
             # after says whether the teller saw it, so this one does not.
-            'authored': "Someone's own account."
+            'authored': "Someone's own account"
             }.get(str(source_class or '').strip().lower(), '')
     known = {i for i in information if i in ('primary', 'secondary')}
     if known == {'primary'}:
-        info = 'What it says came from people who were there.'
+        info = 'told by people who were there'
     elif known == {'secondary'}:
-        info = 'What it says came from people who heard it from others.'
+        info = 'told by people who heard it from others'
     elif known:
-        info = ('Some of what it says came from people who were there, '
-                'some from people who heard it from others.')
+        info = 'some told by people who were there, some heard from others'
     else:
         info = ''
-    return ' '.join(w for w in (kind, info) if w)
+    if kind and info:
+        return f'{kind} · {info}'
+    return kind or (info[:1].upper() + info[1:])
 
 
 _CSS_BUILT_NOTE = '/* Built from design/styles.css, which has the notes on every rule. */\n'
@@ -7663,13 +7675,34 @@ def _css_without_comments(css: str) -> str:
 
 # What a claim supports, as the "What this record says" table names it.
 _CLAIM_SUPPORTS = {'relationship': 'Family tie', 'note': 'Note', 'event': 'Event'}
+# What a relationship claim of a non-family nature (SPEC §8.2) supports, in
+# the claim's own word: "Membership", never "Family tie".
+_NON_KIN_NATURE_WORDS = {
+    'member-of': 'Membership', 'employer': 'Employer', 'employee': 'Employee',
+    'enslaver': 'Enslaver', 'enslaved-by': 'Enslaved by',
+}
+
+
+def _claim_supports_word(claim_type, subtype) -> str:
+    """The bold word a claim row gives for what it supports: its type in
+    words ("Birth"), and for a relationship the nature when it is not a
+    family one ("Associate", "Membership"), so only a family tie reads
+    "Family tie"."""
+    nature = str(subtype or '').strip().lower()
+    if claim_type == 'relationship':
+        if nature in SOCIAL_TIE_SUBTYPES:
+            return nature.capitalize()
+        if nature in _NON_KIN_NATURE_WORDS:
+            return _NON_KIN_NATURE_WORDS[nature]
+    return _CLAIM_SUPPORTS.get(claim_type, _source_type_label(claim_type))
+
 
 # How a claim compares with the conclusion on the person's page, as the
 # claims table marks it: the mark, and the words a screen reader and the
 # legend say for it. Worst first when a claim is about several people.
 _CLAIM_MARKS = {
-    'conflicts': ('⚠', 'conflicts with the person\'s page'),
-    'less': ('~', 'agrees, but says less than the person\'s page'),
+    'conflicts': ('⚠', 'differs from the person\'s page'),
+    'less': ('~', 'agrees, but less exact than the person\'s page'),
     'agrees': ('✓', 'agrees with the person\'s page'),
 }
 _CLAIM_MARK_RANK = {'': 0, 'agrees': 1, 'less': 2, 'conflicts': 3}
@@ -8679,6 +8712,14 @@ class _SiteBuilder:
         self._index_entries: dict | None = None   # `_search_entries`, once per build
         # How many claims each source page shows, for the Sources index's
         # record cards (filled as source pages are built, before the index).
+        # What each source page leaves for the related records drawn after
+        # every page is built, and the lists they are found in
+        # (`_note_related_sources`, `_source_step`).
+        self._related_pending: dict[str, list[tuple[str, str]]] = {}
+        self._held_pages: dict[Path, bytes] = {}
+        self._related_chosen: dict[str, list[str]] = {}
+        self._facts_by_place: dict[str, list] | None = None
+        self._source_dated: list[tuple] | None = None
         self._source_claim_counts: dict[str, int] = {}
         # And how many of them differ from a person's page (the red mark on
         # a record row), filled at the same time.
@@ -11321,7 +11362,7 @@ class _SiteBuilder:
         shown_rows: list[sqlite3.Row] = []   # the index rows of the claims the page shows
         for c in self.conn.execute(
             'SELECT id, type, value, date_edtf, place_id, place_text, status, confidence, '
-            'reviewed, anchor, information, date_min, date_max, '
+            'reviewed, anchor, information, date_min, date_max, subtype, '
             'COALESCE(negated, 0) AS negated FROM claims c '
             f'WHERE source_id = ? {status_filter} {living_filter} ORDER BY '
             f"{claim_date_order_sql('c')}",
@@ -11338,6 +11379,12 @@ class _SiteBuilder:
             # the son is not listed, linked or labelled, and the claim's
             # wording, which names him, gives way to the people it is about.
             shown_people = self._shown_claim_people(c['id'])
+            # Someone the tree has no record for is not named in a cell: an
+            # id means nothing to a reader (the People named list has the
+            # name, when the record gives one). The workbench keeps its
+            # "+" to start their record.
+            shown_people = [pid for pid in shown_people
+                            if pid in self.person_meta or self.workbench]
             persons_html = ', '.join(self._person_link(pid, page_dir) for pid in shown_people)
             # Whose fact it is, among the people the page may name: the
             # page it is used on, and the page its mark is read against.
@@ -11353,13 +11400,23 @@ class _SiteBuilder:
             value = self._markup(self._value_html(c['value'], page_dir))
             if not self.linked and self._claim_unworded(c['id']):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
+            # The line's own date and place, under the sentence, only where
+            # the sentence does not already say them.
+            said = html.unescape(re.sub(r'<[^>]+>', '', str(value))).casefold()
+            place_label = self._place_label(*self._shared_place(c['place_text'], c['place_id']))
+            plain_date = (_humanize_edtf(c['date_edtf']) if c['date_edtf'] and not self.linked
+                          else str(c['date_edtf'] or '')).casefold()
+            place_head = (claim_place_parts(place_label) or ('',))[0]
             claims.append({
+                'show_date': bool(plain_date) and plain_date not in said,
+                'show_place': bool(place_head) and place_head not in said,
+                'instead': self._claim_instead(c, pairs, about, page_dir),
                 'type': c['type'],
                 # The row's anchor, which a person page's record number links
                 # to, and the way back to the Key fact it came from (#705).
                 'row_id': self._claim_row_anchor(c['id']),
                 'back_html': self._row_back_html(c, about, page_dir),
-                'supports': _CLAIM_SUPPORTS.get(c['type'], _source_type_label(c['type'])),
+                'supports': _claim_supports_word(c['type'], c['subtype']),
                 'mark': self._claim_mark(c, pairs, about),
                 'used_on_html': self._markup(', '.join(self._person_link(pid, page_dir)
                                                        for pid in about)),
@@ -11399,6 +11456,9 @@ class _SiteBuilder:
         recordings = self.recording_files.get(sid, [])
         for claim, anchor in zip(claims, anchors):
             claim['play'] = self._play_link(anchor, recordings) if recordings else None
+        # What differs from a person's page comes first, saying what the page
+        # has instead; the rest keep their order.
+        claims.sort(key=lambda c: c['mark'] != 'conflicts')
 
         # Key facts: the places the shown claims put people at, each once,
         # linked as everywhere else. A shared build names a restricted place
@@ -11406,6 +11466,7 @@ class _SiteBuilder:
         # that parent, so two private addresses in one town read "Fairview".
         places: list = []
         seen_places: set = set()
+        place_parts: list[tuple] = []
         for c in shown_rows:
             text, lid = self._shared_place(c['place_text'], c['place_id'])
             key = (lid or '', '' if lid else (text or '').strip())
@@ -11413,6 +11474,13 @@ class _SiteBuilder:
                 continue
             seen_places.add(key)
             places.append(self._place_html(text, lid, page_dir))
+            place_parts.append(claim_place_parts(self._place_label(text, lid)))
+        # The most exact place only: "New York" is left out when another
+        # fact of the record is at "Easton, Washington County, New York".
+        places = [p for i, p in enumerate(places)
+                  if not any(j != i and len(o) > len(place_parts[i]) and place_parts[i]
+                             and o[len(o) - len(place_parts[i]):] == place_parts[i]
+                             for j, o in enumerate(place_parts))]
         source_type = row['source_type'] or ''
         transcript, translation = self._source_texts(sid)
         transcript = self._source_text_view(transcript, scans, files, recordings)
@@ -11434,7 +11502,7 @@ class _SiteBuilder:
             'reliability': (_reliability_words if self.linked else _record_kind_words)(
                 row['source_class'],
                 {str(c['information'] or '').strip().lower() for c in shown_rows}),
-            'reliability_label': 'Reliability' if self.linked else 'About this record',
+            'reliability_label': 'Reliability' if self.linked else 'Kind of record',
             'places': [self._markup(str(p)) for p in places],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': files,
             # The scans, largest first on the page: the record's main image,
@@ -11447,7 +11515,11 @@ class _SiteBuilder:
             'marks': {k: {'sign': v[0], 'words': v[1]} for k, v in _CLAIM_MARKS.items()},
             'marks_used': [k for k in _CLAIM_MARKS if any(c['mark'] == k for c in claims)],
             'people_named': self._source_people_named(sid, shown_rows, page_dir),
-            'related': self._related_sources(sid, row, shown_rows, page_dir),
+            # The related records and the neighbours in date order are
+            # drawn once every record's page is known (`_fill_related_sources`),
+            # since their rows count other records' facts.
+            'related': self._note_related_sources(sid, row, shown_rows),
+            'step': self._source_step(sid, row, page_dir),
             'transcript': transcript, 'translation': translation, 'language': language,
             'text_dir': _text_direction(language),
             # The weddings and funerals this record tells of, each linking its
@@ -11498,8 +11570,8 @@ class _SiteBuilder:
         baptism, burial or marriage the one accepted claim its Key facts pick
         (`_person_picked_vitals`), compared by `fha compare`'s own rule
         (`_lib.same_fact_records_disagree`), so the page and the tool never
-        disagree about a conflict. Any other accepted claim is itself a line
-        on the person's timeline, so it agrees. Only accepted claims about
+        disagree about a conflict. Any other claim (a residence, an
+        occupation, a note) is compared with nothing, so it has no mark. Only accepted claims about
         a person with a page are marked; a confirmed absence never is."""
         if c['status'] != 'accepted' or c['negated']:
             return ''
@@ -11515,7 +11587,7 @@ class _SiteBuilder:
     def _mark_against_page(self, c, pairs, pid: str) -> str:
         """`_claim_mark` for one person (see there)."""
         if c['type'] not in ('birth', 'death', 'baptism', 'burial', 'marriage'):
-            return 'agrees'
+            return ''
         cache = self.__dict__.setdefault('_picked_vitals_cache', {})
         if pid not in cache:
             cache[pid] = self._person_picked_vitals(pid)
@@ -11541,6 +11613,25 @@ class _SiteBuilder:
             return 'conflicts'
         return 'less' if self._says_less(mine, page) else 'agrees'
 
+    def _claim_instead(self, c, pairs, about: list[str], page_dir: Path) -> dict | None:
+        """For a claim that differs from a person's page, what that page has
+        instead: {'who': a link to the person, 'date', 'place'}, read from the
+        same accepted record the page's Key facts pick (`_person_picked_vitals`),
+        so the two pages never say different things. None for a claim that
+        does not differ, or when the record the page picked says no date and
+        no place to give."""
+        if c['status'] != 'accepted' or c['negated']:
+            return None
+        for pid in about:
+            if pid not in self.person_pages or self._mark_against_page(c, pairs, pid) != 'conflicts':
+                continue
+            picked = self.__dict__['_picked_vitals_cache'][pid][c['type']]
+            date = self._date_html(picked['date_edtf'])
+            place = self._place_html(picked['place_text'], picked['place_id'], page_dir)
+            return {'who': self._markup(self._person_link(pid, page_dir)),
+                    'date': date, 'place': place}
+        return None
+
     def _says_less(self, mine: dict, page: dict) -> bool:
         """Does a record that agrees with the page's conclusion say less: a
         wider date ("about 1840" against 3 March 1840), no date or place
@@ -11560,29 +11651,78 @@ class _SiteBuilder:
             return len(claim_place_parts(mine['place_text'])) < len(claim_place_parts(page['place_text']))
         return False
 
+    def _source_listed_names(self, sid: str) -> list[tuple[str, str, str]]:
+        """What the record's own `people:` list says about each entry, in
+        the order written: (id, name, kind) where kind is 'known' (an id or a
+        name the index resolves to a person), 'ghost' (an id with no record,
+        `name` its link text, maybe empty) or 'name' (words that resolve to
+        nothing, listed as written). A link to a place or anything else that
+        is not a person is left out."""
+        row = self.source_meta.get(sid)
+        if row is None:
+            return []
+        try:
+            meta = parse_frontmatter_strict(
+                (self.archive_root / row['path']).read_text(encoding='utf-8-sig')) or {}
+        except (OSError, UnicodeDecodeError):
+            return []
+        value = meta.get('people')
+        items = value if isinstance(value, list) else ([value] if value else [])
+        out: list[tuple[str, str, str]] = []
+        for item in items:
+            text = (yaml_list_link_text(item) if isinstance(item, list) else str(item)).strip()
+            wrapped = re.fullmatch(r'\[\[(.*?)\]\]', text, re.S)
+            inner = wrapped.group(1) if wrapped else text
+            target, _, shown = inner.partition('|')
+            target = target.split('#', 1)[0].strip()
+            shown = shown.strip()
+            if not target:
+                continue
+            pid = resolve_typed_ref(target, self.alias_map, want='P')
+            pid = normalize_id(pid) if pid else ''
+            if pid in self.person_meta:
+                out.append((pid, '', 'known'))
+            elif pid:
+                out.append((pid, shown, 'ghost'))
+            elif id_type_of(target):
+                pass    # a link to a place or other record, not a person
+            elif not resolve_typed_ref(target, self.alias_map):
+                out.append(('', shown or target, 'name'))
+        return out
+
     def _source_people_named(self, sid: str, shown_rows: list, page_dir: Path) -> list[dict]:
         """"People named" on a source page: everyone the shown claims name
         and everyone in the record's `people:` list, in that order, each
         once, with their part in the record in plain words (head of
-        household, witness) and how they are related to the home person,
-        else "Not in the tree yet" when they have no page.
+        household, witness), never how they are kin to anyone.
 
-        On a shared build only people the page may name are listed
-        (`_shown_claim_people`, `_person_is_redacted`), and a name that
-        resolves to no record is left out, so a living, unknown,
-        restricted or by-request person leaves no line and no count."""
-        order: list[str] = []
-        roles: dict[str, list[str]] = {}
+        Someone with no page of their own is listed as plain words, no link:
+        a person the record names but the tree has no record for, by the name
+        the record gives (link text, or the words in the `people:` list), as
+        "not in the tree yet". An id with no name is left out, since a code
+        tells a reader nothing. On a shared build a person the page may not
+        name (`_shown_claim_people`, `_person_is_redacted`) leaves no line
+        and no count."""
+        listed = self._source_listed_names(sid)
+        ghost_names = {pid: name for pid, name, kind in listed if kind == 'ghost' and name}
+        order: list[tuple[str, str]] = []
+        roles: dict[tuple[str, str], list[str]] = {}
 
-        def add(pid: str, rs) -> None:
+        def add(key: tuple[str, str], rs) -> None:
+            if key not in roles:
+                order.append(key)
+                roles[key] = []
+            roles[key].extend(r for r in rs if r not in roles[key])
+
+        def add_person(pid: str, rs) -> None:
             meta = self.person_meta.get(pid)
-            if meta is None or (not self.linked and self._person_is_redacted(meta)):
+            if meta is None:
+                if pid in ghost_names:
+                    add(('ghost', pid), rs)
                 return
-            person = self._shown_row(meta)['id']
-            if person not in roles:
-                order.append(person)
-                roles[person] = []
-            roles[person].extend(r for r in rs if r not in roles[person])
+            if not self.linked and self._person_is_redacted(meta):
+                return
+            add(('person', self._shown_row(meta)['id']), rs)
 
         for c in shown_rows:
             shown = set(self._shown_claim_people(c['id']))
@@ -11592,31 +11732,68 @@ class _SiteBuilder:
                     'ORDER BY position', (c['id'],)))
             for pid, rs in roles_by_person(pairs).items():
                 if pid in shown:
-                    add(pid, rs)
+                    add_person(pid, rs)
         for r in self.conn.execute(
                 'SELECT person_id FROM source_people WHERE source_id = ? ORDER BY rowid', (sid,)):
-            add(normalize_id(str(r['person_id'] or '')), ())
+            add_person(normalize_id(str(r['person_id'] or '')), ())
+        for pid, name, kind in listed:
+            if kind == 'known':
+                add_person(pid, ())
+            elif kind == 'ghost':
+                add_person(pid, ())
+            elif name:
+                add(('name', name.casefold()), ())
+        free = {name.casefold(): name for _pid, name, kind in listed if kind == 'name'}
         out = []
-        for pid in order:
-            kin = self._kin_line(pid)
-            out.append({'name_html': self._markup(self._person_link(pid, page_dir)),
-                        'roles': _role_words(roles[pid]), 'kin': kin,
-                        'not_in_tree': not kin and pid not in self.person_pages})
+        for key in order:
+            kind, ident = key
+            role = _role_words(roles[key])
+            role = role[:1].upper() + role[1:]
+            row = self._person_row(ident, page_dir) if kind == 'person' else None
+            if row is None:
+                if kind == 'person':
+                    name = html.unescape(re.sub(r'<[^>]+>', '', self._person_link(ident, page_dir)))
+                elif kind == 'ghost':
+                    name = ghost_names[ident]
+                else:
+                    name = free[ident]
+                row = {'href': '', 'name': name, 'years': '', 'face': '', 'drawn': False}
+                role = f'{role} · not in the tree yet' if role else 'Not in the tree yet'
+            row['line'] = role
+            out.append(row)
         return out
 
-    def _related_sources(self, sid: str, row, shown_rows: list, page_dir: Path) -> list[dict]:
-        """Other records a reader of this one will want, as record cards:
-        records of the same event (SPEC §15a) and other records that name
-        the same head of household as head. (`repository:` says where a
-        record is kept or was found, not the paper it was printed in, so it
-        links nothing: two clippings found on one website are not one
-        paper's.) Only records with a page that
-        the Sources index lists too: on a shared build a record kept for a
-        deceased person that also names a living one is left out, since its
-        title may name them. Oldest first, at most eight."""
+    def _note_related_sources(self, sid: str, row, shown_rows: list) -> bool:
+        """Remember which records to show under "Related records" on this
+        source's page (at most four) and say whether there are any. The
+        rows themselves are drawn by `_fill_related_sources` once every
+        record's page is built, since a row counts that record's facts.
+
+        In order of how close they are: records of the same event (SPEC
+        §15a), records that name the same head of household as head, and
+        records with a fact at the same small place (a house, farm, church
+        or the like) within five years of one of this record's own facts
+        there, by the facts' dates and not the papers'. At a town, county
+        or state two records near in time say little, so there they are
+        related only when the same person is named in both. A place a
+        shared build withholds is never the link. `repository:` says where a record is
+        kept or was found, so it links nothing. Only records with a page
+        that the Sources index lists too: on a shared build a record kept
+        for a deceased person that also names a living one is left out,
+        since its title may name them."""
         def listable(other: str) -> bool:
             return (other != sid and other in self.source_pages
                     and (self.linked or other not in self._sources_naming_living))
+
+        year = int(_search_year(row['date_edtf']) or 0)
+
+        def gap(other: str) -> tuple:
+            their = int(_search_year(self.source_meta[other]['date_edtf']) or 0)
+            return (abs(their - year) if year and their else 9999,
+                    str(self.source_meta[other]['date_min'] or self.source_meta[other]['date_edtf'] or '9999'),
+                    fold_accents(self.source_meta[other]['title'] or '').lower(), other)
+
+        near_gap: dict[str, int] = {}
 
         found: dict[str, str] = {}
         for eid in self._events_of_source(sid):
@@ -11633,6 +11810,7 @@ class _SiteBuilder:
                     'ORDER BY position', (c['id'],)))
             heads.update(pid for pid, rs in roles_by_person(pairs).items()
                          if 'head' in rs and pid in shown)
+        household: dict[str, str] = {}
         for pid in sorted(heads):
             for r in self.conn.execute(
                     "SELECT c.source_id, cp.role FROM claim_persons cp JOIN claims c "
@@ -11642,21 +11820,177 @@ class _SiteBuilder:
                 if listable(other) and any(
                         role == 'head' for _p, rs in roles_by_person(
                             claim_role_pairs([(pid, r['role'])])).items() for role in rs):
-                    found.setdefault(other, 'Same household')
-        cards = []
-        for other, why in found.items():
-            meta = self.source_meta.get(other)
-            if meta is None:
+                    household.setdefault(other, 'Same household')
+        nearby: dict[str, str] = {}
+        for c in shown_rows:
+            if not c['place_id'] or not c['date_min']:
                 continue
-            year = _search_year(meta['date_edtf'])
-            cards.append({
-                'sort': (int(year) if year else 9999, _index_plain(meta['title'] or ''), other),
-                'href': _rel_href(self.sources_dir / _page_filename(other), page_dir),
-                'title': meta['title'] or fmt_id_display(other), 'year': year,
-                'type': _source_type_label(meta['source_type']),
-                'repository': meta['repository'] or '', 'why': why})
-        cards.sort(key=lambda c: c['sort'])
-        return cards[:8]
+            lid = normalize_id(str(c['place_id']))
+            if self._shared_place(None, lid)[1] != lid:
+                continue   # a withheld place: only its public parent shows
+            small = self._place_is_small(lid)
+            mine = set(self._shown_claim_people(c['id']))
+            lo, hi = _year_of(c['date_min']), _year_of(c['date_max'] or c['date_min'])
+            if lo is None or hi is None:
+                continue
+            for other, olo, ohi, persons in self._facts_at_place(lid):
+                if not listable(other):
+                    continue
+                d = max(olo - hi, lo - ohi, 0)
+                if d > 5 or not (small or mine & persons):
+                    continue
+                if other not in near_gap or d < near_gap[other]:
+                    near_gap[other] = d
+                nearby.setdefault(other, 'Same place and time')
+        chosen: list[tuple[str, str]] = []
+        for group in (found, household, nearby):
+            key = (lambda o: (near_gap.get(o, 9999),) + gap(o)[1:]) if group is nearby else gap
+            for other in sorted(group, key=key):
+                if other not in dict(chosen) and len(chosen) < 4:
+                    chosen.append((other, group[other]))
+        if chosen:
+            self._related_pending[sid] = chosen
+            self._related_chosen[sid] = [other for other, _why in chosen]
+        return bool(chosen)
+
+    def _facts_at_place(self, lid: str) -> list[tuple[str, int, int, frozenset]]:
+        """The accepted, dated facts at this registered place, as
+        (record, first year, last year, people they name), as each record's
+        own page shows its places: a shared build leaves out a restricted
+        fact and a fact about a withheld person, so a place is never a link
+        between two records that the pages do not say. Worked out once for
+        the whole build."""
+        if self._facts_by_place is None:
+            living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+            people: dict[str, set[str]] = {}
+            for r in self.conn.execute('SELECT claim_id, person_id FROM claim_persons'):
+                people.setdefault(r['claim_id'], set()).add(r['person_id'])
+            by_place: dict[str, list] = {}
+            for r in self.conn.execute(
+                    'SELECT c.id, c.source_id, c.place_id, c.date_min, c.date_max FROM claims c '
+                    "WHERE c.place_id IS NOT NULL AND c.status = 'accepted' "
+                    f'AND c.source_id IS NOT NULL AND c.date_min IS NOT NULL {living_filter}'):
+                if not self.linked and normalize_id(str(r['id'])) in self.restricted_claims:
+                    continue
+                lo, hi = _year_of(r['date_min']), _year_of(r['date_max'] or r['date_min'])
+                if lo is None or hi is None:
+                    continue
+                by_place.setdefault(normalize_id(str(r['place_id'])), []).append(
+                    (normalize_id(str(r['source_id'])), lo, hi,
+                     frozenset(people.get(r['id'], ()))))
+            self._facts_by_place = by_place
+        return self._facts_by_place.get(normalize_id(lid), [])
+
+    def _place_is_small(self, lid: str) -> bool:
+        """Is this place smaller than a town: a house, farm, church,
+        cemetery or the like? Two records with facts at a town, county or
+        state say little by that alone; at a house or a grave they say
+        more. A place with no `kind:` is not assumed small."""
+        meta = self.place_meta.get(lid)
+        kind = place_kind_key(meta['kind']) if meta is not None else None
+        return bool(kind) and kind not in PLACE_KINDS[:PLACE_KINDS.index('neighborhood')]
+
+    def _fill_related_sources(self) -> None:
+        """Draw "Related sources" on every source page that has some, as
+        record rows (the shared part), where the page's template left the
+        marker. Run once every source page is built, so each row can count
+        the other record's facts and name its tag. The pages were held back
+        (`_write_page_now`), so each is written once, with its rows in.
+        The small pictures and tags a row first makes are counted as that
+        page's own files and reads, as if the page had made them itself, so
+        a `--changed` build keeps and drops them with the page."""
+        held, self._held_pages = self._held_pages, {}
+        pending, self._related_pending = self._related_pending, {}
+        tmpl = self.env.get_template('_source_related.html') if held else None
+        marker = '<!--fha-related-->'
+        try:
+            for sid, chosen in pending.items():
+                path = self.sources_dir / _page_filename(sid)
+                packed = held.pop(path, None)
+                if packed is None:
+                    continue
+                text = zlib.decompress(packed).decode('utf-8')
+                unit = {'files': set(), 'reads': set(), 'walks': set()}
+                self._unit = unit
+                try:
+                    rows = []
+                    for other, why in chosen:
+                        r = self._record_row(other, self.sources_dir)
+                        r['kind'] = f'{why} · {r["kind"]}' if r['kind'] else why
+                        rows.append(r)
+                finally:
+                    self._unit = None
+                rec = self.unit_log.get(f's:{sid}')
+                if rec is not None:
+                    rec['files'] = sorted(set(rec['files'])
+                                          | {_posix_rel(f, self.out_dir) for f in unit['files']})
+                    rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
+                    rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
+                path.write_text(text.replace(marker, tmpl.render(rows=rows).strip(), 1),
+                                encoding='utf-8')
+        finally:
+            # A page left unwritten by a failure above is still written.
+            for path, packed in held.items():
+                path.write_text(zlib.decompress(packed).decode('utf-8'), encoding='utf-8')
+
+    def _dated_sources(self) -> list[tuple]:
+        """Every dated record the Sources index lists, in date order, as
+        (date_min, folded title, id): the order "Earlier record" and "Later
+        record" follow. Worked out once."""
+        if self._source_dated is None:
+            self._source_dated = sorted(
+                (s['date_min'], fold_accents(s['title'] or '').lower(), s['id'])
+                for s in self.source_meta.values()
+                if s['date_min'] and s['id'] in self.source_pages
+                and (self.linked or s['id'] not in self._sources_naming_living))
+        return self._source_dated
+
+    def source_step_ids(self, sid: str) -> tuple[str | None, str | None]:
+        """The ids of the records just before and after this one in date
+        order (None at either end, and for a record with no date or one the
+        Sources index does not list)."""
+        row = self.source_meta.get(sid)
+        if row is None or not row['date_min']:
+            return None, None
+        self._dated_sources()
+        mine = (row['date_min'], fold_accents(row['title'] or '').lower(), row['id'])
+        at = bisect.bisect_left(self._source_dated, mine)
+        nxt = at + 1 if (at < len(self._source_dated) and self._source_dated[at] == mine) else at
+        return tuple(self._source_dated[i][2] if 0 <= i < len(self._source_dated) else None
+                     for i in (at - 1, nxt))
+
+    def _source_step(self, sid: str, row, page_dir: Path) -> dict | None:
+        """The records just before and after this one in date order, for the
+        foot of its page: {'prev': {'href', 'title', 'date'}, 'next': ...}.
+        Only dated records the Sources index lists too (the same rule as
+        the related records, so a shared build never names one that may
+        name a living person), and none for a record with no date."""
+        out = {}
+        for key, sid_ in zip(('prev', 'next'), self.source_step_ids(sid)):
+            if sid_:
+                other = self.source_meta[sid_]
+                out[key] = {'href': _rel_href(self.sources_dir / _page_filename(other['id']), page_dir),
+                            'title': other['title'] or fmt_id_display(other['id']),
+                            'date': _humanize_edtf(str(other['date_edtf'] or '').strip())}
+        return out or None
+
+    def sources_that_may_list(self, sid: str) -> set[str]:
+        """The records whose "Related sources" could name this one, other
+        than by the people they share (those pages are rebuilt with it):
+        records of the same event, and records with a fact at a small place
+        (`_place_is_small`) this record has a fact at, now or last build.
+        Used by `--changed` builds to say which pages wait for a full one."""
+        out: set[str] = set()
+        for eid in self._events_of_source(sid):
+            out.update(normalize_id(str(o)) for o in self.event_views[eid].sources)
+        for r in self.conn.execute(
+                'SELECT DISTINCT place_id FROM claims WHERE source_id = ? AND place_id IS NOT NULL',
+                (sid,)):
+            lid = normalize_id(str(r['place_id']))
+            if self._place_is_small(lid):
+                out.update(other for other, *_rest in self._facts_at_place(lid))
+        out.discard(sid)
+        return {o for o in out if o in self.source_pages}
 
     def _source_household(self, sid: str, row, record_body: str, shown_rows: list,
                           page_dir: Path) -> dict | None:
@@ -14169,7 +14503,7 @@ class _SiteBuilder:
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
             "SELECT DISTINCT c.id, c.type, c.value, c.date_edtf, c.date_min, c.source_id, "
-            "c.reviewed, c.confidence FROM claims c "
+            "c.reviewed, c.confidence, c.subtype FROM claims c "
             "JOIN claim_persons cp ON c.id = cp.claim_id "
             "WHERE cp.person_id = ? AND c.status IN ('disputed', 'superseded') "
             f"AND COALESCE(c.negated, 0) = 0 {living_filter} "
@@ -14195,7 +14529,7 @@ class _SiteBuilder:
             words = ('' if not self.linked and self._claim_unworded(r['id'])
                      else self._value_words(r['value'])) or (r['date_edtf'] or '')
             item = f'&ldquo;{_escape(words)}&rdquo;' if words else _escape(
-                _CLAIM_SUPPORTS.get(r['type'], _source_type_label(r['type'])))
+                _claim_supports_word(r['type'], r['subtype']))
             when = _long_date(r['reviewed'])
             item += (f', <span class="set-aside-word">set aside</span> {when}' if when
                      else ', <span class="set-aside-word">set aside</span>')
@@ -27261,7 +27595,15 @@ class _SiteBuilder:
             full.update(ctx)
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(_drop_unneeded_dates_legend(tmpl.render(**full)), encoding='utf-8')
+            text = _drop_unneeded_dates_legend(tmpl.render(**full))
+            if template == 'source.html' and normalize_id(path.stem) in self._related_pending:
+                # Its "Related sources" need other pages' fact counts, known
+                # only when every source page is built: hold the page (packed
+                # small) and write it once, with the rows in. Reading back a
+                # page just written cost minutes on a big archive.
+                self._held_pages[path] = zlib.compress(text.encode('utf-8'), 1)
+            else:
+                path.write_text(text, encoding='utf-8')
         except Exception as e:  # noqa: BLE001 - one page's failure must not abort the build
             self.messages.append(f'WARNING: could not generate {path.name} ({e}); skipped.')
 
@@ -27299,6 +27641,7 @@ class _SiteBuilder:
         self._records_differ()
         for sid in sorted(self.source_pages):
             self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
+        self._fill_related_sources()
         if self._recordings_without_ffmpeg:
             self.messages.append(
                 f'NOTE: {self._recordings_without_ffmpeg} recording(s) were left off the '
@@ -27484,6 +27827,8 @@ class _SiteBuilder:
                     rec['differ'] = self._source_differ_counts[rid]
                 if rid in self._source_page_ctx:
                     rec['ctx'] = _encode_page_value(self._source_page_ctx[rid])
+                if self._related_chosen.get(rid):
+                    rec['related'] = list(self._related_chosen[rid])
             elif kind == 'l' and rid in self._place_tally:
                 pids, sids = self._place_tally[rid]
                 rec['tally'] = [sorted(pids), sorted(sids)]

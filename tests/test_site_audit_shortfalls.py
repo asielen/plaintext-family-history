@@ -557,9 +557,9 @@ class AboutThisRecordTests(unittest.TestCase):
 
     def test_an_interview_by_someone_who_was_there_is_not_called_secondhand(self):
         words = site._record_kind_words('authored', {'primary'})
-        self.assertEqual(words, "Someone's own account. What it says came from people who were there.")
+        self.assertEqual(words, "Someone's own account · told by people who were there")
         for teller in ({'secondary'}, {'primary', 'secondary'}, set()):
-            self.assertTrue(site._record_kind_words('authored', teller).startswith("Someone's own account."))
+            self.assertTrue(site._record_kind_words('authored', teller).startswith("Someone's own account"))
             self.assertNotIn('other records', site._record_kind_words('authored', teller))
 
 
