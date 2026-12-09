@@ -98,6 +98,10 @@ function quick(p) {
     P.listPauseMs = [0, 0];
     P.shortBreakMs = [0, 0];
     P.askRetryMs = 1;
+    P.readRetryMs = 1;
+    P.loadTimeoutMs = 40;
+    P.loadRetryMs = 40;
+    P.loadReloadMs = 40;
   }
   // Reads as the service worker's PACING; set() changes a range in both.
   return Object.assign(Object.create(p.worker.PACING), { set(k, v) { for (const P of both) P[k] = v; } });
@@ -3242,4 +3246,105 @@ test('Codex P2: a "slow down" met while Start reads the Newspapers.com page in f
   assert.strictEqual(pacing.rateEvents, 1);
   assert.ok(pacing.resumeAt > Date.now() + 25 * 60 * 1000, 'the break was recorded');
   assert.strictEqual(p.storage.batchLease, undefined);
+});
+
+// ── a slow page: three check-ins before a record is given up on ───────────────
+
+const ANC4 = 'https://www.ancestry.com/search/collections/90001/records/1000003';
+PAGES[ANC4] = 'ancestry-record-census';
+
+// Every line the batch's status box shows, in order.
+function recordStatus(p, site) {
+  const el = p.batchEl(site + '-status');
+  const lines = [];
+  let text = '';
+  Object.defineProperty(el, 'textContent', { get: () => text, set: (v) => { text = v; lines.push(v); } });
+  return lines;
+}
+
+test('a slow page that finishes during the second wait carries on, and says so in plain words', async () => {
+  const p = await openPanel({ url: HARRIET, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN]) }),
+    respond: ancestrySite(), loadFor: () => 70 });
+  quick(p);
+  const lines = recordStatus(p, 'anc');
+  await start(p, 'anc');
+  assert.strictEqual(p.written.length, 1, lines[lines.length - 1]);
+  assert.deepStrictEqual(p.reloads, [], 'no reload when the second wait was enough');
+  assert.ok(lines.some((l) => /^This page is slow\. Waiting a little longer \(2 of 3\)\./.test(l)), lines.join(' | '));
+  assert.match(p.batchEl('anc-status').textContent, /^Finished\. 1 done/);
+});
+
+test('a slow page whose finish was missed but is complete when checked carries on with no more waiting or reload', async () => {
+  const p = await openPanel({ url: HARRIET, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN]) }),
+    respond: ancestrySite(), loadFor: () => 'quiet' });
+  quick(p);
+  await start(p, 'anc');
+  assert.strictEqual(p.written.length, 1, p.batchEl('anc-status').textContent);
+  assert.deepStrictEqual(p.reloads, []);
+});
+
+test('a slow page that only loads on the reload carries on after loading it once more', async () => {
+  const p = await openPanel({ url: HARRIET, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN]) }),
+    respond: ancestrySite(), loadFor: (u, n) => (n === 1 ? 'never' : 'ok') });
+  quick(p);
+  const lines = recordStatus(p, 'anc');
+  await start(p, 'anc');
+  assert.strictEqual(p.written.length, 1, lines[lines.length - 1]);
+  assert.strictEqual(p.reloads.length, 1);
+  assert.deepStrictEqual(p.navigations.map((n) => n.url), [CALVIN], 'the address was sent once; the second ask is the reload');
+  assert.ok(lines.some((l) => /\(3 of 3\)/.test(l)), lines.join(' | '));
+});
+
+test('a page that never loads in three check-ins is skipped, the batch goes on, and the end names it', async () => {
+  const p = await openPanel({ url: HARRIET, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN, ETHEL]) }),
+    respond: ancestrySite(), loadFor: (u) => (u === CALVIN ? 'never' : 'ok') });
+  quick(p);
+  await start(p, 'anc');
+  const L = p.storage.ancBatchLedger.items;
+  assert.strictEqual(L['90001:1000001'].state, 'failed');
+  assert.match(L['90001:1000001'].lastError, /the page never finished loading \(checked three times/);
+  assert.strictEqual(L['90002:2000001'].state, 'done');
+  assert.strictEqual(p.written.length, 1);
+  assert.strictEqual(p.reloads.length, 1, 'loaded once more, once');
+  assert.match(p.batchEl('anc-status').textContent,
+    /^Finished\. 1 done, 0 to go, 1 set aside\. Skipped because the page never finished loading \(try these again\): .*1000001/);
+});
+
+test('three pages in a row that never load stop the batch (the connection is gone), and the fourth is not asked for', async () => {
+  const p = await openPanel({ url: HARRIET, storage: Object.assign({}, ON,
+    { ancBatchLedger: ancLedger([CALVIN, ETHEL, ANC4, HARRIET]) }),
+  respond: ancestrySite(), loadFor: () => 'never' });
+  quick(p);
+  await start(p, 'anc');
+  assert.deepStrictEqual(p.navigations.map((n) => n.url), [CALVIN, ETHEL, ANC4]);
+  assert.match(p.batchEl('anc-status').textContent, /^Stopped: 3 records in a row could not be saved \(the last: the page never finished loading/);
+  assert.match(p.batchEl('anc-status').textContent, /Skipped because the page never finished loading/);
+});
+
+test('a security check or busy page is never waited through or reloaded: the batch stops at once', async () => {
+  for (const title of ['Just a moment...', 'Service Temporarily Unavailable']) {
+    const p = await openPanel({ url: HARRIET, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN, ETHEL]) }),
+      respond: ancestrySite(), loadFor: () => 'never', titleFor: () => title });
+    quick(p);
+    await start(p, 'anc');
+    assert.deepStrictEqual(p.reloads, [], title);
+    assert.deepStrictEqual(p.navigations.map((n) => n.url), [CALVIN], title);
+    assert.match(p.batchEl('anc-status').textContent, /^Stopped: Ancestry (showed a security check page|answered with a busy)/, title);
+  }
+});
+
+test('a record that has not shown yet on a loaded page is read again, twice, before it is set aside; no new request is made', async () => {
+  let reads = 0;
+  const site = ancestrySite();
+  const p = await openPanel({ url: HARRIET, storage: Object.assign({}, ON, { ancBatchLedger: ancLedger([CALVIN]) }),
+    respond: (msg, tab) => {
+      const r = site(msg, tab);
+      if (msg.action === 'prefill' && tab.url === CALVIN && ++reads <= 2) r.prefill.ancestryRecord = false;
+      return r;
+    } });
+  quick(p);
+  await start(p, 'anc');
+  assert.strictEqual(p.written.length, 1, p.batchEl('anc-status').textContent);
+  assert.deepStrictEqual(p.navigations.map((n) => n.url), [CALVIN]);
+  assert.deepStrictEqual(p.reloads, []);
 });

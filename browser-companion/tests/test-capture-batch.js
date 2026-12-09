@@ -1168,3 +1168,37 @@ test('parseBatchList: a JSON list of plain addresses is read as one of { url }',
   assert.deepStrictEqual(p.entries.map((e) => (e.error ? 'x' : e.key)), ['9', 'x']);
   assert.deepStrictEqual(JSON.parse(CB.remainingListText(t, p)).map((o) => o.url), ['https://example.com/x']);
 });
+
+// ── a slow page: three check-ins, in plain words, never sooner than the gap ──
+
+test('slow page: three check-ins, the third loads the page again, the words are plain', () => {
+  const steps = CB.loadSteps();
+  assert.deepStrictEqual(steps.map((s) => s.n), [1, 2, 3]);
+  assert.deepStrictEqual(steps.map((s) => s.reload), [false, false, true]);
+  assert.strictEqual(steps[0].say, null);
+  assert.strictEqual(steps[1].say, 'This page is slow. Waiting a little longer (2 of 3).');
+  assert.match(steps[2].say, /\(3 of 3\)/);
+  // The numbers live in PACING, and a later check-in never waits less than the first.
+  assert.deepStrictEqual(steps.map((s) => s.waitMs),
+    [CB.PACING.loadTimeoutMs, CB.PACING.loadRetryMs, CB.PACING.loadReloadMs]);
+  assert.ok(steps[1].waitMs >= steps[0].waitMs && steps[2].waitMs >= steps[0].waitMs);
+});
+
+test('slow page: the reload never asks the site sooner than the batch own gap between two records', () => {
+  const steps = CB.loadSteps();
+  const waitedBeforeReload = steps.slice(0, 2).reduce((s, x) => s + x.waitMs, 0);
+  assert.ok(waitedBeforeReload >= CB.PACING.betweenMs[1], 'the reload comes after at least the longest ordinary gap');
+  assert.ok(waitedBeforeReload >= CB.PACING.betweenMs[0]);
+});
+
+test('slow page: the skipped words say what happened and how to redo it; the end names the records', () => {
+  assert.match(CB.slowPageWords(), /^the page never finished loading \(checked three times over about \d+ minutes\), so it was skipped/);
+  assert.match(CB.slowPageWords(), /Try the set-aside ones again/);
+  assert.strictEqual(CB.slowSkipsLine([]), '');
+  assert.strictEqual(CB.slowSkipsLine(['A', 'B']), 'Skipped because the page never finished loading (try these again): A; B.');
+  assert.match(CB.slowSkipsLine(['1', '2', '3', '4', '5', '6', '7']), /1; 2; 3; 4; 5; and 2 more\.$/);
+});
+
+test('slow page: a skipped page counts toward the same "records in a row" limit as any other unsaved record', () => {
+  assert.strictEqual(CB.MAX_FAILS_IN_A_ROW, 3);
+});
