@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, label_icon %}
+{% import "_parts.html" as parts %}
 {% block title %}{{ source.title }} - {{ site_title }}{% endblock %}
 {% block content %}
 {#- A transcription or translation, formatted from the record's own words
@@ -8,11 +9,51 @@
 <div class="transcript" data-text-body="{{ which }}"{% if lang %} lang="{{ lang }}"{% endif %}{% if dir %} dir="{{ dir }}"{% endif %}>{{ t.html }}</div>
 {%- endmacro %}
 <article class="source">
-  {#- The scan first, large, with zoom and paging (TOOLING 12, "Source").
+  {#- Two columns in one frame (P3): the title, the facts and the citation
+      first in the page, the record at the left on a wide screen. -#}
+  <div class="source-frame{% if source.scans %} has-record{% endif %}">
+  <div class="source-head">
+  <p class="page-kind">{{ source.kind_line }}</p>
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ source.title }}</h1>
+  {% if workbench %}
+  <div class="wb-record">
+    <span>record:</span>
+    <code>{{ source.record_relpath }}</code>
+    <a href="#" data-wb-open-file="{{ source.record_relpath }}">open file</a>
+    {% if source.suggested_count %}<span class="wb-sep">&middot;</span>
+    <span>{{ source.suggested_count }} suggested claim{{ 's' if source.suggested_count != 1 else '' }} below wait{{ '' if source.suggested_count != 1 else 's' }} for <a href="{{ root_prefix }}/review">review</a></span>{% endif %}
+  </div>
+  {% endif %}
+
+  <dl class="meta">
+    {% if source.date %}<dt>{{ icon('date') }}Date</dt><dd>{{ source.date }}</dd>{% endif %}
+    {%- if source.newspaper %}
+    <dt>{{ icon('source') }}Newspaper</dt><dd>{{ source.newspaper }}</dd>{% endif %}
+    {% if source.repository %}<dt>{{ icon('archive') }}{{ source.repository_label }}</dt><dd>{{ source.repository }}</dd>{% endif %}
+    {% if source.reliability %}<dt>{{ icon('research') }}{{ source.reliability_label }}</dt><dd>{{ source.reliability }}</dd>{% endif %}
+    {% if source.places %}<dt>{{ icon('place') }}{{ 'Place' if source.places | length == 1 else 'Places' }}</dt><dd>{{ source.places | join(', ') }}</dd>{% endif %}
+    {#- The event this record is evidence for, linked to its page (P11). -#}
+    {%- if source.events %}
+    <dt>{{ icon('event') }}{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}
+  </dl>
+
+  {#- How to cite the record, in a soft box with a small Copy button (shown
+      once vendor/fha-source.js runs). -#}
+  {% if source.citation %}
+  <div class="cite-box">
+    <p class="cite-text" data-cite-text>{{ source.citation }}</p>
+    <span class="cite-copy" data-cite-copy hidden>{{ parts.icon_button('copy', 'Copy the citation') }}<span class="cite-copied" aria-live="polite"></span></span>
+  </div>
+  {% endif %}
+  </div>
+
+  {#- The record column. The scan viewer sits here, with the transcription
+      under it; a later change swaps the record viewer in at this place.
       vendor/fha-source.js adds the zoom buttons and turns the page list into
       a viewer; without it the picture and its pages are plain links to the
-      full-size copies. On a wide screen the transcription sits beside it. -#}
+      full-size copies. -#}
   {% if source.scans %}{% set first = source.scans[0] %}
+  <div class="source-record">
   <div class="source-top{% if source.transcript %} has-text{% endif %}">
   <figure class="source-scan" data-scan>
     <div class="scan-view" data-scan-view tabindex="0" aria-label="Scan of {{ source.title }}. Use the plus and minus keys to zoom, and R to rotate.">
@@ -66,39 +107,9 @@
   </section>
   {% endif %}
   </div>
-  {% endif %}
-
-  <p class="page-kind">{{ source.kind_line }}</p>
-  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ source.title }}</h1>
-  {% if workbench %}
-  <div class="wb-record">
-    <span>record:</span>
-    <code>{{ source.record_relpath }}</code>
-    <a href="#" data-wb-open-file="{{ source.record_relpath }}">open file</a>
-    {% if source.suggested_count %}<span class="wb-sep">&middot;</span>
-    <span>{{ source.suggested_count }} suggested claim{{ 's' if source.suggested_count != 1 else '' }} below wait{{ '' if source.suggested_count != 1 else 's' }} for <a href="{{ root_prefix }}/review">review</a></span>{% endif %}
   </div>
   {% endif %}
-
-  <dl class="meta">
-    {% if source.date %}<dt>{{ icon('date') }}Date</dt><dd>{{ source.date }}</dd>{% endif %}
-    {%- if source.newspaper %}
-    <dt>{{ icon('source') }}Newspaper</dt><dd>{{ source.newspaper }}</dd>{% endif %}
-    {% if source.repository %}<dt>{{ icon('archive') }}{{ source.repository_label }}</dt><dd>{{ source.repository }}</dd>{% endif %}
-    {% if source.reliability %}<dt>{{ icon('research') }}{{ source.reliability_label }}</dt><dd>{{ source.reliability }}</dd>{% endif %}
-    {% if source.places %}<dt>{{ icon('place') }}{{ 'Place' if source.places | length == 1 else 'Places' }}</dt><dd>{{ source.places | join(', ') }}</dd>{% endif %}
-    {%- if source.events %}
-    <dt>{{ icon('event') }}{{ 'Event' if source.events | length == 1 else 'Events' }}</dt><dd>{{ source.events | join(', ') }}</dd>{% endif %}
-  </dl>
-
-  {#- How to cite the record, with a button that copies it (shown once
-      vendor/fha-source.js runs). -#}
-  {% if source.citation %}
-  <div class="cite-record">
-    <blockquote class="citation" data-cite-text>{{ source.citation }}</blockquote>
-    <p class="cite-copy" data-cite-copy hidden><button type="button" class="btn">Copy the citation</button> <span class="cite-copied" aria-live="polite"></span></p>
   </div>
-  {% endif %}
 
   {% if source.household %}{% set hh = source.household %}
   {#- A census household, every answer on the form (SPEC 14, `## Household`).
@@ -144,20 +155,23 @@
   </section>
   {% endif %}
 
-  <h2>What this record says</h2>
+  <h2 id="says">What this record says</h2>
   {% if source.claims %}
+  {#- Three parts to a line (P7): a mark against the person's page, what it
+      says, and what it supports and for whom. What differs comes first and
+      says what the person's page has instead. -#}
   <div class="table-scroll">
-  <table class="claims">
-    <thead><tr><th><span class="visually-hidden">Compared with the person's page</span></th><th>What it says</th><th>Supports</th><th>Used on</th><th class="date-cell">Date</th><th>Place</th>{% if linked %}<th>Named</th><th>Status</th>{% endif %}{% if source.has_play %}<th>Listen</th>{% endif %}{% if workbench %}<th></th>{% endif %}</tr></thead>
+  <table class="claims says{% if not (linked or workbench or source.has_play) %} says-bare{% endif %}">
+    <thead><tr><th><span class="visually-hidden">Compared with the person's page</span></th><th>What it says</th><th>What it supports</th>{% if linked %}<th>Named</th><th>Status</th>{% endif %}{% if source.has_play %}<th>Listen</th>{% endif %}{% if workbench %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for c in source.claims %}
       <tr id="{{ c.row_id }}"{% if workbench and c.parked %} class="wb-parked"{% elif workbench and c.status == 'suggested' %} class="wb-suggested"{% endif %}>
         <td class="claim-mark{% if c.mark %} mark-{{ c.mark }}{% endif %}">{% if c.mark %}{% set m = source.marks[c.mark] %}<span aria-hidden="true" title="{{ m.words }}">{{ m.sign }}</span><span class="visually-hidden">{{ m.words }}</span>{% endif %}</td>
-        <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if c.back_html %}<span class="row-back">{{ c.back_html }}</span>{% endif %}</td>
-        <td>{{ c.supports }}</td>
-        <td>{{ c.used_on_html }}</td>
-        <td class="date-cell">{{ c.date }}</td>
-        <td>{{ c.place }}</td>{% if linked %}
+        <td>{{ c.value }}{% if c.status == 'accepted' and c.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}
+          {%- if c.show_date or c.show_place %}<span class="say-detail">{% if c.show_date %}{{ c.date }}{% endif %}{% if c.show_date and c.show_place and c.place %} &middot; {% endif %}{% if c.show_place %}{{ c.place }}{% endif %}</span>{% endif %}
+          {%- if c.instead %}<span class="say-instead">{{ c.instead.who }}&rsquo;s page has {% if c.instead.date or c.instead.place %}{{ c.instead.date }}{% if c.instead.date and c.instead.place %} in {% endif %}{{ c.instead.place }}{% else %}a different record{% endif %}.</span>{% endif %}
+          {%- if c.back_html %}<span class="row-back">{{ c.back_html }}</span>{% endif %}</td>
+        <td class="say-for"><span class="say-type">{{ c.supports }}</span>{% if c.used_on_html %} <span class="say-who">for {{ c.used_on_html }}</span>{% endif %}</td>{% if linked %}
         <td>{{ c.persons_html }}</td>
         <td><span class="status status-{{ c.status }}">{% if c.parked %}not sure yet{% else %}{{ c.status }}{% endif %}</span></td>{% endif %}{% if source.has_play %}
         <td>{% if c.play %}<a class="play-from" href="{{ c.play.href }}#t={{ c.play.seconds }}" data-audio="{{ c.play.audio_id }}" data-t="{{ c.play.seconds }}">play from {{ c.play.label }}</a>{% endif %}</td>{% endif %}
@@ -192,14 +206,12 @@
     <span class="wb-later">something this record says that isn't captured above.</span></p>
   {% endif %}
 
+  {#- Each person's part in this record, nothing about their kin (P8): the
+      shared person row, its line the role. Someone with no page is listed
+      unlinked. -#}
   {% if source.people_named %}
   <h2 id="people-named">People named</h2>
-  <dl class="meta people-named">
-    {% for p in source.people_named %}
-    <dt>{{ p.name_html }}</dt>
-    <dd>{{ p.roles[:1] | upper }}{{ p.roles[1:] }}{% if p.roles and (p.kin or p.not_in_tree) %}. {% endif %}{% if p.kin %}{{ p.kin }}{% elif p.not_in_tree %}Not in the tree yet{% endif %}</dd>
-    {% endfor %}
-  </dl>
+  <ul class="prows people-named">{% for p in source.people_named %}{{ parts.person_row(p) }}{% endfor %}</ul>
   {% endif %}
 
   {#- Transcription: beside the scan above when there is one; here when the
@@ -231,13 +243,9 @@
   {{ text_block(source.translation, 'en', none, 'translation-text') }}
   {% endif %}
 
-  {% if source.related %}
-  <h2 id="related">Related sources</h2>
-  <ul class="index-rows related-sources">
-    {% for r in source.related %}<li class="index-row"><span class="index-year">{{ r.year }}</span><span class="index-main"><a href="{{ r.href }}">{{ r.title }}</a><span class="index-line">{{ r.why }}. {{ r.type }}{% if r.repository %}, {{ r.repository }}{% endif %}</span></span></li>
-    {% endfor %}
-  </ul>
-  {% endif %}
+  {#- Related records and the records before and after this one: drawn
+      with the shared record row once every page is built (`_fill_related_sources`). -#}
+  {% if source.related %}<!--fha-related-->{% endif %}
 
   {% if source.files %}
   <h2>Files</h2>
@@ -262,6 +270,13 @@
   </ul>
   {% endif %}{% if source.has_recordings %}
   {% include "_recording_script.html" %}{% endif %}
+
+  {% if source.step %}
+  <nav class="source-step" aria-label="Records in date order">
+    {% if source.step.prev %}<a class="step-prev" rel="prev" href="{{ source.step.prev.href }}"><small>Earlier record</small><span>{{ icon('prev') }}{{ source.step.prev.date }}{% if source.step.prev.date %}, {% endif %}{{ source.step.prev.title }}</span></a>{% endif %}
+    {% if source.step.next %}<a class="step-next" rel="next" href="{{ source.step.next.href }}"><small>Later record</small><span>{{ source.step.next.date }}{% if source.step.next.date %}, {% endif %}{{ source.step.next.title }}{{ icon('next') }}</span></a>{% endif %}
+  </nav>
+  {% endif %}
 
   {% if workbench %}
   <h2>Research Notes

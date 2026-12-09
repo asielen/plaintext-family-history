@@ -948,11 +948,11 @@ body.lightbox-open { overflow: hidden; }
    the viewer from blending into it. */
 @media (prefers-color-scheme: dark) { .lightbox { background: #000; } }
 
-/* A source page: the scan first, large, with the transcription beside it
-   on a wide screen; zoom buttons and a row of pages under it. The picture
-   never floats over the text; a zoomed picture scrolls inside its frame. */
-.source-top { display: grid; gap: var(--space-5); margin: 0 0 var(--space-5); }
-@media (min-width: 64rem) { .source-top.has-text { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+/* A source page: the scan large, with zoom buttons and a row of pages under
+   it, and the transcription under that, in the record column (see "A source
+   page's frame", below). The picture never floats over the text; a zoomed
+   picture scrolls inside its frame. */
+.source-top { display: grid; gap: var(--space-5); margin: 0; }
 .source-scan { margin: 0; }
 .scan-view { overflow: auto; max-height: 80vh; background: var(--surface-sunken);
              border-radius: var(--radius-md); text-align: center; }
@@ -973,18 +973,13 @@ ol.scan-pages img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-rad
                     background: var(--surface-sunken); display: block; }
 ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offset: 1px; }
 .source-text h2 { margin-top: 0; }
-/* The page scrolls once: on a wide screen the scan stays in view beside a
-   long transcription instead of the text scrolling in a box of its own. */
-@media (min-width: 64rem) {
-  /* The pinned scan fits the screen exactly: its tools and pages take
-     their room and the picture's frame the rest. */
-  .source-top.has-text .source-scan { position: sticky; top: var(--space-3); align-self: start;
-                                      display: flex; flex-direction: column;
-                                      max-height: calc(100vh - 2 * var(--space-3)); }
-  .source-top.has-text .scan-view { max-height: none; flex: 0 1 auto; min-height: 8rem; }
-  .source-top.has-text .source-scan figcaption, .source-top.has-text ol.scan-pages { flex: none; }
-  .source-top.has-text ol.scan-pages { flex-wrap: nowrap; overflow-x: auto; padding-bottom: var(--space-1); }
-}
+/* "Read alongside the text" pins the scan at the top of the record column
+   while the text is read; fha-source.js sets is-alongside, and only on a
+   screen wide enough to offer it. The pinned picture takes half the screen,
+   so the words under it stay readable. */
+.source-scan.is-alongside { position: sticky; top: 0; z-index: 1; background: var(--page);
+                            padding: var(--space-2) 0; }
+.source-scan.is-alongside .scan-view { max-height: 45vh; }
 /* A transcription: the transcriber's lines kept as typed, Markdown's shapes
    given, the transcriber's own marks ("[illegible]", "____") set lightly
    apart but never changed. */
@@ -1102,8 +1097,58 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
   .icon-mark { filter: none !important; }
   .timeline li.tl-marked { list-style: disc; }
 }
-.cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }
+.cite-copy { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.cite-copy[hidden] { display: none; }
 .cite-copied { color: var(--muted); font-style: italic; }
+/* A source page's frame: the title, the facts and the citation in the
+   right column, the record (its scan, then its transcription) in the left,
+   one grid. In the page the title comes first, so a screen reader and a
+   phone meet it before the record; the columns put the record at the left
+   from 48rem. The charm or tag beside the title hangs in the gap between
+   the columns, which is wide enough for it from 80rem. */
+.source-frame { display: grid; gap: var(--space-5); margin: 0 0 var(--space-6); }
+.source-head h1 { font-size: var(--text-xl); margin: var(--space-1) 0 var(--space-3); }
+.source-head dl.meta { margin: var(--space-4) 0; max-width: none; }
+@media (min-width: 48rem) {
+  .source-frame.has-record { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start;
+                             column-gap: var(--space-6); }
+  .source-frame.has-record .source-head { grid-column: 2; grid-row: 1; }
+  .source-frame.has-record .source-record { grid-column: 1; grid-row: 1; }
+}
+@media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
+/* The sections under the frame take the heading size of the frame's title. */
+article.source h2 { font-size: var(--text-xl); margin-top: var(--space-6); }
+article.source .source-text h2 { margin-top: 0; }
+/* The citation: a soft box, the small Copy button at its corner. */
+.cite-box { display: flex; gap: var(--space-3); align-items: flex-start; margin: var(--space-4) 0;
+            padding: var(--space-3) var(--space-4); background: var(--surface); border-radius: var(--radius-md); }
+.cite-text { flex: 1; min-width: 0; margin: 0; max-width: none; font-family: var(--font-serif);
+             font-size: var(--text-sm); color: var(--ink-soft); }
+/* What this record says: a mark, what it says, what it supports and for
+   whom, on light rules under the heavy one, as Key facts are. With the
+   three parts only, the header row is for a screen reader alone. */
+table.claims.says { border-top: var(--rule-heavy); font-size: var(--text-base); }
+table.claims.says th, table.claims.says td { padding: var(--space-3) var(--space-3) var(--space-3) 0; vertical-align: top; }
+table.claims.says.says-bare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+table.claims.says td.claim-mark { width: 1.75rem; }
+table.claims.says td.say-for { width: 32%; color: var(--ink-soft); font-size: var(--text-sm); }
+.say-type { color: var(--ink); font-weight: 700; }
+.say-detail, .say-instead { display: block; margin-top: var(--space-1); font-size: var(--text-sm); color: var(--muted); }
+.say-instead { color: var(--ink-soft); }
+@media (max-width: 40rem) {
+  table.claims.says.says-bare { display: table; }
+  table.claims.says.says-bare tbody tr { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); }
+  table.claims.says.says-bare td.say-for { grid-column: 2; width: auto; padding-top: 0; }
+  table.claims.says.says-bare td { border-bottom: none; }
+  table.claims.says.says-bare tbody tr { border-bottom: 1px solid var(--rule); }
+}
+/* The records before and after this one, at the page's foot. */
+.source-step { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-4);
+               margin: var(--space-6) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--rule); }
+.source-step a { display: block; max-width: 26rem; }
+.source-step small { display: block; color: var(--muted); font-size: var(--text-xs); }
+.source-step .step-next { margin-left: auto; text-align: right; }
+.prow-face .icon { width: 100%; height: 100%; padding: 0.6rem; color: var(--muted); box-sizing: border-box; }
 /* A wide table scrolls sideways inside its own box rather than the page. */
 .table-scroll { overflow-x: auto; }
 /* A census household: one row per person, one column per question. */
@@ -2226,9 +2271,9 @@ main select:focus { border-bottom-color: var(--ink); }
      on a Letter or A4 sheet under the site's name. */
   /* Only a source with a scan is reordered: a flex article will not split,
      so a text-only source printed its first sheet with the site name alone. */
-  article.source:has(.source-scan) { display: flex; flex-direction: column; }
-  article.source:has(.source-scan) > .page-kind, article.source:has(.source-scan) > h1 { order: -1; }
-  article.source > h1 { margin-bottom: var(--space-4); break-after: avoid; }
+  .source-frame { display: block; }
+  .source-head h1 { margin-bottom: var(--space-4); break-after: avoid; }
+  .source-step { display: none; }
   main .scan-view img { max-height: 7in !important; }
   /* Rotate is for reading on the screen: on paper the scan prints the way
      the file holds it, in its ordinary frame. */

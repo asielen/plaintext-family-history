@@ -53,8 +53,10 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     `_SWARM_CAP`, when the change was a rename that kept their records);
     every person page when a family tie, the home person, an Ancestry tree
     number or `notes/research-log.md` changed;
-  - source pages: the changed sources, and every source whose claims or
-    `people:` name one of the people reached;
+  - source pages: the changed sources, every source whose claims or
+    `people:` name one of the people reached, and the records their pages
+    name (the ones before and after in date order, at the same place and
+    time, of the same event: `source_page_neighbours`);
   - place pages: the places of those claims, before and after, a changed
     place, every place inside it (and their claims' people and sources) and
     every place above (`within:`); every place page when a story changed;
@@ -716,6 +718,10 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
             places.add(up)
             up = within.get(up)
 
+    # A source page names other records (the ones before and after it in
+    # date order, related records): when a record changes, comes or goes,
+    # the pages that name it are rebuilt too.
+    sources |= builder.source_page_neighbours(set(sources) | set(changed_sources))
     return ({f's:{s}' for s in sources if s in builder.source_pages}
             | {f'p:{p}' for p in persons if p in builder.person_pages}
             | {f'l:{p}' for p in places if p in builder.place_pages}

@@ -11,8 +11,9 @@
  * pages turn; only the page shows it turned, never the file. On a wide
  * screen, where the scan stays in view beside the text, "See this page"
  * beside a page heading turns the scan to that page, and "Read alongside
- * the text" (off until the reader turns it on) turns the scan as the text
- * is read and scrolls the text when the scan is turned. On a narrow screen the scan sits above the text, so
+ * the text" (off until the reader turns it on) pins the scan at the top
+ * of its column, turns it as the text is read and scrolls the text when the
+ * scan is turned. On a narrow screen the scan sits above the text, so
  * "See this page" opens the page as it does without script and nothing
  * moves the reader. A record with a translation switches between the two.
  * A recording's transcription can "Follow along": the passage being spoken
@@ -311,6 +312,8 @@
     function set(to) {
       on = to;
       toggle.setAttribute('aria-pressed', String(on));
+      // Pinned at the top of the record column while the text is read.
+      scan.el.classList.toggle('is-alongside', on);
       toggle.textContent = on ? 'Stop reading alongside' : 'Read alongside the text';
       measure();
       if (!on) heads.forEach(function (h) { h.classList.remove('is-reading'); });

@@ -242,11 +242,13 @@
     site.py makes, and personRow() in vendor/fha-index.js reads the same
     keys: href, name, years, line (how they are related, or where born),
     face (a portrait or the drawn placeholder) and drawn (true for the
-    placeholder). `attrs` adds attributes to the row, as for record_row. -#}
+    placeholder). With no `href` the name is plain words and the face a
+    small person icon: someone the page names who has no page of their
+    own. `attrs` adds attributes to the row, as for record_row. -#}
 {%- macro person_row(p, attrs=none) -%}
 <li class="prow"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
-  <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy">{% endif %}</span>
-  <span class="prow-main"><a href="{{ p.href }}">{{ p.name }}</a>{% if p.line %}<small>{{ p.line }}</small>{% endif %}</span>
+  <span class="prow-face{% if p.drawn %} is-drawn{% endif %}" aria-hidden="true">{% if p.face %}<img src="{{ p.face }}" alt="" width="40" height="40" loading="lazy">{% else %}{{ icon('person') }}{% endif %}</span>
+  <span class="prow-main">{% if p.href %}<a href="{{ p.href }}">{{ p.name }}</a>{% else %}<span class="prow-name">{{ p.name }}</span>{% endif %}{% if p.line %}<small>{{ p.line }}</small>{% endif %}</span>
   <span class="prow-years">{{ p.years }}</span>
 </li>
 {%- endmacro %}

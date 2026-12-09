@@ -391,6 +391,7 @@ import contextlib
 import datetime
 import functools
 import hashlib
+import bisect
 import html
 import io
 import json
@@ -6915,25 +6916,27 @@ def _reliability_words(source_class: str | None, information: set[str]) -> str:
 def _record_kind_words(source_class: str | None, information: set[str]) -> str:
     """The same two facts as `_reliability_words`, for a relative on the
     shared site, who does not know "secondhand information": what kind of
-    record it is and who gave what it says. "The original record. What it
-    says came from people who were there."; empty when neither is known."""
-    kind = {'original': 'The original record.',
-            'derivative': 'A copy or index of the original record.',
-            # An interview, a memoir or a compiled family history: the line
+    record it is and who gave what it says, on one line for the "Kind of
+    record" fact. "Original record · told by people who were there";
+    empty when neither is known."""
+    kind = {'original': 'Original record',
+            'derivative': 'Copy or index of the original',
+            # An interview, a memoir or a compiled family history: the part
             # after says whether the teller saw it, so this one does not.
-            'authored': "Someone's own account."
+            'authored': "Someone's own account"
             }.get(str(source_class or '').strip().lower(), '')
     known = {i for i in information if i in ('primary', 'secondary')}
     if known == {'primary'}:
-        info = 'What it says came from people who were there.'
+        info = 'told by people who were there'
     elif known == {'secondary'}:
-        info = 'What it says came from people who heard it from others.'
+        info = 'told by people who heard it from others'
     elif known:
-        info = ('Some of what it says came from people who were there, '
-                'some from people who heard it from others.')
+        info = 'some told by people who were there, some heard from others'
     else:
         info = ''
-    return ' '.join(w for w in (kind, info) if w)
+    if kind and info:
+        return f'{kind} · {info}'
+    return kind or (info[:1].upper() + info[1:])
 
 
 _CSS_BUILT_NOTE = '/* Built from design/styles.css, which has the notes on every rule. */\n'
@@ -6991,8 +6994,8 @@ _CLAIM_SUPPORTS = {'relationship': 'Family tie', 'note': 'Note', 'event': 'Event
 # claims table marks it: the mark, and the words a screen reader and the
 # legend say for it. Worst first when a claim is about several people.
 _CLAIM_MARKS = {
-    'conflicts': ('⚠', 'conflicts with the person\'s page'),
-    'less': ('~', 'agrees, but says less than the person\'s page'),
+    'conflicts': ('⚠', 'differs from the person\'s page'),
+    'less': ('~', 'agrees, but less exact than the person\'s page'),
     'agrees': ('✓', 'agrees with the person\'s page'),
 }
 _CLAIM_MARK_RANK = {'': 0, 'agrees': 1, 'less': 2, 'conflicts': 3}
@@ -7791,6 +7794,12 @@ class _SiteBuilder:
         self._index_entries: dict | None = None   # `_search_entries`, once per build
         # How many claims each source page shows, for the Sources index's
         # record cards (filled as source pages are built, before the index).
+        # What each source page leaves for the related records drawn after
+        # every page is built, and the lists they are found in
+        # (`_note_related_sources`, `_source_step`).
+        self._related_pending: dict[str, list[tuple[str, str]]] = {}
+        self._sources_by_place: dict[str, list[str]] | None = None
+        self._source_dated: list[tuple] | None = None
         self._source_claim_counts: dict[str, int] = {}
         # And how many of them differ from a person's page (the red mark on
         # a record row), filled at the same time.
@@ -10458,7 +10467,17 @@ class _SiteBuilder:
             value = self._markup(self._value_html(c['value'], page_dir))
             if not self.linked and self._claim_unworded(c['id']):
                 value = self._markup(self._unworded_claim_html(c['id'], c['type'], page_dir))
+            # The line's own date and place, under the sentence, only where
+            # the sentence does not already say them.
+            said = html.unescape(re.sub(r'<[^>]+>', '', str(value))).casefold()
+            place_label = self._place_label(*self._shared_place(c['place_text'], c['place_id']))
+            plain_date = (_humanize_edtf(c['date_edtf']) if c['date_edtf'] and not self.linked
+                          else str(c['date_edtf'] or '')).casefold()
+            place_head = (claim_place_parts(place_label) or ('',))[0]
             claims.append({
+                'show_date': bool(plain_date) and plain_date not in said,
+                'show_place': bool(place_head) and place_head not in said,
+                'instead': self._claim_instead(c, pairs, about, page_dir),
                 'type': c['type'],
                 # The row's anchor, which a person page's record number links
                 # to, and the way back to the Key fact it came from (#705).
@@ -10504,6 +10523,9 @@ class _SiteBuilder:
         recordings = self.recording_files.get(sid, [])
         for claim, anchor in zip(claims, anchors):
             claim['play'] = self._play_link(anchor, recordings) if recordings else None
+        # What differs from a person's page comes first, saying what the page
+        # has instead; the rest keep their order.
+        claims.sort(key=lambda c: c['mark'] != 'conflicts')
 
         # Key facts: the places the shown claims put people at, each once,
         # linked as everywhere else. A shared build names a restricted place
@@ -10511,6 +10533,7 @@ class _SiteBuilder:
         # that parent, so two private addresses in one town read "Fairview".
         places: list = []
         seen_places: set = set()
+        place_parts: list[tuple] = []
         for c in shown_rows:
             text, lid = self._shared_place(c['place_text'], c['place_id'])
             key = (lid or '', '' if lid else (text or '').strip())
@@ -10518,6 +10541,13 @@ class _SiteBuilder:
                 continue
             seen_places.add(key)
             places.append(self._place_html(text, lid, page_dir))
+            place_parts.append(claim_place_parts(self._place_label(text, lid)))
+        # The most exact place only: "New York" is left out when another
+        # fact of the record is at "Easton, Washington County, New York".
+        places = [p for i, p in enumerate(places)
+                  if not any(j != i and len(o) > len(place_parts[i]) and place_parts[i]
+                             and o[len(o) - len(place_parts[i]):] == place_parts[i]
+                             for j, o in enumerate(place_parts))]
         source_type = row['source_type'] or ''
         transcript, translation = self._source_texts(sid)
         transcript = self._source_text_view(transcript, scans, files, recordings)
@@ -10539,7 +10569,7 @@ class _SiteBuilder:
             'reliability': (_reliability_words if self.linked else _record_kind_words)(
                 row['source_class'],
                 {str(c['information'] or '').strip().lower() for c in shown_rows}),
-            'reliability_label': 'Reliability' if self.linked else 'About this record',
+            'reliability_label': 'Reliability' if self.linked else 'Kind of record',
             'places': [self._markup(str(p)) for p in places],
             'source_class': row['source_class'] or '', 'claims': claims, 'files': files,
             # The scans, largest first on the page: the record's main image,
@@ -10552,7 +10582,11 @@ class _SiteBuilder:
             'marks': {k: {'sign': v[0], 'words': v[1]} for k, v in _CLAIM_MARKS.items()},
             'marks_used': [k for k in _CLAIM_MARKS if any(c['mark'] == k for c in claims)],
             'people_named': self._source_people_named(sid, shown_rows, page_dir),
-            'related': self._related_sources(sid, row, shown_rows, page_dir),
+            # The related records and the neighbours in date order are
+            # drawn once every record's page is known (`_fill_related_sources`),
+            # since their rows count other records' facts.
+            'related': self._note_related_sources(sid, row, shown_rows),
+            'step': self._source_step(sid, row, page_dir),
             'transcript': transcript, 'translation': translation, 'language': language,
             'text_dir': _text_direction(language),
             # The weddings and funerals this record tells of, each linking its
@@ -10646,6 +10680,25 @@ class _SiteBuilder:
             return 'conflicts'
         return 'less' if self._says_less(mine, page) else 'agrees'
 
+    def _claim_instead(self, c, pairs, about: list[str], page_dir: Path) -> dict | None:
+        """For a claim that differs from a person's page, what that page has
+        instead: {'who': a link to the person, 'date', 'place'}, read from the
+        same accepted record the page's Key facts pick (`_person_picked_vitals`),
+        so the two pages never say different things. None for a claim that
+        does not differ, or when the record the page picked says no date and
+        no place to give."""
+        if c['status'] != 'accepted' or c['negated']:
+            return None
+        for pid in about:
+            if pid not in self.person_pages or self._mark_against_page(c, pairs, pid) != 'conflicts':
+                continue
+            picked = self.__dict__['_picked_vitals_cache'][pid][c['type']]
+            date = self._date_html(picked['date_edtf'])
+            place = self._place_html(picked['place_text'], picked['place_id'], page_dir)
+            return {'who': self._markup(self._person_link(pid, page_dir)),
+                    'date': date, 'place': place}
+        return None
+
     def _says_less(self, mine: dict, page: dict) -> bool:
         """Does a record that agrees with the page's conclusion say less: a
         wider date ("about 1840" against 3 March 1840), no date or place
@@ -10701,27 +10754,48 @@ class _SiteBuilder:
         for r in self.conn.execute(
                 'SELECT person_id FROM source_people WHERE source_id = ? ORDER BY rowid', (sid,)):
             add(normalize_id(str(r['person_id'] or '')), ())
+        # Each as a person row whose line is the part they play in this
+        # record, nothing about how they are kin to anyone. Someone with no
+        # page of their own is listed as plain words.
         out = []
         for pid in order:
-            kin = self._kin_line(pid)
-            out.append({'name_html': self._markup(self._person_link(pid, page_dir)),
-                        'roles': _role_words(roles[pid]), 'kin': kin,
-                        'not_in_tree': not kin and pid not in self.person_pages})
+            role = _role_words(roles[pid])
+            role = role[:1].upper() + role[1:]
+            row = self._person_row(pid, page_dir)
+            if row is None:
+                name = html.unescape(re.sub(r'<[^>]+>', '', self._person_link(pid, page_dir)))
+                row = {'href': '', 'name': name, 'years': '', 'face': '', 'drawn': False}
+                role = f'{role} \u00b7 not in the tree yet' if role else 'Not in the tree yet'
+            row['line'] = role
+            out.append(row)
         return out
 
-    def _related_sources(self, sid: str, row, shown_rows: list, page_dir: Path) -> list[dict]:
-        """Other records a reader of this one will want, as record cards:
-        records of the same event (SPEC §15a) and other records that name
-        the same head of household as head. (`repository:` says where a
-        record is kept or was found, not the paper it was printed in, so it
-        links nothing: two clippings found on one website are not one
-        paper's.) Only records with a page that
-        the Sources index lists too: on a shared build a record kept for a
-        deceased person that also names a living one is left out, since its
-        title may name them. Oldest first, at most eight."""
+    def _note_related_sources(self, sid: str, row, shown_rows: list) -> bool:
+        """Remember which records to show under "Related records" on this
+        source's page (at most four) and say whether there are any. The
+        rows themselves are drawn by `_fill_related_sources` once every
+        record's page is built, since a row counts that record's facts.
+
+        In order of how close they are: records of the same event (SPEC
+        §15a), records that name the same head of household as head, and
+        records at the same place within five years of this one (the
+        place being one this record's own facts are at, so it is the exact
+        place and never a whole county or state; a place a shared build
+        withholds is never the link). `repository:` says where a record is
+        kept or was found, so it links nothing. Only records with a page
+        that the Sources index lists too: on a shared build a record kept
+        for a deceased person that also names a living one is left out,
+        since its title may name them."""
         def listable(other: str) -> bool:
             return (other != sid and other in self.source_pages
                     and (self.linked or other not in self._sources_naming_living))
+
+        year = int(_search_year(row['date_edtf']) or 0)
+
+        def gap(other: str) -> tuple:
+            their = int(_search_year(self.source_meta[other]['date_edtf']) or 0)
+            return (abs(their - year) if year and their else 9999,
+                    fold_accents(self.source_meta[other]['title'] or '').lower(), other)
 
         found: dict[str, str] = {}
         for eid in self._events_of_source(sid):
@@ -10738,6 +10812,7 @@ class _SiteBuilder:
                     'ORDER BY position', (c['id'],)))
             heads.update(pid for pid, rs in roles_by_person(pairs).items()
                          if 'head' in rs and pid in shown)
+        household: dict[str, str] = {}
         for pid in sorted(heads):
             for r in self.conn.execute(
                     "SELECT c.source_id, cp.role FROM claim_persons cp JOIN claims c "
@@ -10747,21 +10822,136 @@ class _SiteBuilder:
                 if listable(other) and any(
                         role == 'head' for _p, rs in roles_by_person(
                             claim_role_pairs([(pid, r['role'])])).items() for role in rs):
-                    found.setdefault(other, 'Same household')
-        cards = []
-        for other, why in found.items():
-            meta = self.source_meta.get(other)
-            if meta is None:
+                    household.setdefault(other, 'Same household')
+        nearby: dict[str, str] = {}
+        if year:
+            here = {normalize_id(str(c['place_id'])) for c in shown_rows if c['place_id']}
+            for lid in sorted(here):
+                if self._shared_place(None, lid)[1] != lid:
+                    continue   # a withheld place: only its public parent shows
+                for other in self._sources_at_place(lid):
+                    their = _search_year(self.source_meta[other]['date_edtf'])
+                    if listable(other) and their and abs(int(their) - year) <= 5:
+                        nearby.setdefault(other, 'Same place and time')
+        chosen: list[tuple[str, str]] = []
+        for group in (found, household, nearby):
+            for other in sorted(group, key=gap):
+                if other not in dict(chosen) and len(chosen) < 4:
+                    chosen.append((other, group[other]))
+        if chosen:
+            self._related_pending[sid] = chosen
+        return bool(chosen)
+
+    def _sources_at_place(self, lid: str) -> list[str]:
+        """The records with an accepted fact at this registered place, as
+        each record's own page shows its places: a shared build leaves out a
+        restricted fact and a fact about a withheld person, so a place is
+        never a link between two records that the pages do not say. Worked
+        out once for the whole build."""
+        if self._sources_by_place is None:
+            living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
+            by_place: dict[str, set[str]] = {}
+            for r in self.conn.execute(
+                    'SELECT DISTINCT c.id, c.source_id, c.place_id FROM claims c '
+                    "WHERE c.place_id IS NOT NULL AND c.status = 'accepted' "
+                    f'AND c.source_id IS NOT NULL {living_filter}'):
+                if not self.linked and normalize_id(str(r['id'])) in self.restricted_claims:
+                    continue
+                by_place.setdefault(normalize_id(str(r['place_id'])), set()).add(
+                    normalize_id(str(r['source_id'])))
+            self._sources_by_place = {k: sorted(v) for k, v in by_place.items()}
+        return self._sources_by_place.get(normalize_id(lid), [])
+
+    def source_page_neighbours(self, sids: set[str]) -> set[str]:
+        """The source pages that name or are named by these records: the
+        ones just before and after each in date order, those of the same
+        event, and those at the same place within five years. A page that
+        names a record that changed, came or went must be rebuilt with it
+        (`site_changes._expand`)."""
+        out: set[str] = set()
+        self._dated_sources()
+        for sid in sids:
+            row = self.source_meta.get(sid)
+            if row is None:
                 continue
-            year = _search_year(meta['date_edtf'])
-            cards.append({
-                'sort': (int(year) if year else 9999, _index_plain(meta['title'] or ''), other),
-                'href': _rel_href(self.sources_dir / _page_filename(other), page_dir),
-                'title': meta['title'] or fmt_id_display(other), 'year': year,
-                'type': _source_type_label(meta['source_type']),
-                'repository': meta['repository'] or '', 'why': why})
-        cards.sort(key=lambda c: c['sort'])
-        return cards[:8]
+            if row['date_min']:
+                mine = (row['date_min'], fold_accents(row['title'] or '').lower(), sid)
+                at = bisect.bisect_left(self._source_dated, mine)
+                for i in (at - 1, at, at + 1):
+                    if 0 <= i < len(self._source_dated):
+                        out.add(self._source_dated[i][2])
+            for eid in self._events_of_source(sid):
+                out.update(normalize_id(str(o)) for o in self.event_views[eid].sources)
+            year = _search_year(row['date_edtf'])
+            if year:
+                for lid in {normalize_id(str(r['place_id'])) for r in self.conn.execute(
+                        'SELECT DISTINCT place_id FROM claims WHERE source_id = ? '
+                        'AND place_id IS NOT NULL', (sid,))}:
+                    for other in self._sources_at_place(lid):
+                        theirs = _search_year(self.source_meta[other]['date_edtf'])
+                        if theirs and abs(int(theirs) - int(year)) <= 5:
+                            out.add(other)
+        out.discard('')
+        return {o for o in out if o in self.source_pages}
+
+    def _fill_related_sources(self) -> None:
+        """Draw "Related records" on every source page that has some, as
+        record rows (the shared part), in the place the page's template left
+        for them. Run once every source page is built, so each row can count
+        the other record's facts and name its tag. The page is read back,
+        one marker replaced and written again: the page itself was already
+        noted as this unit's output."""
+        if not self._related_pending:
+            return
+        tmpl = self.env.get_template('_source_related.html')
+        for sid, chosen in self._related_pending.items():
+            path = self.sources_dir / _page_filename(sid)
+            if not path.is_file():
+                continue
+            rows = []
+            for other, why in chosen:
+                r = self._record_row(other, self.sources_dir)
+                r['kind'] = f'{why} \u00b7 {r["kind"]}' if r['kind'] else why
+                rows.append(r)
+            text = path.read_text(encoding='utf-8')
+            marker = '<!--fha-related-->'
+            if marker in text:
+                path.write_text(text.replace(marker, tmpl.render(rows=rows).strip(), 1),
+                                encoding='utf-8')
+        self._related_pending = {}
+
+    def _dated_sources(self) -> list[tuple]:
+        """Every dated record the Sources index lists, in date order, as
+        (date_min, folded title, id): the order "Earlier record" and "Later
+        record" follow. Worked out once."""
+        if self._source_dated is None:
+            self._source_dated = sorted(
+                (s['date_min'], fold_accents(s['title'] or '').lower(), s['id'])
+                for s in self.source_meta.values()
+                if s['date_min'] and s['id'] in self.source_pages
+                and (self.linked or s['id'] not in self._sources_naming_living))
+        return self._source_dated
+
+    def _source_step(self, sid: str, row, page_dir: Path) -> dict | None:
+        """The records just before and after this one in date order, for the
+        foot of its page: {'prev': {'href', 'title', 'date'}, 'next': ...}.
+        Only dated records the Sources index lists too (the same rule as
+        the related records, so a shared build never names one that may
+        name a living person), and none for a record with no date."""
+        if not row['date_min']:
+            return None
+        self._dated_sources()
+        mine = (row['date_min'], fold_accents(row['title'] or '').lower(), row['id'])
+        at = bisect.bisect_left(self._source_dated, mine)
+        out = {}
+        for key, i in (('prev', at - 1), ('next', at + 1 if (at < len(self._source_dated)
+                                                            and self._source_dated[at] == mine) else at)):
+            if 0 <= i < len(self._source_dated):
+                other = self.source_meta[self._source_dated[i][2]]
+                out[key] = {'href': _rel_href(self.sources_dir / _page_filename(other['id']), page_dir),
+                            'title': other['title'] or fmt_id_display(other['id']),
+                            'date': _humanize_edtf(str(other['date_edtf'] or '').strip())}
+        return out or None
 
     def _source_household(self, sid: str, row, record_body: str, shown_rows: list,
                           page_dir: Path) -> dict | None:
@@ -24649,6 +24839,7 @@ class _SiteBuilder:
         self._records_differ()
         for sid in sorted(self.source_pages):
             self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
+        self._fill_related_sources()
         if self._recordings_without_ffmpeg:
             self.messages.append(
                 f'NOTE: {self._recordings_without_ffmpeg} recording(s) were left off the '
