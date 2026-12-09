@@ -1026,30 +1026,128 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .prow-face.is-charm img { object-fit: contain; }
 .photo-strip-more { font-size: var(--text-sm); margin-top: var(--space-2); }
 
-/* A photo gallery: square tiles of one fixed size (the page never jumps as
-   pictures load), three sizes drawn from one small picture, decade headings
-   across the full row. */
-.gallery-grid { --tile: 10rem; list-style: none; margin: var(--space-4) 0 0; padding: 0;
-                display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
-                gap: var(--space-4) var(--space-3); }
-.gallery-grid[data-tiles="s"] { --tile: 6.5rem; }
-.gallery-grid[data-tiles="l"] { --tile: 15rem; }
-.gallery-grid .index-group { grid-column: 1 / -1; border-bottom: var(--rule-heavy); padding-bottom: var(--space-1);
-                             margin-top: var(--space-3); list-style: none; }
-.gallery-grid .index-group-name { font-weight: 700; }
-.gallery-grid .index-group-count { color: var(--muted); margin-left: var(--space-2); }
-.gallery-tile { min-width: 0; }
-.gallery-tile a { display: block; }
-.gallery-tile img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover;
-                    border-radius: var(--radius-md); background: var(--surface-sunken); }
-.gallery-tile .tile-note, .gallery-tile .tile-caption { display: block; font-size: var(--text-xs); }
-.gallery-tile .tile-note { color: var(--ink-soft); margin-top: var(--space-1); }
-.gallery-tile .tile-caption { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
-.gallery-grid[data-tiles="s"] .tile-caption { display: none; }
+/* A gallery wall (`tile` in _parts.html; docs/DESIGN.md, "Galleries"):
+   columns of one width, each photo as tall as its own shape makes it,
+   packed tight. The grid's rows are --u tall, a 41st of a column's width
+   less the gaps, and each tile spans the rows its shape needs plus one for
+   the gap under it (`_tile_shape` in site.py), so the browser lays the wall
+   out in reading order with no script and nothing moves as pictures load.
+   The wall's box (.pwall) is a container, so the columns and --u follow
+   its width: --cols is set for each size (Small, Medium, Large, about 7,
+   10 and 15rem a column) by container queries below. A browser without
+   container units falls back to columns of --card-min and rows of a 41st
+   of it, the same wall a little less exact. */
+.pwall { container-type: inline-size; margin-top: var(--space-2); }
+ul.pcards.is-wall { --cols: 2; --hs: 10; --u: calc(var(--card-min) / 41);
+                    grid-auto-rows: var(--u); gap: 0 var(--u); align-items: stretch; }
+@supports (width: 1cqi) {
+  ul.pcards.is-wall { grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+                      --u: calc(100cqi / (41 * var(--cols) - 1)); }
+}
+ul.pcards.is-wall > .ptile { grid-row: span var(--span, 31); min-width: 0; padding-bottom: var(--u); }
+.pcard.is-tile { height: 100%; border: 0; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.pcard.is-tile .pcard-pic { aspect-ratio: auto; height: 100%; background: transparent; }
+.pcard.is-tile .pcard-pic > img { height: 100%; transition: filter 0.15s; }
+.pcard.is-tile:hover .pcard-pic > img, .pcard.is-tile:focus-visible .pcard-pic > img { filter: brightness(1.08); }
+.pcard.is-tile:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
+/* The caption and date over the bottom edge, on a short dark fade: shown
+   while the tile is pointed at or has focus, and always under a finger,
+   where there is no pointing. Over the top edge instead (cap-top) when the
+   photo's faces sit low, so the words never cover a face. */
+.pcard.is-tile .pcard-body { padding: var(--space-5) var(--space-2) var(--space-1); opacity: 0; transition: opacity 0.15s;
+                             pointer-events: none; }
+.pcard.is-tile:hover .pcard-body, .pcard.is-tile:focus-visible .pcard-body { opacity: 1; }
+.pcard.is-tile.cap-top .pcard-body { bottom: auto; top: 0; padding: var(--space-1) var(--space-2) var(--space-5);
+                                     background: linear-gradient(to bottom, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0)); }
+.pcard.is-tile .pcard-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.pcard.is-tile .pcard-sub { margin-top: 0; }
+/* The badges: a small dark chip each down the top left corner (the bottom
+   left with cap-top), the picture only until the tile is pointed at or
+   focused, then the words too. */
+.pcard.is-tile .pcard-badges { flex-direction: column; align-items: flex-start; left: var(--space-1); top: var(--space-1); right: auto;
+                               max-width: calc(100% - 2 * var(--space-1)); }
+.pcard.is-tile.cap-top .pcard-badges { top: auto; bottom: var(--space-1); flex-direction: column-reverse; }
+.pcard.is-tile .pcard-badge { padding: 0.1rem 0.25rem; }
+.pcard.is-tile .pcard-badge-words { display: none; }
+.pcard.is-tile:hover .pcard-badge-words, .pcard.is-tile:focus-visible .pcard-badge-words { display: inline; }
+@media (hover: none) {
+  .pcard.is-tile .pcard-body { opacity: 1; }
+  [data-view-tile="s"] .pcard.is-tile .pcard-body { display: none; }
+}
+/* A decade's heading runs across the wall, --hs rows tall. Decades too
+   small to fill three rows are read as one stretch under one heading
+   ("1860s to 1880s"), so a decade of three photos never leaves a band of
+   empty columns beside it (fha-gallery.js joinDecades). */
+ul.pcards.is-wall > .index-group { grid-column: 1 / -1; grid-row: span var(--hs); align-items: flex-end;
+                                   padding: 0 0 var(--space-1); border-bottom: var(--rule-heavy); margin-bottom: var(--u); }
+ul.pcards.is-wall > .index-group:first-child { grid-row: span calc(var(--hs) - 4); }
+ul.pcards.is-wall > .index-group[hidden] { display: none; }
+/* Columns for each size, by the wall's width. Medium (the default): */
+@container (min-width: 30.75rem) { ul.pcards.is-wall { --cols: 3; } }
+@container (min-width: 41rem) { ul.pcards.is-wall { --cols: 4; } }
+@container (min-width: 51.25rem) { ul.pcards.is-wall { --cols: 5; } }
+@container (min-width: 61.5rem) { ul.pcards.is-wall { --cols: 6; } }
+@container (min-width: 71.75rem) { ul.pcards.is-wall { --cols: 7; } }
+/* Small: */
+[data-view-tile="s"] ul.pcards.is-wall { --cols: 3; --hs: 14; }
+@container (min-width: 28.8rem) { [data-view-tile="s"] ul.pcards.is-wall { --cols: 4; } }
+@container (min-width: 36rem) { [data-view-tile="s"] ul.pcards.is-wall { --cols: 5; } }
+@container (min-width: 43.2rem) { [data-view-tile="s"] ul.pcards.is-wall { --cols: 6; } }
+@container (min-width: 50.4rem) { [data-view-tile="s"] ul.pcards.is-wall { --cols: 7; } }
+@container (min-width: 57.6rem) { [data-view-tile="s"] ul.pcards.is-wall { --cols: 8; } }
+@container (min-width: 64.8rem) { [data-view-tile="s"] ul.pcards.is-wall { --cols: 9; } }
+@container (min-width: 72rem) { [data-view-tile="s"] ul.pcards.is-wall { --cols: 10; } }
+/* Large: */
+[data-view-tile="l"] ul.pcards.is-wall { --cols: 1; --hs: 7; }
+@container (min-width: 30.8rem) { [data-view-tile="l"] ul.pcards.is-wall { --cols: 2; } }
+@container (min-width: 46.2rem) { [data-view-tile="l"] ul.pcards.is-wall { --cols: 3; } }
+@container (min-width: 61.6rem) { [data-view-tile="l"] ul.pcards.is-wall { --cols: 4; } }
+[data-view-tile="l"] .pcard.is-tile .pcard-title { font-size: var(--text-base, 1rem); }
+/* The page a gallery belongs to, as one small card under the title. */
+ul.prows.gallery-owner { border-top: 0; max-width: 28rem; margin: var(--space-2) 0 0; }
+ul.prows.gallery-owner .prow { border-bottom: 0; padding: 0; }
+/* The Photos page: the latest photos in one row shared out by shape (a wide
+   photo takes more of it), so every photo is whole and the row ends flush;
+   fewer of them on a narrow screen. */
+.photos-latest { container-type: inline-size; margin: var(--space-5) 0 var(--space-6); }
+.photos-latest-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2);
+                      border-bottom: var(--rule-heavy); margin-bottom: var(--space-3); }
+.photos-latest-head h2 { margin: 0; font-size: var(--text-xl); }
+.photos-all { display: inline-flex; align-items: center; gap: var(--space-1); font-weight: 700; }
+.photos-all .icon { width: 1em; height: 1em; }
+ul.photo-row { list-style: none; margin: 0; padding: 0; max-width: none; display: flex; gap: var(--space-1); }
+ul.photo-row > li { flex: var(--r) 1 0; min-width: 0; margin: 0; position: relative; }
+ul.photo-row a { display: block; position: relative; border-radius: var(--radius-md); overflow: hidden;
+                 background: var(--surface-sunken); }
+ul.photo-row img { display: block; width: 100%; height: auto; aspect-ratio: var(--r); object-fit: cover; }
+ul.photo-row a:hover img, ul.photo-row a:focus-visible img { filter: brightness(1.08); }
+ul.photo-row a:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
+.photo-row-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--space-5) var(--space-2) var(--space-1);
+                 color: #fff; font-size: var(--text-xs); font-weight: 600; line-height: 1.3; opacity: 0; transition: opacity 0.15s;
+                 background: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0)); }
+.photo-row-cap small { display: block; font-weight: 400; color: rgb(255 255 255 / 0.82); }
+ul.photo-row a:hover .photo-row-cap, ul.photo-row a:focus-visible .photo-row-cap { opacity: 1; }
+@media (hover: none) { .photo-row-cap { display: none; } }
+@container (max-width: 44rem) { ul.photo-row > li:nth-child(n+6) { display: none; } }
+@container (max-width: 26rem) { ul.photo-row > li:nth-child(n+4) { display: none; } }
+h2.photos-galleries-h { font-size: var(--text-xl); margin: var(--space-5) 0 0; }
+/* A gallery card: the cover (one photo, or a mosaic of up to four), its
+   kind in the top left corner and its count in the top right. */
+ul.pcards.gallery-cards { --card-min: 13rem; gap: var(--space-4) var(--space-3); }
+@media (max-width: 40em) { ul.pcards.gallery-cards { --card-min: 9rem; gap: var(--space-3) var(--space-2); } }
+ul.pcards.gallery-cards > .index-group { grid-column: 1 / -1; padding-top: var(--space-3); border-bottom: var(--rule-heavy); }
+/* Every cover is the same square, whatever its pictures' shapes, so the
+   cards line up in rows; overflow keeps a tall portrait from growing it. */
+ul.pcards.gallery-cards .pcard-pic { aspect-ratio: 1 / 1; overflow: hidden; }
+ul.pcards.gallery-cards .pcard-pic > img { min-height: 0; }
+.pcard-pic.is-mosaic { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; background: var(--paper); }
+.pcard-pic.is-mosaic > img { min-height: 0; }
+.pcard-pic.is-mosaic.n-2 { grid-template-rows: 1fr; }
+.pcard-pic.is-mosaic.n-3 > img:first-child { grid-row: span 2; }
+.pcard-badge.is-end { margin-left: auto; }
 .gallery-map { margin-top: var(--space-4); }
 .gallery-map .map-pin.is-active circle { stroke: var(--ink); stroke-width: 2px; }
-.gallery-unplaced { font-size: var(--text-sm); }
-.gallery-unplaced a + a { margin-left: var(--space-3); }
+.gallery-unplaced { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-sm); }
 
 /* The photo pop-up (vendor/fha-popup.js): all of it on the workshop's dark
    table, in both themes (the owner's mock-up). The picture at the left with
@@ -1255,6 +1353,17 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
 @media print {
   .page-symbol, .tl-mark, .home-curtain, .rrow-tag, .rrow-badge, .rrow-pic { display: none !important; }
   .fbar, .pager, .list-more, .list-empty .ctl { display: none !important; }
+  /* A gallery wall on paper: four newspaper columns, each photo whole in
+     its own shape with its caption and date under it in ink (paper prints
+     no dark fade), the decade headings across the page. */
+  ul.pcards.is-wall { display: block; columns: 4; column-gap: 6pt; }
+  ul.pcards.is-wall > .ptile { break-inside: avoid; padding: 0 0 6pt; }
+  ul.pcards.is-wall > .index-group { column-span: all; padding-top: 8pt; margin-bottom: 6pt; }
+  .pcard.is-tile { height: auto; background: none; }
+  .pcard.is-tile .pcard-pic > img { height: auto; }
+  .pcard.is-tile .pcard-body, .pcard.is-tile.cap-top .pcard-body { position: static; opacity: 1; padding: 2pt 0 0; background: none; }
+  .pcard.is-tile .pcard-title, .pcard.is-tile .pcard-sub { color: #000; }
+  .pcard.is-tile .pcard-badges, .photos-latest { display: none !important; }
   /* No picture column on paper: the date, title and facts take the line. */
   .rrow { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
   .icon-mark { filter: none !important; }

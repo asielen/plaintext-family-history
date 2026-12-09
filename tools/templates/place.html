@@ -199,4 +199,7 @@
 
   {{ cite_line(place.cite_name, site_title, place.last_updated) }}
 </article>
+{%- if place.photos | selectattr('popup') | list %}
+<script src="{{ root_prefix }}/vendor/fha-popup.js" defer></script>
+{%- endif %}
 {% endblock %}

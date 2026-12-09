@@ -19,6 +19,7 @@
     more(step)             "Show 60 more", under a list that grows instead
     card(href, title, ...) a picture card or photo tile: its photo, else
                            the page charm
+    tile(href, pic, t)     a gallery tile in its own shape, in a wall
     record_row(r)          one record in a list, with its scan or its tag
     person_row(p)          one person in a list, with a small round face
     kind_icon(kind)        the small icon for a person, place, event,
@@ -81,11 +82,14 @@
 {#- Choose one person or place by typing: suggestions as she types
     (vendor/fha-search.js). `key` is the address key ('person', 'place').
     `options` ([{'value', 'text', 'detail'}]) are the page's own choices (a
-    gallery's "Any person" over the people in it); without them the picker
-    looks in the site's search file. `ns` is the list's namespace, so two
-    lists on one page keep their ids apart. -#}
+    gallery's "Any person" over the people in it; `_picker_people` in
+    site.py makes them from the person rows); without them the picker
+    looks in the site's search file. The field is named by its words
+    (aria-label) and carries no id, so two lists on one page need their
+    namespace only on their filter bar; `ns` is still accepted and does
+    nothing. -#}
 {%- macro picker(key, label, placeholder, icon_name='person', options=none, ns='') -%}
-<span class="ctl ctl-picker" data-picker-wrap>{{ icon(icon_name) }}<label class="visually-hidden" for="{{ ns }}pick-{{ key }}">{{ label }}</label><input id="{{ ns }}pick-{{ key }}" type="search" data-picker="{{ key }}" placeholder="{{ placeholder }}" autocomplete="off">
+<span class="ctl ctl-picker" data-picker-wrap>{{ icon(icon_name) }}<input type="search" data-picker="{{ key }}" aria-label="{{ label }}" placeholder="{{ placeholder }}" autocomplete="off">
   {%- if options is not none %}<script type="application/json" data-picker-options="{{ key }}">{{ options | tojson }}</script>{% endif %}</span>
 {%- endmacro %}
 
@@ -189,25 +193,49 @@
     data-size ("s", "m", "l") sets the tiles' width (--card-min).
     picture, charm  links to the files (`symbol('page-gallery')` gives a
                     charm's)
-    badges          [{'label', 'icon'}] in the picture's top corner, as many
-                    as it needs ("3 people", a star for a portrait); `badge`
-                    and `badge_icon` give one
+    pictures        up to four pictures drawn as one mosaic cover, for a
+                    gallery card (in place of `picture`): links, or
+                    {'src', 'focus'} where `focus` is a CSS object-position
+                    that keeps the faces in a cropped cell
+    badges          [{'label', 'icon', 'end'}] in the picture's top corner, as
+                    many as it needs ("3 people", a star for a portrait); one
+                    with 'end' sits in the other corner (a count); `badge`
+                    and `badge_icon` give one. They are drawn for the eye
+                    only: what they say is in the card's words too
+    spoken          words for a screen reader after the title ("Person"),
+                    where a badge says something the title and line do not
     overlay         True puts the title and `sub` (the year) over the
                     picture's bottom edge on a dark fade, for a photo tile
     fit             'cover' crops the picture to the square; 'whole' shows
                     all of it on a soft ground (a tall letter, a panorama)
+    tile            a gallery tile in its own shape (`_gallery_tile` in
+                    site.py): use tile() below, which wraps the card in the
+                    <li> that holds its place in the wall
     attrs           more attributes for the link: {'data-f-person': ...,
                     'data-text': ...} for a list already in the page -#}
-{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none) -%}
+{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, pictures=none, spoken=none, tile=none) -%}
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
-<a class="pcard{% if overlay %} is-overlay{% endif %}{% if fit == 'whole' %} is-whole{% endif %}" href="{{ href }}"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
-  <span class="pcard-pic{% if not picture %} is-charm{% endif %}">
-    {%- if picture %}<img src="{{ picture }}" alt="" loading="lazy">
+{%- set pics = pictures or ([picture] if picture else []) %}
+<a class="pcard{% if overlay or tile %} is-overlay{% endif %}{% if tile %} is-tile{% if tile.cap_top %} cap-top{% endif %}{% endif %}{% if fit == 'whole' %} is-whole{% endif %}" href="{{ href }}"{% if tile %} aria-label="{{ tile.name }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+  <span class="pcard-pic{% if not pics %} is-charm{% elif pics | length > 1 %} is-mosaic n-{{ pics | length }}{% endif %}">
+    {%- if tile %}<img src="{{ pics[0] }}" alt="" width="{{ tile.size[0] }}" height="{{ tile.size[1] }}"{% if not tile.eager %} loading="lazy"{% endif %}{% if tile.focus %} style="object-position: {{ tile.focus }}"{% endif %}>
+    {%- elif pics %}{% for p in pics %}{% if p is mapping %}<img src="{{ p.src }}" alt="" loading="lazy"{% if p.focus %} style="object-position: {{ p.focus }}"{% endif %}>{% else %}<img src="{{ p }}" alt="" loading="lazy">{% endif %}{% endfor %}
     {%- elif charm %}<img class="pcard-charm" src="{{ charm }}" alt="" aria-hidden="true" width="46" height="52">{% endif %}
-    {%- if marks %}<span class="pcard-badges">{% for b in marks %}<span class="pcard-badge">{% if b.icon %}{{ icon(b.icon) }}{% endif %}{{ b.label }}</span>{% endfor %}</span>{% endif -%}
+    {%- if marks %}<span class="pcard-badges" aria-hidden="true">{% for b in marks %}<span class="pcard-badge{% if b.end %} is-end{% endif %}">{% if b.icon %}{{ icon(b.icon) }}{% endif %}<span class="pcard-badge-words">{{ b.label }}</span></span>{% endfor %}</span>{% endif -%}
   </span>
-  <span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>
+  <span class="pcard-body"{% if tile %} aria-hidden="true"{% endif %}><span class="pcard-title">{{ title }}</span>{% if spoken %}<span class="visually-hidden">. {{ spoken }}</span>{% endif %}{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>
 </a>
+{%- endmacro %}
+
+{#- A gallery tile: one photo in its own shape in a wall of equal columns
+    (ul.pcards.is-wall). `t` is the tile `_gallery_tile` in site.py gives:
+    its words, badges, size, the grid rows it spans and where a cropped
+    picture sits. The <li> spans its rows, so the browser lays out the
+    wall in reading order with no script, before any picture arrives. The
+    link is one stop for a keyboard, named by the caption, date and badges
+    once; the words over the picture are for the eye. `attrs` as card's. -#}
+{%- macro tile(href, picture, t, attrs=none) -%}
+<li class="ptile" style="--span: {{ t.span }}" data-span="{{ t.span }}">{{ card(href, t.caption, t.date, picture=picture, badges=t.badges, tile=t, attrs=attrs) }}</li>
 {%- endmacro %}
 
 {#- One record in a list (ul.rrows). `r` is the dict `_record_row` in

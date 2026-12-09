@@ -1,63 +1,74 @@
 {% extends "base.html" %}
-{% import "_index.html" as idx %}
-{% block title %}{{ 'Album' if gallery.kind == 'album' else 'Photos' }}: {{ gallery.title }} - {{ site_title }}{% endblock %}
+{% import "_parts.html" as parts %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Album' if gallery.kind == 'album' else 'Photos' }}{% if gallery.kind != 'all' %}: {{ gallery.title }}{% endif %} - {{ site_title }}{% endblock %}
 {% block content %}
 {#- One photo gallery (TOOLING 12, "Galleries"): every photo of a person,
-    place, event or album, one tile per physical photo, oldest first under
-    decade headings. The page holds the first tiles, so it is complete with
-    JavaScript off; vendor/fha-gallery.js reads the whole list from the
-    gallery's own data file and adds the filters, the sort, the tile size and
-    "Show 60 more", with the index pages' lister (vendor/fha-index.js), a
-    Map view, and the photo pop-up (vendor/fha-popup.js), which opens a tile
-    large with its versions, people and place, and Previous and Next.
-    Every tile has fixed dimensions, so the page does not jump as pictures
-    load. -#}
-<article class="gallery-page" data-gallery="{{ gallery.id }}" data-gallery-title="{{ gallery.title }}" data-page-size="{{ gallery.page_size }}">
-  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ 'Album' if gallery.kind == 'album' else 'Photos' }}: {{ gallery.title }}</h1>
-  {#- The page whose photos these are is the last step of the breadcrumb
-      above the title (`_page_crumbs`). -#}
+    place, event or album, or every photo the site shows, one tile per
+    physical photo, oldest first under decade headings. The tiles are a
+    wall of equal columns, each photo in its own shape: its <li> spans grid
+    rows worked out from the picture's size when the site was built
+    (`_tile_shape`), so the browser lays the wall out in reading order with
+    no script and nothing moves as pictures arrive. The page holds the first
+    tiles, so it is complete with JavaScript off (each tile a link to the
+    photo's page); vendor/fha-gallery.js reads the whole list from the
+    gallery's own data file and runs the shared filter bar over it (album
+    pills, person and place pickers, decade, with a back, order, Grid or
+    Map, tile size), "Show 60 more", the Map view, and the photo pop-up
+    (vendor/fha-popup.js) through the photos as filtered. -#}
+<article class="index-page gallery-page" data-index="gallery" data-gallery="{{ gallery.id }}" data-gallery-title="{{ gallery.title }}" data-gallery-kind="{{ gallery.kind }}" data-noun-one="photo" data-noun="photos" data-empty-text="No photo here matches these choices.">
+  <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{% if gallery.kind == 'all' %}All photos{% else %}{{ 'Album' if gallery.kind == 'album' else 'Photos' }}: {{ gallery.title }}{% endif %}</h1>
+  {#- The page whose photos these are: the last step of the breadcrumb
+      above the title (`_page_crumbs`), and a small card under it. -#}
+  {%- if gallery.owner %}
+  <ul class="prows gallery-owner">{{ parts.person_row(gallery.owner) }}</ul>
+  {%- endif %}
   <p class="index-lede">{{ gallery.lede }}</p>
-  <div class="index-tools" data-index-tools hidden>
-    {%- if gallery.albums %}
-    {{ idx.filter_links('album', 'Album', gallery.albums) }}
-    {%- endif %}
-    {%- if gallery.decades | length > 1 %}
-    {{ idx.filter_links('decade', 'Decade', gallery.decades) }}
-    {%- endif %}
-    {{ idx.sort_links([{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Newest first'}] + ([{'value': 'album', 'label': 'By album'}] if gallery.albums else [])) }}
-    {%- if gallery.has_map %}
-    <p class="index-sort gallery-views" data-gallery-views hidden><span class="index-label">View</span>
-      <a href="#" data-view="grid" aria-current="true">Grid</a> <a href="#" data-view="map">Map</a></p>
-    {%- endif %}
-    <p class="index-sort gallery-size"><span class="index-label">Size</span>
-      <a href="#" data-tile-size="s">Small</a> <a href="#" data-tile-size="m" aria-current="true">Medium</a> <a href="#" data-tile-size="l">Large</a></p>
-  </div>
+  {%- set sorts = [{'value': 'old', 'label': 'Oldest first'}, {'value': 'new', 'label': 'Newest first'}]
+                  + ([{'value': 'album', 'label': 'By album'}] if gallery.albums else []) %}
+  {%- set sizes = [{'value': 's', 'label': 'Small'}, {'value': 'm', 'label': 'Medium'}, {'value': 'l', 'label': 'Large'}] %}
+  {% call parts.filter_bar('Choose which photos to show',
+        pills=({'key': 'album', 'label': 'Album', 'options': gallery.albums, 'all_count': gallery.total, 'keep': 4}
+               if gallery.albums else none),
+        size=gallery.page_size, count=gallery.count_text, display='view tile') %}
+    {%- if gallery.people %}{{ parts.picker('person', 'Person in the photo', 'Any person', options=gallery.people) }}{% endif %}
+    {%- if gallery.places %}{{ parts.picker('place', 'Place', 'Any place', icon_name='place', options=gallery.places) }}{% endif %}
+    {%- if gallery.decades | length > 1 %}{{ parts.dropdown('decade', 'Decade', gallery.decades, any='Any decade', icon_name='date') }}{% endif %}
+    {%- if gallery.has %}{{ parts.dropdown('has', 'Backs and versions', gallery.has, any='Any photo', icon_name='photo') }}{% endif %}
+    {{ parts.dropdown('sort', 'Order', sorts, icon_name='sort') }}
+    {%- if gallery.has_map %}{{ parts.switch('view', 'Show as', [{'value': 'grid', 'label': 'Grid', 'icon': 'grid'}, {'value': 'map', 'label': 'Map', 'icon': 'map-view'}], 'grid') }}{% endif %}
+    {{ parts.switch('tile', 'Photo size', sizes, 'm') }}
+  {% endcall %}
   {%- if gallery.has_map %}
   {#- The Map view: the photos pinned where the archive says they were
       taken, drawn over the family map's world outline (vendor/fha-map.js),
       with no internet. Only places with a page and a map position are
-      pinned; a private address has neither. #}
+      pinned; a private address has neither. A pin narrows the wall under
+      the map to its photos. #}
   <div class="gallery-map map-canvas" data-gallery-map role="region" aria-label="Map of where these photos were taken" hidden></div>
   <p class="gallery-unplaced" data-gallery-unplaced aria-live="polite" hidden></p>
   {%- endif %}
-  {{ idx.count_line(gallery.count_text) }}
-  <ul class="gallery-grid" data-index-list data-tiles="m">
+  <div class="pwall">
+  <ul class="pcards is-wall" data-index-list>
     {%- for r in gallery.rows %}
     {%- if r.group is defined %}
-    <li class="index-group"><span class="index-group-name">{{ r.group }}</span> <span class="index-group-count">{{ '{:,}'.format(r.count) }}</span></li>
+    {{ parts.list_group(r.group, r.count) }}
     {%- else %}
-    <li class="gallery-tile"><a href="{{ r.h }}"><img src="{{ r.t }}" alt="{{ r.c or 'Photo' }}" width="160" height="160" loading="lazy"></a>{% if r.n %}<span class="tile-note">{{ r.n }}</span>{% endif %}<span class="tile-caption">{{ r.line }}</span></li>
+    {{ parts.tile(r.h, r.t, r.tile) }}
     {%- endif %}
     {%- endfor %}
   </ul>
+  </div>
   {%- if gallery.more %}
-  <p class="index-more"><a href="#" class="btn" data-index-more hidden>Show {{ gallery.page_size }} more</a></p>
+  {{ parts.more(gallery.page_size, auto=True) }}
   {%- endif %}
+  {#- The badge pictures, for the tiles the script draws. -#}
+  <template data-gallery-icons>{% for n in ['swap', 'photo', 'story', 'source'] %}<span data-icon="{{ n }}">{{ icon(n) }}</span>{% endfor %}</template>
 </article>
 <script src="{{ root_prefix }}/data/gallery-{{ gallery.id }}.js" defer></script>
 {%- if gallery.has_map %}
 {#- The Map view's D3 and world outline load once the tiles are on the
-    screen (vendor/fha-site.js); the view's link shows when they arrive. #}
+    screen (vendor/fha-site.js); the Map button shows when they arrive. #}
 <script type="fha/lazy" data-src="{{ root_prefix }}/vendor/d3.min.js" data-near=".gallery-page"></script>
 <script type="fha/lazy" data-src="{{ root_prefix }}/vendor/topojson-client.min.js" data-near=".gallery-page"></script>
 <script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-world.js" data-near=".gallery-page"></script>

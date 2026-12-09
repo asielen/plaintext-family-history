@@ -7186,6 +7186,13 @@ _SWARM_CLOSE_GENS = frozenset({(1, 2), (2, 1), (2, 2)})
 # A gallery page holds its first photos in the page itself and the rest in
 # its data file, shown this many at a time ("Show 60 more").
 _GALLERY_PAGE_SIZE = 60
+# The gallery of every photo the site shows (`galleries/all.html`).
+_ALL_PHOTOS_GALLERY = 'all'
+# The first tiles of a gallery load with the page; the rest as the reader
+# scrolls to them (`loading="lazy"`). About one screen at the medium size.
+_GALLERY_EAGER = 12
+# The Photos page's strip of the latest photos by date.
+_LATEST_PHOTOS = 8
 # A gallery tile's picture: one small copy, drawn at three sizes by CSS.
 _THUMB_MAX_PX = 320
 
@@ -7205,6 +7212,105 @@ def _tile_note(roles: list) -> str:
         return ''
     has_back = any(_version_parts(r)[0] == 'back' for r in roles)
     return 'Front + back' if n == 2 and has_back else f'{n} versions'
+
+
+# A gallery is a wall of photos in columns of one width, each photo as tall
+# as its own shape makes it (owner, 9 December 2026: no cropping of mixed
+# shapes). The CSS grid has rows of 1/_TILE_UNITS of a column's width, and a
+# tile spans as many as its shape needs plus one for the gap under it, so the
+# wall is laid out by the browser with no script, in reading order, before a
+# single picture arrives. A shape past these limits (a photo-booth strip, a
+# panorama) is drawn at the limit and cropped around its marked faces.
+_TILE_UNITS = 40
+_TILE_RATIO_MIN = 0.5    # width over height: at most twice as tall as wide (1:2)
+_TILE_RATIO_MAX = 2.0    # at most twice as wide as tall (2:1)
+
+
+def _crop_focus(ratio: float, drawn: float, centre: tuple[float, float] | None) -> str:
+    """Where a picture of shape `ratio` (width over height) drawn in a box
+    of shape `drawn` sits, as a CSS object-position, so the middle of its
+    marked faces (`centre`, fractions across and down, see `_face_centre`)
+    is in the middle of what shows; '' to keep the browser's centre (no
+    crop, or no faces). The person page's photo strip crops the same way."""
+    if not centre or abs(drawn - ratio) < 1e-6:
+        return ''
+    if ratio > drawn:      # wider than the box: slide across
+        seen = drawn / ratio
+        x = min(max((centre[0] - seen / 2) / (1 - seen), 0), 1)
+        return f'{round(x * 100)}% 50%'
+    seen = ratio / drawn   # taller than the box: slide down
+    y = min(max((centre[1] - seen / 2) / (1 - seen), 0), 1)
+    return f'50% {round(y * 100)}%'
+
+
+# A record id inside a page's address ("../persons/p-de957bcda1.html").
+_ID_IN_HREF = re.compile(r'(?<![0-9a-z])[pl]-[0-9a-hjkmnp-tv-z]{10}(?=\.html)', re.IGNORECASE)
+# A gallery's last group: photos nothing dates, not even to a decade.
+_GALLERY_NO_DATE = 'No date yet'
+
+
+def _gallery_decade_label(decade) -> str:
+    """A gallery's group heading for a decade ("1880s"), or "No date yet"."""
+    return f'{decade}s' if decade is not None and decade != '' else _GALLERY_NO_DATE
+
+
+def _gallery_tile(item: dict, kind: str, eager: bool = False) -> dict:
+    """What a gallery tile draws (`card` in _parts.html with `tile`,
+    `tile()` in vendor/fha-gallery.js the same): its words, its badges and
+    its name for a screen reader, from the data file's `item`. The caption
+    and date are one line ("Wedding party", "1898"), the date left off when
+    the caption already ends with it. Badges: the versions ("Front +
+    back", "3 versions"), "In the life story" on a person's gallery, and
+    "Record" for a photo that is a record with a page."""
+    caption = item.get('c') or 'Photo'
+    date = item.get('dt') or item.get('y') or ''
+    year = str(item.get('y') or '')
+    if date and _caption_with_year(caption, year or date) == caption:
+        date = ''
+    badges = []
+    if item.get('n'):
+        # "3 versions" that include the back say so: the back is the side
+        # a relative turns a print over for.
+        label = item['n'] if not item.get('bk') or item['n'] == 'Front + back' else item['n'] + ', with the back'
+        badges.append({'label': label, 'icon': 'swap' if item.get('bk') else 'photo'})
+    if item.get('ls') and kind == 'person':
+        badges.append({'label': 'In the life story', 'icon': 'story'})
+    if item.get('rc'):
+        badges.append({'label': 'Record', 'icon': 'source'})
+    name = ', '.join(t for t in (caption, date) if t)
+    if badges:
+        name += '. ' + '. '.join(b['label'].replace('+', 'and') for b in badges)
+    return {'caption': caption, 'date': date, 'badges': badges, 'name': name,
+            'span': item.get('s') or _TILE_UNITS * 3 // 4 + 1, 'size': item.get('wh') or [320, 240],
+            'focus': item.get('f') or '', 'cap_top': bool(item.get('ct')), 'eager': eager}
+
+
+def _tile_shape(size: tuple[int, int] | None, centre: tuple[float, float] | None = None) -> dict:
+    """A gallery tile's shape from its picture's upright `size`: 'span' (the
+    grid rows it takes, `_TILE_UNITS` to a column's width, plus one for the
+    gap), 'ratio' (the width over height it is drawn at, inside the limits),
+    'cropped' (its own shape is past them) and 'focus' (`_crop_focus`). A
+    picture of unknown size is drawn 4:3."""
+    if not size or not size[0] or not size[1]:
+        ratio = 4 / 3
+    else:
+        ratio = size[0] / size[1]
+    drawn = min(max(ratio, _TILE_RATIO_MIN), _TILE_RATIO_MAX)
+    cropped = abs(drawn - ratio) > 1e-6
+    return {'span': max(1, round(_TILE_UNITS / drawn)) + 1, 'ratio': round(drawn, 4),
+            'cropped': cropped, 'focus': _crop_focus(ratio, drawn, centre) if cropped else ''}
+
+
+def _photo_year(edtf) -> str:
+    """The year a gallery files a photo under: the year a date starts with,
+    the first year of a decade ("184X" is 1840), or of an "on or after"
+    ("[1920..]"); '' when nothing says even the decade."""
+    text = str(edtf or '').strip()
+    m = re.match(r'\[?(\d{4})', text)
+    if m:
+        return m.group(1)
+    m = re.match(r'(\d{3})[Xx]', text)
+    return m.group(1) + '0' if m else ''
 # Why a hand-placed photo would otherwise be held back, when the hold is a
 # face named for someone who may be living or private (never the person).
 _FACE_NAME_REASON = 'it has a face whose name may be someone living or kept private'
@@ -8038,6 +8144,7 @@ class _SiteBuilder:
         # The photo galleries (`_galleries`) and the catalog rows by photo
         # group (`_catalog_rows_by_key`), each worked out once per build.
         self._gallery_cache: dict[str, dict] | None = None
+        self._tile_shapes: dict[str, dict] = {}         # photo path -> its gallery tile shape
         self._galleries_of: dict[str, list[str]] = {}    # photo group -> its galleries
         self._photo_titles: dict[str, str] = {}   # photo group -> its page's title, for tiles
         self._photo_web: dict[str, dict] = {}     # photo group -> its page's web pictures
@@ -11637,6 +11744,10 @@ class _SiteBuilder:
         # them. An event shows no caption: a caption is not part of its view.
         if self.photos_conn is not None:
             photos = self._photo_strip(self._event_gallery_rows(eid), page_dir, _STRIP_MAX)
+            # A photo with a page opens in the photo pop-up from the strip.
+            for p in photos:
+                if p.get('page_href') and p.get('key'):
+                    p['popup'] = self._photo_popup_item(p['key'], page_dir, gallery=eid)
         else:
             photos = []
             for _sid, path in view.photos:
@@ -16866,6 +16977,16 @@ class _SiteBuilder:
             rows = [r for key, albums in sorted(self._group_albums().items()) if want in albums
                     for r in by_key.get(key, [])]
             add(_album_gallery_id(name), 'album', name, None, rows, album=name)
+        # "All photos": every photo the site gives a page (each gallery's,
+        # and a record's photo), under the same rule, for a reader who wants
+        # to look at photos before choosing whose. Last, so a photo's page
+        # steps through its own person, place or album first.
+        if out:
+            in_any = {k for g in out.values() for k in g['keys']}
+            published = {s.lower() for s in self.source_pages}
+            rows = [r for key, found in by_key.items() for r in found
+                    if key in in_any or (r['source_id'] and str(r['source_id']).lower() in published)]
+            add(_ALL_PHOTOS_GALLERY, 'all', 'All photos', None, rows)
         return out
 
     def _listed_albums(self) -> list[str]:
@@ -16910,8 +17031,8 @@ class _SiteBuilder:
             years: dict[str, str] = {}
             try:
                 for r in self.photos_conn.execute('SELECT group_id, edtf_resolved FROM photo_groups'):
-                    if r[1]:
-                        years[r[0]] = _search_year(r[1])
+                    if _photo_year(r[1]):
+                        years[r[0]] = _photo_year(r[1])
                 for r in self.photos_conn.execute(
                         'SELECT path, group_id, edtf, source_id FROM photos WHERE path NOT LIKE ?',
                         (f'{_MISSING_PREFIX}%',)):
@@ -16922,8 +17043,8 @@ class _SiteBuilder:
                     sid = normalize_id(str(r['source_id'])) if r['source_id'] else None
                     if not edtf and sid in self.source_meta:
                         edtf = self.source_meta[sid]['date_edtf']
-                    if edtf:
-                        years[key2] = _search_year(edtf)
+                    if _photo_year(edtf):
+                        years[key2] = _photo_year(edtf)
             except (sqlite3.DatabaseError, AttributeError):
                 pass
             self._group_years = years
@@ -16957,15 +17078,79 @@ class _SiteBuilder:
             return None
         return _rel_href(dest, page_dir)
 
-    def _gallery_item(self, key: str, page_dir: Path, places: dict | None = None) -> dict | None:
+    def _face_centre(self, path: str) -> tuple[float, float] | None:
+        """The middle of the faces marked on a photo, as fractions of its
+        upright picture (x across, y down), or None without any. Only the
+        regions' places are read, never their names."""
+        if not path or self.photos_conn is None:
+            return None
+        try:
+            regions = self.photos_conn.execute(
+                'SELECT region_type, area_json FROM photo_face_regions WHERE path = ?', (path,)).fetchall()
+        except sqlite3.DatabaseError:
+            return None
+        turn = None
+        centres = []
+        for r in regions:
+            if (r['region_type'] or 'Face').lower() != 'face':
+                continue
+            try:
+                area = json.loads(r['area_json'] or '')
+                box = tuple(float(area[k]) for k in ('X', 'Y', 'W', 'H'))
+            except (ValueError, TypeError, KeyError):
+                continue
+            if (str(area.get('Unit', 'normalized')).lower() != 'normalized'
+                    or not (0 <= box[0] <= 1 and 0 <= box[1] <= 1)):
+                continue
+            if turn is None:
+                turn = self._displayed_orientation(path) or 1
+            x, y, _w, _h = _upright_area(box, turn)
+            centres.append((x, y))
+        if not centres:
+            return None
+        return (sum(c[0] for c in centres) / len(centres), sum(c[1] for c in centres) / len(centres))
+
+    def _gallery_tile_shape(self, path: str, thumb: str, page_dir: Path) -> dict:
+        """A gallery tile's shape (`_tile_shape`) from its small picture's
+        size, which is the photo upright, with `size` (the small picture's
+        width and height, for the <img>, so nothing moves as it loads) and
+        `cap_top` when the marked faces sit low in the picture, so the
+        caption goes over its top edge instead of over them."""
+        if path in self._tile_shapes:
+            return self._tile_shapes[path]
+        size = None
+        if thumb and not self.linked:
+            size = _picture_size(page_dir / thumb)
+        if size is None:
+            try:
+                size = _picture_size(resolve_path(path, self.fha_config, self.archive_root))
+            except Exception:  # noqa: BLE001 - a size is a detail; draw it 4:3
+                size = None
+        centre = self._face_centre(path)
+        shape = _tile_shape(size, centre)
+        shape['size'] = size or (320, 240)
+        shape['cap_top'] = bool(centre and centre[1] > 0.62)
+        self._tile_shapes[path] = shape
+        return shape
+
+    def _gallery_item(self, key: str, page_dir: Path, places: dict | None = None,
+                      gid: str | None = None) -> dict | None:
         """One gallery tile as the gallery's data file holds it: `h` the
         photo page, `t` the small picture, `c` the caption, `y` the year and
         `d` its decade, `a` its listed albums, `n` the note on a photo with
-        more than one file, `w` and `b` the web pictures of the front and
-        back for the viewer, `l` where it was taken as positions in the
-        gallery's `places` (filled in as tiles are made: only places with a
-        page and a map position). Keys are short: a gallery of thousands of
-        photos is one file the page loads."""
+        more than one file ("Front + back", "3 versions"), `bk` 1 when one of
+        its files is a back, `rc` 1 when it is a record with a page, `ls` 1
+        when it sits in the life story of the person whose gallery `gid` is,
+        `wh` the small picture's width and height, `s` the grid rows the
+        tile spans and `f` where a cropped picture sits (`_tile_shape`), `ct`
+        1 to put the caption over the top edge, clear of faces low in the
+        picture; and what the pop-up shows (`_photo_popup_item`): `w` the
+        web picture, `dt` the date in words, `v` the versions, `p` the
+        people and `pl` the places, each [name, page]. `l` is where it was
+        taken as positions in the gallery's `places` (filled in as tiles
+        are made: only places with a page and a map position). Keys are
+        short: a gallery of thousands of photos is one file the page
+        loads."""
         row = self._photo_page_groups().get(key)
         if row is None:
             return None
@@ -16990,6 +17175,20 @@ class _SiteBuilder:
         note = _tile_note([f['variant_role'] for f in files])
         if note:
             item['n'] = note
+        if any(_version_parts(f['variant_role'])[0] == 'back' for f in files):
+            item['bk'] = 1
+        facts = self._photo_facts(key)
+        if facts and facts.get('sid'):
+            item['rc'] = 1
+        if gid and f'persons/{gid}.html#life-story' in self._photo_seen_on.get(key, ()):
+            item['ls'] = 1
+        shape = self._gallery_tile_shape(row['path'], thumb, page_dir)
+        item['wh'] = list(shape['size'])
+        item['s'] = shape['span']
+        if shape['focus']:
+            item['f'] = shape['focus']
+        if shape['cap_top']:
+            item['ct'] = 1
         web = self._photo_web.get(key)
         # What the pop-up shows of it (`_photo_popup_item`): its web picture,
         # its date, its versions, the people in it and where it was taken.
@@ -16998,6 +17197,10 @@ class _SiteBuilder:
         for short, long in (('w', 'w'), ('dt', 'd'), ('v', 'v'), ('p', 'p'), ('pl', 'l')):
             if pop.get(long):
                 item[short] = pop[long]
+        # A panorama past the 2:1 limit is drawn taller than its small copy
+        # is: its tile shows the web picture, which is large enough.
+        if shape['cropped'] and shape['ratio'] >= _TILE_RATIO_MAX and item.get('w')                 and min(shape['size']) < _THUMB_MAX_PX / 2:
+            item['t'] = item['w']
         if places is not None:
             spots = []
             for lid in self._photo_place_ids(key, web['sid'] if web else None):
@@ -17020,16 +17223,19 @@ class _SiteBuilder:
 
     def build_gallery_page(self, gid: str) -> None:
         """One gallery (TOOLING §12, "Galleries"): every photo of a person,
-        place, event or album, one tile per physical photo, oldest first
-        under decade headings. The page holds the first `_GALLERY_PAGE_SIZE`
-        tiles, so it is complete with JavaScript off and quick to open; the
-        whole list is `data/gallery-{id}.js`, which vendor/fha-gallery.js
-        filters by album and decade, sorts, sizes and pages."""
+        place, event or album, or every photo the site shows, one tile per
+        physical photo, oldest first under decade headings, as a wall of
+        columns with each photo in its own shape (`_tile_shape`). The page
+        holds the first `_GALLERY_PAGE_SIZE` tiles, so it is complete with
+        JavaScript off and quick to open; the whole list is
+        `data/gallery-{id}.js`, which vendor/fha-gallery.js filters (album,
+        person, place, decade, with a back), sorts, sizes and grows, and
+        opens in the photo pop-up through the photos as filtered."""
         g = self._galleries()[gid]
         page_dir = self.galleries_dir
         self._page_label = f'galleries/{gid}.html'
         spots: dict[str, int] = {}
-        items = [it for it in (self._gallery_item(k, page_dir, spots) for k in g['keys']) if it]
+        items = [it for it in (self._gallery_item(k, page_dir, spots, gid) for k in g['keys']) if it]
         places = []
         for lid, _i in sorted(spots.items(), key=lambda kv: kv[1]):
             lat, lon, _via = self._place_coords(lid)
@@ -17039,9 +17245,13 @@ class _SiteBuilder:
         by_key = self._catalog_rows_by_key()
         n = len(items)
         files = sum(len(by_key.get(k, [])) for k in g['keys'])
-        albums = sorted({a for it in items for a in it.get('a', ())}, key=str.casefold)
+        album_counts: dict[str, int] = {}
+        for it in items:
+            for a in it.get('a', ()):
+                album_counts[a] = album_counts.get(a, 0) + 1
+        albums = sorted(album_counts, key=str.casefold)
         self._write_data_js(f'gallery-{gid}.js', 'FHA_GALLERY',
-                            {'v': 1, 'items': items, 'places': places},
+                            {'v': 2, 'items': items, 'places': places},
                             'the gallery cannot filter or show more than its first photos')
         lede = f'{n:,} photo{"" if n == 1 else "s"}'
         if files > n:
@@ -17053,32 +17263,94 @@ class _SiteBuilder:
             lede += ' Each photo shows once, with its back and other versions inside.'
         decade_counts: dict[str, int] = {}
         for it in items:
-            label = f'{it["d"]}s' if 'd' in it else 'Undated'
+            label = _gallery_decade_label(it.get('d'))
             decade_counts[label] = decade_counts.get(label, 0) + 1
         rows, last = [], None
-        for it in items[:_GALLERY_PAGE_SIZE]:
-            label = f'{it["d"]}s' if 'd' in it else 'Undated'
+        for i, it in enumerate(items[:_GALLERY_PAGE_SIZE]):
+            label = _gallery_decade_label(it.get('d'))
             if label != last:
                 rows.append({'group': label, 'count': decade_counts[label]})
                 last = label
-            rows.append({**it, 'line': _caption_with_year(it.get('c', ''), it.get('y', ''))})
+            rows.append({**it, 'tile': _gallery_tile(it, g['kind'], eager=i < _GALLERY_EAGER)})
         decades = sorted({it['d'] for it in items if 'd' in it})
+        # The people and places a reader can narrow the gallery to: those
+        # in its photos that have a page, as the pop-up links them (a living
+        # or private person has none and is never offered).
+        pids, lids = [], []
+        for it in items:
+            for _name, href in it.get('p', ()):
+                m = _ID_IN_HREF.search(href or '')
+                if m and m.group(0) not in pids:
+                    pids.append(m.group(0))
+            for _name, href in it.get('pl', ()):
+                m = _ID_IN_HREF.search(href or '')
+                if m and m.group(0) not in lids:
+                    lids.append(m.group(0))
+        people = [] if g['kind'] == 'person' and len(pids) <= 1 else self._picker_people(pids, page_dir)
+        place_opts = [] if g['kind'] == 'place' and len(lids) <= 1 else self._picker_places(lids)
+        owner = None
+        if g['kind'] == 'person':
+            owner = self._person_row(gid, page_dir)
+        elif g['kind'] in ('place', 'event') and g['page']:
+            owner = {'href': _rel_href(g['page'], page_dir), 'name': g['title'], 'years': '',
+                     'line': 'Place' if g['kind'] == 'place' else 'Event', 'face': '',
+                     'charm': self._symbol_href(f'page-{g["kind"]}', page_dir) or ''}
+        backs = sum(1 for it in items if it.get('bk'))
+        several = sum(1 for it in items if it.get('n') and it['n'] != 'Front + back')
         self._write_page(self.galleries_dir / f'{gid}.html', 'photo-gallery.html', {
             'root_prefix': '..', 'nav_current': 'photos',
             'gallery': {
                 'id': gid, 'kind': g['kind'], 'title': g['title'],
                 'page_href': _rel_href(g['page'], page_dir) if g['page'] else None,
+                'owner': owner,
                 'lede': lede, 'rows': rows, 'total': n,
                 'count_text': _index_count_text(min(n, _GALLERY_PAGE_SIZE), n, ('photo', 'photos')),
                 'more': n > _GALLERY_PAGE_SIZE, 'page_size': _GALLERY_PAGE_SIZE,
                 # The Map view, when a photo here has a place on the map.
                 'has_map': bool(places),
-                'albums': ([{'value': a, 'label': a} for a in albums]
+                'albums': ([{'value': a, 'label': a, 'count': album_counts[a]}
+                            for a in sorted(albums, key=lambda a: (-album_counts[a], a.casefold()))]
                            if g['kind'] != 'album' else []),
                 'decades': [{'value': str(d), 'label': f'{d}s'} for d in decades]
-                           + ([{'value': 'undated', 'label': 'Undated'}]
+                           + ([{'value': 'undated', 'label': _GALLERY_NO_DATE}]
                               if any('d' not in it for it in items) else []),
+                'people': people, 'places': place_opts,
+                'has': ([{'value': 'back', 'label': f'With a back ({backs:,})'}] if backs else [])
+                       + ([{'value': 'versions', 'label': f'Several versions ({several:,})'}]
+                          if several else []),
             }})
+
+    def _picker_people(self, pids, page_dir: Path) -> list[dict]:
+        """A picker's own choices of people (`picker(..., options=...)` in
+        _parts.html): [{'value', 'text', 'detail'}] from each person's row
+        (`_person_row`: the name the site shows, the years and the line that
+        tells two of one name apart), in name order. Anyone without a page
+        of their own is left out, so a picker never offers a living or
+        private person."""
+        out = []
+        for pid in pids:
+            row = self._person_row(pid, page_dir)
+            if row is None:
+                continue
+            detail = ' · '.join(t for t in (row['years'], str(row['line'] or '')) if t)
+            out.append({'value': normalize_id(pid), 'text': row['name'], 'detail': detail})
+        out.sort(key=lambda o: (_index_plain(o['text']), o['value']))
+        return out
+
+    def _picker_places(self, lids) -> list[dict]:
+        """A picker's own choices of places with a page: [{'value',
+        'text', 'detail'}], the detail its larger place, in name order."""
+        out = []
+        for lid in lids:
+            lid = normalize_id(lid)
+            if lid not in self.place_pages:
+                continue
+            name = self.place_names.get(lid) or fmt_id_display(lid)
+            parent = self._place_parent(lid) if lid in self.place_meta else None
+            detail = self.place_names.get(parent, '') if parent else ''
+            out.append({'value': lid, 'text': name, 'detail': detail})
+        out.sort(key=lambda o: (_index_plain(o['text']), o['value']))
+        return out
 
     def _gallery_link(self, gid: str, page_dir: Path) -> dict | None:
         """The "All 46 photos" link under a page's photo strip, or None when
@@ -17091,32 +17363,104 @@ class _SiteBuilder:
                 'id': gid}
 
     def build_photos_index(self) -> None:
-        """`photos.html`, the way in to every gallery: the albums, then the
-        people, places and events with photos, each with how many photos
-        and albums it holds, found with a box and filtered by kind like the
-        other indexes. Only galleries the site shows are listed, so nothing
-        counts a withheld photo or person."""
+        """`photos.html`, the way in to every gallery (TOOLING §12,
+        "Galleries"): a picture card per gallery, grouped Albums, People,
+        Places and Events, under the shared filter bar (kind pills with
+        counts, search, order); a strip of the latest photos by date; and a
+        link straight into "All photos". A card's cover follows one rule
+        (`_gallery_cover`). Only galleries the site shows are listed, so
+        nothing counts a withheld photo or person."""
         self._page_label = 'photos.html'
-        kinds = (('album', 'Albums'), ('person', 'People'), ('place', 'Places'), ('event', 'Events'))
+        page_dir = self.out_dir
+        kinds = (('album', 'Albums', 'Album'), ('person', 'People', 'Person'),
+                 ('place', 'Places', 'Place'), ('event', 'Events', 'Event'))
         groups_albums = self._group_albums()
-        rows = []
-        for kind, _label in kinds:
-            for gid, g in self._galleries().items():
+        galleries = self._galleries()
+        cards = []
+        for kind, group, word in kinds:
+            for gid, g in galleries.items():
                 if g['kind'] != kind:
                     continue
                 n = len(g['keys'])
                 albums = {a for k in g['keys'] for a in groups_albums.get(k, ())}
-                line = f'{n:,} photo{"" if n == 1 else "s"}'
+                years = sorted(int(y) for y in (self._group_year(k) for k in g['keys']) if y)
+                bits = [f'{n:,} photo{"" if n == 1 else "s"}']
+                if years:
+                    bits.append(str(years[0]) if years[0] == years[-1] else f'{years[0]} to {years[-1]}')
                 if albums and kind != 'album':
-                    line += f', {len(albums)} album{"" if len(albums) == 1 else "s"}'
-                rows.append({'kind': kind, 'title': g['title'], 'href': f'galleries/{gid}.html',
-                             'count': n, 'line': line})
-        present = {r['kind'] for r in rows}
-        total = len({k for g in self._galleries().values() for k in g['keys']})
+                    bits.append(f'{len(albums)} album{"" if len(albums) == 1 else "s"}')
+                cards.append({'kind': kind, 'group': group, 'word': word, 'title': g['title'],
+                              'href': f'galleries/{gid}.html', 'count': n,
+                              'line': ' · '.join(bits),
+                              'count_text': f'{n:,} photo{"" if n == 1 else "s"}',
+                              'cover': self._gallery_cover(gid, page_dir),
+                              'charm': self._symbol_href(
+                                  'page-gallery' if kind == 'album' else f'page-{kind}', page_dir) or ''})
+        for i, c in enumerate(sorted(cards, key=lambda c: (_index_plain(c['title']), c['href']))):
+            c['az'] = i
+        every = galleries.get(_ALL_PHOTOS_GALLERY)
+        total = len(every['keys']) if every else 0
+        latest = []
+        if every:
+            pages = self._photo_page_groups()
+            dated = sorted((k for k in every['keys'] if self._group_year(k) and k in pages),
+                           key=lambda k: (-int(self._group_year(k)), k))
+            for k in dated:
+                item = self._gallery_item(k, page_dir)
+                if item is None:
+                    continue
+                pop = self._photo_popup_item(k, page_dir, gallery=_ALL_PHOTOS_GALLERY)
+                w, h = item['wh']
+                latest.append({'href': item['h'] + f'#in={_ALL_PHOTOS_GALLERY}', 'thumb': item['t'],
+                               'size': (w, h), 'ratio': round(max(_TILE_RATIO_MIN, min(_TILE_RATIO_MAX, w / h)), 3),
+                               'focus': item.get('f', ''), 'popup': pop,
+                               'tile': _gallery_tile(item, 'all')})
+                if len(latest) >= _LATEST_PHOTOS:
+                    break
+        present = [(k, label) for k, label, _w in kinds if any(c['kind'] == k for c in cards)]
         self._write_page(self.out_dir / 'photos.html', 'photos.html', {
-            'root_prefix': '.', 'nav_current': 'photos', 'rows': rows, 'total': total,
-            'kinds': [{'value': k, 'label': label} for k, label in kinds if k in present],
-            'count_text': _index_count_text(len(rows), len(rows), ('gallery', 'galleries'))})
+            'root_prefix': '.', 'nav_current': 'photos', 'cards': cards, 'total': total,
+            'all_href': f'galleries/{_ALL_PHOTOS_GALLERY}.html' if every else '',
+            'latest': latest,
+            'kinds': [{'value': k, 'label': label, 'count': sum(1 for c in cards if c['kind'] == k),
+                       'icon': {'album': 'photo', 'person': 'person', 'place': 'place',
+                                'event': 'event'}[k]}
+                      for k, label in present],
+            'count_text': _index_count_text(len(cards), len(cards), ('gallery', 'galleries'))})
+
+    def _gallery_cover(self, gid: str, page_dir: Path) -> list[dict]:
+        """A gallery card's cover on the Photos page, by one rule: a
+        person's portrait (the picture their own page shows) when they have
+        one; else the gallery's first four photos in its own order (oldest
+        first, undated last) as a mosaic, or fewer when it holds fewer.
+        Each is the photo's small gallery picture, as {src, focus}: `focus`
+        places a picture whose shape differs from its square (or half)
+        cell so its marked faces stay in view (`_crop_focus`). [] for none."""
+        g = self._galleries()[gid]
+        if g['kind'] == 'person':
+            portrait = self._profile_photo_href(gid, page_dir)
+            if portrait:
+                return [{'src': portrait, 'focus': ''}]
+        found = []
+        pages = self._photo_page_groups()
+        for k in g['keys']:
+            row = pages.get(k)
+            if row is None:
+                continue
+            thumb = self._photo_thumb(row['path'], page_dir)
+            if thumb:
+                found.append((row['path'], thumb))
+            if len(found) >= 4:
+                break
+        out = []
+        for i, (path, thumb) in enumerate(found):
+            # Two share the square side by side, and the first of three
+            # takes the left half: those cells are half as wide as tall.
+            cell = 0.5 if len(found) == 2 or (len(found) == 3 and i == 0) else 1.0
+            shape = self._gallery_tile_shape(path, thumb, page_dir)
+            w, h = shape['size']
+            out.append({'src': thumb, 'focus': _crop_focus(w / h, cell, self._face_centre(path))})
+        return out
 
     def build_photo_pages(self) -> None:
         """One page per photo the site shows (`_photo_page_groups`)."""
@@ -17317,6 +17661,8 @@ class _SiteBuilder:
                 stories.append(rid)
         for gid in self._galleries_of.get(key, ()):
             kind = self._galleries()[gid]['kind']
+            if kind == 'all':
+                continue
             target = {'person': people, 'place': places, 'event': events}.get(kind)
             if target is None:
                 albums.append(gid)
@@ -19476,6 +19822,10 @@ class _SiteBuilder:
         # restricted place has no page, so a photo tied to it alone stays off.
         photos = self._photo_strip(self._place_gallery_rows(lid, scope, claim_rows), page_dir,
                                    _STRIP_MAX)
+        # A photo with a page opens in the photo pop-up from the strip.
+        for p in photos:
+            if p.get('page_href') and p.get('key'):
+                p['popup'] = self._photo_popup_item(p['key'], page_dir, gallery=lid)
         # What the Places index counts for this place, and which records the
         # Sources index finds under it: exactly the people and records this
         # page lists, so the two never disagree.

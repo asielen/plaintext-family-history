@@ -40,10 +40,13 @@
 {%- endmacro %}
 
 {%- macro photo_strip(photos, gallery, alt) -%}
-<div class="photo-strip">
+{#- A photo with a page of its own opens in the photo pop-up
+    (vendor/fha-popup.js, which the page loads), Previous and Next running
+    through the strip; without script the tile is a link to that page. -#}
+<div class="photo-strip" data-popup-group data-popup-title="{{ alt }}"{% if gallery %} data-popup-gallery="{{ gallery.id }}"{% endif %}>
   {%- for p in photos %}
   <figure>
-    {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or alt }}" loading="lazy"></a>{% endif %}
+    {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}"{% if p.popup %} data-popup='{{ p.popup | tojson }}'{% endif %}>{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or alt }}" loading="lazy"></a>{% endif %}
     {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
   </figure>
   {%- endfor %}
