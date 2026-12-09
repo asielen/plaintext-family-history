@@ -174,49 +174,33 @@
   
 
   
-  
-  
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
-  <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-ancestors"><label for="ftree-ancestors" class="ftree-label">Ancestors</label>
-  <input type="radio" class="ftree-mode" name="ftree-mode" id="ftree-hourglass" checked><label for="ftree-hourglass" class="ftree-label">Hourglass</label>
-  
-  <div class="ftree-body">
-  <div class="ftree-view ftree-view-ancestors" aria-label="Ancestors">
-    <div class="ftree-row"><span class="ftree-node ftree-empty">Not recorded</span><span class="ftree-node ftree-empty">Not recorded</span><a class="ftree-node ftree-sex-m" href="p-6f7g8h9jka.html">Warren Calvin Hartley</a><a class="ftree-node ftree-sex-f" href="p-7g8h9jkamb.html">Clara Mabel Frost</a></div>
-    <div class="ftree-row"><a class="ftree-node ftree-sex-m" href="p-4d5e6f7g8h.html">George Arthur Bradford</a><a class="ftree-node ftree-sex-f" href="p-5e6f7g8h9j.html">Edith Louise Hartley</a></div>
-    <div class="ftree-row"><span class="ftree-node ftree-me ftree-sex-m">James Robert Bradford<small>1955 to 2015</small></span></div>
-    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span>&#34;Not recorded&#34; is a parent or partner the records do not name yet.</span></p>
+  <div class="ptree" data-ptree>
+    <div class="ptree-tools">
+      <span class="text-switch" role="group" aria-label="Show the family as"><button type="button" data-ptree-view="ancestors" aria-pressed="false">Ancestors</button><button type="button" data-ptree-view="hourglass" aria-pressed="true">Hourglass</button></span>
+    </div>
+    <div class="ptree-body" data-ptree-body style="--ptree-h-phone: 162px; --ptree-h-mid: 162px; --ptree-h-wide: 162px; --ptree-h-widest: 162px">
+    <ul class="ptree-plain">
+      <li>Parents: <a href="p-4d5e6f7g8h.html">George Arthur Bradford</a> and <a href="p-5e6f7g8h9j.html">Edith Louise Hartley</a>.</li>
+      <li>Married: Private.</li>
+    </ul>
+    </div>
+    <p class="note ptree-key" data-ptree-key>Pale blue boxes are men and lilac boxes women. “Private” is a relative who is living, or whose living status is not known.</p>
+    <script type="application/json" class="ptree-data">{"start": "p-2b3c4d5e6f", "prefix": "../", "people": {"p-2b3c4d5e6f": {"n": "James Robert Bradford", "y": "1955–2015", "s": "m", "u": "persons/p-2b3c4d5e6f.html", "b": 1955, "p": [["p-4d5e6f7g8h", "", ""], ["p-5e6f7g8h9j", "", ""]], "sp": [["x1", ""]]}, "p-4d5e6f7g8h": {"n": "George Arthur Bradford", "y": "", "s": "m", "u": "persons/p-4d5e6f7g8h.html"}, "p-5e6f7g8h9j": {"n": "Edith Louise Hartley", "y": "", "s": "f", "u": "persons/p-5e6f7g8h9j.html", "p": [["p-6f7g8h9jka", "", ""], ["p-7g8h9jkamb", "", ""]]}, "p-6f7g8h9jka": {"n": "Warren Calvin Hartley", "y": "", "s": "m", "u": "persons/p-6f7g8h9jka.html"}, "p-7g8h9jkamb": {"n": "Clara Mabel Frost", "y": "", "s": "f", "u": "persons/p-7g8h9jkamb.html"}, "x1": {"pv": 1, "sp": [["p-2b3c4d5e6f", ""]]}}, "default": "hourglass", "hourglass": {"name": "James Robert Bradford", "parents": [{"kind": "shown", "name": "George Arthur Bradford", "url": "p-4d5e6f7g8h.html", "years": "", "me": false, "step": false, "hypothesis": false, "sex": "m"}, {"kind": "shown", "name": "Edith Louise Hartley", "url": "p-5e6f7g8h9j.html", "years": "", "me": false, "step": false, "hypothesis": false, "sex": "f"}], "line": [{"type": "box", "box": {"kind": "stub", "name": "James Robert Bradford", "url": null, "years": "1955 to 2015", "me": true, "step": false, "hypothesis": false, "sex": "m"}, "stepfam": false}, {"type": "union", "kind": "marriage", "label": "", "short": "", "children": [], "stepfam": false, "sheet": null}, {"type": "box", "box": {"kind": "private", "name": "Private", "url": null, "years": "", "me": false, "step": false, "sex": ""}, "stepfam": false}], "extra": []}, "sheets": {}}</script>
   </div>
-  <div class="ftree-view ftree-view-hourglass" aria-label="Hourglass">
-    <div class="ftree-scroll"><div class="ftree-hg">
-      <div class="ftree-hg-parents ftree-hg-parents-start ftree-hg-parents-start-nostep" style="--ftree-col: 1; --ftree-col-nostep: 1"><div class="ftree-row"><a class="ftree-node ftree-sex-m" href="p-4d5e6f7g8h.html">George Arthur Bradford</a><a class="ftree-node ftree-sex-f" href="p-5e6f7g8h9j.html">Edith Louise Hartley</a></div><div class="ftree-stem"></div></div>
-      <div class="ftree-cell"><span class="ftree-node ftree-me ftree-sex-m">James Robert Bradford<small>1955 to 2015</small></span></div>
-      <div class="ftree-u"><div class="ftree-mline"></div></div>
-      <div class="ftree-cell"><span class="ftree-node ftree-private">Private</span></div>
-    </div></div>
-    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span>&#34;Private&#34; is a relative who is living, or whose living status is not known.</span></p>
-  </div>
-  </div><script>(function () {
-    function centre() {
-      document.querySelectorAll('.ftree-scroll').forEach(function (s) {
-        var me = s.querySelector('.ftree-me');
-        if (!me || !s.clientWidth || s.scrollWidth <= s.clientWidth) return;
-        var off = me.getBoundingClientRect().left - s.getBoundingClientRect().left;
-        s.scrollLeft += off - (s.clientWidth - me.offsetWidth) / 2;
-      });
-    }
-    centre();
-    document.querySelectorAll('.family-tree input').forEach(function (r) {
-      r.addEventListener('change', centre);
-    });
-  })();</script><p class="ftree-links"><a href="../charts.html#start=p-2b3c4d5e6f">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from James Robert Bradford)</span></p>
+  <noscript><style>.ptree-tools, .ptree-key { display: none; } .ptree-body { min-height: 0 !important; }</style></noscript>
+  <p class="ptree-charts"><a href="../charts.html#start=p-2b3c4d5e6f">Explore other charts &rarr;</a></p>
   <div class="swarm" data-swarm>
   <h3 id="shared-records">Who shares records with James Robert Bradford</h3>
+  <div class="swarm-body">
+  <div class="swarm-side">
   <p class="swarm-lede">Each bubble is someone named in the same records or photographs as James. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
-  <div class="swarm-chart" hidden></div>
   <ul class="swarm-key" hidden aria-label="Key"><li><span class="swarm-dot swarm-immediate" aria-hidden="true"></span>Immediate family</li></ul>
   <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
+  </div>
+  <div class="swarm-chart" hidden></div>
+  </div>
   <noscript>
   <ol class="swarm-list">
     <li><a href="p-5e6f7g8h9j.html">Edith Louise Hartley</a> <span class="swarm-rel">(mother)</span>: 1 shared source</li>
@@ -245,8 +229,9 @@
   <p class="cite-page">Cite this page: "James Robert Bradford (1955 to 2015)." The Hartley Family Archive. Facts last checked 29 November 2026.</p>
 
 </article>
-<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".swarm, .person-map"></script>
-<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/fha-charts.js" data-near=".family-tree, .swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".family-tree, .swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".family-tree, .swarm, .person-map"></script>
 
 <div class="print-foot">
   <p class="print-only">Printed from The Hartley Family Archive: James Robert Bradford (1955 to 2015). Facts last checked 29 November 2026.</p>
