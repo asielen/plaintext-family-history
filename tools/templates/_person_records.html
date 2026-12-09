@@ -16,28 +16,21 @@
         fha.yaml `site: timeline_record_pictures` is on -#}
 {% import "_parts.html" as parts %}
 
-{%- set says_marks = {
-  'agrees': ('✓', 'Agrees with this page'),
-  'less': ('~', 'Agrees, but says less than this page'),
-  'conflicts': ('⚠', 'Differs from this page'),
-} %}
-
 {%- macro tl_thumb(t) -%}
-{%- if t %} <a class="tl-thumb" href="{{ t.href }}" title="{{ t.title }}" tabindex="-1" aria-hidden="true"><img src="{{ t.src }}" alt="" width="32" height="32" loading="lazy"></a>{% endif -%}
+{%- if t %} <a class="tl-thumb{% if t.tag %} is-tag{% endif %}" href="{{ t.href }}" title="{{ t.title }}" tabindex="-1" aria-hidden="true"><img src="{{ t.src }}" alt="" width="{{ 17 if t.tag else 32 }}" height="{{ 22 if t.tag else 32 }}" loading="lazy"></a>{% endif -%}
 {%- endmacro %}
 
-{#- What one record says about the person, for the panel. -#}
+{#- What one record says about the person, for the panel: only the facts,
+    each with its mark as a class. vendor/fha-records.js adds the record's
+    title, date and kind and the link to its page from the row itself, and
+    each fact's mark and its words for a screen reader, so no row carries
+    them twice. -#}
 {%- macro _says(r) -%}
-<template class="rrow-says"><p class="says-title">{% if r.href %}<a href="{{ r.href }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</p>
-  {%- set when = [r.date, r.kind] | select | join(' · ') %}{% if when %}<p class="says-when">{{ when }}</p>{% endif %}
-  <ul class="says-list">
-  {%- for x in r.says %}
-    <li class="says-{{ x.mark or 'plain' }}">{% if x.mark %}<span class="says-mark" aria-hidden="true">{{ says_marks[x.mark][0] }}</span><span class="visually-hidden">{{ says_marks[x.mark][1] }}: </span>{% endif %}<span class="says-what">{% if x.supports %}<b>{{ x.supports }}.</b> {% endif %}{{ x.value }}</span>
+<template class="rrow-says"><ul class="says-list">
+  {%- for x in r.says %}<li class="says-{{ x.mark or 'plain' }}"><span class="says-what">{% if x.supports %}<b>{{ x.supports }}.</b> {% endif %}{{ x.value }}</span>
       {%- if x.where %}<small>{{ x.where }}</small>{% endif %}
       {%- if x.page_has %}<small class="says-page">This page has {{ x.page_has }}.</small>{% endif %}</li>
-  {%- endfor %}
-  </ul>
-  {%- if r.href %}<p class="says-open"><a href="{{ r.href }}">Open the record's page &rarr;</a></p>{% endif %}</template>
+  {%- endfor %}</ul></template>
 {%- endmacro %}
 
 {#- One row's set-aside versions, shown by "Including set aside". -#}
@@ -54,12 +47,11 @@
 {%- macro _rows(rows) -%}
 {%- for r in rows %}
 {%- if r.restricted %}
-<li class="rrow no-pic is-restricted" id="{{ r.id }}"><span class="rrow-date"><span class="rrow-num">{{ r.num }}</span></span><span class="rrow-main"><span class="redacted">{{ r.title }}</span></span>{{ _aside(r.set_aside) }}</li>
+<li class="rrow is-restricted" id="{{ r.id }}" data-f-type="Restricted" data-s-num="{{ r.num }}"><span class="rrow-pic" aria-hidden="true"></span><span class="rrow-date"><span class="rrow-num">{{ r.num }}</span></span><span class="rrow-main"><span class="redacted">{{ r.title }}</span></span>{{ _aside(r.set_aside) }}</li>
 {%- else %}
 {% call parts.record_row(r, {'data-f-type': r.kind or none, 'data-f-decade': r.decade,
                               'data-s-date': r.sort_date or none, 'data-s-kind': r.kind_rank,
-                              'data-s-held': r.held_rank, 'data-s-num': r.num,
-                              'data-text': r.text}) %}{{ _aside(r.set_aside) }}{% if r.says %}{{ _says(r) }}{% endif %}{% endcall %}
+                              'data-s-held': r.held_rank, 'data-s-num': r.num}) %}{{ _aside(r.set_aside) }}{% if r.says %}{{ _says(r) }}{% endif %}{% endcall %}
 {%- endif %}
 {%- endfor %}
 {%- endmacro %}

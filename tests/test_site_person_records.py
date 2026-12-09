@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import test_site_search as base  # noqa: E402  (its fixture helpers)
+import test_site_indexes as idx  # noqa: E402  (where Chrome is)
 
 site = base.site
 THOMAS = base.THOMAS
@@ -118,11 +119,12 @@ class RecordsTableTests(_Records):
         self.build()
         obit = _row(self.records(), OBIT)
         says = re.search(r'<template class="rrow-says">(.*?)</template>', obit, re.S).group(1)
-        self.assertIn(f'<a href="../sources/{OBIT}.html">Fairview Herald obituary</a>', says)
-        self.assertIn('<li class="says-conflicts"><span class="says-mark" aria-hidden="true">⚠</span>'
-                      '<span class="visually-hidden">Differs from this page: </span>', says)
+        self.assertIn('<li class="says-conflicts"><span class="says-what">', says)
         self.assertIn('This page has <time datetime="1840-03-03">3 March 1840</time>.', says)
-        self.assertIn("Open the record's page &rarr;", says)
+        # Only the facts: the title, date, marks and link the panel shows
+        # are made from the row by the script, so no row carries them twice.
+        for again in ('Fairview Herald obituary', 'says-mark', 'Differs from this page', 'says-open'):
+            self.assertNotIn(again, says)
         register = _row(self.records(), REGISTER)
         self.assertIn('<li class="says-agrees">', register)
         self.assertIn('<script src="../vendor/fha-records.js" defer></script>', self.person_page())
@@ -154,6 +156,91 @@ class RecordsTableTests(_Records):
         self.assertRegex(_row(records, OBIT), r'data-f-type="Newspaper" data-f-decade="1920"')
 
 
+class AuditFixTests(_Records):
+    """What the independent audit found (reports, 9 December 2026)."""
+
+    def row_of(self, sid):
+        return _row(self.records(), sid)
+
+    def test_an_informant_is_named_and_gets_no_fact_of_someone_else(self):
+        self.seed()
+        self.person(base.MARGARET, 'Margaret Cole')
+        self.source('s-iiiiiiiiii', 'Margaret Cole death certificate', date='1901')
+        self.claim('c-iiiiiiiiii', 's-iiiiiiiiii', 'death', '1901', [base.MARGARET, THOMAS],
+                   roles={base.MARGARET: 'deceased', THOMAS: 'informant'})
+        path = next((self.root / 'people').glob(f'*_{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8')
+                        + '\n## Biography\n\nHe reported her death. [[s-iiiiiiiiii]]\n', encoding='utf-8')
+        self.build()
+        row = self.row_of('s-iiiiiiiiii')
+        self.assertIn('<span class="rrow-n rrow-named">Named in this record</span>', row)
+        self.assertNotIn('fact', row)
+        self.assertNotIn('rrow-says', row)
+
+    def test_about_dates_file_and_sort_by_their_middle(self):
+        self.seed()
+        for sid, title, date in (('s-pppppppppa', 'Hartley family notes', '1940~'),
+                                 ('s-pppppppppb', 'Fairview directory', '1904~'),
+                                 ('s-pppppppppc', 'Marriage certificate', '1903-09-10')):
+            self.source(sid, title, date=date)
+            self.dated('c' + sid[1:], sid, 'residence', date, '1900-01-01', '1900-01-01')
+        self.build()
+        records = self.records()
+        self.assertRegex(self.row_of('s-pppppppppa'), r'data-f-decade="1940"')
+        order = [sid for _n, sid in re.findall(r'id="fn-(\d+)".*?sources/(s-\w+)\.html', records, re.S)]
+        self.assertLess(order.index('s-pppppppppc'), order.index('s-pppppppppb'))
+
+    def test_an_about_birth_gives_an_about_age(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.source(CENSUS, '1850 census', source_type='census', date='1850')
+        self.dated('c-bbbbbbbbbb', CENSUS, 'birth', '1840~', '1839-01-01', '1841-12-31')
+        self.source(OBIT, 'Fairview Herald obituary', source_type='newspaper', date='1880')
+        self.dated('c-ffffffffff', OBIT, 'residence', '1880', '1880-01-01', '1880-12-31')
+        self.source(REGISTER, 'A loose register', date='184X')
+        self.dated('c-aaaaaaaaaa', REGISTER, 'residence', '184X', '1840-01-01', '1849-12-31')
+        self.build()
+        self.assertIn('<small>age about 10</small>', self.row_of(CENSUS))
+        self.assertIn('<small>age about 40</small>', self.row_of(OBIT))
+        self.assertNotIn('age', re.sub(r'<template.*?</template>', '', self.row_of(REGISTER), flags=re.S)
+                         .split('rrow-date', 1)[1].split('</span>', 1)[0])
+
+    def test_an_undated_record_says_no_date(self):
+        self.seed()
+        self.source('s-uuuuuuuuuu', 'A loose letter', source_type='letter')
+        self.dated('c-uuuuuuuuuu', 's-uuuuuuuuuu', 'residence', None, None, None)
+        self.build()
+        self.assertIn('<b>No date</b>', self.row_of('s-uuuuuuuuuu'))
+
+    def test_the_restricted_row_lines_up_and_has_a_kind_and_a_number(self):
+        self.seed()
+        # A record withheld for a living person: the one "Restricted" row.
+        self.person(base.LIVE, 'Walter Livesey', living='true', sex='M')
+        self.source('s-rrrrrrrrrr', 'Livesey family letter', source_type='letter')
+        self.dated('c-rrrrrrrrrr', 's-rrrrrrrrrr', 'birth', '1840', '1840-01-01', '1840-12-31')
+        self.claim('c-rrrrrrrrrs', 's-rrrrrrrrrr', 'residence', '1990', [base.LIVE])
+        self.build()
+        row = re.search(r'<li class="rrow[^"]*is-restricted"[^>]*>.*?</li>', self.records(), re.S).group(0)
+        self.assertRegex(row, r'data-f-type="Restricted" data-s-num="\d+"><span class="rrow-pic" aria-hidden="true"></span>')
+
+    def test_a_lodge_membership_is_not_a_family_tie(self):
+        self.seed()
+        self.source('s-llllllllll', 'Fairview Masonic Lodge roster', date='1882')
+        self.claim('c-llllllllll', 's-llllllllll', 'relationship', '1882', [THOMAS], roles={THOMAS: 'member'})
+        self.conn.execute("UPDATE claims SET subtype = 'member-of', value = 'Fairview Lodge' WHERE id = 'c-llllllllll'")
+        self.build()
+        row = self.row_of('s-llllllllll')
+        self.assertIn('<b>Membership.</b>', row)
+        self.assertNotIn('Family tie', row)
+        self.assertIn('Membership', (self.out / 'sources' / 's-llllllllll.html').read_text(encoding='utf-8'))
+
+    def test_what_a_record_says_is_carried_once(self):
+        self.seed()
+        self.build()
+        self.assertNotIn('data-text', self.records())
+        self.assertEqual(self.records().count('birth 1838'), 1)
+
+
 @unittest.skipUnless(site._PIL_AVAILABLE, 'Pillow not installed')
 class RecordPictureTests(_Records):
     def test_the_register_row_shows_its_scan(self):
@@ -172,6 +259,16 @@ class RecordPictureTests(_Records):
         self.assertIn(f'<a class="tl-thumb" href="../sources/{REGISTER}.html" title="Easton birth register" '
                       'tabindex="-1" aria-hidden="true"><img src="../media/thumbs/', page)
 
+    def test_a_line_whose_record_has_no_scan_shows_its_drawn_tag(self):
+        self.seed('site:\n  timeline_record_pictures: true\n')
+        self.build()
+        page = self.person_page()
+        self.assertRegex(page, rf'<a class="tl-thumb is-tag" href="\.\./sources/{REGISTER}\.html"[^>]*>'
+                               r'<img src="\.\./assets/symbols/record-[a-z-]+\.svg"')
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\n\.tl-thumb \{([^}]*)\}', css).group(1)
+        self.assertNotIn('float', rule)          # right after the line's words
+
     def test_the_timeline_has_no_pictures_with_the_switch_off(self):
         self.seed()
         self.scan()
@@ -185,8 +282,10 @@ class RecordPictureTests(_Records):
                                         lambda self, path: path == SCAN):
             self.build()
         page = self.person_page()
-        self.assertNotIn('tl-thumb', page)
+        self.assertNotIn('media/thumbs', page)
         self.assertNotIn('rrow-thumb', page)
+        # The line still shows its record, by the drawn tag for its kind.
+        self.assertIn(f'<a class="tl-thumb is-tag" href="../sources/{REGISTER}.html"', page)
 
 
 class _Strip(unittest.TestCase):
@@ -244,6 +343,73 @@ class LongStripTests(_Strip):
         self.assertIn('+6 more', strip)
 
 
+@unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+class RecordsInChromeTests(_Records):
+    """The Records list in a real browser, on a wide screen: paper gets
+    every record, and the panel goes when its row leaves the list."""
+
+    PROBE = """<script>
+    window.addEventListener('load', function () { setTimeout(function () {
+      var list = document.querySelector('ul.rrows-person');
+      var out = {before: list.children.length, chosen: !!list.querySelector('.is-chosen'),
+                 panel: document.querySelector('[data-says-body]').innerHTML};
+      window.dispatchEvent(new Event('beforeprint'));
+      out.printing = list.querySelectorAll(':scope > li:not([hidden])').length;
+      out.order = Array.prototype.map.call(list.children, function (li) { return li.id; }).slice(0, 3);
+      window.dispatchEvent(new Event('afterprint'));
+      setTimeout(function () {
+        out.after = list.children.length;
+        var next = document.querySelector('[data-index-pager] [data-page-step="1"]');
+        if (next) next.click();
+        setTimeout(function () {
+          out.chosenAfterPaging = !!document.querySelector('.rrow.is-chosen');
+          out.panelHidden = document.getElementById('records-says').hidden;
+          document.body.setAttribute('data-out', JSON.stringify(out));
+        }, 150);
+      }, 150);
+    }, 300); });
+    </script></body>"""
+
+    def probe(self) -> dict:
+        import html as _html
+        import json
+        import subprocess
+        page = self.out / 'persons' / f'{THOMAS}.html'
+        page.write_text(page.read_text(encoding='utf-8').replace('</body>', self.PROBE), encoding='utf-8')
+        r = subprocess.run([idx.CHROME, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
+                            '--window-size=1440,900', '--virtual-time-budget=4000', '--dump-dom', page.as_uri()],
+                           capture_output=True, text=True, encoding='utf-8', timeout=120)
+        m = re.search(r'data-out="([^"]*)"', r.stdout)
+        self.assertIsNotNone(m, 'the probe did not finish')
+        return json.loads(_html.unescape(m.group(1)))
+
+    def test_paper_gets_every_record_and_the_panel_follows_the_list(self):
+        self.seed()
+        for i in range(30):
+            sid = f's-m{i:09d}'
+            self.source(sid, f'Fairview Herald notice {i}', source_type='newspaper', date=str(1860 + i))
+            self.dated(f'c-m{i:09d}', sid, 'residence', str(1860 + i), f'{1860 + i}-01-01', f'{1860 + i}-12-31')
+        self.build()
+        out = self.probe()
+        self.assertEqual(out['before'], 25)          # the first page on screen
+        self.assertEqual(out['printing'], 33)        # every record on paper
+        self.assertEqual(out['order'], ['fn-1', 'fn-2', 'fn-4'])   # in date order (3 is of 1920)
+        self.assertEqual(out['after'], 25)           # the screen as it was
+        self.assertTrue(out['chosen'])               # opened on a row of page 1
+        # ...the first with facts (the one that differs is on page 2), its
+        # panel made from the row and the facts.
+        panel = out['panel']
+        self.assertIn(f'<p class="says-title"><a href="../sources/{REGISTER}.html">Easton birth register</a></p>',
+                      panel)
+        self.assertIn('<p class="says-when">3 March 1840 · Vital record</p>', panel)
+        self.assertIn('<li class="says-agrees"><span class="says-mark" aria-hidden="true">✓</span>'
+                      '<span class="visually-hidden">Agrees with this page: </span><span class="says-what">', panel)
+        self.assertIn(f'<p class="says-open"><a href="../sources/{REGISTER}.html">Open the record\'s page →</a></p>',
+                      panel)
+        self.assertFalse(out['chosenAfterPaging'])   # page 2: that row is gone
+        self.assertTrue(out['panelHidden'])
+
+
 # The shapes a family's photos come in: (file, width, height, face centre).
 SHAPES = [('portrait.jpg', 600, 900, None), ('square.jpg', 600, 600, None),
           ('classic.jpg', 800, 600, None), ('group.jpg', 1600, 900, None),
@@ -290,6 +456,15 @@ class StripShapeTests(unittest.TestCase):
                 conn.execute('INSERT INTO photo_face_regions(path, name, region_type, area_json) '
                              'VALUES (?,?,?,?)', (path, '', 'Face', json.dumps(
                                  {'X': face[0], 'Y': face[1], 'W': 0.05, 'H': 0.2, 'Unit': 'normalized'})))
+        # A file that is not a picture at all.
+        (root / 'photos' / 'broken.jpg').write_bytes(b'not a picture at all')
+        conn.execute('INSERT INTO photos(path, group_id, is_primary, variant_role, caption, edtf) '
+                     'VALUES (?,?,?,?,?,?)', ('photos/broken.jpg', 'g-broken', 1, None, 'Broken', '1890'))
+        conn.execute('INSERT INTO photo_groups(group_id, primary_path, edtf_resolved) VALUES (?,?,?)',
+                     ('g-broken', 'photos/broken.jpg', '1890'))
+        conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', ('photos/broken.jpg', gal.MARK))
+        conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                     ('photos/broken.jpg', gal.THOMAS, 'pid-keyword'))
         conn.commit()
         conn.close()
         future = time.time() + 10_000
@@ -300,9 +475,15 @@ class StripShapeTests(unittest.TestCase):
         gal.write_path_manifest(gal.photoindex_manifest_path(root), manifest)
         cls.out = root / '.cache' / 'site'
         gal._build(root, cls.out)
-        html = (cls.out / 'persons' / f'{gal.THOMAS}.html').read_text(encoding='utf-8')
-        strip = html[html.index('class="pcards pcards-strip"'):]
-        cls.strip = strip[:strip.index('</ul>')]
+
+        def strip_of(out):
+            html = (out / 'persons' / f'{gal.THOMAS}.html').read_text(encoding='utf-8')
+            strip = html[html.index('class="pcards pcards-strip"'):]
+            return strip[:strip.index('</ul>')]
+        cls.strip = strip_of(cls.out)
+        # The owner's preview links each photo's own file.
+        gal._build(root, root / 'linked', linked=True)
+        cls.linked_strip = strip_of(root / 'linked')
 
     def tile(self, caption: str) -> str:
         return re.search(rf'<a class="pcard is-strip[^"]*"[^>]*title="{caption}".*?</a>', self.strip, re.S).group(0)
@@ -334,6 +515,15 @@ class StripShapeTests(unittest.TestCase):
         # The face at 70% across: the crop shows the 4/9 of the width
         # around it, (0.7 - 2/9) / (1 - 4/9) = 86% of the way along.
         self.assertIn('style="aspect-ratio: 256 / 144; object-position: 86% 50%"', tile)
+
+    def test_a_photo_that_cannot_be_read_is_never_a_broken_picture(self):
+        # The shared site leaves it out (no web copy can be made of it).
+        self.assertNotIn('title="Broken"', self.strip)
+        # The owner's preview, which links the file itself, draws the
+        # photo stand-in in its place.
+        tile = re.search(r'<a class="pcard is-strip[^"]*"[^>]*title="Broken".*?</a>', self.linked_strip, re.S).group(0)
+        self.assertIn('<span class="pcard-pic is-charm"><img class="pcard-charm" src="../assets/symbols/page-photo.svg"', tile)
+        self.assertNotIn('broken.jpg"', tile)
 
     def test_a_long_strip_is_clamped_and_cropped_in_the_middle(self):
         tile = self.tile('Strip')

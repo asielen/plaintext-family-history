@@ -198,7 +198,9 @@
                     wide as its own shape, its title the link's name and
                     tooltip, brighter with a small arrow on hover or focus;
                     with no picture, the words alone on the soft ground
-                    ("+5 more", "Open gallery"), as tall as the row
+                    ("+5 more", "Open gallery"), as tall as the row; with
+                    `charm` and no picture, that drawing as a stand-in (a
+                    photo whose file cannot be read)
     size            for a strip tile, the (width, height) it is drawn at,
                     for the <img>'s attributes (`_strip_tile_shape`)
     cropped         True when a strip tile's shape is clamped, so the
@@ -208,8 +210,9 @@
 {%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, strip=false, size=none, cropped=false, focus=none) -%}
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
 {%- if strip %}
-<a class="pcard is-strip{% if not picture %} is-words{% endif %}{% if cropped %} is-cropped{% endif %}" href="{{ href }}"{% if picture %} title="{{ title }}" aria-label="{{ title }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+<a class="pcard is-strip{% if not picture and not charm %} is-words{% endif %}{% if cropped %} is-cropped{% endif %}" href="{{ href }}"{% if picture or charm %} title="{{ title }}" aria-label="{{ title }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
   {%- if picture %}<span class="pcard-pic"><img src="{{ picture }}" alt="" {% set w, h = size or (192, 144) %}width="{{ w }}" height="{{ h }}" style="aspect-ratio: {{ w }} / {{ h }}{% if focus %}; object-position: {{ focus }}{% endif %}" loading="lazy"></span>
+  {%- elif charm %}<span class="pcard-pic is-charm"><img class="pcard-charm" src="{{ charm }}" alt="" width="144" height="144" loading="lazy"></span>
   {%- else %}<span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>{% endif -%}
 </a>
 {%- else %}
@@ -234,7 +237,9 @@
     already in the page: {'data-f-kind': 'Census', 'data-s-year': 1880,
     'data-text': 'census 1880 hartley'}. A record with no page here (no
     href) keeps its title, unlinked. A numbered row (a person page's own)
-    says a fact differs from "this page". Called with {% call %}, the block's
+    says a fact differs from "this page"; one that names the person in
+    someone else's fact (an informant) says `named` ("Named in this
+    record") where the count would be. Called with {% call %}, the block's
     contents end the row (a person page's set-aside versions and the
     words its panel shows). -#}
 {%- macro record_row(r, attrs=none) -%}
@@ -248,6 +253,9 @@
   <span class="rrow-date">{% if r.num %}<span class="rrow-num">{{ r.num }}</span>{% endif %}<b>{{ r.date }}</b>{% if r.age %}<small>{{ r.age }}</small>{% endif %}</span>
   <span class="rrow-main">{% if r.href %}<a href="{{ r.href }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}
     {%- set line = [r.kind, r.held, r.people] | select | join(' · ') %}{% if line %}<small class="rrow-line">{{ line }}</small>{% endif %}</span>
+  {%- if r.named and not (r.facts or r.differ) %}
+  <span class="rrow-n rrow-named">{{ r.named }}</span>
+  {%- endif %}
   {%- if r.facts or r.differ %}
   <span class="rrow-n">{% if r.facts %}{{ r.facts }} {{ 'fact' if r.facts == 1 else 'facts' }}{% endif %}
     {%- if r.differ %}{% if r.facts %} {% endif %}<span class="rrow-differ" title="{{ r.differ }} {{ 'fact here differs' if r.differ == 1 else 'facts here differ' }} from what {% if r.num %}this page{% else %}a person's page{% endif %} says">⚠ {{ r.differ }}<span class="visually-hidden"> {{ 'differs' if r.differ == 1 else 'differ' }} from {% if r.num %}this page{% else %}a person's page{% endif %}</span></span>{% endif %}</span>

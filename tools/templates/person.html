@@ -308,7 +308,8 @@
     {%- if strip.gallery and strip.gallery.count > 1 %}<a class="sect-more" href="{{ strip.gallery.href }}">All {{ '{:,}'.format(strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
   <ul class="pcards pcards-strip">
     {%- for p in strip.tiles %}
-    <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=p.href, strip=true,
+    <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=(none if p.standin else p.href),
+                      charm=(symbol('page-photo') if p.standin else none), strip=true,
                       size=p.box, cropped=p.cropped, focus=p.focus,
                       attrs=(none if p.page_href else {'target': '_blank', 'rel': 'noopener'})) }}</li>
     {%- endfor %}

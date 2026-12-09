@@ -2345,6 +2345,19 @@ class ResilienceTests(_Base):
         self.conn = sqlite3.connect(':memory:')
 
 
+def _small_picture() -> bytes:
+    """A small real JPEG: the person strip shows a file it cannot read as a
+    picture as the drawn stand-in, so a test about the strip's links needs
+    a picture. Without Pillow any bytes do (nothing is read)."""
+    if not site._PIL_AVAILABLE:
+        return b'not-a-real-image-but-exists'
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGB', (40, 30), (120, 110, 90)).save(buf, 'JPEG')
+    return buf.getvalue()
+
+
 class AssetTests(_Base):
     def _make_photos_db(self):
         conn = sqlite3.connect(str(self.archive_root / '.cache' / 'photos.sqlite'))
@@ -2372,10 +2385,10 @@ class AssetTests(_Base):
 
     def test_linked_photo_strip(self):
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
-        # A real (dummy) file on disk; linked mode only checks existence + links it.
+        # A small real picture on disk; linked mode links the file itself.
         img = self.archive_root / 'photos' / '1880' / 'jane.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
-        img.write_bytes(b'not-a-real-image-but-exists')
+        img.write_bytes(_small_picture())
         pconn = self._make_photos_db()
         pconn.execute(
             'INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
@@ -2399,7 +2412,7 @@ class AssetTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
         img = self.archive_root / 'photos' / '1880' / 'jane.jpg'
         img.parent.mkdir(parents=True, exist_ok=True)
-        img.write_bytes(b'not-a-real-image-but-exists')
+        img.write_bytes(_small_picture())
         pconn = self._make_photos_db()
         pconn.execute(
             'INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',
@@ -2432,7 +2445,7 @@ class AssetTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
         back = self.archive_root / 'photos' / '1880' / 'jane-back.jpg'
         back.parent.mkdir(parents=True, exist_ok=True)
-        back.write_bytes(b'not-a-real-image-but-exists')
+        back.write_bytes(_small_picture())
         pconn = self._make_photos_db()
         pconn.execute(
             'INSERT INTO photos(path, group_id, is_primary, caption) VALUES (?,?,?,?)',

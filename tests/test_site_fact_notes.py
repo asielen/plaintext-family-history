@@ -346,7 +346,8 @@ class FactNotesPageTests(base._Base):
         n = re.search(r'<a href="#fn-(\d+)"[^>]*>\1</a>', dd).group(1)
         # Its link is named only as restricted, as the Sources list names it.
         self.assertIn(f'aria-label="Source {n}: Restricted', dd)
-        self.assertIn(f'<li class="rrow no-pic is-restricted" id="fn-{n}"><span class="rrow-date">'
+        self.assertIn(f'<li class="rrow is-restricted" id="fn-{n}" data-f-type="Restricted" data-s-num="{n}">'
+                      '<span class="rrow-pic" aria-hidden="true"></span><span class="rrow-date">'
                       f'<span class="rrow-num">{n}</span></span><span class="rrow-main">'
                       '<span class="redacted">Restricted', page)
         self.assertNotIn('Livesey', page)

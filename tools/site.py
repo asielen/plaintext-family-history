@@ -6996,6 +6996,61 @@ def _css_without_comments(css: str) -> str:
 
 # What a claim supports, as the "What this record says" table names it.
 _CLAIM_SUPPORTS = {'relationship': 'Family tie', 'note': 'Note', 'event': 'Event'}
+# A relationship claim that is not kinship says what kind of tie it is
+# (SPEC §8.2 subtypes): a lodge roster's member is not "Family tie".
+_TIE_SUPPORTS = {'member-of': 'Membership', 'employer': 'Employment', 'employee': 'Employment',
+                 'friend': 'Friendship', 'associate': 'Associate', 'neighbor': 'Neighbor',
+                 'enslaver': 'Enslavement', 'enslaved-by': 'Enslavement'}
+
+
+def _claim_supports(ctype: str, subtype: str | None = None) -> str:
+    """The kind word for what a claim supports ("Birth", "Family tie",
+    "Membership"), as a record's claims table and a person's Records panel
+    name it."""
+    if ctype == 'relationship':
+        tie = _TIE_SUPPORTS.get(str(subtype or '').strip().lower())
+        if tie:
+            return tie
+    return _CLAIM_SUPPORTS.get(ctype, _source_type_label(ctype))
+
+
+def _edtf_middle(lo: str, hi: str) -> str:
+    """The middle day of a date's span as YYYY-MM-DD ("about 1940" is
+    1939 to 1941: 1 July 1940), or `lo` when the span cannot be read. A
+    list sorts and files an approximate date by it, as a reader would."""
+    try:
+        a, b = datetime.date.fromisoformat(lo), datetime.date.fromisoformat(hi)
+    except (ValueError, TypeError):
+        return lo
+    return (a + (b - a) / 2).isoformat()
+
+
+_APPROXIMATE_SPAN_DAYS = 3 * 366
+
+
+def _records_age(birth: str, date: str) -> str:
+    """The person's age on a record's date, for a Records row: "age 31",
+    "age 7 or 8" from exact dates (`age_between`); "age about 10" when
+    either date is approximate ("about 1840") and neither spans more than
+    three years, counted between the two dates' middles; else nothing."""
+    if not birth or not date:
+        return ''
+    if not any(ch in birth + date for ch in '~?%'):
+        spread = age_between(birth, date)
+        return f'age {age_phrase(spread)}' if spread and spread[0] > 0 else ''
+    try:
+        b_lo, b_hi = edtf_bounds(birth)
+        e_lo, e_hi = edtf_bounds(date)
+        spans = [datetime.date.fromisoformat(hi) - datetime.date.fromisoformat(lo)
+                 for lo, hi in ((b_lo, b_hi), (e_lo, e_hi))]
+        b = datetime.date.fromisoformat(_edtf_middle(b_lo, b_hi))
+        e = datetime.date.fromisoformat(_edtf_middle(e_lo, e_hi))
+    except (ValueError, TypeError):
+        return ''
+    if any(span.days > _APPROXIMATE_SPAN_DAYS for span in spans):
+        return ''
+    years = e.year - b.year - ((e.month, e.day) < (b.month, b.day))
+    return f'age about {years}' if years > 0 else ''
 
 # How a claim compares with the conclusion on the person's page, as the
 # claims table marks it: the mark, and the words a screen reader and the
@@ -10444,7 +10499,7 @@ class _SiteBuilder:
         anchors: list[str | None] = []    # each claim's anchor, for its play-from link
         shown_rows: list[sqlite3.Row] = []   # the index rows of the claims the page shows
         for c in self.conn.execute(
-            'SELECT id, type, value, date_edtf, place_id, place_text, status, confidence, '
+            'SELECT id, type, subtype, value, date_edtf, place_id, place_text, status, confidence, '
             'reviewed, anchor, information, date_min, date_max, '
             'COALESCE(negated, 0) AS negated FROM claims c '
             f'WHERE source_id = ? {status_filter} {living_filter} ORDER BY '
@@ -10487,7 +10542,7 @@ class _SiteBuilder:
                 # to, and the way back to the Key fact it came from (#705).
                 'row_id': self._claim_row_anchor(c['id']),
                 'back_html': self._row_back_html(c, about, page_dir),
-                'supports': _CLAIM_SUPPORTS.get(c['type'], _source_type_label(c['type'])),
+                'supports': _claim_supports(c['type'], c['subtype']),
                 'mark': max(marks.values(), key=_CLAIM_MARK_RANK.get, default=''),
                 'marks': marks, 'about': about, 'named': list(shown_people),
                 'used_on_html': self._markup(', '.join(self._person_link(pid, page_dir)
@@ -13119,7 +13174,7 @@ class _SiteBuilder:
         aside and never shows. Returns [{'sid', 'record_html', 'versions'}]."""
         living_filter = '' if self.linked else _NO_REDACTED_PERSON_SQL
         rows = self.conn.execute(
-            "SELECT DISTINCT c.id, c.type, c.value, c.date_edtf, c.date_min, c.source_id, "
+            "SELECT DISTINCT c.id, c.type, c.subtype, c.value, c.date_edtf, c.date_min, c.source_id, "
             "c.reviewed, c.confidence FROM claims c "
             "JOIN claim_persons cp ON c.id = cp.claim_id "
             "WHERE cp.person_id = ? AND c.status IN ('disputed', 'superseded') "
@@ -13146,7 +13201,7 @@ class _SiteBuilder:
             words = ('' if not self.linked and self._claim_unworded(r['id'])
                      else self._value_words(r['value'])) or (r['date_edtf'] or '')
             item = f'&ldquo;{_escape(words)}&rdquo;' if words else _escape(
-                _CLAIM_SUPPORTS.get(r['type'], _source_type_label(r['type'])))
+                _claim_supports(r['type'], r['subtype']))
             when = _long_date(r['reviewed'])
             item += (f', <span class="set-aside-word">set aside</span> {when}' if when
                      else ', <span class="set-aside-word">set aside</span>')
@@ -14498,22 +14553,30 @@ class _SiteBuilder:
                 row['href'] = ''
             date = str(self.source_meta[sid]['date_edtf'] or '').strip()
             try:
-                lo = edtf_bounds(date)[0] if date else ''
+                lo, hi = edtf_bounds(date) if date else ('', '')
             except (ValueError, TypeError):
-                lo = ''
-            year = lo[:4] if lo[:4].isdigit() and lo[:4] != '0000' else ''
+                lo, hi = '', ''
+            # An approximate date ("about 1940") files and sorts by its
+            # middle, as the reader takes it; its first day breaks a tie.
+            mid = _edtf_middle(lo, hi) if lo else ''
+            year = mid[:4] if mid[:4].isdigit() and mid[:4] != '0000' else ''
             age = ''
-            if birth and date and not (death_hi and lo and lo > death_hi):
-                spread = age_between(birth, date)
-                if spread and spread[0] > 0:
-                    age = f'age {age_phrase(spread)}'
+            if not (death_hi and lo and lo > death_hi):
+                age = _records_age(birth, date)
             ctx = self._source_page_ctx.get(sid) or {}
             says = []
+            named = False
             for c in ctx.get('claims') or []:
                 # Only what the page itself stands on: a claim still waiting
                 # for review (the owner's preview lists it on the record's
                 # page) or one set aside is not a fact of this person's.
-                if c.get('status') != 'accepted' or pid not in (c.get('named') or []):
+                if c.get('status') != 'accepted':
+                    continue
+                # A fact about someone else that names this person (the
+                # informant on a death, a witness at a wedding) is not one of
+                # their facts: the row says only that they are named.
+                if pid not in (c.get('about') or []):
+                    named = named or pid in (c.get('named') or [])
                     continue
                 mark = (c.get('marks') or {}).get(pid, '')
                 # The date and place under the words, each only when the
@@ -14530,12 +14593,14 @@ class _SiteBuilder:
                                 if mark == 'conflicts' else ''})
             row.update({
                 'num': s['num'], 'id': f'fn-{s["num"]}', 'age': age,
+                'date': row['date'] or 'No date',
                 'facts': len(says), 'differ': sum(1 for x in says if x['mark'] == 'conflicts'),
+                'named': 'Named in this record' if named and not says else '',
                 'says': says, 'set_aside': s.get('set_aside') or [],
                 'year': year, 'decade': f'{year[:3]}0' if year else 'undated',
-                'sort_date': lo.replace('-', '') if year else ''})
+                'sort_date': mid.replace('-', '') if year else '', 'first_day': lo})
             rows.append(row)
-        rows.sort(key=lambda r: (r['sort_date'] or '99999999', r['num']))
+        rows.sort(key=lambda r: (r['sort_date'] or '99999999', r['first_day'], r['num']))
         kinds: dict[str, int] = {}
         for r in rows:
             if r['kind']:
@@ -14545,11 +14610,12 @@ class _SiteBuilder:
         kind_rank = {k: i for i, k in enumerate(sorted(kinds, key=_index_plain))}
         helds = sorted({r['held'] for r in rows if r['held']}, key=_index_plain)
         held_rank = {h: i for i, h in enumerate(helds)}
+        # The search reads each row's own words and, from what its panel
+        # holds, what the record says (vendor/fha-records.js joins them in
+        # the browser), so the page carries those words once.
         for r in rows:
             r['kind_rank'] = kind_rank.get(r['kind'])
             r['held_rank'] = held_rank.get(r['held'])
-            said = ' '.join(html.unescape(re.sub(r'<[^>]+>', '', str(x['value']))) for x in r['says'])
-            r['text'] = ' '.join(x for x in (r['title'], r['kind'], r['held'], r['date'], said) if x)
         decades = sorted({r['decade'] for r in rows if r['decade'] != 'undated'})
         all_rows = rows + restricted
         return {
@@ -14574,14 +14640,21 @@ class _SiteBuilder:
         None. The same cached copy as the record's Records row
         (`_record_thumb`), so a record withheld from the build, or whose
         scan its page hides, shows nothing here either."""
+        cited = []
         for sid, _cite in entry.get('cites') or []:
             sid = normalize_id(str(sid))
             if sid in pictured or sid not in self.source_pages or sid not in self.source_meta:
                 continue
-            src = self._record_thumb(sid, page_dir)
+            cited.append(sid)
+        # A scan first; with none, the drawn tag for the record's kind
+        # (plan, decision 2), so every line the switch reaches shows its
+        # record the same way.
+        for sid, src, tag in [(sid, self._record_thumb(sid, page_dir), False) for sid in cited] + \
+                [(sid, self._record_tag_href(sid, page_dir), True) for sid in cited]:
             if src:
                 pictured.add(sid)
-                return {'src': src, 'title': self.source_meta[sid]['title'] or fmt_id_display(sid),
+                return {'src': src, 'tag': tag,
+                        'title': self.source_meta[sid]['title'] or fmt_id_display(sid),
                         'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir)}
         return None
 
@@ -16388,6 +16461,10 @@ class _SiteBuilder:
         80) is drawn from its web copy instead."""
         shape = p.get('shape')
         if not shape:
+            if _PIL_AVAILABLE:
+                # A file the build cannot read as a picture: the drawn photo
+                # stand-in, never a broken image.
+                return dict(p, standin=True, box=(_STRIP_ROW_PX, _STRIP_ROW_PX), cropped=False, focus='')
             return dict(p, box=(round(_STRIP_ROW_PX * 4 / 3), _STRIP_ROW_PX), cropped=True, focus='')
         ratio = shape[0] / shape[1]
         drawn = min(max(ratio, _STRIP_RATIO_MIN), _STRIP_RATIO_MAX)
