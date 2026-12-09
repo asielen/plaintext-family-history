@@ -2433,11 +2433,13 @@ class BackgroundBuildTests(_ServeCase):
     def setUp(self) -> None:
         super().setUp()
         self.gate = threading.Event()
+        self.entered = threading.Event()   # the build has reached the hook
         self.builds = []
         real = serve._build_snapshot_pages
 
         def slow(state, out_dir, ctx):
             self.builds.append(out_dir)
+            self.entered.set()
             self.gate.wait(60)
             return real(state, out_dir, ctx)
         self.patches = [mock.patch.object(serve, '_build_snapshot_pages', slow),
@@ -2484,6 +2486,11 @@ class BackgroundBuildTests(_ServeCase):
         txt = d.decode('utf-8')
         self.assertIn('rebuilding its pages', txt)
         self.assertIn(f'name="fha-csrf" content="{self.state.csrf_token}"', txt)
+        # The page is answered after 0.3 s whether or not the build thread
+        # has finished its index checks; on a loaded machine those alone take
+        # longer, so wait for it to reach the hook before asking where it
+        # builds.
+        self.assertTrue(self.entered.wait(30))
         self.assertEqual(self.builds, [self.state.spare_snapshot_dir])   # never the pages on show
         # Review and Inbox are drawn live, with no wait and no note.
         for path in ('/review', '/inbox'):
