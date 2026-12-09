@@ -1360,10 +1360,13 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
   ul.pcards.is-wall > .ptile { break-inside: avoid; padding: 0 0 6pt; }
   ul.pcards.is-wall > .index-group { column-span: all; padding-top: 8pt; margin-bottom: 6pt; }
   .pcard.is-tile { height: auto; background: none; }
-  .pcard.is-tile .pcard-pic > img { height: auto; }
+  .pcard.is-tile .pcard-pic > img { width: 100%; height: auto; }
   .pcard.is-tile .pcard-body, .pcard.is-tile.cap-top .pcard-body { position: static; opacity: 1; padding: 2pt 0 0; background: none; }
   .pcard.is-tile .pcard-title, .pcard.is-tile .pcard-sub { color: #000; }
+  .pcard.is-tile .pcard-title { display: block; -webkit-line-clamp: none; }
   .pcard.is-tile .pcard-badges, .photos-latest { display: none !important; }
+  ul.pcards.gallery-cards .pcard-pic > img { width: 100%; height: 100%; max-width: none; object-fit: cover; }
+  ul.pcards.gallery-cards > li { break-inside: avoid; }
   /* No picture column on paper: the date, title and facts take the line. */
   .rrow { grid-template-columns: 8.5rem minmax(0, 1fr) auto; grid-template-areas: "date main n"; }
   .icon-mark { filter: none !important; }
