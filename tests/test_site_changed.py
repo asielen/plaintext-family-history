@@ -777,6 +777,26 @@ class TestChangedBuildRelatedSources(_ArchiveCase):
         self.assertTrue(all(e.startswith('s-') for e in site_changes_pending))
         self.assertFalse(any(f's:{e}' in result['rebuilt'] for e in site_changes_pending))
 
+    def test_editing_a_record_no_page_lists_does_not_stop_the_build(self) -> None:
+        """A record that is in no page's Related sources (and no neighbour's
+        Earlier or Later) is the common case: the quick build must still
+        rebuild its page, not stop on the empty list."""
+        pages = {p.stem: p.read_text(encoding='utf-8')
+                 for p in (self.out / 'sources').glob('s-*.html')}
+        related = {sid: ''.join(re.findall(
+            r'<section class="source-related".*?</section>', text, re.S))
+            for sid, text in pages.items()}
+        unlisted = [sid for sid in sorted(pages)
+                    if not any(f'{sid}.html' in text
+                               for other, text in related.items() if other != sid)]
+        self.assertTrue(unlisted, 'the example archive has a record nobody links')
+        sid = unlisted[0]
+        path = next(self.root.glob(f'sources/**/*_{sid}.md'))
+        rel = path.relative_to(self.root).as_posix()
+        self.edit(rel, 'title: ', 'title: A new title, ')
+        result = self.changed_build()
+        self.assertIn(f's:{sid}', result['rebuilt'])
+
 
 class TestChangedBuildGoneRelated(_ArchiveCase):
     """Two records of one household name each other under Related sources.

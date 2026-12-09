@@ -446,12 +446,25 @@ class ReadAlongsideTests(_SourcePage):
         self.assertNotIn('has-facts', wide)
         self.assertGreater(wide.index('id="says"'), wide.index('class="source-record"'))
 
+    def _claims_in_page(self, page):
+        says = page[page.index('id="says"'):]
+        return says[:says.index('</table>')].count('<tr') - 1
+
     def test_a_long_list_of_facts_goes_under_the_frame_not_beside_a_short_scan(self):
         self.seed_pages(['p1'], 'Dear sister')
-        for n in range(9):
+        self.build()
+        base = self._claims_in_page(self.page('s-eeeeeeeeee'))
+        # Five claims still sit beside the scan; the sixth moves them under it.
+        for n in range(5 - base):
             self.claim(f'c-longlist{n}', 's-eeeeeeeeee', 'residence', '1880', [MARGARET])
         self.build()
         page = self.page('s-eeeeeeeeee')
+        self.assertEqual(self._claims_in_page(page), 5)
+        self.assertIn('has-facts', page)
+        self.claim('c-longlist-six', 's-eeeeeeeeee', 'residence', '1881', [MARGARET])
+        self.build()
+        page = self.page('s-eeeeeeeeee')
+        self.assertEqual(self._claims_in_page(page), 6)
         self.assertNotIn('has-facts', page)
         self.assertGreater(page.index('id="says"'), page.index('class="source-record"'))
         self.assertLess(page.index('id="says"'), page.index('data-source-text'))

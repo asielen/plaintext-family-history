@@ -70,10 +70,10 @@
   {% endif %}
 {%- endmacro %}
 {#- The facts go beside the scan only while they are short enough to stay
-    level with it: more than 8 claims or 8 people named would leave the
+    level with it: more than 5 claims or 5 people named would leave the
     scan's column empty far down the page, so then they go under the frame,
     full width. -#}
-{% set side = source.scans and not (linked or workbench or source.has_play) and (source.claims | length) <= 8 and (source.people_named | length) <= 8 %}
+{% set side = source.scans and not (linked or workbench or source.has_play) and (source.claims | length) <= 5 and (source.people_named | length) <= 5 %}
 <article class="source">
   {#- Two columns in one frame (P3): the title, the facts and the citation
       first in the page, the record at the left on a wide screen. -#}
