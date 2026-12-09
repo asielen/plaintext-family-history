@@ -10,6 +10,7 @@ shared site, and a face that might be a living relative's is never boxed as
 """
 from __future__ import annotations
 
+import html as html_mod
 import io
 import json
 import os
@@ -44,6 +45,7 @@ PORCH = 's-6666666666'
 PORCH_CLAIM = 'c-6666666666'
 PORCH_EVENT = 'e-6666666666'
 PHOTO_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-photo.js'
+VIEWER_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-viewer.js'
 HAS_NODE = shutil.which('node') is not None
 
 try:
@@ -194,9 +196,10 @@ class PhotoPageTests(_PhotoPages):
 
     def test_a_front_back_and_crop_build_one_page_with_three_versions(self):
         html = self.photo_page('g-family')
-        versions = re.findall(r'class="version-label">([^<]+)<', html)
-        self.assertEqual(versions, ['Front, main', 'Cropped', 'Back'])
-        self.assertIn('Versions of this photo <span class="count">3</span>', html)
+        versions = re.findall(r'class="ws-film-label">([^<]+)<', html)
+        self.assertEqual(versions, ['Front', 'Cropped', 'Back'])
+        self.assertIn('<ol class="ws-film" aria-label="Versions of this photo">', html)
+        self.assertIn('Front · 1 of 3', html)
         for name in ('family.jpg', 'family-crop.jpg', 'family-back.jpg'):
             self.assertIn(MF(f'photos/{name}'), html)
 
@@ -204,6 +207,8 @@ class PhotoPageTests(_PhotoPages):
         strip = self.page(f'persons/{THOMAS}.html')
         strip = strip[strip.index('class="photo-strip"'):]
         strip = strip[:strip.index('</div>')]
+        # The pop-up's data carries every version; the tiles show the front once.
+        strip = re.sub(r"data-popup='[^']*'", '', strip)
         self.assertEqual(strip.count(MF('photos/family.jpg')), 1)
         self.assertNotIn(MF('photos/family-back.jpg'), strip)
         self.assertIn('href="../photos/' + site_mod.photo_page_name('g-family') + '"', strip)
@@ -225,7 +230,7 @@ class PhotoPageTests(_PhotoPages):
         html = self.photo_page('g-family')
         self.assertIn('face-box face-unknown', html)
         self.assertIn('<span class="face-name">Unidentified</span>', html)
-        self.assertIn('>Unidentified</li>', html)
+        self.assertIn('<span class="prow-name">Not identified</span><small>On the front</small>', html)
         self.assertNotIn('I know who this is', html)
         self.assertNotIn('mailto:', html)
         self.assertNotIn('Mystery Guest', html)
@@ -233,24 +238,28 @@ class PhotoPageTests(_PhotoPages):
     def test_a_region_that_is_not_a_face_is_not_boxed(self):
         html = self.photo_page('g-family')
         self.assertEqual(html.count('class="face-box'), 2)
-        self.assertIn('2 faces marked', html)
+        self.assertIn('People <span class="count">2</span>', html)
 
     def test_people_in_the_photo_are_listed_with_a_link(self):
         html = self.photo_page('g-family')
-        people = html[html.index('class="photo-people"'):]
+        people = html[html.index('photo-people"'):]
         self.assertIn(f'data-face="{THOMAS}"', people)
         self.assertIn(f'../persons/{THOMAS}.html', people)
 
     def test_the_back_inscription_shows_with_a_way_to_view_the_back(self):
         html = self.photo_page('g-family')
         self.assertIn('<h2>Written on it</h2>', html)
-        self.assertEqual(html.count('Grandpa and a friend, 1901'), 1)
-        self.assertIn('data-show-version="3">View this side</a>', html)
+        section = html[html.index('<h2>Written on it</h2>'):]
+        self.assertEqual(section.count('Grandpa and a friend, 1901'), 1)
+        self.assertIn('data-viewer-show="3" title="Show the back in the picture above"', section)
+        # The inspector shows the words while the back is in view, and only then.
+        inspector = html[html.index('<aside class="insp"'):html.index('</aside>')]
+        self.assertIn('<div class="insp-row" data-viewer-for="3">\n  <dt>Written on it</dt>', inspector)
         self.assertNotIn('<figcaption>', html)   # the front says nothing of its own
 
     def test_the_date_is_the_photos_own(self):
         html = self.photo_page('g-family')
-        self.assertIn('<dd><span class="date-words" title="1901~">about 1901</span></dd>', html)
+        self.assertIn('<dt>Date taken</dt>\n  <dd><span class="date-words" title="1901~">about 1901</span>', html)
         self.assertIn('A best guess, written on the photo', html)
 
     def test_a_photo_that_is_not_a_source_names_no_files(self):
@@ -265,9 +274,8 @@ class PhotoPageTests(_PhotoPages):
 
     def test_a_source_photo_says_so_and_shows_its_evidence(self):
         html = self.photo_page('g-porch')
-        self.assertIn('<p class="photo-kind">Photo, Source</p>', html)
-        self.assertIn('<h1>Porch photo</h1>', html)
-        self.assertIn(f'Used as a source: <a href="../sources/{PORCH}.html">', html)
+        self.assertIn('<h1>On the porch</h1>', html)   # its caption, before the record's title
+        self.assertIn(f'<dt>Used as a record</dt>\n  <dd><a href="../sources/{PORCH}.html">Porch photo</a>', html)
         self.assertIn('What it shows as evidence', html)
         self.assertIn('residence', html)
         # A source's record page lists its files already.
@@ -383,7 +391,8 @@ class SidewaysPhotoTests(unittest.TestCase):
 # labelled block; the AI's reading kept apart in the comment.
 FARM_BLOCK = '[Photo A] Grandma at the farm\n[Photo B] Grandma at the farm, a reprint\n[Back B] Easter 1931'
 FARM = {
-    'farm-a.jpg': ('g-farm', 1, None, FARM_BLOCK, None, [MARK], [THOMAS], [], 'a',
+    'farm-a.jpg': ('g-farm', 1, None, FARM_BLOCK, None, [MARK, 'Places|Old farm', THOMAS, 'Easter'],
+                   [THOMAS], [], 'a',
                    'Kept by Aunt Rose.\n\n[AI Analysis]: A woman stands by a barn.\n\n'
                    'Its roof is new.\n\nCousin Jo: 555-0100'),
     'farm-b.jpg': ('g-farm', 0, None, FARM_BLOCK, None, [], [], [], 'b'),
@@ -409,7 +418,9 @@ class PhotoTextTests(_PhotoPages):
 
     def test_each_part_of_the_block_shows_once(self):
         html = self.photo_page('g-farm')
-        self.assertEqual(html.count('Easter 1931'), 1)
+        # Once under "Written on it", once in the inspector while the back is in view.
+        self.assertEqual(html.count('Easter 1931'), 2)
+        self.assertEqual(html.count('<blockquote class="photo-inscription">Easter 1931</blockquote>'), 2)
         self.assertEqual(html.count('Grandma at the farm, a reprint'), 1)
         self.assertNotIn('[Photo A]', html)
         self.assertNotIn('[Back B]', html)
@@ -422,8 +433,9 @@ class PhotoTextTests(_PhotoPages):
 
     def test_each_print_has_its_own_caption_line_named(self):
         html = self.photo_page('g-farm')
-        self.assertIn('data-caption-for="1"', html)
-        self.assertIn('data-caption-for="2 3"', html)   # the back of b shows b's line
+        self.assertIn('<span class="insp-v" data-viewer-for="1"><span class="photo-caption">', html)
+        # the back of b shows b's line
+        self.assertIn('<span class="insp-v" data-viewer-for="2 3"><span class="photo-caption">', html)
         self.assertIn('<span class="caption-of">Front (copy a): </span>Grandma at the farm<', html)
 
     def test_the_ai_reading_stays_off_the_shared_site(self):
@@ -431,7 +443,9 @@ class PhotoTextTests(_PhotoPages):
         # owner typed under it (a cousin's phone number) cannot be told apart:
         # the shared site shows none of it.
         html = self.photo_page('g-farm')
-        self.assertNotIn('What an AI read in it', html)
+        self.assertNotIn('AI summary', html)
+        self.assertNotIn('<dt>Notes</dt>', html)
+        self.assertNotIn('Kept by Aunt Rose', html)
         self.assertNotIn('stands by a barn', html)
         self.assertNotIn('555-0100', html)
 
@@ -439,9 +453,11 @@ class PhotoTextTests(_PhotoPages):
         out = self.root / '.cache' / 'site-linked'
         _build(self.root, out, linked=True)
         html = (out / 'photos' / site_mod.photo_page_name('g-farm')).read_text(encoding='utf-8')
-        self.assertIn('What an AI read in it', html)
-        self.assertIn('<p>A woman stands by a barn.</p>', html)
-        self.assertNotIn('Kept by Aunt Rose', html)   # the owner's own note before it stays out
+        # The owner's list (9 December 2026): the file's notes, the AI's
+        # reading and a person's note each marked as what it is.
+        self.assertIn('<p class="insp-mark">AI summary</p><p>A woman stands by a barn.</p>', html)
+        self.assertIn('<p class="insp-mark">Written by a person</p><p class="insp-note">Kept by Aunt Rose.</p>',
+                      html)
 
     def test_the_title_is_the_caption_not_its_label(self):
         self.assertIn('<h1>Grandma at the farm</h1>', self.photo_page('g-farm'))
@@ -459,6 +475,143 @@ class PhotoTextTests(_PhotoPages):
 
     def test_the_file_size_is_given(self):
         self.assertRegex(self.photo_page('g-family'), r'\d+(\.\d)? (B|KB)</dd>')
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class PhotoWorkshopTests(_PhotoPages):
+    """The photo page as a workshop (the owner's list, 9 December 2026): the
+    inspector beside the picture names the same fields in the same order on
+    every photo, says "-" or "Unknown" where the file is blank, and leaves
+    out what would only be empty."""
+
+    setUpClass = classmethod(PhotoTextTests.setUpClass.__func__)
+
+    def inspector(self, key: str) -> str:
+        html = self.photo_page(key)
+        return html[html.index('<aside class="insp"'):html.index('</aside>')]
+
+    def labels(self, key: str) -> list[str]:
+        return re.findall(r'<dt>([^<]+)</dt>', self.inspector(key))
+
+    def test_the_fields_come_in_the_owners_order(self):
+        self.assertEqual(self.labels('g-family'),
+                         ['Title', 'Caption', 'Location', 'Date taken',
+                          'Written on it', 'Date created', 'Source', 'Dimensions'])
+
+    def test_a_blank_title_or_caption_is_a_dash_and_a_blank_place_or_source_unknown(self):
+        insp = self.inspector('g-family')
+        self.assertIn('<dt>Title</dt>\n  <dd><span class="insp-blank">-</span>', insp)
+        self.assertIn('<dt>Caption</dt>\n  <dd><span class="insp-blank">-</span>', insp)
+        self.assertIn('<dt>Location</dt>\n  <dd><span class="insp-blank">Unknown</span>', insp)
+        self.assertIn('<dt>Source</dt>\n  <dd><span class="insp-blank">Unknown</span>', insp)
+
+    def test_no_copyright_or_creator_row_when_the_file_names_none(self):
+        self.assertNotIn('<dt>Copyright</dt>', self.inspector('g-family'))
+        self.assertNotIn('<dt>Creator</dt>', self.inspector('g-family'))
+
+    def test_the_size_shares_the_dimensions_line(self):
+        self.assertRegex(self.inspector('g-family'),
+                         r'<dt>Dimensions</dt>\n  <dd>400 by 300 pixels · \d+(\.\d)? (B|KB)</dd>')
+
+    def test_the_shared_site_shows_keywords_without_the_tools_codes(self):
+        insp = self.inspector('g-farm')
+        chips = re.findall(r'<li>([^<]+)</li>', insp[insp.index('<dt>Keywords</dt>'):])
+        self.assertEqual(chips, ['Old farm', 'Easter'])
+
+    def test_a_photo_with_only_the_tools_keywords_has_no_keywords_row(self):
+        self.assertNotIn('<dt>Keywords</dt>', self.inspector('g-family'))
+
+    def test_the_owners_preview_shows_every_keyword_as_written(self):
+        out = self.root / '.cache' / 'site-linked-kw'
+        _build(self.root, out, linked=True)
+        html = (out / 'photos' / site_mod.photo_page_name('g-farm')).read_text(encoding='utf-8')
+        for kw in (MARK, 'Places|Old farm', THOMAS, 'Easter'):
+            self.assertIn(f'<li>{kw}</li>', html)
+
+    def test_a_value_shows_with_the_version_it_belongs_to(self):
+        # Two prints with captions of their own: each caption is named for
+        # its print, and the script shows the one of the print in view.
+        insp = self.inspector('g-farm')
+        self.assertIn('<span class="insp-v" data-viewer-for="1">', insp)
+        self.assertIn('<span class="insp-v" data-viewer-for="2 3">', insp)
+
+    def test_every_tool_is_an_icon_button_with_its_name(self):
+        html = self.photo_page('g-family')
+        tools = html[html.index('class="ws-tools"'):html.index('</div>', html.index('class="ws-tools"'))]
+        for name in ('Face tags', 'Zoom out', 'Zoom in', 'Fit to the frame', 'Open the picture at full size'):
+            self.assertIn(f'aria-label="{name}"', tools)
+        self.assertEqual(tools.count('<svg class="icon'), 5)
+        self.assertIn('aria-label="Previous version"', html)
+        self.assertIn('aria-label="Next version"', html)
+
+    def test_a_photo_with_no_marked_face_has_no_face_tags_button(self):
+        self.assertNotIn('aria-label="Face tags"', self.photo_page('g-farm'))
+
+    def test_every_version_is_on_the_page_without_script(self):
+        html = self.photo_page('g-family')
+        for n in (1, 2, 3):
+            self.assertIn(f'data-viewer-item="{n}"', html)
+            self.assertIn(f'data-viewer-show="{n}"', html)
+
+    def test_previous_and_next_step_through_the_persons_photos(self):
+        html = self.photo_page('g-family')
+        nav = html[html.index('data-photo-trail>'):html.index('</nav>', html.index('data-photo-trail>'))]
+        self.assertIn(f'href="../galleries/{THOMAS}.html" data-trail-gallery>Thomas Hartley</a>', nav)
+        self.assertRegex(nav, r'rel="next" href="photo-[0-9a-f]{16}\.html#in=' + THOMAS + '"')
+
+    def test_where_it_appears_is_grouped(self):
+        html = self.photo_page('g-family')
+        appears = html[html.index('<h2>Where this photo appears</h2>'):]
+        self.assertIn('<h3 class="appears-h">People</h3>', appears)
+        self.assertIn(f'<a href="../galleries/{THOMAS}.html">All ', appears)
+
+    def test_a_person_page_thumbnail_opens_the_popup_with_its_versions(self):
+        page = self.page(f'persons/{THOMAS}.html')
+        self.assertIn('data-popup-group', page)
+        self.assertIn('/vendor/fha-popup.js', page)
+        items = [json.loads(html_mod.unescape(m)) for m in re.findall(r"data-popup='([^']*)'", page)]
+        family = next(i for i in items if site_mod.photo_page_name('g-family') in i['h'])
+        self.assertEqual(family['h'], f"../photos/{site_mod.photo_page_name('g-family')}#in={THOMAS}")
+        self.assertEqual([v[0] for v in family['v']], ['Front', 'Cropped', 'Back'])
+        self.assertEqual(family['p'], [['Thomas Hartley', f'{THOMAS}.html']])
+
+
+class PhotoInspectorHelperTests(unittest.TestCase):
+
+    def test_a_private_persons_name_is_never_a_chip_on_the_shared_site(self):
+        chips = site_mod._photo_keyword_chips(['Livia Hartley', 'People|Livia Hartley', 'Farm'],
+                                              linked=False, private={'livia hartley'})
+        self.assertEqual(chips, ['Farm'])
+
+    def test_a_keyword_shows_once(self):
+        self.assertEqual(site_mod._photo_keyword_chips(['Farm', 'Places|Farm', 'farm'], linked=False),
+                         ['Farm'])
+
+    def test_the_notes_and_the_ai_reading_come_apart(self):
+        own, ai = site_mod._photo_comment_parts(
+            'Kept by Aunt Rose.\n\n[AI Analysis]: A woman stands by a barn.\n\nIts roof is new.')
+        self.assertEqual(own, 'Kept by Aunt Rose.')
+        self.assertEqual(ai, ['A woman stands by a barn.', 'Its roof is new.'])
+
+    def test_a_tile_line_never_says_the_year_twice(self):
+        self.assertEqual(site_mod._caption_with_year('Studio portrait, circa 1895', '1895'),
+                         'Studio portrait, circa 1895')
+        self.assertEqual(site_mod._caption_with_year('At the farm', '1931'), 'At the farm, 1931')
+        self.assertEqual(site_mod._caption_with_year('', '1931'), '1931')
+
+    @unittest.skipUnless(_PIL, 'Pillow not installed')
+    def test_the_files_own_header_gives_its_date_creator_and_copyright(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'scan.jpg'
+            exif = Image.Exif()
+            exif[0x013B] = 'Ada Hartley'
+            exif[0x8298] = 'Hartley family'
+            exif.get_ifd(0x8769)[0x9004] = '2021:09:07 10:22:01'
+            Image.new('RGB', (10, 10)).save(path, exif=exif)
+            meta = site_mod._photo_file_meta(path)
+        self.assertEqual(meta['creator'], 'Ada Hartley')
+        self.assertEqual(meta['copyright'], 'Hartley family')
+        self.assertEqual(site_mod._file_date_words(meta['created']), '7 September 2021')
 
 
 class PhotoTextSplitTests(unittest.TestCase):
@@ -645,26 +798,47 @@ class FaceBoxTurnTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
 class PhotoScriptTests(unittest.TestCase):
+    """The viewer (vendor/fha-viewer.js) and the photo page's own script."""
+
+    def node(self, path: Path, script: str):
+        r = subprocess.run(['node', '-e', 'const p = require(process.argv[1]);' + script, str(path)],
+                           capture_output=True, text=True, check=True)
+        return json.loads(r.stdout)
 
     def test_zoom_steps_stay_between_the_smallest_and_largest(self):
-        script = ('const p = require(process.argv[1]);'
-                  'console.log(JSON.stringify([p.nextZoom(1, -1), p.nextZoom(1, 1), '
-                  'p.nextZoom(4, 1), p.nextZoom(3, -1)]));')
-        r = subprocess.run(['node', '-e', script, str(PHOTO_JS)], capture_output=True,
-                           text=True, check=True)
-        self.assertEqual(json.loads(r.stdout), [1, 1.5, 4, 2])
+        self.assertEqual(self.node(VIEWER_JS, 'console.log(JSON.stringify([p.nextZoom(1, -1), '
+                                   'p.nextZoom(1, 1), p.nextZoom(6, 1), p.nextZoom(3, -1), '
+                                   'p.clampZoom(9), p.clampZoom(0.5)]));'),
+                         [1, 1.5, 6, 2, 6, 1])
 
-    def test_every_caption_line_of_the_version_shown_is_shown(self):
-        # Two photos on one scan (both lines on version 1), a page of its
-        # own (version 2), a back with no line (3), and a photo of one line.
-        script = ('const p = require(process.argv[1]);'
-                  'const f = ["1", "1", "2"];'
-                  'console.log(JSON.stringify([p.shownCaptions(f, "1"), p.shownCaptions(f, "2"), '
-                  'p.shownCaptions(f, "3"), p.shownCaptions(["1"], "3")]));')
-        r = subprocess.run(['node', '-e', script, str(PHOTO_JS)], capture_output=True,
-                           text=True, check=True)
-        self.assertEqual(json.loads(r.stdout), [[True, True, False], [False, False, True],
-                                                [False, False, False], [True]])
+    def test_a_part_shows_with_the_versions_it_names(self):
+        self.assertEqual(self.node(VIEWER_JS, 'console.log(JSON.stringify([p.owns("1 3", 3), '
+                                   'p.owns("1 3", 1), p.owns("1 13", 3), p.owns("2", 2)]));'),
+                         [True, True, False, True])
+
+    def test_two_names_side_by_side_never_cover_each_other_or_a_face(self):
+        # Two faces close together: the first name goes under its face, the
+        # second, which would land on the first, goes over its own.
+        script = ('const f = [{x: 100, y: 100, w: 40, h: 40, lw: 120, lh: 16},'
+                  '           {x: 150, y: 100, w: 40, h: 40, lw: 120, lh: 16}];'
+                  'const out = p.placeLabels(f, 400, 300);'
+                  'const r = out.map((o, i) => ({x: o.x, y: o.y, w: f[i].lw, h: f[i].lh}));'
+                  'const hit = (a, b) => Math.min(a.x + a.w, b.x + b.w) > Math.max(a.x, b.x) &&'
+                  '                      Math.min(a.y + a.h, b.y + b.h) > Math.max(a.y, b.y);'
+                  'const clash = hit(r[0], r[1]) || r.some(a => f.some(b => hit(a, b)));'
+                  'console.log(JSON.stringify([out.map(o => o.side), clash]));')
+        self.assertEqual(self.node(VIEWER_JS, script), [['below', 'above'], False])
+
+    def test_a_name_under_a_face_at_the_bottom_goes_over_it(self):
+        script = ('console.log(JSON.stringify(p.placeLabels('
+                  '[{x: 100, y: 270, w: 30, h: 28, lw: 80, lh: 16}], 400, 300).map(o => o.side)));')
+        self.assertEqual(self.node(VIEWER_JS, script), ['above'])
+
+    def test_previous_and_next_follow_the_gallery_the_reader_came_from(self):
+        script = ('const t = [{id: "p-aaaaaaaaaa"}, {id: "album-1"}];'
+                  'console.log(JSON.stringify([p.pickTrail(t, "#in=album-1").id, p.pickTrail(t, "").id,'
+                  ' p.pickTrail(t, "#in=elsewhere").id, p.pickTrail([], "#in=x")]));')
+        self.assertEqual(self.node(PHOTO_JS, script), ['album-1', 'p-aaaaaaaaaa', 'p-aaaaaaaaaa', None])
 
 
 if __name__ == '__main__':

@@ -1,103 +1,84 @@
 {% extends "base.html" %}
+{% import "_parts.html" as parts %}
+{% import "_viewer.html" as viewer %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ photo.title }} - {{ site_title }}{% endblock %}
 {% block content %}
-{#- One photo's page (TOOLING 12, "Photo pages"). The picture is large, with
-    its face boxes drawn over it as fractions of the picture, so they stay on
-    the faces at any size. The versions row swaps the picture
-    (vendor/fha-photo.js); without script each version is a plain link to its
-    picture and the face boxes switch on and off with the box beside "Face
-    tags". Every name, place and count here is one the site already shows. #}
+{#- One photo's page (TOOLING 12, "Photo pages"): a workshop, not a page with
+    a photo on it. The picture sits on a dark table with its tools, arrows and
+    a strip through its versions (_viewer.html, vendor/fha-viewer.js); the
+    inspector beside it describes the version in view, each value once with
+    the versions it belongs to (`data-viewer-for`); Previous and Next at the
+    top step through the gallery the reader came from. Under it: what is
+    written on the object, what it shows as evidence, and where the photo
+    appears. Without script the front shows, every version's details show
+    with its name, and the strip is links to each picture. Every name,
+    place and count here is one the site already shows. #}
+{%- macro insp_row(r) -%}
+<div class="insp-row"{% if r.for %} data-viewer-for="{{ r.for }}"{% endif %}>
+  <dt>{{ r.label }}</dt>
+  <dd>
+    {%- if r.chips %}
+    {%- for v in r.vals %}<ul class="insp-chips"{% if v.for %} data-viewer-for="{{ v.for }}"{% endif %}>{{ v.html }}</ul>{% endfor %}
+    {%- else %}
+    {%- for v in r.vals %}{% if v.for %}<span class="insp-v" data-viewer-for="{{ v.for }}">{% if v.of %}<span class="insp-of">{{ v.of }}: </span>{% endif %}{{ v.html }}</span>{% else %}{{ v.html }}{% endif %}{% endfor %}
+    {%- endif -%}
+  </dd>
+</div>
+{%- endmacro %}
 <article class="photo-page" data-photo-page>
-  <div class="photo-head">
-  <div class="photo-main">
-    {%- if photo.face_count %}
-    <input type="checkbox" id="face-tags" class="face-toggle" checked>
+  <header class="photo-head">
+    <p class="photo-kind">Photo{% for a in photo.albums %}{% if loop.first %} · {% else %}, {% endif %}<a href="{{ a.href }}">{{ a.title }}</a>{% endfor %}</p>
+    <h1>{{ photo.title }}</h1>
+  </header>
+
+  <div class="ws" data-viewer data-viewer-noun="version">
+    {%- if photo.trails %}{% set t = photo.trails[0] %}
+    <nav class="ws-top" aria-label="Other photos in {{ t.title }}" data-photo-trail>
+      <a class="ws-step" rel="prev" href="{{ t.prev or '#' }}" data-trail-prev{% if not t.prev %} hidden{% endif %}>{{ icon('prev') }}Previous photo</a>
+      <span class="ws-where"><a href="{{ t.href }}" data-trail-gallery>{{ t.title }}</a> · <span data-trail-at>{{ t.at }} of {{ t.count }}</span></span>
+      <a class="ws-step" rel="next" href="{{ t.next or '#' }}" data-trail-next{% if not t.next %} hidden{% endif %}>Next photo{{ icon('next') }}</a>
+    </nav>
+    <script type="application/json" data-photo-trails>{{ photo.trails | tojson }}</script>
     {%- endif %}
-    <figure class="photo-stage">
-      <div class="photo-viewport" data-photo-viewport>
-      {%- for v in photo.versions %}
-        <div class="photo-version" id="version-{{ v.index }}" data-version="{{ v.index }}"{% if not loop.first %} hidden{% endif %}>
-          <div class="photo-frame" data-photo-frame>
-            <img src="{{ v.href }}" alt="{{ v.label }}: {{ photo.title }}">
-            {%- for f in v.faces %}
-            <span class="face-box{% if f.unknown %} face-unknown{% endif %}" data-face="{{ f.face }}" style="left:{{ f.left }}%;top:{{ f.top }}%;width:{{ f.width }}%;height:{{ f.height }}%"><span class="face-name">{{ f.label }}</span></span>
-            {%- endfor %}
-          </div>
-        </div>
-      {%- endfor %}
-      </div>
-      {#- What we say about the picture, read once (#704). A copy with words
-          of its own (photokin's "[Photo B]") has its own line, named; the
-          script shows only the line of the version on screen. #}
-      {%- if photo.captions %}
-      <figcaption>
-        {%- for c in photo.captions %}
-        <span class="photo-caption" data-caption-for="{{ c.for | join(' ') }}">{% if photo.captions | length > 1 or c.label %}<span class="caption-of">{% if c.label %}{{ c.label }}{% else %}{% for v in c.shown %}{{ v.label }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}: </span>{% endif %}{{ c.text }}</span>
+    <div class="ws-body">
+      {{ viewer.stage(photo.pictures, faces=photo.face_count > 0, label='The photo') }}
+      <aside class="insp" aria-label="About this photo">
+        <dl class="insp-kv">
+          {%- for r in photo.inspector.primary %}
+          {{ insp_row(r) }}
+          {%- endfor %}
+        </dl>
+        {%- if photo.people or photo.unknown %}
+        <h2 class="insp-h">People <span class="count">{{ photo.people | length + photo.unknown | length }}</span></h2>
+        <ul class="prows insp-people photo-people">
+          {%- for p in photo.people %}
+          {{ parts.person_row(p.row, {'data-face': p.face}) }}
+          {%- endfor %}
+          {%- for u in photo.unknown %}
+          {{ parts.person_row({'name': 'Not identified', 'years': '', 'line': ('On the ' ~ photo.versions[u.v - 1].label | lower if photo.versions | length > 1 else ''), 'face': '', 'drawn': true}, {'data-face': u.face}) }}
+          {%- endfor %}
+        </ul>
+        {%- endif %}
+        <h2 class="insp-h">{% if photo.versions | length > 1 %}This version{% for v in photo.versions %}<span data-viewer-for="{{ v.index }}"> · {{ v.label }}</span>{% endfor %}{% else %}The file{% endif %}</h2>
+        {%- for v in photo.versions %}
+        {%- if v.what %}<p class="insp-what" data-viewer-for="{{ v.index }}">{{ v.what }}</p>{% endif %}
         {%- endfor %}
-      </figcaption>
-      {%- endif %}
-    </figure>
-    <p class="photo-tools">
-      {%- if photo.face_count %}
-      <label for="face-tags" class="face-toggle-label">Face tags</label>
-      <span class="photo-face-count">{{ photo.face_count }} face{{ '' if photo.face_count == 1 else 's' }} marked</span>
-      {%- endif %}
-      <span class="photo-zoom-tools" data-zoom-tools hidden>
-        <button type="button" class="btn" data-zoom="out">Zoom out</button>
-        <button type="button" class="btn" data-zoom="in">Zoom in</button>
-      </span>
-      <a class="btn" href="{{ photo.versions[0].href }}" data-full-size>Full size</a>
-    </p>
-    {%- if photo.versions | length > 1 %}
-    <h2 class="photo-versions-head">Versions of this photo <span class="count">{{ photo.versions | length }}</span></h2>
-    <ul class="photo-versions">
-      {%- for v in photo.versions %}
-      <li><a href="{{ v.href }}" data-show-version="{{ v.index }}"{% if loop.first %} aria-current="true"{% endif %}><img class="thumb" src="{{ v.href }}" alt="" loading="lazy"><span class="version-label">{{ v.label }}{% if loop.first %}, main{% endif %}</span>{% if v.what %}<span class="version-what">{{ v.what }}</span>{% endif %}</a></li>
-      {%- endfor %}
-    </ul>
-    {%- endif %}
+        <dl class="insp-kv">
+          {%- for r in photo.inspector.secondary %}
+          {{ insp_row(r) }}
+          {%- endfor %}
+        </dl>
+      </aside>
+    </div>
+    {{ viewer.film(photo.pictures) }}
   </div>
 
-  <div class="photo-side">
-    <p class="photo-kind">{{ 'Photo, Source' if photo.source else 'Photo' }}</p>
-    <h1>{{ photo.title }}</h1>
-    {%- if photo.source %}
-    <p class="photo-source-note">Used as a source: <a href="{{ photo.source.href }}">{{ photo.source.title }}</a>.</p>
-    {%- endif %}
-    <dl class="summary">
-      {%- if photo.date %}
-      <dt>{{ icon('date') }}Date</dt><dd>{{ photo.date }}</dd>
-      {%- endif %}
-      {%- if photo.places %}
-      <dt>{{ icon('place') }}Place</dt><dd>{{ photo.places | join(', ') }}</dd>
-      {%- endif %}
-      {%- if photo.albums %}
-      <dt>{{ icon('photo') }}{{ 'Album' if photo.albums | length == 1 else 'Albums' }}</dt><dd>{% for a in photo.albums %}<a href="{{ a.href }}">{{ a.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
-      {%- endif %}
-      {%- if photo.versions | length > 1 %}
-      <dt>{{ icon('photo') }}Versions</dt><dd>{% for v in photo.versions %}{{ v.label }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>
-      {%- endif %}
-    </dl>
-
-    {%- if photo.people or photo.unknown %}
-    <h2>People in this photo</h2>
-    <ul class="photo-people">
-      {%- for p in photo.people %}
-      <li data-face="{{ p.face }}">{{ p.link_html }}{% if p.kin %}<span class="index-line">{{ p.kin }}</span>{% endif %}</li>
-      {%- endfor %}
-      {%- for u in photo.unknown %}
-      <li data-face="{{ u.face }}">Unidentified</li>
-      {%- endfor %}
-    </ul>
-    {%- if photo.face_count %}
-    <p class="note">Point at a name to find the face.</p>
-    {%- endif %}
-    {%- endif %}
-
-    {#- What is written on the object: one block per side with words, the
-        same words on two sides once, naming both (#704). #}
-    {%- if photo.written %}
+  {#- What is written on the object: one block per side with words, the
+      same words on two sides once, naming both (#704). The block of the
+      side in view is lit. #}
+  {%- if photo.written %}
+  <section class="photo-written-section">
     <h2>Written on it</h2>
     <ul class="photo-written" data-written>
       {%- for w in photo.written %}
@@ -110,75 +91,44 @@
       </li>
       {%- else %}
       <li data-written-for="{{ w.versions | join(' ') }}">
-        <p class="written-on">{% for v in w.shown %}<a href="#version-{{ v.index }}" data-show-version="{{ v.index }}"><img class="thumb" src="{{ v.href }}" alt="" loading="lazy">{{ v.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if w.label %} <span class="written-label">(the words of {{ w.label }})</span>{% endif %}</p>
+        <p class="written-on">{% for v in w.shown %}<a href="{{ v.href }}" data-viewer-show="{{ v.index }}" title="Show the {{ v.label | lower }} in the picture above"><img class="thumb" src="{{ v.href }}" alt="" width="32" height="32" loading="lazy">{{ v.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if w.label %} <span class="written-label">(the words of {{ w.label }})</span>{% endif %}</p>
         <blockquote class="photo-inscription">{{ w.text }}</blockquote>
-        <p class="written-view"><a href="#version-{{ w.versions[0] }}" data-show-version="{{ w.versions[0] }}">View this side</a></p>
       </li>
       {%- endif %}
       {%- endfor %}
     </ul>
-    <p class="note" data-written-none hidden>Nothing is written on this side.</p>
-    {%- endif %}
+  </section>
+  {%- endif %}
 
-    {%- if photo.ai %}
-    <details class="photo-ai">
-      <summary>What an AI read in it</summary>
-      <p class="note">Written by an AI program from the picture, kept apart from what the family wrote. Only your own preview shows it: the shared site leaves it out.</p>
-      {%- for para in photo.ai %}
-      <p>{{ para }}</p>
-      {%- endfor %}
-    </details>
-    {%- endif %}
-
-    {%- if photo.source and photo.source.claims %}
+  {%- if photo.source and photo.source.claims %}
+  <section class="photo-evidence">
     <h2>What it shows as evidence</h2>
     <ul class="photo-claims">
       {%- for c in photo.source.claims %}
       <li><span class="status status-{{ c.status }}">{{ c.type }}</span> {{ c.value }}{% if c.date %}, {{ c.date }}{% endif %}{% if c.place %}, {{ c.place }}{% endif %}{% if c.persons_html %}<span class="index-line">{{ c.persons_html }}</span>{% endif %}</li>
       {%- endfor %}
     </ul>
-    {%- endif %}
-  </div>
-  </div>
-
-  {%- set kind = photo.source.subtype or photo.source.source_type if photo.source else '' %}
-  {%- if kind or (photo.source and photo.source.repository) or photo.date or photo.places or photo.files %}
-  <section class="photo-details">
-    <h2>Details</h2>
-    {%- if kind or (photo.source and photo.source.repository) %}
-    <h3>The original</h3>
-    <dl class="meta">
-      {%- if kind %}<dt>Kind</dt><dd>{{ kind[:1] | upper }}{{ kind[1:] }}</dd>{% endif %}
-      {%- if photo.source and photo.source.repository %}<dt>Held by</dt><dd>{{ photo.source.repository }}</dd>{% endif %}
-    </dl>
-    {%- endif %}
-    {%- if photo.date or photo.places %}
-    <h3>Date and place</h3>
-    <dl class="meta">
-      {%- if photo.date %}<dt>Date</dt><dd>{{ photo.date }}</dd>{% endif %}
-      {%- if photo.date_how %}<dt>How the date is known</dt><dd>{{ photo.date_how }}</dd>{% endif %}
-      {%- if photo.places %}<dt>Place</dt><dd>{{ photo.places | join(', ') }}</dd>{% endif %}
-    </dl>
-    {%- endif %}
-    {%- if photo.files %}
-    <h3>Scan and files</h3>
-    <dl class="meta">
-      {%- for f in photo.files %}<dt>{{ f.label }}</dt><dd>{% if f.name %}{{ f.name }}{% endif %}{% if f.name and f.size %}, {% endif %}{% if f.size %}{{ f.size }}{% endif %}{% if f.bytes and (f.name or f.size) %}, {% endif %}{% if f.bytes %}{{ f.bytes }}{% endif %}</dd>{% endfor %}
-    </dl>
-    {%- endif %}
   </section>
   {%- endif %}
 
   {%- if photo.appears %}
   <section class="photo-appears">
     <h2>Where this photo appears</h2>
-    <ul class="index-rows">
-      {%- for a in photo.appears %}
-      <li class="index-row"><span class="index-main"><a href="{{ a.href }}">{{ a.title }}</a><span class="index-line">{{ a.what }}</span></span></li>
+    <div class="appears-groups">
+      {%- for g in photo.appears %}
+      <div class="appears-group">
+        <h3 class="appears-h">{{ g.label }}</h3>
+        <ul class="prows">
+          {%- for r in g.rows %}
+          {{ parts.person_row(r) }}
+          {%- endfor %}
+        </ul>
+      </div>
       {%- endfor %}
-    </ul>
+    </div>
   </section>
   {%- endif %}
 </article>
+<script src="{{ root_prefix }}/vendor/fha-viewer.js" defer></script>
 <script src="{{ root_prefix }}/vendor/fha-photo.js" defer></script>
 {% endblock %}

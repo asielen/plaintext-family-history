@@ -1,9 +1,10 @@
 /*
- * viewer_harness.js - runs a gallery's photo viewer (vendor/fha-gallery.js)
- * outside a browser so tests/test_site_gallery_map.py can check that the
- * keyboard keeps working: after opening the last photo or the only one,
- * after Next becomes disabled while it has focus, and after a click on the
- * picture leaves focus on the page.
+ * viewer_harness.js - runs the photo pop-up (vendor/fha-popup.js) outside a
+ * browser so tests/test_site_gallery_map.py can check that the keyboard
+ * keeps working: after opening the last photo or the only one, after Next
+ * becomes disabled while it has focus, and after a click on the picture
+ * leaves focus on the page; and that the versions and the link to the
+ * photo's page follow the photo shown.
  *
  *   node tests/js/viewer_harness.js
  *
@@ -13,7 +14,7 @@
  */
 'use strict';
 const path = require('path');
-const gallery = require(path.join(__dirname, '..', '..', 'tools', 'templates', 'vendor', 'fha-gallery.js'));
+const popup = require(path.join(__dirname, '..', '..', 'tools', 'templates', 'vendor', 'fha-popup.js'));
 
 class El {
   constructor(doc, tag) {
@@ -25,6 +26,8 @@ class El {
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   appendChild(c) { c.parent = this; this.children.push(c); return c; }
+  removeChild(c) { this.children = this.children.filter(n => n !== c); c.parent = null; return c; }
+  get firstChild() { return this.children[0] || null; }
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
   removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter(g => g !== f); }
   focusable() {
@@ -62,18 +65,21 @@ class Doc {
 
 function setup(count) {
   const doc = new Doc();
-  const rows = Array.from({ length: count }, (_, i) => ({ h: `p${i}.html`, w: `w${i}.jpg`, c: `Photo ${i}` }));
-  const v = gallery.viewer(() => rows, doc);
-  const buttons = v.box.querySelectorAll('button, a[href]');
+  const rows = Array.from({ length: count }, (_, i) => ({
+    h: `p${i}.html`, w: `w${i}.jpg`, c: `Photo ${i}`,
+    v: i === 0 ? [['Front', `w${i}.jpg`], ['Back', `b${i}.jpg`]] : undefined }));
+  const v = popup.popup(doc);
+  const open = (at, opts) => v.open(() => rows, at, null, opts);
+  const byLabel = t => v.box.descendants().find(n => n.getAttribute && n.getAttribute('aria-label') === t);
   const byText = t => v.box.descendants().find(n => n.textContent === t);
-  return { doc, v, byText, buttons };
+  return { doc, v, open, byLabel, byText };
 }
 
 function focusName(doc, v) {
   const a = doc.activeElement;
   if (a === v.box) return 'viewer';
   if (a === doc.body) return 'page';
-  return a.textContent || a.tagName;
+  return a.getAttribute('aria-label') || a.textContent || a.tagName;
 }
 
 const out = {};
@@ -81,8 +87,8 @@ const out = {};
 // Opening the last of three photos: focus is on something that can hold it,
 // and the arrows and Escape work.
 {
-  const { doc, v } = setup(3);
-  v.open(2, null);
+  const { doc, v, open } = setup(3);
+  open(2);
   out.lastFocus = focusName(doc, v);
   doc.key('ArrowLeft');
   out.lastAfterLeft = v.state().at;
@@ -92,8 +98,8 @@ const out = {};
 
 // A one-photo gallery: nothing to step to, Escape still closes.
 {
-  const { doc, v } = setup(1);
-  v.open(0, null);
+  const { doc, v, open } = setup(1);
+  open(0);
   out.oneFocus = focusName(doc, v);
   out.oneFocusDisabled = !!doc.activeElement.disabled;
   doc.key('Escape');
@@ -102,9 +108,9 @@ const out = {};
 
 // Next pressed until it disables itself while it has focus.
 {
-  const { doc, v, byText } = setup(3);
-  v.open(1, null);
-  const next = byText('Next');
+  const { doc, v, open, byLabel } = setup(3);
+  open(1);
+  const next = byLabel('Next photo');
   next.focus();
   next.click();
   out.nextAt = v.state().at;
@@ -116,8 +122,8 @@ const out = {};
 // A click on the picture leaves focus on the page: the keys still work,
 // and Tab goes back into the viewer.
 {
-  const { doc, v } = setup(3);
-  v.open(1, null);
+  const { doc, v, open } = setup(3);
+  open(1);
   doc.activeElement = doc.body;
   doc.key('ArrowRight');
   out.clickAt = v.state().at;
@@ -127,6 +133,21 @@ const out = {};
   out.clickClosed = !v.state().open;
   // Closed: the keys belong to the page again.
   out.closedKeyHandled = doc.key('ArrowLeft');
+}
+
+// A photo with a front and a back: a button each, the back shows on its
+// press, and the link to the photo's page keeps the gallery it came from.
+{
+  const { v, open, byText } = setup(2);
+  open(0, { title: 'Old Fairview', gallery: 'album-1' });
+  out.versionButtons = ['Front', 'Back'].map(t => !!byText(t));
+  byText('Back').click();
+  out.backShown = v.state().version;
+  out.pageLink = v.state().href;
+  out.where = byText('1 of 2 · Old Fairview') ? 'named' : 'missing';
+  v.close();
+  open(1, { title: 'Old Fairview', gallery: 'album-1' });
+  out.noVersionButtons = !byText('Front');
 }
 
 console.log(JSON.stringify(out));
