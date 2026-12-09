@@ -544,8 +544,12 @@
       var base = select(rows, without(state, key), cfg);
       var tally = { '': base.length };
       base.forEach(function (row) {
+        // A row may have several values (a photo in two albums): it counts
+        // once under each.
         var v = cfg.facet[key](row);
-        tally[v] = (tally[v] || 0) + 1;
+        (Array.isArray(v) ? v : [v]).forEach(function (one) {
+          tally[one] = (tally[one] || 0) + 1;
+        });
       });
       counts[key] = tally;
       if (list === null) {
@@ -579,7 +583,8 @@
    * cfg (every field but render optional):
    *   render(row)          the row's element
    *   filters[key](row, v) does the row pass choice v of key
-   *   facet[key](row)      the row's value for key, so its pills count
+   *   facet[key](row)      the row's value for key (or a list of them),
+   *                        so its pills count
    *   query(rows, q, state) the rows the words find, best first
    *   sorts[key](a, b)     a sort; sortDefault the one used with none
    *   group(sort)          function(row) giving its heading, or null
@@ -946,6 +951,11 @@
           resized = setTimeout(fit, 100);
         });
         setTimeout(fit, 0);
+        // The page's own font changes the words' width when it arrives:
+        // measure again then, so a long placeholder is never left cut off.
+        if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
+          document.fonts.ready.then(fit);
+        }
       }
       qEl.addEventListener('input', function () {
         clearTimeout(timer);
@@ -1204,7 +1214,11 @@
       if (v === null && li.firstElementChild) v = li.firstElementChild.getAttribute(name);
       return v;
     }
-    var rows = Array.prototype.slice.call(listEl.children).map(function (li, i) {
+    // A group heading the page built for a reader with no script
+    // (li.index-group) is not a row: the lister draws its own headings.
+    var rows = Array.prototype.slice.call(listEl.children).filter(function (li) {
+      return !(li.classList && li.classList.contains('index-group'));
+    }).map(function (li, i) {
       return { el: li, order: i, text: plain(own(li, 'data-text') || li.textContent) };
     });
     function word(row, key) { return own(row.el, 'data-f-' + key) || ''; }
@@ -1247,8 +1261,15 @@
         if (!sortDefault && i === 0) sortDefault = o.value;
       });
     }
+    // Group headings: under the sorts the root names (data-group-sorts,
+    // "kind"), each row under its data-group words ("Albums").
+    var groupSorts = (root.getAttribute('data-group-sorts') || '').split(/\s+/).filter(Boolean);
     var view = lister(root, rows, {
       filters: filters, facet: facet, sorts: sorts, sortDefault: sortDefault,
+      group: groupSorts.length ? function (sort) {
+        if (groupSorts.indexOf(sort) < 0) return null;
+        return function (row) { return own(row.el, 'data-group') || ''; };
+      } : null,
       query: function (list, q) {
         var words = plain(q).split(/\s+/).filter(Boolean);
         return list.filter(function (row) {

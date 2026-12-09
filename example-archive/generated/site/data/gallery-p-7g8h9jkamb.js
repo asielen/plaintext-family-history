@@ -1,1 +1,1 @@
-window.FHA_GALLERY = {"items":[{"c":"Photo of Clara Mabel Frost","h":"../photos/photo-45c2bfdc55a8edb8.html","p":[["Clara Mabel Frost","../persons/p-7g8h9jkamb.html"]],"t":"../media/thumbs/ed1d66d3d238d343.jpg","w":"../media/people/ed1d66d3d238d343.jpg"}],"places":[],"v":1};
+window.FHA_GALLERY = {"items":[{"c":"Photo of Clara Mabel Frost","h":"../photos/photo-45c2bfdc55a8edb8.html","p":[["Clara Mabel Frost","../persons/p-7g8h9jkamb.html"]],"s":72,"t":"../media/thumbs/ed1d66d3d238d343.jpg","w":"../media/people/ed1d66d3d238d343.jpg","wh":[180,320]}],"places":[],"v":2};
