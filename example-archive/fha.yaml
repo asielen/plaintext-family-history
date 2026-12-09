@@ -177,3 +177,4 @@ site:
     tagline: People, places, photographs and records from one family's history, with the evidence behind every fact.
   home_person: p-de957bcda1   # the homepage pedigree starts at Thomas Hartley
   albums: [Old Fairview]      # the ALBUM: names the site shows as galleries
+  timeline_record_pictures: true   # a trial: the record's small scan at the end of each timeline line

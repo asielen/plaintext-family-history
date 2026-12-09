@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, label_icon, label_mark, mark_or_icon %}
 {% from "_page.html" import sources_list, cite_line %}
+{% from "_person_records.html" import records_section, tl_thumb %}
+{% import "_parts.html" as parts %}
 {% block title %}{{ person.name }} - {{ site_title }}{% endblock %}
 {#- The foot of a printed person page (#707): whose page it is and when its
     facts were last checked, so a handout passed on still says both. #}
@@ -242,7 +244,7 @@
         {% elif e.kind == 'family' %}
         <li class="tl-family">{% if e.date %}{{ e.date }} - {% endif %}{{ e.sentence }} {{ e.source_html }}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
         {% else %}
-        <li{% if e.mark %} class="tl-marked"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}{% if e.date %}{{ e.date }} - {% endif %}{% if e.type_word %}{{ e.type_word }}: {% endif %}{{ e.value }}{% if e.place and not e.place_redundant %} at {{ e.place }}{% endif %} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}</li>
+        <li{% if e.mark %} class="tl-marked"{% endif %}>{% if e.mark %}<img class="tl-mark" src="{{ e.mark }}" width="15" height="15" alt="" aria-hidden="true">{% endif %}{% if e.date %}{{ e.date }} - {% endif %}{% if e.type_word %}{{ e.type_word }}: {% endif %}{{ e.value }}{% if e.place and not e.place_redundant %} at {{ e.place }}{% endif %} {{ e.source_html }}{% if e.age_text %} <span class="tl-age">{{ e.age_text }}</span>{% endif %}{% if e.listen %} <a class="play-from" href="{{ e.listen.href }}"{% if e.listen.audio_id %} data-audio="{{ e.listen.audio_id }}" data-t="{{ e.listen.seconds }}"{% endif %}>listen</a>{% endif %}{% if e.unconfirmed %} <span class="claim-flag flag-unconfirmed">unconfirmed{% if e.parked %} - parked {{ e.parked }}{% endif %}</span>{% elif e.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{{ tl_thumb(e.record_thumb) }}</li>
         {% endif %}
         {% endfor %}
       </ul>
@@ -295,34 +297,24 @@
   <figure class="recording"><audio id="{{ r.audio_id }}" controls preload="none"><source src="{{ r.audio_href }}" type="{{ r.audio_type }}">Your browser cannot play this recording. <a href="{{ r.audio_href }}">Download it</a>.</audio>
   <figcaption>{{ r.title_html }}{% if r.date %}, {{ r.date }}{% endif %}</figcaption></figure>
   {% endfor %}
-  {% endif %}{% if person.photos or person.related_photos %}
-  <h2 id="photos">Photographs</h2>
-  {%- if person.photos %}
-  <div class="photo-strip">
-    {% for p in person.photos %}
-    <figure>
-      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or person.name }}" loading="lazy"></a>{% endif %}
-      {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
-    </figure>
-    {% endfor %}
-  </div>
-  {%- endif %}
-  {%- if person.related_photos %}
-  {#- Photos marked RELATED: for this person: ones they took, their house,
-      their things. They are not in them, so the heading never says so. #}
-  <h3 id="photos-connected">Connected to {{ person.given }}</h3>
-  <div class="photo-strip photo-strip-related">
-    {% for p in person.related_photos %}
-    <figure>
-      {% if p.href %}{% if p.page_href %}<a href="{{ p.page_href }}">{% else %}<a href="{{ p.full_href }}" target="_blank" rel="noopener">{% endif %}<img class="thumb" src="{{ p.href }}"{% if p.size %} width="{{ p.size[0] }}" height="{{ p.size[1] }}"{% endif %} alt="{{ p.caption or ('Connected to ' ~ person.given) }}" loading="lazy"></a>{% endif %}
-      {% if p.caption %}<figcaption>{{ p.caption }}</figcaption>{% endif %}
-    </figure>
-    {% endfor %}
-  </div>
-  {%- endif %}
-  {%- if person.gallery %}
-  <p class="photo-strip-more"><a href="{{ person.gallery.href }}">{% if person.gallery.count == 1 %}See the photo{% else %}See all {{ '{:,}'.format(person.gallery.count) }} photos{% endif %}</a></p>
-  {%- endif %}
+  {% endif %}{% if person.strip.tiles %}
+  {#- Photos & media (plan B2, C): the photos they are in, the ones their
+      life story places and the ones marked as connected to them, each
+      once, as one even grid of tiles; the caption is each tile's name and
+      tooltip, and the photo's page says the rest. More than fit end in a
+      "+N more" tile that opens the gallery. -#}
+  {%- set strip = person.strip %}
+  <div class="sect-head"><h2 id="photos">Photos &amp; media</h2>
+    {%- if strip.gallery and strip.gallery.count > 1 %}<a class="sect-more" href="{{ strip.gallery.href }}">All {{ '{:,}'.format(strip.gallery.count) }} photos <span aria-hidden="true">&rarr;</span></a>{% endif %}</div>
+  <ul class="pcards pcards-strip">
+    {%- for p in strip.tiles %}
+    <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=p.href, strip=true,
+                      attrs=(none if p.page_href else {'target': '_blank', 'rel': 'noopener'})) }}</li>
+    {%- endfor %}
+    {%- if strip.more %}
+    <li>{{ parts.card(strip.gallery.href, '+' ~ '{:,}'.format(strip.more) ~ ' more', 'Open gallery', strip=true) }}</li>
+    {%- endif %}
+  </ul>
   {% endif %}
 
   {% if person.stories_html or person.written_stories or person.newspaper_stories or workbench %}
@@ -581,31 +573,11 @@
   {% endif %}
 
   {% if has_records %}
-  <h2 id="records">Sources</h2>
-  {% endif %}
-  {% if person.set_aside %}
-  {#- The versions the owner weighed and set aside (#705). With script, a
-      filter shows them under their record in this list; without, they
-      sit in the fold below. A fact's note links here. -#}
-  <div class="sources-filter" hidden>
-    <label><input type="radio" name="sources-filter" value="used" checked> Used on this page</label>
-    <label><input type="radio" name="sources-filter" value="all"> All records, including set aside</label>
-  </div>
-  {% endif %}
-  {% if person.sources %}
-  <ol class="footnotes">
-    {% for s in person.sources %}<li id="fn-{{ s.num }}">{{ s.html }}{% if s.set_aside %}
-      <ul class="set-aside-rows">{% for item in s.set_aside %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}</li>{% endfor %}
-  </ol>
-  {% elif not person.set_aside and workbench %}
-  <p class="empty">No sources cite this person yet.</p>
-  {% endif %}
-  {% if person.set_aside_only %}
-  <ul class="set-aside-rows set-aside-only">
-    {% for g in person.set_aside_only %}<li>{{ g.record_html }}
-      <ul>{% for item in g.versions %}<li>{{ item }}</li>{% endfor %}</ul></li>
-    {% endfor %}
-  </ul>
+  {#- Records (plan G): the records the page cites, one row each, with the
+      numbers its footnotes use. The versions the owner weighed and set
+      aside (#705) show under their record with "Including set aside";
+      without script they sit in the fold below. A fact's note links here. -#}
+  {{ records_section(person, root_prefix) }}
   {% endif %}
   {% if person.set_aside %}
   <noscript>

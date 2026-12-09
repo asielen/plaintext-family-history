@@ -222,8 +222,9 @@ class FactNotesPageTests(base._Base):
             self.assertEqual(target, f'../sources/{sid}.html')
             self.assertRegex(anchor, r'^r-[0-9a-f]{8}$')
             self.assertIn(f'<tr id="{anchor}"', self.page(f'sources/{sid}.html'))
-        # The numbers are the Sources list's.
-        self.assertIn('<li id="fn-1"><a href="../sources/s-aaaaaaaaaa.html">Easton birth register', page)
+        # The numbers are the Records rows'.
+        self.assertRegex(page, r'(?s)<li class="rrow" id="fn-1"[^>]*>.*?<span class="rrow-num">1</span>.*?'
+                               r'<a href="\.\./sources/s-aaaaaaaaaa\.html">Easton birth register')
         # Two records that agree need no word and no note; no claim id shows.
         self.assertNotIn('fact-word', page)
         self.assertNotIn('Notes on the facts', page)
@@ -263,11 +264,11 @@ class FactNotesPageTests(base._Base):
         note = _note(page, 'birth')
         self.assertRegex(note, r'Settled 4 October 2026, by <a href="\.\./sources/s-aaaaaaaaaa\.html#r-'
                                r'[0-9a-f]{8}">Easton birth register</a> \(Fairview Herald obituary: 1838\)\.')
-        self.assertIn('<a href="#set-aside">See it under Sources</a>', note)
-        # Under Sources: the filter, the version under its record, and the
+        self.assertIn('<a href="#set-aside">See it under Records</a>', note)
+        # Under Records: the switch, the version under its record, and the
         # fold for a reader without script.
-        self.assertIn('<div class="sources-filter" hidden>', page)
-        self.assertIn('All records, including set aside', page)
+        self.assertIn('data-aside-switch hidden>', page)
+        self.assertIn('<button type="button" data-aside="all" aria-pressed="false">Including set aside</button>', page)
         only = re.search(r'<ul class="set-aside-rows set-aside-only">(.*?)</ul>\s*</li>', page, re.S).group(1)
         self.assertIn(f'<a href="../sources/{OBIT}.html">Fairview Herald obituary</a>', only)
         self.assertIn('&ldquo;birth 1838&rdquo;, <span class="set-aside-word">set aside</span> '
@@ -280,7 +281,7 @@ class FactNotesPageTests(base._Base):
                    reviewed='2026-10-04')
         self.build()
         page = self.person_page()
-        census = re.search(r'<li id="fn-2">(.*?)</li>\s*(?:<li id="fn-|</ol>)', page, re.S).group(1)
+        census = re.search(r'<li class="rrow" id="fn-2"[^>]*>(.*?)</li>\s*(?:<li class="rrow|</ul>)', page, re.S).group(1)
         self.assertIn('<ul class="set-aside-rows">', census)
         self.assertIn('&ldquo;birth 1837&rdquo;', census)
 
@@ -345,7 +346,9 @@ class FactNotesPageTests(base._Base):
         n = re.search(r'<a href="#fn-(\d+)"[^>]*>\1</a>', dd).group(1)
         # Its link is named only as restricted, as the Sources list names it.
         self.assertIn(f'aria-label="Source {n}: Restricted', dd)
-        self.assertIn(f'<li id="fn-{n}"><span class="redacted">Restricted', page)
+        self.assertIn(f'<li class="rrow no-pic is-restricted" id="fn-{n}"><span class="rrow-date">'
+                      f'<span class="rrow-num">{n}</span></span><span class="rrow-main">'
+                      '<span class="redacted">Restricted', page)
         self.assertNotIn('Livesey', page)
 
     def test_a_set_aside_version_from_a_withheld_record_stays_off_the_page(self):
@@ -388,7 +391,7 @@ class FactNotesPageTests(base._Base):
         self.build()
         page = self.person_page()
         outside = page.replace(_key_facts(page), '')
-        notes = re.search(r'<ul class="fact-notes">.*?</ul>\s*(?=<h2)', page, re.S).group(0)
+        notes = re.search(r'<ul class="fact-notes">.*?</ul>\s*(?=<div class="sect-head">|<h2)', page, re.S).group(0)
         outside = outside.replace(notes, '')
         self.assertNotIn('fact-word', outside)
         self.assertNotIn('records differ', outside)

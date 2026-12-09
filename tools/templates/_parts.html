@@ -192,9 +192,20 @@
     fit             'cover' crops the picture to the square; 'whole' shows
                     all of it on a soft ground (a tall letter, a panorama)
     attrs           more attributes for the link: {'data-f-person': ...,
-                    'data-text': ...} for a list already in the page -#}
-{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none) -%}
+                    'data-text': ...} for a list already in the page
+    strip           True for a tile in a page's photo strip (ul.pcards
+                    .pcards-strip): the picture alone, its title the link's
+                    name and tooltip, brighter with a small arrow on hover
+                    or focus; with no picture, the words alone on the soft
+                    ground ("+5 more", "Open gallery") -#}
+{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, strip=false) -%}
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
+{%- if strip %}
+<a class="pcard is-strip{% if not picture %} is-words{% endif %}" href="{{ href }}"{% if picture %} title="{{ title }}" aria-label="{{ title }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+  {%- if picture %}<span class="pcard-pic"><img src="{{ picture }}" alt="" width="160" height="120" loading="lazy"></span>
+  {%- else %}<span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>{% endif -%}
+</a>
+{%- else %}
 <a class="pcard{% if overlay %} is-overlay{% endif %}{% if fit == 'whole' %} is-whole{% endif %}" href="{{ href }}"{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
   <span class="pcard-pic{% if not picture %} is-charm{% endif %}">
     {%- if picture %}<img src="{{ picture }}" alt="" loading="lazy">
@@ -203,6 +214,7 @@
   </span>
   <span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>
 </a>
+{%- endif %}
 {%- endmacro %}
 
 {#- One record in a list (ul.rrows). `r` is the dict `_record_row` in
@@ -213,7 +225,11 @@
     a scan the row shows it with the tag as a corner badge; without one,
     the tag is the picture. `attrs` adds attributes to the row, for a list
     already in the page: {'data-f-kind': 'Census', 'data-s-year': 1880,
-    'data-text': 'census 1880 hartley'}. -#}
+    'data-text': 'census 1880 hartley'}. A record with no page here (no
+    href) keeps its title, unlinked. A numbered row (a person page's own)
+    says a fact differs from "this page". Called with {% call %}, the block's
+    contents end the row (a person page's set-aside versions and the
+    words its panel shows). -#}
 {%- macro record_row(r, attrs=none) -%}
 <li class="rrow{% if not r.thumb and not r.tag %} no-pic{% endif %}"{% if r.id %} id="{{ r.id }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
   {%- if r.thumb or r.tag %}
@@ -223,12 +239,13 @@
   </span>
   {%- endif %}
   <span class="rrow-date">{% if r.num %}<span class="rrow-num">{{ r.num }}</span>{% endif %}<b>{{ r.date }}</b>{% if r.age %}<small>{{ r.age }}</small>{% endif %}</span>
-  <span class="rrow-main"><a href="{{ r.href }}">{{ r.title }}</a>
+  <span class="rrow-main">{% if r.href %}<a href="{{ r.href }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}
     {%- set line = [r.kind, r.held, r.people] | select | join(' · ') %}{% if line %}<small class="rrow-line">{{ line }}</small>{% endif %}</span>
   {%- if r.facts or r.differ %}
   <span class="rrow-n">{% if r.facts %}{{ r.facts }} {{ 'fact' if r.facts == 1 else 'facts' }}{% endif %}
-    {%- if r.differ %}{% if r.facts %} {% endif %}<span class="rrow-differ" title="{{ r.differ }} {{ 'fact here differs' if r.differ == 1 else 'facts here differ' }} from what a person's page says">⚠ {{ r.differ }}<span class="visually-hidden"> {{ 'differs' if r.differ == 1 else 'differ' }} from a person's page</span></span>{% endif %}</span>
+    {%- if r.differ %}{% if r.facts %} {% endif %}<span class="rrow-differ" title="{{ r.differ }} {{ 'fact here differs' if r.differ == 1 else 'facts here differ' }} from what {% if r.num %}this page{% else %}a person's page{% endif %} says">⚠ {{ r.differ }}<span class="visually-hidden"> {{ 'differs' if r.differ == 1 else 'differ' }} from {% if r.num %}this page{% else %}a person's page{% endif %}</span></span>{% endif %}</span>
   {%- endif %}
+  {%- if caller is defined %}{{ caller() }}{% endif %}
 </li>
 {%- endmacro %}
 

@@ -202,8 +202,8 @@ class PhotoPageTests(_PhotoPages):
 
     def test_the_strip_shows_the_photo_once_and_links_to_its_page(self):
         strip = self.page(f'persons/{THOMAS}.html')
-        strip = strip[strip.index('class="photo-strip"'):]
-        strip = strip[:strip.index('</div>')]
+        strip = strip[strip.index('class="pcards pcards-strip"'):]
+        strip = strip[:strip.index('</ul>')]
         self.assertEqual(strip.count(MF('photos/family.jpg')), 1)
         self.assertNotIn(MF('photos/family-back.jpg'), strip)
         self.assertIn('href="../photos/' + site_mod.photo_page_name('g-family') + '"', strip)

@@ -816,6 +816,26 @@ ul.pcards > li { margin: 0; }
 .pcard-body { display: block; padding: var(--space-2) var(--space-3) var(--space-3); line-height: 1.35; }
 .pcard-title { display: block; color: var(--link); font-weight: 700; }
 .pcard-sub { display: block; margin-top: 2px; color: var(--muted); font-size: var(--text-sm); }
+/* A page's photo strip (ul.pcards-strip): even 4:3 tiles, the picture
+   alone, a little brighter with a small arrow in a dark chip at the bottom
+   right on hover or keyboard focus; the last tile may be words on the soft
+   ground ("+5 more", "Open gallery"). */
+ul.pcards.pcards-strip { --card-min: 7.5rem; gap: var(--space-2); max-width: 60rem; margin-top: var(--space-3); }
+.pcard.is-strip { border: 0; background: var(--surface-sunken); }
+.pcard.is-strip .pcard-pic { position: relative; }
+.pcard.is-strip .pcard-pic > img { position: absolute; inset: 0; transition: filter 0.15s; }
+.pcard.is-strip:hover .pcard-pic > img, .pcard.is-strip:focus-visible .pcard-pic > img { filter: brightness(1.12); }
+.pcard.is-strip .pcard-pic::after { content: "\2197"; content: "\2197" / ""; position: absolute; right: var(--space-1); bottom: var(--space-1);
+  width: 1.4rem; height: 1.4rem; border-radius: var(--radius-md); background: rgb(0 0 0 / 0.75); color: #fff;
+  font: 700 0.8rem/1.4rem var(--font-sans); text-align: center; opacity: 0; transition: opacity 0.15s; }
+.pcard.is-strip:hover .pcard-pic::after, .pcard.is-strip:focus-visible .pcard-pic::after { opacity: 1; }
+.pcard.is-strip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.pcard.is-words { aspect-ratio: 4 / 3; justify-content: center; align-items: center; text-align: center; background: var(--surface); }
+.pcard.is-words .pcard-body { padding: var(--space-2); }
+.pcard.is-words .pcard-title { color: var(--ink); }
+.pcard.is-words:hover { outline: 1px solid var(--ink); }
+.pcard.is-words:hover .pcard-sub { text-decoration: underline; }
+@media print { .pcard.is-strip .pcard-pic::after { display: none; } }
 
 /* Files & photos */
 ul.files { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
@@ -1199,17 +1219,65 @@ dl.summary dt:target, dl.summary dt:target + dd { background: color-mix(in srgb,
 .fact-pop ul { margin: 0.2em 0 0; padding-left: 1.2em; }
 .fact-pop .fact-pop-more { display: inline-block; margin-top: 0.3em; min-height: 24px; line-height: 24px; }
 @media print { .fact-pop { display: none; } }
-/* The Sources list's filter: the set-aside versions show under their
-   record only with "All records, including set aside" on. */
-.sources-filter { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-2);
-  font-family: var(--font-sans); font-size: var(--text-sm); }
-.sources-filter label { display: inline-flex; align-items: center; gap: 0.35em; min-height: 24px; }
+/* A person page's Records (plan G): the shared record rows, each with its
+   footnote number, under a heading that says how many. A row's count of
+   facts is a button (vendor/fha-records.js) that opens "What this record
+   says": beside the list on a wide screen, under its row on a narrower
+   one. The set-aside versions show under their record only with
+   "Including set aside" pressed. */
+.sect-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-4); }
+.sect-head > h2 { margin-right: auto; }
+.sect-count { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.sect-more { font-size: var(--text-sm); white-space: nowrap; }
+.records-tools { margin: var(--space-3) 0 var(--space-2); }
+.rrows-person { margin-top: var(--space-3); }
+.rrows-person > li { scroll-margin-top: 10rem; }
+.rrow:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.rrow > .set-aside-rows, .rrow > .says { grid-column: 1 / -1; }
+.rrow.is-restricted .rrow-main { color: var(--muted); }
+.rrow-says-btn { font: inherit; font-size: var(--text-sm); color: var(--ink-soft); background: none; cursor: pointer;
+  min-height: 2rem; padding: 0 var(--space-2);
+  border: 1px solid transparent; border-radius: var(--radius-md); }
+.rrow-says-btn:hover { border-color: var(--rule-strong); color: var(--ink); }
+.rrow-says-btn[aria-expanded="true"] { border-color: var(--ink); color: var(--ink); }
+.rrow-says-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+li.has-says { cursor: pointer; }
+.rrow.is-chosen { background: var(--surface); }
+.says { padding: var(--space-3) var(--space-4) var(--space-4); background: var(--surface); border-radius: var(--radius-md);
+  font-size: var(--text-sm); }
+.rrow > .says { margin: var(--space-2) 0 var(--space-1); background: var(--paper); border: 1px solid var(--rule); cursor: auto; }
+.says-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.says-head .ib { width: 2rem; height: 2rem; background: transparent; border-color: transparent; }
+.says-head .ib:hover { border-color: var(--rule-strong); }
+.says-kicker { margin: 0; color: var(--muted); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.04em; }
+.says-title { margin: var(--space-1) 0 0; font-family: var(--font-serif); font-size: 1.15rem; font-weight: 700; line-height: 1.3; }
+.says-title a { color: var(--ink); }
+.says-when { margin: var(--space-1) 0 0; color: var(--muted); }
+ul.says-list { list-style: none; padding: 0; margin: var(--space-3) 0 0; }
+ul.says-list > li { position: relative; margin: 0; padding: var(--space-2) 0 var(--space-2) 1.6em; border-top: 1px solid var(--rule); }
+ul.says-list small { display: block; color: var(--muted); font-size: var(--text-xs); }
+ul.says-list .says-page { color: var(--ink-soft); }
+.says-mark { position: absolute; left: 0; top: var(--space-2); width: 1.2em; text-align: center; font-weight: 700; }
+.says-agrees .says-mark { color: var(--status-accepted-fg); }
+.says-less .says-mark { color: var(--muted); }
+.says-conflicts .says-mark { color: var(--accent); }
+.says-open { margin: var(--space-3) 0 0; }
+.says-legend { margin: var(--space-3) 0 0; color: var(--muted); font-size: var(--text-xs); }
+@media (min-width: 64rem) {
+  .records-x.is-open { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem); gap: var(--space-5); align-items: start; }
+  .records-x.is-open > .says { position: sticky; top: var(--space-4); margin-top: var(--space-4); }
+}
+/* The small picture of a timeline line's record (fha.yaml `site:
+   timeline_record_pictures`), at the line's right. */
+.tl-thumb { float: right; clear: right; margin: -0.15rem 0 -0.6rem var(--space-3); line-height: 0; }
+.tl-thumb img { width: 2rem; height: 2rem; object-fit: cover; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.tl-thumb:hover img { filter: brightness(1.1); }
 .set-aside-rows { display: none; }
 .show-set-aside .set-aside-rows { display: block; }
-ol.footnotes .set-aside-rows { margin: 0.15em 0 0; padding-left: 1.2em; }
+.rrow > .set-aside-rows { margin: var(--space-1) 0 0; padding-left: 1.2em; font-size: var(--text-sm); color: var(--ink-soft); }
 ul.set-aside-only { list-style: none; padding-left: 1.6em; font-size: var(--text-sm); color: var(--ink-soft); }
 .set-aside-word { font-family: var(--font-sans); font-weight: 700; }
-@media print { .sources-filter { display: none; } }
+@media print { .sources-filter, .says, .tl-thumb { display: none !important; } }
 /* A claim row a record number linked to, and the way back to the fact. */
 table.claims tr:target { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .row-back { display: none; margin-left: 0.5em; font-family: var(--font-sans); font-size: var(--text-xs); white-space: nowrap; }

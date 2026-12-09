@@ -49,6 +49,7 @@ site:
   whats_new: true                      # a "What's new" page for relatives who come back (off unless set to true)
   surname_pages: true                  # a page for each family name (on unless set to false)
   statistics: true                     # a "Family statistics" page (off unless set to true)
+  timeline_record_pictures: true       # a record's small scan at the end of its timeline line (off unless set to true)
   photos: marked                       # which other photos the shareable site shows: marked or all
   albums: [Reunions, The Farm]         # the photo albums the shareable site shows
 ```
@@ -71,6 +72,7 @@ site:
 - **`surname_pages`** (on unless set to `false`) gives each family name its own page, reached from the People page: the people who carried it in order of birth, a married woman as "Edith Louise (Hartley) Bradford" and each with how they are related to the person the family tree chart centres on, from the first year to the last, the places they are most often found, and the records that mention them. A Polish or Czech feminine form (Kowalska, Nováková) shares the page of the masculine form when that form is on the site too. A name only living or private people carry gets no page, and no page says how many people are left out. Turned off, the homepage has no "Start with a family line" either, since each line opens its name's page.
 - **`photos`** and **`albums`** decide which photos the shareable site shows, beyond your records' own photos. See "Which photos the family site shows" below.
 - **`statistics`** (off unless set to `true`) adds a "Family statistics" page, linked from the homepage. It says how long the family lived and how old they were when they married, by century of birth, how many children families had, the commonest first names and surnames, and, for the direct line from the person the family tree chart centres on, how many ancestors are known in each generation (when that person is you and you're living, the line starts with your parents). It uses the middle figure (the median), not an average, so one very long life doesn't skew it, and it counts only dates known to within a couple of years. A figure from fewer than three people says "Too few to say." Living relatives and anyone you marked private are never counted, even in the private preview.
+- **`timeline_record_pictures`** (off unless set to `true`) puts a small picture of a record's scan at the end of the line on a person's timeline that the record supports, so a relative can see the census page or the certificate behind a date at a glance. Each record's picture shows once, on the first line it supports, and only where the record's own page shows the scan. It is a trial: try it and leave it on if you like it. The person page's Records list shows the same small pictures whatever you set.
 
 The photo you name in `image` gets a web-sized copy with its hidden location and camera data removed. Because you chose it, it goes on the shareable version even if it shows someone living or comes from a private record; the build warns you when it does, so you can pick another.
 
@@ -176,7 +178,7 @@ It takes one photo or several, or a whole folder (add `--recursive` for the fold
 A marked photo shows where it has a place:
 
 - on the page of each person tagged in it;
-- on the page of a person, event or place you tie it to with `--related` (for example `--related p-de957bcda1` for a photo Thomas took, or the house he built). Those go in their own group, "Connected to Thomas", so nobody reads them as photos of him;
+- on the page of a person, event or place you tie it to with `--related` (for example `--related p-de957bcda1` for a photo Thomas took, or the house he built). On a person's page those come after the photos of him, and one without a caption is named "Connected to Thomas", so nobody reads it as a photo of him;
 - in a photo album, when the photo carries `ALBUM: Reunions` and `Reunions` is listed under `albums:` above. Any other `ALBUM:` keyword you use means nothing to the site. Each listed album is a gallery of its own, listed on the site's Photos page.
 
 A marked photo with none of these has nowhere to go, so it stays home and `fha lint` tells you. A photo with a living or private person in it stays home whatever it is marked. One tied with `--related` to a living or private person stays out of the photo strips too. A photo you placed yourself (in your writing, as a portrait, as the banner) always goes where you put it; the build and `fha lint` warn you when it shows or is tied to someone living or private, so you can decide. To take a mark off, run the same command with `--remove`.

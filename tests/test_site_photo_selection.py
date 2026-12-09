@@ -150,24 +150,24 @@ class SharedSitePhotoSelectionTests(_PhotoSite):
         self.assertNotIn(MF('photos/unmarked.jpg'), thomas)
 
     def test_a_marked_photo_shows_on_the_page_of_the_person_in_it(self):
-        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="photo-strip"')
+        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="pcards pcards-strip"', '</ul>')
         self.assertIn(MF('photos/marked.jpg'), strip)
 
     def test_the_mark_is_read_whatever_its_case_and_spacing(self):
-        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="photo-strip"')
+        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="pcards pcards-strip"', '</ul>')
         self.assertIn(MF('photos/marked-oddly.jpg'), strip)
 
     def test_a_source_photo_shows_without_a_mark(self):
-        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="photo-strip"')
+        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="pcards pcards-strip"', '</ul>')
         self.assertIn(MF('photos/porch.jpg'), strip)
 
-    def test_a_related_photo_shows_in_its_own_group_and_not_as_him_in_it(self):
-        thomas = self.page(f'persons/{THOMAS}.html')
-        self.assertIn('Connected to Thomas', thomas)
-        connected = self.section(thomas, 'class="photo-strip photo-strip-related"')
-        own = self.section(thomas, '<div class="photo-strip">')
-        self.assertIn(MF('photos/house.jpg'), connected)
-        self.assertNotIn(MF('photos/house.jpg'), own)
+    def test_a_related_photo_shows_after_his_own_and_not_as_him_in_it(self):
+        strip = self.section(self.page(f'persons/{THOMAS}.html'), 'class="pcards pcards-strip"', '</ul>')
+        tiles = re.findall(r'(<a class="pcard is-strip".*?</a>)', strip, re.S)
+        house = [t for t in tiles if MF('photos/house.jpg') in t]
+        self.assertEqual(len(house), 1)
+        self.assertIn('title="Connected to Thomas"', house[0])
+        self.assertLess(strip.index(MF('photos/marked.jpg')), strip.index(MF('photos/house.jpg')))
 
     def test_a_related_photo_needs_the_mark_too(self):
         self.assertNotIn(MF('photos/house-unmarked.jpg'), self.page(f'persons/{THOMAS}.html'))

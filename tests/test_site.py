@@ -558,7 +558,7 @@ class PersonPageTests(_Base):
         self.assertIn('Life story</h2>', html)
         self.assertIn('Life at a glance</h2>', html)
         self.assertIn('Husband of', html)        # the family sentences
-        self.assertIn('Sources</h2>', html)
+        self.assertIn('Records</h2>', html)
         # Summary block from accepted vitals
         self.assertIn('Born', html)
         self.assertIn('Married', html)
@@ -1337,9 +1337,9 @@ class PersonPageTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Husband of', html)
         self.assertIn('Margaret Cole', html)
-        # Sources are a numbered footnote list of human names, not raw [S-id] chips,
+        # Records are a numbered list of human names, not raw [S-id] chips,
         # and inline citations are superscript refs into it.
-        self.assertIn('<ol class="footnotes">', html)
+        self.assertIn('<ul class="rrows rrows-person">', html)
         self.assertIn('id="fn-1"', html)
         self.assertIn('>Census</a>', html)                       # source shown by name
         self.assertIn('class="fn-ref"', html)                    # inline superscript ref
@@ -2388,7 +2388,7 @@ class AssetTests(_Base):
         self._make_photos_fresh()
         self._run(linked=True)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertIn('Photographs', html)
+        self.assertIn('Photos &amp; media', html)
         self.assertIn('Jane in 1880', html)
         self.assertIn('jane.jpg', html)
 
@@ -2414,11 +2414,11 @@ class AssetTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         # Just the strip: slicing to the end of the document would let any
         # target="_blank" further down the page satisfy the assertion.
-        strip_start = html.index('class="photo-strip"')
-        strip = html[strip_start:html.index('</figure>', strip_start)]
+        strip_start = html.index('class="pcards pcards-strip"')
+        strip = html[strip_start:html.index('</li>', strip_start)]
         self.assertIn('jane.jpg', strip)
         page = 'photos/' + site.photo_page_name('g1')
-        self.assertIn(f'<a href="../{page}">', strip)
+        self.assertIn(f'<a class="pcard is-strip" href="../{page}"', strip)
         self.assertNotIn('target="_blank"', strip)
         photo = self._read(page)
         self.assertRegex(photo, r'<a class="btn" href="[^"]*jane\.jpg" data-full-size>Full size</a>')
@@ -3250,7 +3250,7 @@ class DerivativeCacheTests(_Base):
         self._make_photos_fresh()
         self._run(linked=False)
         html = self._read('persons/p-aaaaaaaaaa.html')
-        strip = html.split('<div class="photo-strip', 1)[1].split('</div>', 1)[0]
+        strip = html.split('<ul class="pcards pcards-strip', 1)[1].split('</ul>', 1)[0]
         imgs = re.findall(r'<img [^>]*>', strip)
         self.assertTrue(imgs, strip)
         for img in imgs:
@@ -3282,8 +3282,8 @@ class DerivativeCacheTests(_Base):
         warn = [m for m in res['messages'] if 'could not build a small picture' in m]
         self.assertTrue(warn, res['messages'])
         self.assertTrue(all('a photo strip shows the larger picture instead' in m for m in warn), warn)
-        strip = self._read('persons/p-aaaaaaaaaa.html').split('<div class="photo-strip', 1)[1]
-        self.assertIn('media/people/', strip.split('</div>', 1)[0])
+        strip = self._read('persons/p-aaaaaaaaaa.html').split('<ul class="pcards pcards-strip', 1)[1]
+        self.assertIn('media/people/', strip.split('</ul>', 1)[0])
 
     def test_files_with_no_role_are_named_by_type_and_numbered(self):
         # A record whose files: list gives no role: used to show "Picture",
@@ -3660,7 +3660,7 @@ class UprightWebPictureTests(_Base):
         pconn.close()
         self._make_photos_fresh()
         self._run(linked=False)
-        self.assertIn('class="photo-strip"', self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertIn('class="pcards pcards-strip"', self._read('persons/p-aaaaaaaaaa.html'))
         self.assert_media_upright()
 
     def test_a_portrait_is_upright(self):
@@ -13343,8 +13343,8 @@ class VendoredLibraryTests(_Base):
     LICENCES = VENDOR / 'licenses'
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
-    OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-save-chart.js',
-                'fha-relate.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
+    OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-records.js',
+                'fha-save-chart.js', 'fha-relate.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
                 'fha-tree.js', 'tree-adapter.js'}
 
     def _readme_entries(self):
@@ -15489,7 +15489,7 @@ class PersonPageHeadAuditTests(_Base):
         html = self._read(f'persons/{self.PID}.html')
         summary = re.search(r'<p class="person-summary">(.*?)</p>', html, re.S).group(1)
         num = re.search(r'<sup class="fn-ref"><a href="[^"]*"[^>]*>(\d+)<', summary).group(1)
-        self.assertIn(f'<li id="fn-{num}">', html)
+        self.assertRegex(html, f'<li class="rrow[^"]*" id="fn-{num}"')
         self.assertIn('Railroad pay ledger', html.split('id="records"', 1)[1])
 
     def test_last_checked_never_comes_from_a_hidden_record(self):

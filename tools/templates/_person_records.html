@@ -1,0 +1,142 @@
+{#- A person page's Records table and the small record pictures on its
+    timeline (docs/DESIGN.md, "Building a list"; plan G and decision 2).
+
+    records_section(person, root_prefix)
+        "Records" and its count, then one record row per record the page
+        cites (the shared record_row), oldest first, each keeping its
+        footnote number and its fn-N anchor. More rows than one page of
+        the smallest size get the shared filter bar (kind pills with
+        counts, decade, order, search, 10 / 25 / 50 a page, namespace
+        "rec") and the pager; fewer get neither. A row's count of facts
+        opens "What this record says" beside the list (under the row on a
+        phone), from the words each row carries in a <template>
+        (vendor/fha-records.js). Without script, every row in date order.
+    tl_thumb(t)
+        the record's small picture at the end of a timeline line, when
+        fha.yaml `site: timeline_record_pictures` is on -#}
+{% import "_parts.html" as parts %}
+
+{%- set says_marks = {
+  'agrees': ('✓', 'Agrees with this page'),
+  'less': ('~', 'Agrees, but says less than this page'),
+  'conflicts': ('⚠', 'Differs from this page'),
+} %}
+
+{%- macro tl_thumb(t) -%}
+{%- if t %} <a class="tl-thumb" href="{{ t.href }}" title="{{ t.title }}" tabindex="-1" aria-hidden="true"><img src="{{ t.src }}" alt="" width="32" height="32" loading="lazy"></a>{% endif -%}
+{%- endmacro %}
+
+{#- What one record says about the person, for the panel. -#}
+{%- macro _says(r) -%}
+<template class="rrow-says"><p class="says-title">{% if r.href %}<a href="{{ r.href }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</p>
+  {%- set when = [r.date, r.kind] | select | join(' · ') %}{% if when %}<p class="says-when">{{ when }}</p>{% endif %}
+  <ul class="says-list">
+  {%- for x in r.says %}
+    <li class="says-{{ x.mark or 'plain' }}">{% if x.mark %}<span class="says-mark" aria-hidden="true">{{ says_marks[x.mark][0] }}</span><span class="visually-hidden">{{ says_marks[x.mark][1] }}: </span>{% endif %}<span class="says-what">{% if x.supports %}<b>{{ x.supports }}.</b> {% endif %}{{ x.value }}</span>
+      {%- if x.where %}<small>{{ x.where }}</small>{% endif %}
+      {%- if x.page_has %}<small class="says-page">This page has {{ x.page_has }}.</small>{% endif %}</li>
+  {%- endfor %}
+  </ul>
+  {%- if r.href %}<p class="says-open"><a href="{{ r.href }}">Open the record's page &rarr;</a></p>{% endif %}</template>
+{%- endmacro %}
+
+{#- One row's set-aside versions, shown by "Including set aside". -#}
+{%- macro _aside(items) -%}
+{%- if items %}<ul class="set-aside-rows">{% for item in items %}<li>{{ item }}</li>{% endfor %}</ul>{% endif -%}
+{%- endmacro %}
+
+{#- "Used on this page" / "Including set aside": a joined switch run by
+    vendor/fha-facts.js, hidden until it runs. -#}
+{%- macro _aside_switch() -%}
+<span class="seg sources-filter" role="group" aria-label="Versions set aside" data-aside-switch hidden><button type="button" data-aside="used" aria-pressed="true">Used on this page</button><button type="button" data-aside="all" aria-pressed="false">Including set aside</button></span>
+{%- endmacro %}
+
+{%- macro _rows(rows) -%}
+{%- for r in rows %}
+{%- if r.restricted %}
+<li class="rrow no-pic is-restricted" id="{{ r.id }}"><span class="rrow-date"><span class="rrow-num">{{ r.num }}</span></span><span class="rrow-main"><span class="redacted">{{ r.title }}</span></span>{{ _aside(r.set_aside) }}</li>
+{%- else %}
+{% call parts.record_row(r, {'data-f-type': r.kind or none, 'data-f-decade': r.decade,
+                              'data-s-date': r.sort_date or none, 'data-s-kind': r.kind_rank,
+                              'data-s-held': r.held_rank, 'data-s-num': r.num,
+                              'data-text': r.text}) %}{{ _aside(r.set_aside) }}{% if r.says %}{{ _says(r) }}{% endif %}{% endcall %}
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+
+{%- macro records_section(person, root_prefix) -%}
+{%- set rec = person.records %}
+{%- set n = rec.rows | length %}
+<div class="sect-head"><h2 id="records">Records</h2>{% if n %}<span class="sect-count">{{ '{:,}'.format(n) }} {{ 'record' if n == 1 else 'records' }}</span>{% endif %}</div>
+{%- if n %}
+<div class="records-x" data-records>
+{%- if rec.bar %}
+<article class="index-page records-list" data-index="records" data-noun-one="record" data-noun="records"
+         data-sort-default="old" data-empty-text="No record matches these choices.">
+  {%- call parts.filter_bar('Choose which records to show',
+        search={'label': 'Search the records', 'placeholder': 'Search titles, where held, what they say',
+                'short': 'Search records'},
+        pills={'key': 'type', 'label': 'Kind of record', 'options': rec.kinds, 'all_count': n},
+        sizes=[10, 25, 50], size=rec.page_size, ns='rec', count=rec.count_text) %}
+    {%- if rec.decades | length > 1 %}
+    {{ parts.dropdown('decade', 'Decade', rec.decades, any='Any decade', icon_name='date') }}
+    {%- endif %}
+    {{ parts.dropdown('sort', 'Order', [{'value': 'old', 'label': 'Oldest first', 'by': 'date'},
+                                        {'value': 'new', 'label': 'Newest first', 'by': 'date', 'desc': true},
+                                        {'value': 'kind', 'label': 'By kind of record'},
+                                        {'value': 'held', 'label': 'By where it is held'},
+                                        {'value': 'num', 'label': 'By note number'}],
+                      icon_name='sort') }}
+    {%- if person.set_aside %}{{ _aside_switch() }}{% endif %}
+  {%- endcall %}
+  <ul class="rrows rrows-person" data-index-list>{{ _rows(rec.rows) }}
+  </ul>
+  {{ parts.pager() }}
+{%- else %}
+<div class="records-list">
+  {%- if person.set_aside %}
+  <div class="records-tools">{{ _aside_switch() }}</div>
+  {%- endif %}
+  <ul class="rrows rrows-person">{{ _rows(rec.rows) }}
+  </ul>
+{%- endif %}
+  {%- if person.set_aside_only %}
+  <ul class="set-aside-rows set-aside-only">
+    {% for g in person.set_aside_only %}<li>{{ g.record_html }}
+      <ul>{% for item in g.versions %}<li>{{ item }}</li>{% endfor %}</ul></li>
+    {% endfor %}
+  </ul>
+  {%- endif %}
+{%- if rec.bar %}
+</article>
+{%- else %}
+</div>
+{%- endif %}
+<aside class="says" id="records-says" aria-labelledby="records-says-head" hidden>
+  <div class="says-head"><p class="says-kicker" id="records-says-head">What this record says about {{ person.given }}</p>
+    {{ parts.icon_button('close', 'Close', data={'says-close': ''}) }}</div>
+  <div class="says-body" data-says-body></div>
+  <p class="says-legend"><span aria-hidden="true">✓</span> agrees with this page · <span aria-hidden="true">⚠</span> differs · <span aria-hidden="true">~</span> agrees, says less</p>
+</aside>
+</div>
+{%- if rec.bar %}
+<script src="{{ root_prefix }}/vendor/fha-index.js" defer></script>
+{%- endif %}
+<script src="{{ root_prefix }}/vendor/fha-records.js" defer></script>
+{%- else %}
+  {#- No record the page cites, only versions set aside (or, in the
+      workbench, nothing yet). -#}
+  {%- if person.set_aside %}
+<div class="records-tools">{{ _aside_switch() }}</div>
+  {%- endif %}
+  {%- if person.set_aside_only %}
+<ul class="set-aside-rows set-aside-only">
+    {% for g in person.set_aside_only %}<li>{{ g.record_html }}
+      <ul>{% for item in g.versions %}<li>{{ item }}</li>{% endfor %}</ul></li>
+    {% endfor %}
+</ul>
+  {%- elif not person.set_aside %}
+<p class="empty">No sources cite this person yet.</p>
+  {%- endif %}
+{%- endif %}
+{%- endmacro %}

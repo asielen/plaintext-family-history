@@ -166,9 +166,10 @@ class PageMarkupTests(unittest.TestCase):
                 self.assertNotRegex(alt, r'\.(?:jpe?g|png|tiff?|gif|webp)\b', p.name)
 
     def test_one_photo_is_not_see_all_one_photo(self):
-        # The example build has no photo catalog, so this reads the two
-        # templates that write the line under a photo strip.
-        for name in ('person.html', '_page.html'):
+        # The example build has no photo catalog, so this reads the
+        # template that writes the line under a place or event strip (a
+        # person page has "All N photos" by its heading instead).
+        for name in ('_page.html',):
             tpl = (ROOT / 'tools' / 'templates' / name).read_text(encoding='utf-8')
             line = tpl.split('class="photo-strip-more"', 1)[1].split('</p>', 1)[0]
             self.assertIn('== 1 %}See the photo{% else %}See all', line, name)
