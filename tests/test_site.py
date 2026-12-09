@@ -2418,10 +2418,10 @@ class AssetTests(_Base):
         strip = html[strip_start:html.index('</figure>', strip_start)]
         self.assertIn('jane.jpg', strip)
         page = 'photos/' + site.photo_page_name('g1')
-        self.assertIn(f'<a href="../{page}">', strip)
+        self.assertIn(f'<a href="../{page}" data-popup=', strip)   # a plain link, and the pop-up's
         self.assertNotIn('target="_blank"', strip)
         photo = self._read(page)
-        self.assertRegex(photo, r'<a class="btn" href="[^"]*jane\.jpg" data-full-size>Full size</a>')
+        self.assertRegex(photo, r'<a class="ib ib-dark" href="[^"]*jane\.jpg" aria-label="Open the picture at full size"')
 
     def test_missing_photo_row_does_not_hide_its_live_variant(self):
         # `fha photoindex reconcile` re-keys a vanished photo 'MISSING:…' and

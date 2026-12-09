@@ -374,7 +374,7 @@ class FilesListKeepsItsPlaceTests(unittest.TestCase):
         # The test build has no photo catalog, so no strips: the committed
         # showcase (rebuilt and checked by CI) has Thomas's.
         html = (ROOT / 'example-archive' / 'generated' / 'site' / THOMAS).read_text(encoding='utf-8')
-        strip = html.split('<div class="photo-strip">', 1)[1].split('</div>', 1)[0]
+        strip = re.split(r'<div class="photo-strip"[^>]*>', html, maxsplit=1)[1].split('</div>', 1)[0]
         imgs = re.findall(r'<img class="thumb" ([^>]*)>', strip)
         self.assertTrue(imgs)
         for img in imgs:

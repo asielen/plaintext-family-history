@@ -273,7 +273,7 @@ class PrintSiteTests(unittest.TestCase):
         # The 3.3in photo cap is for photos on a person or story page; a
         # record's scan is the record.
         block = _print_block(STYLES.read_text(encoding='utf-8'))
-        self.assertRegex(block, r'main \.photo-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
+        self.assertRegex(block, r'main \.ws-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
         self.assertGreater(block.index('main .scan-view img'), block.index('main img:not(.person-portrait)'))
 
     def test_a_turned_scan_prints_as_the_file_is(self):
