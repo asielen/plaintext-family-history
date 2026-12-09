@@ -43,7 +43,7 @@
     {%- endif %}
     <div class="ws-body">
       {{ viewer.stage(photo.pictures, faces=photo.face_count > 0, label='The photo', rotate=true) }}
-      <aside class="insp" aria-label="About this photo">
+      <aside class="insp" aria-label="About this photo" tabindex="0">
         <dl class="insp-kv">
           {%- for r in photo.inspector.primary %}
           {{ insp_row(r) }}

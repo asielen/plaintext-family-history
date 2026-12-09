@@ -611,10 +611,14 @@ class PhotoInspectorHelperTests(unittest.TestCase):
     def test_a_folder_on_a_disk_is_told_from_words(self):
         path = site_mod._is_disk_path
         for text in ('C:\\Users\\ann\\Scans', 'D:/Family Photos/box 3', '/Users/ann/Pictures',
-                     'photos/1950s/x.jpg', '~/Pictures', 'Scans\\box 3'):
+                     '~/Pictures/box 3', 'Scans\\box 3', '\\\\nas\\photos', '//nas/photos/box 3'):
             self.assertTrue(path(text), text)
+        # A slash date, "and/or", a studio's name and a web address are words.
         for text in ('Ancestry.com', 'https://www.ancestry.com/a/b/c', 'Aunt Rose and/or Uncle Jo',
-                     'From collection of Philippe Halot', ''):
+                     'From collection of Philippe Halot', '', 'Gift of Ann Cole, 12/03/1950', 'Scanned 3/4/2021',
+                     'www.loc.gov/pictures/item/123', 'loc.gov/item/1', 'A/B/C Photo Co.',
+                     'Hartley/Cole/Reed family papers', 'Smith/Jones Studio', 'c/o Mrs Hartley',
+                     'Smith & Sons, 1/2 plate', '/Hartley', '~/Pictures'):
             self.assertFalse(path(text), text)
 
     def test_a_photo_with_only_a_place_is_called_a_photo_taken_there(self):
@@ -869,6 +873,13 @@ class PhotoScriptTests(unittest.TestCase):
                          [{'w': 300, 'h': 400, 'transform': 'translate(300px,0) rotate(90deg)'}, 400, '',
                           '300 / 400', '400 / 300', '4 / 3'])
 
+    def test_a_turn_stays_with_its_picture_or_with_every_page(self):
+        # With data-viewer-keep-turn a sideways ledger stays turned as the
+        # pages turn, as on a record's page.
+        script = ('console.log(JSON.stringify([p.turnAll([0, 0, 1], 1, false), p.turnAll([0, 0, 1], 3, false),'
+                  ' p.turnAll([1, 1, 1], 2, true), p.turnAll([3, 3], 1, true)]));')
+        self.assertEqual(self.node(VIEWER_JS, script), [[1, 0, 1], [0, 0, 2], [2, 2, 2], [0, 0]])
+
     def test_a_part_shows_with_the_versions_it_names(self):
         self.assertEqual(self.node(VIEWER_JS, 'console.log(JSON.stringify([p.owns("1 3", 3), '
                                    'p.owns("1 3", 1), p.owns("1 13", 3), p.owns("2", 2)]));'),
@@ -917,10 +928,13 @@ PICNIC = {
 def _picnic_meta(path):
     """The picnic scan's header as a scanner wrote it: its folder as the
     Creator, its box as the Source."""
-    if Path(str(path)).name == 'picnic.jpg':
+    name = Path(str(path)).name
+    if name == 'picnic.jpg':
         _picnic_meta.calls += 1
         return {'created': '2021:09:07 10:22:01', 'source': 'Box 3, Hartley albums',
                 'copyright': '', 'creator': 'C:\\Users\\ann\\Scans\\box 3'}
+    if name.startswith('family'):
+        return {'created': '', 'source': '/Users/ann/Scans/family', 'copyright': '', 'creator': ''}
     return {'created': '', 'source': '', 'copyright': '', 'creator': ''}
 
 
@@ -983,12 +997,60 @@ class PhotoPageAuditTests(_PhotoPages):
         linked = (self.linked_out / 'photos' / site_mod.photo_page_name('g-picnic')).read_text(encoding='utf-8')
         self.assertIn('box 3', linked)
 
+    def test_a_source_left_off_as_a_folder_is_not_called_unknown(self):
+        # The file does say where it came from; the page leaves the row out
+        # rather than say "Unknown".
+        insp = self.inspector('g-family')
+        self.assertNotIn('<dt>Source</dt>', insp)
+        self.assertNotIn('Scans', insp)
+
+    def rebuild_with_saved(self, files, version=None):
+        from unittest import mock
+        saved = self.root / '.cache' / 'site-file-meta.json'
+        data = json.loads(saved.read_text(encoding='utf-8'))
+        if version is not None:
+            data['version'] = version
+        data['files'].update(files)
+        saved.write_text(json.dumps(data), encoding='utf-8')
+        with mock.patch.object(site_mod, '_photo_file_meta', _picnic_meta):
+            _picnic_meta.calls = 0
+            _build(self.root, self.root / '.cache' / 'site-damaged')
+            reads = _picnic_meta.calls
+        html = (self.root / '.cache' / 'site-damaged' / 'photos'
+                / site_mod.photo_page_name('g-picnic')).read_text(encoding='utf-8')
+        self.assertIn('Box 3, Hartley albums', html)
+        return reads, json.loads(saved.read_text(encoding='utf-8'))
+
+    def test_a_damaged_saved_read_is_read_again_and_never_stops_the_build(self):
+        # The file's own size and time, so only the entry's shape is wrong:
+        # a field a later release adds is missing, the entry is not a dict.
+        st = (self.root / 'photos' / 'picnic.jpg').stat()
+        stamp = [st.st_size, st.st_mtime_ns]
+        for bad in ({'stamp': stamp, 'meta': {}}, 'oops', {'stamp': stamp, 'meta': None},
+                    {'stamp': stamp, 'meta': {'created': '', 'source': '', 'copyright': '', 'creator': 3}},
+                    {'stamp': stamp[:1], 'meta': {'created': '', 'source': '', 'copyright': '', 'creator': ''}}):
+            with self.subTest(bad=bad):
+                reads, data = self.rebuild_with_saved({'photos/picnic.jpg': bad})
+                self.assertEqual(reads, 1)
+                self.assertTrue(site_mod._file_meta_entry_ok(data['files']['photos/picnic.jpg']))
+
+    def test_saved_reads_of_another_format_are_read_again(self):
+        reads, data = self.rebuild_with_saved({}, version=0)
+        self.assertEqual(reads, 1)
+        self.assertEqual(data['version'], site_mod._FILE_META_VERSION)
+
+    def test_the_reads_of_a_file_no_longer_on_disk_are_forgotten(self):
+        good = {'stamp': [1, 2], 'meta': {'created': '', 'source': '', 'copyright': '', 'creator': ''}}
+        _, data = self.rebuild_with_saved({'photos/gone.jpg': good})
+        self.assertNotIn('photos/gone.jpg', data['files'])
+        self.assertIn('photos/picnic.jpg', data['files'])
+
     def test_a_second_build_reads_no_header_again(self):
         # Thousands of scans: the second build takes what the first read.
         self.assertGreaterEqual(self.first_reads, 1)
         self.assertEqual(self.second_reads, 0)
         saved = json.loads((self.root / '.cache' / 'site-file-meta.json').read_text(encoding='utf-8'))
-        self.assertIn('photos/picnic.jpg', saved)
+        self.assertIn('photos/picnic.jpg', saved['files'])
 
     def test_the_heading_is_said_once_and_no_kind_line_repeats_the_trail(self):
         html = self.photo_page('g-picnic')
@@ -1039,7 +1101,8 @@ class ViewerPartTests(unittest.TestCase):
     def test_the_viewer_doc_names_each_option(self):
         doc = (ROOT / 'docs' / 'DESIGN.md').read_text(encoding='utf-8')
         viewer = doc[doc.index('**Viewer**'):doc.index('**Photo pop-up**')]
-        for word in ('data-viewer-keep-zoom', 'Rotate', '`R`', 'thumb', 'caption', 'scrolls the page'):
+        for word in ('data-viewer-keep-zoom', 'data-viewer-keep-turn', 'Rotate', '`R`', 'thumb', 'caption',
+                     'scrolls the page'):
             self.assertIn(word, viewer)
 
 
@@ -1056,12 +1119,32 @@ class PhotoStyleTests(unittest.TestCase):
         return m.group(1)
 
     def test_a_face_name_without_script_sits_under_its_own_box(self):
-        # Two boxes side by side: each name stays within its box's width,
-        # so the names never run over each other before the script places them.
+        # Before the script places it, a name is centred under its own box,
+        # wraps only between words and may be wider than a narrow box, so
+        # "Chastina Augusta Reed" never breaks inside a word.
         body = self.rule('.face-box .face-name')
-        self.assertIn('left: -1.5px', body)
-        self.assertIn('right: -1.5px', body)
+        self.assertIn('left: 50%', body)
+        self.assertIn('transform: translateX(-50%)', body)
+        self.assertIn('max-width: max(200%, 7rem)', body)
+        self.assertIn('word-break: normal', body)
+        self.assertNotIn('anywhere', body)
         self.assertNotIn('nowrap', body)
+        self.assertIn('transform: none', self.rule('[data-viewer-on] .face-box .face-name'))
+
+    def test_the_inspector_shows_its_fields_and_says_when_it_scrolls(self):
+        # Beside a wide photo the row grows to the inspector's height (up to
+        # a cap); past it the inspector scrolls, takes focus, and a shadow
+        # shows at the edge that has more.
+        body = self.rule('.insp')
+        self.assertNotIn('contain: size', body)
+        self.assertIn('max-height: min(70vh, 40rem)', body)
+        self.assertIn('overflow-y: auto', body)
+        self.assertIn('no-repeat local', body)
+        self.assertIn('no-repeat scroll', body)
+        self.assertIn('flex: 1 0 auto', self.rule('.ws-table .ws-stage'))
+        self.assertIn('flex-direction: column', self.rule('.ws-table'))
+        template = (ROOT / 'tools' / 'templates' / 'photo.html').read_text(encoding='utf-8')
+        self.assertIn('<aside class="insp" aria-label="About this photo" tabindex="0">', template)
 
     def test_the_picture_never_swallows_the_page_scroll(self):
         # A plain wheel or swipe over the picture scrolls the page: the table

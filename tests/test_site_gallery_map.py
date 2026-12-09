@@ -277,6 +277,20 @@ class GalleryScriptTests(unittest.TestCase):
         self.assertEqual(got['historyAfterBacks'], 1)
         self.assertEqual(got['historyPushedTotal'], 2)
 
+    def test_a_link_followed_from_the_popup_leaves_no_dead_back_step(self):
+        # "See the photo's page", then Back: the reader is on the gallery
+        # again, and one more Back leaves it. A Ctrl-click opens a tab as usual.
+        r = subprocess.run(['node', str(ROOT / 'tests' / 'js' / 'viewer_harness.js')],
+                           capture_output=True, text=True, check=True)
+        got = json.loads(r.stdout)
+        self.assertFalse(got['followCtrlLeft'])
+        self.assertTrue(got['followPrevented'])
+        self.assertTrue(got['followClosed'])
+        self.assertEqual(got['followBacks'], 1)
+        self.assertEqual(got['followAssignedEarly'], 0)
+        self.assertEqual(got['followAssigned'], ['a.html#in=album-1'])
+        self.assertEqual(got['followAssignedOnce'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

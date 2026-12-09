@@ -7675,6 +7675,23 @@ def _xmp_value(xmp: str, tag: str) -> str:
     return ', '.join(w for w in words if w)
 
 
+# The format of `.cache/site-file-meta.json` (`_SiteBuilder._file_meta_saved`):
+# a change to what `_photo_file_meta` returns bumps it, and the saved reads
+# of the old format are read again.
+_FILE_META_VERSION = 1
+_FILE_META_KEYS = ('created', 'source', 'copyright', 'creator')
+
+
+def _file_meta_entry_ok(entry) -> bool:
+    """Is a saved header read whole: a `stamp` of size and time and a `meta`
+    with every field, each a string?"""
+    if not isinstance(entry, dict):
+        return False
+    stamp, meta = entry.get('stamp'), entry.get('meta')
+    return (isinstance(stamp, list) and len(stamp) == 2 and all(isinstance(n, int) for n in stamp)
+            and isinstance(meta, dict) and all(isinstance(meta.get(k), str) for k in _FILE_META_KEYS))
+
+
 def _photo_file_meta(path: Path) -> dict:
     """What a picture file says of itself that the photo catalog does not
     keep: when the file was made (`created`, the scan's or camera's date as
@@ -7717,16 +7734,27 @@ def _photo_file_meta(path: Path) -> dict:
     return out
 
 
-# A value that is a place on a disk ("C:\\Scans\\box 3", "/Users/ann/Photos/x"):
+# A value that is a place on a disk ("C:\\Scans\\box 3", "/Users/ann/Photos"):
 # a scanner or a photo program sometimes writes the file's folder as its
 # Source or Creator, which says nothing to a reader and names the owner's
-# folders and, often, his own name.
-_DISK_PATH_RE = re.compile(r'^\s*(?:[A-Za-z]:[\\/]|[\\/]|~[\\/])|\\|[^\s/]+/[^\s/]+/')
-
-
+# folders and, often, his own name. Only an unmistakable path counts: a drive
+# letter, a network share, a path from the top of a disk or a home folder
+# with at least two parts, or any backslash. A slash date ("12/03/1950"),
+# "and/or", "A/B/C Photo Co." and a web address are words.
 def _is_disk_path(text: str) -> bool:
     """Is `text` a file or folder path rather than words?"""
-    return bool(text) and not re.match(r'^\s*https?://', text, re.I) and bool(_DISK_PATH_RE.search(text))
+    t = (text or '').strip()
+    if not t:
+        return False
+    if '\\' in t or re.match(r'[A-Za-z]:/', t):
+        return True
+    if t.startswith('~/'):
+        rest = t[2:]
+    elif t.startswith('/'):
+        rest = t.lstrip('/')
+    else:
+        return False
+    return len([part for part in rest.split('/') if part.strip()]) >= 2
 
 
 def _file_date_words(text: str) -> str:
@@ -17387,7 +17415,10 @@ class _SiteBuilder:
         """`_photo_file_meta` for a catalog path, read once per build and
         kept between builds in `.cache/site-file-meta.json`, keyed by the
         file's size and time, as the web pictures are: a second build of a
-        library of thousands of scans opens none of them again."""
+        library of thousands of scans opens none of them again. A saved
+        entry is used only when it is whole (`_file_meta_entry_ok`), so a
+        damaged file or one written by an older release only means the
+        files are read again."""
         if path in self._file_meta_cache:
             return self._file_meta_cache[path]
         try:
@@ -17397,8 +17428,8 @@ class _SiteBuilder:
             disk, st = None, None
         stamp = [st.st_size, st.st_mtime_ns] if st is not None else None
         saved = self._file_meta_saved().get(path)
-        if stamp is not None and saved and saved.get('stamp') == stamp and isinstance(saved.get('meta'), dict):
-            meta = saved['meta']
+        if stamp is not None and _file_meta_entry_ok(saved) and saved['stamp'] == stamp:
+            meta = dict(saved['meta'])
         else:
             meta = _photo_file_meta(disk) if disk is not None else _photo_file_meta(Path(''))
             if stamp is not None:
@@ -17411,14 +17442,34 @@ class _SiteBuilder:
         return self.archive_root / '.cache' / 'site-file-meta.json'
 
     def _file_meta_saved(self) -> dict:
-        """The header reads earlier builds saved (`_photo_file_meta_cached`)."""
+        """The header reads earlier builds saved (`_photo_file_meta_cached`),
+        path to entry. A file of another format version, or one that cannot
+        be read, counts as empty."""
         if getattr(self, '_file_meta_store', None) is None:
+            store: dict = {}
             try:
                 data = json.loads(self._file_meta_path().read_text(encoding='utf-8'))
-                self._file_meta_store = data if isinstance(data, dict) else {}
+                if (isinstance(data, dict) and data.get('version') == _FILE_META_VERSION
+                        and isinstance(data.get('files'), dict)):
+                    store = data['files']
             except (OSError, ValueError):
-                self._file_meta_store = {}
+                pass
+            self._file_meta_store = store
         return self._file_meta_store
+
+    def _prune_file_meta(self) -> None:
+        """Forget the header reads of files no longer on disk (a full build
+        only): a renamed or deleted scan leaves nothing behind."""
+        store = self._file_meta_saved()
+        for path in list(store):
+            try:
+                disk = resolve_path(path, self.fha_config, self.archive_root)
+                gone = disk is None or not disk.is_file()
+            except Exception:  # noqa: BLE001 - a path that no longer resolves is gone
+                gone = True
+            if gone:
+                del store[path]
+                self._file_meta_dirty = True
 
     def _save_file_meta(self) -> None:
         """Write the header reads for the next build; a folder that cannot
@@ -17429,7 +17480,8 @@ class _SiteBuilder:
             target = self._file_meta_path()
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_suffix('.tmp')
-            tmp.write_text(json.dumps(self._file_meta_store, sort_keys=True), encoding='utf-8')
+            tmp.write_text(json.dumps({'version': _FILE_META_VERSION, 'files': self._file_meta_store},
+                                      sort_keys=True), encoding='utf-8')
             os.replace(tmp, target)
             self._file_meta_dirty = False
         except OSError:
@@ -17616,21 +17668,22 @@ class _SiteBuilder:
         return item
 
     def _insp_row(self, label: str, per: dict, versions: list[dict], blank: str | None,
-                  *, name_values: bool = True) -> dict | None:
+                  *, name_values: bool = True, hide: set | None = None) -> dict | None:
         """One row of the photo inspector: `label` and the value of each
         version (`per`, index -> HTML). Versions with the same value share
         it, so the page holds each value once; each value names the
         versions it belongs to (`data-viewer-for`), and the viewer shows the
         one of the version in view. A blank is `blank` ("-", "Unknown"), or
-        with `blank` None the row hides while such a version is shown.
-        None when no version has anything to show."""
+        with `blank` None the row hides while such a version is shown; the
+        row also hides for the versions in `hide`. None when no version has
+        anything to show."""
         order = [v['index'] for v in versions]
         names = {v['index']: v['label'] for v in versions}
         groups: list[list] = []
         for i in order:
             value = per.get(i) or ''
             if not value:
-                if blank is None:
+                if blank is None or (hide and i in hide):
                     continue
                 value = self._markup(f'<span class="insp-blank">{_escape(blank)}</span>')
             for g in groups:
@@ -17742,8 +17795,11 @@ class _SiteBuilder:
             # can use, and names his folders: the shared site leaves it off.
             return '' if not self.linked and _is_disk_path(value) else text(value)
 
+        # A source left off as a folder is not "Unknown": the file does say
+        # something, so the row is left out for that version.
+        foldered = {i for i, m in metas.items() if not self.linked and _is_disk_path(m['source'])}
         secondary.append(self._insp_row('Source', {i: words(m['source']) for i, m in metas.items()},
-                                        versions, 'Unknown'))
+                                        versions, 'Unknown', hide=foldered))
         secondary.append(self._insp_row('Copyright', {i: text(m['copyright']) for i, m in metas.items()},
                                         versions, None))
         secondary.append(self._insp_row('Creator', {i: words(m['creator']) for i, m in metas.items()},
@@ -25360,6 +25416,8 @@ class _SiteBuilder:
         if self.show_statistics:
             self.build_statistics_page()
         self._finish_pictures()
+        if plan is None:
+            self._prune_file_meta()
         self._save_file_meta()
         if self.needs_serial_rebuild:
             return 0   # `_site_payload` builds again, one picture at a time

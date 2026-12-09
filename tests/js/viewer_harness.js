@@ -178,4 +178,38 @@ const out = {};
   out.historyPushedTotal = win.pushed;
 }
 
+// A link followed from inside the pop-up ("See the photo's page"): the
+// pop-up's step comes off first and the page opens once Back is heard, so
+// Back from the photo's page returns here in one press.
+{
+  const win = {
+    listeners: {}, pushed: 0, backs: 0, assigned: [], timers: [],
+    history: { pushState() { win.pushed += 1; }, back() { win.backs += 1; } },
+    location: { assign(h) { win.assigned.push(h); } },
+    setTimeout(f) { win.timers.push(f); },
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+    popstate() { (this.listeners.popstate || []).forEach(f => f({})); }
+  };
+  const doc = new Doc();
+  const rows = [{ h: 'a.html', w: 'a.jpg' }];
+  const v = popup.popup(doc, win);
+  const click = (target, extra) => {
+    const ev = Object.assign({ target, button: 0, defaultPrevented: false,
+                               preventDefault() { this.defaultPrevented = true; } }, extra || {});
+    (v.box.listeners.click || []).forEach(f => f(ev));
+    return ev.defaultPrevented;
+  };
+  v.open(() => rows, 0, null, { gallery: 'album-1' });
+  const link = v.box.descendants().find(n => n.tagName === 'A' && n.href);
+  out.followCtrlLeft = click(link, { ctrlKey: true });
+  out.followPrevented = click(link);
+  out.followClosed = !v.state().open;
+  out.followBacks = win.backs;
+  out.followAssignedEarly = win.assigned.length;
+  win.popstate();
+  out.followAssigned = win.assigned;
+  win.timers.forEach(f => f());
+  out.followAssignedOnce = win.assigned.length;
+}
+
 console.log(JSON.stringify(out));
