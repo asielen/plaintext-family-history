@@ -407,6 +407,7 @@ import tempfile
 import time
 import unicodedata
 import warnings
+import zlib
 from collections import deque
 from pathlib import Path
 from typing import NamedTuple
@@ -7887,6 +7888,7 @@ class _SiteBuilder:
         # every page is built, and the lists they are found in
         # (`_note_related_sources`, `_source_step`).
         self._related_pending: dict[str, list[tuple[str, str]]] = {}
+        self._held_pages: dict[Path, bytes] = {}
         self._facts_by_place: dict[str, list] | None = None
         self._source_dated: list[tuple] | None = None
         self._source_claim_counts: dict[str, int] = {}
@@ -11055,30 +11057,47 @@ class _SiteBuilder:
         return bool(kind) and kind not in PLACE_KINDS[:PLACE_KINDS.index('neighborhood')]
 
     def _fill_related_sources(self) -> None:
-        """Draw "Related records" on every source page that has some, as
-        record rows (the shared part), in the place the page's template left
-        for them. Run once every source page is built, so each row can count
-        the other record's facts and name its tag. The page is read back,
-        one marker replaced and written again: the page itself was already
-        noted as this unit's output."""
-        if not self._related_pending:
-            return
-        tmpl = self.env.get_template('_source_related.html')
-        for sid, chosen in self._related_pending.items():
-            path = self.sources_dir / _page_filename(sid)
-            if not path.is_file():
-                continue
-            rows = []
-            for other, why in chosen:
-                r = self._record_row(other, self.sources_dir)
-                r['kind'] = f'{why} \u00b7 {r["kind"]}' if r['kind'] else why
-                rows.append(r)
-            text = path.read_text(encoding='utf-8')
-            marker = '<!--fha-related-->'
-            if marker in text:
+        """Draw "Related sources" on every source page that has some, as
+        record rows (the shared part), where the page's template left the
+        marker. Run once every source page is built, so each row can count
+        the other record's facts and name its tag. The pages were held back
+        (`_write_page_now`), so each is written once, with its rows in.
+        The small pictures and tags a row first makes are counted as that
+        page's own files and reads, as if the page had made them itself, so
+        a `--changed` build keeps and drops them with the page."""
+        held, self._held_pages = self._held_pages, {}
+        pending, self._related_pending = self._related_pending, {}
+        tmpl = self.env.get_template('_source_related.html') if held else None
+        marker = '<!--fha-related-->'
+        try:
+            for sid, chosen in pending.items():
+                path = self.sources_dir / _page_filename(sid)
+                packed = held.pop(path, None)
+                if packed is None:
+                    continue
+                text = zlib.decompress(packed).decode('utf-8')
+                unit = {'files': set(), 'reads': set(), 'walks': set()}
+                self._unit = unit
+                try:
+                    rows = []
+                    for other, why in chosen:
+                        r = self._record_row(other, self.sources_dir)
+                        r['kind'] = f'{why} · {r["kind"]}' if r['kind'] else why
+                        rows.append(r)
+                finally:
+                    self._unit = None
+                rec = self.unit_log.get(f's:{sid}')
+                if rec is not None:
+                    rec['files'] = sorted(set(rec['files'])
+                                          | {_posix_rel(f, self.out_dir) for f in unit['files']})
+                    rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
+                    rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
                 path.write_text(text.replace(marker, tmpl.render(rows=rows).strip(), 1),
                                 encoding='utf-8')
-        self._related_pending = {}
+        finally:
+            # A page left unwritten by a failure above is still written.
+            for path, packed in held.items():
+                path.write_text(zlib.decompress(packed).decode('utf-8'), encoding='utf-8')
 
     def _dated_sources(self) -> list[tuple]:
         """Every dated record the Sources index lists, in date order, as
@@ -24912,7 +24931,15 @@ class _SiteBuilder:
             full.update(ctx)
             self._note_output(path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(_drop_unneeded_dates_legend(tmpl.render(**full)), encoding='utf-8')
+            text = _drop_unneeded_dates_legend(tmpl.render(**full))
+            if template == 'source.html' and normalize_id(path.stem) in self._related_pending:
+                # Its "Related sources" need other pages' fact counts, known
+                # only when every source page is built: hold the page (packed
+                # small) and write it once, with the rows in. Reading back a
+                # page just written cost minutes on a big archive.
+                self._held_pages[path] = zlib.compress(text.encode('utf-8'), 1)
+            else:
+                path.write_text(text, encoding='utf-8')
         except Exception as e:  # noqa: BLE001 - one page's failure must not abort the build
             self.messages.append(f'WARNING: could not generate {path.name} ({e}); skipped.')
 

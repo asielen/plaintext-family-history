@@ -1116,6 +1116,85 @@ class SamePlaceAndTimeTests(_SourcePage):
         self.assertLess(rel.index('Zed record'), rel.index('Abe record'))
 
 
+class RelatedPassTests(_SourcePage):
+    """"Related sources" needs other pages' fact counts, so it is drawn after
+    every source page is built. That pass must not read the pages back from
+    disk (it once took minutes on a big archive), and the small pictures it
+    makes belong to the page that shows them."""
+
+    def seed(self):
+        from PIL import Image
+        self.seed_census()
+        self.source('s-vvvvvvvvvv', '1930 census, Hartley household', source_type='census', date='1930')
+        self.claim('c-vvvvvvvvvv', 's-vvvvvvvvvv', 'residence', '1930', [THOMAS], roles={THOMAS: 'head'})
+        rel = 'documents/census/1930_s-vvvvvvvvvv.jpg'
+        img = self.root / rel
+        img.parent.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', (60, 40), (90, 90, 20)).save(img)
+        self.conn.execute('INSERT INTO source_files(source_id, path, role) VALUES (?,?,?)',
+                          ('s-vvvvvvvvvv', rel, 'front'))
+
+    def test_no_page_is_read_back_and_every_page_has_its_rows(self):
+        self.seed()
+        reads = []
+        real = Path.read_text
+
+        def counting(path, *a, **kw):
+            if path.suffix == '.html' and path.parent.name == 'sources':
+                reads.append(path.name)
+            return real(path, *a, **kw)
+        with unittest.mock.patch.object(Path, 'read_text', counting):
+            self.build()
+        self.assertEqual(reads, [])
+        page = self.page()
+        self.assertIn('1930 census, Hartley household', page)
+        self.assertNotIn('fha-related', page)
+
+    def test_a_picture_first_made_for_a_related_row_is_the_pages_own_file(self):
+        self.seed()
+        self.build()
+        import site_changes
+        units = site_changes.load_manifest(self.root, self.out)['units']
+        thumbs = [f for f in units[f's:{CENSUS}']['files'] if f.startswith('media/thumbs/')]
+        self.assertTrue(thumbs, units[f's:{CENSUS}']['files'])
+
+
+@unittest.skipUnless(__import__('os').environ.get('FHA_SCALE_TESTS') == '1',
+                     'scale test, run only on request: set FHA_SCALE_TESTS=1')
+class RelatedPassScaleTests(unittest.TestCase):
+    """On a made-up archive of hundreds of people and thousands of records,
+    drawing every page's related sources takes a small part of the time the
+    pages take to build."""
+
+    def test_the_related_pass_is_a_small_part_of_building_the_pages(self):
+        import tempfile
+        import time
+        import make_large_archive
+        from index import build_index
+        from _lib import load_fha_yaml
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'archive'
+            make_large_archive.make_archive(root, people=600, sources=3000)
+            build_index(root, load_fha_yaml(root))
+            spent = {'pages': 0.0, 'related': 0.0}
+
+            def timed(key, fn):
+                def wrapper(*a, **kw):
+                    started = time.monotonic()
+                    try:
+                        return fn(*a, **kw)
+                    finally:
+                        spent[key] += time.monotonic() - started
+                return wrapper
+            cls = site._SiteBuilder
+            with unittest.mock.patch.object(cls, 'build_source_page',
+                                            timed('pages', cls.build_source_page)),                     unittest.mock.patch.object(cls, '_fill_related_sources',
+                                               timed('related', cls._fill_related_sources)):
+                site.run_site(root, Path(tmp) / 'site')
+        self.assertGreater(spent['pages'], 0)
+        self.assertLess(spent['related'], 0.25 * spent['pages'], spent)
+
+
 class RelatedSourcesTests(_SourcePage):
     def test_same_household_as_record_cards_and_where_held_links_nothing(self):
         self.seed_census()
