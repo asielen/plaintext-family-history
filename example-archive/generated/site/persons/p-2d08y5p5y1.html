@@ -114,44 +114,32 @@
   
 
   
-  
-  
   <section class="family-tree" aria-labelledby="family">
   <h2 id="family">Family</h2>
-  <input type="checkbox" class="ftree-stepswitch" id="ftree-stepfam" checked><label for="ftree-stepfam" class="ftree-steplabel">Step-family</label>
-  <div class="ftree-body">
-  <div class="ftree-view ftree-view-hourglass ftree-only" aria-label="Hourglass">
-    <div class="ftree-scroll"><div class="ftree-hg">
-      <div class="ftree-cell"><span class="ftree-node ftree-me ftree-sex-m">Glenn Avery</span></div>
-      <div class="ftree-u"><div class="ftree-mline"><span>married 1920</span></div><div class="ftree-stem"></div><div class="ftree-kids"><a class="ftree-node ftree-sex-m" href="p-2bwevp9s1c.html">Cody Avery<small>1922 to 1996</small></a></div><p class="ftree-caption">His child with Susan</p></div>
-      <div class="ftree-cell"><a class="ftree-node ftree-sex-f" href="p-f6atty1zaf.html">Susan Lindqvist<small>1901 to 1990</small></a></div>
-      <div class="ftree-u ftree-stepfam"><div class="ftree-mline"><span>married 1931, her second marriage</span></div></div>
-      <div class="ftree-cell ftree-stepfam"><a class="ftree-node ftree-step ftree-stepfam ftree-sex-m" href="p-8f2smdq5jp.html">Neil Barlow</a></div>
-      <div class="ftree-u ftree-stepfam"><div class="ftree-mline"><span>married 1945, her third marriage</span></div></div>
-      <div class="ftree-cell ftree-stepfam"><a class="ftree-node ftree-step ftree-stepfam ftree-sex-m" href="p-y9prt9d07n.html">Victor Kemp</a></div>
-    </div></div>
-    <p class="note ftree-key"><span>Pale blue boxes are men and lilac boxes women.</span> <span class="ftree-stepfam">A dashed box is a stepchild or a husband&#39;s or wife&#39;s other family.</span></p>
+  <div class="ptree" data-ptree>
+    <div class="ptree-tools">
+      <button type="button" class="toggle" data-ptree-step aria-pressed="true">Step-family</button>
+    </div>
+    <div class="ptree-body" data-ptree-body style="--ptree-h-phone: 162px; --ptree-h-mid: 162px; --ptree-h-wide: 162px; --ptree-h-widest: 162px">
+    <ul class="ptree-plain">
+      <li>Married 1920: <a href="p-f6atty1zaf.html">Susan Lindqvist</a>. Child: <a href="p-2bwevp9s1c.html">Cody Avery</a>. <a class="ptree-sheet" href="../families/p-2d08y5p5y1_p-f6atty1zaf.html" aria-label="Family group sheet: Glenn and Susan">Family group sheet</a></li>
+    </ul>
+    </div>
+    <p class="note ptree-key" data-ptree-key>Pale blue boxes are men and lilac boxes women. A dashed box is a stepchild or a husband’s or wife’s other family.</p>
+    <script type="application/json" class="ptree-data">{"start": "p-2d08y5p5y1", "prefix": "../", "people": {"p-2bwevp9s1c": {"n": "Cody Avery", "y": "1922–1996", "s": "m", "u": "persons/p-2bwevp9s1c.html", "b": 1922, "p": [["p-2d08y5p5y1", "", ""], ["p-f6atty1zaf", "", ""]]}, "p-2d08y5p5y1": {"n": "Glenn Avery", "y": "", "s": "m", "u": "persons/p-2d08y5p5y1.html", "sp": [["p-f6atty1zaf", "1920"]]}, "p-f6atty1zaf": {"n": "Susan Lindqvist", "y": "1901–1990", "s": "f", "u": "persons/p-f6atty1zaf.html", "b": 1901, "sp": [["p-2d08y5p5y1", "1920"]]}}, "default": "hourglass", "hourglass": {"name": "Glenn Avery", "parents": [], "line": [{"type": "box", "box": {"kind": "stub", "name": "Glenn Avery", "url": null, "years": "", "me": true, "step": false, "hypothesis": false, "sex": "m"}, "stepfam": false}, {"type": "union", "kind": "marriage", "label": "married 1920", "short": "m. 1920", "children": [{"kind": "shown", "name": "Cody Avery", "url": "p-2bwevp9s1c.html", "years": "1922 to 1996", "me": false, "step": false, "hypothesis": false, "sex": "m"}], "stepfam": false, "sheet": {"href": "../families/p-2d08y5p5y1_p-f6atty1zaf.html", "title": "Family group sheet: Glenn and Susan"}}, {"type": "box", "box": {"kind": "shown", "name": "Susan Lindqvist", "url": "p-f6atty1zaf.html", "years": "1901 to 1990", "me": false, "step": false, "hypothesis": false, "sex": "f"}, "stepfam": false}, {"type": "union", "kind": "marriage", "label": "married 1931, her second marriage", "short": "m. 1931", "children": [], "caption": "", "stepfam": true}, {"type": "box", "box": {"kind": "shown", "name": "Neil Barlow", "url": "p-8f2smdq5jp.html", "years": "", "me": false, "step": true, "hypothesis": false, "sex": "m", "stepfam": true}, "stepfam": true}, {"type": "union", "kind": "marriage", "label": "married 1945, her third marriage", "short": "m. 1945", "children": [], "caption": "", "stepfam": true}, {"type": "box", "box": {"kind": "shown", "name": "Victor Kemp", "url": "p-y9prt9d07n.html", "years": "", "me": false, "step": true, "hypothesis": false, "sex": "m", "stepfam": true}, "stepfam": true}], "extra": []}, "sheets": {"p-f6atty1zaf": {"href": "../families/p-2d08y5p5y1_p-f6atty1zaf.html", "title": "Family group sheet: Glenn and Susan"}}}</script>
   </div>
-  </div><script>(function () {
-    function centre() {
-      document.querySelectorAll('.ftree-scroll').forEach(function (s) {
-        var me = s.querySelector('.ftree-me');
-        if (!me || !s.clientWidth || s.scrollWidth <= s.clientWidth) return;
-        var off = me.getBoundingClientRect().left - s.getBoundingClientRect().left;
-        s.scrollLeft += off - (s.clientWidth - me.offsetWidth) / 2;
-      });
-    }
-    centre();
-    document.querySelectorAll('.family-tree input').forEach(function (r) {
-      r.addEventListener('change', centre);
-    });
-  })();</script><p class="ftree-links">Family group sheet: <a href="../families/p-2d08y5p5y1_p-f6atty1zaf.html">with Susan Lindqvist</a></p><p class="ftree-links"><a href="../charts.html#start=p-2d08y5p5y1">Charts</a> <span class="note">(a fan, pedigree or descendants chart starting from Glenn Avery)</span></p>
+  <noscript><style>.ptree-tools, .ptree-key { display: none; } .ptree-body { min-height: 0 !important; }</style></noscript>
+  <p class="ptree-charts"><a href="../charts.html#start=p-2d08y5p5y1">Explore other charts &rarr;</a></p>
   <div class="swarm" data-swarm>
   <h3 id="shared-records">Who shares records with Glenn Avery</h3>
+  <div class="swarm-body">
+  <div class="swarm-side">
   <p class="swarm-lede">Each bubble is someone named in the same records or photographs as Glenn. The bigger the bubble, the more records they share. Click or tap a bubble to open that person's page.</p>
-  <div class="swarm-chart" hidden></div>
   <ul class="swarm-key" hidden aria-label="Key"><li><span class="swarm-dot swarm-immediate" aria-hidden="true"></span>Immediate family</li><li><span class="swarm-dot swarm-close" aria-hidden="true"></span>Close family</li><li><span class="swarm-dot swarm-family" aria-hidden="true"></span>Other family</li><li><span class="swarm-dot swarm-other" aria-hidden="true"></span>Other connections</li></ul>
   <p class="note swarm-size" hidden>Size grows with shared sources and photographs together. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
+  </div>
+  <div class="swarm-chart" hidden></div>
+  </div>
   <noscript>
   <ol class="swarm-list">
     <li><a href="p-scy53nxt2z.html">Arthur Penrose</a>: 1 shared source</li>
@@ -199,8 +187,9 @@
   <p class="cite-page">Cite this page: "Glenn Avery." The Hartley Family Archive. Facts last checked 4 December 2026.</p>
 
 </article>
-<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".swarm, .person-map"></script>
-<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/fha-charts.js" data-near=".family-tree, .swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/d3.min.js" data-near=".family-tree, .swarm, .person-map"></script>
+<script type="fha/lazy" data-src="../vendor/fha-swarm.js" data-near=".family-tree, .swarm, .person-map"></script>
 
 <div class="print-foot">
   <p class="print-only">Printed from The Hartley Family Archive: Glenn Avery. Facts last checked 4 December 2026.</p>

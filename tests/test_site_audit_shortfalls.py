@@ -135,12 +135,13 @@ class ChartScriptsWaitForTheWordsTests(unittest.TestCase):
         html = page.read_text(encoding='utf-8')
         self.assertNotIn('<script src="../vendor/d3.min.js"', html)
         names = [src.rsplit('/', 1)[1] for src, _near in _lazy(html)]
-        # D3 before everything drawn with it; the outline before the map.
-        self.assertEqual(names, ['d3.min.js', 'fha-swarm.js', 'topojson-client.min.js',
+        # The family tree's drawing first (it is the nearest), D3 before
+        # everything drawn with it, the outline before the map.
+        self.assertEqual(names, ['fha-charts.js', 'd3.min.js', 'fha-swarm.js', 'topojson-client.min.js',
                                  'fha-world.js', 'fha-map.js'])
         for src, near in _lazy(html):
             self.assertTrue((page.parent / src).resolve().is_file(), src)
-            self.assertEqual(near, '.swarm, .person-map')
+            self.assertEqual(near, '.family-tree, .swarm, .person-map')
         # The sections it waits for are on the page, and the lists a reader
         # without script gets are still there.
         self.assertIn('<div class="swarm" data-swarm>', html)
