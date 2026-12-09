@@ -344,9 +344,11 @@ main > :first-child, main > article > :first-child { margin-top: 0; }
 .kin-line .ahnentafel-no { font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
 .kin-line .note { color: var(--muted); font-size: var(--text-sm); }
 
-/* The owner's labels on a record (research status, projects): italic words
-   between middots, never pills. Not facts. */
-ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0; margin: 0 0 var(--space-5); }
+/* The owner's tags under a person's name (SPEC §9 `tags:`): italic words
+   between middots, never pills, each a link to the page of everyone who
+   carries it. */
+ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0;
+               margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
 .tag-pill { font-style: italic; font-size: var(--text-sm); color: var(--muted); margin: 0; }
 .tag-pill + .tag-pill::before { content: "\00b7"; font-style: normal; padding: 0 0.45em; }
 
@@ -419,6 +421,17 @@ ul.family-lines { list-style: none; padding: 0; margin: var(--space-3) 0 0;
 .story-panel dl.meta { margin: 0; }
 figure.embed .fig-num { font-style: normal; font-weight: 700; }
 figure.embed a { display: block; }
+/* A picture that opens its photo page brightens a little under the pointer
+   or keyboard focus and shows a small arrow in its corner (plan B1, C2). */
+figure.embed a { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; }
+figure.embed a:hover .embed-img, figure.embed a:focus-visible .embed-img { filter: brightness(1.08); }
+figure.embed a::after { content: "\2197"; position: absolute; right: var(--space-2); bottom: var(--space-2);
+                        width: 1.5rem; height: 1.5rem; border-radius: 4px;
+                        background: rgb(0 0 0 / 0.75); color: #fff; font: 700 0.8125rem/1.5rem var(--font-sans);
+                        text-align: center; opacity: 0; transition: opacity 0.12s; pointer-events: none; }
+figure.embed a:hover::after, figure.embed a:focus-visible::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { figure.embed a::after { transition: none; } }
+@media print { figure.embed a::after { content: none; } }
 /* The Stories index (stories.html): one card per written story, then the
    newspaper stories as a plain list. */
 ul.story-cards { list-style: none; padding: 0; margin: var(--space-3) 0 0;
@@ -886,6 +899,7 @@ ol.scan-pages a[aria-current] img { outline: 2px solid var(--ink); outline-offse
   .page-symbol, .tl-mark, .home-curtain { display: none !important; }
   .icon-mark { filter: none !important; }
   .timeline li.tl-marked { list-style: disc; }
+  ul.tl li.tl-marked::before { content: ""; }
 }
 .cite-copy { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); }
 .cite-copied { color: var(--muted); font-style: italic; }
@@ -1437,21 +1451,65 @@ a.ftree-node:hover { border-color: var(--link); }
 [data-paper="tabloid"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 11 / 17; }
 .chart-tiles-print { display: none; }
 
-/* Life at a glance: where the person lived (.lived-strip) beside the
-   timeline. A span sits on a thick ink rule, a single record on a hairline,
-   so the difference never rests on colour. */
-.glance { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: 0 var(--space-6);
-          align-items: start; }
-@media (max-width: 40rem) { .glance { grid-template-columns: minmax(0, 1fr); } }
-/* No places to show: the timeline takes the full width, not the narrow column. */
-.glance > .timeline:first-child { grid-column: 1 / -1; }
-.lived-strip { list-style: none; margin: var(--space-2) 0; padding: 0; font-size: var(--text-sm); }
-.lived-strip li { padding: var(--space-2) 0 var(--space-2) var(--space-3); margin-bottom: var(--space-2);
-                  border-left: 1px solid var(--rule-strong); }
-.lived-strip li.lived-span { border-left: var(--rule-heavy); }
-.lived-years { display: block; font-weight: 700; font-variant-numeric: tabular-nums; }
-.lived-place { color: var(--ink-soft); }
+/* Life at a glance (plan A): short dated lines on a thin rail, each with a
+   hollow dot or its drawn mark; where the person was living runs down the
+   left edge as a strip of boxed places, each beside the lines of its years
+   (prototype .vt, .vseg). A span of years has a heavier box than a single
+   record, so the difference never rests on colour. */
+.life-tl { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-4);
+           margin: var(--space-3) 0 0; }
+.life-tl-plain { grid-template-columns: minmax(0, 1fr); }
+.tl-place { writing-mode: vertical-rl; transform: rotate(180deg); margin: -1px 0 0; max-width: none;
+            border: 1px solid var(--ink); padding: var(--space-2) var(--space-1); min-height: 5.5rem;
+            font-size: var(--text-xs); line-height: 1.3; text-align: center; background: var(--paper); }
+.tl-place-span { border-width: 2px; }
+.life-tl > .tl-place:nth-of-type(even) { background: var(--surface); }
+/* Sideways text draws a link's underline beside the letters: keep it on
+   the name's outer side, clear of the years. */
+.tl-place a { color: var(--ink); text-underline-position: right; }
+.tl-place-years { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tl-place-none { border-color: var(--rule); background: none; }
+ul.tl { list-style: none; margin: 0; padding: var(--space-1) 0; border-left: 3px solid var(--rule); max-width: none; }
+ul.tl li { position: relative; display: flex; flex-wrap: wrap; gap: 0 var(--space-4); align-items: baseline;
+           margin: 0; padding: var(--space-1) 0 var(--space-1) var(--space-5); }
+ul.tl li::before { content: ""; position: absolute; left: -0.5rem; top: calc(var(--space-1) + 0.45em);
+                   width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--paper);
+                   border: 2px solid var(--muted); }
+ul.tl li.tl-marked::before { content: none; }
+ul.tl .tl-mark { position: absolute; left: -0.6rem; top: calc(var(--space-1) + 0.2em); width: 1rem; height: 1rem; }
+ul.tl .tl-date { flex: 0 0 9.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+ul.tl .tl-what { flex: 1 1 18rem; }
+ul.tl li.tl-family { color: var(--ink-soft); font-style: italic; }
+ul.tl li.tl-family .tl-date { font-weight: 400; }
+ul.tl li.tl-context { color: var(--muted); font-size: var(--text-sm); font-style: italic; }
+ul.tl .tl-age { color: var(--muted); font-size: var(--text-xs); font-style: normal; white-space: nowrap; }
+ul.tl .tl-label { font-size: var(--text-xs); font-style: normal; font-weight: 700; margin-right: var(--space-1); }
+@media (max-width: 40rem) { ul.tl .tl-date { flex-basis: 100%; } }
 .glance-note { font-size: var(--text-xs); }
+/* Key facts: the wedding's page after the Married line, and the places
+   lived joined by arrows. */
+.fact-event::before { content: "\00b7"; color: var(--muted); padding-right: 0.45em; }
+.fact-arrow { color: var(--muted); }
+/* Friends & associates beside the Family section on a wide screen (plan F):
+   a ruled list, each name with how they knew the person in small type
+   under it. */
+.family-pair { display: flex; flex-wrap: wrap; gap: 0 var(--space-6); align-items: flex-start; }
+.family-pair > section:first-child { flex: 999 1 34rem; min-width: 0; }
+.family-pair > .friends { flex: 1 1 18rem; }
+.family-pair > .friends h2 { font-size: var(--text-xl); }
+dl.friends-list { margin: var(--space-3) 0 0; border-top: var(--rule-heavy); }
+dl.friends-list > div { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
+dl.friends-list dt, dl.friends-list dd { margin: 0; }
+dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
+/* Research notes and Open questions close the page side by side (plan I),
+   the questions in a soft box; one over the other on a phone. */
+.notes-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+              gap: var(--space-5) var(--space-6); align-items: start; margin-top: var(--space-7); }
+.notes-pair h2 { margin-top: 0; font-size: var(--text-xl); }
+.notes-pair ul { margin: var(--space-2) 0 0; padding-left: var(--space-5); }
+.notes-pair li { margin: var(--space-1) 0; }
+.notes-questions { background: var(--surface); padding: var(--space-4) var(--space-5); }
+.notes-more { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
 .thin-invite { background: var(--surface); padding: var(--space-4) var(--space-5); max-width: var(--measure-prose); }
 .page-menu { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); margin: var(--space-6) 0 0;
              padding: var(--space-2) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
@@ -1906,10 +1964,8 @@ main select:focus { border-bottom-color: var(--ink); }
      for a photo, the graves page's note about its map
      links, and the build's own note. The foot of the sheet already names
      the page (and on a person page, when its facts were checked), so the
-     cite line stays off paper too. The owner's research labels under a
-     name ("brick-wall", "railroad") are notes for the researcher, not part
-     of a handout. */
-  .tag-pills, .swarm, .ftree-links, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
+     cite line stays off paper too. */
+  .swarm, .ftree-links, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
   .site-footer, .screen-only, .elsewhere,
   .source-scan figcaption a[data-scan-full], .place-map:has(> iframe) { display: none !important; }
   .print-only-inline { display: inline !important; }
@@ -1974,12 +2030,16 @@ main select:focus { border-bottom-color: var(--ink); }
      size and is cut at the paper's edge (not, as before, at its scroll box). */
   .ftree-view, .ftree-node { break-inside: avoid; }
   .ftree-scroll { overflow: visible; }
-  /* Life at a glance: the places lived run across the top and the timeline
-     follows under them, so a long timeline breaks across sheets instead of
-     moving whole to the next one. */
-  .glance { display: block; }
-  .lived-strip { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
-  .lived-strip li { margin: 0; break-inside: avoid; }
+  /* Life at a glance: a grid row does not split across sheets, so on paper
+     each place is a plain line over the lines of its years and a long
+     timeline runs on to the next sheet; a line is never split, and a place
+     keeps with its first line. */
+  .life-tl { display: block; }
+  .tl-place { writing-mode: horizontal-tb; transform: none; min-height: 0; border: 0;
+              padding: 0; margin: var(--space-3) 0 0; text-align: left; font-weight: 700;
+              break-after: avoid; }
+  .tl-place-none { display: none; }
+  ul.tl li { break-inside: avoid; }
   /* The year scale stays with the first person under it, and a person's row is never split. */
   .who-axis { break-after: avoid; }
   .who-row { break-inside: avoid; }

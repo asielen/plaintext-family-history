@@ -2,16 +2,17 @@
 person page (#606).
 
 - A census, or a residence from a census record, makes no timeline line: it
-  feeds the place strip beside the timeline (TOOLING §12).
-- The strip draws `_lib.place_spans` (the span rule): one span for two
-  records at one place twenty years apart with nothing between, a mark for a
-  record alone, and only accepted claims the page may show.
+  feeds the places down the timeline's edge (TOOLING §12).
+- The places are `_lib.place_spans` (the span rule): one span for two
+  records at one place twenty years apart with nothing between, a single
+  record boxed lighter, and only accepted claims the page may show.
 - With no written biography, the life story is told chapter by chapter from
   the records, one chapter per place lived, each saying it was generated.
 - On a shared build nothing about a living relative reaches the strip.
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -44,8 +45,8 @@ class LifeAtAGlanceTests(_Base):
                     'Fairview, Ohio', source='s-2222222222')
 
     def _strip(self, page):
-        start = page.index('class="lived-strip"')
-        return page[start:page.index('</ol>', start)]
+        """The places down the timeline's edge, one box each (plan A)."""
+        return ' '.join(re.findall(r'<p class="tl-place[^"]*".*?</p>', page, re.S))
 
     def test_a_census_makes_no_line_and_feeds_the_strip(self):
         self._thomas()
@@ -60,7 +61,7 @@ class LifeAtAGlanceTests(_Base):
         # Two Madison records five years apart: one span. Fairview 1874 and
         # 1880: one span.
         self.assertIn('1860 to 65', strip)
-        self.assertIn('Madison, Wisconsin', strip)
+        self.assertIn('>Madison<', strip)       # the town's own name, short
         self.assertIn('1874 to 80', strip)
         self.assertLess(strip.index('Madison'), strip.index('Fairview'))
         self.assertIn('Life at a glance</h2>', page)
@@ -100,8 +101,8 @@ class LifeAtAGlanceTests(_Base):
         self._claim('c-0000000002', 'census', 'Census', '1881', 'Madison')
         self._run(linked=False)
         strip = self._strip(self._read(f'persons/{TOM}.html'))
-        self.assertEqual(strip.count('lived-mark'), 2)
-        self.assertNotIn('lived-span', strip)
+        self.assertEqual(strip.count('<p class="tl-place">'), 2)
+        self.assertNotIn('tl-place-span', strip)
 
     def test_a_living_wifes_household_record_adds_nothing(self):
         # Their marriage record is hers too, and she is living: withheld for
@@ -117,7 +118,7 @@ class LifeAtAGlanceTests(_Base):
         self._run(linked=False)
         page = self._read(f'persons/{TOM}.html')
         self.assertNotIn('Secretville', page)
-        self.assertNotIn('lived-strip', page)
+        self.assertNotIn('tl-place', page)
 
     def test_a_restricted_record_adds_nothing(self):
         self._seed_person(TOM, 'Thomas Hartley', surname='Hartley')
@@ -203,7 +204,7 @@ class LifeAtAGlanceTests(_Base):
         self.assertNotIn('beside the timeline', note)
         self.assertNotIn('above the timeline', note)
         self.assertNotIn('lighter lines', note)
-        self.assertNotIn('<div class="timeline">', page)
+        self.assertNotIn('<li', self._timeline_part(page))
 
     def test_one_note_explains_the_family_lines_and_the_strip(self):
         self._thomas()
@@ -221,7 +222,7 @@ class LifeAtAGlanceTests(_Base):
         # The places sit beside the timeline on a wide screen, above it on a
         # phone and on paper (#707), so the note names them by what they are,
         # never by where they sit.
-        self.assertIn('The list of places with their years is where the records place', page)
+        self.assertIn('The places with their years are where the records place', page)
         self.assertNotIn('beside the timeline', page)
         self.assertNotIn('above the timeline', page)
 

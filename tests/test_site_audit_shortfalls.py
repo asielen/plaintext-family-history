@@ -228,12 +228,15 @@ class ChartScriptsWaitForTheWordsTests(unittest.TestCase):
         self.assertIn("document.addEventListener('fha:lazy-loaded'", gallery)
 
 
-class ResearchLabelsAreTheOwnersTests(unittest.TestCase):
+class TagsOpenTheirPageTests(unittest.TestCase):
+    """The owner's tags (SPEC §9) show on the shared page, each opening the
+    page of everyone carrying it (plan H)."""
 
-    def test_a_relative_never_sees_the_research_tags(self):
-        html = (example_site(site)[0] / THOMAS).read_text(encoding='utf-8')
-        self.assertNotIn('tag-pill', html)
-        self.assertNotIn('brick-wall', html)
+    def test_a_relative_sees_the_tags_as_links(self):
+        out = example_site(site)[0]
+        html = (out / THOMAS).read_text(encoding='utf-8')
+        self.assertIn('<a href="../tags/freemason.html">Freemason</a>', html)
+        self.assertIn('Charley Layng', (out / 'tags' / 'freemason.html').read_text(encoding='utf-8'))
 
 
 class LongNamesBreakOnlyWhenTheyMustTests(unittest.TestCase):
@@ -396,8 +399,10 @@ class OneLinePerEventTests(unittest.TestCase):
     def setUpClass(cls):
         import jinja2
         page = (TEMPLATES / 'person.html').read_text(encoding='utf-8')
-        own = page.split("{% elif e.kind == 'family' %}", 1)[1].split('{% else %}', 1)[1]
-        cls.template_line = re.split(r'\{% endif %\}\s*\{% endfor %\}', own, maxsplit=1)[0].strip()
+        # The one macro that draws every timeline line; an own line (kind
+        # 'own') takes its last branch, and the parts after it.
+        own = page.split('{%- macro tl_line(e) -%}', 1)[1]
+        cls.template_line = own.split('{%- endmacro %}', 1)[0].strip()
         cls.template = jinja2.Environment(autoescape=False).from_string(cls.template_line)
 
     def entry(self, sid='s1', anchor='r1', **parts):
@@ -433,7 +438,10 @@ class OneLinePerEventTests(unittest.TestCase):
     }
 
     def test_every_part_of_the_line_is_checked(self):
-        used = set(re.findall(r'\be\.(\w+)', self.template_line)) - {'source_html', 'kind'}
+        # `sentence` and `family_tie` belong to event, family and place
+        # history lines, never an own line.
+        used = (set(re.findall(r'\be\.(\w+)', self.template_line))
+                - {'source_html', 'kind', 'sentence', 'family_tie'})
         self.assertEqual(used, set(self.PARTS))
 
     def test_lines_a_reader_could_tell_apart_stay_apart(self):
@@ -613,7 +621,7 @@ class OneLinePerEventPageTests(base._Base):
         self.source('s-aaaaaaaaaa', 'Birth register', date='1840')
         for cid in ('c-aaaaaaaaaa', 'c-bbbbbbbbbb'):
             self.line(cid, 's-aaaaaaaaaa', 'birth', '1840', [base.THOMAS], 'born in New York', 'New York')
-        lines = [x for x in self.timeline() if 'born in New York' in x]
+        lines = [x for x in self.timeline() if 'orn in New York' in x]
         self.assertEqual(len(lines), 1)
         self.assertEqual(len(self.numbers(lines[0])), 1)
 
@@ -635,18 +643,21 @@ class OneLinePerEventPageTests(base._Base):
         self.line('c-aaaaaaaaaa', 's-aaaaaaaaaa', 'birth', '1840~', [base.THOMAS], first, 'New York')
         self.line('c-bbbbbbbbbb', 's-bbbbbbbbbb', 'birth', date2, persons2 or [base.THOMAS], second,
                   place2, roles=roles2)
-        return [x for x in self.timeline() if 'born' in x]
+        return [x for x in self.timeline() if 'born' in x.lower() and 'tl-date' in x]
 
     def test_his_name_spelled_two_ways_is_one_line_with_two_numbers(self):
         lines = self.two_births('Thomas Hartley born about 1840 in New York',
                                 'Thomas E. Hartley born about 1840 in New York')
         self.assertEqual(len(lines), 1)
         self.assertEqual(self.numbers(lines[0]), ['1', '2'])
-        self.assertIn('Thomas Hartley born about 1840', lines[0])
+        # The line is said short, without his name (plan A).
+        self.assertIn('Born in New York', lines[0])
 
     def test_the_merged_line_shows_his_name_as_the_page_title_gives_it(self):
-        lines = self.two_births('Thomas Hartley born about 1840 in New York',
-                                'Thomas Edward Hartley born about 1840 in New York')
+        # A sentence that says more keeps its words, and the merged line
+        # writes his name as the page title does.
+        lines = self.two_births('Thomas Hartley born about 1840 in New York, a twin',
+                                'Thomas Edward Hartley born about 1840 in New York, a twin')
         self.assertEqual(len(lines), 1)
         self.assertEqual(self.numbers(lines[0]), ['1', '2'])
         self.assertIn('Thomas Edward Hartley born about 1840', lines[0])
@@ -656,7 +667,7 @@ class OneLinePerEventPageTests(base._Base):
                         'Thomas E. Hartley born about 1840 in New York')
         self.build(linked=True)
         html = (self.out / 'persons' / f'{base.THOMAS}.html').read_text(encoding='utf-8')
-        self.assertEqual(len(re.findall(r'Hartley born about 1840', html)), 2)
+        self.assertEqual(len(re.findall(r'Born in New York', html)), 2)
 
     def test_his_name_spelled_two_ways_with_anything_else_different_stays_two_lines(self):
         first = 'Thomas Hartley born about 1840 in New York'
@@ -708,7 +719,7 @@ class ThomasBirthIsOneLineTests(unittest.TestCase):
         html = (example_site(site)[0] / THOMAS).read_text(encoding='utf-8')
         timeline = html.split('<div class="timeline">', 1)[1].split('</section>', 1)[0]
         lines = [x for x in re.findall(r'<li[^>]*>(.*?)</li>', timeline, re.S)
-                 if 'born about 1840 in New York' in x]
+                 if 'Born in New York' in x]
         self.assertEqual(len(lines), 1)
         self.assertEqual(re.findall(r'class="fn-ref"><a[^>]*>(\d+)</a>', lines[0]), ['1', '2'])
 

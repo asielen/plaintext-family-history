@@ -167,11 +167,13 @@ class PageMarkupTests(unittest.TestCase):
 
     def test_one_photo_is_not_see_all_one_photo(self):
         # The example build has no photo catalog, so this reads the two
-        # templates that write the line under a photo strip.
+        # templates that write the line under a photo strip. One photo is
+        # already in the strip, so it gets no line at all (plan B).
         for name in ('person.html', '_page.html'):
             tpl = (ROOT / 'tools' / 'templates' / name).read_text(encoding='utf-8')
-            line = tpl.split('class="photo-strip-more"', 1)[1].split('</p>', 1)[0]
-            self.assertIn('== 1 %}See the photo{% else %}See all', line, name)
+            before, line = tpl.split('<p class="photo-strip-more">', 1)
+            self.assertTrue(before.rstrip().endswith('.count > 1 %}'), name)
+            self.assertNotIn('See the photo', tpl, name)
 
 
 class FileKindTests(unittest.TestCase):

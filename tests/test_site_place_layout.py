@@ -154,10 +154,11 @@ class SharedFairviewTests(unittest.TestCase):
         self.assertIn('depot clock', _section(self.page, 'history'))
 
     def test_who_was_here_draws_the_same_years_as_the_persons_own_page(self):
-        strip = re.search(r'<ol class="lived-strip".*?</ol>', self.thomas, re.S).group(0)
-        at_fairview = [_text(y) for y, place in re.findall(
-            r'<span class="lived-years">(.*?)</span> <span class="lived-place">(.*?)</span>',
-            strip, re.S) if _text(place) == 'Fairview']
+        # The places down his timeline's edge: "In Fairview<br>1871 to 80".
+        at_fairview = [_text(y) for place, y in re.findall(
+            r'<p class="tl-place[^"]*"><span><span class="visually-hidden">In </span>(.*?)<br>'
+            r'<span class="tl-place-years">(.*?)</span>', self.thomas, re.S)
+            if _text(place) == 'Fairview']
         self.assertTrue(at_fairview)
         row = _row_of(self.page, 'Thomas Edward Hartley')
         self.assertTrue(row.startswith('Thomas Edward Hartley ' + ', '.join(at_fairview)), row)

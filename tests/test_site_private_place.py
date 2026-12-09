@@ -190,24 +190,25 @@ class SharedSitePagesTests(_Built):
 
     def test_timeline_lines_name_the_town(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
-        self.assertTown(page, ' - residence at ')   # words and id: the id decides
-        self.assertTown(page, ' - death at ')
-        self.assertTown(page, 'Edith Hartley</a> was born at ')   # a family line
-        self.assertTown(page, 'Funeral of Thomas Hartley</a> at ')   # an event line
+        self.assertTown(page, 'Living in ')   # words and id: the id decides
+        self.assertTown(page, 'Died in ')
+        self.assertTown(page, 'Edith Hartley</a> born in ')   # his daughter's birth
+        self.assertTown(page, 'Funeral of Thomas Hartley</a> in ')   # an event line
 
     def test_the_where_they_lived_list_names_the_town_as_one_place(self) -> None:
         # The house is the town on the shared site, so his records at the
         # house and at the town are one place on the list, never split into
         # alternating "Fairview" entries, and the sealed farm is no place.
         page = self.page(f'persons/{THOMAS}.html')
-        strip = page[page.index('class="lived-strip"'):]
-        strip = strip[:strip.index('</ol>')]
+        # The places down his timeline's edge (plan A).
+        strip = ' '.join(re.findall(r'<p class="tl-place[^"]*".*?</p>', page, re.S))
+        strip = strip.replace(' title="Fairview"', '')   # the box names the town in full
         self.assertNotIn(PRIVATE, strip)
         self.assertNotIn(FARM_NAME, strip)
         self.assertRegex(strip, FAIRVIEW_LINK)
         # 1866 to 1880 at the house and the town is one span; the death in
         # 1901 is 21 years on, so it is a mark of its own (the span rule).
-        self.assertEqual(re.findall(r'class="lived-years">([^<]+)<', strip),
+        self.assertEqual(re.findall(r'class="tl-place-years">([^<]+)<', strip),
                          ['1866 to 80', '1901'])
         self.assertEqual(len(re.findall(FAIRVIEW_LINK, strip)), 2)
 
@@ -301,7 +302,7 @@ class WrittenWordsTests(unittest.TestCase):
             root = Path(tmp)
             build_archive(root, extra_claims=extra)
             files = build_site(root, root / '.cache' / 'site')
-        self.assertIn('residence at 9 Hidden Lane', files[f'persons/{MARGARET}.html'])
+        self.assertIn('Living at 9 Hidden Lane', files[f'persons/{MARGARET}.html'])
 
 
 class ExportTests(unittest.TestCase):

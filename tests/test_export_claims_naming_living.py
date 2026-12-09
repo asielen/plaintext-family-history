@@ -24,6 +24,7 @@ record files. Temp fixtures only; example-archive style names.
 
 import importlib.util
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -382,11 +383,10 @@ class SharedSiteTests(_SiteBase):
 
     def test_a_census_naming_a_living_grandson_stays_on_the_dead_heads_page(self):
         self.census()
-        # A census makes no timeline line (it feeds the place strip): the
-        # strip places him in 1940, and names no one else on the record.
+        # A census makes no timeline line (it feeds the places down the
+        # timeline's edge): they place him in 1940, and names no one else on the record.
         page = self.page(f'persons/{CALVIN}.html')
-        strip = page[page.index('class="lived-strip"'):]
-        strip = strip[:strip.index('</ol>')]
+        strip = ' '.join(re.findall(r'<p class="tl-place[^"]*".*?</p>', page, re.S))
         self.assertIn('1940', strip)
         self.assertNotIn('Pip', strip)
         # Its source is cited by name and linked, not withheld.

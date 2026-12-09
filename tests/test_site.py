@@ -210,7 +210,9 @@ class _Base(unittest.TestCase):
         life story's chapters repeat places and lines from it."""
         start = html.index('<div class="timeline">')
         end = html.find('<p class="note glance-note', start)
-        return html[start:end if end != -1 else len(html)]
+        part = html[start:end if end != -1 else len(html)]
+        # The places run down the timeline's edge, inside it (plan A).
+        return re.sub(r'<p class="tl-place[^"]*"[^>]*>.*?</p>', '', part, flags=re.S)
 
 
 
@@ -5224,9 +5226,9 @@ class TimelinePlaceHistoryTests(_Base):
     def test_context_rows_sit_between_own_rows(self):
         self._seed((1856, 1875))
         self._run(linked=True)
-        page = self._read('persons/p-aaaaaaaaaa.html')
-        self.assertLess(page.index('1856 - '), page.index('From 1858'))
-        self.assertLess(page.index('From 1861'), page.index('1875 - '))
+        page = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
+        self.assertLess(page.index('>1856<'), page.index('From 1858'))
+        self.assertLess(page.index('From 1861'), page.index('>1875<'))
 
     def test_shared_site_shows_them_too_and_stays_the_same_build_to_build(self):
         # Place history names no people, so a shared page may carry it.
@@ -5450,7 +5452,7 @@ class PlacePageTests(_Base):
                                   'Lived in Fairview', ('p-aaaaaaaaaa',))
         self._run(linked=True)
         person_html = self._timeline_part(self._read('persons/p-aaaaaaaaaa.html'))
-        self.assertIn('Lived in <a href="../places/l-1111111111.html">Fairview</a>', person_html)
+        self.assertIn('Living in <a href="../places/l-1111111111.html">Fairview</a>', person_html)
         self.assertEqual(person_html.count('Fairview'), 1)          # named once, not doubled
         self.assertNotIn(' at <a href="../places/l-1111111111.html">', person_html)
 
@@ -9260,7 +9262,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         self.assertNotIn('Open questions, hunches, and brick walls', html)
         self.assertNotIn('Delete this line', html)
         self.assertNotIn('Biography</h2>', html)
-        self.assertNotIn('Research Notes</h2>', html)
+        self.assertNotIn('Research notes</h2>', html)
         # No stray literal markdown punctuation either (the issue's second
         # symptom - raw backticks reads as broken output even standalone
         # from the "is this real content" question).
@@ -9281,7 +9283,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         self.assertNotIn('Open questions, hunches, and brick walls', html)
         self.assertNotIn('This block stays in your local', html)  # the private-fence example
         self.assertNotIn('Biography</h2>', html)
-        self.assertNotIn('Research Notes</h2>', html)
+        self.assertNotIn('Research notes</h2>', html)
 
     def test_real_biography_content_still_publishes(self):
         # The positive case: genuine prose that happens to share a few words
@@ -9301,7 +9303,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Life story</h2>', html)
         self.assertIn('crossed the plains twice', html)
-        self.assertIn('Research Notes</h2>', html)
+        self.assertIn('Research notes</h2>', html)
         self.assertIn('Carrow County probate index', html)
 
     def test_one_section_filled_other_still_placeholder(self):
@@ -9321,7 +9323,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Life story</h2>', html)
         self.assertIn("father's farm", html)
-        self.assertNotIn('Research Notes</h2>', html)
+        self.assertNotIn('Research notes</h2>', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
 
     def test_placeholder_saved_by_a_windows_editor_is_still_omitted(self):
@@ -9342,7 +9344,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         self.assertNotIn('Write their story in plain sentences', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
         self.assertNotIn('Biography</h2>', html)
-        self.assertNotIn('Research Notes</h2>', html)
+        self.assertNotIn('Research notes</h2>', html)
 
 
 class LinkSchemeTests(unittest.TestCase):
@@ -15307,19 +15309,19 @@ class PersonPageHeadTests(_Base):
         self.assertIn('aged 100', line)
         self.assertNotIn('101', line.split('aged', 1)[1])
 
-    def test_the_owners_summary_and_at_most_three_tags(self):
+    def test_the_owners_summary_and_every_tag(self):
         self._seed_life('summary: Railroad bookkeeper in Fairview.\n'
-                        'tags: [railroad, brick-wall, veteran, lodge]')
+                        'tags: [railroad, veteran, lodge, Railroad]')
         self._run()
         html = self._read(f'persons/{self.PID}.html')
         self.assertIn('<p class="person-summary">Railroad bookkeeper in Fairview.</p>', html)
-        # The research tags are the owner's notes: never on the shared site.
-        self.assertNotIn('class="tag-pill"', html)
-        self.assertNotIn('brick-wall', html)
+        # Every tag shows on every build, each once, opening its page
+        # (SPEC §9, plan H).
+        self.assertEqual(html.count('class="tag-pill"'), 3)
+        self.assertIn('<a href="../tags/lodge.html">lodge</a>', html)
         self._run(linked=True)
         html = self._read(f'persons/{self.PID}.html')
         self.assertEqual(html.count('class="tag-pill"'), 3)
-        self.assertNotIn('lodge', html)
 
     def test_died_or_buried_never_both(self):
         self._seed_life()
