@@ -28,7 +28,7 @@
   <noscript><p class="empty">Search needs JavaScript, which this browser has turned off. Everyone on this site is listed by family name on the <a href="people.html">People page</a>.</p></noscript>
   {% if not linked %}<p class="note">Living relatives are not listed on this shared copy of the site.</p>{% endif %}
   <div hidden data-kind-icons>
-    {%- for k in ('person', 'place', 'event', 'source') %}<span data-kind="{{ k }}">{{ icon(k) }}</span>{% endfor %}
+    {%- for k, label in (('person', 'Person'), ('place', 'Place'), ('event', 'Event'), ('source', 'Record')) %}<span data-kind="{{ k }}">{{ icon(k) }}{{ label }}</span>{% endfor %}
   </div>
 </article>
 <script src="data/search-data.js"></script>

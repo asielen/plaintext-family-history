@@ -14,15 +14,15 @@
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ display }}</h1>
   <div class="surname-head{% if where %} has-map{% endif %}">
   <ul class="surname-facts">
-    <li>{{ icon('people') }}<span>{{ '{:,}'.format(count) }} {{ 'person' if count == 1 else 'people' }} on this site {{ 'carries' if count == 1 else 'carry' }} this name</span></li>
+    <li><span>{{ icon('people') }}<span>{{ '{:,}'.format(count) }} {{ 'person' if count == 1 else 'people' }} on this site {{ 'carries' if count == 1 else 'carry' }} this name</span></span></li>
     {%- if first and last and first != last and count > 1 %}
-    <li>{{ icon('date') }}<span>From {{ first }} to {{ last }}</span></li>
+    <li><span>{{ icon('date') }}<span>From {{ first }} to {{ last }}</span></span></li>
     {%- endif %}
     {%- if places %}
-    <li>{{ icon('place') }}<span>Most often found in {% for pl in places %}{{ pl.html }} ({{ pl.count }}){{ ', ' if not loop.last }}{% endfor %}</span></li>
+    <li><span>{{ icon('place') }}<span>Most often found in {% for pl in places %}{{ pl.html }} ({{ pl.count }}){{ ', ' if not loop.last }}{% endfor %}</span></span></li>
     {%- endif %}
     {%- if also %}
-    <li>{{ icon('name') }}<span>Also written {{ also | join(', ') }}</span></li>
+    <li><span>{{ icon('name') }}<span>Also written {{ also | join(', ') }}</span></span></li>
     {%- endif %}
   </ul>
   {% if where %}{{ drawn_map(where, 'Where the ' ~ display ~ ' family is found') }}{% endif %}

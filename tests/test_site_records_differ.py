@@ -66,10 +66,10 @@ class RecordsDifferPageTests(base._Base):
         self.assertIn('Birth', html)
         # Each version with the records behind it, each record opening its
         # claim's own row on the record's page.
-        self.assertRegex(html, r'<span class="fact-version">3 March 1840</span>: '
+        self.assertRegex(html, r'<p class="differ-label">3 March 1840</p>\s*<p class="differ-records">'
                                r'<a href="sources/s-aaaaaaaaaa\.html#r-[0-9a-f]{8}">Easton birth register</a>, '
                                r'<a href="sources/s-cccccccccc\.html#r-[0-9a-f]{8}">1850 census</a>\.')
-        self.assertRegex(html, r'<span class="fact-version">1838</span>: '
+        self.assertRegex(html, r'<p class="differ-label">1838</p>\s*<p class="differ-records">'
                                r'<a href="sources/s-eeeeeeeeee\.html#r-[0-9a-f]{8}">Fairview Herald obituary</a>'
                                r' \(low confidence\)\.')
         # The full note is on the person's page.
@@ -167,7 +167,7 @@ class RecordsDifferPageTests(base._Base):
         self.claim('c-jjjjjjjjjj', SEALED, 'residence', '1990', [LIVE])
         self.build()
         html = self.page()
-        self.assertIn('<span class="fact-version">1838</span>: a restricted record.', html)
+        self.assertRegex(html, r'<p class="differ-label">1838</p>\s*<p class="differ-records">a restricted record\.</p>')
         self.assertNotIn('Livesey', html)
         self.assertNotIn(SEALED, html)
 
@@ -181,7 +181,7 @@ class RecordsDifferPageTests(base._Base):
             self.claim(rid, sid, 'residence', '1990', [LIVE])
         self.build()
         html = self.page()
-        self.assertIn('<span class="fact-version">1838</span>: restricted records.', html)
+        self.assertRegex(html, r'<p class="differ-label">1838</p>\s*<p class="differ-records">restricted records\.</p>')
         self.assertNotIn('a restricted record, a restricted record', html)
 
     def test_people_are_listed_by_name(self):

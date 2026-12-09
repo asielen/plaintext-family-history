@@ -624,7 +624,8 @@ table.date-marks strong { font-variant-numeric: tabular-nums lining-nums; }
 @media (max-width: 48rem) { .surname-head.has-map { grid-template-columns: minmax(0, 1fr); } }
 .surname-facts { list-style: none; display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0;
                  color: var(--ink-soft); max-width: none; }
-.surname-facts li { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; }
+.surname-facts li { margin: 0; }
+.surname-facts li > span { display: flex; align-items: baseline; gap: var(--space-2); }
 .surname-facts .icon { width: 1.05em; height: 1.05em; color: var(--muted); flex: none; align-self: center; }
 .surname-head .drawn-map { margin: 0; }
 ul.pcards { --card-min: 10rem; list-style: none; padding: 0; margin: 0; max-width: none; display: grid;
@@ -1768,10 +1769,8 @@ main select:focus { border-bottom-color: var(--ink); }
   .print-only { display: block !important; }
   .wall-month-block { break-after: page; break-inside: avoid; margin-bottom: 0; }
   .wall-month td { height: 4rem; }
-}
-@media print {
   .index-actions, .sgroup-chev, .list-more, .fbar { display: none; }
   .sgroups > li { break-inside: auto; }
   .sgroup-head { break-after: avoid; }
+  .surname-head.has-map { grid-template-columns: minmax(0, 1fr) 13rem; }
 }
-@media print { .surname-head.has-map { grid-template-columns: minmax(0, 1fr) 13rem; } }
