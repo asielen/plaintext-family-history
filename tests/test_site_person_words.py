@@ -97,6 +97,13 @@ class WordingTests(unittest.TestCase):
                                           names=['Thomas Edward Hartley'], place='New York'))
         # A residence record worded as a move says more than "Living in".
         self.assertTrue(record_says_more('Moved to Millbrook', 'residence', place='Millbrook'))
+        # The address and the start date are on the line; an age is not.
+        self.assertFalse(record_says_more(
+            'Thomas Edward Hartley and Margaret A. Cole lived at 214 North 5th Street from about 1885',
+            'residence', names=['Thomas Edward Hartley', 'Margaret A. Cole'],
+            place='Fairview 214 North 5th Street'))
+        self.assertTrue(record_says_more('Resided at the family home, at age 79', 'residence',
+                                         place='the family home'))
 
     def test_note_items_are_list_lines_or_paragraphs(self):
         self.assertEqual(_note_items('- one\n- two\n'), ['one', 'two'])

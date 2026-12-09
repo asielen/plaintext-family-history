@@ -5840,7 +5840,7 @@ _AT_PLACE_NAME_RE = re.compile(
 _SAID_ANYWAY = frozenset((
     'was', 'were', 'is', 'and', 'in', 'at', 'on', 'to', 'of', 'the', 'a', 'an', 'he', 'she',
     'his', 'her', 'with', 'about', 'abt', 'circa', 'ca', 'around', 'before', 'after',
-    'between', 'or', 'by', 'est', 'estimated',
+    'between', 'or', 'by', 'est', 'estimated', 'from', 'since',
     'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
     'october', 'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug',
     'sep', 'sept', 'oct', 'nov', 'dec', 'co', 'county', 'township', 'twp', 'state', 'usa',
