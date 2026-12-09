@@ -177,8 +177,8 @@
 {%- macro record_row(r) -%}
 <li class="rrow"{% if r.id %} id="{{ r.id }}"{% endif %}>
   <span class="rrow-pic{% if not r.thumb %} is-tag{% endif %}" aria-hidden="true">
-    {%- if r.thumb %}<img class="rrow-thumb" src="{{ r.thumb }}" alt="" width="48" height="48" loading="lazy">{% if r.tag %}<img class="rrow-badge" src="{{ r.tag }}" alt="" width="17" height="22">{% endif %}
-    {%- elif r.tag %}<img class="rrow-tag" src="{{ r.tag }}" alt="" width="34" height="44">{% endif -%}
+    {%- if r.thumb %}<img class="rrow-thumb" src="{{ r.thumb }}" alt="" width="48" height="48" loading="lazy">{% if r.tag %}<img class="rrow-badge" src="{{ r.tag }}" alt="" width="17" height="22" loading="lazy">{% endif %}
+    {%- elif r.tag %}<img class="rrow-tag" src="{{ r.tag }}" alt="" width="34" height="44" loading="lazy">{% endif -%}
   </span>
   <span class="rrow-date">{% if r.num %}<span class="rrow-num">{{ r.num }}</span>{% endif %}<b>{{ r.date }}</b>{% if r.age %}<small>{{ r.age }}</small>{% endif %}</span>
   <span class="rrow-main"><a href="{{ r.href }}">{{ r.title }}</a>
