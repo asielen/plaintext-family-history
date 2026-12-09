@@ -14,7 +14,9 @@
     is built. Each pin is a link to the place, named for a screen reader as
     "Fairview, 9 people". Two layouts are written, a narrow and a wide one, so
     the words stay readable at any width; the style sheet shows the one that
-    fits. `one`/`many` are the words for what the count counts. The note
+    fits; a wide map (`_drawn_map(..., wide=True)`, across the top of a list
+    page) adds a third, wide and short. `one`/`many` are the words for what
+    the count counts. The note
     under the map counts what it leaves out: places with no coordinates and
     places beyond the page's pin limit. With nothing to draw, `fallback` (a
     list of {name, href, count}) is shown as a short named list instead, so
@@ -22,7 +24,7 @@
 {% macro drawn_map(m, label, one='person', many='people', fallback=none) -%}
 {%- if m -%}
 {%- if m.variants %}
-<figure class="drawn-map">
+<figure class="drawn-map{% if m.wide %} dm-wide{% endif %}">
   <div class="dm-box">
   {%- for v in m.variants %}
   <svg class="dm-svg dm-{{ v.key }}" viewBox="0 0 {{ v.w }} {{ v.h }}" role="group" aria-label="{{ label }}" focusable="false">

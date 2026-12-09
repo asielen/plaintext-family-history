@@ -24,9 +24,8 @@
  *   sources  - sources.html: every record, from data/sources-data.js, in
  *              the filter bar's reference form: kind pills, person and
  *              place pickers, decade and order drop-downs, search, pages.
- *   places   - places.html: places as a tree, with a box that finds one.
- *   any other word (events, surname, a person's records): a list already
- *              in the page, run from its rows' data-f-* / data-s-* /
+ *   any other word (places, events, surname, a person's records): a list
+ *              already in the page, run from its rows' data-f-* / data-s-* /
  *              data-text (domPage). A page with its own data file adds
  *              its word to FhaIndex.pages (docs/DESIGN.md, "Building a
  *              list").
@@ -297,42 +296,6 @@
     return null;
   }
 
-  /* Which places of the tree to show for the words typed. `nodes` are
-   * {name, page, parent} in page order (parent another node, or null). A
-   * place whose name holds every word is shown with the larger places
-   * around it opened, and so is everything under it: searching "Breton"
-   * shows Breton County and the towns in it. With no words everything
-   * shows. `places` and `total` count only places with a page, never the
-   * headings that are only words of a place's name. */
-  function placeMatches(nodes, query) {
-    var words = plain(query || '').split(/\s+/).filter(Boolean);
-    var visible = nodes.map(function () { return !words.length; });
-    var open = nodes.map(function () { return false; });
-    var index = new Map();
-    nodes.forEach(function (n, i) { index.set(n, i); });
-    var hit = nodes.map(function (n) {
-      var name = plain(n.name);
-      return words.length > 0 && words.every(function (w) { return name.indexOf(w) >= 0; });
-    });
-    nodes.forEach(function (n, i) {
-      if (!words.length) return;
-      for (var up = n.parent; up; up = up.parent) {
-        if (hit[index.get(up)]) { visible[i] = true; break; }
-      }
-      if (!hit[i]) return;
-      visible[i] = true;
-      for (var anc = n.parent; anc; anc = anc.parent) {
-        var j = index.get(anc);
-        visible[j] = true;
-        open[j] = true;
-      }
-      open[i] = true;
-    });
-    var total = nodes.filter(function (n) { return n.page; }).length;
-    var places = nodes.filter(function (n, i) { return n.page && (words.length ? visible[i] : true); }).length;
-    return { visible: visible, open: open, places: places, total: total, words: words };
-  }
-
   /* What a picker suggests for `query` among `list` (people, places or
    * records from data/search-data.js and data/sources-data.js): the best
    * matches first, at most eight, each with its years or larger place and
@@ -410,7 +373,7 @@
   var api = { parseHash: parseHash, hashOf: hashOf, select: select, plain: plain,
               countText: countText, rangeText: rangeText, groupCounts: groupCounts,
               sourceConfig: sourceConfig, peopleConfig: peopleConfig,
-              pickerOptions: pickerOptions, idOf: idOf, placeMatches: placeMatches,
+              pickerOptions: pickerOptions, idOf: idOf,
               peopleWords: peopleWords, heldKey: heldKey, facets: facets,
               scoped: scoped, unscoped: unscoped, readAddress: readAddress,
               localOptions: localOptions, chosenKeys: chosenKeys,
@@ -1194,7 +1157,14 @@
    *   the search field    every word typed in the row's data-text, else
    *                       its text
    * The first sort option is the order with none chosen, unless the root
-   * says data-sort-default. */
+   * says data-sort-default.
+   * A root with data-grouped keeps its rows under group headings (the
+   * Places list's "USA › Kansas"): each row's data-group is its heading and
+   * data-group-order the heading's place in the list, which every sort
+   * keeps, sorting inside each group. The headings the page was built with
+   * (li.index-group, for a reader with no script) are dropped and drawn
+   * again with the counts of what shows; words typed in the search field
+   * list the matches without headings, best first. */
   function domPage(root) {
     var listEl = root.querySelector('[data-index-list]');
     if (!listEl) return null;
@@ -1204,8 +1174,13 @@
       if (v === null && li.firstElementChild) v = li.firstElementChild.getAttribute(name);
       return v;
     }
-    var rows = Array.prototype.slice.call(listEl.children).map(function (li, i) {
-      return { el: li, order: i, text: plain(own(li, 'data-text') || li.textContent) };
+    var grouped = root.hasAttribute('data-grouped');
+    var rows = Array.prototype.slice.call(listEl.children).filter(function (li) {
+      return !li.classList.contains('index-group');
+    }).map(function (li, i) {
+      return { el: li, order: i, text: plain(own(li, 'data-text') || li.textContent),
+               group: grouped ? own(li, 'data-group') || '' : '',
+               gorder: grouped ? parseFloat(own(li, 'data-group-order')) || 0 : 0 };
     });
     function word(row, key) { return own(row.el, 'data-f-' + key) || ''; }
     var filters = {};
@@ -1231,7 +1206,7 @@
         var b1 = parseFloat(own(y.el, 'data-s-' + field));
         if (isNaN(a1)) a1 = desc ? -Infinity : Infinity;
         if (isNaN(b1)) b1 = desc ? -Infinity : Infinity;
-        return (desc ? b1 - a1 : a1 - b1) || x.order - y.order;
+        return (x.gorder - y.gorder) || (desc ? b1 - a1 : a1 - b1) || x.order - y.order;
       };
     }
     var sortDefault = root.getAttribute('data-sort-default') || '';
@@ -1249,6 +1224,7 @@
     }
     var view = lister(root, rows, {
       filters: filters, facet: facet, sorts: sorts, sortDefault: sortDefault,
+      group: grouped ? function () { return function (row) { return row.group; }; } : null,
       query: function (list, q) {
         var words = plain(q).split(/\s+/).filter(Boolean);
         return list.filter(function (row) {
@@ -1265,96 +1241,11 @@
     return view;
   }
 
-  /* The places tree: the box shows the places whose name holds the words,
-   * with the larger places around them opened; the sort puts the places
-   * with the most people first at every level. */
-  function placesPage(root) {
-    var tree = root.querySelector('[data-place-tree]');
-    var qEl = root.querySelector('[data-index-q]');
-    var countEl = root.querySelector('[data-index-count]');
-    if (!tree) return;
-    var items = Array.prototype.slice.call(tree.querySelectorAll('li[data-name]'));
-    var nodes = items.map(function (li) {
-      return { el: li, name: li.getAttribute('data-name'), page: li.hasAttribute('data-page') };
-    });
-    nodes.forEach(function (n) {
-      var up = n.el.parentElement && n.el.parentElement.closest('li[data-name]');
-      n.parent = up ? nodes[items.indexOf(up)] : null;
-    });
-    var original = new Map();
-    // The tree's own list too, so the sort reorders the countries as well
-    // as the places inside them.
-    [tree].concat(Array.prototype.slice.call(tree.querySelectorAll('ul'))).forEach(function (ul) {
-      original.set(ul, Array.prototype.slice.call(ul.children));
-    });
-
-    function apply() {
-      var state = addressState();
-      var seen = placeMatches(nodes, state.q);
-      nodes.forEach(function (n, i) {
-        n.el.hidden = !seen.visible[i];
-        if (seen.open[i]) {
-          var details = n.el.querySelector(':scope > details');
-          if (details) details.open = true;
-        }
-      });
-      var words = seen.words;
-      var shown = seen.places;
-      var total = seen.total;
-      original.forEach(function (children, ul) {
-        var order = children.slice();
-        if (state.sort === 'people') {
-          order.sort(function (a, b) {
-            return (parseInt(b.getAttribute('data-people'), 10) || 0) -
-                   (parseInt(a.getAttribute('data-people'), 10) || 0);
-          });
-        }
-        order.forEach(function (li) { ul.appendChild(li); });
-      });
-      if (countEl) {
-        countEl.textContent = words.length
-          ? (shown ? countText(shown, shown, ['place matches', 'places match'])
-                   : 'No place matches. Try fewer letters.')
-          : countText(total, total, ['place', 'places']);
-      }
-      if (qEl && document.activeElement !== qEl) qEl.value = state.q || '';
-      root.querySelectorAll('[data-sort]').forEach(function (a) {
-        var on = (state.sort || 'name') === a.getAttribute('data-sort');
-        if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
-      });
-    }
-
-    root.querySelectorAll('[data-sort]').forEach(function (a) {
-      a.addEventListener('click', function (ev) {
-        ev.preventDefault();
-        var next = addressState();
-        next.sort = a.getAttribute('data-sort') === 'name' ? '' : a.getAttribute('data-sort');
-        setState(next);
-      });
-    });
-    var timer = null;
-    if (qEl) {
-      qEl.addEventListener('input', function () {
-        clearTimeout(timer);
-        timer = setTimeout(function () {
-          var next = addressState();
-          next.q = qEl.value.trim();
-          setState(next, true);
-          apply();
-        }, 120);
-      });
-      if (qEl.form) qEl.form.addEventListener('submit', function (ev) { ev.preventDefault(); });
-    }
-    window.addEventListener('hashchange', apply);
-    root.querySelectorAll('[data-index-tools]').forEach(function (t) { t.hidden = false; });
-    apply();
-  }
-
   /* What runs each list root (`.index-page[data-index=kind]`): a page with
    * a list from its own data file adds its kind here, in a script loaded
    * after this one (FhaIndex.pages.photos = function (root) {...}); any
    * other kind is a list already in the page (domPage). */
-  var pages = { sources: sourcesPage, people: peoplePage, places: placesPage };
+  var pages = { sources: sourcesPage, people: peoplePage };
   api.pages = pages;
   api.domPage = domPage;
 
