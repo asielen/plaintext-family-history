@@ -63,7 +63,9 @@
   {{ parts.more(gallery.page_size, auto=True) }}
   {%- endif %}
   {#- The badge pictures, for the tiles the script draws. -#}
-  <template data-gallery-icons>{% for n in ['swap', 'photo', 'story', 'source'] %}<span data-icon="{{ n }}">{{ icon(n) }}</span>{% endfor %}</template>
+  {#- The badges' icons for the tiles the script draws; each with the word it
+      stands for, as every icon on the site has (the script copies the icon). -#}
+  <template data-gallery-icons>{% for n, word in [('swap', 'Front and back'), ('photo', 'Versions'), ('story', 'In the life story'), ('source', 'Record')] %}<span data-icon="{{ n }}">{{ icon(n) }}<span>{{ word }}</span></span>{% endfor %}</template>
 </article>
 <script src="{{ root_prefix }}/data/gallery-{{ gallery.id }}.js" defer></script>
 {%- if gallery.has_map %}
