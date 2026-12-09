@@ -280,7 +280,7 @@ class TestChangedBuildBattery(_ArchiveCase):
             self.changed_build()
         self.assertEqual(spy.call_count, 0)
         html = (self.out / 'index.html').read_text(encoding='utf-8')
-        small = re.search(r'srcset="(media/hero/[0-9a-f]{16}-800\.jpg) 800w, ', html)
+        small = re.search(r'<source media="\(max-width: 600px\)" srcset="(media/hero/[0-9a-f]{16}-800\.jpg)"', html)
         self.assertIsNotNone(small, 'the banner lost its phone copy')
         self.assertTrue((self.out / small.group(1)).is_file())
         self.assert_matches_full()

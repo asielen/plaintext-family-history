@@ -711,10 +711,41 @@ _DERIVATIVE_MAX_PX = 1200
 # derivative is kept light - crisp at portrait size, tiny for the tree thumbnail.
 _PROFILE_MAX_PX = 512
 _FACE_MAX_PX = 128   # a face crop is portrait-sized at most (calendar, trees)
-# The home banner's copy for phones: the banner is the screen's width and at
-# most 250px tall, so a 375px phone at twice the pixels draws it 750 wide.
-# About half the bytes of the full copy, which wide screens still get.
-_HERO_NARROW_PX = 800
+# The home banner's copy for phones (`_hero_phone_size`). A screen up to
+# `_HERO_PHONE_MAX_CSS` CSS pixels wide takes it (the `<source media>` in
+# index.html), whatever its pixel density, so every phone gets it. The band is
+# the screen's width and, on such a screen, `clamp(7.5rem, 22vw, 15.625rem)`
+# tall (design/styles.css, `.site-hero`): 7.5rem, 120px, below 545px wide and
+# at most 132px at 600. `object-fit: cover` fills it, so the copy has to be at
+# least `_HERO_PHONE_MIN_WIDTH` wide and the band's 120px at three times the
+# pixels tall, or a long thin photo is stretched on the phone.
+_HERO_PHONE_MAX_CSS = 600
+_HERO_PHONE_MIN_WIDTH = 800
+_HERO_PHONE_BAND_CSS = 120
+_HERO_PHONE_DENSITY = 3
+# A phone copy is made only when it has at most this share of the full copy's
+# pixels (bytes follow pixels): an upright, a long thin or a small photo keeps
+# its one copy, since a second would save the phone little.
+_HERO_PHONE_MAX_SHARE = 0.5
+
+
+def _hero_phone_size(original: tuple[int, int]) -> tuple[int, int] | None:
+    """The phone copy of a home banner photo `original` pixels in size
+    (upright), or None when the photo keeps one copy: the smallest copy at
+    least `_HERO_PHONE_MIN_WIDTH` wide and `_HERO_PHONE_BAND_CSS` x
+    `_HERO_PHONE_DENSITY` tall, made only when it has at most
+    `_HERO_PHONE_MAX_SHARE` of the pixels of the usual copy (the original
+    fitted in `_DERIVATIVE_MAX_PX`). A 2000x1500 photo gets 800x600 beside
+    1200x900; a 2850x500 strip, a 1500x2000 upright photo and a 700x400
+    photo keep one copy."""
+    w, h = original
+    if w < 1 or h < 1:
+        return None
+    full = min(1.0, _DERIVATIVE_MAX_PX / max(w, h))
+    scale = max(_HERO_PHONE_MIN_WIDTH / w, _HERO_PHONE_BAND_CSS * _HERO_PHONE_DENSITY / h)
+    if scale * scale > _HERO_PHONE_MAX_SHARE * full * full:
+        return None
+    return max(1, round(w * scale)), max(1, round(h * scale))
 
 # A person with no photo gets one of five ready-drawn pictures on their page,
 # in the version for a man, a woman, or a person whose sex is not recorded
@@ -5710,14 +5741,20 @@ def _merge_agreeing_lines(entries: list[dict]) -> list[dict]:
     return out
 
 
-def _name_word_fits(word: str, forms: set[str]) -> bool:
-    """True when one word of a sentence is one of `forms` (lower case), or
-    an initial ("E" or "E.") of one of them that is a whole word."""
-    w = word.casefold()
-    if w in forms:
-        return True
-    m = re.fullmatch(r'(\w)\.?', w)
-    return bool(m) and any(f[:1] == m.group(1) and len(f.rstrip('.')) > 1 for f in forms)
+def _given_word(word: str, pool: set[str], used: set[str]) -> str | None:
+    """The recorded given name `word` stands for, or None: the word itself,
+    written exactly as the record writes it, or a capital letter with or
+    without a full stop ("E", "E.") standing for one of `pool` that starts
+    with it. A recorded word already in `used` cannot stand twice."""
+    if word in pool:
+        return word if word not in used else None
+    m = re.fullmatch(r'([A-Z])\.?', word)
+    if not m:
+        return None
+    for given in sorted(pool):
+        if given[:1] == m.group(1) and given not in used:
+            return given
+    return None
 
 
 def _opening_name(text: str, names: list[str]) -> int | None:
@@ -5726,28 +5763,38 @@ def _opening_name(text: str, names: list[str]) -> int | None:
 
     The name as a sentence writes it is free text the owner typed, so it is
     read against the person's own recorded names (`names`: the record's
-    `name:` and its public `name_variants:`) and nothing else: a first word
-    of one of them, or its initial; then any words or initials of them; then
-    a last word of one of them, written out. "Thomas Hartley", "Thomas E.
-    Hartley" and "T. E. Hartley" all open with Thomas Edward Hartley's name;
-    "Edward Hartley" does not (it may be his father), nor does "Hartley"
-    alone, nor "Tom Hartley", which no record of his gives."""
+    `name:` and its public `name_variants:`) and nothing else, as one name:
+    the first given name of one of them, or its initial; then any of their
+    given names or initials, each recorded word once; ending at the first
+    surname written out. Words match as the record writes them, capitals
+    included, and an initial is a capital letter. "Thomas Hartley", "Thomas
+    E. Hartley" and "T. E. Hartley" all open with Thomas Edward Hartley's
+    name; "Edward Hartley" (no first name) does not, nor "Hartley" alone,
+    nor "Tom Hartley", which no record of his gives. In "John Mason mason in
+    Leeds" the name is "John Mason": the lower-case "mason" after it is the
+    record's own word and stays in the sentence."""
     split = [n.split() for n in names if str(n or '').strip()]
-    firsts = {_escape(p[0]).casefold() for p in split}
-    lasts = {_escape(p[-1]).casefold() for p in split if len(p) > 1}
-    every = {_escape(w).casefold() for p in split for w in p}
+    split = [[_escape(w) for w in p] for p in split if len(p) > 1]
+    if not split:
+        return None
+    firsts = {p[0] for p in split}
+    givens = {w for p in split for w in p[:-1]}
+    lasts = {p[-1] for p in split}
     words = list(re.finditer(r'\S+', text[:400]))
     if not words or text[:words[0].start()].strip():
         return None
-    for k in range(min(len(words), 8), 1, -1):
-        run = [m.group() for m in words[:k]]
-        last = run[-1].rstrip(',;:')
-        if any('<' in w or '&' in w or w != w.rstrip(',;:') for w in run[:-1]):
-            continue
-        if (_name_word_fits(run[0], firsts)
-                and all(_name_word_fits(w, every) for w in run[1:-1])
-                and last.casefold() in lasts):
-            return words[k - 1].start() + len(last)
+    used: set[str] = set()
+    for i, m in enumerate(words[:8]):
+        word = m.group()
+        bare = word.rstrip(',;:')
+        if i > 0 and bare in lasts:
+            return m.start() + len(bare)
+        if bare != word:
+            return None
+        given = _given_word(word, firsts if i == 0 else givens, used)
+        if given is None:
+            return None
+        used.add(given)
     return None
 
 
@@ -17608,42 +17655,45 @@ class _SiteBuilder:
         return picture['src'] if picture else None
 
     def _web_picture(self, ref: str, page_dir: Path, subdir: str, use: str | None = None,
-                     narrow_px: int | None = None) -> dict | None:
-        """`_image_href`'s picture as {'src', 'srcset', 'width', 'height'}, or
-        None. On a shared build, given `narrow_px`, a second, smaller copy of
-        the same original is made beside the usual one (its name the same
-        hash with "-{narrow_px}" after it) and offered to narrow screens
-        through `srcset`: the home banner on a phone is a strip a few hundred
-        pixels wide, and the full copy would share a slow line with the
-        stylesheet the page's words wait for. Both copies go through
-        `_derive`, so they are saved for reuse and made by the workers like
-        every other picture; the full copy's bytes do not change. `srcset` is
-        '' when there is no smaller copy (the linked preview, which points at
-        the original, or an original no wider than `narrow_px`). `width` and
-        `height` are the full copy's, read from the original's header
-        (`_drawn_size`), or None when it cannot be read."""
+                     phone: bool = False) -> dict | None:
+        """`_image_href`'s picture as {'src', 'width', 'height', 'phone'}, or
+        None. `width` and `height` are the copy's, read from the original's
+        header (`_drawn_size`), or None when it cannot be read.
+
+        `phone` (the home banner) asks for a second, smaller copy for phones
+        on a shared build (`_hero_phone_size`), named as the usual one with
+        "-{its longest edge}" after the hash: the banner on a phone is a
+        strip a few hundred pixels wide, and the full copy would share a slow
+        line with what the page's words wait for. It comes back as 'phone':
+        {'src', 'width', 'height', 'media'} for a `<source>`, else None (the
+        linked preview, which points at the original, or a photo that keeps
+        one copy). Both copies go through `_derive`, so they are saved for
+        reuse and made by the workers like every other picture; the full
+        copy's bytes do not change."""
         resolved = self._resolve_image_source(ref, use=use)
         if resolved is None:
             return None
         if self.linked:
-            return {'src': self._asset_href(resolved, page_dir), 'srcset': '',
-                    'width': None, 'height': None}
+            return {'src': self._asset_href(resolved, page_dir), 'width': None,
+                    'height': None, 'phone': None}
         if not _PIL_AVAILABLE:
             return None
         dest = self._media_dest(ref, subdir)
         if not self._derive(resolved, dest):
             return None
         self._warn_if_published_photo_went_unchecked()
-        href = _rel_href(dest, page_dir)
         size = _drawn_size(resolved, _DERIVATIVE_MAX_PX, _DERIVATIVE_MAX_PX)
-        picture = {'src': href, 'srcset': '', 'width': size[0] if size else None,
-                   'height': size[1] if size else None}
-        if narrow_px and size and size[0] > narrow_px:
-            small = _drawn_size(resolved, narrow_px, narrow_px)
-            narrow = dest.with_name(f'{dest.stem}-{narrow_px}{dest.suffix}')
-            if small and self._derive(resolved, narrow, narrow_px):
-                picture['srcset'] = (f'{_rel_href(narrow, page_dir)} {small[0]}w, '
-                                     f'{href} {size[0]}w')
+        picture = {'src': _rel_href(dest, page_dir), 'width': size[0] if size else None,
+                   'height': size[1] if size else None, 'phone': None}
+        original = _drawn_size(resolved, 1 << 30, 1 << 30) if phone and size else None
+        small = _hero_phone_size(original) if original else None
+        if small:
+            edge = max(small)
+            copy = dest.with_name(f'{dest.stem}-{edge}{dest.suffix}')
+            if self._derive(resolved, copy, edge):
+                picture['phone'] = {'src': _rel_href(copy, page_dir), 'width': small[0],
+                                    'height': small[1],
+                                    'media': f'(max-width: {_HERO_PHONE_MAX_CSS}px)'}
         return picture
 
     def _render_embed(self, target: str, caption: str, page_dir: Path, *,
@@ -22065,7 +22115,7 @@ class _SiteBuilder:
         if hero_ref:
             hero_image = self._web_picture(hero_ref, page_dir, 'hero',
                                            use='the homepage banner (site: hero)',
-                                           narrow_px=_HERO_NARROW_PX)
+                                           phone=True)
             if not hero_image:
                 self.messages.append(
                     f'WARNING: site.hero {hero_ref!r} matched no publishable photo; using the default banner.')

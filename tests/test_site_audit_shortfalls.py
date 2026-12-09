@@ -470,7 +470,7 @@ class OneLinePerEventTests(unittest.TestCase):
     def test_the_ways_a_record_writes_his_name(self):
         key = site._set_aside_opening_name('Thomas Hartley born about 1840', self.NAMES)[0]
         for written in ('Thomas E. Hartley', 'Thomas Edward Hartley', 'T. E. Hartley', 'Thomas E Hartley',
-                        'thomas hartley'):
+                        'T. Hartley'):
             with self.subTest(written):
                 aside = site._set_aside_opening_name(f'{written} born about 1840', self.NAMES)
                 self.assertEqual(aside[0], key)
@@ -478,9 +478,27 @@ class OneLinePerEventTests(unittest.TestCase):
         # Not his recorded name, or not where the sentence opens: left as written.
         for value in ('Edward Hartley born about 1840', 'Hartley born about 1840',
                       'Tom Hartley born about 1840', 'Thomas Cole born about 1840',
-                      'Born to Thomas Hartley about 1840', '<a href="x">Thomas Hartley</a> born'):
+                      'Born to Thomas Hartley about 1840', '<a href="x">Thomas Hartley</a> born',
+                      'thomas hartley born about 1840', 'Thomas Thomas Hartley born',
+                      'Thomas e. Hartley born'):
             with self.subTest(value):
                 self.assertIsNone(site._set_aside_opening_name(value, self.NAMES))
+
+    def test_a_word_after_the_name_stays_in_the_sentence(self):
+        # The name is one name, ending at its first surname: a trade, a
+        # township or a second spelling after it is the record's own word.
+        pairs = (
+            ({'p-aaaaaaaaaa': ['John Mason']}, 'John Mason mason in Leeds', 'John Mason in Leeds'),
+            ({'p-aaaaaaaaaa': ['William Baker']}, 'William Baker baker at Leeds', 'William Baker at Leeds'),
+            (self.NAMES, 'Thomas Hartley Hartley township', 'Thomas Hartley township'),
+            (self.NAMES, 'Thomas Hartley T Hartley born', 'Thomas Hartley born'),
+        )
+        for names, one, other in pairs:
+            with self.subTest(one):
+                a = site._set_aside_opening_name(one, names)
+                b = site._set_aside_opening_name(other, names)
+                self.assertIsNotNone(b)
+                self.assertNotEqual(a and a[0], b[0])
 
     def test_a_name_two_of_the_lines_people_share_is_left_as_written(self):
         two = {**self.NAMES, 'p-075114a0f8': ['Thomas Hartley']}
@@ -625,6 +643,13 @@ class OneLinePerEventPageTests(base._Base):
         self.assertEqual(len(lines), 1)
         self.assertEqual(self.numbers(lines[0]), ['1', '2'])
         self.assertIn('Thomas Hartley born about 1840', lines[0])
+
+    def test_the_merged_line_shows_his_name_as_the_page_title_gives_it(self):
+        lines = self.two_births('Thomas Hartley born about 1840 in New York',
+                                'Thomas Edward Hartley born about 1840 in New York')
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(self.numbers(lines[0]), ['1', '2'])
+        self.assertIn('Thomas Edward Hartley born about 1840', lines[0])
 
     def test_the_owners_preview_keeps_a_line_per_record(self):
         self.two_births('Thomas Hartley born about 1840 in New York',
