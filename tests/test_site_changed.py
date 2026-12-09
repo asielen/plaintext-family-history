@@ -681,14 +681,41 @@ class TestChangedBuildKinship(_ArchiveCase):
     """A census household table says how each person in it is related to the
     home person; the other source pages say only the part a person plays."""
 
+    def prepare_archive(self) -> None:
+        text = """---
+id: s-ce19200001
+title: 1965 census, Bradford household
+source_type: census
+source_date: 1965
+source_class: original
+citation: A made-up census page.
+people:
+  - "[[p-2b3c4d5e6f|James Robert Bradford]]"
+---
+
+## Claims
+```yaml
+```
+
+## Household
+```yaml
+columns: [Name, Relation]
+rows:
+  - person: "[[p-2b3c4d5e6f|James Robert Bradford]]"
+    answers: ["Bradford, James", Son]
+```
+"""
+        path = self.root / 'sources' / 'census' / '1965-census-bradford-household_s-ce19200001.md'
+        path.write_text(text, encoding='utf-8', newline='\n')
+
     def test_family_tie_rejected(self) -> None:
         """Every person page is rebuilt; the source pages that print a
-        changed relationship (here the household table of the 1880 census,
-        `s-4f5f215e60`)
+        changed relationship (here the household table of a 1965 census,
+        `s-ce19200001`)
         are noted for the next full build, which brings them up to date."""
         self.edit('sources/other/hartley-family-notes_s-fa1234567b.md',
-                  '    - "[[p-8h9jkambne|Harriet Frances Webb]]"\n  status: accepted',
-                  '    - "[[p-8h9jkambne|Harriet Frances Webb]]"\n  status: rejected')
+                  '    - "[[p-cd795c61e0|Margaret A. Cole]]"\n  status: accepted',
+                  '    - "[[p-cd795c61e0|Margaret A. Cole]]"\n  status: rejected')
         result = self.changed_build()
         self.assert_targeted(result)
         self.assertTrue({f'p:{p}' for p in ('p-de957bcda1', 'p-2b3c4d5e6f')}
@@ -699,9 +726,11 @@ class TestChangedBuildKinship(_ArchiveCase):
         self.assert_matches_full_but_pending()
         want = full_build_files(site, self.root, self.out)
         got = site_files(self.out)
-        # The census household table prints how each person is related to
-        # the home person, so its page keeps the old wording until a full build.
-        self.assertNotEqual(got['sources/s-4f5f215e60.html'], want['sources/s-4f5f215e60.html'])
+        # A census household table prints how each person is related to the
+        # home person, so the 1965 census (naming James, whose words changed,
+        # and none of the changed record's people) keeps the old wording
+        # until a full build.
+        self.assertNotEqual(got['sources/s-ce19200001.html'], want['sources/s-ce19200001.html'])
         self.assertEqual([k for k in got if k.startswith('persons/') and got[k] != want[k]], [])
         self.full_build()
         self.assert_matches_full()
@@ -716,24 +745,18 @@ class TestChangedBuildRelatedSources(_ArchiveCase):
     HUNTERS = 'sources/newspaper/1883-hunters-return-fairview_s-ge9ac9h64p.md'
     SID = 's-ge9ac9h64p'
 
-    def order(self) -> list[str]:
-        import sqlite3
-        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
-        try:
-            return [r[0] for r in conn.execute(
-                'SELECT id FROM sources WHERE date_min IS NOT NULL ORDER BY date_min, id')]
-        finally:
-            conn.close()
+    def steps(self) -> set[str]:
+        """The records the changed one's own page links to, before and after."""
+        page = (self.out / 'sources' / f'{self.SID}.html').read_text(encoding='utf-8')
+        return set(re.findall(r'rel="(?:prev|next)" href="(s-[0-9a-z]+)\.html"', page))
 
     def test_a_moved_record_rebuilds_its_old_and_new_neighbours_only(self) -> None:
-        before = self.order()
-        at = before.index(self.SID)
-        old = {before[at - 1], before[(at + 1) % len(before)]}
+        old = self.steps()
+        self.assertTrue(old)
         self.edit(self.HUNTERS, "source_date: '1883-12-20'", "source_date: '1960-01-01'")
         result = self.changed_build()
-        after = self.order()
-        i = after.index(self.SID)
-        new = {after[i - 1]} | ({after[i + 1]} if i + 1 < len(after) else set())
+        new = self.steps()
+        self.assertNotEqual(old, new)
         for sid in old | new | {self.SID}:
             self.assertIn(f's:{sid}', result['rebuilt'])
         self.assert_matches_full_but_pending_or_exact()
