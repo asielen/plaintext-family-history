@@ -19856,6 +19856,12 @@ class _SiteBuilder:
 
     # - where the records differ -
 
+    def _differ_row(self, pid: str, page_dir: Path) -> dict | None:
+        """The person's row for "Where the records differ": the same row as a list's,
+        without the years, so the page names no one answer to the question it asks."""
+        row = self._person_row(pid, page_dir)
+        return {**row, 'years': ''} if row else row
+
     def _records_differ(self) -> list[dict]:
         """Every key fact whose records still disagree, grouped by person,
         for records-differ.html, so a relative can see where help is needed.
@@ -19916,7 +19922,10 @@ class _SiteBuilder:
             if facts:
                 people.append(((fold_accents(name).lower(), pid), {
                     'person_html': self._markup(self._person_link(pid, page_dir)),
-                    'name': name, 'row': self._person_row(pid, page_dir),
+                    'name': name,
+                    # No years on this row: the years are one of the answers in dispute,
+                    # and the page never says which one the person's page shows.
+                    'row': self._differ_row(pid, page_dir),
                     # "Tell me what you know" about this person, by email.
                     'contribute_href': (contribution_mailto(self.contact_email, name, pid)
                                         if self.contact_email and not self.linked else None),

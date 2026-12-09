@@ -83,7 +83,15 @@ class RecordsDifferPageTests(base._Base):
         self.differ()
         self.build()
         html = self.page()
-        self.assertLess(html.index('>1838</span>'), html.index('>3 March 1840</span>'))
+        self.assertLess(html.index('>1838</p>'), html.index('>3 March 1840</p>'))
+
+    def test_the_person_row_does_not_say_which_year_the_page_picks(self):
+        # The years are one of the answers in dispute; the row names none.
+        self.differ()
+        self.build()
+        html = self.page()
+        self.assertNotIn('born 3 March 1840', html)
+        self.assertNotIn('born 1838', html)
 
     def test_the_menu_links_the_page_beside_questions(self):
         self.differ()
