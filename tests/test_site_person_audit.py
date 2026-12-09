@@ -269,6 +269,67 @@ class BuiltProbeTests(_Base):
         self.assertEqual(dict(_facts(self._read(f'persons/{self.P}.html')))['Lived in'],
                          'Easton → Fairview')
 
+    def test_a_job_in_another_town_is_not_a_home(self):
+        # Delta audit S1, the homes probe: censuses at Fairview in 1870 and
+        # 1880 with a Topeka job between. One Fairview stay, the job inside
+        # it saying "Topeka" itself, and Topeka not under Lived in.
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        self._seed_claim('c-0000000001', 's-1111111111', 'census', 'Living in Fairview',
+                         date_edtf='1870', place_text='Fairview', persons=(self.P,))
+        self._seed_claim('c-0000000002', 's-1111111111', 'occupation',
+                         'Clerk at the Topeka land office', date_edtf='1875',
+                         place_text='Topeka', persons=(self.P,))
+        self._seed_claim('c-0000000003', 's-1111111111', 'occupation', 'Clerk',
+                         date_edtf='1876', persons=(self.P,))
+        self._seed_claim('c-0000000004', 's-1111111111', 'census', 'Living in Fairview',
+                         date_edtf='1880', place_text='Fairview', persons=(self.P,))
+        # A second year at the Topeka office: records over more than one
+        # year still do not make a home.
+        self._seed_claim('c-0000000005', 's-1111111111', 'occupation',
+                         'Clerk at the Topeka land office', date_edtf='1877',
+                         place_text='Topeka', persons=(self.P,))
+        self._run(linked=False)
+        page = self._read(f'persons/{self.P}.html')
+        self.assertEqual(dict(_facts(page))['Lived in'], 'Fairview')
+        boxes = [(p, lines) for p, lines in _boxes(page) if p]
+        self.assertEqual(len(boxes), 1, boxes)
+        place, lines = boxes[0]
+        self.assertTrue(place.startswith('Fairview') and '1870 to 80' in place, place)
+        # The jobs inside the stay; the census lines are the box itself.
+        self.assertEqual(lines, ['1875 Clerk at the Topeka land office', '1876 Clerk',
+                                 '1877 Clerk at the Topeka land office'], boxes)
+        self.assertFalse([p for p, _l in _boxes(page) if not p], _boxes(page))
+
+    def test_a_job_line_away_says_its_own_town(self):
+        self._seed_person(self.P, 'Thomas Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Records', source_type='other', people=(self.P,))
+        for n, year in ((1, '1870'), (3, '1880')):
+            self._seed_claim(f'c-000000000{n}', 's-1111111111', 'census', 'Living in Fairview',
+                             date_edtf=year, place_text='Fairview', persons=(self.P,))
+        self._seed_claim('c-0000000002', 's-1111111111', 'occupation', 'Clerk',
+                         date_edtf='1875', place_text='Topeka', persons=(self.P,))
+        self._run(linked=False)
+        boxes = [(p, lines) for p, lines in _boxes(self._read(f'persons/{self.P}.html')) if p]
+        self.assertEqual(len(boxes), 1, boxes)
+        self.assertTrue(any('Topeka' in x for x in boxes[0][1]), boxes)
+
+
+
+class PrintRuleTests(unittest.TestCase):
+    """Delta audit S2: on paper, lines outside every stay keep a mark of
+    their own, so they never read as lines of the box printed above."""
+
+    def test_lines_outside_a_stay_keep_a_rule_on_paper(self):
+        css = (Path(__file__).resolve().parents[1] / 'design' / 'styles.css').read_text(
+            encoding='utf-8')
+        # The print block that lays the timeline out flat.
+        block = css[css.index('.life-tl { display: block; }'):]
+        block = block[:block.index('\n}')]
+        self.assertNotRegex(block, r'\.tl-place-none\s*\{[^}]*display:\s*none')
+        rule = re.search(r'\.tl-place\.tl-place-none\s*\{([^}]*)\}', block)
+        self.assertIsNotNone(rule, block)
+        self.assertIn('border-top', rule.group(1))
 
 
 class OwnWordsTests(unittest.TestCase):
@@ -299,6 +360,61 @@ class OwnWordsTests(unittest.TestCase):
     def test_an_escaped_character_at_the_end_keeps_its_semicolon(self):
         self.assertEqual(self.strip('Lived in Fairview &amp; &lt;i&gt;', '1880'),
                          'Lived in Fairview &amp; &lt;i&gt;')
+
+    # Delta audit M1: the date goes only as a whole phrase at the start,
+    # straight after the verb, or at the end; never out of the middle of
+    # the sentence or out of a word such as a plot number.
+    def test_a_leading_date_phrase_goes_whole(self):
+        self.assertEqual(self.strip('In 1871 Thomas Hartley moved to Kansas', '1871'),
+                         'Moved to Kansas')
+
+    def test_a_plot_number_keeps_its_year(self):
+        self.assertEqual(self.strip('Thomas Hartley was buried 1941 in plot 1941-B', '1941'),
+                         'Buried in plot 1941-B')
+
+    def test_an_ordinal_date_stays_whole(self):
+        self.assertEqual(self.strip('Thomas Hartley died on the 4th of July, 1941', '1941-07-04'),
+                         'Died on the 4th of July, 1941')
+
+    def test_a_year_in_the_middle_stays(self):
+        text = 'Worked at the 1860 job with a long description of the work'
+        self.assertEqual(self.strip(text, '1860'), text)
+
+    def test_a_trailing_date_goes(self):
+        self.assertEqual(self.strip('Thomas Hartley moved to Kansas in 1871', '1871'),
+                         'Moved to Kansas')
+        self.assertEqual(self.strip('BA History, Kansas State University, 1977', '1977'),
+                         'BA History, Kansas State University')
+
+
+class PlaceWordTests(unittest.TestCase):
+    """Delta audit M2: "in" or "at" before a place."""
+
+    @staticmethod
+    def builder(meta=None):
+        b = site._SiteBuilder.__new__(site._SiteBuilder)
+        b.place_meta = dict(meta or {})
+        b.place_names = {k: v['name'] for k, v in b.place_meta.items()}
+        b._shared_place = lambda t, i: (t, i)
+        b._place_label = lambda t, i: t or b.place_names.get(i, '')
+        return b
+
+    def test_the_written_kind_decides_first(self):
+        b = self.builder({'l-1111111111': {'kind': 'city', 'name': 'St. Louis'},
+                          'l-2222222222': {'kind': 'county', 'name': 'Hall County'},
+                          'l-3333333333': {'kind': 'cemetery', 'name': 'Oak Hill'}})
+        self.assertEqual(b._place_prep('l-1111111111', 'St. Louis, Missouri'), 'in')
+        self.assertEqual(b._place_prep('l-2222222222', 'Hall County, Nebraska'), 'in')
+        self.assertEqual(b._place_prep('l-3333333333', 'Oak Hill'), 'at')
+
+    def test_names_that_are_towns_take_in(self):
+        b = self.builder()
+        for name in ('St. Louis', 'Saint Paul', 'Hall County', 'Orleans Parish',
+                     'Union Township', 'Mill Valley', 'Church Point'):
+            self.assertEqual(b._place_prep(None, name), 'in', name)
+        for name in ('Fairview Cemetery', "St. Mark's Church", 'Mercy Hospital',
+                     'Hartley Farm', '214 North 5th Street'):
+            self.assertEqual(b._place_prep(None, name), 'at', name)
 
 
 class PlaceWordsTests(unittest.TestCase):
@@ -350,10 +466,11 @@ class PlaceWordsTests(unittest.TestCase):
                    {'year': 1905, 'n': 3, 'place_key': 'f'}]
         self.assertEqual(self._boxes(entries, spans), [([1, 2, 3], 1871, 1905)])
 
-    def test_a_line_at_another_place_keeps_two_stays_apart(self):
-        # (a) James: the 1977 Manhattan degree between Fairview in 1955 and
-        # 1978 to 2012 sits outside, and the Fairview funeral after the
-        # Topeka death sits outside the Topeka box.
+    def test_a_line_away_from_home_does_not_split_a_stay(self):
+        # Delta audit S1, (a): James's 1977 Manhattan degree between
+        # Fairview in 1955 and 1978 to 2012 is not a home, so it does not
+        # split Fairview; it sits inside, saying "in Manhattan" itself. The
+        # Fairview funeral after the Topeka death still sits outside.
         spans = [{'key': 'f', 'lo': 1955, 'hi': 1955}, {'key': 'f', 'lo': 1978, 'hi': 2012},
                  {'key': 't', 'lo': 2015, 'hi': 2015}]
         entries = [{'year': 1955, 'n': 1, 'place_key': 'f'},
@@ -362,8 +479,16 @@ class PlaceWordsTests(unittest.TestCase):
                    {'year': 2015, 'n': 4, 'place_key': 't'},
                    {'year': 2015, 'n': 5, 'place_key': 'f'}]
         self.assertEqual(self._boxes(entries, spans),
-                         [([1], 1955, 1955), ([2], None, None), ([3], 1978, 2012),
-                          ([4], 2015, 2015), ([5], None, None)])
+                         [([1, 2, 3], 1955, 2012), ([4], 2015, 2015), ([5], None, None)])
+
+    def test_another_home_between_keeps_two_stays_apart(self):
+        spans = [{'key': 'f', 'lo': 1955, 'hi': 1955}, {'key': 't', 'lo': 1965, 'hi': 1965},
+                 {'key': 'f', 'lo': 1978, 'hi': 2012}]
+        entries = [{'year': 1955, 'n': 1, 'place_key': 'f'},
+                   {'year': 1965, 'n': 2, 'place_key': 't'},
+                   {'year': 1990, 'n': 3, 'place_key': 'f'}]
+        self.assertEqual(self._boxes(entries, spans),
+                         [([1], 1955, 1955), ([2], 1965, 1965), ([3], 1978, 2012)])
 
 if __name__ == '__main__':
     unittest.main()

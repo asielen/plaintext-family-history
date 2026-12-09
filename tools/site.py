@@ -6256,10 +6256,14 @@ def tie_line_html(word: str, others, *, joiner: str = ' of ', company=()) -> str
 
 
 # A place name that reads as an address or a building ("214 N 5th St",
-# "Fairview Cemetery"): "buried at", not "buried in".
+# "Fairview Cemetery", "St. Mark's Church"): "buried at", not "buried in".
+# Only a street number or a building word as the LAST word counts, so a
+# town named for one ("Mill Valley", "Church Point", "St. Louis", "Hall
+# County") reads "in". When in doubt, "in".
 _AT_PLACE_NAME_RE = re.compile(
-    r'^\s*\d|\b(?:cemetery|churchyard|church|chapel|farm|street|st|lane|ln|road|rd|avenue|'
-    r'ave|hospital|house|home|hall|school|mill|ranch|plantation|asylum)\b', re.IGNORECASE)
+    r"^\s*\d|\b(?:cemetery|graveyard|churchyard|church|chapel|cathedral|farm|homestead|"
+    r"street|st|lane|ln|road|rd|avenue|ave|hospital|house|home|hall|school|mill|ranch|"
+    r"plantation|asylum)(?:'s)?\.?\s*$", re.IGNORECASE)
 
 
 # Words a record's sentence may hold that the short line already says (its
@@ -6434,10 +6438,11 @@ def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> 
       census naming her parents, a lodge roster, a week's hunting trip),
       sits in the box of the home whose years hold it, and outside every
       box when none does (a degree taken between two stays at home).
-    - Two stays at one home with a line between them that has no place
-      (or is at that home), and no other home or line at another place in
-      the years between, are one box over both. With nothing between, the
-      span rule's gap stands: two stays, two boxes.
+    - Two stays at one home with a line between them, and no other home in
+      the years between, are one box over both: a line with no place, at
+      that home, or at a place that is not a home (a job in another town,
+      a degree), which reads as away by its own place words. With nothing
+      between, the span rule's gap stands: two stays, two boxes.
     - No box is ever drawn empty: a home no line falls in is a plain line
       in its place in time, from `home_line(span)` (an entry with a
       `year`, or None to leave it off), and stays under Lived in.
@@ -6450,15 +6455,18 @@ def timeline_periods(entries: list[dict], spans: list[dict], home_line=None) -> 
     dated = [e for e in entries if e.get('year') is not None]
     if not spans:
         return [{'span': None, 'lo': None, 'hi': None, 'entries': dated}] if dated else []
-    # One box over two stays at one home that nothing else comes between.
+    # One box over two stays at one home that no other home comes between,
+    # when a line does: one with no place, at that home, or at a place
+    # that is not a home (a job in another town stays outside by its own
+    # place words, inside the stay).
+    span_keys = {s['key'] for s in spans}
     homes: list[dict] = []
     for s in spans:
         last = homes[-1] if homes else None
         if (last is not None and last['key'] == s['key'] and not any(
-                e.get('place_key') is not None and e.get('place_key') != s['key']
+                e.get('place_key') in span_keys and e.get('place_key') != s['key']
                 and last['hi'] < e['year'] < s['lo'] for e in dated)
-                and any(e.get('place_key') in (None, s['key'])
-                        and last['hi'] < e['year'] < s['lo'] for e in dated)):
+                and any(last['hi'] < e['year'] < s['lo'] for e in dated)):
             homes[-1] = dict(last, hi=max(last['hi'], s['hi']))
             continue
         homes.append(dict(s))
@@ -6583,6 +6591,11 @@ def _set_aside_opening_name(text: str, names_by_person: dict[str, list[str]]
     return f'\x00{pid}\x00' + text[end:], pid, text[start:end]
 
 
+# The records that say where a person lived, and so open a stay in the
+# place strip and Lived in (TOOLING §12): a job or an event elsewhere is a
+# line away from home, never a home.
+_HOME_CLAIM_TYPES = frozenset(('residence', 'census', 'birth', 'death'))
+
 # The roles a marriage record gives one of the couple.
 _SPOUSE_ROLES = frozenset(('', 'subject', 'spouse', 'bride', 'groom', 'husband', 'wife'))
 
@@ -6596,7 +6609,9 @@ def _own_date_re(date_edtf) -> re.Pattern | None:
     1948", "March 2, 1948", "Feb/Mar 1871", "1977", with a comma or "on"/"in"
     before it. Only as exactly as the line's date says it: a line dated
     1899 takes a bare "1899" off, never "9 September 1899", whose day the
-    line does not show."""
+    line does not show. Only as a whole token: never the "1941" of "plot
+    1941-B". The pattern is the date alone; `_cut_own_date` says where in
+    a sentence it may go."""
     raw = str(date_edtf or '')
     years = sorted(set(re.findall(r'\d{4}', raw)))
     if not years:
@@ -6616,7 +6631,7 @@ def _own_date_re(date_edtf) -> re.Pattern | None:
     # 1840" or "circa 1840" says the same and goes with it.
     if '~' in raw:
         lead = r'(?:(?:about|abt\.?|circa|ca\.|c\.|around)\s+)?' + lead
-    return re.compile(rf'(?:,\s*|\s+(?:on|in|of)\s+|\s+)?\b{lead}(?:{year})\b(?!\s*(?:census|roster))',
+    return re.compile(rf'(?<![\w-]){lead}(?:{year})(?![\w-])(?!\s*(?:census|roster))',
                       re.IGNORECASE)
 
 
@@ -6627,19 +6642,52 @@ _DATE_QUALIFIER_BEFORE_RE = re.compile(
     r'and|or|to|through|than)\s*$', re.IGNORECASE)
 
 
-def _strip_own_date(seg: str, pattern: re.Pattern) -> str:
-    """`seg` with the line's own date taken out wherever the record does not
-    qualify it."""
-    def drop(m: re.Match) -> str:
-        before = seg[:m.start()]
-        if _DATE_QUALIFIER_BEFORE_RE.search(before):
-            return m.group()
-        # The rest of a fuller date than the line shows ("5 July" before
-        # 1891 on a line dated 1891): the whole date stays.
-        if re.search(rf'(?:\b{_MONTH_WORD}\.?|\b\d{{1,2}}),?\s*$', before, re.IGNORECASE):
-            return m.group()
-        return ''
-    return pattern.sub(drop, seg)
+# A sentence cut off at one of these words is not a clean clause ("Moved
+# to Kansas in"), so the date that followed stays.
+_DANGLING_END_RE = re.compile(
+    r'\b(?:in|on|of|at|the|a|an|and|or|to|by|from|for|with|during)\s*$', re.IGNORECASE)
+
+
+def _cut_own_date(text: str, pattern: re.Pattern, where: str) -> str:
+    """`text` without the line's own date as one whole phrase at one place:
+    `lead` ("In 1871 Thomas Hartley moved ..."), `verb` straight after the
+    first word ("died 2 March 1948 at her home") or `tail` ("... to Kansas
+    in 1871"). Never out of the middle of a sentence, a link, brackets or
+    a fuller or qualified date ("before 1900", "the 4th of July, 1941"),
+    and never when what is left would not read as a clause: then the
+    sentence keeps its date."""
+    core = pattern.pattern
+    if where == 'lead':
+        rx = rf'^\s*(?:(?:in|on)\s+)?(?P<d>{core})\s*,?\s+(?=\S)'
+    elif where == 'verb':
+        rx = rf'^(?P<v>[A-Za-z]+)\s+(?:(?:in|on)\s+)?(?P<d>{core})\s*,?\s+(?=\S)'
+    else:
+        rx = rf'(?:,\s*|\s+(?:on|in|of)\s+|\s+)(?P<d>{core})\s*\.?\s*$'
+    m = re.search(rx, text, re.IGNORECASE)
+    if m is None:
+        return text
+    before = text[:m.start('d')]
+    if _DATE_QUALIFIER_BEFORE_RE.search(before):
+        return text
+    # The rest of a fuller date than the line shows ("5 July" before 1891
+    # on a line dated 1891, "the 4th of July,"): the whole date stays.
+    if re.search(rf'(?:\b{_MONTH_WORD}|\b\d{{1,2}}(?:st|nd|rd|th)?(?:\s+of)?|\bthe),?\s*$',
+                 before, re.IGNORECASE):
+        return text
+    if before.count('(') > before.count(')'):
+        return text
+    if len(re.findall(r'<a\b', before)) > len(re.findall(r'</a>', before)):
+        return text
+    if where == 'lead':
+        new = text[m.end():]
+    elif where == 'verb':
+        new = m.group('v') + ' ' + text[m.end():]
+    else:
+        new = text[:m.start()]
+    plain = re.sub(r'<[^>]+>', '', new).strip(' ,;:.')
+    if not plain or _DANGLING_END_RE.search(plain):
+        return text
+    return new
 
 
 def strip_own_words(text: str, names, date_edtf) -> str:
@@ -6652,8 +6700,13 @@ def strip_own_words(text: str, names, date_edtf) -> str:
     1948 at her home" reads "died at her home"), then with a capital first
     letter. A date inside brackets ("(1882 roster)") is the record's name
     for itself and stays. `text` is HTML; a link's words are never cut. A
-    sentence that would be left with nothing keeps its words."""
+    sentence that would be left with nothing keeps its words. The date
+    goes only as a whole phrase at the start, straight after the verb or
+    at the end (`_cut_own_date`)."""
     original = text
+    pattern = _own_date_re(date_edtf)
+    if pattern is not None:
+        text = _cut_own_date(text, pattern, 'lead')
     lead = _TITLE_LEAD_RE.match(text)
     body = text[lead.end():] if lead else text
     end = _opening_name(body, list(names))
@@ -6671,24 +6724,9 @@ def strip_own_words(text: str, names, date_edtf) -> str:
             # "was enslaved by", "was born": the line reads verb first.
             text = re.sub(r'^(?:was|were)\s+(?=(?:\w+ed|born|buried|sold|held|taken|known)\b)',
                           '', text, flags=re.IGNORECASE)
-    pattern = _own_date_re(date_edtf)
     if pattern is not None:
-        parts = re.split(r'(<a\b.*?</a>|<[^>]+>)', text, flags=re.S)
-        depth = 0
-        for i, part in enumerate(parts):
-            if i % 2:
-                continue
-            out, last = [], 0
-            for m in re.finditer(r'[()]', part):
-                seg = part[last:m.start()]
-                out.append(_strip_own_date(seg, pattern) if depth == 0 else seg)
-                out.append(m.group())
-                depth = max(0, depth + (1 if m.group() == '(' else -1))
-                last = m.end()
-            seg = part[last:]
-            out.append(_strip_own_date(seg, pattern) if depth == 0 else seg)
-            parts[i] = ''.join(out)
-        text = ''.join(parts)
+        text = _cut_own_date(text, pattern, 'verb')
+        text = _cut_own_date(text, pattern, 'tail')
         text = re.sub(r'\s+([,.;])', r'\1', text)
         text = re.sub(r',\s*,', ',', text)
         # Loose punctuation at either end, never the ";" that closes an
@@ -14916,33 +14954,37 @@ class _SiteBuilder:
         farm); "in" for a town, a county or a country: "Buried at Maywood
         Cemetery", "Born in New York". An unregistered place is judged by
         its first part as written. Judged on the place this build shows, so
-        a private house shown as its town reads "in" the town."""
-        # A record naming a cemetery or a church inside a registered town
-        # reads "at" that place, which is the name the line shows.
-        if place_id and place_text:
-            _, short = self._place_short_words(place_text, place_id)
-            if _AT_PLACE_NAME_RE.search(short):
-                return 'at'
+        a private house shown as its town reads "in" the town. A written
+        registry kind decides before any name test."""
+        _, short = self._place_short_words(place_text, place_id)
         place_text, place_id = self._shared_place(place_text, place_id)
         meta = self.place_meta.get(normalize_id(str(place_id))) if place_id else None
-        if meta is None:
-            return 'at' if _AT_PLACE_NAME_RE.search(str(place_text or '').split(',')[0]) else 'in'
+        reg_short = ''
+        if meta is not None:
+            try:
+                reg_short = str(meta['name'] or '').split(',')[0].strip()
+            except (IndexError, KeyError):
+                reg_short = ''
+        if meta is None or (short and reg_short and short != reg_short):
+            # Unregistered, or a record naming somewhere inside its
+            # registered town ("Fairview Cemetery" in Fairview): the line
+            # shows those words, so they decide.
+            return 'at' if _AT_PLACE_NAME_RE.search(short) else 'in'
         try:
             kind = str(meta['kind'] or '').strip().lower()
         except (IndexError, KeyError):
             kind = ''
-        if kind in ('town', 'city', 'village', 'county', 'state', 'country', 'region',
-                    'parish', 'township', 'district', 'province'):
-            return 'in'
-        if kind:
+        # The SPEC §12 kinds that name one building or plot read "at"; a
+        # town, a county, a neighborhood, a park or an owner's own word
+        # reads "in", the safer of the two.
+        if kind in ('address', 'farm', 'cemetery', 'church', 'school', 'hospital',
+                    'institution', 'military', 'station', 'business'):
             return 'at'
+        if kind:
+            return 'in'
         # No kind written: a town inside a county is still "in"; a name
         # that reads as an address or a building is "at".
-        try:
-            name = str(meta['name'] or '')
-        except (IndexError, KeyError):
-            name = ''
-        return 'at' if _AT_PLACE_NAME_RE.search(name) else 'in'
+        return 'at' if _AT_PLACE_NAME_RE.search(reg_short) else 'in'
 
     def _person_sex(self, pid: str) -> str:
         row = self.person_meta.get(pid)
@@ -15250,11 +15292,11 @@ class _SiteBuilder:
         it off, so the house's page can draw who lived at the house.
 
         With `homes` (the person page's strip and its Lived in fact) only
-        the places the person lived count: a residence, a census, their
-        birth and their death, and a place whose other records run over more
-        than one year (an occupation from 1978 to 2012). A week's hunting
-        trip, a degree or a wedding alone is not a home, and a burial or
-        cremation never is.
+        the records of where the person lived count: a residence, a census,
+        their birth and their death. A job in another town, a week's
+        hunting trip, a degree or a wedding is not a home, however many
+        years its records run over, and neither splits a stay; a burial or
+        cremation never is a home.
 
         Returns [{'key', 'label' ((text, l-id)), 'lo', 'hi', 'count'}];
         `key` is the l-id when the place is registered. Memoized per build."""
@@ -15277,7 +15319,7 @@ class _SiteBuilder:
             if not self.linked and (normalize_id(str(r['id'])) in self.restricted_claims
                                     or self._source_hard_restricted(r['source_id'])):
                 continue
-            if homes and r['type'] in ('burial', 'cremation'):
+            if homes and r['type'] not in _HOME_CLAIM_TYPES:
                 continue
             if r['type'] in _VITAL_LABELS or r['type'] == 'divorce':
                 if not claim_is_own_vital(self.conn, pid, r['id'], r['type'],
@@ -15303,20 +15345,7 @@ class _SiteBuilder:
             key = lid or ' '.join(str(text).lower().split())
             marks.append({'key': key, 'lo': years[0], 'hi': years[1],
                           'when': r['date_min'] or '',
-                          'home': r['type'] in ('residence', 'census', 'birth', 'death'),
                           'label': (None if lid != r['place_id'] else text, lid)})
-        if homes:
-            # A place counts when a record there is a home, or its records
-            # there run over more than one year.
-            keep = set()
-            for k in {m['key'] for m in marks}:
-                here = [m for m in marks if m['key'] == k]
-                if (any(m['home'] for m in here)
-                        or max(m['hi'] for m in here) > min(m['lo'] for m in here)):
-                    keep.add(k)
-            marks = [m for m in marks if m['key'] in keep]
-        for m in marks:
-            m.pop('home', None)
         spans = place_spans(marks)
         self._place_spans_cache[memo_key] = spans
         return spans

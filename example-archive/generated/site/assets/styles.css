@@ -1593,7 +1593,8 @@ main select:focus { border-bottom-color: var(--ink); }
   .tl-place { writing-mode: horizontal-tb; transform: none; min-height: 0; border: 0;
               padding: 0; margin: var(--space-3) 0 0; text-align: left; font-weight: 700;
               break-after: avoid; }
-  .tl-place-none { display: none; }
+  .life-tl > .tl-place.tl-place-none { height: 0; width: 6rem; min-height: 0;
+                                       border: 0; border-top: 1px solid var(--rule); }
   ul.tl li { break-inside: avoid; }
   .who-axis { break-after: avoid; }
   .who-row { break-inside: avoid; }

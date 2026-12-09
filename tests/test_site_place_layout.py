@@ -160,10 +160,11 @@ class SharedFairviewTests(unittest.TestCase):
             r'<span class="tl-place-years">(.*?)</span>', self.thomas, re.S)
             if _text(place) == 'Fairview']
         self.assertTrue(at_fairview)
-        # His page draws one stay, 1871 to 85 (the 1883 hunting trip is
-        # inside it); the place page marks his records here, "1871 to 80,
-        # 1885", the hunt elsewhere between. Both run from 1871 to 1885.
-        self.assertEqual(at_fairview, ['1871 to 85'])
+        # His page draws one stay from his first home record here, the
+        # 1880 census, to 1885 (the 1883 hunting trip is inside it; the 1871
+        # wedding is not a home record). The place page marks every record
+        # here, "1871 to 80, 1885". Both end in 1885.
+        self.assertEqual(at_fairview, ['1880 to 85'])
         row = _row_of(self.page, 'Thomas Edward Hartley')
         self.assertTrue(row.startswith('Thomas Edward Hartley 1871 to 80, 1885'), row)
 

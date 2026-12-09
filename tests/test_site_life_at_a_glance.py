@@ -58,13 +58,15 @@ class LifeAtAGlanceTests(_Base):
         self.assertIn('Elected Clerk of the District Court', timeline)
         # Two Madison records five years apart: one stay, with no line of
         # its own, so one plain line in its place in time, never an empty
-        # box. Fairview 1874 and 1880: one box, round the clerk's line.
+        # box. Fairview opens with the 1880 residence; the 1874 clerk's
+        # job there is not a home record, so it stands before the box.
         self.assertIn('1860 to 65</span><span class="tl-what">Living in Madison', timeline)
         self.assertEqual(timeline.count('Living in Madison'), 1)
         self.assertLess(timeline.index('Living in Madison'), timeline.index('Elected Clerk'))
         strip = self._strip(page)
         self.assertNotIn('Madison', strip)
-        self.assertIn('1874 to 80', strip)
+        self.assertIn('>1880<', strip)
+        self.assertNotIn('1874', strip)
         self.assertIn('Life at a glance</h2>', page)
 
     def test_a_census_still_places_the_person_for_place_history(self):
