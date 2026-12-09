@@ -194,15 +194,22 @@
     attrs           more attributes for the link: {'data-f-person': ...,
                     'data-text': ...} for a list already in the page
     strip           True for a tile in a page's photo strip (ul.pcards
-                    .pcards-strip): the picture alone, its title the link's
-                    name and tooltip, brighter with a small arrow on hover
-                    or focus; with no picture, the words alone on the soft
-                    ground ("+5 more", "Open gallery") -#}
-{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, strip=false) -%}
+                    .pcards-strip): the picture alone, one row tall and as
+                    wide as its own shape, its title the link's name and
+                    tooltip, brighter with a small arrow on hover or focus;
+                    with no picture, the words alone on the soft ground
+                    ("+5 more", "Open gallery"), as tall as the row
+    size            for a strip tile, the (width, height) it is drawn at,
+                    for the <img>'s attributes (`_strip_tile_shape`)
+    cropped         True when a strip tile's shape is clamped, so the
+                    picture is cropped to fill it
+    focus           where a cropped strip tile's picture sits (a CSS
+                    object-position, "86% 50%"), around its faces -#}
+{%- macro card(href, title, sub=none, picture=none, charm=none, badge=none, badge_icon=none, badges=none, overlay=false, fit='cover', attrs=none, strip=false, size=none, cropped=false, focus=none) -%}
 {%- set marks = (badges or []) + ([{'label': badge, 'icon': badge_icon}] if badge else []) %}
 {%- if strip %}
-<a class="pcard is-strip{% if not picture %} is-words{% endif %}" href="{{ href }}"{% if picture %} title="{{ title }}" aria-label="{{ title }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
-  {%- if picture %}<span class="pcard-pic"><img src="{{ picture }}" alt="" width="160" height="120" loading="lazy"></span>
+<a class="pcard is-strip{% if not picture %} is-words{% endif %}{% if cropped %} is-cropped{% endif %}" href="{{ href }}"{% if picture %} title="{{ title }}" aria-label="{{ title }}"{% endif %}{% if attrs %}{{ attrs | xmlattr }}{% endif %}>
+  {%- if picture %}<span class="pcard-pic"><img src="{{ picture }}" alt="" {% set w, h = size or (192, 144) %}width="{{ w }}" height="{{ h }}" style="aspect-ratio: {{ w }} / {{ h }}{% if focus %}; object-position: {{ focus }}{% endif %}" loading="lazy"></span>
   {%- else %}<span class="pcard-body"><span class="pcard-title">{{ title }}</span>{% if sub %}<span class="pcard-sub">{{ sub }}</span>{% endif %}</span>{% endif -%}
 </a>
 {%- else %}

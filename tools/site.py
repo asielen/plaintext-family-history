@@ -6560,6 +6560,11 @@ _INDEX_PAGE_SIZE = 50
 # smallest page has no filter bar.
 _RECORDS_PAGE_SIZES = (10, 25, 50)
 _RECORDS_PAGE_SIZE = 25
+# A person page's photo strip: one row this many CSS pixels tall (9rem),
+# each picture as wide as its own shape allows between 2:3 and 16:9.
+_STRIP_ROW_PX = 144
+_STRIP_RATIO_MIN = 2 / 3
+_STRIP_RATIO_MAX = 16 / 9
 
 
 def _href_id(href: str) -> str:
@@ -16369,7 +16374,76 @@ class _SiteBuilder:
             more = count - sum(1 for p in tiles if p['shelved'])
         else:
             tiles = tiles[:_STRIP_MAX]
-        return {'tiles': tiles, 'more': more, 'gallery': gallery}
+        return {'tiles': [self._strip_tile_shape(p) for p in tiles], 'more': more, 'gallery': gallery}
+
+    def _strip_tile_shape(self, p: dict) -> dict:
+        """A person strip's tile in its picture's own shape (owner, 9
+        December 2026: a crop to one shape cut portraits to torsos): one row
+        tall, `_STRIP_ROW_PX`, and as wide as the picture's shape allows
+        between `_STRIP_RATIO_MIN` (2:3) and `_STRIP_RATIO_MAX` (16:9), as
+        `box` for the <img>'s width and height. Only a picture past those
+        is cropped (`cropped`), and then around the middle of its marked
+        faces when it has any (`focus`, a CSS object-position). A picture
+        whose small copy is too short for the row (a panorama's is 320 by
+        80) is drawn from its web copy instead."""
+        shape = p.get('shape')
+        if not shape:
+            return dict(p, box=(round(_STRIP_ROW_PX * 4 / 3), _STRIP_ROW_PX), cropped=True, focus='')
+        ratio = shape[0] / shape[1]
+        drawn = min(max(ratio, _STRIP_RATIO_MIN), _STRIP_RATIO_MAX)
+        box = (max(1, round(_STRIP_ROW_PX * drawn)), _STRIP_ROW_PX)
+        cropped = abs(drawn - ratio) > 1e-6
+        focus = ''
+        if cropped:
+            centre = self._face_centre(p.get('path') or '')
+            if centre:
+                # How far along the free space the crop sits so the faces'
+                # centre is in the middle of what shows (0 to 100%).
+                if ratio > drawn:
+                    seen = drawn / ratio
+                    x = min(max((centre[0] - seen / 2) / (1 - seen), 0), 1)
+                    focus = f'{round(x * 100)}% 50%'
+                else:
+                    seen = ratio / drawn
+                    y = min(max((centre[1] - seen / 2) / (1 - seen), 0), 1)
+                    focus = f'50% {round(y * 100)}%'
+        out = dict(p, box=box, cropped=cropped, focus=focus)
+        # The small copy is at most _THUMB_MAX_PX on its long side.
+        if min(shape) * _THUMB_MAX_PX / max(shape) < _STRIP_ROW_PX:
+            out['href'] = p['full_href']
+        return out
+
+    def _face_centre(self, path: str) -> tuple[float, float] | None:
+        """The middle of the faces marked on a photo, as fractions of its
+        upright picture (x across, y down), or None without any. Only the
+        regions' places are read, never their names."""
+        if not path or self.photos_conn is None:
+            return None
+        try:
+            regions = self.photos_conn.execute(
+                'SELECT region_type, area_json FROM photo_face_regions WHERE path = ?', (path,)).fetchall()
+        except sqlite3.DatabaseError:
+            return None
+        turn = None
+        centres = []
+        for r in regions:
+            if (r['region_type'] or 'Face').lower() != 'face':
+                continue
+            try:
+                area = json.loads(r['area_json'] or '')
+                box = tuple(float(area[k]) for k in ('X', 'Y', 'W', 'H'))
+            except (ValueError, TypeError, KeyError):
+                continue
+            if (str(area.get('Unit', 'normalized')).lower() != 'normalized'
+                    or not (0 <= box[0] <= 1 and 0 <= box[1] <= 1)):
+                continue
+            if turn is None:
+                turn = self._displayed_orientation(path) or 1
+            x, y, _w, _h = _upright_area(box, turn)
+            centres.append((x, y))
+        if not centres:
+            return None
+        return (sum(c[0] for c in centres) / len(centres), sum(c[1] for c in centres) / len(centres))
 
     def _place_gallery_rows(self, lid: str, scope=None, claim_rows=None) -> list:
         """The catalog rows of a place's photos: the pictures of the photo
@@ -16789,7 +16863,8 @@ class _SiteBuilder:
                 if key in self._photo_page_groups() else None)
         if self.linked:
             href = self._asset_href(resolved, page_dir)
-            return {'href': href, 'full_href': href, 'caption': caption, 'page_href': page}
+            return {'href': href, 'full_href': href, 'caption': caption, 'page_href': page,
+                    'path': row['path'], 'shape': _drawn_size(resolved, 1 << 30, 1 << 30)}
         if not _PIL_AVAILABLE:
             return None
         self._warn_if_moved_sealed(resolved)
@@ -16803,8 +16878,11 @@ class _SiteBuilder:
         thumb = self._photo_thumb(row['path'], page_dir)
         # Its drawn size (9rem wide, 10rem tall at most), so the strip keeps
         # its place while the pictures arrive.
+        # `shape` is the picture's own width and height, upright, for a
+        # strip that draws each picture in its own shape.
         return {'href': thumb or href, 'full_href': href, 'caption': caption, 'page_href': page,
-                'size': _drawn_size(resolved, 144, 160)}
+                'size': _drawn_size(resolved, 144, 160), 'path': row['path'],
+                'shape': _drawn_size(resolved, 1 << 30, 1 << 30)}
 
     # - photo pages (TOOLING §12, "Photo pages") -
 

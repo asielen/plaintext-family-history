@@ -244,5 +244,103 @@ class LongStripTests(_Strip):
         self.assertIn('+6 more', strip)
 
 
+# The shapes a family's photos come in: (file, width, height, face centre).
+SHAPES = [('portrait.jpg', 600, 900, None), ('square.jpg', 600, 600, None),
+          ('classic.jpg', 800, 600, None), ('group.jpg', 1600, 900, None),
+          ('panorama.jpg', 2400, 600, (0.7, 0.5)), ('strip.jpg', 300, 1500, None)]
+
+
+@unittest.skipUnless(base.site._PIL_AVAILABLE, 'Pillow not installed')
+class StripShapeTests(unittest.TestCase):
+    """Every tile in the strip is one row tall and as wide as its picture's
+    own shape, so a portrait keeps its heads; only a shape past 2:3 or 16:9
+    is cropped, around the faces when the photo has them marked."""
+
+    @classmethod
+    def setUpClass(cls):
+        import io
+        import json
+        import sqlite3
+        import test_site_galleries as gal
+        from PIL import Image
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        root = Path(cls._tmp.name)
+        gal.tep.build_fixture_archive(root)
+        (root / 'fha.yaml').write_text('roots:\n  documents: documents\n  photos: photos\n',
+                                       encoding='utf-8')
+        gal.index_mod.build_index(root, gal.load_fha_yaml(root))
+        (root / 'photos').mkdir(exist_ok=True)
+        conn = sqlite3.connect(str(root / '.cache' / 'photos.sqlite'))
+        conn.executescript(gal.PHOTOS_DDL)
+        for i, (name, w, h, face) in enumerate(SHAPES):
+            path = f'photos/{name}'
+            buf = io.BytesIO()
+            Image.new('RGB', (w, h), (80, 90, 60)).save(buf, format='JPEG')
+            (root / path).write_bytes(buf.getvalue())
+            group = f'g-{name[:-4]}'
+            conn.execute('INSERT INTO photos(path, group_id, is_primary, variant_role, caption, edtf) '
+                         'VALUES (?,?,?,?,?,?)', (path, group, 1, None, name[:-4].title(), str(1900 + i)))
+            conn.execute('INSERT INTO photo_groups(group_id, primary_path, edtf_resolved) VALUES (?,?,?)',
+                         (group, path, str(1900 + i)))
+            conn.execute('INSERT INTO photo_keywords(path, keyword) VALUES (?,?)', (path, gal.MARK))
+            conn.execute('INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
+                         (path, gal.THOMAS, 'pid-keyword'))
+            if face:
+                conn.execute('INSERT INTO photo_face_regions(path, name, region_type, area_json) '
+                             'VALUES (?,?,?,?)', (path, '', 'Face', json.dumps(
+                                 {'X': face[0], 'Y': face[1], 'W': 0.05, 'H': 0.2, 'Unit': 'normalized'})))
+        conn.commit()
+        conn.close()
+        future = time.time() + 10_000
+        os.utime(root / '.cache' / 'photos.sqlite', (future, future))
+        manifest = {gal.path_to_alias(q, 'photos', {}, root): q.stat().st_mtime
+                    for q in (root / 'photos').rglob('*') if q.is_file()}
+        manifest.update(gal.photoindex_record_manifest(root))
+        gal.write_path_manifest(gal.photoindex_manifest_path(root), manifest)
+        cls.out = root / '.cache' / 'site'
+        gal._build(root, cls.out)
+        html = (cls.out / 'persons' / f'{gal.THOMAS}.html').read_text(encoding='utf-8')
+        strip = html[html.index('class="pcards pcards-strip"'):]
+        cls.strip = strip[:strip.index('</ul>')]
+
+    def tile(self, caption: str) -> str:
+        return re.search(rf'<a class="pcard is-strip[^"]*"[^>]*title="{caption}".*?</a>', self.strip, re.S).group(0)
+
+    def size(self, tile: str) -> tuple[int, int]:
+        img = re.search(r'<img [^>]*>', tile).group(0)
+        return (int(re.search(r'width="(\d+)"', img).group(1)),
+                int(re.search(r'height="(\d+)"', img).group(1)))
+
+    def test_every_tile_is_one_row_tall(self):
+        for name, *_ in SHAPES:
+            with self.subTest(name):
+                self.assertEqual(self.size(self.tile(name[:-4].title()))[1], 144)
+
+    def test_a_portrait_keeps_its_shape_and_is_not_cropped(self):
+        tile = self.tile('Portrait')
+        self.assertEqual(self.size(tile), (96, 144))
+        self.assertNotIn('is-cropped', tile)
+        self.assertIn('style="aspect-ratio: 96 / 144"', tile)
+        self.assertEqual(self.size(self.tile('Square')), (144, 144))
+        self.assertEqual(self.size(self.tile('Classic')), (192, 144))
+        self.assertEqual(self.size(self.tile('Group')), (256, 144))
+        self.assertNotIn('is-cropped', self.tile('Group'))
+
+    def test_a_panorama_is_clamped_and_cropped_around_its_faces(self):
+        tile = self.tile('Panorama')
+        self.assertEqual(self.size(tile), (256, 144))     # 16:9 at most
+        self.assertIn('is-cropped', tile)
+        # The face at 70% across: the crop shows the 4/9 of the width
+        # around it, (0.7 - 2/9) / (1 - 4/9) = 86% of the way along.
+        self.assertIn('style="aspect-ratio: 256 / 144; object-position: 86% 50%"', tile)
+
+    def test_a_long_strip_is_clamped_and_cropped_in_the_middle(self):
+        tile = self.tile('Strip')
+        self.assertEqual(self.size(tile), (96, 144))      # 2:3 at least
+        self.assertIn('is-cropped', tile)
+        self.assertNotIn('object-position', tile)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -309,6 +309,7 @@
   <ul class="pcards pcards-strip">
     {%- for p in strip.tiles %}
     <li>{{ parts.card(p.page_href or p.full_href, p.label or 'A photo', picture=p.href, strip=true,
+                      size=p.box, cropped=p.cropped, focus=p.focus,
                       attrs=(none if p.page_href else {'target': '_blank', 'rel': 'noopener'})) }}</li>
     {%- endfor %}
     {%- if strip.more %}

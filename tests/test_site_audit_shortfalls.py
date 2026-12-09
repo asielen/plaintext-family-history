@@ -380,9 +380,9 @@ class FilesListKeepsItsPlaceTests(unittest.TestCase):
         for img in imgs:
             w = int(re.search(r'width="(\d+)"', img).group(1))
             h = int(re.search(r'height="(\d+)"', img).group(1))
-            # A tile is a 4:3 crop at most 10rem wide.
-            self.assertLessEqual(w, 160)
-            self.assertEqual(w * 3, h * 4)
+            # One row (9rem) tall, as wide as its shape between 2:3 and 16:9.
+            self.assertEqual(h, 144)
+            self.assertTrue(96 <= w <= 256, w)
 
 
 class OneLinePerEventTests(unittest.TestCase):
