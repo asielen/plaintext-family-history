@@ -209,8 +209,11 @@ class _Base(unittest.TestCase):
         """Just the timeline's own lines: the place strip beside it and the
         life story's chapters repeat places and lines from it."""
         start = html.index('<div class="timeline">')
-        end = html.find('<p class="note glance-note', start)
-        part = html[start:end if end != -1 else len(html)]
+        # Up to the note under it, else up to Records, whose panel repeats
+        # what each record says.
+        ends = [e for e in (html.find('<p class="note glance-note', start),
+                            html.find('<h2 id="records">', start)) if e != -1]
+        part = html[start:min(ends) if ends else len(html)]
         # The places run down the timeline's edge, inside it (plan A).
         return re.sub(r'<p class="tl-place[^"]*"[^>]*>.*?</p>', '', part, flags=re.S)
 

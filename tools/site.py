@@ -16679,7 +16679,12 @@ class _SiteBuilder:
             rows = conn.execute(
                 'SELECT person_ref FROM photo_people WHERE path = ? OR path = ?', keys,
             ).fetchall()
-            if conn is self.photos_gate_conn and not rows:
+            # Only a file under the photos root can be one the catalog has
+            # not seen yet: a record's scan under documents/ is never in it,
+            # and `fha photoindex` would not change that, so it is no reason
+            # to say the catalog missed it.
+            if (conn is self.photos_gate_conn and not rows
+                    and alias_path.replace('\\', '/').split('/', 1)[0] == 'photos'):
                 self._gate_last_unknown = conn.execute(
                     'SELECT 1 FROM photos WHERE path = ? OR path = ? LIMIT 1', keys,
                 ).fetchone() is None
