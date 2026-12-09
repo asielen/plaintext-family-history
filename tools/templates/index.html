@@ -28,7 +28,9 @@
   {#- One grid (T9): the welcome and the search box take what the featured
       ancestor leaves; his picture stands in a column as wide as the owner
       set (site.hero.portrait_size), as tall as its own shape. -#}
-  <div class="home-top{% if not featured_person %} is-alone{% endif %} portrait-{{ hero.portrait_size }}">
+  {#- `is-short`: his words are short or missing, so the featured
+      picture is held lower and the welcome beside it leaves no hole. -#}
+  <div class="home-top{% if not featured_person %} is-alone{% elif not intro_long %} is-short{% endif %} portrait-{{ hero.portrait_size }}">
     <div class="home-welcome">
       {#- One visible title: the family line when there is one (the masthead
           keeps the archive's name), else the archive's name (the masthead
@@ -47,6 +49,11 @@
       </form>
       {% if examples %}<p class="home-examples"><span>Try:</span> {% for x in examples %}<a class="pill" href="search.html?q={{ x | urlencode }}">{{ x }}</a>{% endfor %}</p>{% endif %}
       {% endif %}
+      {#- His own words (notes/home.md) under the search box, beside the
+          featured ancestor, with any photo he placed in them, so the two
+          columns end near each other and a line such as "start with a
+          family line below" points the right way. -#}
+      <div class="home-intro">{{ intro }}</div>
     </div>
     {% if featured_person %}
     {% set fp = featured_person %}
@@ -74,10 +81,6 @@
   </div>
   {% endif %}
 
-  {#- His own words (notes/home.md) right under the welcome, with any photo
-      he placed in them, so a line such as "start with a family line
-      below" points the right way. -#}
-  <div class="home-intro">{{ intro }}</div>
 
   {% if featured_article %}
   {#- One article of `featured_min_words` words or more that has a scan (T2),

@@ -743,6 +743,10 @@ _HERO_PHONE_MAX_SHARE = 0.5
 _HERO_FOCUS_RE = re.compile(
     r'^(?:left|right|center|top|bottom|\d{1,3}(?:\.\d+)?%)'
     r'(?:\s+(?:left|right|center|top|bottom|\d{1,3}(?:\.\d+)?%))?$', re.I)
+# How many words of the owner's home text fill the welcome column beside the
+# featured ancestor (`intro_long`); fewer, and the ancestor's picture is held
+# lower (`.home-top.is-short`).
+_HOME_INTRO_LONG_WORDS = 60
 # `site: hero: portrait_size:` - how wide the featured ancestor's picture
 # stands on the home page (design/styles.css, `.home-top.portrait-*`).
 _PORTRAIT_SIZES = ('small', 'medium', 'large')
@@ -25438,6 +25442,12 @@ class _SiteBuilder:
             except Exception as e:  # noqa: BLE001 - a bad home.md just falls back to the default
                 self.messages.append(
                     f'WARNING: notes/home.md could not be read ({e}); using the default intro.')
+        # Is the owner's text long enough to stand beside the featured
+        # ancestor (it sits under the search box, in the same row)? A few
+        # lines or none leave the welcome column short, and the page holds
+        # the ancestor's picture lower so no hole opens under the search box.
+        intro_long = ('<figure' in str(intro)
+                      or len(re.sub(r'<[^>]+>', ' ', str(intro)).split()) >= _HOME_INTRO_LONG_WORDS)
 
         # The banner and the words over it. `fha.yaml site: hero:` is either a
         # scalar photo ref (an S-id or path) or a mapping documented in
@@ -25549,7 +25559,7 @@ class _SiteBuilder:
 
         self._write_page(self.out_dir / 'index.html', 'index.html', {
             'surnames': surnames,
-            'intro': intro, 'intro_raw': intro_raw, 'hero': hero, 'root_prefix': '.',
+            'intro': intro, 'intro_raw': intro_raw, 'intro_long': intro_long, 'hero': hero, 'root_prefix': '.',
             'featured_person': featured_person,
             # One visible title (owner, 9 Dec): the family line heads the
             # page when there is one and the masthead keeps the archive's

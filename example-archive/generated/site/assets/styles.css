@@ -235,7 +235,8 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0;
 .tag-more { font-size: var(--text-sm); color: var(--muted); margin: 0 0 0 0.6em; }
 .tag-more summary { cursor: pointer; }
 .tag-more ul.tag-pills { margin: var(--space-1) 0 0; }
-.home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); display: flow-root; }
+.home-intro { max-width: var(--measure-prose); margin-top: var(--space-6); display: flow-root; }
+.home-intro > :last-child { margin-bottom: 0; }
 .home-intro figure.embed { float: right; width: min(50%, 22rem); margin: 0.3rem 0 var(--space-3) var(--space-5); }
 .home-intro figure.embed .embed-img { width: 100%; height: auto; max-height: none; }
 @media (max-width: 40rem) { .home-intro figure.embed { float: none; width: auto; margin: 0 0 var(--space-4); } }
@@ -278,6 +279,7 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
                    gap: var(--space-4); align-items: start; }
   .home-ancestor .home-ancestor-text { padding-top: 0; }
 }
+.home-top.is-short .home-ancestor-photo { width: auto; max-width: 100%; max-height: 12rem; }
 .home-ancestor-none { display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 5;
                       color: var(--muted); font-style: italic; font-size: var(--text-sm); }
 .home-ancestor-text { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); }

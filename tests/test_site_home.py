@@ -801,14 +801,55 @@ class HomeTopTests(_Home):
             with self.subTest(want):
                 self._config('  hero:\n    title: The Hartleys\n' + setting)
                 self._run()
-                self.assertIn(f'<div class="home-top portrait-{want}">', self.home())
+                self.assertIn(f'<div class="home-top is-short portrait-{want}">', self.home())
         self._config('  hero:\n    portrait_size: huge\n')
         res = self._run()
-        self.assertIn('<div class="home-top portrait-medium">', self.home())
+        self.assertIn('<div class="home-top is-short portrait-medium">', self.home())
         self.assertTrue(any('portrait_size' in m for m in res['messages']), res['messages'])
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         for size, rem in (('small', '11rem'), ('medium', '15rem'), ('large', '19rem')):
             self.assertRegex(css, r'\.home-top\.portrait-' + size + r' \{[^}]*--portrait-w: ' + rem)
+
+
+class HomeTopBalanceTests(_Home):
+    """Owner review of the 1440 shot (9 Dec): no white hole under the search
+    box. His home text sits in the welcome column beside the featured
+    ancestor; with little or none, the ancestor's picture is held lower."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._seed_person(THOMAS, 'Thomas Hartley', surname='Hartley')
+        self._born(THOMAS, 1840)
+
+    def _home_md(self, text: str) -> None:
+        (self.archive_root / 'notes').mkdir(parents=True, exist_ok=True)
+        (self.archive_root / 'notes' / 'home.md').write_text(text, encoding='utf-8')
+
+    def welcome(self) -> str:
+        home = self.home()
+        start = home.index('<div class="home-welcome">')
+        return home[start:home.index('<div class="home-ancestor">', start)]
+
+    def test_the_owners_words_sit_in_the_welcome_column(self):
+        self._home_md('Welcome, cousins.\n')
+        self._config()
+        self._run()
+        welcome = self.welcome()
+        self.assertIn('Welcome, cousins.', welcome)
+        self.assertLess(welcome.index('home-search'), welcome.index('Welcome, cousins.'))
+
+    def test_a_short_welcome_holds_the_picture_lower(self):
+        self._home_md('Welcome, cousins.\n')
+        self._config()
+        self._run()
+        self.assertIn('<div class="home-top is-short portrait-medium">', self.home())
+        self._home_md(' '.join(['The family farmed the bottom land for three generations.'] * 8) + '\n')
+        self._run()
+        self.assertIn('<div class="home-top portrait-medium">', self.home())
+        css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
+        rule = re.search(r'\.home-top\.is-short \.home-ancestor-photo \{([^}]*)\}', css).group(1)
+        self.assertIn('max-height: 12rem', rule)
+        self.assertIn('width: auto', rule)    # held lower in its own shape, not cropped
 
 
 class HomeDeltaTests(_Home):

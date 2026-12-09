@@ -371,7 +371,8 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0;
 .tag-more ul.tag-pills { margin: var(--space-1) 0 0; }
 
 /* Homepage intro (notes/home.md). First paragraph reads as a lead. */
-.home-intro { max-width: var(--measure-prose); margin-top: var(--space-7); display: flow-root; }
+.home-intro { max-width: var(--measure-prose); margin-top: var(--space-6); display: flow-root; }
+.home-intro > :last-child { margin-bottom: 0; }
 /* A photo in the owner's words stands at about half the column, beside
    them, so the newspaper article and the family lines stay near the top.
    On a phone it takes the width above the words. */
@@ -432,6 +433,9 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
                    gap: var(--space-4); align-items: start; }
   .home-ancestor .home-ancestor-text { padding-top: 0; }
 }
+/* Beside a short welcome (no home text, or a few lines) the picture is held
+   to 12rem tall in its own shape, so the ancestor ends near the welcome. */
+.home-top.is-short .home-ancestor-photo { width: auto; max-width: 100%; max-height: 12rem; }
 .home-ancestor-none { display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 5;
                       color: var(--muted); font-style: italic; font-size: var(--text-sm); }
 .home-ancestor-text { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); }
