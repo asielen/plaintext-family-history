@@ -582,17 +582,19 @@ ul.pcards > li { margin: 0; }
 .pcard-body { display: block; padding: var(--space-2) var(--space-3) var(--space-3); line-height: 1.35; }
 .pcard-title { display: block; color: var(--link); font-weight: 700; }
 .pcard-sub { display: block; margin-top: 2px; color: var(--muted); font-size: var(--text-sm); }
-ul.pcards.pcards-strip { --card-min: 7.5rem; gap: var(--space-2); max-width: 60rem; margin-top: var(--space-3); }
-.pcard.is-strip { border: 0; background: var(--surface-sunken); }
-.pcard.is-strip .pcard-pic { position: relative; }
-.pcard.is-strip .pcard-pic > img { position: absolute; inset: 0; transition: filter 0.15s; }
+ul.pcards.pcards-strip { --strip-h: 9rem; display: flex; flex-wrap: wrap; gap: var(--space-2);
+                         max-width: 60rem; margin-top: var(--space-3); }
+@media (max-width: 40rem) { ul.pcards.pcards-strip { --strip-h: 6.5rem; } }
+.pcard.is-strip { border: 0; background: var(--surface-sunken); height: var(--strip-h); max-width: 100%; }
+.pcard.is-strip .pcard-pic { position: relative; aspect-ratio: auto; height: 100%; }
+.pcard.is-strip .pcard-pic > img { width: auto; height: 100%; max-width: 100%; object-fit: cover; transition: filter 0.15s; }
 .pcard.is-strip:hover .pcard-pic > img, .pcard.is-strip:focus-visible .pcard-pic > img { filter: brightness(1.12); }
 .pcard.is-strip .pcard-pic::after { content: "\2197"; content: "\2197" / ""; position: absolute; right: var(--space-1); bottom: var(--space-1);
   width: 1.4rem; height: 1.4rem; border-radius: var(--radius-md); background: rgb(0 0 0 / 0.75); color: #fff;
   font: 700 0.8rem/1.4rem var(--font-sans); text-align: center; opacity: 0; transition: opacity 0.15s; }
 .pcard.is-strip:hover .pcard-pic::after, .pcard.is-strip:focus-visible .pcard-pic::after { opacity: 1; }
 .pcard.is-strip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.pcard.is-words { aspect-ratio: 4 / 3; justify-content: center; align-items: center; text-align: center; background: var(--surface); }
+.pcard.is-words { width: 7rem; justify-content: center; align-items: center; text-align: center; background: var(--surface); }
 .pcard.is-words .pcard-body { padding: var(--space-2); }
 .pcard.is-words .pcard-title { color: var(--ink); }
 .pcard.is-words:hover { outline: 1px solid var(--ink); }
